@@ -108,4 +108,16 @@ fn main() {
         run(driver, "fix", a)
         assert a.read_text() == broken
 
+    # A reparse must not move dependencies into the same package. The
+    # bogus collision used to mask the real second diagnostic in main.
+    source = "fn first(){ let x = ; }\nfn main(){ let y = ; }\n"
+    snapshot = [[str(a), source, "", [["east", "east"], ["west", "west"]]]]
+    for owner in ("east", "west"):
+        snapshot.append([str(root / owner / "lib.rv"), "module config;\npub struct Settings(int n);", owner, []])
+    for driver in STAGES:
+        reply = subprocess.run([driver, "lsp", "--check-snapshot"], input=json.dumps(snapshot),
+                               cwd=root, env=dict(os.environ, PATH=""), text=True, capture_output=True, timeout=30)
+        assert reply.returncode == 1 and "duplicate declaration" not in reply.stderr, reply
+        assert all(f"{a}:{line}: expected an expression" in reply.stderr for line in ["1:21", "2:20"]), reply
+
 print("Recovered independent statements, functions and files with bounded retries and verified edits")

@@ -643,6 +643,8 @@ struct EditCheck {
     id: String,
     path: PathBuf,
     proposed: String,
+    #[cfg(rv_scanner)]
+    include_fix: bool,
     open: Buffers,
 }
 
@@ -657,6 +659,12 @@ impl EditChecks {
         let (doc, uri, path) = super::file(params)?;
         let version = doc.field("version")?.uint()?;
         let proposed = params.field("text")?.text()?;
+        #[cfg(rv_scanner)]
+        let include_fix = match params.optional("includeFix")? {
+            None => false,
+            Some(json::Bool(value)) => *value,
+            _ => return Err("includeFix must be a boolean".into()),
+        };
         let Some(buffer) = open.get(&path).filter(|b| b.uri == uri) else {
             return Err("open the RustV document before checking an edit".into());
         };
@@ -685,6 +693,8 @@ impl EditChecks {
         }
         self.worker.as_ref().unwrap().0.try_send(EditCheck {
             id: id.to_owned(), path, proposed: proposed.to_owned(), open: open.clone(),
+            #[cfg(rv_scanner)]
+            include_fix,
         }).map_err(|_| "an edit check is still pending, try again shortly".into())
     }
 
@@ -712,15 +722,46 @@ impl EditCheck {
         let version = original.version;
         let files = index.paths.len();
         let mut frontend = Frontend::start(target)?;
-        let before = preview_report(&index, &mut frontend)?;
+        let (before, _, _) = preview_report(&index, &mut frontend)?;
         let proposal = super::index::Document::check_imports(original.uri.clone(), self.proposed.clone());
         index.files.insert(self.path.clone(), proposal);
-        let after = preview_report(&index, &mut frontend)?;
-        Ok(format!(r#"{{"version":{version},"files":{files},"before":{before},"after":{after}}}"#))
+        let (after, _total, _reports) = preview_report(&index, &mut frontend)?;
+        #[cfg(rv_scanner)]
+        let fix = if self.include_fix && _total == 1 && self.proposed.len() <= 1024 * 1024 {
+            self.correction(&mut index, &mut frontend, &original.uri, _reports).unwrap_or_default()
+        } else { String::new() };
+        #[cfg(not(rv_scanner))]
+        let fix = "";
+        Ok(format!(r#"{{"version":{version},"files":{files},"before":{before},"after":{after}{fix}}}"#))
+    }
+
+    #[cfg(rv_scanner)]
+    fn correction(&self, index: &mut Index, frontend: &mut Frontend, uri: &str, reports: Reports) -> Option<String> {
+        use super::{fixes, index::Document, protocol::Position};
+        let error = reports.get(uri)?.1.first()?;
+        let issue = json::parse(error.as_bytes()).ok()?;
+        let doc = Document::new(uri.to_owned(), self.proposed.clone());
+        let span = |(title, edit): (String, fixes::Edit)| {
+            (title, edit.span.start as u64, edit.span.end as u64, edit.text)
+        };
+        scanner::rv_editor_proposal_fix(
+            issue, self.proposed.clone(), usize::MAX as u64, doc.starts.len() as u64,
+            |line, character| doc.lines.offset(&doc.text, Position {
+                line: line as usize, character: character as usize,
+            }) as u64,
+            |i| doc.offset(i as usize) as u64, |i| doc.end(i as usize) as u64,
+            |i, item| fixes::semicolon(&doc, i as usize, &item).map(span),
+            |i, message| fixes::suggestion(&doc, i as usize, &message).map(span),
+            |start, end| doc.lines.range(&doc.text, start as usize, end as usize),
+            |corrected| {
+                index.files.insert(self.path.clone(), Document::check_imports(uri.to_owned(), corrected));
+                matches!(preview_report(index, frontend), Ok((_, 0, _)))
+            },
+        )
     }
 }
 
-fn preview_report(index: &Index, frontend: &mut Frontend) -> Result<String> {
+fn preview_report(index: &Index, frontend: &mut Frontend) -> Result<(String, usize, Reports)> {
     // Preview is strictly a frontend operation, even for a proposal
     // that tries to introduce a new native package.
     if needs_full_check(index, None) {
@@ -741,10 +782,10 @@ fn preview_report(index: &Index, frontend: &mut Frontend) -> Result<String> {
     }
     let mut rows = reports.iter().flat_map(|(uri, (_, errors))| errors.iter().map(move |e| (uri, e)));
     #[cfg(rv_scanner)]
-    return Ok(scanner::rv_editor_edit_report(total as u64,
-        || rows.next().map(|(uri, error)| (uri.clone(), error.clone()))));
+    let report = scanner::rv_editor_edit_report(total as u64,
+        || rows.next().map(|(uri, error)| (uri.clone(), error.clone())));
     #[cfg(not(rv_scanner))]
-    {
+    let report = {
         let mut items = String::new();
         for (uri, error) in rows.by_ref().take(64) {
             let comma = if items.is_empty() { "" } else { "," };
@@ -752,6 +793,7 @@ fn preview_report(index: &Index, frontend: &mut Frontend) -> Result<String> {
             if items.len() + row.len() > 256 * 1024 { break; }
             items.push_str(&row);
         }
-        Ok(format!(r#"{{"total":{total},"items":[{items}]}}"#))
-    }
+        format!(r#"{{"total":{total},"items":[{items}]}}"#)
+    };
+    Ok((report, total, reports))
 }

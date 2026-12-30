@@ -101,11 +101,12 @@ fn review_locations(text current, Revision revision) -> list<int> {
 // A check belongs to one version of the open document and a proposed
 // replacement. The language server leaves the real overlay untouched.
 json struct CheckDocument(text uri, int version);
-json struct CheckEdit(CheckDocument textDocument, text text);
-struct EditReport(text summary, text details, bool failed);
+json struct CheckEdit(CheckDocument textDocument, text text, bool includeFix);
+json struct CompilerFix(text title, Replacement edit);
+struct EditReport(text summary, text details, bool failed, option<box<CompilerFix>> fix);
 
 fn edit_check_message(text uri, int version, text proposed, int id) -> result<text> {
-    let params=json.encode_record(CheckEdit(CheckDocument(uri,version),proposed))?;
+    let params=json.encode_record(CheckEdit(CheckDocument(uri,version),proposed,true))?;
     let frame=lsp_message("rustv/checkEdit",params,id);
     if text.byte_len(frame)>16777216 { return err("The proposed file is too large for a language server request."); }
     ok(frame)
@@ -144,5 +145,43 @@ fn edit_report(Project p, option<DesignSources> design, json.Value packet, int v
         else { f"{current} → {proposed} "+if proposed==1 { "error" } else { "errors" } };
     let body="RustV compiler   ·   "+size+"   ·   Open tabs included\n\n"+
         f"PROPOSED   ·   {proposed}\n"+result_text+f"CURRENT   ·   {current}\n"+original;
-    ok(EditReport(summary+"   ·   "+size,body,proposed!=0))
+    let mut fix=none::<box<CompilerFix>>();
+    if proposed==1 {
+        if let some(raw)=json.get(data,"fix") {
+            if let ok(candidate)=json.from_value::<CompilerFix>(raw) {
+                if text.trim(candidate.title)!="" && text.byte_len(candidate.title)<=256 &&
+                    text.byte_len(candidate.edit.newText)<=32768 && !text_contains(candidate.title,"\n") &&
+                    !text_contains(candidate.title,"\r") && !text_contains(candidate.title,"\0") {
+                    fix=some(box(candidate));
+                }
+            }
+        }
+    }
+    ok(EditReport(summary+"   ·   "+size,body,proposed!=0,fix))
+}
+
+// The fix is relative to the proposed file, not the current editor.
+// Rebuild one selected replacement and run ordinary source validation
+// again. A suggestion that crosses its boundary stays out of review.
+fn corrected_revision(text original, Revision prepared, EditReport report) -> result<Revision> {
+    let invalid="No local fix for this selection.";
+    let fix=unbox(option_ok_or(report.fix,invalid)?);
+    let (a,b)=offsets(prepared.updated,fix.edit.range)?;
+    if !report.failed || a>=b || b-a>32768 { return err(invalid); }
+    let mut old=0;
+    let mut next=0;
+    for i,(start,end,body) in prepared.replacements {
+        let base=next+(start-old);
+        let stop=base+text.char_count(body);
+        if a>=base && b<=stop {
+            let replacement=option_ok_or(text.replace_chars(body,a-base,b-base,fix.edit.newText),invalid)?;
+            if replacement==body { return err(invalid); }
+            let mut changes=prepared.edits;
+            changes[i].after=replacement;
+            return validate_edits(original,Proposal(fix.title,changes));
+        }
+        old=end;
+        next=stop;
+    }
+    err(invalid)
 }

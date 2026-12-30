@@ -8,10 +8,10 @@ use std time;
 struct RevisionCheck(text state, int request, int job, int version, int deadline,
     list<(text,int)> files, box<EditReport> report);
 
-fn empty_revision_check() -> RevisionCheck { RevisionCheck("",0,0,0,0,[],box(EditReport("","",false))) }
+fn empty_revision_check() -> RevisionCheck { RevisionCheck("",0,0,0,0,[],box(EditReport("","",false,none()))) }
 
 fn failed_revision_check(text reason) -> RevisionCheck {
-    RevisionCheck("unavailable",0,0,0,0,[],box(EditReport("Check unavailable",reason,true)))
+    RevisionCheck("unavailable",0,0,0,0,[],box(EditReport("Check unavailable",reason,true,none())))
 }
 
 fn draw_check_controls(EditReview review) {
@@ -25,9 +25,17 @@ fn draw_check_controls(EditReview review) {
     set_value("revision-check",if waiting { "Checking…" } else { "Check" });
     icon("revision-check",if waiting { "view-refresh-symbolic" }
         else if failed || state=="unavailable" { "dialog-warning-symbolic" } else { "object-select-symbolic" });
+    let fixed=review.page=="fix" && failed;
+    show("revision-fix",false);
+    class("revision-fix","active",fixed);
+    show("revision-apply",!fixed);
+    show("revision-apply-fixed",fixed);
+    enable("revision-apply-fixed",false);
     class("revision-apply","primary",!failed);
     class("revision-apply","outline",failed);
     if failed { set_value("revision-apply","Apply anyway"); }
+    class("revision-repair","primary",true);
+    class("revision-repair","quiet",false);
     class("revision-check","accent",state=="passed");
     class("revision-check","error",state=="errors" || state=="unavailable");
     enable("revision-check",false);
@@ -61,7 +69,7 @@ fn send_edit_check(Studio s, text file, text updated) -> result<(Service,Revisio
     server.version+=1;
     let packet=edit_check_message(uri,version,updated,server.version)?;
     job_write(server.job,packet,false)?;
-    let report=EditReport("Checking selection…","Comparing the current project with the selected changes…",false);
+    let report=EditReport("Checking selection…","Comparing the current project with the selected changes…",false,none());
     let check=RevisionCheck("checking",server.version,server.job,version,now+30000,revision_versions(server),box(report));
     ok((server,check))
 }
@@ -114,6 +122,7 @@ fn revision_check_events(Studio s, int now) -> Studio {
     } else if check.request!=0 && now>=check.deadline {
         review.check=failed_revision_check("The compiler did not respond within 30 seconds. Try checking again.");
     } else { return s; }
+    if review.page=="fix" { review.page="check"; }
     show_revision_check(s,review)
 }
 

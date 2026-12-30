@@ -74,13 +74,22 @@ fn test_edit_check_report() -> result<unit> {
     let uri="file:///p/main.rv";
     let packet=edit_check_message(uri,13,"print(\"🌱\")",17)?;
     test.expect(text_contains(packet,"rustv/checkEdit") && text_contains(packet,"\"id\":17") &&
-        text_contains(packet,"\"version\":13"),"Not a versioned check");
+        text_contains(packet,"\"version\":13") && text_contains(packet,"\"includeFix\":true"),"Expected a versioned check with fixes");
     let span=json.encode_record(Span(Point(1,5),Point(1,8)))?;
     let row="{\"uri\":\""+uri+"\",\"diagnostic\":{\"message\":\"Missing name\",\"range\":"+span+"}}";
     let current="{\"total\":0,\"items\":[]}";
     let after="{\"total\":3,\"items\":["+row+"]}";
     let reply="{\"result\":{\"files\":1,\"version\":13,\"before\":"+current+",\"after\":"+after+"}}";
     let report=edit_report(project,none(),json.parse(reply)?,13)?;
+    let fix=CompilerFix("Correct name",Replacement(Span(Point(0,8),Point(0,11)),"ok"));
+    let with_fix="{\"total\":1,\"items\":["+row+"]},\"fix\":"+json.encode_record(fix)?;
+    let answer=text_replace(reply,after,with_fix);
+    let ready=edit_report(project,none(),json.parse(answer)?,13)?;
+    test.expect(ready.failed && is_some(ready.fix),"The correction cannot replace the original error");
+    let invalid=text_replace(answer,"Correct name","Two\\nlines");
+    test.expect(is_none(edit_report(project,none(),json.parse(invalid)?,13)?.fix),"Invalid correction title");
+    let held=text_replace(answer,"\"total\":1","\"total\":2");
+    test.expect(is_none(edit_report(project,none(),json.parse(held)?,13)?.fix),"Multiple errors cannot offer a fix");
     test.expect(report.failed && text_contains(report.details,"main.rv:2:6") &&
         text_contains(report.details,"2 more errors omitted"),"Missing location or omitted diagnostic count");
     let large=text_replace(reply,"Missing name",text.repeat("雪",20000));
@@ -93,5 +102,27 @@ fn test_edit_check_report() -> result<unit> {
     test.expect(is_err(edit_report(project,none(),json.parse(text_replace(reply,after,"{}"))?,13)),"Missing counts");
     test.expect(is_err(edit_report(project,none(),json.parse(text_replace(reply,"\"total\":3","\"total\":0"))?,13)),"Extra item");
     test.expect(is_err(edit_report(project,none(),json.parse("{\"error\":{\"message\":\"busy\"}}")?,13)),"Busy server");
+    ok(())
+}
+
+fn test_checked_correction() -> result<unit> {
+    let source="a : orig.";
+    let proposal=Proposal("Two edits",[Change("a","🌱ab"),Change("orig","(bad)")]);
+    let patch=validate_edits(source,proposal)?;
+    test.equal(patch.updated,"🌱ab : (bad).");
+    let report=|a,b,body| EditReport("1 error","",true,
+        some(box(CompilerFix("Rename",Replacement(Span(Point(0,a),Point(0,b)),body)))));
+    let result_text=corrected_revision(source,patch,report(8,11,"ok"))?;
+    test.equal(result_text.updated,"🌱ab : (ok).");
+    test.equal([for part in result_text.edits { (part.before,part.after) }],[("a","🌱ab"),("orig","(ok)")]);
+    test.equal(patch.edits[1].after,"(bad)");
+    for (a,b) in [(8,8),(1,2),(5,6),(3,8),(8,13),(11,8),(8,99)] {
+        test.expect(is_err(corrected_revision(source,patch,report(a,b,"X"))),"Invalid span or unselected text");
+    }
+    for body in ["bad","\0"] {
+        test.expect(is_err(corrected_revision(source,patch,report(8,11,body))),"Invalid replacement");
+    }
+    let subset=selected_edits(source,patch,[0])?;
+    test.expect(is_err(corrected_revision(source,subset,report(7,11,"X"))),"Unchecked replacement");
     ok(())
 }

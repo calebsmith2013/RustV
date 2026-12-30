@@ -601,7 +601,7 @@ fn compile_tokens<S: AsRef<str>>(
     let result = compile_pass(sources, libraries, files, report);
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(site) = libraries.failure.take() {
-        return result.map_err(|err| frontend::recovery::collect(err, site, sources, report));
+        return result.map_err(|err| frontend::recovery::collect(err, site, sources, report, libraries));
     }
     result
 }

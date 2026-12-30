@@ -717,6 +717,7 @@ fn studio_main() -> result<unit> {
     present();
     s=checked_apply_checks(s,tmp.path)?;
     s=proposal_check_tests(s,tmp.path)?;
+    s=proposal_correction_checks(s,tmp.path)?;
     s=lint_checks(s,tmp.path)?;
     s=mcp_block_checks(s,tmp.path)?;
     s=mcp_checks(s,tmp.path)?;
@@ -2527,6 +2528,65 @@ fn checked_apply_checks(mut Studio s, path tmp) -> result<Studio> {
         return err("A second chat applied against the same original version or lost its proposal.");
     }
     print("ok  concurrent checked proposals apply once and hold the other for review");
+    ok(s)
+}
+
+fn proposal_correction_checks(mut Studio s, path tmp) -> result<Studio> {
+    let folder=fs.join(tmp,"Compiler fix");
+    fs.create_dirs(folder)?;
+    let original="enum Day { Sun, Mon }\nfn score(Day d)->int { 10 }\nfn main() {}\n";
+    let wrong="match d { Day.Sun => 7, Day.Mon => 8, }";
+    let fixed=text_replace(original,"10","match d { Day::Sun { 7 } Day::Mon { 8 } }");
+    let id="doc:main.rv";
+    let main=fs.join(folder,"main.rv");
+    fs.replace_text(fs.join(folder,"RustV.toml"),"[package]\nname = \"edit-correction\"\n")?;
+    fs.replace_text(main,original)?;
+    s=load_studio(s,project(folder)?)?;
+    s=dispatch(s,"focus-chat","")?;
+    s=dispatch(s,"mode-edit","")?;
+    let stop=time.monotonic_ms()+35000;
+    while !s.server.ready || list_len(s.server.files)<1 {
+        s=pump(s,75)?;
+        if time.monotonic_ms()>stop { return err("Missing compiler for local fix."); }
+    }
+    s=await_checked_edit(checked_proposal(s,original,wrong)?,"Review needed")?;
+    s=dispatch(s,"inspect-edit","")?;
+    if !visible("revision-fix") || !visible("revision-repair") || value(id)!=original ||
+        !text_contains(value("revision-body"),"Day::Sun") { return err("Missing checked correction for a held reply."); }
+    s=dispatch(s,"revision-fix","")?;
+    let pair=review_pair(s)?;
+    if !visible("revision-apply-fixed") || visible("revision-apply") || visible("revision-repair") ||
+        !text_contains(value("revision-body"),"Day::Sun { 7 }") || pair.b!="Fixed result" ||
+        pair.before!=original || pair.after!=fixed || s.chat.changes[0].updated!=text_replace(original,"10",wrong) {
+        return err("The correction must show the same diff and pair, preserving the provider reply.");
+    }
+    s=dispatch(s,"revision-apply","")?;
+    if value(id)!=original || is_none(s.editing) { return err("Applied original from correction tab."); }
+    s=dispatch(s,"revision-check","")?;
+    if !visible("revision-repair") || visible("revision-apply-fixed") { return err("Missing original check."); }
+    s=dispatch(s,"revision-fix","")?;
+    set_value(id,original+"// new\n");
+    s=dispatch(s,"revision-apply-fixed","")?;
+    if value(id)!=original+"// new\n" || is_none(s.editing) { return err("Overwrote a recent edit."); }
+    set_value(id,original);
+    s=revision_check_events(s,time.monotonic_ms());
+    s=dispatch(s,"revision-apply-fixed","")?;
+    if value(id)!=original || visible("revision-fix") || is_none(s.editing) {
+        return err("Stale correction fell back to the original proposal.");
+    }
+    s=wait_edit_check(dispatch(s,"revision-recheck","")?,"errors")?;
+    s=dispatch(s,"revision-fix","")?;
+    s=dispatch(s,"revision-none","")?;
+    if visible("revision-fix") || visible("revision-apply-fixed") { return err("Stale correction after deselecting."); }
+    s=dispatch(s,"revision-all","")?;
+    s=wait_edit_check(dispatch(s,"revision-check","")?,"errors")?;
+    s=dispatch(s,"revision-fix","")?;
+    s=dispatch(s,"revision-apply-fixed","")?;
+    if value(id)!=fixed || fs.read_text_bounded(main,4096)?!=original || s.chat.job!=0 ||
+        is_some(s.editing) || list_len(s.chat.changes)!=0 { return err("Apply fixed edit must affect the tab only."); }
+    set_value(id,original);
+    s=pump(s,100)?;
+    print("ok  held proposal, local compiler fix, stale clicks, recheck and explicit unsaved application");
     ok(s)
 }
 

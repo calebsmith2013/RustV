@@ -653,10 +653,12 @@ fn main() { let ch: task.Channel = loop {}; }
         assert not result, result
         # A proposal is a private alternate buffer, including other live
         # files. It must neither publish errors nor overwrite the overlay.
-        def check_edit(text, version=1, error=None, target=uri):
-            return ask("rustv/checkEdit", dict(textDocument=dict(uri=target, version=version), text=text), error=error)
+        def check_edit(text, version=1, error=None, target=uri, **options):
+            return ask("rustv/checkEdit", dict(textDocument=dict(uri=target, version=version), text=text, **options), error=error)
 
         check_edit(src, version=0, error=-32602)
+        check_edit(src, includeFix="true", error=-32602)
+        assert "fix" not in check_edit(src, includeFix=True)
         check_edit(src, target=day.as_uri(), error=-32602)
         check_edit("use rust external; " + src, error=-32602)
         failure = src.replace("day.score(total)", "day.score(absent)")
@@ -1705,12 +1707,27 @@ fn local(int site) { site.query(code); }
         preview = check_edit(bad, version=130)
         issue = preview["after"]["items"][0]["diagnostic"]
         assert 'w.Status::Found { ... }' in issue["message"] and "trailing comma" in issue["message"], issue
+        # Recovery must keep east.config and west.config distinct. A
+        # spurious duplicate from either dependency would hide this fix.
+        assert preview["after"]["total"] == 1, preview
+        assert "fix" not in preview and check_edit(bad, version=130, includeFix=False) == preview
+        previous = list(pending)
+        verified = check_edit(bad, version=130, includeFix=True)
+        fix = verified.pop("fix")
+        assert verified == preview and "w.Status" in fix["title"], (verified, fix)
+        # Correcting the syntax can uncover a type error hidden by the first diagnostic.
+        hidden = bad.replace("200,", '"wrong",')
+        blocked = check_edit(hidden, version=130, includeFix=True)
+        assert blocked["after"]["total"] == 1 and "fix" not in blocked, blocked
+        assert check_edit(clean, version=130, includeFix=True)["after"]["total"] == 0
+        assert not [r for r in pending[len(previous):] if r.get("params", {}).get("diagnostics")], pending[len(previous):]
         assert feature("codeAction", context=dict(diagnostics=[issue])) == []
         edit(131, bad)
         errors = diagnostics(131)
         actions = feature("codeAction", context=dict(diagnostics=errors))
         assert len(actions) == 1, (errors, actions)
         change, = actions[0]["edit"]["changes"][uri]
+        assert change == fix["edit"], (change, fix)
         assert change == dict(newText=right, range=dict(start=position(bad, "w.Status.Found"),
                                                        end=position(bad, "204,", 4))), change
         edit(132, clean)

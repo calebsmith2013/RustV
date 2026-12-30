@@ -86,3 +86,32 @@ fn test_editor_action_edits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_proposal_fix() -> result<unit> {
+    trials(|n| {
+        let decode=|wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let header="{\"source\":\"RustV\",\"message\":\"wrong\",\"range\":{"+
+            "\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":3}}";
+        let plain=decode(header+"}")?;
+        let bound=decode(header+",\"code\":\"E0277\"}")?;
+        let typed=decode(header+",\"code\":\"E0308\"}")?;
+        test.equal(editor_action_code(bound),"E0277");
+        test.equal(editor_action_code(typed),"E0308");
+        test.equal(editor_action_code(plain),"");
+        let title="Correct "+int_text(n);
+        let expected=some(",\"fix\":{\"title\":"+editor_quote(title)+",\"edit\":{\"range\":{},\"newText\":\"ok\"}}");
+        let fix=|item,start,finish,body,accept| editor_proposal_fix(item,"bad",10,1,
+            |line,col| col,|i| 0,|i| 3,
+            |i,j| some((title,0,3,"ok")),|i,m| some((title,start,finish,body)),
+            |a,b| "{}",|updated| accept && updated=="ok");
+        test.equal(fix(plain,0,3,"ok",true),expected);
+        test.equal(fix(typed,0,3,"ignore",true),expected);
+        test.equal(fix(bound,0,3,"ok",true),none::<text>());
+        test.equal(fix(plain,0,3,"ok",false),none::<text>());
+        test.equal(fix(plain,0,4,"ok",true),none::<text>());
+        test.equal(fix(plain,0,0,"ok",true),none::<text>());
+        test.equal(fix(plain,0,3,"bad",true),none::<text>());
+        test.equal(fix(DriverValue::Null,0,3,"ok",true),none::<text>());
+        ok(())
+    })
+}

@@ -151,6 +151,7 @@ pub(crate) fn collect<S: AsRef<str>>(
     mut failure: Failure,
     sources: &[(&Path, S)],
     report: Option<&Report>,
+    project: &super::Libraries,
 ) -> String {
     let mut errors = vec![message];
     let Ok(mut files) = sources
@@ -169,7 +170,12 @@ pub(crate) fn collect<S: AsRef<str>>(
         if !failure.isolate(&mut files[i]) {
             break;
         }
-        let mut check = options(true);
+        // Reparse with fresh declarations, retaining the same package
+        // identities and target rules even when names overlap.
+        let mut check = options(project.host_declarations);
+        check.ownership = project.ownership.clone();
+        check.target = project.target;
+        check.synchronous = project.synchronous;
         let Err(more) = super::super::compile_pass(sources, &mut check, files.clone(), report)
         else {
             break;

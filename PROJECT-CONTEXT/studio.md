@@ -484,6 +484,13 @@ both the editor and terminal on a desktop keyboard.
   polling and use bounded `issue_context` text for each side of the
   comparison. Test `test_edit_check_report` and
   `proposal_check_tests` with `make check-ide-desktop`.
+  Studio requests `includeFix`. In `proposals.rv` convert the returned
+  UTF-16 span against the proposal, then locate it wholly inside one
+  selected replacement using scalar lengths. Revalidate all replacements
+  against the original. `reviewed_revision` serves both Side by side
+  and explicit application. Keep the correction button separate so a
+  stale click cannot apply the failed original. Exercise
+  `test_checked_correction` and `proposal_correction_checks`.
   Opt-in Edit policy **Apply if clean** reuses this check. In
   `checked_apply.rv` keep the request ID, deadline, open versions and
   source stamps with the sending chat, including when it moves into a

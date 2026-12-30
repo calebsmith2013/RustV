@@ -122,6 +122,16 @@ fn revision_message(text message, bool error) {
     class("revision-caption","error",error);
 }
 
+fn reviewed_revision(Service server, EditReview review, Revision edit) -> result<Revision> {
+    let source=unbox(review.version);
+    let proposal=selected_edits(source,edit,review.selected)?;
+    if review.page!="fix" { return ok(proposal); }
+    if review.check.state!="errors" || !revision_current(server,review.check) {
+        return err("Open tabs changed. Check this selection again.");
+    }
+    corrected_revision(source,proposal,unbox(review.check.report))
+}
+
 fn draw_revision(EditReview current, Revision edit) {
     let total=list_len(current.lines);
     let count=list_len(current.selected);
@@ -174,6 +184,26 @@ fn draw_revision(EditReview current, Revision edit) {
             if current.check.state!="" {
                 let report=unbox(current.check.report);
                 if current.page=="check" { set_value("revision-body",report.details); }
+                if current.check.state=="errors" && (current.page=="check" || current.page=="fix") && is_some(report.fix) {
+                    if let ok(repaired)=corrected_revision(version,prepared,report) {
+                        show("revision-fix",true);
+                        tip("revision-fix",repaired.summary+"   ·   No new request to the assistant");
+                        class("revision-repair","primary",false);
+                        class("revision-repair","quiet",true);
+                        if current.page=="fix" {
+                            set_diff("revision-body",change_preview(DiskChange(current.file,"Modified",version,repaired.updated)));
+                            revision_message("Check passed   ·   "+repaired.summary,false);
+                            enable("revision-apply-fixed",true);
+                            return;
+                        }
+                    }
+                }
+                if current.page=="fix" {
+                    revision_message("The local fix is no longer available. Check again.",true);
+                    enable("dual-open",false);
+                    set_value("revision-body",report.details);
+                    return;
+                }
                 revision_message(report.summary,report.failed);
             } else { revision_message("One undo   ·   Save separately with Ctrl+S",false); }
             enable("revision-apply",true);
@@ -240,6 +270,8 @@ fn open_revision(mut Studio s) -> Studio {
     button("revision-tabs","revision-check","Check","section compact","object-select",
         "Check selected RustV changes without applying them   Ctrl+Enter");
     button("revision-tabs","revision-recheck","","quiet icon small-icon","view-refresh","Check again   Ctrl+Enter");
+    button("revision-tabs","revision-fix","Preview fix","section compact accent","object-select",
+        "Review a correction checked by the local compiler");
     button("revision-tabs","revision-repair","Draft fix","primary compact","chat-message-new",
         "Attach the selected edits and compiler report to an unsent draft");
     sheet_keys("revision-sheet",[("<Control>Return","revision-check")]);
@@ -250,6 +282,8 @@ fn open_revision(mut Studio s) -> Studio {
     label("revision-actions","revision-caption","","caption",true);
     button("revision-actions","revision-close","Cancel","outline","","Keep the suggestion for later   Esc");
     button("revision-actions","revision-apply","Apply selected","primary");
+    // A queued click on the correction must never apply the original when a report goes stale.
+    button("revision-actions","revision-apply-fixed","Apply fixed edit","primary");
     s.editing=some(box(review));
     draw_revision(review,edit);
     focus("revision-close");
@@ -261,7 +295,7 @@ fn confirm_revision(Studio s, EditReview current) -> result<Studio> {
     if current.blocked!="" { return err(current.blocked); }
     let contents=revision_text(s.editor,current.file)?;
     if contents!=unbox(current.version) { return err("The tab changed again. Reopen the edit to review it."); }
-    let prepared=selected_edits(contents,s.chat.changes[0],current.selected)?;
+    let prepared=reviewed_revision(s.server,current,s.chat.changes[0])?;
     check_layout_revision(s,current.file,prepared.updated)?;
     ok(insert_revision(s,prepared,true))
 }
@@ -274,12 +308,13 @@ fn revision_action(mut Studio s, text action) -> Studio {
         append_styled("answer","Discarded the suggestion for "+pending.file+".\n\n","event");
         return clear_revision(s);
     }
-    if action=="revision-apply" {
+    if action=="revision-apply" || action=="revision-apply-fixed" {
+        if (pending.page=="fix")!=(action=="revision-apply-fixed") { return s; }
         match confirm_revision(s,pending) {
             ok(done) { return done; }
             err(why) {
                 revision_message(why,true);
-                enable("revision-apply",false);
+                enable(action,false);
                 return s;
             }
         }
@@ -295,6 +330,14 @@ fn revision_action(mut Studio s, text action) -> Studio {
         return check_revision(s,pending,action=="revision-recheck");
     }
     let mut review=pending;
+    if action=="revision-fix" {
+        if !visible("revision-fix") || review.check.state!="errors" { return s; }
+        if !revision_current(s.server,review.check) {
+            return revision_check_events(s,0);
+        }
+        review.page=if pending.page=="fix" { "check" } else { "fix" };
+        return show_revision_check(s,review);
+    }
     if let some(raw)=text.strip_prefix(action,"revision-item:") {
         let target="revision-toggle:"+raw;
         set_value(target,if value(target)=="1" { "0" } else { "1" });
@@ -314,7 +357,7 @@ fn revision_action(mut Studio s, text action) -> Studio {
         if review.selected==selected { return s; }
         review.selected=selected;
         review.check=empty_revision_check();
-        if review.page=="check" { review.page="changes"; }
+        if review.page=="check" || review.page=="fix" { review.page="changes"; }
     }
     s.editing=some(box(review));
     draw_revision(review,s.chat.changes[0]);

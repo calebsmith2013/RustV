@@ -71,15 +71,44 @@ fn editor_action_token(int size, int start, int end, fn(int) -> int at, fn(int) 
     none()
 }
 
+fn editor_action_code(DriverValue item) -> text {
+    match editor_field(item,"code") {
+        ok(DriverValue::Text(name)) { name }
+        _ { "" }
+    }
+}
+
+// A provider's draft has no published diagnostics. Work only from the
+// isolated compiler's single issue. Never expand a bound or add an
+// import outside the changed code. A potential fix must pass a third
+// check against exactly the same snapshot before it is offered.
+fn editor_proposal_fix(DriverValue item, text source, int maximum, int size,
+                       fn(int,int) -> int offset, fn(int) -> int at, fn(int) -> int finish,
+                       fn(int,DriverValue) -> option<(text,int,int,text)> semicolon,
+                       fn(int,text) -> option<(text,int,int,text)> suggestion,
+                       fn(int,int) -> text range, mut fn(text) -> bool passes) -> option<text> {
+    let (message,a,b,c,d)=editor_action_key(item,maximum)?;
+    let i=editor_action_token(size,offset(a,b),offset(c,d),at,finish)?;
+    let fix=match editor_action_code(item) {
+        "E0277" { return none(); }
+        "E0308" { semicolon(i,item) }
+        _ { suggestion(i,message) }
+    };
+    let (title,start,end,replacement)=fix?;
+    if start>=end || end-start>32768 || utf8.byte_len(replacement)>32768 ||
+        title=="" || utf8.byte_len(title)>256 { return none(); }
+    let updated=editor_apply(source,[(start,end,replacement)])?;
+    if updated==source || !passes(updated) { return none(); }
+    some(",\"fix\":{\"title\":"+editor_quote(title)+",\"edit\":{\"range\":"+range(start,end)+
+        ",\"newText\":"+editor_quote(replacement)+"}}")
+}
+
 // Mark a bound change as non-preferred. Its effect can extend beyond
 // the current call site even when it resolves this diagnostic.
 fn editor_action_edit(text uri, DriverValue item, fn() -> option<(text,text,text)> bound,
                       fn() -> option<(text,text,text)> semicolon,
                       fn() -> option<(text,text,text)> suggestion) -> option<text> {
-    let code = match editor_field(item,"code") {
-        ok(DriverValue::Text(name)) { name }
-        _ { "" }
-    };
+    let code = editor_action_code(item);
     let preferred = code!="E0277";
     let edit = if !preferred { bound() } else if code=="E0308" { semicolon() } else { suggestion() };
     let (title,span,replacement) = edit?;
