@@ -19,12 +19,25 @@ fn test_rust_source_boundary() -> result<unit> {
 fn test_tracked_directories() -> result<unit> {
     let paths = ["stdlib/lantern", "core/ui/panel.rv", "core/ui/model.rv",
                  ".github/workflows/check.yml", "docs with spaces/notes.md", "VERSION", ""];
-    let expected = [".github/README.md", ".github/workflows/README.md", "README.md",
+    let expected = [".github/CHECKS.md", ".github/workflows/README.md", "README.md",
                     "core/README.md", "core/ui/README.md", "docs with spaces/README.md", "stdlib/README.md"];
     test.expect(required_guides(paths)? == expected, "only tracked parent directories");
     for path_name in ["../outside", "/absolute", "./name", "core//ui.rv", "docs/"] {
         test.expect(is_err(required_guides([path_name])), "reject malformed relative paths");
     }
+    ok(())
+}
+
+// Keep the project guide visible while validating the workflow guide separately.
+fn test_repository_home() -> result<unit> {
+    let guides = [".github/CHECKS.md", ".github/workflows/README.md", "README.md"];
+    test.equal(required_guides(guides)?, guides);
+    test.expect(tracked_link("README.md", ".github/", set_from(guides)), "checks directory");
+    test.expect(tracked_link(".github/CHECKS.md", "workflows/", set_from(guides)), "workflow link");
+    for name in ["README.md", "Readme.rst", "readme", "README.markdown"] {
+        test.expect(is_err(required_guides([".github/" + name])), "would shadow the project README");
+    }
+    test.expect(is_ok(required_guides(["examples/.github/README.md"])), "nested repository metadata");
     ok(())
 }
 

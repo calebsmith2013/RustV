@@ -10,6 +10,12 @@ fn rust_outside_bootstrap(text file) -> bool {
     text.ends_with(text.ascii_lower(file), ".rs") && !text.starts_with(file, "bootstrap/")
 }
 
+// GitHub displays a README directly inside .github ahead of the root guide.
+fn guide_name(text prefix) -> text {
+    if prefix == ".github/" { return ".github/CHECKS.md"; }
+    prefix + "README.md"
+}
+
 // A gitlink counts as an entry in its parent's directory. Each project
 // checks its own tree, including documentation-only folders.
 fn required_guides(list<text> paths) -> result<list<text>> {
@@ -20,9 +26,15 @@ fn required_guides(list<text> paths) -> result<list<text>> {
         if list_contains(parts, "") || list_contains(parts, ".") || list_contains(parts, "..") {
             return err("Expected repository-relative file names.");
         }
+        if list_len(parts) == 2 && parts[0] == ".github" {
+            let stem = text.ascii_lower(text_split(parts[1], ".")[0]);
+            if stem == "readme" {
+                return err("Use .github/CHECKS.md so GitHub displays the project README.");
+            }
+        }
         let mut prefix = "";
         for part in parts {
-            set_insert(guides, prefix + "README.md");
+            set_insert(guides, guide_name(prefix));
             prefix += part + "/";
         }
     }
@@ -94,5 +106,5 @@ fn tracked_link(text guide, text link, set<text> inventory) -> bool {
     }
     let name = text_join(parts,"/");
     if name=="" { return set_contains(inventory,"README.md"); }
-    set_contains(inventory,name) || set_contains(inventory,name+"/README.md")
+    set_contains(inventory,name) || set_contains(inventory,guide_name(name+"/"))
 }

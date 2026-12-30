@@ -549,6 +549,7 @@
 
 ### Fixed
 
+- GitHub now displays the [RustV introduction](README.md) on the repository homepage. The [checks guide](.github/CHECKS.md) still links to local verification and the workflow files.
 - The offline manual includes the public [AWS-LC source notice](stdlib/aws_lc_driver/NOTICE.txt) linked from the toolchain guide. This fixes a documentation build failure affecting `make developer-kit-manual`.
 - Linux service and developer SDKs honor `SSL_CERT_DIR` for HTTPS, including directories with non-UTF-8 names. Explicit paths replace default roots. Unset `SSL_CERT_DIR` for applications intended to trust only `SSL_CERT_FILE`.
 - Application bundles, library archives and playground exports reject reserved Windows device names with superscript digits. The playground also rejects `CONIN$`, `CONOUT$`, `COM0`, `LPT0` and device names padded with whitespace before the extension. [Rename these files](docs/application-bundles.md) before distributing a project.

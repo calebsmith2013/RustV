@@ -5,7 +5,9 @@ their guides first. The checker reads the working copies of paths listed
 in the index, including files under hidden, tracked directories.
 
 - [guides.rv](guides.rv) requires a readable, nonempty `README.md` in each
-  tracked directory. It flags tracked `.rs` files outside the top-level
+  tracked directory except `.github/`. Its [checks guide](../../.github/CHECKS.md)
+  has a different name because GitHub gives a README there priority over
+  the project homepage. The checker flags tracked `.rs` files outside the top-level
   `bootstrap/` directory and expects exactly one relative link per module guide in
   [the API index](../../docs/api/README.md). A submodule's own repository
   maintains the guides below its root. The checker resolves single-line
