@@ -1110,6 +1110,8 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
     })
 }
 
+// Top-level names use the checkout root directly. Keep a nested parent
+// pinned so a concurrent rename cannot redirect creation or rollback.
 #[cfg(target_os = "linux")]
 fn checkout_leaf(&Path root, &[u8] key) -> result<(option<CheckoutParent>,PathBuf), text> {
     let relative = Path::new(stored_git_name(key).ok_or("invalid Git checkout path")?);
