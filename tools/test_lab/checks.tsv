@@ -2912,6 +2912,7 @@ Integrity	compiler.backend_labels	test_backend_words	compiler.backend_word compi
 Integrity	compiler.backend_labels	test_backend_spelling	compiler.backend_spelling compiler.backend_marker	Consume nested backend wrappers on valid character boundaries
 Integrity	compiler.backend_labels	test_backend_label	compiler.backend_label	Limit identifier rewriting to paired and trailing code fragments
 Integrity	compiler.backend_labels	test_backend_hint	compiler.backend_hint	Keep numeric and propagation hints ordered for mismatched types
+Integrity	compiler.backend_excerpts	test_backend_trace	compiler.trace_split compiler.trace_record compiler.trace_group compiler.trace_borrows compiler.trace_named compiler.trace_closures	Locate repeated children in source order and preserve their byte spans through borrowing, named calls and inferred closures
 Integrity	compiler.backend_excerpts	test_backend_offset	compiler.backend_offset	Match whole identifiers and real source semicolons inside a generated span
 Integrity	compiler.backend_excerpts	test_backend_window	compiler.backend_window compiler.backend_excerpt	Clip both sides on Unicode boundaries while retaining original offsets
 Integrity	compiler.backend_excerpts	test_backend_visible	compiler.backend_visible compiler.backend_excerpt	Mark combining characters and controls without shifting tab indentation

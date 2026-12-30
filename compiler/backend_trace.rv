@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each fragment ends with its enclosing span. Within a fragment, prefer
+// the innermost matching range. Generated offsets are UTF-8 byte offsets.
+use std text as utf8;
+copy struct TraceRange(int start, int end, int first, int last);
+struct TraceChunk(text rendered, list<TraceRange> spans);
+
+// Completed fragments are ordered by their outer source token. They can
+// have the same first token, for example the setup and use of a named call.
+fn trace_split(int count, int first, fn(int) -> int start) -> int {
+    let mut lo=0;
+    let mut hi=count;
+    while lo<hi {
+        let mid=lo+(hi-lo)/2;
+        if start(mid)<first { lo=mid+1; }
+        else { hi=mid; }
+    }
+    lo
+}
+
+// Match each child once in source order. The driver searches borrowed
+// fragments and reports a relative byte offset, width and inner spans.
+// An unmatched child falls back to the enclosing expression's range.
+fn trace_record(int count, int first, int last, int width, fn(int) -> int start,
+                fn(int,int) -> option<(int,int,list<TraceRange>)> find) -> option<(int,list<TraceRange>)> {
+    if first>=last || width==0 { return none(); }
+    let index = trace_split(count,first,start);
+    let mut cursor=0;
+    let mut spans=list<TraceRange>();
+    for i in index..count {
+        let some((skip,size,children)) = find(i,cursor) else { continue; };
+        let base = cursor+skip;
+        for span in children {
+            push(spans,TraceRange(base+span.start,base+span.end,span.first,span.last));
+        }
+        cursor=base+size;
+    }
+    push(spans,TraceRange(0,width,first,last));
+    some((index,spans))
+}
+
+// The small setup and argument groups of a named call are already in
+// memory. Use the same range calculation as for the outer source buffer.
+fn trace_group(mut list<TraceChunk> parts, int first, int last, text rendered) -> list<TraceChunk> {
+    let result=trace_record(list_len(parts),first,last,utf8.byte_len(rendered),|i| {
+        let spans=parts[i].spans;
+        spans[list_len(spans)-1].first
+    },|i,at| {
+        let word=parts[i].rendered;
+        let some(skip)=utf8.find(rendered[at..],word) else { return none(); };
+        some((skip,utf8.byte_len(word),parts[i].spans))
+    });
+    if let some((index,spans))=result {
+        list_truncate(parts,index);
+        push(parts,TraceChunk(rendered,spans));
+    }
+    parts
+}
+
+// Direct reads borrow simple places. Leave the index untouched when the
+// generated expression still contains the original cloned argument.
+fn trace_borrows(mut list<TraceChunk> parts, int first, text output) -> list<TraceChunk> {
+    let mut i=list_len(parts);
+    while i>0 {
+        i-=1;
+        let child=parts[i];
+        if list_len(child.spans)!=1 || child.spans[0].first<first { break; }
+        if text_contains(output,child.rendered) { continue; }
+        let some(inner) = utf8.strip_prefix(child.rendered,"Clone::clone(") else { continue; };
+        let some(place) = utf8.strip_suffix(inner,")") else { continue; };
+        let parent=child.spans[0];
+        parts[i]=TraceChunk(place,[TraceRange(0,utf8.byte_len(place),parent.first,parent.last)]);
+    }
+    parts
+}
+
+// Separate the initializers in source order from the uses in parameter
+// order. Inline callbacks keep their child ranges. Omitted defaults take
+// their location from the whole argument list.
+fn trace_named(mut list<TraceChunk> parts, int first, int last, list<int> order,
+               text setup, list<text> values) -> list<TraceChunk> {
+    let index=trace_split(list_len(parts),first,|i| {
+        let spans=parts[i].spans;
+        spans[list_len(spans)-1].first
+    });
+    if list_len(parts)-index!=list_len(order) { return parts; }
+    let mut initial=list<TraceChunk>();
+    let mut slots=[none::<TraceChunk>();list_len(values)];
+    for i,position in order {
+        let child=parts[index+i];
+        let code=values[position];
+        if child.rendered==code { slots[position]=some(child); }
+        else {
+            let span=child.spans[list_len(child.spans)-1];
+            push(initial,child);
+            slots[position]=some(TraceChunk(code,[TraceRange(0,utf8.byte_len(code),span.first,span.last)]));
+        }
+    }
+    list_truncate(parts,index);
+    let mut arguments=list<TraceChunk>();
+    for slot in slots { if let some(item)=slot { push(arguments,item); } }
+    let call=text_join(values,",");
+    let before=trace_group(initial,first,last,setup);
+    let after=trace_group(arguments,first,last,call);
+    list_extend(parts,before);
+    list_extend(parts,after);
+    parts
+}
+
+fn trace_closures(mut list<TraceChunk> parts, list<text> resolved) -> list<TraceChunk> {
+    for i in 0..list_len(parts) {
+        if !text_contains(parts[i].rendered,"\0") { continue; }
+        let (code,changes)=patch_closures(parts[i].rendered,resolved);
+        let mut spans=list<TraceRange>();
+        for span in parts[i].spans {
+            push(spans,TraceRange(closure_position(changes,span.start),closure_position(changes,span.end),
+                                  span.first,span.last));
+        }
+        parts[i]=TraceChunk(code,spans);
+    }
+    parts
+}

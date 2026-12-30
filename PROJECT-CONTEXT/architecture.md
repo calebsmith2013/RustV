@@ -179,7 +179,7 @@ Discover direct links before checking bodies in any source file. `bootstrap/supe
 
 `Shape::parse` stores a function's inputs followed by its output in one `fn` term. A zero-argument function still has a result slot. `Graph::closure` reserves its expected type before parsing the body so return errors point inside the closure. A generic call or subscript may yield a function that is still unresolved. `Types::callable` and `Types::input` project its result and inputs in source order. Keep the projection cases in `compiler/inference.rv` and the seed in `bootstrap/inference.rs` in sync. Run `python3 tests/stages/inference.py`, `python3 tests/stages/function_values.py` and `python3 tests/compiler/lsp.py` for call sites, argument counts and edits in unsaved buffers.
 
-After the final graph solve, `bootstrap/closure_bindings.rs` lends term names and children to `compiler/closure_hints.rv`. The Rust seed keeps its independent implementation in `bootstrap/closure_types.rs`. Share the 256-node allowance across all inputs of one closure, visit arguments in order and check arity before requesting child IDs. The seed and `compiler/closure_types.rv` retain partial structure around opaque leaves. When replacing NUL-delimited parameter markers, record each original and replacement byte end. `bootstrap/diagnostics.rs` applies the last edit ending at or before each span boundary, including nested calls and reordered named arguments. This supports field access inside a closure even if only a later generic call establishes the receiver type. Run `python3 tests/stages/closure_types.py`.
+After the final graph solve, `bootstrap/closure_bindings.rs` lends term names and children to `compiler/closure_hints.rv`. The Rust seed keeps its independent implementation in `bootstrap/closure_types.rs`. Share the 256-node allowance across all inputs of one closure, visit arguments in order and check arity before requesting child IDs. The seed and `compiler/closure_types.rv` retain partial structure around opaque leaves. When replacing NUL-delimited parameter markers, record each original and replacement byte end. `trace_closures` applies the last edit ending at or before each span boundary, including nested calls and reordered named arguments. This supports field access inside a closure even if only a later generic call establishes the receiver type. Run `python3 tests/stages/closure_types.py`.
 
 Stored native closures need a sendable future. For a trait with a direct or inherited `send` bound, `bootstrap/parser.rs` and `bootstrap/function_values.rs` emit that guarantee for both required and default methods. A bound only on the caller's type parameter covers the value alone. Synchronous output has no future.
 
@@ -407,9 +407,7 @@ text, boolean and null operations aligned with the conversions in
 preserves argument type checks. Other calls and registered callbacks
 continue to use the original async functions.
 
-When a call borrows places directly, use `Trace::borrow_arguments` in
-`bootstrap/diagnostics.rs` to match the borrowed expressions to their
-original argument spans. Apply it only after deciding to borrow the
+`compiler/backend_trace.rv` groups child spans in source order, matching each rendered argument after the previous one. `bootstrap/trace_binding.rs` lends the original parent and child strings for the search. Return only the range list and prefix length so matching a child never copies the source buffer. Named calls keep a separate group for initializers and arguments. When a call borrows places directly, use `Trace::borrow_arguments` to match the borrowed expressions to their original argument spans. Apply it only after deciding to borrow the
 arguments. The source map must handle identical fields separately
 without changing generated code. Run `python3 tests/compiler/diagnostics.py`.
 

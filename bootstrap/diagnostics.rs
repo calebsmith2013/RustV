@@ -21,12 +21,22 @@ struct Fragment {
     spans: Vec<Span>,
 }
 
+#[cfg(rv_scanner)]
+#[path = "trace_binding.rs"]
+mod trace_binding;
+#[cfg(rv_scanner)]
+pub(super) use trace_binding::Trace;
+
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 pub(super) struct Trace {
     pending: Vec<Fragment>,
 }
 
+#[cfg(not(rv_scanner))]
 impl Trace {
+    fn finish(mut self) -> Option<Fragment> { self.pending.pop() }
+
     // Late callback types can resize parameter lists. Retain the original
     // source ranges for the callback body and every expression after it.
     pub(super) fn resolve_inputs(&mut self, inputs: &super::semantic_types::Inputs) {
@@ -157,7 +167,7 @@ impl Sources {
         code: &str,
     ) {
         trace.record(0..starts.len(), code);
-        if let Some(unit) = trace.pending.pop() {
+        if let Some(unit) = trace.finish() {
             self.files.push(File {
                 path: path.to_owned(),
                 source: source.into(),

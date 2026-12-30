@@ -58,3 +58,58 @@ fn test_backend_visible() -> result<unit> {
         ok(())
     })
 }
+
+fn test_backend_trace() -> result<unit> {
+    trials(|n| {
+        let base=n%50+2;
+        let leaf=|code,at| TraceChunk(code,[TraceRange(0,text.byte_len(code),at,at+1)]);
+        let prefix=leaf("head",1);
+        let children=[prefix,leaf("x",base),leaf("gone",base+1),leaf("x",base+2)];
+        let source="λ(x,x)";
+        let last=base+4;
+        test.equal(trace_split(4,base,|i| children[i].spans[0].first),1);
+        test.equal(trace_split(4,0,|i| children[i].spans[0].first),0);
+        test.equal(trace_split(4,last,|i| children[i].spans[0].first),4);
+        for (end,code) in [(last,""),(base,"body")] {
+            let same=trace_group(children,base,end,code);
+            test.equal(list_len(same),4);
+        }
+        let parts=trace_group(children,base,last,source);
+        let some((start,matched))=trace_record(2,base,last,7,|i| base,|i,at| {
+            some((if i==0 { 3 } else { 1 },1,children[1+i*2].spans))
+        }) else { return err("borrowed trace"); };
+        test.equal((start,list_len(matched),matched[1].start),(0,3,5));
+        test.equal(list_len(parts),2);
+        let spans=parts[1].spans;
+        test.equal(list_len(spans),3);
+        test.equal((spans[0].start,spans[0].end,spans[0].first),(3,4,base));
+        test.equal((spans[1].start,spans[1].end,spans[1].first),(5,6,base+2));
+        test.equal((spans[2].start,spans[2].end,spans[2].last),(0,7,last));
+        let field="Clone::clone(&item)";
+        let index="Clone::clone(&i)";
+        let reads=trace_borrows([prefix,leaf(field,base),leaf(index,base+1),leaf("extra",base+2),
+                                 leaf("Clone::clone(",base+3)],base,index);
+        test.equal(reads[1].rendered,"&item");
+        test.equal(reads[1].spans[0].end,5);
+        test.equal(reads[2].rendered,index);
+        test.equal(reads[3].rendered,"extra");
+        test.equal(reads[4].rendered,"Clone::clone(");
+        test.equal(trace_borrows(parts,0,"")[1].rendered,source);
+        let ordered=trace_named([prefix,leaf("call()",base),leaf("x",base+1)],base,last,
+                                [2,0],"let q=call();",["x","0","q"]);
+        test.equal(list_len(ordered),3);
+        test.equal(ordered[1].rendered,"let q=call();");
+        test.equal(ordered[2].rendered,"x,0,q");
+        test.equal(ordered[1].spans[0].start,6);
+        test.equal(ordered[2].spans[0].first,base+1);
+        test.equal(ordered[2].spans[1].first,base);
+        test.equal(ordered[2].spans[1].start,4);
+        test.equal(list_len(trace_named(children,base,last,[0],"",["x"])),4);
+        let marker="f(\0rv_args0\0)";
+        let patched=trace_closures([prefix,leaf(marker,base)],["ar: λ"]);
+        test.equal(patched[0].rendered,"head");
+        test.equal(patched[1].rendered,"f(ar: λ)");
+        test.equal(patched[1].spans[0].end,9);
+        ok(())
+    })
+}

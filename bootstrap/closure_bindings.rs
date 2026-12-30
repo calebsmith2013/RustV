@@ -4,7 +4,7 @@
 use super::super::{
     inference::{root, Graph, Id},
     scanner::{
-        rv_closure_position, rv_closure_results, rv_patch_closures, rv_register_closure,
+        rv_closure_results, rv_patch_closures, rv_register_closure,
         rv_ClosureRequest as Request, rv_ClosureShape, RvList,
     },
 };
@@ -57,12 +57,13 @@ impl Inputs {
         self.resolved.as_ref().is_none_or(|rows| rows.as_slice().is_empty())
     }
 
-    pub(crate) fn apply(&self, text: &mut String) -> Option<impl Fn(usize) -> usize> {
-        if !text.contains('\0') { return None; }
-        let resolved = self.resolved.as_ref()?;
-        let (code, edits) = rv_patch_closures(std::mem::take(text), resolved.clone());
-        *text = code;
-        if edits.as_slice().is_empty() { return None; }
-        Some(move |pos| rv_closure_position(edits.clone(), pos as u64) as usize)
+    pub(crate) fn resolved(&self) -> Option<RvList<String>> {
+        self.resolved.clone()
+    }
+
+    pub(crate) fn apply(&self, text: &mut String) {
+        if let Some(rows) = self.resolved() {
+            *text = rv_patch_closures(std::mem::take(text), rows).0;
+        }
     }
 }
