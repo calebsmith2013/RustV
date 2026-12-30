@@ -406,6 +406,11 @@ def snapshot_files(root):
     # The native adapter generator runs inside the frozen Make build.
     # Edits to its transform must invalidate reports made with older code.
     yield root / "bootstrap/native_builder.rs"
+    # Rebuild the host recipe from this copy. A change to the engine
+    # itself also invalidates reports with unchanged RustV probe names.
+    yield root / "bootstrap/native_build.rs"
+    yield root / "tools/sqlite_build.rv"
+    yield root / "stdlib/sqlite_driver/sqlite3.c.xz"
     yield from (root / "tests/contracts").rglob("*.rv")
     for name in contract_winhttp.ANDROID_JAVA:
         yield root / name

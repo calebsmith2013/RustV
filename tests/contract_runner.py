@@ -391,6 +391,9 @@ for name, path in contract_coverage.SYSTEM_ADAPTERS.items():
     assert outputs[name] == [path] and name in contract_coverage.STANDALONE_OUTPUTS
 assert outputs["rustv_std.rs"] == ["stdlib/lib.rv"]
 assert outputs["rustv_sdk.rs"] == ["stdlib/sdk.rv"]
+assert outputs["rustv_sqlite_build.rs"] == ["tools/sqlite_build.rv"]
+assert outputs["sqlite_build.rs"] == ["core/database/sqlite_build.rv"]
+assert {"rustv_sqlite_build.rs", "sqlite_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["http_component.rs"] == ["stdlib/http_component.rv"]
 assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]
 assert outputs["http_listener.rs"] == ["stdlib/modules/http/http_listener.rv"]
@@ -2152,6 +2155,8 @@ fn test_fixed() -> bool { "trials(" != "" }
     for path in rules:
         assert (frozen / path).read_bytes() == (ROOT / path).read_bytes()
     generator = [Path("bootstrap/native_builder.rs"),
+                 Path("bootstrap/native_build.rs"), Path("tools/sqlite_build.rv"),
+                 Path("stdlib/sqlite_driver/sqlite3.c.xz"),
                  *(p.relative_to(ROOT) for p in sorted((ROOT / "tools/native").glob("*.rv")))]
     assert Path("tools/native/lower.rv") in generator
     for path in generator:
@@ -2227,7 +2232,15 @@ fn test_fixed() -> bool { "trials(" != "" }
     original = sink.read_text(encoding="utf-8")
     sink.write_text(original.replace("RustV trials done", "RustV snapshot done"), encoding="utf-8")
     recorder = first / "build/runtime_contract_probes.rs"
-    contract_coverage.emit_modules(first, [output, *streams, *codecs, *wrappers, blocks, recorder], sites, native=True)
+    adapter = first / "tools/sqlite_build.rv"
+    marker = "snapshot SQLite adapter"
+    adapter.write_text(adapter.read_text().replace("unsupported MSVC target", marker))
+    sqlite = first / "build/rustv_sqlite_build.rs"
+    contract_coverage.emit_modules(first, [output, *streams, *codecs, *wrappers, blocks, recorder, sqlite],
+                                   sites, native=True)
+    assert marker in sqlite.read_text() and "contract_probes::" not in sqlite.read_text()
+    assert marker not in (frozen / "tools/sqlite_build.rv").read_text()
+    adapter.write_bytes((frozen / "tools/sqlite_build.rv").read_bytes())
     assert (first / "build/native_builder.rs").is_file()
     assert (first / "build/rustv-native").is_file()
     assert "RustV snapshot done" in recorder.read_text(encoding="utf-8")

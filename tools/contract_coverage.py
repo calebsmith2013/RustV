@@ -77,7 +77,7 @@ SYSTEM_ADAPTERS = {stem + ".rs": path.relative_to(ROOT).as_posix()
 # file_identity.rs and the native publication calls through rustv_temp.
 # Cargo runs the SQLite recipe on the build host before the instrumented
 # runtime exists. Exercise its branches as direct stdlib.sqlite source tests.
-STANDALONE_OUTPUTS = {"sqlite_build.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
+STANDALONE_OUTPUTS = {"sqlite_build.rs", "rustv_sqlite_build.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
 
 def worker_environment(parent, *, timed=False):
@@ -117,6 +117,7 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   "stdlib/parquet/", "stdlib/snap/", "stdlib/zstd/", "stdlib/sqlite_driver/",
                   "stdlib/runtime/", "stdlib/prelude/", "stdlib/lib.rv", "stdlib/sdk.rv",
                   "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
+                  "tools/sqlite_build.rv",
                   # The test targets live beside their library. Count only
                   # production inputs used by the portable SDK.
                   *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))
@@ -674,13 +675,14 @@ def install_driver(build, sdk, stage):
         shutil.copy2(build / name, sdk / name)
 
 
-def compile_sdk(sdk, stage):
+def compile_sdk(sdk, stage, root=ROOT):
     """Use locked, offline dependencies in a separate Cargo target directory."""
     patched, _ = prepare_libgit2.prepare(ROOT, CACHE)
     target = CACHE / "cargo"
     # A stable, content-specific path lets Cargo reuse a matching build while
     # keeping concurrent runs with different sources independent.
     key = hashlib.sha256()
+    key.update(bytes.fromhex(sqlite_source.SOURCE))
     for file in sorted(sdk.glob("*.rs")):
         key.update(file.name.encode())
         key.update(hashlib.sha256(file.read_bytes()).digest())
@@ -696,7 +698,12 @@ def compile_sdk(sdk, stage):
             except OSError:
                 if not source.is_dir():
                     raise
-    sqlite_source.prepare(source)
+    sqlite_source.prepare(source, root / "stdlib/sqlite_driver/sqlite3.c.xz")
+    # Cargo reads the small include wrapper next to the workspace.
+    # Refuse to mix a changed wrapper with frozen generation inputs.
+    wrapper = Path("bootstrap/native_build.rs")
+    if (root / wrapper).read_bytes() != (ROOT / wrapper).read_bytes():
+        raise ValueError("SQLite build adapter changed during contract run")
     env = dict(os.environ, RUSTV_CORE_DIR=str(source), RUSTV_LIBGIT2_WORKTREE_MODES="1",
                RUSTV_GLOB_RS=str(source / "glob.rs"),
                RUSTV_TIME_RS=str(source / "time.rs"))
@@ -751,6 +758,6 @@ def measure(stage, root, detailed=False):
         # writers out until this SDK is independent, then run tests in parallel.
         with (CACHE / "build.lock").open("a+b") as guard:
             cargo_build.lock_build(guard)
-            compile_sdk(result.sdk, stage)
+            compile_sdk(result.sdk, stage, root)
             result.trial_probes = True
         yield result
