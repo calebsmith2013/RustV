@@ -1037,8 +1037,8 @@ for the target architecture. Unknown flags disable kernel file reads.
 the system for `_SC_NPROCESSORS_ONLN`. Keep this independent of process
 affinity. Check the constants against GNU and musl headers via
 `tests/programs/packages/host_linux.c` in `make check-standard`.
-The package uses system symbols directly on Linux and macOS. Other SDK
-dependencies can still pull in the `libc` crate transitively. The Unix load adapter
+The package uses system symbols directly on Linux and macOS. The SDK and
+standalone Gitbox client no longer need the `libc` crate. The Unix load adapter
 passes the count and three values to RustV. Reject partial samples, negative
 readings and nonfinite values.
 On macOS, keep the single host port and the aligned Mach output buffer in

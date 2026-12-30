@@ -31,10 +31,17 @@ fn verify(&Path path) -> io::Result<()> {
     ok(())
 }
 
+#[cfg(unix)]
+unsafe extern "C" {
+    // Match the SDK Unix process adapter and MetadataExt::uid.
+    fn geteuid() -> u32;
+}
+
+// Only run a cached worker after checking ownership and its complete contents.
 fn cache_worker() -> io::Result<PathBuf> {
     #[cfg(unix)]
     // SAFETY: geteuid takes no arguments and always returns the effective uid.
-    let uid = unsafe { libc::geteuid() };
+    let uid = unsafe { geteuid() };
     let base = env::var_os("XDG_CACHE_HOME")
         .filter(|p| Path::new(p).is_absolute())
         .map(PathBuf::from)

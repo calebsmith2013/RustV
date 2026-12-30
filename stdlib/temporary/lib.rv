@@ -15,7 +15,8 @@ mod publish { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_publish.rs")
 pub use named::NamedFile;
 pub use publish::publish_new;
 
-use file_identity::rustv as id;
+// The standalone Gitbox client embeds this crate as a private module.
+pub(crate) use file_identity::rustv as id;
 use std::{
     fs::{DirBuilder, File},
     io,

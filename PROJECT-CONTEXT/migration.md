@@ -121,7 +121,11 @@ Serde implementations. `stdlib/record_macros/` is the compiler token
 interface. Use Serde's public traits for generated visitors, including
 missing values, to avoid binding generated code to a private module
 version. Keep the [reference lock](../ports/gitbox/compat/Cargo.lock)
-independent. The standard lock no longer needs the registry derive,
+independent. The compatibility client reuses `_unix_sample_flags` through
+`rustv_temp::id`. The module alias is crate-private, including when embedded
+in that client. Run `make check-gitbox-storage-sources` before the Rust
+consumer tests to compare the generated adapters and Unix flag rules.
+The standard lock no longer needs the registry derive,
 `proc-macro2`, `quote`, `syn` or `unicode-ident`. The [SDK import module](../stdlib/record_api/README.md)
 re-exports the local traits and derives. Retain the independent Serde
 archives for the wire comparison.
@@ -1021,7 +1025,9 @@ kits `stdlib/modules/toml/toml_binding.rv` moves the generated record fields bet
 the two formats. The typed tree keeps infinities and NaNs until
 `core/json/json_binding.rv` projects a dynamic field to JSON. Run
 `python3 tests/sdk/portable_sdk.py build/base-kit` for the direct path. The browser exposes
-dynamic values, documents and edits. Rust import still needs `toml` 1.x.
+dynamic values, documents and edits. The importer's manifest parser also
+uses RustV. Its separate Rust syntax dependencies remain in
+`tools/rust-import/Cargo.lock`.
 The SDK lock no longer includes `toml_edit`, `nom` or `cexpr`.
 
 Run `python3 tests/stages/toml_queries.py` or pass an SDK driver. Use

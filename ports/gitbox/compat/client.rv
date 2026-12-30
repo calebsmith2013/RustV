@@ -23,13 +23,14 @@ mod digests;
 use digests::rustv as hashes;
 struct Sha1(hashes::rv__Sha1);
 
-// The independent client uses its existing platform constants. The shared
-// reader checks the opened descriptor and file identity before reading.
+// Share the SDK's Unix flag selection, including on non-x86 targets.
+// Refuse to sample a path if the target has no safe flag combination.
 #[cfg(unix)]
 fn sample_receipt(&std::path::Path path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::File::options().read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
+    use std::{env::consts, io::ErrorKind, os::unix::fs::OpenOptionsExt};
+    let flags = rustv_temp::id::rv__unix_sample_flags(consts::OS.into(), consts::ARCH.into())
+        .ok_or(ErrorKind::Unsupported)?;
+    std::fs::File::options().read(true).custom_flags(flags as i32).open(path)
 }
 
 // Allocate an independently guarded directory for each receipt test.
@@ -40,7 +41,10 @@ fn receipt_sandbox() -> std::io::Result<rustv_temp::Entry> {
 
 // Return the expected nonblocking bit for the Linux descriptor check.
 #[cfg(all(test, target_os = "linux"))]
-fn receipt_nonblock() -> i32 { libc::O_NONBLOCK }
+fn receipt_nonblock() -> i32 {
+    rustv_temp::id::rv__unix_open("linux".into(), std::env::consts::ARCH.into())
+        .unwrap().p_nonblock as i32
+}
 
 impl Sha1 {
     // Initialize a digest for a compatibility receipt.
