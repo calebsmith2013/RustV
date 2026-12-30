@@ -1,0 +1,60 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+mod adapter { include!("once_cell.rs"); }
+use adapter::{race::OnceBox, unsync::Lazy};
+
+// Verify allocation identity when installing and when rejecting a box.
+// The browser initializer can consume a value that has no Copy bound.
+pub async fn rv_cell_trial(int index) -> result<(),text> {
+    if index==0 {
+        let shared = OnceBox::new();
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let mut threads = Vec::new();
+            for i in 0..8 {
+                let slot = &shared;
+                let barrier = &start;
+                threads.push(scope.spawn(move || {
+                    let item = Box::new(i);
+                    let before = std::ptr::from_ref(item.as_ref());
+                    barrier.wait();
+                    let installed = slot.set(item);
+                    let actual = slot.get().unwrap();
+                    match installed {
+                        ok(()) => {
+                            assert!(std::ptr::eq(actual,before));
+                            true
+                        }
+                        err(owned) => {
+                            assert!(std::ptr::eq(owned.as_ref(),before));
+                            assert_ne!(*actual,*owned);
+                            false
+                        }
+                    }
+                }));
+            }
+            let mut winners = 0;
+            for thread in threads { if thread.join().unwrap() { winners+=1; } }
+            assert_eq!(winners,1);
+        });
+    }
+    let slot = OnceBox::new();
+    assert!(slot.get().is_none());
+    let first = Box::new(index);
+    let saved = std::ptr::from_ref(first.as_ref());
+    slot.set(first).unwrap();
+    let second = Box::new(!index);
+    let returned = std::ptr::from_ref(second.as_ref());
+    let rejected = slot.set(second).unwrap_err();
+    assert!(std::ptr::eq(returned,rejected.as_ref()));
+    assert_eq!(*rejected,!index);
+    assert!(std::ptr::eq(saved,slot.get().unwrap()));
+    let data = index.to_string();
+    let calls = std::cell::Cell::new(0);
+    let lazy = Lazy::new(|| { calls.set(calls.get()+1); data });
+    assert_eq!(calls.get(),0);
+    assert_eq!(&*lazy,&index.to_string());
+    assert!(std::ptr::eq(&*lazy,Lazy::force(&lazy)));
+    assert_eq!(calls.get(),1);
+    ok(())
+}

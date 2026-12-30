@@ -217,6 +217,9 @@ def source_inputs():
             if name == "subtle":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/tls_compare/lib.rv"]
+            if name == "once_cell":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/once_value/lib.rv"]
             if name == "untrusted":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/byte_input/lib.rv"]

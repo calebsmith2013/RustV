@@ -1,0 +1,21 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    pub use rustv_once_value_device::rv_cell_trial;
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_once_value()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_once_value");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_once_value");
+        std::process::ExitCode::SUCCESS
+    }))
+}

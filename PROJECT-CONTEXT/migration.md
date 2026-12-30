@@ -57,6 +57,16 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 
 ## Native TLS provider
 
+`stdlib/once_value/lib.rv` supplies the hosted `once_cell` interfaces
+shared by Rustls and the optional Cargo web worker. Hosted Rustls already
+uses `OnceLock` directly. Its alternate provider path requests `OnceBox`,
+whose rejected box stays with the caller. The WebAssembly bindings
+require a const `Lazy::new` without a factory bound, plus `force` and
+dereference. Take the factory before invoking it to prevent retries on
+panic or re-entry. Keep both lockfiles on the local package.
+The independent LanternEngine lock still requires the original `once_cell` archive in the graphics
+mirror. Remove it only when the engine pin stops referencing it.
+
 `stdlib/tls_compare/lib.rv` supplies Rustls with the byte-slice
 `ConstantTimeEq` interface. The TLS caller provides public lengths.
 Only empty or differently sized slices bypass AWS-LC `CRYPTO_memcmp`.

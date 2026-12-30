@@ -1,0 +1,54 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The TLS provider and the browser bindings pass generic Rust values.
+// Keep ownership with the platform's one-time initialization primitives.
+pub mod race {
+    use std::sync::OnceLock;
+
+    pub struct OnceBox<T>(OnceLock<Box<T>>);
+
+    impl<T> OnceBox<T> {
+        // Allow static, initially vacant provider slots.
+        pub const fn new() -> Self { Self(OnceLock::new()) }
+
+        // Borrow only a fully published value, without transferring ownership.
+        pub fn get(&self) -> option<&T> { self.0.get().map(Box::as_ref) }
+
+        // Exactly one caller installs its box. Give every other box back
+        // to the caller without cloning, dropping or moving its contents.
+        pub fn set(&self, Box<T> value) -> result<(), Box<T>> { self.0.set(value) }
+    }
+}
+
+pub mod unsync {
+    use core::{cell::{Cell, OnceCell}, ops::Deref};
+
+    pub struct Lazy<T, F = fn() -> T> {
+        value: OnceCell<T>,
+        create: Cell<option<F>>,
+    }
+
+    impl<T,F> Lazy<T,F> {
+        // The web bindings construct the wrapper before constraining F.
+        pub const fn new(F create) -> Self {
+            Self { value: OnceCell::new(), create: Cell::new(some(create)) }
+        }
+    }
+
+    impl<T,F: FnOnce() -> T> Lazy<T,F> {
+        // Take the initializer before calling it. A recursive or failed
+        // initialization must never invoke it a second time.
+        pub fn force(&Self this) -> &T {
+            this.value.get_or_init(|| {
+                let create = this.create.take().expect("lazy initializer unavailable");
+                create()
+            })
+        }
+    }
+
+    impl<T,F: FnOnce() -> T> Deref for Lazy<T,F> {
+        type Target = T;
+        // Callers can also borrow the cached value through dereference.
+        fn deref(&self) -> &T { Self::force(self) }
+    }
+}

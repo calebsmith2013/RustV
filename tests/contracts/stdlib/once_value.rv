@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn cell_trial(int index) -> result<unit>;
+
+fn test_once_value() -> result<unit> {
+    test.equal(cell_trial(0),ok(()));
+    trials(|n| {
+        test.equal(cell_trial(n),ok(()));
+        test.equal(cell_trial(18446744073709551615),ok(()));
+        ok(())
+    })
+}

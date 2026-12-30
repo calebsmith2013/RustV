@@ -4263,6 +4263,15 @@ Check `stdlib.tls_compare` and `stdlib.net_tls` with `tools/contracts.py --stage
 inputs and changes every byte in turn. These functional checks do not
 measure timing. Keep the actual comparison in the cryptographic provider.
 
+Run `python3 tools/contracts.py stdlib.once_value --stage 2 --sdk-coverage`
+to check provider box ownership and single execution of the browser
+initializer. The test races eight threads and checks that each losing
+thread recovers its own allocation. `python3 tests/sdk/vendor_sources.py`
+checks both lockfiles. The worker disables `wasm-bindgen` by default.
+To exercise its optional path, build a separate `wasm32-unknown-unknown`
+client using the version from `web/Cargo.lock` and the same `once_cell`
+patch. Check that repeated reads of `__rt::LazyCell` run the factory once.
+
 The SQLite fixture measures the standalone SQL text copy token even when
 there is no system library. Lower the real command SDK driver for the linked
 test, overwrite the parameter before stepping and check empty strings and

@@ -1,0 +1,18 @@
+[package]
+name = "once_cell"
+version = "1.21.4+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[features]
+default = ["std"]
+std = ["alloc"]
+alloc = ["race"]
+race = []
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

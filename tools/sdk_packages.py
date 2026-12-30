@@ -185,6 +185,7 @@ PACKAGE_SUPPORT = {
     "pki_containers": "stdlib/pki_types/containers.rv",
     "zeroize": "stdlib/secret_memory/lib.rv",
     "subtle": "stdlib/tls_compare/lib.rv",
+    "once_cell": "stdlib/once_value/lib.rv",
     "untrusted": "stdlib/byte_input/lib.rv",
     "aws-lc-sys": "stdlib/aws_lc_driver/lib.rv",
     "aws-lc-sys_build": "tools/aws_lc_build.rv",
