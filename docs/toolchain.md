@@ -882,7 +882,7 @@ The SDK also supplies the `untrusted` reader and `rustls-pki-types` containers u
 ### Native I/O buffers
 
 The [RustV buffer adapter](../stdlib/async_bytes/README.md) supplies the
-`Buf`, `BufMut`, `Bytes` and `BytesMut` operations used by Tokio in
+`Buf`, `BufMut`, `Bytes` and `BytesMut` operations used by the shared runtime in
 `--data-libs` kits. Native callers can read and write primitive values in
 either byte order, use borrowed slices or grow a queue across partial reads.
 For other `bytes` APIs, build your native package with its own upstream
@@ -892,9 +892,18 @@ The [entry macros](../stdlib/async_macros/README.md) in the same kit
 support `#[tokio::main]`, `#[tokio::test]` and `tokio::select!`. Use
 `flavor = "current_thread"` to run on one thread or `flavor = "multi_thread"`
 with a positive decimal `worker_threads` count. Tests default to one thread.
-The available runtime features still depend on how Tokio was built.
-For example, `start_paused` requires Tokio's `test-util` feature, which
-the data kit omits.
+The data kit's `tokio` library is the [RustV shared runtime](../stdlib/shared_runtime/README.md).
+It supports the SDK's task, timer, synchronization, duplex stream and
+whole-file operations. The `start_paused` attribute requires `test-util`,
+which is enabled only for runtime tests.
+
+An application that needs upstream Tokio can keep its own Cargo workspace
+and select `shared-runtime` on `rustv_std` or `host-runtime` on
+`rustv_modules`. The local runtime patch applies only at the root of
+the RustV SDK workspace. An external Cargo root can resolve its own
+Tokio 1.x for both the application and the RustV libraries. Use one
+runtime throughout the application. Timers, tasks and handles from
+separate builds belong to different executors.
 
 The native token readers in the data and web builds use
 [RustV's Unicode 18 identifier tables](../stdlib/identifier/README.md).
@@ -1571,10 +1580,9 @@ use the same workers for `std net`, `std http`, `use sdk` packages and
 Lantern callbacks. These imports require the full SDK. Tests and
 applications embedded in a host keep their existing runtime and clock.
 
-The native SDK uses RustV's scheduler by default. For a Cargo application
-that embeds RustV in a Tokio runtime, enable `shared-runtime` on
-`rustv_std` or `host-runtime` on `rustv_modules`. A portable SDK built
-with [`--data-libs`](portable-sdk.md) includes this integration.
+The native SDK uses RustV's scheduler by default. A portable SDK built
+with [`--data-libs`](portable-sdk.md) includes a [shared host for native
+callers](#native-io-buffers).
 
 Run `make bench-startup` to time short commands in fresh processes. The
 four cases read an empty argument list, print a line, print 200 lines or

@@ -1,0 +1,59 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// This host and the standalone scheduler share task state, poll budgets,
+// and deadline ordering. Each host owns its queues and its clock.
+#[allow(nonstandard_style, unused)]
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/ready_tasks.rs"));
+}
+#[allow(nonstandard_style, unused)]
+mod dispatch {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_dispatch.rs"));
+}
+#[allow(nonstandard_style, unused)]
+mod alarms {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/timer_queue.rs"));
+}
+mod scheduler {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_engine.rs"));
+}
+pub mod runtime {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_runtime.rs"));
+}
+pub mod task {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_task.rs"));
+    pub mod coop {
+        include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_budget.rs"));
+    }
+    pub use coop::unconstrained;
+}
+pub use task::spawn;
+pub mod time {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_time.rs"));
+}
+#[cfg(feature = "sync")]
+pub mod sync {
+    #[allow(nonstandard_style, unused)]
+    mod signals {
+        include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_signals.rs"));
+    }
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_sync.rs"));
+}
+#[cfg(feature="io-util")]
+pub mod io {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_io.rs"));
+}
+#[cfg(feature="fs")]
+pub mod fs {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_fs.rs"));
+}
+#[cfg(all(feature="macros",feature="rt-multi-thread"))]
+pub use tokio_macros::{main,test};
+#[cfg(all(feature="macros",not(feature="rt-multi-thread")))]
+pub use tokio_macros::{main_rt as main,test_rt as test};
+#[cfg(feature="macros")]
+#[doc(hidden)]
+pub use tokio_macros::{select_priv_clean_pattern as __pattern,
+                      select_priv_declare_output_enum as __output};
+#[cfg(feature="macros")]
+include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_select.rs"));

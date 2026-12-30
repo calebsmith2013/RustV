@@ -1,0 +1,262 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{
+    collections::BTreeSet, future::pending, sync::{Arc,atomic::{AtomicUsize,Ordering}},
+    time::Duration,
+};
+use tokio::{
+    runtime::{Builder,Handle}, sync::{Barrier,Notify},
+    task::{self,yield_now},time::{Instant,timeout,sleep},
+};
+
+// Compare host identity, completion, panic and cancellation in both modes.
+async fn exercise(usize n) {
+    let host = Handle::current();
+    let own = host.id();
+    let entrants = n+1;
+    let gate = Arc::new(Barrier::new(entrants));
+    let mut jobs = Vec::new();
+    for i in 0..n {
+        let gate = gate.clone();
+        jobs.push(tokio::spawn(async move {
+            assert_eq!(Handle::current().id(),own);
+            let mut count = 0;
+            for _ in 0..3 {
+                yield_now().await;
+                if gate.wait().await.is_leader() { count+=1; }
+            }
+            (task::id(),i,count)
+        }));
+    }
+    let mut leaders = 0;
+    let mut tasks = BTreeSet::new();
+    for _ in 0..3 { if gate.wait().await.is_leader() { leaders+=1; } }
+    let mut total = 0;
+    for mut job in jobs {
+        let (number,value,count) = (&mut job).await.unwrap();
+        assert_eq!(number,job.id());
+        assert!(job.is_finished());
+        tasks.insert(number);
+        total+=value;
+        leaders+=count;
+    }
+    assert_eq!(tasks.len(),n);
+    assert_eq!(leaders,3);
+    let notify = Arc::new(Notify::new());
+    let entered = notify.clone();
+    let waiting = tokio::spawn(async move {
+        entered.notify_one();
+        pending::<()>().await;
+    });
+    let abort = waiting.abort_handle();
+    notify.notified().await;
+    assert_eq!(abort.id(),waiting.id());
+    abort.abort();
+    assert!(waiting.await.unwrap_err().is_cancelled());
+    assert!(abort.is_finished());
+    let result = tokio::spawn(async { panic!("worker failure") }).await.unwrap_err();
+    assert!(result.is_panic());
+    assert_eq!(result.into_panic().downcast_ref::<&str>(),Some(&"worker failure"));
+    assert_eq!(own,task::spawn_blocking(|| Handle::current().id()).await.unwrap());
+    let count = Arc::new(AtomicUsize::new(0));
+    let child = count.clone();
+    let done = Arc::new(Notify::new());
+    let release = done.clone();
+    drop(tokio::spawn(async move {
+        yield_now().await;
+        child.fetch_add(1,Ordering::SeqCst);
+        release.notify_one();
+    }));
+    done.notified().await;
+    assert_eq!(count.load(Ordering::SeqCst),1);
+    assert_eq!(timeout(Duration::ZERO,async { 11 }).await.unwrap(),11);
+    assert_eq!(total,n*(n-1)/2);
+}
+
+// With no pending jobs or active blocking worker, a paused host jumps to
+// the first deadline. An explicit advance preserves the next alarm.
+async fn virtual_clock() {
+    let zero = Instant::now();
+    let initial = Instant::now()+Duration::from_secs(77);
+    let mut alarm = Box::pin(tokio::time::sleep_until(initial));
+    assert_eq!(alarm.deadline(),initial);
+    tokio::time::advance(Duration::from_secs(5)).await;
+    alarm.as_mut().reset(zero+Duration::from_secs(10));
+    alarm.await;
+    assert_eq!(zero.elapsed(),Duration::from_secs(10));
+    let elapsed = timeout(Duration::from_secs(8),pending::<()>()).await;
+    assert!(elapsed.is_err());
+    assert_eq!(zero.elapsed(),Duration::from_secs(18));
+    let before = Instant::now();
+    task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(4))).await.unwrap();
+    assert_eq!(before.elapsed(),Duration::ZERO);
+    assert_eq!(zero.elapsed().as_secs(),18);
+}
+
+// Exercise the same application on the two independent hosts.
+pub fn check() {
+    let original = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    assert!(Handle::try_current().is_err());
+    for threads in [false,true] {
+        let mut config = if threads { Builder::new_multi_thread() } else { Builder::new_current_thread() };
+        if threads { config.worker_threads(3); }
+        let host = config.max_blocking_threads(2).enable_all().build().unwrap();
+        let handle = host.handle().clone();
+        for count in [1,7,53,201] {
+            host.block_on(async move { timeout(Duration::from_secs(4),exercise(count)).await.unwrap(); });
+        }
+        let job = host.spawn(async { sleep(Duration::from_secs(1000)).await; });
+        drop(host);
+        assert!(job.is_finished());
+        let new = handle.spawn(async { 2 });
+        assert!(new.is_finished());
+        assert!(Handle::try_current().is_err());
+    }
+    Builder::new_current_thread().enable_time().start_paused(true).build().unwrap().block_on(virtual_clock());
+    lifecycle();
+    Builder::new_current_thread().enable_time().max_blocking_threads(1).build().unwrap()
+        .block_on(survive_cleanup());
+    std::panic::set_hook(original);
+}
+
+// Distinguish an unentered handle, a stopped executor and a failed future.
+fn lifecycle() {
+    use tokio::runtime::{Runtime,RuntimeFlavor,UnhandledPanic};
+    use std::{future::Future,panic::{catch_unwind,AssertUnwindSafe},task::{Context,Waker}};
+    assert!(Handle::try_current().unwrap_err().to_string().contains("runtime"));
+    let host = Builder::new_current_thread().name("sample").enable_all()
+        .unhandled_panic(UnhandledPanic::Ignore).build_local(Default::default()).unwrap();
+    let handle = host.handle().clone();
+    assert_eq!(handle.runtime_flavor(),RuntimeFlavor::CurrentThread);
+    assert_eq!(handle.metrics().num_workers(),1);
+    assert!(format!("{handle:?}").contains("Handle"));
+    assert!(!handle.id().to_string().is_empty());
+    assert_eq!(handle.block_on(async { 13 }),13);
+    let mut job = host.spawn(pending::<usize>());
+    let number = job.id();
+    let cancel = job.abort_handle();
+    host.block_on(async {
+        assert!(task::coop::has_budget_remaining() && task::try_id().is_none());
+        task::unconstrained(async { assert!(task::coop::has_budget_remaining()); }).await;
+        for _ in 0..220 { task::coop::consume_budget().await; }
+        assert!(!cancel.is_finished());
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(std::pin::Pin::new(&mut job).poll(&mut cx).is_pending());
+        job.abort();
+        let failure = job.await.unwrap_err();
+        assert_eq!(number,failure.id());
+        assert!(failure.to_string().contains("cancel"));
+        let failure = failure.try_into_panic().err().unwrap();
+        assert!(format!("{failure:?}").contains("cancel"));
+        assert!(cancel.is_finished());
+        let panic = tokio::spawn(async { std::panic::panic_any(String::from("expected")) })
+            .await.unwrap_err();
+        assert!(panic.to_string().contains("expected"));
+        assert!(!number.to_string().is_empty());
+        let mut expired = tokio::time::timeout_at(Instant::now(),pending::<()>());
+        assert!(!(&mut expired).await.unwrap_err().to_string().is_empty());
+        let _pending = expired.into_inner();
+        let before = Instant::now();
+        let delta = Duration::from_millis(123);
+        let mut at = before+delta;
+        at-=delta;
+        at+=delta;
+        assert_eq!(at-delta,before);
+        assert_eq!(at.checked_duration_since(before),Some(delta));
+        assert_eq!(at.saturating_duration_since(before),delta);
+        assert_eq!(at.checked_sub(delta),Some(before));
+        let native: std::time::Instant = before.into();
+        assert_eq!(Instant::from(native),before);
+        assert_eq!(Instant::from_std(native).into_std(),native);
+        let mut timer = Box::pin(sleep(Duration::from_secs(6)));
+        assert!(timer.as_mut().poll(&mut cx).is_pending());
+        assert!(timer.as_mut().poll(&mut cx).is_pending());
+        timer.as_mut().reset(before);
+        assert!(timer.is_elapsed());
+        timer.await;
+    });
+    assert_eq!(host.block_on(host.spawn_blocking(|| 9)).unwrap(),9);
+    drop(host);
+    let host = Builder::new_multi_thread().thread_name("sample-worker").thread_stack_size(2*1024*1024)
+        .worker_threads(1).enable_all().build().unwrap();
+    assert_eq!(host.handle().runtime_flavor(),RuntimeFlavor::MultiThread);
+    let worker = host.spawn(async { std::thread::current().name().unwrap().to_owned() });
+    assert_eq!(host.block_on(worker).unwrap(),"sample-worker");
+    drop(host);
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        let host = Builder::new_current_thread().unhandled_panic(UnhandledPanic::ShutdownRuntime)
+            .enable_time().build().unwrap();
+        host.block_on(async {
+            drop(tokio::spawn(async { panic!("stop a host") }));
+            sleep(Duration::from_secs(5)).await;
+        });
+    })).is_err());
+    let rt = Runtime::new().unwrap();
+    assert!(rt.handle().metrics().num_workers()>0);
+}
+
+// Cancellation passes a stored permit to the next waiter, even when both
+// have moved between tasks. A broadcast covers unpolled waiters too.
+pub async fn signals(int n) {
+    let notify = Notify::default();
+    let mut first = Box::pin(notify.notified());
+    let mut next = Box::pin(notify.notified());
+    assert!(!first.as_mut().enable());
+    assert!(!next.as_mut().enable());
+    if n%2==0 { notify.notify_one(); }
+    drop(first);
+    if n%2!=0 { notify.notify_one(); }
+    next.await;
+    let fresh = notify.notified();
+    notify.notify_waiters();
+    fresh.await;
+    notify.notify_one();
+    notify.notify_one();
+    notify.notified().await;
+    assert!(timeout(Duration::ZERO,notify.notified()).await.is_err());
+}
+
+// Release the output after the join handle is gone, on both kinds of worker.
+struct Detached(Arc<Notify>);
+impl Drop for Detached {
+    // Report that the worker reached the destructor.
+    fn drop(&mut self) {
+        self.0.notify_one();
+        panic!("detached output");
+    }
+}
+
+struct BrokenFuture;
+impl std::future::Future for BrokenFuture {
+    type Output = ();
+    // A failing destructor must leave the first panic available to join.
+    fn poll(self: std::pin::Pin<&mut Self>,&mut std::task::Context<'_> _cx) -> std::task::Poll<()> {
+        panic!("poll failed");
+    }
+}
+impl Drop for BrokenFuture {
+    // The poll and the destructor need independent unwind boundaries.
+    fn drop(&mut self) { panic!("release failed"); }
+}
+
+// A single blocking lane ensures the next job uses the affected worker.
+async fn survive_cleanup() {
+    let failure = tokio::spawn(BrokenFuture).await.unwrap_err();
+    assert_eq!(failure.into_panic().downcast_ref::<&str>(),Some(&"poll failed"));
+    let done = Arc::new(Notify::new());
+    let signal = done.clone();
+    drop(tokio::spawn(async move { Detached(signal) }));
+    done.notified().await;
+    let signal = done.clone();
+    let (start,go) = std::sync::mpsc::channel();
+    drop(task::spawn_blocking(move || {
+        go.recv().unwrap();
+        Detached(signal)
+    }));
+    start.send(()).unwrap();
+    done.notified().await;
+    let next = task::spawn_blocking(|| 71);
+    assert_eq!(timeout(Duration::from_secs(3),next).await.unwrap().unwrap(),71);
+    assert_eq!(tokio::spawn(async { 65 }).await.unwrap(),65);
+}

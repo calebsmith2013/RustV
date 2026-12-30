@@ -366,6 +366,11 @@ $(JSON_HOST_ADAPTERS): build/%.rs: stdlib/json_host/%.rv
 PACKAGE_ADAPTERS += build/serde_json.rs $(JSON_HOST_ADAPTERS)
 build/pkg_bytes.rs: stdlib/async_bytes/lib.rv
 PACKAGE_ADAPTERS += build/pkg_bytes.rs
+build/tokio.rs: stdlib/shared_runtime/lib.rv
+SHARED_RUNTIME := shared_engine shared_runtime shared_task shared_budget shared_time shared_sync shared_io shared_fs shared_select
+SHARED_ADAPTERS := $(addprefix build/,$(addsuffix .rs,$(SHARED_RUNTIME)))
+$(SHARED_ADAPTERS): build/%.rs: stdlib/shared_runtime/%.rv
+PACKAGE_ADAPTERS += build/tokio.rs $(SHARED_ADAPTERS)
 build/tokio-macros.rs: stdlib/async_macros/lib.rv
 PACKAGE_ADAPTERS += build/tokio-macros.rs
 build/unicode-ident.rs: stdlib/identifier/lib.rv
@@ -597,6 +602,11 @@ build/glb_reader.rs: $(GLB_READER) build/rustv0 $(GENERATOR_RULES)
 build/blocking_jobs.rs: core/runtime/blocking_jobs.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)
 
+SHARED_POLICIES := shared_dispatch shared_signals shared_stream
+SHARED_KERNELS := $(addprefix build/,$(addsuffix .rs,$(SHARED_POLICIES)))
+$(SHARED_KERNELS): build/%.rs: core/runtime/%.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
+
 build/ready_tasks.rs: core/runtime/ready_tasks.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)
 
@@ -807,6 +817,7 @@ SDK_SUPPORT += build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTER
 SDK_SUPPORT += build/sqlite_build.rs build/git_build.rs
 SDK_INPUTS += core/unicode/unicode_identifiers.bin
 SDK_SUPPORT += build/aws_lc_build.rs build/aws_lc_errors.rs build/input_cursor.rs
+SDK_SUPPORT += $(SHARED_KERNELS)
 SDK_SUPPORT += build/record_signatures.rs build/record_limits.rs
 SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/pin_fields.rs build/record_derive.rs build/identifier_ranges.rs build/async_entry.rs build/buffer_window.rs build/float_digits.rs build/json_host_scan.rs
 SDK_SUPPORT += build/pki_names.rs build/pki_pem.rs

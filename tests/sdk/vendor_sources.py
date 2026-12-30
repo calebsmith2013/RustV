@@ -217,6 +217,8 @@ with tempfile.TemporaryDirectory() as td:
     assert "bytes" not in resolved
     assert not any(p["name"] == "bytes" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
     assert not (ROOT / "stdlib/vendor/bytes-1.12.2.crate").exists()
+    assert "tokio" not in resolved
+    assert not (ROOT / "stdlib/vendor/tokio-1.54.1.crate").exists()
     assert "tokio-macros" not in resolved
     assert not (ROOT / "stdlib/vendor/tokio-macros-2.7.2.crate").exists()
     assert "unicode-ident" not in resolved
@@ -313,8 +315,8 @@ with tempfile.TemporaryDirectory() as td:
             if package["source"]:
                 assert Path(package["manifest_path"]).parent == (
                     build / "registry" / f"{package['name']}-{package['version']}")
-    # Compare the host macros as well as target dependencies. Different
-    # feature flags on syn can produce two incompatible Tokio runtimes.
+    # Compare the host macros as well as target dependencies. The kit,
+    # HTTP component and application must use one runtime identity.
     def runtime_graph(target, data_libs, *, http=False, tests=False):
         base = build_portable_sdk.library_options(sdk_packages.RELEASE, target=target, data_libs=data_libs)
         if http:
@@ -370,6 +372,11 @@ with tempfile.TemporaryDirectory() as td:
                    "x86_64-unknown-freebsd"):
         graph = metadata(ROOT / "stdlib", "--filter-platform", target)
         dependencies = stdlib_progress.inventory(graph)
+        assert "tokio" not in dependencies["direct"]
+        assert "tokio" not in dependencies["resolved"]
+        assert "rustls" in dependencies["direct"]
+        hosted, = (p for p in graph["packages"] if p["name"] == "tokio")
+        assert Path(hosted["manifest_path"]) == ROOT / "stdlib/shared_runtime/Cargo.toml"
         assert "aws-lc-rs" not in dependencies["direct"]
         assert {"itoa", "serde", "serde_json"}.isdisjoint(dependencies["direct"])
         assert "aws-lc-rs" in dependencies["resolved"]

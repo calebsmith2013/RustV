@@ -1,0 +1,129 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use self::signals::{self as policy,rv__SignalStep as Step};
+use std::{
+    future::Future,pin::Pin,sync::{Arc,Mutex},
+    task::{Context,Poll,Waker},
+};
+
+type Queue = policy::rv__Signals<Arc<Waker>>;
+
+// A permit is always either saved, reserved for a waiter or consumed.
+pub struct Notify(Mutex<Option<Queue>>);
+pub struct Notified<'a> {
+    source: &'a Notify,
+    generation: u64,
+    ticket: Option<u64>,
+    done: bool,
+}
+
+impl Notify {
+    // Start empty with no outstanding waiters.
+    pub fn new() -> Self { Self(Mutex::new(Some(policy::rv__signals()))) }
+
+    // Record the broadcast generation even if first poll is deferred.
+    pub fn notified(&self) -> Notified<'_> {
+        let generation = policy::rv__signal_generation(self.0.lock().unwrap().as_ref().unwrap().clone());
+        Notified { source:self,generation,ticket:None,done:false }
+    }
+
+    // Release a single permit. Wakers may immediately reenter the queue.
+    pub fn notify_one(&self) {
+        let mut slot = self.0.lock().unwrap();
+        let (queue,wake) = policy::rv__signal_one(slot.take().unwrap());
+        *slot=Some(queue);
+        drop(slot);
+        if let Some(wake) = wake { wake.wake_by_ref(); }
+    }
+
+    // Complete all requests created before this call.
+    pub fn notify_waiters(&self) {
+        let mut slot = self.0.lock().unwrap();
+        let (queue,wakes) = policy::rv__signal_all(slot.take().unwrap());
+        *slot=Some(queue);
+        drop(slot);
+        for wake in wakes.as_slice() { wake.wake_by_ref(); }
+    }
+}
+
+impl Default for Notify {
+    // Supply an empty signal for records with a derived default.
+    fn default() -> Self { Self::new() }
+}
+
+impl Notified<'_> {
+    // Register before testing a separate application condition.
+    pub fn enable(self: Pin<&mut Self>) -> bool {
+        self.poll(&mut Context::from_waker(Waker::noop())).is_ready()
+    }
+}
+
+impl Future for Notified<'_> {
+    type Output=();
+    // Move both replaced wakers and their destructors out of the lock.
+    fn poll(self: Pin<&mut Self>,&mut Context<'_> cx) -> Poll<()> {
+        let this = self.get_mut();
+        if this.done { return Poll::Ready(()); }
+        let waker = Arc::new(cx.waker().clone());
+        let mut slot = this.source.0.lock().unwrap();
+        let (queue,step,old) = policy::rv__signal_poll(slot.take().unwrap(),this.generation,
+                                                       this.ticket,waker.clone());
+        *slot=Some(queue);
+        drop(slot);
+        drop(old);
+        match step {
+            Step::v_Sleep(id) => { this.ticket=Some(id); Poll::Pending }
+            Step::v_Ready => { this.ticket=None; this.done=true; Poll::Ready(()) }
+            Step::v_Exhausted => panic!("notification identifier space exhausted"),
+        }
+    }
+}
+
+impl Drop for Notified<'_> {
+    // A cancelled waiter may already have a permit to hand on.
+    fn drop(&mut self) {
+        if let Some(id) = self.ticket.take() {
+            let mut slot = self.source.0.lock().unwrap();
+            let (queue,old,wake) = policy::rv__signal_cancel(slot.take().unwrap(),id);
+            *slot=Some(queue);
+            drop(slot);
+            drop(old);
+            if let Some(wake) = wake { wake.wake_by_ref(); }
+        }
+    }
+}
+
+pub struct Barrier { size: u64, round: Mutex<(u64,Arc<Notify>)> }
+#[derive(Debug)]
+pub struct BarrierWaitResult(bool);
+impl BarrierWaitResult {
+    // Exactly one participant leads a completed round.
+    pub fn is_leader(&self) -> bool { self.0 }
+}
+
+impl Barrier {
+    // Start the first round before any participant arrives.
+    pub fn new(usize size) -> Self {
+        Self { size:size as u64,round:Mutex::new((0,Arc::new(Notify::new()))) }
+    }
+
+    // A separate notification source prevents a late wake crossing rounds.
+    pub async fn wait(&self) -> BarrierWaitResult {
+        let signal;
+        let wait = {
+            let mut round = self.round.lock().unwrap();
+            let (count,lead) = policy::rv__barrier_arrive(round.0,self.size);
+            round.0=count;
+            if lead {
+                let finished = std::mem::replace(&mut round.1,Arc::new(Notify::new()));
+                drop(round);
+                finished.notify_waiters();
+                return BarrierWaitResult(true);
+            }
+            signal=round.1.clone();
+            signal.notified()
+        };
+        wait.await;
+        BarrierWaitResult(false)
+    }
+}

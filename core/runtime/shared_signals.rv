@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep queue positions separate from wake handles. Return displaced
+// handles to the caller for release outside its lock.
+struct _Signals<T>(int issued, int generation, bool saved, map<int,T> waiting,
+                   set<int> granted);
+eq enum _SignalStep { Ready, Sleep(int), Exhausted }
+
+// A new notification source starts without a saved permit.
+fn _signals<T>() -> _Signals<T> {
+    _Signals(0,0,false,map<int,T>(),set<int>())
+}
+
+// A broadcast reaches every outstanding request, even before its first poll.
+fn _signal_generation<T>(_Signals<T> s) -> int { s.generation }
+
+// Polling registers in order. Moving to another task only changes the waker.
+// An individual grant survives a later broadcast until it is used or returned.
+fn _signal_poll<T>(mut _Signals<T> s, int generation, option<int> ticket, T waker)
+        -> (_Signals<T>,_SignalStep,option<T>) {
+    if let some(id) = ticket {
+        if set_contains(s.granted,id) {
+            set_remove(s.granted,id);
+            return (s,_SignalStep::Ready,none());
+        }
+        if generation!=s.generation { return (s,_SignalStep::Ready,none()); }
+        let previous = map_get(s.waiting,id);
+        put(s.waiting,id,waker);
+        return (s,_SignalStep::Sleep(id),previous);
+    }
+    if generation!=s.generation { return (s,_SignalStep::Ready,none()); }
+    if s.saved {
+        s.saved = false;
+        return (s,_SignalStep::Ready,none());
+    }
+    if s.issued==18446744073709551615 { return (s,_SignalStep::Exhausted,none()); }
+    let id = s.issued;
+    s.issued += 1;
+    put(s.waiting,id,waker);
+    (s,_SignalStep::Sleep(id),none())
+}
+
+// Consecutive calls with no waiters store exactly one permit.
+fn _signal_one<T>(mut _Signals<T> s) -> (_Signals<T>,option<T>) {
+    if let some(id) = map_first_key(s.waiting) {
+        let wake = map_take(s.waiting,id);
+        set_insert(s.granted,id);
+        return (s,wake);
+    }
+    s.saved = true;
+    (s,none())
+}
+
+// A dropped future returns an individual permit to the next live waiter.
+fn _signal_cancel<T>(mut _Signals<T> s, int id) -> (_Signals<T>,option<T>,option<T>) {
+    if set_contains(s.granted,id) {
+        set_remove(s.granted,id);
+        let (next,wake) = _signal_one(s);
+        return (next,none(),wake);
+    }
+    let removed = map_take(s.waiting,id);
+    (s,removed,none())
+}
+
+// Broadcasts leave stored permits unchanged. No future waiter can consume
+// a broadcast that happened before it was created.
+fn _signal_all<T>(mut _Signals<T> s) -> (_Signals<T>,list<T>) {
+    let mut out = list<T>();
+    for id in map_keys(s.waiting) {
+        if let some(wake) = map_take(s.waiting,id) { push(out,wake); }
+    }
+    s.generation = if s.generation==18446744073709551615 { 0 } else { s.generation+1 };
+    (s,out)
+}
+
+// A barrier opens once per group. The last arrival leads that round only.
+fn _barrier_arrive(int count, int size) -> (int,bool) {
+    if size<=1 || count>=size-1 { return (0,true); }
+    (count+1,false)
+}

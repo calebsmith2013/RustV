@@ -1,0 +1,64 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{io,path::{Path,PathBuf},fs::Metadata};
+
+// Convert a worker failure to an I/O error without claiming the file is gone.
+async fn file<T:Send+'static>(impl FnOnce() -> io::Result<T> + Send + 'static work) -> io::Result<T> {
+    crate::task::spawn_blocking(work).await.map_err(|e| io::Error::other(e.to_string()))?
+}
+
+// Copy the path before handing it to a worker. Follow symbolic links.
+pub async fn metadata(impl AsRef<Path> path) -> io::Result<Metadata> {
+    let path = path.as_ref().to_owned();
+    file(move || std::fs::metadata(path)).await
+}
+
+// Query the link itself, including dangling links.
+pub async fn symlink_metadata(impl AsRef<Path> path) -> io::Result<Metadata> {
+    let path = path.as_ref().to_owned();
+    file(move || std::fs::symlink_metadata(path)).await
+}
+
+// Obtain the platform's canonical path on a blocking worker.
+pub async fn canonicalize(impl AsRef<Path> path) -> io::Result<PathBuf> {
+    let path = path.as_ref().to_owned();
+    file(move || std::fs::canonicalize(path)).await
+}
+
+// Preserve all file bytes without a text conversion.
+pub async fn read(impl AsRef<Path> path) -> io::Result<Vec<u8>> {
+    let path = path.as_ref().to_owned();
+    file(move || std::fs::read(path)).await
+}
+
+// Read and validate UTF-8 on the same worker.
+pub async fn read_to_string(impl AsRef<Path> path) -> io::Result<String> {
+    let path = path.as_ref().to_owned();
+    file(move || std::fs::read_to_string(path)).await
+}
+
+// Keep the copied input alive if the caller drops the pending result.
+pub async fn write(impl AsRef<Path> path,impl AsRef<[u8]> data) -> io::Result<()> {
+    let path = path.as_ref().to_owned();
+    let bytes = data.as_ref().to_owned();
+    file(move || std::fs::write(path,bytes)).await
+}
+
+// Remove a file after its last write completes.
+pub async fn remove_file(impl AsRef<Path> path) -> io::Result<()> {
+    let path = path.as_ref().to_owned();
+    file(move || std::fs::remove_file(path)).await
+}
+
+// Create missing parent directories using host path rules.
+pub async fn create_dir_all(impl AsRef<Path> path) -> io::Result<()> {
+    let path = path.as_ref().to_owned();
+    file(move || std::fs::create_dir_all(path)).await
+}
+
+// Move a path using the host's normal rename semantics.
+pub async fn rename(impl AsRef<Path> source,impl AsRef<Path> destination) -> io::Result<()> {
+    let source = source.as_ref().to_owned();
+    let destination = destination.as_ref().to_owned();
+    file(move || std::fs::rename(source,destination)).await
+}

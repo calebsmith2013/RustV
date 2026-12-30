@@ -1,7 +1,7 @@
 [workspace]
 # Keep independent engines and optional Serde dependencies out of
 # the default workspace build. The record profile selects the latter.
-exclude = ["lantern", "rustv-sdl", "integer_text", "byte_matches", "float_text", "json_host", "async_bytes", "async_macros", "identifier", "pin_projections", "record_macros", "record_api", "record_traits"]
+exclude = ["lantern", "rustv-sdl", "integer_text", "byte_matches", "float_text", "json_host", "async_bytes", "async_macros", "identifier", "pin_projections", "record_macros", "record_api", "record_traits", "shared_runtime"]
 members = ["modules", "audio", "audio_device", "aws_lc_driver", "byte_input", "pki_types", "secret_memory", "tls_compare", "once_value", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
 resolver = "2"
 
@@ -53,9 +53,8 @@ once_cell = { path = "once_value" }
 itoa = { path = "integer_text" }
 zmij = { path = "float_text" }
 memchr = { path = "byte_matches" }
-# Keep Tokio and the optional web parser on the same RustV buffer interface.
-bytes = { path = "async_bytes" }
-pin-project-lite = { path = "pin_projections" }
-tokio-macros = { path = "async_macros" }
+# This workspace builds the RustV host. An embedding Cargo workspace
+# can keep using upstream Tokio, sharing its executor and clock.
+tokio = { path = "shared_runtime" }
 # The TLS handshake uses the same byte comparison provider as the SDK.
 subtle = { path = "tls_compare" }

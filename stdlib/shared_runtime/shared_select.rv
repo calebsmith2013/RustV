@@ -1,0 +1,135 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Assign a tuple slot and a typed output variant to each branch. All guards
+// run before the futures are constructed. Futures leave scope before the
+// selected handler runs, so that handler can reuse a losing branch's input.
+#[macro_export]
+macro_rules! select {
+    (@run $bias:tt [$(($slot:tt $variant:ident ($pattern:pat) ($future:expr) ($($guard:expr)?) ($action:expr)))*] ($fallback:expr)) => {{
+        mod __selection { $crate::__output!(($($variant)*)); }
+        let __chosen = {
+            let mut __active: __selection::Mask = 0;
+            let mut __len = 0usize;
+            $(
+                __len += 1;
+                if true $(&& ($guard))? { __active |= 1 << $slot; }
+            )*
+            let mut __futures = ($(::core::pin::pin!(::core::future::IntoFuture::into_future($future)),)*);
+            ::core::future::poll_fn(|__context| {
+                if __active==0 {
+                    return ::core::task::Poll::Ready(__selection::Out::Disabled);
+                }
+                let __first = if $bias { 0 } else {
+                    use ::core::hash::BuildHasher as _;
+                    ::std::collections::hash_map::RandomState::new().hash_one(__len) as usize % __len
+                };
+                for __step in 0..__len {
+                    let __index = (__first+__step)%__len;
+                    if __active & (1 << __index) == 0 { continue; }
+                    match __index {
+                        $(
+                            $slot => {
+                                if let ::core::task::Poll::Ready(__value) =
+                                    ::core::future::Future::poll(__futures.$slot.as_mut(),__context) {
+                                    __active &= !(1 << $slot);
+                                    #[allow(unused_variables,unreachable_patterns,unused_mut)]
+                                    match &__value {
+                                        $crate::__pattern!($pattern) => {
+                                            return ::core::task::Poll::Ready(__selection::Out::$variant(__value));
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        )*
+                        _ => ::core::unreachable!(),
+                    }
+                }
+                if __active==0 { ::core::task::Poll::Ready(__selection::Out::Disabled) }
+                else { ::core::task::Poll::Pending }
+            }).await
+        };
+        #[allow(unreachable_patterns)]
+        match __chosen {
+            $(__selection::Out::$variant($pattern) => $action,)*
+            __selection::Out::Disabled => $fallback,
+            _ => ::core::unreachable!(),
+        }
+    }};
+    (@read $bias:tt $slots:tt $branches:tt , $($rest:tt)*) => {
+        $crate::select!(@read $bias $slots $branches $($rest)*)
+    };
+    (@read $bias:tt $slots:tt [] else => $fallback:expr $(,)*) => { $fallback };
+    (@read $bias:tt $slots:tt $branches:tt else => $fallback:expr $(,)*) => {
+        $crate::select!(@run $bias $branches ($fallback))
+    };
+    (@read $bias:tt $slots:tt $branches:tt) => {
+        $crate::select!(@run $bias $branches (::core::panic!("all select branches disabled")))
+    };
+    (@read $bias:tt [($slot:tt $variant:ident) $($slots:tt)*] [$($seen:tt)*]
+     #[cfg($config:meta)] $pattern:pat = $future:expr $(, if $guard:expr)? => { $($body:tt)* }, $($rest:tt)*) => {{
+        #[cfg($config)]
+        { $crate::select!(@read $bias [$($slots)*]
+            [$($seen)* ($slot $variant ($pattern) ($future) ($($guard)?) ({ $($body)* }))] $($rest)*) }
+        #[cfg(not($config))]
+        { $crate::select!(@read $bias [($slot $variant) $($slots)*] [$($seen)*] $($rest)*) }
+    }};
+    (@read $bias:tt [($slot:tt $variant:ident) $($slots:tt)*] [$($seen:tt)*]
+     #[cfg($config:meta)] $pattern:pat = $future:expr $(, if $guard:expr)? => { $($body:tt)* } $($rest:tt)*) => {{
+        #[cfg($config)]
+        { $crate::select!(@read $bias [$($slots)*]
+            [$($seen)* ($slot $variant ($pattern) ($future) ($($guard)?) ({ $($body)* }))] $($rest)*) }
+        #[cfg(not($config))]
+        { $crate::select!(@read $bias [($slot $variant) $($slots)*] [$($seen)*] $($rest)*) }
+    }};
+    (@read $bias:tt [($slot:tt $variant:ident) $($slots:tt)*] [$($seen:tt)*]
+     #[cfg($config:meta)] $pattern:pat = $future:expr $(, if $guard:expr)? => $action:expr, $($rest:tt)*) => {{
+        #[cfg($config)]
+        { $crate::select!(@read $bias [$($slots)*]
+            [$($seen)* ($slot $variant ($pattern) ($future) ($($guard)?) ($action))] $($rest)*) }
+        #[cfg(not($config))]
+        { $crate::select!(@read $bias [($slot $variant) $($slots)*] [$($seen)*] $($rest)*) }
+    }};
+    (@read $bias:tt [($slot:tt $variant:ident) $($slots:tt)*] [$($seen:tt)*]
+     $pattern:pat = $future:expr $(, if $guard:expr)? => { $($body:tt)* }, $($rest:tt)*) => {
+        $crate::select!(@read $bias [$($slots)*]
+            [$($seen)* ($slot $variant ($pattern) ($future) ($($guard)?) ({ $($body)* }))] $($rest)*)
+    };
+    (@read $bias:tt [($slot:tt $variant:ident) $($slots:tt)*] [$($seen:tt)*]
+     $pattern:pat = $future:expr $(, if $guard:expr)? => { $($body:tt)* } $($rest:tt)*) => {
+        $crate::select!(@read $bias [$($slots)*]
+            [$($seen)* ($slot $variant ($pattern) ($future) ($($guard)?) ({ $($body)* }))] $($rest)*)
+    };
+    (@read $bias:tt [($slot:tt $variant:ident) $($slots:tt)*] [$($seen:tt)*]
+     $pattern:pat = $future:expr $(, if $guard:expr)? => $action:expr, $($rest:tt)*) => {
+        $crate::select!(@read $bias [$($slots)*]
+            [$($seen)* ($slot $variant ($pattern) ($future) ($($guard)?) ($action))] $($rest)*)
+    };
+    (@read $($invalid:tt)*) => { ::core::compile_error!("expected up to 64 select branches") };
+    (@start $bias:tt $($branches:tt)*) => {
+        $crate::select!(@read $bias [
+            (0 _0) (1 _1) (2 _2) (3 _3) (4 _4) (5 _5) (6 _6) (7 _7)
+            (8 _8) (9 _9) (10 _10) (11 _11) (12 _12) (13 _13) (14 _14) (15 _15)
+            (16 _16) (17 _17) (18 _18) (19 _19) (20 _20) (21 _21) (22 _22) (23 _23)
+            (24 _24) (25 _25) (26 _26) (27 _27) (28 _28) (29 _29) (30 _30) (31 _31)
+            (32 _32) (33 _33) (34 _34) (35 _35) (36 _36) (37 _37) (38 _38) (39 _39)
+            (40 _40) (41 _41) (42 _42) (43 _43) (44 _44) (45 _45) (46 _46) (47 _47)
+            (48 _48) (49 _49) (50 _50) (51 _51) (52 _52) (53 _53) (54 _54) (55 _55)
+            (56 _56) (57 _57) (58 _58) (59 _59) (60 _60) (61 _61) (62 _62) (63 _63)
+        ] [] $($branches)* ,)
+    };
+    (biased; $($branches:tt)*) => { $crate::select!(@start true $($branches)*) };
+    ($($branches:tt)*) => { $crate::select!(@start false $($branches)*) };
+}
+
+// Pin each named future in the scope of the caller.
+#[macro_export]
+macro_rules! pin {
+    (let $name:ident = $future:expr; $($rest:tt)*) => {
+        let mut $name = ::core::pin::pin!($future);
+        $crate::pin!($($rest)*);
+    };
+    ($($name:ident),* $(,)?) => {
+        $(let mut $name = ::core::pin::pin!($name);)*
+    };
+}

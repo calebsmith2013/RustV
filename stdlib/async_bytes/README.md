@@ -1,7 +1,7 @@
 # Buffers for native I/O
 
 The [RustV adapter](lib.rv) supplies the `bytes` interfaces used by
-Tokio's I/O extension traits and the optional web parser. The
+the [shared host](../shared_runtime/README.md) I/O extension traits and the optional web parser. The
 [window rules](../../core/bytes/buffer_window.rv) decide when a queue
 can reuse its consumed prefix and validate the bounds of a transfer.
 

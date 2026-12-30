@@ -255,7 +255,9 @@ link Security.framework and Windows builds link Crypt32. No native
 component uses a separate Rust certificate verifier. The legacy Cargo
 feature `portable-http` remains empty so older component builders work.
 Use `data-libs` in `sdk.version` to
-select the host integration. A base client must reject any additional
+select the host integration. The data kit exports the RustV
+[shared runtime](../stdlib/shared_runtime/README.md) as `tokio`.
+A base client must reject any additional
 Tokio artifact. Reject a different Tokio artifact in data kits. Run
 `python3 tests/sdk/vendor_sources.py` to compare the runtime graphs
 on all six hosts and `python3 tests/sdk/sdk_package_list.py` to check

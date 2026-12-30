@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn shared_host(int n) -> result<unit>;
+
+fn test_shared_runtime() -> result<unit> {
+    trials(|n| {
+        test.equal(shared_host(n),ok(()));
+        ok(())
+    })
+}

@@ -243,6 +243,15 @@ def source_inputs():
             if name == "async_entry":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/runtime/async_entry.rv"]
+            if name in ("shared_dispatch", "shared_signals", "shared_stream"):
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / f"core/runtime/{name}.rv"]
+            if name == "tokio" or name in ("shared_engine", "shared_runtime", "shared_task",
+                                           "shared_budget", "shared_time", "shared_sync",
+                                           "shared_io", "shared_fs", "shared_select"):
+                assert options == ("project", "lower")
+                stem = "lib" if name == "tokio" else name
+                assert sources == [ROOT / f"stdlib/shared_runtime/{stem}.rv"]
             if name == "tokio-macros":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/async_macros/lib.rv"]
@@ -365,6 +374,9 @@ def source_inputs():
         assert (work / "sqlite3.c").is_file()
         assert {"serde_core", "serde_core_build", "record_signatures", "record_limits", "record_de",
                 "record_ser", "record_inputs", "record_write_values", "record_read_values"} <= generated
+        assert {"shared_dispatch", "shared_signals", "shared_stream", "tokio", "shared_engine",
+                "shared_runtime", "shared_task", "shared_budget", "shared_time", "shared_sync",
+                "shared_io", "shared_fs", "shared_select"} <= generated
         assert {"rustv_git", "git_build", "rustv_git_build"} <= generated
         assert {"aws-lc-sys", "aws-lc-sys_build", "aws_lc_build", "aws_lc_errors"} <= generated
         required = native | {Path(output).stem for output in support.split()}

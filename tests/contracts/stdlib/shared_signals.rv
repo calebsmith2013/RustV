@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Replacing a waiter keeps its position. If it cancels after delivery,
+// only one live waiter may inherit that signal.
+fn test_signal_transfer() -> result<unit> {
+    trials(|n| {
+        let count = 4+draw(n,1)%28;
+        let mut s = _signals::<int>();
+        for i in 0..count {
+            let (next,step,old) = _signal_poll(s,0,none(),i);
+            test.equal(step,_SignalStep::Sleep(i));
+            test.equal(old,none());
+            s = next;
+        }
+        let (moved,again,old) = _signal_poll(s,0,some(0),count);
+        test.equal(again,_SignalStep::Sleep(0));
+        test.equal(old,some(0));
+        let (less,drop,wake) = _signal_cancel(moved,1);
+        test.equal(drop,some(1));
+        test.equal(wake,none());
+        let (sent,first) = _signal_one(less);
+        test.equal(first,some(count));
+        let (handed,previous,second) = _signal_cancel(sent,0);
+        test.equal(previous,none());
+        test.equal(second,some(2));
+        let (all,wakes) = _signal_all(handed);
+        test.equal(list_len(wakes),count-3);
+        test.equal(_signal_generation(all),1);
+        s = all;
+        for i in 2..count {
+            if i>=3 { test.equal(wakes[i-3],i); }
+            let (next,done,removed) = _signal_poll(s,0,some(i),999);
+            test.equal(done,_SignalStep::Ready);
+            test.equal(removed,none());
+            s = next;
+        }
+        let (caught,broadcast,_) = _signal_poll(s,0,none(),1);
+        test.equal(broadcast,_SignalStep::Ready);
+        let (_,late,_) = _signal_poll(caught,1,none(),1);
+        test.equal(late,_SignalStep::Sleep(count));
+        ok(())
+    })
+}
+
+// Saved permits saturate at one. Verify both numeric boundaries and reuse
+// of a barrier across several complete groups.
+fn test_signal_rounds() -> result<unit> {
+    trials(|n| {
+        let mut s = _signals::<int>();
+        for i in 0..1+n%20 {
+            let (next,wake) = _signal_one(s);
+            test.equal(wake,none());
+            s = next;
+        }
+        let (used,first,_) = _signal_poll(s,0,none(),9);
+        test.equal(first,_SignalStep::Ready);
+        let (next,register,_) = _signal_poll(used,0,none(),8);
+        test.equal(register,_SignalStep::Sleep(0));
+        s = next;
+        s.issued = 18446744073709551615;
+        s.generation = 18446744073709551615;
+        let (last,error,_) = _signal_poll(s,s.generation,none(),1);
+        test.equal(error,_SignalStep::Exhausted);
+        let (rolled,wakes) = _signal_all(last);
+        test.equal(wakes,[8]);
+        test.equal(_signal_generation(rolled),0);
+        let size = 1+draw(n,3)%33;
+        let mut count = 0;
+        for i in 0..size*5 {
+            let (value,lead) = _barrier_arrive(count,size);
+            test.equal(lead,(i+1)%size==0);
+            test.equal(value,(i+1)%size);
+            count = value;
+        }
+        test.equal(_barrier_arrive(0,0),(0,true));
+        ok(())
+    })
+}

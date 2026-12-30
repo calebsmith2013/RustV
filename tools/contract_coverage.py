@@ -93,6 +93,9 @@ STANDALONE_OUTPUTS = {"host_git_system.rs", "rustv_git.rs", "git_build.rs", "rus
                       "tokio-macros.rs", "async_entry.rs",
                       "unicode-ident.rs", "identifier_ranges.rs",
                       "pin-project-lite.rs", "pin_fields.rs",
+                      "shared_dispatch.rs", "shared_signals.rs", "shared_stream.rs", "tokio.rs",
+                      "shared_runtime.rs", "shared_engine.rs", "shared_task.rs", "shared_time.rs",
+                      "shared_budget.rs", "shared_sync.rs", "shared_io.rs", "shared_fs.rs", "shared_select.rs",
                       "serde_core.rs", "serde_core_build.rs", "record_signatures.rs", "record_limits.rs",
                       "record_ser.rs", "record_de.rs", "record_inputs.rs", "record_read_values.rs",
                       "record_write_values.rs",
@@ -141,6 +144,7 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
                   "tools/sqlite_build.rv", "tools/native_archive.rv", "tools/git_build.rv",
                   "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/", "stdlib/byte_input/", "stdlib/record_macros/", "stdlib/record_api/",
+                  "stdlib/shared_runtime/",
                   "stdlib/record_traits/", "tools/record_build.rv", "stdlib/pin_projections/", "stdlib/identifier/", "stdlib/async_macros/", "stdlib/async_bytes/", "stdlib/float_text/", "stdlib/json_host/", "stdlib/byte_matches/", "stdlib/integer_text/", "stdlib/pki_types/", "stdlib/secret_memory/", "stdlib/once_value/", "stdlib/tls_compare/",
                   # The test targets live beside their library. Count only
                   # production inputs used by the portable SDK.

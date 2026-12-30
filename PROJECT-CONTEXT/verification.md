@@ -262,6 +262,12 @@ for the declaration parser and projections. The device runs the actual
 compiler plugin, tests destructor unwind and rejects packed fields,
 unsafe moves, unpin overrides, ordinary drop and pinned drop replacement.
 
+Run `make check-task-host` for the host and task pool integration tests.
+Run `python3 tools/contracts.py stdlib.shared_dispatch stdlib.shared_signals stdlib.shared_stream stdlib.shared_runtime --stage 2 --sdk-coverage`
+to test queue order, permits, partial transfers and the native executor.
+The device builds the adapters independently so the test suite also runs
+against a base SDK without host libraries.
+
 Run `python3 tools/contracts.py stdlib.async_entry stdlib.async_macros --stage 2 --sdk-coverage`
 to check the builder and branch mask, then load the procedural macro
 through the host compiler. The device captures compiler stderr for both
@@ -4894,7 +4900,10 @@ worker isolation.
 
 `make check-task-host` runs the embedding unit tests and
 `tests/programs/concurrency/task_pool.rv` through Cargo with the host
-features enabled. Do not infer this choice from an old library in
+features enabled. This target and `check-local-http-package` run
+`tools/prepare_aws_lc.py` before Cargo. A fresh checkout has neither
+of the native provider's generated configuration files.
+Do not infer the selected runtime from an old library in
 `build/stdlib-deps`. `tools/contract_coverage.py` also selects
 `rustv_std/shared-runtime` so the measured SDK exercises both paths.
 Use `python3 tests/library/tls_client.py` for the fragmented TLS exchange

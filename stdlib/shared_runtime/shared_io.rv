@@ -1,0 +1,316 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use bytes::{Buf,BufMut};
+use std::{future::poll_fn,pin::Pin,sync::{Arc,Mutex},task::{Context,Poll,Waker}};
+pub use std::io::{Error,ErrorKind,Result};
+use crate::task::coop;
+
+#[allow(unused,nonstandard_style)]
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/shared_stream.rs"));
+}
+use policy::{rv__StreamRead as Read,rv__StreamWrite as Write};
+
+// This adapter accepts only initialized slices, so safe Rust suffices.
+pub struct ReadBuf<'a> { data:&'a mut [u8], filled:usize }
+impl<'a> ReadBuf<'a> {
+    // Start a bounded read at the beginning of a caller's slice.
+    pub fn new(&'a mut [u8] data) -> Self { Self { data,filled:0 } }
+
+    // Return only bytes actually written by the source.
+    pub fn filled(&self) -> &[u8] { &self.data[..self.filled] }
+
+    // Compute the available destination length.
+    pub fn remaining(&self) -> usize { self.data.len()-self.filled }
+
+    // Extend the visible prefix after copying a complete slice.
+    pub fn put_slice(&mut self,&[u8] bytes) {
+        let end = self.filled+bytes.len();
+        self.data[self.filled..end].copy_from_slice(bytes);
+        self.filled=end;
+    }
+}
+
+pub trait AsyncRead {
+    // Append a visible prefix or register for the next readable event.
+    fn poll_read(self: Pin<&mut Self>,&mut Context<'_> cx,&mut ReadBuf<'_> buf) -> Poll<Result<()>>;
+}
+pub trait AsyncWrite {
+    // Accept a prefix or wait until the peer releases capacity.
+    fn poll_write(self: Pin<&mut Self>,&mut Context<'_> cx,&[u8] bytes) -> Poll<Result<usize>>;
+    // Make all accepted writes visible to the reader.
+    fn poll_flush(self: Pin<&mut Self>,&mut Context<'_> cx) -> Poll<Result<()>>;
+    // Close the write half and preserve any buffered output.
+    fn poll_shutdown(self: Pin<&mut Self>,&mut Context<'_> cx) -> Poll<Result<()>>;
+}
+
+struct Channel {
+    stream: Option<policy::rv__Stream<Arc<[u8]>>>,
+    read: Option<Waker>,
+    write: Option<Waker>,
+}
+type Pipe = Arc<Mutex<Channel>>;
+pub struct DuplexStream { input:Pipe, output:Pipe }
+
+// Allocate no backing bytes until the sender writes.
+fn direction(usize capacity) -> Pipe {
+    Arc::new(Mutex::new(Channel {
+        stream:Some(policy::rv__stream_open(capacity as u64)),read:None,write:None,
+    }))
+}
+
+// Give each direction its own buffer, independent lock and pair of waiters.
+pub fn duplex(usize capacity) -> (DuplexStream,DuplexStream) {
+    let a = direction(capacity);
+    let b = direction(capacity);
+    (DuplexStream { input:a.clone(),output:b.clone() }, DuplexStream { input:b,output:a })
+}
+
+// Wake the other side after closing, without calling user code under a lock.
+fn close(&Pipe pipe) {
+    let mut state = pipe.lock().unwrap();
+    state.stream=Some(policy::rv__stream_close(state.stream.take().unwrap()));
+    let pending = [state.read.take(),state.write.take()];
+    drop(state);
+    for wake in pending.into_iter().flatten() { wake.wake(); }
+}
+
+impl Drop for DuplexStream {
+    // Let the peer drain the final output, and refuse further writes.
+    fn drop(&mut self) {
+        close(&self.input);
+        close(&self.output);
+    }
+}
+
+impl AsyncRead for DuplexStream {
+    // Read only the accepted range of one packet and release one writer.
+    fn poll_read(self: Pin<&mut Self>,&mut Context<'_> cx,&mut ReadBuf<'_> buf) -> Poll<Result<()>> {
+        let debit = std::task::ready!(coop::poll_proceed(cx));
+        let waker = cx.waker().clone();
+        let mut state = self.input.lock().unwrap();
+        let (next,action) = policy::rv__stream_receive(state.stream.take().unwrap(),buf.remaining() as u64);
+        state.stream=Some(next);
+        match action {
+            Read::v_Wait => {
+                let old = state.read.replace(waker);
+                drop(state);
+                drop(old);
+                return Poll::Pending;
+            }
+            Read::v_Read(bytes,start,length) => {
+                let wake = state.write.take();
+                drop(state);
+                buf.put_slice(&bytes[start as usize..(start+length) as usize]);
+                if let Some(wake) = wake { wake.wake(); }
+            }
+            Read::v_End => drop(state),
+        }
+        debit.made_progress();
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for DuplexStream {
+    // Reserve space before copying, avoiding any oversize temporary buffer.
+    fn poll_write(self: Pin<&mut Self>,&mut Context<'_> cx,&[u8] bytes) -> Poll<Result<usize>> {
+        let debit = std::task::ready!(coop::poll_proceed(cx));
+        let waker = cx.waker().clone();
+        let mut state = self.output.lock().unwrap();
+        let (next,action) = policy::rv__stream_send(state.stream.take().unwrap(),bytes.len() as u64,
+            |count| Arc::from(&bytes[..count as usize]));
+        state.stream=Some(next);
+        match action {
+            Write::v_Wait => {
+                let old = state.write.replace(waker);
+                drop(state);
+                drop(old);
+                Poll::Pending
+            }
+            Write::v_Closed => Poll::Ready(Err(ErrorKind::BrokenPipe.into())),
+            Write::v_Wrote(count) => {
+                let wake = state.read.take();
+                drop(state);
+                if let Some(wake) = wake { wake.wake(); }
+                debit.made_progress();
+                Poll::Ready(Ok(count as usize))
+            }
+        }
+    }
+
+    // A completed write is already visible to its peer.
+    fn poll_flush(self: Pin<&mut Self>,&mut Context<'_> _cx) -> Poll<Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    // Closing the outgoing half leaves incoming traffic usable.
+    fn poll_shutdown(self: Pin<&mut Self>,&mut Context<'_> _cx) -> Poll<Result<()>> {
+        close(&self.output);
+        Poll::Ready(Ok(()))
+    }
+}
+
+macro_rules! readers {
+    ($(($name:ident,$ty:ty,$convert:ident)),* $(,)?) => {
+        $(
+            // Gather a fixed-width value across short reads.
+            async fn $name(&mut self) -> Result<$ty> {
+                let mut value = [0u8;std::mem::size_of::<$ty>()];
+                self.read_exact(&mut value).await?;
+                Ok(<$ty>::$convert(value))
+            }
+        )*
+    };
+}
+macro_rules! writers {
+    ($(($name:ident,$ty:ty,$convert:ident)),* $(,)?) => {
+        $(
+            // Write all bytes in the requested byte order.
+            async fn $name(&mut self,value:$ty) -> Result<()> {
+                self.write_all(&value.$convert()).await
+            }
+        )*
+    };
+}
+
+#[allow(async_fn_in_trait)]
+pub trait AsyncReadExt: AsyncRead+Unpin {
+    // Report exactly the number of bytes made visible on this poll.
+    async fn read(&mut self,&mut [u8] data) -> Result<usize> {
+        let mut buf = ReadBuf::new(data);
+        poll_fn(|cx| Pin::new(&mut *self).poll_read(cx,&mut buf)).await?;
+        Ok(buf.filled().len())
+    }
+
+    // An early end of stream is an error, including between two packets.
+    async fn read_exact(&mut self,&mut [u8] data) -> Result<usize> {
+        let mut offset = 0;
+        while offset<data.len() {
+            let n = self.read(&mut data[offset..]).await?;
+            if n==0 { return Err(ErrorKind::UnexpectedEof.into()); }
+            offset+=n;
+        }
+        Ok(offset)
+    }
+
+    // Commit only initialized bytes to the destination's writable range.
+    async fn read_buf<B:BufMut+?Sized>(&mut self,&mut B target) -> Result<usize> {
+        let mut bytes = [0u8;8192];
+        let count = target.remaining_mut().min(bytes.len());
+        if count==0 { return Ok(0); }
+        let n = self.read(&mut bytes[..count]).await?;
+        target.put_slice(&bytes[..n]);
+        Ok(n)
+    }
+
+    // Append until EOF without discarding existing destination data.
+    async fn read_to_end(&mut self,&mut Vec<u8> target) -> Result<usize> {
+        let before = target.len();
+        while self.read_buf(target).await?!=0 {}
+        Ok(target.len()-before)
+    }
+
+    // A malformed UTF-8 suffix leaves the original string unchanged.
+    async fn read_to_string(&mut self,&mut String target) -> Result<usize> {
+        let mut bytes = Vec::new();
+        let n = self.read_to_end(&mut bytes).await?;
+        target.push_str(std::str::from_utf8(&bytes).map_err(|e| Error::new(ErrorKind::InvalidData,e))?);
+        Ok(n)
+    }
+
+    readers!(
+        (read_u8,u8,from_be_bytes),
+        (read_i8,i8,from_be_bytes),
+        (read_u16,u16,from_be_bytes),
+        (read_u16_le,u16,from_le_bytes),
+        (read_i16,i16,from_be_bytes),
+        (read_i16_le,i16,from_le_bytes),
+        (read_u32,u32,from_be_bytes),
+        (read_u32_le,u32,from_le_bytes),
+        (read_i32,i32,from_be_bytes),
+        (read_i32_le,i32,from_le_bytes),
+        (read_u64,u64,from_be_bytes),
+        (read_u64_le,u64,from_le_bytes),
+        (read_i64,i64,from_be_bytes),
+        (read_i64_le,i64,from_le_bytes),
+        (read_u128,u128,from_be_bytes),
+        (read_u128_le,u128,from_le_bytes),
+        (read_i128,i128,from_be_bytes),
+        (read_i128_le,i128,from_le_bytes),
+        (read_f32,f32,from_be_bytes),
+        (read_f32_le,f32,from_le_bytes),
+        (read_f64,f64,from_be_bytes),
+        (read_f64_le,f64,from_le_bytes),
+    );
+}
+impl<T:AsyncRead+Unpin+?Sized> AsyncReadExt for T {}
+
+#[allow(async_fn_in_trait)]
+pub trait AsyncWriteExt: AsyncWrite+Unpin {
+    // Wait for space without retaining the stream lock.
+    async fn write(&mut self,&[u8] data) -> Result<usize> {
+        poll_fn(|cx| Pin::new(&mut *self).poll_write(cx,data)).await
+    }
+
+    // Continue from the accepted prefix and reject a stalled writer.
+    async fn write_all(&mut self,mut &[u8] data) -> Result<()> {
+        while !data.is_empty() {
+            let n = self.write(data).await?;
+            if n==0 { return Err(ErrorKind::WriteZero.into()); }
+            data=&data[n..];
+        }
+        Ok(())
+    }
+
+    // Advance the source cursor only after delivery succeeds.
+    async fn write_buf<B:Buf+?Sized>(&mut self,&mut B source) -> Result<usize> {
+        if !source.has_remaining() { return Ok(0); }
+        let n = self.write(source.chunk()).await?;
+        source.advance(n);
+        Ok(n)
+    }
+
+    // Consume each contiguous chunk, including a final short slice.
+    async fn write_all_buf<B:Buf+?Sized>(&mut self,&mut B source) -> Result<()> {
+        while source.has_remaining() {
+            if self.write_buf(source).await?==0 { return Err(ErrorKind::WriteZero.into()); }
+        }
+        Ok(())
+    }
+
+    // Flush pending writes before transferring ownership to another caller.
+    async fn flush(&mut self) -> Result<()> {
+        poll_fn(|cx| Pin::new(&mut *self).poll_flush(cx)).await
+    }
+
+    // Request an orderly shutdown of the outgoing half.
+    async fn shutdown(&mut self) -> Result<()> {
+        poll_fn(|cx| Pin::new(&mut *self).poll_shutdown(cx)).await
+    }
+
+    writers!(
+        (write_u8,u8,to_be_bytes),
+        (write_i8,i8,to_be_bytes),
+        (write_u16,u16,to_be_bytes),
+        (write_u16_le,u16,to_le_bytes),
+        (write_i16,i16,to_be_bytes),
+        (write_i16_le,i16,to_le_bytes),
+        (write_u32,u32,to_be_bytes),
+        (write_u32_le,u32,to_le_bytes),
+        (write_i32,i32,to_be_bytes),
+        (write_i32_le,i32,to_le_bytes),
+        (write_u64,u64,to_be_bytes),
+        (write_u64_le,u64,to_le_bytes),
+        (write_i64,i64,to_be_bytes),
+        (write_i64_le,i64,to_le_bytes),
+        (write_u128,u128,to_be_bytes),
+        (write_u128_le,u128,to_le_bytes),
+        (write_i128,i128,to_be_bytes),
+        (write_i128_le,i128,to_le_bytes),
+        (write_f32,f32,to_be_bytes),
+        (write_f32_le,f32,to_le_bytes),
+        (write_f64,f64,to_be_bytes),
+        (write_f64_le,f64,to_le_bytes),
+    );
+}
+impl<T:AsyncWrite+Unpin+?Sized> AsyncWriteExt for T {}

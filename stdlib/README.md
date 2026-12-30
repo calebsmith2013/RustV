@@ -22,6 +22,7 @@ RustV runtime code, including code generated for applications. Keep the
 | Location | Contents |
 | --- | --- |
 | [lib.rv](lib.rv), [prelude.rv](prelude/prelude.rv), [executor.rv](runtime/executor.rv) | Runtime entry point, prelude and asynchronous execution |
+| [Shared host](shared_runtime/README.md) | Optional executor and asynchronous I/O for native callers |
 | [modules/](modules/) | Standard module entry files and [portable checks](../tests/programs/runtime/modules/) |
 | [Executor tests](../tests/programs/runtime/executor/) and [private module tests](../tests/programs/runtime/modules/) | Worker lifetimes, cancellation, storage and socket progress |
 | [fs](modules/fs/), [io](modules/io/), [net](modules/net/), [http](modules/http/) | Filesystem operations, watchers, streams, sockets and HTTP transports |

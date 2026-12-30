@@ -165,6 +165,8 @@ def generate_runtime(translate, prepare_importer):
 def generate_library(generated, translate, *, prepare_importer, headless=False):
     """Shared portable and native library inputs, in dependency order."""
     generate_runtime(translate, prepare_importer)
+    for stem in ("shared_dispatch", "shared_signals", "shared_stream"):
+        translate(stem, [core_source(stem)], "emit-sync", "--inline")
     translate("compression_api", [core_source("compression")], "emit-module")
     translate("compression_host", [ROOT / "stdlib/modules/compression/adapter.rv"], "project", "lower")
     translate("gzip_memory", [ROOT / "stdlib/modules/compression/gzip_memory.rv"], "project", "lower")

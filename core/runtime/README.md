@@ -36,3 +36,8 @@ compare each transition with an independent model of queue membership.
 The same file sets the allowance for ready channel and permit operations.
 [Poll accounting](../../stdlib/modules/task/task_budget.rv) restores the
 outer allowance after a nested driver and skips charges for pending waits.
+
+[Host dispatch](shared_dispatch.rv) tracks a shared runtime's live jobs
+and chosen driver. [Signals](shared_signals.rv) preserve waiter order
+across notifications and cancellation. [Duplex buffers](shared_stream.rv)
+enforce independent write limits in each direction. See the [host adapter](../../stdlib/shared_runtime/README.md).

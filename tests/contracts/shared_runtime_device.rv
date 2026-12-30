@@ -1,0 +1,22 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+#[path="shared_jobs.rs"]
+mod jobs;
+#[path="shared_io_checks.rs"]
+mod io;
+
+// Run the multi-worker scenarios once. Every input varies the backpressure
+// boundary and the cancellation order on a fresh current-thread runtime.
+pub async fn rv_shared_host(int n) -> result<(),text> {
+    static CHECK: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    CHECK.get_or_init(|| {
+        jobs::check();
+        io::check();
+    });
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+        .block_on(async {
+            jobs::signals(n).await;
+            io::exchange(n).await;
+        });
+    ok(())
+}

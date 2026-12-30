@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The host stores one opaque byte slice for the accepted prefix of a
+// write. A partially read slice stays at the head until fully consumed.
+struct _Stream<T>(int limit, int used, bool closed, list<(T,int)> incoming,
+                  list<(T,int)> batch, option<(T,int)> first, int offset);
+eq enum _StreamWrite { Closed, Wait, Wrote(int) }
+enum _StreamRead<T> { End, Wait, Read(T,int,int) }
+
+// Each half has its own capacity and closing state.
+fn _stream_open<T>(int limit) -> _Stream<T> {
+    _Stream(limit,0,false,list<(T,int)>(),list<(T,int)>(),none(),0)
+}
+
+// Shutdown refuses new data and preserves all bytes accepted so far.
+fn _stream_close<T>(mut _Stream<T> pipe) -> _Stream<T> {
+    pipe.closed = true;
+    pipe
+}
+
+// A full buffer provides backpressure. Never allocate or copy data the
+// reader cannot accept, even if the caller passes a much larger slice.
+fn _stream_send<T>(mut _Stream<T> pipe, int offered, fn(int) -> T copy)
+        -> (_Stream<T>,_StreamWrite) {
+    if pipe.closed { return (pipe,_StreamWrite::Closed); }
+    if offered==0 { return (pipe,_StreamWrite::Wrote(0)); }
+    if pipe.used>=pipe.limit { return (pipe,_StreamWrite::Wait); }
+    let space = pipe.limit-pipe.used;
+    let count = if offered>space { space } else { offered };
+    push(pipe.incoming,(copy(count),count));
+    pipe.used += count;
+    (pipe,_StreamWrite::Wrote(count))
+}
+
+// Return a single contiguous range. A zero length read never consumes data.
+fn _stream_receive<T>(mut _Stream<T> pipe, int limit) -> (_Stream<T>,_StreamRead<T>) {
+    if limit==0 { return (pipe,_StreamRead::End); }
+    if !is_some(pipe.first) {
+        if list_len(pipe.batch)==0 {
+            while let some(chunk) = list_pop(pipe.incoming) { push(pipe.batch,chunk); }
+        }
+        pipe.first = list_pop(pipe.batch);
+    }
+    let some((chunk,length)) = pipe.first else {
+        if pipe.closed { return (pipe,_StreamRead::End); }
+        return (pipe,_StreamRead::Wait);
+    };
+    let start = pipe.offset;
+    let available = length-start;
+    let count = if available<limit { available } else { limit };
+    pipe.used -= count;
+    if count==available {
+        pipe.first = none();
+        pipe.offset = 0;
+    } else { pipe.offset += count; }
+    (pipe,_StreamRead::Read(chunk,start,count))
+}

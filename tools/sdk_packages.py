@@ -193,6 +193,9 @@ PACKAGE_SUPPORT = {
     **{f"json_host_{name}": f"stdlib/json_host/json_host_{name}.rv"
        for name in ("error", "raw", "number", "value", "index", "macros", "de")},
     "pkg_bytes": "stdlib/async_bytes/lib.rv",
+    "tokio": "stdlib/shared_runtime/lib.rv",
+    **{f"shared_{name}": f"stdlib/shared_runtime/shared_{name}.rv"
+       for name in ("engine", "runtime", "task", "budget", "time", "sync", "io", "fs", "select")},
     "tokio-macros": "stdlib/async_macros/lib.rv",
     "unicode-ident": "stdlib/identifier/lib.rv",
     "pin-project-lite": "stdlib/pin_projections/lib.rv",

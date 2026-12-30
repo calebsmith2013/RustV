@@ -48,6 +48,7 @@ SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
 RECORD_MACROS = "stdlib.record_macros"
+SHARED = "stdlib.shared_runtime"
 RECORD_TRAITS = "stdlib.record_traits"
 PIN_PROJECTIONS = "stdlib.pin_projections"
 IDENTIFIER = "stdlib.identifier"
@@ -72,6 +73,11 @@ JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/js
              "json/json_access", "json/json_compact", "json/json_binding", "json/json_groups")
 JSON_DECIMAL = ("text/decimal_parse", "text/decimal_shortest", "csv/csv_float")
 RECORD_API = "stdlib/record_api/lib.rv"
+SHARED_KERNELS = ("runtime/shared_dispatch", "runtime/shared_signals", "runtime/shared_stream",
+                  "runtime/ready_tasks", "runtime/timer_queue", "runtime/pin_fields",
+                  "runtime/async_entry", "bytes/buffer_window")
+SHARED_LIBS = (("bytes", ASYNC_BYTES), ("tokio_macros", ASYNC_MACROS),
+               ("pin_project_lite", PIN_PROJECTIONS))
 RECORD_KERNELS = ("record_signatures", "record_limits")
 RECORD_CHECKS = ("record_channels", "record_access")
 RECORD_FORMATS = {
@@ -125,6 +131,7 @@ DEVICES = {
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
     RECORD_MACROS: "record_macros_device",
+    SHARED: "shared_runtime_device",
     RECORD_TRAITS: "record_traits_device",
     PIN_PROJECTIONS: "pin_projections_device",
     IDENTIFIER: "identifier_device",
@@ -183,6 +190,7 @@ HOST = {
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
     RECORD_MACROS: "tests/contracts/record_macros_fixture.rv",
+    SHARED: "tests/contracts/shared_runtime_fixture.rv",
     RECORD_TRAITS: "tests/contracts/record_traits_fixture.rv",
     PIN_PROJECTIONS: "tests/contracts/pin_projections_fixture.rv",
     IDENTIFIER: "tests/contracts/identifier_fixture.rv",
@@ -304,6 +312,8 @@ SOURCES = {
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
     RECORD_MACROS: {"serde_derive.rs": "stdlib/record_macros/lib.rv"},
+    SHARED: {stem + ".rs": path for stem, path in contract_coverage.docs_api.sdk_packages.PACKAGE_SUPPORT.items()
+             if path.startswith("stdlib/shared_runtime/")},
     RECORD_TRAITS: {stem + ".rs": path for stem, path in contract_coverage.docs_api.sdk_packages.PACKAGE_SUPPORT.items()
                     if path.startswith("stdlib/record_traits/") or path == "tools/record_build.rv"},
     PIN_PROJECTIONS: {"pin-project-lite.rs": "stdlib/pin_projections/lib.rv"},
@@ -402,6 +412,11 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
+        if name == SHARED:
+            paths.update(f"core/{stem}.rv" for stem in SHARED_KERNELS)
+            for _, adapter in SHARED_LIBS:
+                paths.update(SOURCES[adapter].values())
+            paths.update(("tests/contracts/shared_jobs.rv", "tests/contracts/shared_io_checks.rv"))
         if name == RECORD_MACROS:
             paths.update((RECORD_API, "tests/contracts/record_expansion.rv"))
         if name in (RECORD_MACROS, RECORD_TRAITS, JSON_HOST):
@@ -635,6 +650,12 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["CARGO_MANIFEST_DIR"] = str(root / "stdlib/identifier")
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/unicode/identifier_ranges.rv", "-o", "identifier_ranges.rs")
+    if name == SHARED:
+        child["RUSTV_CORE_DIR"] = str(work)
+        for kernel in SHARED_KERNELS:
+            run(driver, "emit-sync", "--inline", root / f"core/{kernel}.rv", "-o", Path(kernel).name + ".rs")
+        for check in ("shared_jobs", "shared_io_checks"):
+            (work / f"{check}.rs").write_text(lower(f"tests/contracts/{check}.rv"), encoding="utf-8")
     if name == ASYNC_MACROS:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/runtime/async_entry.rv", "-o", "async_entry.rs")
@@ -1050,6 +1071,24 @@ def build(work, root, driver, suite, timeout, env, measured):
         if file == "sdl_host_stream.rs":
             code += "\n" + lower(STREAM)
         (output / file).write_text(code, encoding="utf-8")
+    if name == SHARED:
+        # The test driver uses a different executor. Build a private
+        # copy with all host features, using only the SDK's own inputs.
+        libraries = []
+        for crate, adapter in SHARED_LIBS:
+            ((file, path),) = SOURCES[adapter].items()
+            (work / file).write_text(lower(path), encoding="utf-8")
+            kind = "rlib" if adapter == ASYNC_BYTES else "proc-macro"
+            command = ["rustc", "--edition=2021", "--crate-type", kind, "--crate-name", crate, file]
+            library = run(*command, "--print=file-names").decode().strip()
+            run(*command, "-o", library)
+            libraries.extend(("--extern", f"{crate}={work / library}"))
+        selected = ("rt", "rt-multi-thread", "time", "test-util", "sync", "io-util", "fs", "macros")
+        features = [item for feature in selected for item in ("--cfg", f'feature="{feature}"')]
+        run("rustc", "--edition=2021", "--crate-type=rlib", "--crate-name=tokio", "tokio.rs",
+            "-Funsafe-code", *features, *libraries, "--extern", f"rustv_std={sdk}/librustv_std.rlib",
+            "-L", sdk, "-L", sdk / "stdlib-deps", "-o", "libtokio.rlib")
+        flags.extend(("-L", f"dependency={work}"))
     if name == RECORD_TRAITS:
         # Build on the host, even when testing a different portable kit.
         child["OUT_DIR"] = str(work)
@@ -1086,6 +1125,8 @@ def build(work, root, driver, suite, timeout, env, measured):
         crate = "rustv_" + stem
         device = work / f"lib{crate}.rlib"
         features = ["--cfg", 'feature="full"'] if name == WINDOWS_FILES else []
+        if name == SHARED:
+            features.extend(("-Funsafe-code", "-L", f"dependency={work}", "--extern", f"tokio={work}/libtokio.rlib"))
         if name == RECORD_TRAITS:
             features.extend(("--cfg", 'feature="rc"'))
         if name == JSON_HOST:

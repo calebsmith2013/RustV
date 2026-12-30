@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Native futures stay opaque. Only the registry owns a suspended job.
+// Ready lists contain numbers, so a late wake never extends a job's life.
+struct _HostJobs<T>(map<int,T> jobs, list<int> incoming, list<int> batch);
+eq enum _HostStep { Stop, Poll, Dispatch, Advance, Park }
+
+// Construct an empty run queue and registry for one runtime.
+fn _host_jobs<T>() -> _HostJobs<T> {
+    _HostJobs(map<int,T>(),list<int>(),list<int>())
+}
+
+// Register the task before its first signal. Never overwrite a live task.
+fn _host_register<T>(mut _HostJobs<T> q, int id, T task) -> (_HostJobs<T>,bool) {
+    if is_some(map_get(q.jobs,id)) { return (q,false); }
+    put(q.jobs,id,task);
+    (q,true)
+}
+
+// Only the transition of a waiting job to ready can request a submission.
+fn _host_submit<T>(mut _HostJobs<T> q, int id) -> _HostJobs<T> {
+    if is_some(map_get(q.jobs,id)) { push(q.incoming,id); }
+    q
+}
+
+// Move a completed job out of the registry before releasing its captures.
+fn _host_remove<T>(mut _HostJobs<T> q, int id) -> (_HostJobs<T>,option<T>) {
+    let removed = map_take(q.jobs,id);
+    (q,removed)
+}
+
+// A reservation may have been cancelled between insertion and dispatch.
+fn _host_ready<T>(_HostJobs<T> q) -> bool {
+    list_len(q.batch)>0 || list_len(q.incoming)>0
+}
+
+// Reverse each batch once for first-in, first-out scheduling. Skip cancelled
+// reservations even if they were the entire batch.
+fn _host_pop<T>(mut _HostJobs<T> q) -> (_HostJobs<T>,option<T>) {
+    loop {
+        if list_len(q.batch)==0 {
+            while let some(id) = list_pop(q.incoming) { push(q.batch,id); }
+        }
+        let some(id) = list_pop(q.batch) else { return (q,none()); };
+        if let some(task) = map_get(q.jobs,id) { return (q,some(task)); }
+    }
+}
+
+// Shutdown also cancels detached jobs, including those waiting for I/O.
+fn _host_close<T>(mut _HostJobs<T> q) -> list<T> {
+    let mut jobs = list<T>();
+    for id in map_keys(q.jobs) {
+        if let some(task) = map_take(q.jobs,id) { push(jobs,task); }
+    }
+    jobs
+}
+
+// Alternate the borrowed root with queued jobs. Paused clocks cannot
+// overtake a ready job or a blocking worker that could still signal one.
+fn _host_step(bool stopped, bool root, bool ready, bool root_first,
+              bool paused, bool timed, bool blocking) -> _HostStep {
+    if stopped { return _HostStep::Stop; }
+    if ready && (!root || !root_first) { return _HostStep::Dispatch; }
+    if root { return _HostStep::Poll; }
+    if paused && timed && !blocking { return _HostStep::Advance; }
+    _HostStep::Park
+}
+
+// One blocking worker may reserve each outstanding request. Extra work
+// queues at the configured limit and reuses a thread when it returns.
+fn _host_workers(int workers, int occupied, int limit) -> int {
+    if workers<occupied && workers<limit { return workers+1; }
+    workers
+}
+
+// A panic can never retain a task-local budget or terminate a worker.
+fn _host_failure(bool panicked, bool shut_down) -> bool {
+    panicked && shut_down
+}

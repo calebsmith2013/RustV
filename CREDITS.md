@@ -26,8 +26,8 @@ of another. Check the lockfile and notices for the build you distribute.
 
 - RustV uses the Rust compiler, its libraries and LLVM. Some cross-target
   kits use Zig. Their distributions include separate license files.
-- The SDK uses [Tokio](https://tokio.rs/) in its shared runtime and
-  [rustls](https://github.com/rustls/rustls) for TLS. The native engine
+- The shared runtime uses RustV code tested against the Tokio APIs.
+  The SDK uses [rustls](https://github.com/rustls/rustls) for TLS. The native engine
   sources and notices identify [AWS-LC](https://github.com/aws/aws-lc),
   [SQLite](https://sqlite.org/), [libgit2](https://libgit2.org/),
   [libssh2](https://libssh2.org/) and [zlib](https://zlib.net/).

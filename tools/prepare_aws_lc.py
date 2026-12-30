@@ -59,3 +59,10 @@ def prepare(root, build, *, bundle=True):
     for name, body in files.items():
         install(destination / name, body)
     return stage, [destination / name for name in files]
+
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[1]
+    output = root / "build"
+    output.mkdir(exist_ok=True)
+    prepare(root, output, bundle=False)

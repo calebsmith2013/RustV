@@ -1,0 +1,345 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::{
+    alarms::{self,rv__TimerStep as Tick}, dispatch::{self,rv__HostStep as Step},
+    runtime::{Builder,Drive,Handle,Id}, task::{coop,Runnable},
+};
+use std::{
+    collections::VecDeque, future::Future, io, panic::{catch_unwind,AssertUnwindSafe},
+    sync::{Arc,Condvar,Mutex,Weak,atomic::{AtomicBool,AtomicU64,Ordering}},
+    task::{Context,Poll,Wake,Waker}, thread::{self,JoinHandle,ThreadId},
+    time::Instant,
+};
+
+type Work = Arc<dyn Runnable>;
+type Queue = dispatch::rv__HostJobs<Work>;
+type Alarms = alarms::rv__Timers<Instant,Arc<Waker>>;
+
+// Unique across runtimes and jobs. A stale waker can never name a new task.
+pub(crate) fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut current = NEXT.load(Ordering::Relaxed);
+    loop {
+        let next = current.checked_add(1).expect("runtime identifier space exhausted");
+        match NEXT.compare_exchange_weak(current,next,Ordering::Relaxed,Ordering::Relaxed) {
+            Ok(id) => return id,
+            Err(value) => current=value,
+        }
+    }
+}
+
+struct State {
+    jobs: Option<Queue>,
+    blocking: VecDeque<Work>,
+    busy: usize,
+    pool: usize,
+    driver: Option<ThreadId>,
+    timers: Option<Alarms>,
+    paused: Option<Instant>,
+    failed: bool,
+    closed: bool,
+}
+
+impl State {
+    // A paused clock belongs to its runtime, including the blocking pool.
+    fn now(&self) -> Instant { self.paused.unwrap_or_else(Instant::now) }
+
+    // Extract a due waker or compute the first deadline under the queue lock.
+    fn tick(&mut self) -> Tick<Instant,Arc<Waker>> {
+        let timers = self.timers.take().unwrap();
+        let (next,step) = alarms::rv__timer_step(timers,self.now());
+        self.timers = Some(next);
+        step
+    }
+}
+
+pub(crate) struct Engine {
+    pub(crate) id: Id,
+    pub(crate) config: Builder,
+    state: Mutex<State>,
+    ready: Condvar,
+    files: Condvar,
+    threads: Mutex<Vec<JoinHandle<()>>>,
+}
+
+// Root futures can borrow from block_on and are never placed on the queue.
+struct Root { engine: Weak<Engine>, ready: AtomicBool }
+impl Wake for Root {
+    // Only the thread that owns the future may poll it.
+    fn wake(self: Arc<Self>) { self.wake_by_ref(); }
+
+    // Notify while holding the wait mutex to cover a racing first park.
+    fn wake_by_ref(self: &Arc<Self>) {
+        if let Some(engine) = self.engine.upgrade() {
+            let _state = engine.state.lock().unwrap();
+            if !self.ready.swap(true,Ordering::Release) { engine.ready.notify_all(); }
+        }
+    }
+}
+
+struct Driver<'a>(&'a Engine,ThreadId);
+impl Drop for Driver<'_> {
+    // A suspended current-thread runtime can resume on a different thread.
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap();
+        if state.driver==Some(self.1) {
+            state.driver=None;
+            self.0.ready.notify_all();
+        }
+    }
+}
+
+enum Action { Main, Run(Work), Stop, Failed }
+
+impl Engine {
+    // Keep the timers, blocking workers and registry private to this host.
+    pub(crate) fn create(Builder config) -> Arc<Self> {
+        Arc::new(Self {
+            id:Id(next_id()),
+            state:Mutex::new(State {
+                jobs:Some(dispatch::rv__host_jobs()), blocking:VecDeque::new(), busy:0, pool:0,
+                driver:None, timers:Some(alarms::rv__timers()),
+                paused:config.paused.then(Instant::now), failed:false, closed:false,
+            }),
+            ready:Condvar::new(), files:Condvar::new(), threads:Mutex::new(Vec::new()), config,
+        })
+    }
+
+    // A failed launch unwinds through Runtime::drop, which joins prior workers.
+    pub(crate) fn start(self: &Arc<Self>) -> io::Result<()> {
+        if self.config.threads {
+            for _ in 0..self.config.workers { self.launch(false)?; }
+        }
+        Ok(())
+    }
+
+    // Install the same handle for execution, clock reads and nested submissions.
+    fn launch(self: &Arc<Self>,bool blocking) -> io::Result<()> {
+        let handle = Handle { engine:self.clone() };
+        let mut builder = thread::Builder::new().name(self.config.name.clone());
+        if let Some(size) = self.config.stack { builder = builder.stack_size(size); }
+        let worker = builder.spawn(move || {
+            let _enter = handle.enter();
+            if blocking { handle.engine.run_blocking(); }
+            else { handle.engine.run_worker(); }
+        })?;
+        self.threads.lock().unwrap().push(worker);
+        Ok(())
+    }
+
+    // Blocking jobs are single polls. Running closures finish during shutdown.
+    fn run_blocking(&self) {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if let Some(work) = state.blocking.pop_front() {
+                drop(state);
+                work.run();
+                state = self.state.lock().unwrap();
+                state.busy -= 1;
+                self.ready.notify_all();
+            } else if state.closed { return; }
+            else { state = self.files.wait(state).unwrap(); }
+        }
+    }
+
+    // The queue stores a single reservation for every runnable task.
+    fn run_worker(&self) {
+        let _drive = Drive::enter();
+        while let Action::Run(work) = self.next(None,None,false) { work.run(); }
+    }
+
+    // Reserve a worker slot before publishing a blocking call. A stopped host
+    // rejects it immediately so the caller's cancellation guard is released.
+    pub(crate) fn attach(self: &Arc<Self>,u64 id,Work task,bool blocking) {
+        let mut state = self.state.lock().unwrap();
+        if state.closed || state.failed {
+            drop(state);
+            task.cancel();
+            return;
+        }
+        if blocking {
+            let capacity = dispatch::rv__host_workers(state.pool as u64,state.busy as u64+1,
+                self.config.limit as u64) as usize;
+            if capacity>state.pool {
+                match self.launch(true) {
+                    Ok(()) => state.pool=capacity,
+                    Err(_) if state.pool==0 => {
+                        drop(state);
+                        task.cancel();
+                        return;
+                    }
+                    Err(_) => {}
+                }
+            }
+            state.busy += 1;
+            state.blocking.push_back(task);
+            self.files.notify_one();
+        } else {
+            let (registered,new) = dispatch::rv__host_register(state.jobs.take().unwrap(),id,task);
+            state.jobs=Some(dispatch::rv__host_submit(registered,id));
+            debug_assert!(new);
+            self.ready.notify_all();
+        }
+    }
+
+    // A notification racing cancellation can safely reference a removed job.
+    pub(crate) fn enqueue(&self,u64 id) {
+        let mut state = self.state.lock().unwrap();
+        if state.closed { return; }
+        let queue = state.jobs.take().unwrap();
+        state.jobs=Some(dispatch::rv__host_submit(queue,id));
+        self.ready.notify_all();
+    }
+
+    // Release the registry's reference after unlocking, including on panic.
+    pub(crate) fn finish(&self,u64 id,bool blocking,bool failed) {
+        let mut state = self.state.lock().unwrap();
+        if dispatch::rv__host_failure(failed,self.config.stop) {
+            state.failed=true;
+            self.ready.notify_all();
+        }
+        if blocking || state.closed { return; }
+        let (queue,removed) = dispatch::rv__host_remove(state.jobs.take().unwrap(),id);
+        state.jobs=Some(queue);
+        drop(state);
+        drop(removed);
+    }
+
+    // Poll only after a real notification. The root alternates with queued
+    // tasks on a single-thread driver so a loop of yields cannot starve them.
+    pub(crate) fn drive<F:Future>(self: &Arc<Self>,F main,bool local) -> F::Output {
+        let _drive = Drive::enter();
+        let driver = local.then(|| Driver(self,thread::current().id()));
+        let root = Arc::new(Root { engine:Arc::downgrade(self), ready:AtomicBool::new(true) });
+        let wake = Waker::from(root.clone());
+        let mut cx = Context::from_waker(&wake);
+        let mut future = std::pin::pin!(main);
+        let mut first = true;
+        loop {
+            match self.next(Some(&root),driver.as_ref(),first) {
+                Action::Main => {
+                    first=false;
+                    if let Poll::Ready(output) = coop::turn(|| future.as_mut().poll(&mut cx)) {
+                        return output;
+                    }
+                }
+                Action::Run(task) => { first=true; task.run(); }
+                Action::Failed => panic!("runtime stopped after a task panic"),
+                Action::Stop => panic!("runtime has shut down"),
+            }
+        }
+    }
+
+    // Timer registration and the transition into a wait share one lock.
+    // Invoke wakers and release queued user data only outside that lock.
+    fn next(&self,Option<&Root> root,Option<&Driver<'_>> driver,bool first) -> Action {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if state.failed { return Action::Failed; }
+            if state.closed { return Action::Stop; }
+            let drives = match driver {
+                Some(owner) => *state.driver.get_or_insert(owner.1)==owner.1,
+                None => root.is_none(),
+            };
+            let at = if drives {
+                match state.tick() {
+                    Tick::v_Fire(wake) => {
+                        drop(state);
+                        let _ = catch_unwind(AssertUnwindSafe(move || wake.wake_by_ref()));
+                        state = self.state.lock().unwrap();
+                        continue;
+                    }
+                    Tick::v_Wait(at) => Some(at),
+                    Tick::v_Idle(_) => None,
+                }
+            } else { None };
+            let signalled = root.is_some_and(|r| r.ready.load(Ordering::Acquire));
+            let ready = drives && dispatch::rv__host_ready(state.jobs.as_ref().unwrap().clone());
+            match dispatch::rv__host_step(state.closed,signalled,ready,first,state.paused.is_some(),
+                                          at.is_some(),state.busy!=0) {
+                Step::v_Stop => return Action::Stop,
+                Step::v_Poll => {
+                    root.unwrap().ready.store(false,Ordering::Release);
+                    return Action::Main;
+                }
+                Step::v_Dispatch => {
+                    let (queue,job) = dispatch::rv__host_pop(state.jobs.take().unwrap());
+                    state.jobs=Some(queue);
+                    if let Some(work) = job { return Action::Run(work); }
+                }
+                Step::v_Advance => state.paused=at,
+                Step::v_Park => {
+                    state = match at {
+                        Some(deadline) if state.paused.is_none() => {
+                            self.ready.wait_timeout(state,deadline.saturating_duration_since(Instant::now())).unwrap().0
+                        }
+                        _ => self.ready.wait(state).unwrap(),
+                    };
+                }
+            }
+        }
+    }
+
+    // Clock reads must not consult the context of a different calling thread.
+    pub(crate) fn now(&self) -> Instant { self.state.lock().unwrap().now() }
+
+    // Register the current waker or report an elapsed deadline.
+    pub(crate) fn arm(&self,Instant at,Option<u64> ticket,&Waker waker) -> Option<u64> {
+        let wake = Arc::new(waker.clone());
+        let mut state = self.state.lock().unwrap();
+        if state.closed || at<=state.now() { return None; }
+        let timers = state.timers.take().unwrap();
+        if let Some(id) = ticket {
+            let (next,old) = alarms::rv__timer_refresh(timers,at,id,wake.clone());
+            state.timers=Some(next);
+            drop(state);
+            return old.map(|_| id);
+        }
+        let (next,issued) = alarms::rv__timer_arm(timers,at,wake.clone());
+        state.timers=Some(next);
+        drop(state);
+        let (id,earlier) = issued.expect("timer identifier space exhausted");
+        if earlier { self.ready.notify_all(); }
+        Some(id)
+    }
+
+    // Remove a cancelled timer, including when it was the driver's deadline.
+    pub(crate) fn disarm(&self,Instant at,u64 id) {
+        let mut state = self.state.lock().unwrap();
+        let (next,old,first) = alarms::rv__timer_cancel(state.timers.take().unwrap(),at,id);
+        state.timers=Some(next);
+        drop(state);
+        drop(old);
+        if first { self.ready.notify_all(); }
+    }
+
+    // Explicit virtual advances are atomic with timer inspection.
+    #[cfg(feature="test-util")]
+    pub(crate) fn advance(&self,std::time::Duration delta) {
+        let mut state = self.state.lock().unwrap();
+        let Some(time) = state.paused.and_then(|at| at.checked_add(delta)) else {
+            drop(state);
+            panic!("advance requires a paused clock and a representable time");
+        };
+        state.paused=Some(time);
+        self.ready.notify_all();
+    }
+
+    // A caller can keep a handle without keeping a task alive. Cancel jobs
+    // outside the registry lock, then wait for running workers to return.
+    pub(crate) fn shutdown(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.closed=true;
+        let jobs = state.jobs.take().unwrap();
+        let timers = state.timers.replace(alarms::rv__timers());
+        drop(state);
+        self.ready.notify_all();
+        self.files.notify_all();
+        for job in dispatch::rv__host_close(jobs).as_slice() { job.cancel(); }
+        drop(timers);
+        let threads = std::mem::take(&mut *self.threads.lock().unwrap());
+        for worker in threads {
+            if worker.thread().id()!=thread::current().id() { let _ = worker.join(); }
+        }
+    }
+}

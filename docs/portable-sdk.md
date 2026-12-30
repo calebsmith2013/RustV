@@ -568,13 +568,15 @@ with `--sdk-crate`. The profile can be combined with `--prebuilt-runtime`.
 | --- | --- |
 | serde_json | JSON values for native Rust host compatibility |
 | rustv_sqlite | Bundled SQLite driver, reusable statements, progress hooks and online backup |
-| tokio | Async file operations and Rust macros |
+| tokio | RustV shared executor, timers, notifications, duplex streams, whole-file operations and Rust macros |
 
 RustV schedules tasks, socket waits and HTTP requests in the base kit.
-The optional HTTP client uses the kit's scheduler. To embed RustV in a
-Tokio application or use `#[tokio::main]` or `tokio::select!`, select
-`--data-libs` when building the kit. Cargo hosts can enable `host-runtime`
-on `rustv_modules` and select Tokio’s `macros` feature directly.
+The optional HTTP client uses the kit's scheduler. Select `--data-libs`
+for the SDK's [shared runtime](../stdlib/shared_runtime/README.md),
+`#[tokio::main]` and `tokio::select!`. Native callers can keep using
+`--sdk-crate tokio` for the supported operations. For upstream Tokio,
+including native network and process APIs, use a [Cargo host](toolchain.md#native-io-buffers)
+with one matching set of dependencies.
 
 Use [`std tracing`](api/tracing.md) to emit structured events and time
 nested spans. The data example sends the stored identifier back to RustV

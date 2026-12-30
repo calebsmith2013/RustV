@@ -1,0 +1,63 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::policy;
+use std::{
+    cell::Cell, future::{poll_fn,Future}, marker::PhantomData, rc::Rc,
+    task::{Context,Poll},
+};
+
+thread_local! {
+    static LEFT: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+// A pending attempt restores the previous allowance on its own thread.
+pub struct RestoreOnPending {
+    previous: Cell<Option<Option<u64>>>,
+    local: PhantomData<Rc<()>>,
+}
+impl RestoreOnPending {
+    // Install one allowance for the duration of a poll or an operation.
+    fn enter(Option<u64> value) -> Self {
+        Self { previous: Cell::new(Some(LEFT.replace(value))), local: PhantomData }
+    }
+
+    // A completed operation keeps its debit.
+    pub fn made_progress(&self) { self.previous.set(None); }
+}
+impl Drop for RestoreOnPending {
+    // A nested panic must restore the outer task's allowance too.
+    fn drop(&mut self) {
+        if let Some(saved) = self.previous.take() { LEFT.set(saved); }
+    }
+}
+
+// Start a fresh turn for either a borrowed root or a spawned task.
+pub(crate) fn turn<T>(impl FnOnce() -> T poll) -> T {
+    let _budget = RestoreOnPending::enter(Some(policy::rv__turn_budget()));
+    poll()
+}
+
+// Query the current turn without making a reservation.
+pub fn has_budget_remaining() -> bool { policy::rv__turn_admit(LEFT.get()).1 }
+
+// Ask for one attempt. Exhaustion signals the next turn before suspension.
+pub fn poll_proceed(&mut Context<'_> cx) -> Poll<RestoreOnPending> {
+    let (value,allowed) = policy::rv__turn_admit(LEFT.get());
+    if allowed { return Poll::Ready(RestoreOnPending::enter(value)); }
+    cx.waker().wake_by_ref();
+    Poll::Pending
+}
+
+// Temporarily lift the limit while polling the enclosed operation.
+pub async fn unconstrained<F:Future>(F future) -> F::Output {
+    let mut job = std::pin::pin!(future);
+    poll_fn(|cx| {
+        let _restore = RestoreOnPending::enter(None);
+        job.as_mut().poll(cx)
+    }).await
+}
+
+// Explicitly spend one unit, yielding on exhaustion.
+pub async fn consume_budget() {
+    poll_fn(poll_proceed).await.made_progress();
+}

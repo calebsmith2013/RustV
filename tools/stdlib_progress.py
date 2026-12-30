@@ -18,10 +18,16 @@ def inventory(graph):
     for package in graph["packages"]:
         if package["source"]:
             external[package["name"]].add(package["version"])
-        if package["id"] in members:
-            for dep in package["dependencies"]:
-                if dep["source"]:
-                    direct[dep["name"]].add(package["name"])
+    # Workspace patches retain the original registry requirement in
+    # package.dependencies. Count the package Cargo actually selected.
+    indexed = {package["id"]: package for package in graph["packages"]}
+    for node in graph["resolve"]["nodes"]:
+        if node["id"] in members:
+            owner = indexed[node["id"]]["name"]
+            for dependency in node["dependencies"]:
+                target = indexed[dependency]
+                if target["source"]:
+                    direct[target["name"]].add(owner)
     return {
         "direct": {name: sorted(owners) for name, owners in sorted(direct.items())},
         "resolved": {name: sorted(versions) for name, versions in sorted(external.items())},

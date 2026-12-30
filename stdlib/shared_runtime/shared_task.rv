@@ -1,0 +1,301 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::{
+    policy::{self,rv__RunState as Phase,rv__RunEffect as Effect},
+    runtime::Handle, scheduler::{self,Engine},
+};
+use std::{
+    any::Any, cell::Cell, fmt, future::{Future,poll_fn}, panic::{catch_unwind,AssertUnwindSafe},
+    pin::Pin, sync::{Arc,Mutex,Weak}, task::{Context,Poll,Wake,Waker},
+};
+
+#[derive(Debug,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash)]
+pub struct Id(u64);
+impl fmt::Display for Id {
+    // Use the stable numeric identifier in diagnostics.
+    fn fmt(&self,&mut fmt::Formatter f) -> fmt::Result { self.0.fmt(f) }
+}
+thread_local! {
+    static ACTIVE: Cell<Option<Id>> = const { Cell::new(None) };
+}
+struct Guard(Option<Id>);
+impl Drop for Guard {
+    // Return to the calling task after polling or releasing a child.
+    fn drop(&mut self) { ACTIVE.set(self.0); }
+}
+
+// A borrowed block_on future has no assigned task number.
+pub fn try_id() -> Option<Id> { ACTIVE.get() }
+
+// Require an executing spawned job.
+pub fn id() -> Id { try_id().expect("no spawned task is active") }
+
+// Defer once to the back of the ready queue.
+pub async fn yield_now() {
+    let mut started = false;
+    poll_fn(|cx| {
+        if started { return Poll::Ready(()); }
+        started=true;
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }).await
+}
+
+type Payload = Box<dyn Any+Send+'static>;
+pub struct JoinError { id: Id, panic: Option<Payload> }
+
+impl JoinError {
+    // Recover the identifier even after the task is removed.
+    pub fn id(&self) -> Id { self.id }
+
+    // Both explicit aborts and closed hosts cancel a pending job.
+    pub fn is_cancelled(&self) -> bool { self.panic.is_none() }
+
+    // Panics retain their original payload for a joining caller.
+    pub fn is_panic(&self) -> bool { self.panic.is_some() }
+
+    // Take the payload or return the cancellation intact.
+    pub fn try_into_panic(mut self) -> Result<Payload,Self> { self.panic.take().ok_or(self) }
+
+    // Require a panic result.
+    pub fn into_panic(self) -> Payload { self.try_into_panic().expect("task was cancelled") }
+}
+impl fmt::Display for JoinError {
+    // Include a textual panic when available.
+    fn fmt(&self,&mut fmt::Formatter f) -> fmt::Result {
+        let Some(error) = &self.panic else { return write!(f,"task {} was cancelled",self.id); };
+        write!(f,"task {} panicked",self.id)?;
+        if let Some(text) = error.downcast_ref::<&str>() { write!(f," with message {text:?}")?; }
+        else if let Some(text) = error.downcast_ref::<String>() { write!(f," with message {text:?}")?; }
+        Ok(())
+    }
+}
+impl fmt::Debug for JoinError {
+    // A panic object need not implement Debug.
+    fn fmt(&self,&mut fmt::Formatter f) -> fmt::Result { fmt::Display::fmt(self,f) }
+}
+impl std::error::Error for JoinError {}
+
+type Work<T> = Pin<Box<dyn Future<Output=T>+Send+'static>>;
+type Outcome<T> = Result<T,JoinError>;
+struct Slot<T> {
+    phase: Phase,
+    work: Option<Work<T>>,
+    answer: Option<Outcome<T>>,
+    waiting: Option<Waker>,
+    published: bool,
+}
+struct Task<T> {
+    id: Id,
+    blocking: bool,
+    engine: Weak<Engine>,
+    state: Mutex<Slot<T>>,
+}
+
+// A detached output may be released by a worker, a late waker or the
+// handle's owner. An unwinding destructor must not stop the executor.
+impl<T> Drop for Task<T> {
+    // Drop user values while the task context is still visible.
+    fn drop(&mut self) {
+        let slot = self.state.get_mut().unwrap();
+        if let Some(answer) = slot.answer.take() {
+            let _guard = Guard(ACTIVE.replace(Some(self.id)));
+            let _ = catch_unwind(AssertUnwindSafe(move || drop(answer)));
+        }
+    }
+}
+
+// The registry owns sleeping jobs. Late wakers and abort handles hold weak
+// references so neither a captured output nor a cancelled task leaks.
+struct Signal<T>(Weak<Task<T>>);
+impl<T:Send+'static> Wake for Signal<T> {
+    // Coalesce repeated signals, including a signal from inside poll.
+    fn wake(self: Arc<Self>) { self.wake_by_ref(); }
+
+    // Do not hold a job lock while entering the runtime queue.
+    fn wake_by_ref(self: &Arc<Self>) {
+        let Some(task) = self.0.upgrade() else { return; };
+        let mut state = task.state.lock().unwrap();
+        let (next,effect) = policy::rv__job_notified(state.phase.clone());
+        state.phase=next;
+        drop(state);
+        if effect==Effect::v_Submit { task.schedule(); }
+    }
+}
+
+pub(crate) trait Runnable: Send+Sync {
+    // Consume one ready reservation and poll the future once.
+    fn run(self: Arc<Self>);
+    // Request cancellation without consuming a pending join.
+    fn cancel(&self);
+    // Check whether the result has been published.
+    fn done(&self) -> bool;
+}
+
+impl<T> Task<T> {
+    // Registration always precedes the first queue entry.
+    fn schedule(&self) {
+        if let Some(engine) = self.engine.upgrade() { engine.enqueue(self.id.0); }
+    }
+
+    // Publish only after the future has released its captures. A custom
+    // join waker is allowed to reenter the executor.
+    fn publish(&self,Outcome<T> answer) {
+        let failed = answer.as_ref().is_err_and(JoinError::is_panic);
+        let mut state = self.state.lock().unwrap();
+        state.phase=Phase::v_Done;
+        state.answer=Some(answer);
+        state.published=true;
+        let wake = state.waiting.take();
+        drop(state);
+        if let Some(engine) = self.engine.upgrade() { engine.finish(self.id.0,self.blocking,failed); }
+        if let Some(wake) = wake { let _ = catch_unwind(AssertUnwindSafe(move || wake.wake())); }
+    }
+
+    // Destructors can notify, join or panic. No user code runs under a lock.
+    fn release(&self,impl FnOnce() discard) {
+        let _guard = Guard(ACTIVE.replace(Some(self.id)));
+        let panic = catch_unwind(AssertUnwindSafe(discard)).err();
+        self.publish(Err(JoinError { id:self.id,panic }));
+    }
+}
+
+impl<T:Send+'static> Runnable for Task<T> {
+    // Exactly one worker owns the future between start and completion.
+    fn run(self: Arc<Self>) {
+        let mut state = self.state.lock().unwrap();
+        let (phase,effect) = policy::rv__job_started(state.phase.clone());
+        if effect!=Effect::v_Poll { return; }
+        state.phase=phase;
+        let mut work = state.work.take().unwrap();
+        drop(state);
+        let _guard = Guard(ACTIVE.replace(Some(self.id)));
+        let wake = Waker::from(Arc::new(Signal(Arc::downgrade(&self))));
+        // Poll and release in separate unwind boundaries. A future may
+        // panic during both operations. Retain the original panic.
+        let poll = catch_unwind(AssertUnwindSafe(|| {
+            let mut cx = Context::from_waker(&wake);
+            coop::turn(|| work.as_mut().poll(&mut cx))
+        }));
+        let mut state = self.state.lock().unwrap();
+        let finished = !matches!(poll,Ok(Poll::Pending));
+        let (phase,effect) = policy::rv__job_polled(state.phase.clone(),finished);
+        state.phase=phase;
+        if !finished && effect!=Effect::v_Release {
+            state.work=Some(work);
+            drop(state);
+            if effect==Effect::v_Submit { self.schedule(); }
+            return;
+        }
+        drop(state);
+        let cleanup = catch_unwind(AssertUnwindSafe(move || drop(work))).err();
+        if effect==Effect::v_Release || cleanup.is_some() {
+            let error = match poll {
+                Err(error) => Some(error),
+                Ok(value) => {
+                    let discard = catch_unwind(AssertUnwindSafe(move || drop(value))).err();
+                    cleanup.or(discard)
+                }
+            };
+            self.publish(Err(JoinError { id:self.id,panic:error }));
+            return;
+        }
+        match poll {
+            Ok(Poll::Ready(value)) => self.publish(Ok(value)),
+            Err(error) => self.publish(Err(JoinError { id:self.id,panic:Some(error) })),
+            Ok(Poll::Pending) => unreachable!(),
+        }
+    }
+
+    // An executing blocking closure cannot be interrupted. An async worker
+    // observes a concurrent cancellation before publishing the next poll.
+    fn cancel(&self) {
+        let mut state = self.state.lock().unwrap();
+        if self.blocking && state.work.is_none() { return; }
+        let (phase,effect) = policy::rv__job_cancelled(state.phase.clone());
+        state.phase=phase;
+        if effect==Effect::v_Release {
+            let work = state.work.take();
+            drop(state);
+            self.release(move || drop(work));
+        }
+    }
+
+    // Report completion only after result publication.
+    fn done(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.published
+    }
+}
+
+#[derive(Clone)]
+pub struct AbortHandle { id: Id, task: Weak<dyn Runnable> }
+impl AbortHandle {
+    // Request cancellation without consuming the join handle.
+    pub fn abort(&self) { if let Some(task) = self.task.upgrade() { task.cancel(); } }
+
+    // The task can already have left the runtime registry.
+    pub fn is_finished(&self) -> bool { self.task.upgrade().is_none_or(|task| task.done()) }
+
+    // The identifier survives cancellation.
+    pub fn id(&self) -> Id { self.id }
+}
+
+pub struct JoinHandle<T>(Arc<Task<T>>,AbortHandle);
+impl<T> JoinHandle<T> {
+    // Expose the same identifier as task::id inside the future.
+    pub fn id(&self) -> Id { self.0.id }
+
+    // Cancellation is idempotent and may race completion.
+    pub fn abort(&self) { self.1.abort(); }
+
+    // Query without polling or consuming the result.
+    pub fn is_finished(&self) -> bool { self.1.is_finished() }
+
+    // A weak abort guard does not retain the task output.
+    pub fn abort_handle(&self) -> AbortHandle { self.1.clone() }
+}
+
+impl<T> Future for JoinHandle<T> {
+    type Output = Outcome<T>;
+    // Store at most one waiter. Polling by reference does not detach the job.
+    fn poll(self: Pin<&mut Self>,&mut Context<'_> cx) -> Poll<Self::Output> {
+        let debit = std::task::ready!(coop::poll_proceed(cx));
+        let waker = cx.waker().clone();
+        let mut state = self.0.state.lock().unwrap();
+        if let Some(output) = state.answer.take() {
+            drop(state);
+            debit.made_progress();
+            return Poll::Ready(output);
+        }
+        let old = state.waiting.replace(waker);
+        drop(state);
+        drop(old);
+        Poll::Pending
+    }
+}
+
+// Erase the input future only. Its typed answer belongs to the caller.
+pub(crate) fn submit<F:Future+Send+'static>(&Handle handle,F future,bool blocking)
+        -> JoinHandle<F::Output> where F::Output:Send+'static {
+    let id = scheduler::next_id();
+    let task = Arc::new(Task {
+        id:Id(id), blocking, engine:Arc::downgrade(&handle.engine),
+        state:Mutex::new(Slot {
+            phase:Phase::v_Ready, work:Some(Box::pin(future)), answer:None, waiting:None, published:false,
+        }),
+    });
+    let job: Arc<dyn Runnable> = task.clone();
+    let abort = AbortHandle { id:task.id,task:Arc::downgrade(&job) };
+    handle.engine.attach(id,job,blocking);
+    JoinHandle(task,abort)
+}
+
+// Submit an asynchronous job to the active runtime.
+pub fn spawn<F:Future+Send+'static>(F future) -> JoinHandle<F::Output>
+where F::Output:Send+'static { Handle::current().spawn(future) }
+
+// Execute blocking work on a bounded worker separate from asynchronous jobs.
+pub fn spawn_blocking<T:Send+'static>(impl FnOnce() -> T + Send + 'static work) -> JoinHandle<T> {
+    Handle::current().spawn_blocking(work)
+}

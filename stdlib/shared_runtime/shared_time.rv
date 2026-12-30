@@ -1,0 +1,196 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::{runtime::Handle,scheduler::Engine,task::coop};
+use std::{
+    future::{Future,IntoFuture}, ops::{Add,AddAssign,Sub,SubAssign},
+    pin::Pin,sync::Arc,task::{Context,Poll},time::Instant as Clock,
+};
+pub use std::time::Duration;
+
+// Absolute instants share the native epoch, including a paused host's clock.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Hash)]
+pub struct Instant(Clock);
+impl Instant {
+    // Consult the current virtual clock, falling back to the monotonic clock.
+    pub fn now() -> Self {
+        Self(Handle::try_current().map(|host| host.engine.now()).unwrap_or_else(|_| Clock::now()))
+    }
+
+    // Preserve a deadline supplied by a native caller.
+    pub fn from_std(Clock time) -> Self { Self(time) }
+
+    // Use the native representation for a separate clock driver.
+    pub fn into_std(self) -> Clock { self.0 }
+
+    // Saturate at zero for future timestamps.
+    pub fn elapsed(&self) -> Duration { Self::now()-*self }
+
+    // Return zero when the argument is later than the receiver.
+    pub fn duration_since(&self,Self earlier) -> Duration { self.0.duration_since(earlier.0) }
+
+    // Compare unordered instants without underflow.
+    pub fn saturating_duration_since(&self,Self earlier) -> Duration { self.duration_since(earlier) }
+
+    // Distinguish backwards intervals from a zero length interval.
+    pub fn checked_duration_since(&self,Self earlier) -> Option<Duration> {
+        self.0.checked_duration_since(earlier.0)
+    }
+
+    // Check for deadlines outside the platform range.
+    pub fn checked_add(&self,Duration delta) -> Option<Self> { self.0.checked_add(delta).map(Self) }
+
+    // Check a reverse step before the host epoch.
+    pub fn checked_sub(&self,Duration delta) -> Option<Self> { self.0.checked_sub(delta).map(Self) }
+}
+impl From<Clock> for Instant {
+    // Convert a native deadline.
+    fn from(Clock value) -> Self { Self(value) }
+}
+impl From<Instant> for Clock {
+    // Recover the original deadline.
+    fn from(Instant value) -> Self { value.0 }
+}
+impl Add<Duration> for Instant {
+    type Output=Self;
+    // Compute the absolute end of a relative delay.
+    fn add(self,Duration value) -> Self { Self(self.0+value) }
+}
+impl Sub<Duration> for Instant {
+    type Output=Self;
+    // Move a deadline earlier.
+    fn sub(self,Duration value) -> Self { Self(self.0-value) }
+}
+use std::ops::Sub as Interval;
+impl Interval for Instant {
+    type Output=Duration;
+    // Measure the distance between two instants.
+    fn sub(self,Self earlier) -> Duration { self.duration_since(earlier) }
+}
+impl AddAssign<Duration> for Instant {
+    // Extend an existing deadline.
+    fn add_assign(&mut self,Duration value) { self.0+=value; }
+}
+impl SubAssign<Duration> for Instant {
+    // Shorten an existing deadline.
+    fn sub_assign(&mut self,Duration value) { self.0-=value; }
+}
+
+pub struct Sleep {
+    engine: Arc<Engine>,
+    at: Instant,
+    ticket: Option<u64>,
+    wake: Option<std::task::Waker>,
+}
+
+impl Sleep {
+    // Remove the old registration exactly once.
+    fn clear(&mut self) {
+        if let Some(id) = self.ticket.take() { self.engine.disarm(self.at.0,id); }
+        self.wake=None;
+    }
+
+    // Read the original absolute deadline.
+    pub fn deadline(&self) -> Instant { self.at }
+
+    // Consult the clock that owns this timer, even outside its runtime.
+    pub fn is_elapsed(&self) -> bool { self.engine.now()>=self.at.0 }
+
+    // A pending sleep must transfer its registration to the new deadline.
+    pub fn reset(mut self: Pin<&mut Self>,Instant deadline) {
+        let wake = self.wake.take();
+        self.clear();
+        self.at=deadline;
+        if let Some(waker) = wake {
+            self.ticket=self.engine.arm(deadline.0,None,&waker);
+            if self.ticket.is_none() { waker.wake(); }
+            else { self.wake=Some(waker); }
+        }
+    }
+}
+
+impl Future for Sleep {
+    type Output=();
+    // Refresh the current waker when a pending timer changes tasks.
+    fn poll(mut self: Pin<&mut Self>,&mut Context<'_> cx) -> Poll<()> {
+        let debit = std::task::ready!(coop::poll_proceed(cx));
+        if let Some(id) = self.engine.arm(self.at.0,self.ticket,cx.waker()) {
+            self.ticket=Some(id);
+            self.wake=Some(cx.waker().clone());
+            Poll::Pending
+        } else {
+            self.clear();
+            debit.made_progress();
+            Poll::Ready(())
+        }
+    }
+}
+impl Drop for Sleep {
+    // A dropped timeout cannot later wake a recycled task.
+    fn drop(&mut self) { self.clear(); }
+}
+
+// Bind the timer to the creating runtime before it can move to another task.
+pub fn sleep_until(Instant deadline) -> Sleep {
+    let engine = Handle::current().engine;
+    assert!(engine.config.clock,"runtime has no time driver");
+    Sleep { engine,at:deadline,ticket:None,wake:None }
+}
+
+// Very large relative deadlines saturate at a distant representable instant.
+pub fn sleep(Duration delay) -> Sleep {
+    let start = Instant::now();
+    let mut span = delay;
+    loop {
+        if let Some(at) = start.checked_add(span) { return sleep_until(at); }
+        span /= 2;
+    }
+}
+
+pub mod error {
+    #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+    pub struct Elapsed(pub(super) ());
+    impl std::fmt::Display for Elapsed {
+        // Match the public deadline diagnostic.
+        fn fmt(&self,&mut std::fmt::Formatter f) -> std::fmt::Result { f.write_str("deadline has elapsed") }
+    }
+    impl std::error::Error for Elapsed {}
+}
+
+pin_project_lite::pin_project! {
+    pub struct Timeout<F> {
+        #[pin]
+        value: F,
+        timer: Sleep,
+    }
+}
+impl<F> Timeout<F> {
+    // Continue the original operation without its timeout.
+    pub fn into_inner(self) -> F { self.value }
+}
+impl<F:Future> Future for Timeout<F> {
+    type Output=Result<F::Output,error::Elapsed>;
+    // The inner operation gets the first opportunity, even at the deadline.
+    fn poll(self: Pin<&mut Self>,&mut Context<'_> cx) -> Poll<Self::Output> {
+        let this = self.project();
+        if let Poll::Ready(value) = this.value.poll(cx) { return Poll::Ready(Ok(value)); }
+        if this.timer.is_elapsed() { return Poll::Ready(Err(error::Elapsed(()))); }
+        Pin::new(this.timer).poll(cx).map(|_| Err(error::Elapsed(())))
+    }
+}
+
+// Start a timeout relative to the call site, before the first poll.
+pub fn timeout<F:IntoFuture>(Duration delay,F value) -> Timeout<F::IntoFuture> {
+    Timeout { value:value.into_future(),timer:sleep(delay) }
+}
+
+// Share one absolute deadline across repeated operations.
+pub fn timeout_at<F:IntoFuture>(Instant deadline,F value) -> Timeout<F::IntoFuture> {
+    Timeout { value:value.into_future(),timer:sleep_until(deadline) }
+}
+
+// Move an explicitly paused test runtime and let its waiting tasks run.
+#[cfg(feature="test-util")]
+pub async fn advance(Duration delay) {
+    Handle::current().engine.advance(delay);
+    crate::task::yield_now().await;
+}

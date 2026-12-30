@@ -23,8 +23,13 @@ check-audio-device: build/test-audio-device tests/programs/media/alsa.conf
 build/rustv_modules_test_task_pool_host.rs: tests/programs/concurrency/task_pool.rv build/rustv-native $(GENERATOR_RULES) mk/check/standard.mk
 	$(call emit_source,build/rustv-native $<,,,stdout)
 
+# Both suites compile TLS dependencies even without a previous SDK build.
+.PHONY: prepare-check-provider
+prepare-check-provider: build/vendor.toml
+	python3 tools/prepare_aws_lc.py
+
 .PHONY: check-task-host
-check-task-host: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT) \
+check-task-host: prepare-check-provider $(CORE_MODULES) $(SDK_SUPPORT) \
     build/rustv_modules_test_task_pool_host.rs build/tests/concurrency/poll_pair.rs
 	RUSTV_CORE_DIR="$(abspath build)" cargo test --locked --offline --config build/vendor.toml \
 	    --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p rustv_std --features shared-runtime --lib
@@ -34,7 +39,7 @@ check-task-host: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT) \
 	    --no-default-features --features host-runtime --test task_pool_host
 
 .PHONY: check-local-http-package
-check-local-http-package: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT)
+check-local-http-package: prepare-check-provider $(CORE_MODULES) $(SDK_SUPPORT)
 	RUSTV_CORE_DIR="$(abspath build)" RUSTV_GLOB_RS="$(abspath build/glob.rs)" \
 	    RUSTV_TIME_RS="$(abspath build/time.rs)" cargo test --locked --offline --config build/vendor.toml \
 	    --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p local_http

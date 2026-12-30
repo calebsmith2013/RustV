@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Send contiguous counters through a short buffer. Compare offsets with
+// the total bytes consumed, across partial reads, wraparound and closure.
+fn test_shared_stream() -> result<unit> {
+    trials(|n| {
+        let capacity = 1+draw(n,0)%32;
+        let mut pipe = _stream_open::<int>(capacity);
+        let mut written = 0;
+        let mut read = 0;
+        let (unused,waiting) = _stream_receive(pipe,1);
+        test.expect(match waiting { _StreamRead::Wait { true } _ { false } },"empty stream");
+        pipe = unused;
+        for i in 0..120 {
+            let count = draw(n,2*i+1)%25;
+            if i<80 && (i==0 || draw(n,2*i+2)%2==0) {
+                let start = written;
+                let (next,step) = _stream_send(pipe,count,|_| start);
+                let room = capacity-(written-read);
+                if count==0 { test.equal(step,_StreamWrite::Wrote(0)); }
+                else if room==0 { test.equal(step,_StreamWrite::Wait); }
+                else {
+                    let take = if room<count { room } else { count };
+                    test.equal(step,_StreamWrite::Wrote(take));
+                    written += take;
+                }
+                pipe = next;
+            } else {
+                if i==80 { pipe = _stream_close(pipe); }
+                let (next,step) = _stream_receive(pipe,count);
+                match step {
+                    _StreamRead::End {
+                        test.expect(count==0 || (i>=80 && read==written),"premature end");
+                    }
+                    _StreamRead::Wait {
+                        test.expect(count>0 && read==written && i<80,"unexpected wait");
+                    }
+                    _StreamRead::Read(id,offset,take) {
+                        test.equal(id+offset,read);
+                        test.expect(take>0 && take<=count && take<=written-read,"invalid prefix");
+                        read += take;
+                    }
+                }
+                pipe = next;
+            }
+            test.equal(pipe.used,written-read);
+        }
+        let (final,status) = _stream_send(pipe,10,|_| 0);
+        test.equal(status,_StreamWrite::Closed);
+        test.equal(final.used,written-read);
+        ok(())
+    })
+}

@@ -1,0 +1,28 @@
+[package]
+name = "tokio"
+version = "1.54.1+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[features]
+default = []
+rt = []
+rt-multi-thread = ["rt"]
+time = []
+test-util = ["rt", "time", "sync"]
+sync = []
+io-util = ["dep:bytes"]
+fs = []
+macros = ["dep:tokio-macros"]
+
+[dependencies]
+pin-project-lite = { path = "../pin_projections" }
+tokio-macros = { path = "../async_macros", optional = true }
+bytes = { path = "../async_bytes", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"

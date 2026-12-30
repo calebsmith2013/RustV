@@ -1,0 +1,141 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::time::Duration;
+async fn check_buffers() -> std::io::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut tx,mut rx) = tokio::io::duplex(7);
+    let number = 0xfedcba98765432100123456789abcdefu128;
+    let body = b"buffered across several writes";
+    let sender = tokio::spawn(async move {
+        tx.write_u128_le(number).await?;
+        tx.write_all_buf(&mut &body[..]).await
+    });
+    assert_eq!(rx.read_u128_le().await?,number);
+    let mut data = Vec::with_capacity(3);
+    while rx.read_buf(&mut data).await?!=0 {}
+    sender.await.unwrap()?;
+    assert_eq!(data,body);
+    let answer = tokio::select! {
+        biased;
+        None = async { Some(2u8) } => 0u8,
+        Some((mut x,ref y)) = async { Some((4u8,6u8)) } => { x += *y; x },
+        _ = std::future::pending::<()>() => 1u8,
+    };
+    assert_eq!(answer,10);
+    ok(())
+}
+
+
+// Include the optional entry and selection macros in this native consumer.
+#[tokio::main(flavor="current_thread")]
+pub async fn check() {
+    use tokio::io::{AsyncReadExt,AsyncWriteExt};
+    check_buffers().await.unwrap();
+    // Reach the final bit with bracketed handlers at the default recursion limit.
+    macro_rules! full_width {
+        ($($number:literal),*) => {
+            tokio::select! {
+                biased;
+                $(
+                    #[cfg(all())]
+                    value = async { $number }, if $number==63 => { value },
+                )*
+                else => -1,
+            }
+        };
+    }
+    let last = full_width!(
+        0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+        16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,
+        32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,
+        48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63
+    );
+    assert_eq!(last,63);
+    let skipped = tokio::select! {
+        #[cfg(any())] _ = excluded() => unavailable,
+        else => 123,
+    };
+    assert_eq!(skipped,123);
+
+    assert!(tokio::fs::metadata(std::env::current_exe().unwrap()).await.unwrap().is_file());
+    for size in [1,2,3,7,8,9,32,255,512] {
+        let (mut a,mut b) = tokio::io::duplex(size);
+        let writer = tokio::spawn(async move {
+            for i in 0..16u128 {
+                a.write_u128_le(i*i).await.unwrap();
+                a.write_i32(-(i as i32)).await.unwrap();
+                a.write_u64_le(i as u64).await.unwrap();
+            }
+            a.write_all(b"hello").await.unwrap();
+            a.shutdown().await.unwrap();
+            assert_eq!(a.read_u8().await.unwrap(),99);
+        });
+        for j in 0..16u128 {
+            assert_eq!(b.read_u128_le().await.unwrap(),j*j);
+            assert_eq!(b.read_i32().await.unwrap(),-(j as i32));
+            assert_eq!(b.read_u64_le().await.unwrap(),j as u64);
+        }
+        let mut rest = String::new();
+        b.read_to_string(&mut rest).await.unwrap();
+        assert_eq!(rest,"hello");
+        b.write_u8(99).await.unwrap();
+        writer.await.unwrap();
+        assert_eq!(rest.len(),5);
+    }
+    let mut item = 0u64;
+    let chosen = tokio::select! {
+        biased;
+        _ = async { panic!("disabled") }, if false => 0,
+        None = async { Some(4u8) } => { 1 }
+        Some(mut v) = async { Some(38u64) } => { v+=4; item=v; 2 }
+        else => 3,
+    };
+    assert_eq!((chosen,item),(2,42));
+    let missing = tokio::select! {
+        Some(_) = async { None::<bool> } => 1,
+        else => 2
+    };
+    assert_eq!(missing,2);
+    let sleepy = tokio::time::sleep(Duration::from_secs(10));
+    tokio::pin!(sleepy);
+    let result = tokio::select! {
+        _ = &mut sleepy => false,
+        x = async { true } => x,
+    };
+    assert!(result);
+    let root = std::env::current_dir().unwrap().join(format!("host-io-{}",std::process::id()));
+    let file = root.join("current");
+    let moved = root.join("other");
+    tokio::fs::create_dir_all(&root).await.unwrap();
+    tokio::fs::write(&file,"hello").await.unwrap();
+    let absolute = tokio::fs::canonicalize(&file).await.unwrap();
+    assert_eq!(tokio::fs::read_to_string(&absolute).await.unwrap(),"hello");
+    assert_eq!(tokio::fs::read(&absolute).await.unwrap(),b"hello");
+    assert_eq!(tokio::fs::symlink_metadata(&file).await.unwrap().len(),5);
+    tokio::fs::rename(&file,&moved).await.unwrap();
+    tokio::fs::remove_file(moved).await.unwrap();
+    assert!(tokio::fs::read(file).await.is_err());
+    std::fs::remove_dir(root).unwrap();
+    let (mut a,b) = tokio::io::duplex(1);
+    drop(b);
+    assert_eq!(a.write(b"x").await.unwrap_err().kind(),std::io::ErrorKind::BrokenPipe);
+    assert_eq!(a.read_u8().await.unwrap_err().kind(),std::io::ErrorKind::UnexpectedEof);
+}
+
+// Transfer bytes in both directions through a deliberately short buffer.
+pub async fn exchange(int n) {
+    use tokio::io::{AsyncReadExt,AsyncWriteExt};
+    let (mut a,mut b) = tokio::io::duplex((1+n%9) as usize);
+    let sender = tokio::spawn(async move {
+        a.write_u64(n).await.unwrap();
+        a.write_u64_le(!n).await.unwrap();
+        a.flush().await.unwrap();
+        let mut value = [0u8;8];
+        a.read_exact(&mut value).await.unwrap();
+        u64::from_le_bytes(value)
+    });
+    assert_eq!(b.read_u64().await.unwrap(),n);
+    assert_eq!(b.read_u64_le().await.unwrap(),!n);
+    b.write_all_buf(&mut &n.to_le_bytes()[..]).await.unwrap();
+    assert_eq!(sender.await.unwrap(),n);
+}

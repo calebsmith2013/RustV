@@ -1,0 +1,240 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::{scheduler::Engine,task};
+use std::{
+    cell::{Cell,RefCell},fmt,future::Future,io,marker::PhantomData,rc::Rc,
+    sync::Arc,thread,
+};
+
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Hash,PartialOrd,Ord)]
+pub struct Id(pub(crate) u64);
+impl fmt::Display for Id {
+    // Runtime identifiers are stable for the lifetime of all handles.
+    fn fmt(&self,&mut fmt::Formatter f) -> fmt::Result { self.0.fmt(f) }
+}
+
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum RuntimeFlavor { CurrentThread, MultiThread }
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum UnhandledPanic { Ignore, ShutdownRuntime }
+
+#[derive(Debug,Clone)]
+pub struct Builder {
+    pub(crate) threads: bool,
+    pub(crate) workers: usize,
+    pub(crate) limit: usize,
+    pub(crate) clock: bool,
+    pub(crate) paused: bool,
+    pub(crate) stop: bool,
+    pub(crate) name: String,
+    pub(crate) stack: Option<usize>,
+}
+
+#[derive(Default,Debug)]
+pub struct LocalOptions { local: PhantomData<Rc<()>> }
+
+impl Builder {
+    // Current-thread runtimes only execute their queued futures in block_on.
+    pub fn new_current_thread() -> Self {
+        Self {
+            threads:false, workers:1, limit:512, clock:false, paused:false, stop:false,
+            name:"rustv-host".into(), stack:None,
+        }
+    }
+
+    // Multi-thread runtimes keep independent polling workers.
+    pub fn new_multi_thread() -> Self {
+        Self {
+            workers:thread::available_parallelism().map(usize::from).unwrap_or(1),
+            threads:true, ..Self::new_current_thread()
+        }
+    }
+
+    // Require a nonzero polling capacity.
+    pub fn worker_threads(&mut self,usize count) -> &mut Self {
+        assert!(count>0,"worker_threads must be nonzero");
+        self.workers = count;
+        self
+    }
+
+    // Blocking operations have their own worker bound.
+    pub fn max_blocking_threads(&mut self,usize count) -> &mut Self {
+        assert!(count>0,"max_blocking_threads must be nonzero");
+        self.limit = count;
+        self
+    }
+
+    // Override the name shown in worker diagnostics.
+    pub fn thread_name(&mut self,impl Into<String> value) -> &mut Self {
+        self.name = value.into();
+        self
+    }
+
+    // The entry attribute accepts a runtime name.
+    pub fn name(&mut self,impl Into<String> value) -> &mut Self {
+        self.thread_name(value)
+    }
+
+    // Honor an explicit stack size on both kinds of worker.
+    pub fn thread_stack_size(&mut self,usize bytes) -> &mut Self {
+        self.stack = Some(bytes);
+        self
+    }
+
+    // Provide a deadline queue to this host.
+    pub fn enable_time(&mut self) -> &mut Self { self.clock=true; self }
+
+    // File operations and memory streams require no network event driver.
+    pub fn enable_all(&mut self) -> &mut Self { self.enable_time() }
+
+    // Only a current-thread driver may move virtual time automatically.
+    #[cfg(feature="test-util")]
+    pub fn start_paused(&mut self,bool paused) -> &mut Self { self.paused=paused; self }
+
+    // Stop a single-thread host on an unhandled task panic if requested.
+    pub fn unhandled_panic(&mut self,UnhandledPanic policy) -> &mut Self {
+        self.stop = policy==UnhandledPanic::ShutdownRuntime;
+        self
+    }
+
+    // Build the host without entering it on the calling thread.
+    pub fn build(&mut self) -> io::Result<Runtime> {
+        assert!(!self.threads || !(self.paused || self.stop),
+            "paused time and panic shutdown require a current-thread runtime");
+        if !self.threads { self.workers=1; }
+        let instance = Runtime { handle:Handle { engine:Engine::create(self.clone()) } };
+        instance.handle.engine.start()?;
+        Ok(instance)
+    }
+
+    // A local entry point may borrow non-Send values on its caller's stack.
+    pub fn build_local(&mut self,LocalOptions _options) -> io::Result<Runtime> {
+        assert!(!self.threads,"local runtime requires current_thread");
+        self.build()
+    }
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Handle>> = const { RefCell::new(None) };
+    static DRIVING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub struct EnterGuard<'a> {
+    before: Option<Handle>,
+    local: PhantomData<&'a Rc<()>>,
+}
+impl Drop for EnterGuard<'_> {
+    // Reenter the outer host even after a panic.
+    fn drop(&mut self) { CURRENT.with(|slot| slot.replace(self.before.take())); }
+}
+
+pub(crate) struct Drive(bool);
+impl Drive {
+    // Refuse recursive waits on an asynchronous worker.
+    pub(crate) fn enter() -> Self {
+        assert!(!DRIVING.get(),"cannot start a runtime inside a runtime");
+        Self(DRIVING.replace(true))
+    }
+}
+impl Drop for Drive {
+    // Restore permission to enter from ordinary synchronous code.
+    fn drop(&mut self) { DRIVING.set(self.0); }
+}
+
+#[derive(Clone)]
+pub struct Handle { pub(crate) engine: Arc<Engine> }
+#[derive(Debug)]
+pub struct TryCurrentError;
+impl fmt::Display for TryCurrentError {
+    // Explain a host operation attempted without an active runtime.
+    fn fmt(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("no runtime is active on this thread") }
+}
+impl std::error::Error for TryCurrentError {}
+
+#[derive(Debug,Clone)]
+pub struct RuntimeMetrics(usize);
+impl RuntimeMetrics {
+    // A current-thread host has precisely one polling lane.
+    pub fn num_workers(&self) -> usize { self.0 }
+}
+
+impl fmt::Debug for Handle {
+    // Do not lock individual tasks to format the runtime.
+    fn fmt(&self,&mut fmt::Formatter f) -> fmt::Result {
+        f.debug_struct("Handle").field("id",&self.id()).finish()
+    }
+}
+
+impl Handle {
+    // Bind this host for a lexical scope on the current thread.
+    pub fn enter(&self) -> EnterGuard<'_> {
+        EnterGuard { before:CURRENT.with(|slot| slot.replace(Some(self.clone()))), local:PhantomData }
+    }
+
+    // Query the current host without panicking on a native thread.
+    pub fn try_current() -> Result<Self,TryCurrentError> {
+        CURRENT.with(|slot| slot.borrow().clone().ok_or(TryCurrentError))
+    }
+
+    // Require runtime context for operations that schedule work.
+    pub fn current() -> Self { Self::try_current().expect("operation requires a runtime") }
+
+    // Compare two host contexts without exposing their addresses.
+    pub fn id(&self) -> Id { self.engine.id }
+
+    // Expose the configured polling capacity.
+    pub fn metrics(&self) -> RuntimeMetrics { RuntimeMetrics(self.engine.config.workers) }
+
+    // Identify whether this host owns dedicated executor threads.
+    pub fn runtime_flavor(&self) -> RuntimeFlavor {
+        if self.engine.config.threads { RuntimeFlavor::MultiThread } else { RuntimeFlavor::CurrentThread }
+    }
+
+    // Wait for a borrowed future without taking over a current-thread driver.
+    pub fn block_on<F:Future>(&self,F main) -> F::Output {
+        let _enter = self.enter();
+        self.engine.drive(main,false)
+    }
+
+    // A handle may submit work from an unrelated thread.
+    pub fn spawn<F:Future+Send+'static>(&self,F future) -> task::JoinHandle<F::Output>
+    where F::Output:Send+'static { task::submit(self,future,false) }
+
+    // Blocking requests never occupy an asynchronous polling lane.
+    pub fn spawn_blocking<T:Send+'static>(&self,impl FnOnce() -> T + Send + 'static work)
+            -> task::JoinHandle<T> {
+        task::submit(self,async move { work() },true)
+    }
+}
+
+#[derive(Debug)]
+pub struct Runtime { handle: Handle }
+impl Runtime {
+    // Create a multi-thread runtime with all supported drivers.
+    pub fn new() -> io::Result<Self> { Builder::new_multi_thread().enable_all().build() }
+
+    // Borrow the runtime's submission handle.
+    pub fn handle(&self) -> &Handle { &self.handle }
+
+    // Make this runtime the active context until the guard is released.
+    pub fn enter(&self) -> EnterGuard<'_> { self.handle.enter() }
+
+    // Run the borrowed root here, and drive queued jobs on a single-thread host.
+    pub fn block_on<F:Future>(&self,F main) -> F::Output {
+        let _enter = self.enter();
+        self.handle.engine.drive(main,!self.handle.engine.config.threads)
+    }
+
+    // Submit a future without polling it synchronously.
+    pub fn spawn<F:Future+Send+'static>(&self,F future) -> task::JoinHandle<F::Output>
+    where F::Output:Send+'static { self.handle.spawn(future) }
+
+    // Use this host's own bounded blocking pool.
+    pub fn spawn_blocking<T:Send+'static>(&self,impl FnOnce() -> T + Send + 'static work)
+            -> task::JoinHandle<T> { self.handle.spawn_blocking(work) }
+}
+
+impl Drop for Runtime {
+    // Handles can outlive the runtime but cannot keep its workers running.
+    fn drop(&mut self) { self.handle.engine.shutdown(); }
+}

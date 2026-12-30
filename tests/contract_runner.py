@@ -205,6 +205,14 @@ for suite_name, required in {
     "stdlib.host_url": {"tests/contracts/url_fixture.rv", "stdlib/host_url/lib.rv"},
     "stdlib.byte_input": {"tests/contracts/byte_input_fixture.rv", "tests/contracts/byte_input_device.rv",
                           "stdlib/byte_input/lib.rv", "core/bytes/input_cursor.rv"},
+    "stdlib.shared_runtime": {"tests/contracts/shared_runtime_fixture.rv",
+                               "tests/contracts/shared_runtime_device.rv", "tests/contracts/shared_jobs.rv",
+                               "tests/contracts/shared_io_checks.rv", "core/runtime/shared_dispatch.rv",
+                               "core/runtime/shared_signals.rv", "core/runtime/shared_stream.rv",
+                               "core/runtime/ready_tasks.rv", "core/runtime/timer_queue.rv",
+                               "core/bytes/buffer_window.rv", "stdlib/async_bytes/lib.rv",
+                               "stdlib/async_macros/lib.rv", "stdlib/pin_projections/lib.rv",
+                               *contracts.contract_adapters.SOURCES["stdlib.shared_runtime"].values()},
     "stdlib.record_traits": {"tests/contracts/record_traits_fixture.rv", "tests/contracts/record_traits_device.rv",
                              "tests/contracts/record_access.rv", "tests/contracts/record_channels.rv",
                              "tools/record_build.rv", "core/runtime/record_limits.rv",
@@ -457,6 +465,12 @@ assert {"input_cursor.rs", "untrusted.rs"} <= contract_coverage.STANDALONE_OUTPU
 assert outputs["record_derive.rs"] == ["core/runtime/record_derive.rv"]
 for suite in ("stdlib.record_macros", "stdlib.json_serde", "stdlib.json_host", "stdlib.record_traits"):
     assert contracts.contract_adapters.trait_sources() <= inputs_by_suite[suite]
+for name in ("shared_dispatch", "shared_signals", "shared_stream"):
+    assert outputs[name + ".rs"] == [f"core/runtime/{name}.rv"]
+    assert name + ".rs" in contract_coverage.STANDALONE_OUTPUTS
+for target, source in contracts.contract_adapters.SOURCES["stdlib.shared_runtime"].items():
+    assert outputs[target] == [source]
+    assert target in contract_coverage.STANDALONE_OUTPUTS
 for name in ("record_limits", "record_signatures"):
     assert outputs[name + ".rs"] == [f"core/runtime/{name}.rv"]
     assert name + ".rs" in contract_coverage.STANDALONE_OUTPUTS
@@ -2477,11 +2491,13 @@ impl<T: Writer> Writer for Buffer<T> {
                   "stdlib.pki_types", "stdlib.secret_memory", "stdlib.tls_compare",
                   "stdlib.once_value", "stdlib.integer_text", "stdlib.byte_matches",
                   "stdlib.float_text", "stdlib.json_host", "stdlib.identifier", "stdlib.async_bytes",
+                  "stdlib.shared_runtime",
                   "stdlib.async_macros", "stdlib.record_macros", "stdlib.record_traits", "stdlib.pin_projections",
                   "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
             if provider in ("stdlib/pki_types/lib.rv", "stdlib/record_traits/lib.rv",
+                             "stdlib/shared_runtime/lib.rv", "stdlib/shared_runtime/shared_select.rv",
                              "stdlib/json_host/json_host_macros.rv"):
                 # These files contain only module declarations or macro rules.
                 assert not bodies
@@ -2773,6 +2789,9 @@ impl<T: Writer> Writer for Buffer<T> {
     traits = {f"core/runtime/{stem}.rv/{name}" for stem in ("record_limits", "record_signatures")
               for name in contract_coverage.definitions(frozen / f"core/runtime/{stem}.rv")}
     assert traits and traits <= set(adapters["sources"]["missing"])
+    shared = {f"core/runtime/{stem}.rv/{name}" for stem in ("shared_dispatch", "shared_signals", "shared_stream")
+              for name in contract_coverage.definitions(frozen / f"core/runtime/{stem}.rv")}
+    assert shared and shared <= set(adapters["sources"]["missing"])
     pin_helpers = {"core/runtime/pin_fields.rv/" + name
                       for name in contract_coverage.definitions(frozen / "core/runtime/pin_fields.rv")}
     assert pin_helpers and pin_helpers <= set(adapters["sources"]["missing"])
@@ -2790,7 +2809,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert pki_helpers and pki_helpers <= set(adapters["sources"]["missing"])
     assert set(adapters["library"]["untouched"]) == (
         archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers | pki_helpers | integer_helpers |
-        match_helpers | buffer_helpers | entry_helpers | identifier_helpers | pin_helpers | record_helpers | traits)
+        match_helpers | buffer_helpers | entry_helpers | identifier_helpers | pin_helpers | record_helpers | traits | shared)
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.

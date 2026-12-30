@@ -9,4 +9,4 @@ scheduler choices and constructs the output variants and mask for
 Run `python3 tools/contracts.py stdlib.async_entry stdlib.async_macros --stage 2`
 from the repository root. [The compiler fixture](../../tests/contracts/async_expansion.rv)
 checks accepted and rejected attributes. A kit built with `--data-libs`
-exercises [Tokio itself](../../tests/programs/runtime/portable_consumer.rv).
+exercises [the shared RustV host](../../tests/programs/runtime/portable_consumer.rv).

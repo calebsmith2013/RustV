@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Use the insertion order as a model. Cancellations invalidate only their
+// own reservation, including when the pending queue spans two batches.
+fn test_host_dispatch() -> result<unit> {
+    trials(|n| {
+        let mut q = _host_jobs::<int>();
+        let count = 3+draw(n,2)%40;
+        for i in 0..count {
+            let (added,valid) = _host_register(q,i,2*i);
+            test.equal(valid,true);
+            let (again,replace) = _host_register(added,i,99);
+            test.equal(replace,false);
+            q = _host_submit(again,i);
+        }
+        let (started,first) = _host_pop(q);
+        test.equal(first,some(0));
+        q = _host_submit(started,0);
+        for i in 1..count {
+            if draw(n,3+i)%3==0 {
+                let (next,job) = _host_remove(q,i);
+                test.equal(job,some(i*2));
+                let (missing,old) = _host_remove(next,i);
+                test.equal(old,none());
+                q = _host_submit(missing,i);
+            } else {
+                test.equal(_host_ready(q),true);
+                let (next,job) = _host_pop(q);
+                test.equal(job,some(2*i));
+                q = next;
+            }
+        }
+        let (drained,last) = _host_pop(q);
+        test.equal(last,some(0));
+        test.equal(_host_ready(drained),false);
+        let (empty,nothing) = _host_pop(drained);
+        test.equal(nothing,none());
+        let live = _host_close(empty);
+        test.equal(live[0],0);
+        let mut index = 1;
+        for i in 1..count {
+            if draw(n,3+i)%3!=0 {
+                test.equal(live[index],2*i);
+                index += 1;
+            }
+        }
+        test.equal(list_len(live),index);
+        ok(())
+    })
+}
+
+// Exercise all 128 combinations independently of the random seed.
+fn test_host_turn() -> result<unit> {
+    trials(|n| {
+        for i in 0..128 {
+            let stopped = i%2==1;
+            let root = (i/2)%2==1;
+            let job = (i/4)%2==1;
+            let first = (i/8)%2==1;
+            let frozen = (i/16)%2==1;
+            let timed = (i/32)%2==1;
+            let busy = i>=64;
+            let step = _host_step(stopped,root,job,first,frozen,timed,busy);
+            if stopped { test.equal(step,_HostStep::Stop); }
+            else if root && (first || !job) { test.equal(step,_HostStep::Poll); }
+            else if job { test.equal(step,_HostStep::Dispatch); }
+            else if !frozen || busy || !timed { test.equal(step,_HostStep::Park); }
+            else { test.equal(step,_HostStep::Advance); }
+        }
+        let limit = 1+draw(n,3)%42;
+        let mut threads = 0;
+        for pending in 1..limit+10 {
+            threads = _host_workers(threads,pending,limit);
+            test.equal(threads,if pending<limit { pending } else { limit });
+        }
+        test.equal(_host_workers(threads,0,limit),limit);
+        test.equal(_host_failure(true,true),true);
+        test.equal(_host_failure(false,true),false);
+        test.equal(_host_failure(true,false),false);
+        ok(())
+    })
+}

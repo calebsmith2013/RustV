@@ -66,6 +66,22 @@ through `build/rustv0` and provide an independent compatibility check.
 tables. The bridge passes a byte reader over static storage so each
 lookup can run without allocation. The language grammar is unchanged.
 
+## Shared host executor
+
+The standard workspace selects [the local host](../stdlib/shared_runtime/README.md)
+through a workspace patch. Keep the version requirements in both runtime
+manifests. An external Cargo root must be able to supply the same upstream
+Tokio instance to all participants. `tools/stdlib_progress.py` follows the
+resolved edges so a patched registry requirement counts the selected source.
+
+Keep the borrowed root on its caller's thread. `shared_dispatch.rv` alternates
+it with queued work on a current-thread host. The registry retains detached
+tasks until completion, abort or shutdown. Late wakers refer to jobs weakly.
+`shared_signals.rv` returns cancelled permits to the next waiter.
+`shared_stream.rv` bounds the copy before accepting bytes. The OS threads,
+native futures, trait implementations, lock operations and wakers still use
+the native bridge.
+
 ## Async I/O buffers
 
 `core/runtime/pin_fields.rv` generates projections for named fields.
@@ -86,7 +102,7 @@ as `bootstrap/native_library.rs` reads the Cargo package name.
 The proc macro compiles for the host even when its caller targets
 another platform.
 
-The standard and web workspaces patch `bytes` to `stdlib/async_bytes`.
+The shared host depends on `stdlib/async_bytes` directly. The web workspace patches `bytes` to the same adapter.
 Use the package bootstrap for `pkg_bytes.rs` because `bytes.rs` already
 contains the SDK's byte kernel. Keep `core/bytes/buffer_window.rv`
 independent of the native host. It checks offsets before addition and
