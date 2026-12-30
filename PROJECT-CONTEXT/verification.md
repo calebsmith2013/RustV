@@ -397,7 +397,7 @@ to check exponent boundaries, signed zeros, precision and nonfinite
 values. `make check-serde-sdk` exercises external callers and raw values.
 
 Run `make check-standalone-sdk` for native commands with no third-party
-runtime crates. `tests/sdk/standalone.py` starts with just the compiler,
+runtime crates. Check shared scanner changes with `make build/standalone-sdk/librustv_modules.rlib`. This build rejects unused callback names in `build/source.rs`. Use `_` for ignored parameters. `tests/sdk/standalone.py` starts with just the compiler,
 its two manifests and the four base libraries from `mk/standalone.mk`.
 The isolated copy runs nested callbacks and rejects hosted programs.
 It then adds Parquet with its two codecs, runs `parquet_browser.rv`,

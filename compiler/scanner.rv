@@ -161,7 +161,7 @@ fn stream_tokens(bytes source, mut fn(int,int,int) -> bool accept) -> unit {
 
 fn scan_tokens(bytes source) -> list<TokenSpan> {
     let mut spans = list<TokenSpan>();
-    stream_tokens(source, |start,end,first| {
+    stream_tokens(source, |start,end,_| {
         push(spans,TokenSpan(start,end));
         true
     });
