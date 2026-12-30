@@ -21,8 +21,8 @@ fn editor_highlights(list<int> hits, fn(int) -> text location) -> text {
 
 // A missing or malformed optional context keeps declarations hidden.
 fn editor_reference_declaration(DriverValue params) -> bool {
-    let ok(context) = editor_field(params,"context") else { return false; };
-    let ok(DriverValue::Bool(include)) = editor_field(context,"includeDeclaration") else { return false; };
+    let ok(context) = driver_field(params,"context") else { return false; };
+    let ok(DriverValue::Bool(include)) = driver_field(context,"includeDeclaration") else { return false; };
     include
 }
 
@@ -100,7 +100,7 @@ fn editor_format(bool changed, text after, fn() -> text location) -> text {
 
 // Check the wire coordinates before translating a UTF-16 cursor.
 fn editor_cursor(DriverValue params, int maximum, fn(int,int) -> int offset) -> result<int> {
-    let (line,column) = editor_location(editor_field(params,"position")?,maximum)?;
+    let (line,column) = editor_location(driver_field(params,"position")?,maximum)?;
     ok(offset(line,column))
 }
 
@@ -127,7 +127,7 @@ fn editor_plan(EditorFeature feature, DriverValue params, int maximum,
     let plan = match kind {
         EditorTarget::Prepare { EditorPlan::Prepare(index,key) }
         EditorTarget::Rename {
-            let name = editor_string(editor_field(params,"newName")?)?;
+            let name = driver_string(driver_field(params,"newName")?)?;
             EditorPlan::Rename(index,key,name)
         }
         EditorTarget::Highlight { EditorPlan::Highlight(key) }

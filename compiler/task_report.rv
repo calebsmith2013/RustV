@@ -28,3 +28,60 @@ fn task_wait(option<(text,int,text)> wait, option<(int,int)> queue) -> text {
     } else { "" };
     text_join(["  ",operation,"  ",int_text(delay)," ms",counts,"  at ",site],"")
 }
+
+// Validate labels in wire order and escape every dynamic name before
+// handing it to the one-line formatter. Do not expose control characters.
+fn _task_label(DriverValue site, int maximum, fn(text) -> text escape) -> result<text> {
+    if let DriverValue::Null = site { return ok(task_source(none())); }
+    let file = escape(driver_string(driver_field(site,"file")?)?);
+    let line = driver_number(driver_field(site,"line")?,maximum)?;
+    let column = driver_number(driver_field(site,"column")?,maximum)?;
+    let name = escape(driver_string(driver_field(site,"function")?)?);
+    ok(task_source(some((file,line,column,name))))
+}
+
+fn _task_block(DriverValue wait, int maximum, fn(text) -> text escape) -> result<text> {
+    if let DriverValue::Null = wait { return ok(task_wait(none(),none())); }
+    let operation = escape(driver_string(driver_field(wait,"operation")?)?);
+    let delay = driver_number(driver_field(wait,"milliseconds")?,maximum)?;
+    let site = _task_label(driver_field(wait,"site")?,maximum,escape)?;
+    let queue = if let some(value) = driver_optional(wait,"capacity")? {
+        let used = driver_number(driver_field(wait,"queued")?,maximum)?;
+        some((used,driver_number(value,maximum)?))
+    } else { none() };
+    ok(task_wait(some((operation,delay,site)),queue))
+}
+
+// Validate the envelope for both display modes. In JSON mode leave the
+// original wire buffer with the caller, including unknown fields and spacing.
+// Otherwise stream one line at a time in the order captured by the runtime.
+fn task_report(DriverValue data, bool raw, int maximum, fn(text) -> text escape,
+               mut fn(text) -> unit line) -> result<unit> {
+    if driver_number(driver_field(data,"schema")?,maximum)?!=1 {
+        return err("unknown task snapshot version");
+    }
+    let tasks = driver_array(driver_field(data,"tasks")?)?;
+    let pid = driver_number(driver_field(data,"pid")?,maximum)?;
+    let omitted = driver_number(driver_field(data,"omitted")?,maximum)?;
+    if raw { return ok(()); }
+    let finished = match driver_field(data,"finished")? {
+        DriverValue::Bool(value) { value }
+        _ { false }
+    };
+    line(task_summary(pid,finished,list_len(tasks),omitted));
+    for task in tasks {
+        let id = driver_number(driver_field(task,"id")?,maximum)?;
+        let value = driver_field(task,"parent")?;
+        let parent = match value {
+            DriverValue::Null { none() }
+            _ {
+                let owner = driver_number(value,maximum)?;
+                let site = _task_label(driver_field(task,"spawn")?,maximum,escape)?;
+                some((owner,site))
+            }
+        };
+        line(task_owner(id,parent));
+        line(_task_block(driver_field(task,"wait")?,maximum,escape)?);
+    }
+    ok(())
+}

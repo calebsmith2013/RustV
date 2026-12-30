@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text as utf8;
 
-// Keep errors identical for the snapshot, each row and each binding.
-fn editor_array(DriverValue value) -> result<list<DriverValue>> {
-    let DriverValue::Array(rows) = value else { return err("expected JSON array"); };
-    ok(rows)
-}
-
 // Each dependency component has the same grammar as a manifest name.
 // Bound the split even for a malformed wire value containing only dots.
 fn editor_route(text name) -> result<text> {
@@ -26,29 +20,29 @@ fn editor_route(text name) -> result<text> {
 fn editor_snapshot(DriverValue input, fn(text) -> bool path_ok,
                    mut fn(text,text,text) -> bool bind,
                    mut fn(text,text,text) -> bool insert) -> result<unit> {
-    let rows = editor_array(input)?;
+    let rows = driver_array(input)?;
     if list_len(rows)==0 { return err("empty editor snapshot"); }
     for row in rows {
-        let fields = editor_array(row)?;
+        let fields = driver_array(row)?;
         let count = list_len(fields);
         if count<2 { return err("expected a file and its text"); }
-        let path = editor_string(fields[0])?;
+        let path = driver_string(fields[0])?;
         if !path_ok(path) { return err("expected an absolute RustV filename"); }
         let mut owner = "";
         if count==4 {
-            owner=editor_string(fields[2])?;
+            owner=driver_string(fields[2])?;
             if owner!="" { owner=editor_route(owner)?; }
-            for edge in editor_array(fields[3])? {
-                let pair = editor_array(edge)?;
+            for edge in driver_array(fields[3])? {
+                let pair = driver_array(edge)?;
                 if list_len(pair)!=2 { return err("invalid editor dependency"); }
-                let name = editor_string(pair[0])?;
+                let name = driver_string(pair[0])?;
                 let invalid = "invalid or repeated editor dependency";
                 if !_manifest_name(name) { return err(invalid); }
-                let target = editor_route(editor_string(pair[1])?)?;
+                let target = editor_route(driver_string(pair[1])?)?;
                 if !bind(owner,name,target) { return err(invalid); }
             }
         } else if count!=2 { return err("expected an owner and dependency list"); }
-        let source = editor_string(fields[1])?;
+        let source = driver_string(fields[1])?;
         if !insert(path,source,owner) { return err("duplicate editor file"); }
     }
     ok(())

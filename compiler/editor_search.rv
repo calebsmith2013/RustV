@@ -5,22 +5,22 @@ use std text as utf8;
 // remaining entries or prevent fallback to the older single root.
 fn editor_search_roots(DriverValue params, mut fn(text) -> bool accept) -> unit {
     let mut found = false;
-    if let ok(folders) = editor_field(params,"workspaceFolders") {
-        if let ok(items) = editor_array(folders) {
+    if let ok(folders) = driver_field(params,"workspaceFolders") {
+        if let ok(items) = driver_array(folders) {
             for item in items {
-                let ok(DriverValue::Text(uri)) = editor_field(item,"uri") else { continue; };
+                let ok(DriverValue::Text(uri)) = driver_field(item,"uri") else { continue; };
                 if accept(uri) { found=true; }
             }
         }
     }
     if !found {
-        if let ok(DriverValue::Text(root)) = editor_field(params,"rootUri") { accept(root); }
+        if let ok(DriverValue::Text(root)) = driver_field(params,"rootUri") { accept(root); }
     }
 }
 
 // The protocol accepts both source and display separators in a query.
 fn editor_search_query(DriverValue params) -> result<text> {
-    let query = editor_string(editor_field(params,"query")?)?;
+    let query = driver_string(driver_field(params,"query")?)?;
     ok(text_replace(utf8.ascii_lower(utf8.trim(query)),"::","."))
 }
 
@@ -68,13 +68,13 @@ fn editor_symbols(text query, int count, fn(int) -> (text,int) document,
 fn editor_hint_bindings(DriverValue report, int maximum, fn(text,int,int,text) -> bool current)
         -> result<list<(text,int,int,text)>> {
     let mut types = list<(text,int,int,text)>();
-    let rows = editor_array(editor_field(report,"bindings")?)?;
+    let rows = driver_array(driver_field(report,"bindings")?)?;
     for row in rows {
-        let path = editor_string(editor_field(row,"path")?)?;
-        let start = editor_number(editor_field(row,"start")?,maximum)?;
-        let end = editor_number(editor_field(row,"end")?,maximum)?;
-        let name = editor_string(editor_field(row,"name")?)?;
-        let ty = editor_string(editor_field(row,"type")?)?;
+        let path = driver_string(driver_field(row,"path")?)?;
+        let start = driver_number(driver_field(row,"start")?,maximum)?;
+        let end = driver_number(driver_field(row,"end")?,maximum)?;
+        let name = driver_string(driver_field(row,"name")?)?;
+        let ty = driver_string(driver_field(row,"type")?)?;
         if current(path,start,end,name) { push(types,(path,start,end,ty)); }
     }
     ok(types)
@@ -83,10 +83,10 @@ fn editor_hint_bindings(DriverValue report, int maximum, fn(text,int,int,text) -
 // Validate both positions before refreshing a type snapshot.
 fn editor_hint_range(DriverValue params, int maximum, fn(int,int) -> int offset)
         -> result<option<(int,int)>> {
-    let range = editor_field(params,"range")?;
-    let (line,column) = editor_location(editor_field(range,"start")?,maximum)?;
+    let range = driver_field(params,"range")?;
+    let (line,column) = editor_location(driver_field(range,"start")?,maximum)?;
     let start = offset(line,column);
-    let (last,finish) = editor_location(editor_field(range,"end")?,maximum)?;
+    let (last,finish) = editor_location(driver_field(range,"end")?,maximum)?;
     let end = offset(last,finish);
     if start>=end { return ok(none()); }
     ok(some((start,end)))

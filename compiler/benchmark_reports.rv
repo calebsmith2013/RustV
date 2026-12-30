@@ -48,13 +48,13 @@ fn timing_over((int,int) current, (int,int) previous, int limit) -> bool {
 
 // Decode settings using the driver's unsigned index range on this host.
 fn timing_settings(DriverValue input, int maximum) -> result<(text,text,int,int)> {
-    if editor_string(editor_field(input,"format")?)? != "rustv-bench-1" {
+    if driver_string(driver_field(input,"format")?)? != "rustv-bench-1" {
         return err("unknown benchmark format");
     }
-    let host = editor_string(editor_field(input,"host")?)?;
-    let version = editor_string(editor_field(input,"version")?)?;
-    let iterations = editor_number(editor_field(input,"iterations")?,maximum)?;
-    let samples = editor_number(editor_field(input,"samples")?,maximum)?;
+    let host = driver_string(driver_field(input,"host")?)?;
+    let version = driver_string(driver_field(input,"version")?)?;
+    let iterations = driver_number(driver_field(input,"iterations")?,maximum)?;
+    let samples = driver_number(driver_field(input,"samples")?,maximum)?;
     if !timing_label(host,false,true) || !timing_label(version,false,true) ||
        samples==0 || samples>101 || iterations==0 || iterations>10000000 {
         return err("invalid benchmark settings");
@@ -64,10 +64,10 @@ fn timing_settings(DriverValue input, int maximum) -> result<(text,text,int,int)
 
 // Preserve the original sample order even though median selection sorts.
 fn timing_samples(DriverValue row, int maximum) -> result<(text,list<int>)> {
-    let name = editor_string(editor_field(row,"name")?)?;
+    let name = driver_string(driver_field(row,"name")?)?;
     let mut times = list<int>();
-    for value in editor_array(editor_field(row,"elapsed_ns")?)? {
-        push(times,editor_number(value,maximum)?);
+    for value in driver_array(driver_field(row,"elapsed_ns")?)? {
+        push(times,driver_number(value,maximum)?);
     }
     ok((name,times))
 }
@@ -77,7 +77,7 @@ fn timing_decode(DriverValue input, int maximum) -> result<BenchReport> {
     let (version,host,iterations,samples) = timing_settings(input,maximum)?;
     let mut cases = list<(text,list<int>)>();
     let mut seen = set<text>();
-    for row in editor_array(editor_field(input,"cases")?)? {
+    for row in driver_array(driver_field(input,"cases")?)? {
         let (name,times) = timing_samples(row,maximum)?;
         if list_len(times)!=samples || timing_middle(times)==(0,0) ||
            !timing_label(name,false,false) || !set_insert(seen,name) {

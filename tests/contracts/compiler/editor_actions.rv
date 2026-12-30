@@ -38,7 +38,7 @@ fn test_editor_action_selection() -> result<unit> {
         let (bounds,hits) = editor_action_candidates(decode(client)?,~0,published)?;
         test.equal((bounds,list_len(hits)),(true,2));
         test.equal((hits[0].message,hits[0].start,hits[0].finish),("declare `T`",(n,1),(0,2)));
-        test.equal(editor_string(editor_field(hits[0].item,"code")?)?, "E0277");
+        test.equal(driver_string(driver_field(hits[0].item,"code")?)?, "E0277");
         test.equal((hits[1].message,hits[1].finish),("unknown",(0,1)));
         for empty in ["{\"context\":{\"diagnostics\":[]}}","{\"context\":{\"only\":[]}}"] {
             let (flag,rows) = editor_action_candidates(decode(empty)?,n,published)?;

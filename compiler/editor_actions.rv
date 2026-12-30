@@ -4,14 +4,14 @@ use std text as utf8;
 // Editors can omit diagnostic codes and related notes. Match the complete
 // message, both endpoints and source before consulting the published item.
 fn editor_action_key(DriverValue item, int maximum) -> option<(text,int,int,int,int)> {
-    let ok(DriverValue::Text(source)) = editor_field(item,"source") else { return none(); };
+    let ok(DriverValue::Text(source)) = driver_field(item,"source") else { return none(); };
     if source!="RustV" { return none(); }
-    let ok(span) = editor_field(item,"range") else { return none(); };
-    let ok(first) = editor_field(span,"start") else { return none(); };
+    let ok(span) = driver_field(item,"range") else { return none(); };
+    let ok(first) = driver_field(span,"start") else { return none(); };
     let ok((a,b)) = editor_location(first,maximum) else { return none(); };
-    let ok(last) = editor_field(span,"end") else { return none(); };
+    let ok(last) = driver_field(span,"end") else { return none(); };
     let ok((c,d)) = editor_location(last,maximum) else { return none(); };
-    let ok(DriverValue::Text(message)) = editor_field(item,"message") else { return none(); };
+    let ok(DriverValue::Text(message)) = driver_field(item,"message") else { return none(); };
     some((message,a,b,c,d))
 }
 
@@ -20,7 +20,7 @@ fn editor_action_key(DriverValue item, int maximum) -> option<(text,int,int,int,
 fn editor_action_kinds(DriverValue context) -> result<bool> {
     let DriverValue::Object(fields) = context else { return err("expected JSON object"); };
     let some(only) = map_get(fields,"only") else { return ok(true); };
-    for kind in editor_array(only)? {
+    for kind in driver_array(only)? {
         let DriverValue::Text(name) = kind else { continue; };
         if name=="quickfix" || name=="" { return ok(true); }
     }
@@ -33,11 +33,11 @@ struct EditorReport(DriverValue item, text message, (int,int) start, (int,int) f
 // change the diagnostic code, or provide an edit's source coordinates.
 fn editor_action_candidates(DriverValue params, int maximum, list<text> published)
         -> result<(bool,list<EditorReport>)> {
-    let context = editor_field(params,"context")?;
+    let context = driver_field(params,"context")?;
     if !editor_action_kinds(context)? { return ok((false,[])); }
     let mut requested = set<(text,int,int,int,int)>();
     let mut bounds = false;
-    for item in editor_array(editor_field(context,"diagnostics")?)? {
+    for item in driver_array(driver_field(context,"diagnostics")?)? {
         let some(key) = editor_action_key(item,maximum) else { continue; };
         if utf8.starts_with(key.0,"declare `") { bounds=true; }
         set_insert(requested,key);
@@ -72,7 +72,7 @@ fn editor_action_token(int size, int start, int end, fn(int) -> int at, fn(int) 
 }
 
 fn editor_action_code(DriverValue item) -> text {
-    match editor_field(item,"code") {
+    match driver_field(item,"code") {
         ok(DriverValue::Text(name)) { name }
         _ { "" }
     }

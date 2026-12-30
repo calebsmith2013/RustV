@@ -553,9 +553,6 @@ pub(super) fn run(args: Vec<OsString>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(rv_scanner)]
-use super::scanner as task_report;
-
 // The Rust seed can inspect snapshots before the compiler components exist.
 #[cfg(not(rv_scanner))]
 mod task_report {
@@ -592,9 +589,12 @@ mod task_report {
 /// Show one immutable sample. The application replaces the snapshot
 /// atomically, so multiple terminals can read the same live program.
 pub(super) fn tasks(args: &[OsString]) -> Result<()> {
-    use super::json::{self, parse, Value};
+    use super::json::parse;
+    #[cfg(not(rv_scanner))]
+    use super::json::{self, Value};
     use std::io::Read;
     const HELP: &str = "usage: rustv tasks [--json] FILE";
+    #[cfg(not(rv_scanner))]
     fn label(site: &Value) -> Result<String> {
         let source = match site {
             json::Null => None,
@@ -618,37 +618,49 @@ pub(super) fn tasks(args: &[OsString]) -> Result<()> {
         .map_err(|e| format!("cannot read task snapshot: {e}"))?;
     if bytes.len() > limit as usize { return Err("task snapshot exceeds 8 MiB".into()); }
     let data = parse(&bytes)?;
-    if data.field("schema")?.uint()? != 1 { return Err("unknown task snapshot version".into()); }
-    let tasks = data.field("tasks")?.list()?;
-    let pid = data.field("pid")?.uint()?;
-    let omitted = data.field("omitted")?.uint()?;
-    if json {
-        print!("{}", String::from_utf8(bytes).map_err(|_| "expected a UTF-8 snapshot")?);
-        return Ok(());
+    #[cfg(rv_scanner)]
+    {
+        super::scanner::rv_task_report(data, json, usize::MAX as u64,
+            |name| name.escape_debug().to_string(), |line| println!("{line}"))?;
+        if json {
+            print!("{}", String::from_utf8(bytes).map_err(|_| "expected a UTF-8 snapshot")?);
+        }
+        Ok(())
     }
-    let finished = matches!(data.field("finished")?, json::Bool(true));
-    println!("{}", task_report::rv_task_summary(pid as u64, finished, tasks.len() as u64, omitted as u64));
-    for task in tasks {
-        let id = task.field("id")?.uint()?;
-        let parent = match task.field("parent")? {
-            json::Null => None,
-            n => Some((n.uint()? as u64, label(task.field("spawn")?)?)),
-        };
-        println!("{}", task_report::rv_task_owner(id as u64, parent));
-        let wait = task.field("wait")?;
-        let (wait, queue) = if matches!(wait, json::Null) {
-            (None, None)
-        } else {
-            let operation = wait.field("operation")?.text()?.escape_debug().to_string();
-            let ms = wait.field("milliseconds")?.uint()?;
-            let site = label(wait.field("site")?)?;
-            let queue = match wait.optional("capacity")? {
-                Some(n) => Some((wait.field("queued")?.uint()? as u64, n.uint()? as u64)),
-                None => None,
+    #[cfg(not(rv_scanner))]
+    {
+        if data.field("schema")?.uint()? != 1 { return Err("unknown task snapshot version".into()); }
+        let tasks = data.field("tasks")?.list()?;
+        let pid = data.field("pid")?.uint()?;
+        let omitted = data.field("omitted")?.uint()?;
+        if json {
+            print!("{}", String::from_utf8(bytes).map_err(|_| "expected a UTF-8 snapshot")?);
+            return Ok(());
+        }
+        let finished = matches!(data.field("finished")?, json::Bool(true));
+        println!("{}", task_report::rv_task_summary(pid as u64, finished, tasks.len() as u64, omitted as u64));
+        for task in tasks {
+            let id = task.field("id")?.uint()?;
+            let parent = match task.field("parent")? {
+                json::Null => None,
+                n => Some((n.uint()? as u64, label(task.field("spawn")?)?)),
             };
-            (Some((operation, ms as u64, site)), queue)
-        };
-        println!("{}", task_report::rv_task_wait(wait, queue));
+            println!("{}", task_report::rv_task_owner(id as u64, parent));
+            let wait = task.field("wait")?;
+            let (wait, queue) = if matches!(wait, json::Null) {
+                (None, None)
+            } else {
+                let operation = wait.field("operation")?.text()?.escape_debug().to_string();
+                let ms = wait.field("milliseconds")?.uint()?;
+                let site = label(wait.field("site")?)?;
+                let queue = match wait.optional("capacity")? {
+                    Some(n) => Some((wait.field("queued")?.uint()? as u64, n.uint()? as u64)),
+                    None => None,
+                };
+                (Some((operation, ms as u64, site)), queue)
+            };
+            println!("{}", task_report::rv_task_wait(wait, queue));
+        }
+        Ok(())
     }
-    Ok(())
 }

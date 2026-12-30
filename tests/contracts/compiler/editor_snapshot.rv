@@ -7,8 +7,8 @@ fn test_editor_snapshot() -> result<unit> {
         let key = "pkg-"+int_text(n);
         let route = key+".child";
         let label = DriverValue::Text(key);
-        test.equal(list_len(editor_array(DriverValue::Array([label]))?),1);
-        test.expect(is_err(editor_array(label)),"reject a scalar in place of an array");
+        test.equal(list_len(driver_array(DriverValue::Array([label]))?),1);
+        test.expect(is_err(driver_array(label)),"reject a scalar in place of an array");
         test.equal(editor_route(route),ok(route));
         let invalid: result<text> = err("invalid editor package path");
         test.equal(editor_route(utf8.repeat("a.",63)+"b"),ok(utf8.repeat("a.",63)+"b"));

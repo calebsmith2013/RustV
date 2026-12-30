@@ -537,9 +537,11 @@ from a channel with zero capacity. Keep the final newline for file readers.
 Run `python3 tools/contracts.py stdlib.task_snapshot stdlib.task_inspection`
 and the runtime's `detached_task_sample` test.
 
-`compiler/task_report.rv` owns display of process totals, source labels,
-parentage and waits. `bootstrap/launch.rs` keeps the standalone seed,
-bounded file access, JSON validation and escaping of dynamic labels.
+`compiler/task_report.rv` validates the envelope and streams process,
+parent and wait rows. `compiler/driver_fields.rv` shares required and
+optional field checks with the editor, backend and benchmark readers.
+`bootstrap/launch.rs` keeps the standalone seed, bounded file access
+and escaping of dynamic labels.
 `--json` returns the original bytes, including whitespace. Check the
 `compiler.task_report` contracts and run `python3 tests/stages/runtime_sites.py
 build/rustv0 build/rustv1 build/rustv2` to compare fixed and live samples.

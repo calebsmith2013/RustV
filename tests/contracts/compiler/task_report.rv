@@ -65,3 +65,45 @@ fn test_compiler_task_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_task_decoder() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let label = "{\"file\":\"dir\",\"line\":8,\"column\":4,\"function\":\"run\"}";
+        let size = int_text(n);
+        let prefix = "{\"schema\":1,\"pid\":"+size+",\"omitted\":0,\"finished\":true,\"tasks\":[";
+        let root = "{\"id\":1,\"parent\":null,\"wait\":null}";
+        let child = "{\"id\":2,\"parent\":1,\"spawn\":"+label+",\"wait\":"+
+            "{\"operation\":\"read\",\"site\":null,\"milliseconds\":"+size;
+        let doc = decode(prefix+root+","+child+",\"queued\":0,\"capacity\":0}}]}")?;
+        let escape = |name| "["+name+"]";
+        let some(header) = driver_optional(doc,"pid")? else { return err("missing pid"); };
+        test.equal(driver_number(header,MAX_INT),ok(n));
+        test.expect(is_none(driver_optional(doc,"absent")?),"unknown field");
+        test.expect(is_err(driver_optional(DriverValue::Null,"pid")),"skip non-object");
+        test.equal(_task_label(decode(label)?,7,escape),err("expected unsigned integer"));
+        test.equal(_task_block(decode("{\"operation\":false}")?,MAX_INT,escape),err("expected JSON string"));
+        test.equal(_task_block(decode("{\"operation\":\"r\",\"milliseconds\":0,\"site\":"+label+
+            ",\"queued\":0,\"capacity\":1}")?,MAX_INT,escape),ok("  [r]  0 ms  queue 0/1  at [dir]:8:4 in [run]"));
+        let mut lines = list<text>();
+        task_report(doc,true,MAX_INT,escape,|row| { push(lines,row); })?;
+        test.equal(list_len(lines),0);
+        task_report(doc,false,MAX_INT,escape,|row| { push(lines,row); })?;
+        test.equal(lines,["RustV process "+size+" (finished)  2 live tasks  0 omitted",
+            "task 1  root","  no recorded wait","task 2  parent 1  spawned at [dir]:8:4 in [run]",
+            "  [read]  "+size+" ms  queue 0/0  at unknown source"]);
+        let wire = decode(prefix+child+"}}]}")?;
+        let mut last = "";
+        task_report(wire,false,MAX_INT,escape,|row| { last=row; })?;
+        test.equal(last,"  [read]  "+size+" ms  at unknown source");
+        let check = |value,raw,limit| task_report(value,raw,limit,escape,|row| ());
+        test.equal(check(decode("{\"schema\":2}")?,true,MAX_INT),err("unknown task snapshot version"));
+        test.equal(check(decode(prefix+child+",\"capacity\":1}}]}")?,false,MAX_INT),err("missing queued"));
+        test.equal(check(decode(prefix+"{}]}")?,true,MAX_INT),ok(()));
+        test.equal(check(decode(prefix+"{}]}")?,false,MAX_INT),err("missing id"));
+        test.equal(check(decode("{\"schema\":1,\"tasks\":[],\"pid\":8}")?,true,7),err("expected unsigned integer"));
+        let other = decode("{\"schema\":1,\"tasks\":[],\"pid\":0,\"omitted\":0,\"finished\":null}")?;
+        test.equal(check(other,false,MAX_INT),ok(()));
+        ok(())
+    })
+}

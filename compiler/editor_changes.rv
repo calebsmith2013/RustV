@@ -1,32 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text as utf8;
 
-// Fields in a document update have the same errors as the driver JSON
-// reader. Check required fields in wire order before changing the buffer.
-fn editor_field(DriverValue object, text key) -> result<DriverValue> {
-    let DriverValue::Object(fields) = object else { return err("expected JSON object"); };
-    let some(value) = map_get(fields,key) else { return err("missing "+key); };
-    ok(value)
-}
-
-// Require text even for a full replacement with an empty document.
-fn editor_string(DriverValue value) -> result<text> {
-    let DriverValue::Text(raw) = value else { return err("expected JSON string"); };
-    ok(raw)
-}
-
-// Versions and offsets must fit the platform's unsigned index type.
-fn editor_number(DriverValue value, int maximum) -> result<int> {
-    let DriverValue::Number(raw) = value else { return err("expected JSON number"); };
-    let some(number) = utf8.parse_u64(raw) else { return err("expected unsigned integer"); };
-    if number>maximum { return err("expected unsigned integer"); }
-    ok(number)
-}
-
 // Use the same validation for a cursor and both ends of an edit.
 fn editor_location(DriverValue value, int maximum) -> result<(int,int)> {
-    let line = editor_number(editor_field(value,"line")?,maximum)?;
-    let column = editor_number(editor_field(value,"character")?,maximum)?;
+    let line = driver_number(driver_field(value,"line")?,maximum)?;
+    let column = driver_number(driver_field(value,"character")?,maximum)?;
     ok((line,column))
 }
 
@@ -34,10 +12,10 @@ fn editor_location(DriverValue value, int maximum) -> result<(int,int)> {
 // An absent range replaces the entire document. Null is not a range.
 fn editor_replace(text source, DriverValue edit, int maximum) -> result<text> {
     let DriverValue::Object(fields) = edit else { return err("expected JSON object"); };
-    let replacement = editor_string(editor_field(edit,"text")?)?;
+    let replacement = driver_string(driver_field(edit,"text")?)?;
     let some(span) = map_get(fields,"range") else { return ok(replacement); };
-    let (a,b) = editor_location(editor_field(span,"start")?,maximum)?;
-    let (c,d) = editor_location(editor_field(span,"end")?,maximum)?;
+    let (a,b) = editor_location(driver_field(span,"start")?,maximum)?;
+    let (c,d) = editor_location(driver_field(span,"end")?,maximum)?;
     let size = utf8.byte_len(source);
     let index = editor_lines(size,|i| text_byte_at(source,i));
     let start = editor_offset(index,size,a,b,false,|i| text_byte_at(source,i));
@@ -49,7 +27,7 @@ fn editor_replace(text source, DriverValue edit, int maximum) -> result<text> {
 // Publish only after the complete change list succeeds. In particular,
 // an invalid final edit cannot leave an earlier replacement in memory.
 fn editor_revision(mut text source, DriverValue params, int maximum) -> result<text> {
-    let DriverValue::Array(changes) = editor_field(params,"contentChanges")?
+    let DriverValue::Array(changes) = driver_field(params,"contentChanges")?
         else { return err("expected JSON array"); };
     for edit in changes { source=editor_replace(source,edit,maximum)?; }
     ok(source)
@@ -63,8 +41,8 @@ fn editor_buffer(text method, DriverValue document, DriverValue params, option<i
                  int maximum, fn() -> text content) -> result<EditorBuffer> {
     match method {
         "textDocument/didOpen" {
-            let body = editor_string(editor_field(document,"text")?)?;
-            let version = editor_number(editor_field(document,"version")?,maximum)?;
+            let body = driver_string(driver_field(document,"text")?)?;
+            let version = driver_number(driver_field(document,"version")?,maximum)?;
             ok(EditorBuffer::Open(body,version))
         }
         "textDocument/didClose" {
@@ -73,7 +51,7 @@ fn editor_buffer(text method, DriverValue document, DriverValue params, option<i
         }
         "textDocument/didChange" {
             let some(prior) = current else { return err("document is not open"); };
-            let version = editor_number(editor_field(document,"version")?,maximum)?;
+            let version = driver_number(driver_field(document,"version")?,maximum)?;
             if version<=prior { return ok(EditorBuffer::Ignore); }
             let body = editor_revision(content(),params,maximum)?;
             ok(EditorBuffer::Write(body,version))
@@ -82,7 +60,7 @@ fn editor_buffer(text method, DriverValue document, DriverValue params, option<i
             let DriverValue::Object(fields) = params else { return err("expected JSON object"); };
             if let some(version) = current {
                 if let some(value) = map_get(fields,"text") {
-                    return ok(EditorBuffer::Write(editor_string(value)?,version));
+                    return ok(EditorBuffer::Write(driver_string(value)?,version));
                 }
             }
             ok(EditorBuffer::Refresh)

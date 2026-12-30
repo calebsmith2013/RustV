@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Optional fields distinguish a missing property from an explicit null.
+fn driver_optional(DriverValue object, text key) -> result<option<DriverValue>> {
+    let DriverValue::Object(fields) = object else { return err("expected JSON object"); };
+    ok(map_get(fields,key))
+}
+
+// Preserve the first missing property in wire order.
+fn driver_field(DriverValue object, text key) -> result<DriverValue> {
+    let some(value) = driver_optional(object,key)? else { return err("missing "+key); };
+    ok(value)
+}
+
+// Text fields never coerce a number or a boolean.
+fn driver_string(DriverValue value) -> result<text> {
+    let DriverValue::Text(raw) = value else { return err("expected JSON string"); };
+    ok(raw)
+}
+
+// Counts and offsets must fit the host's unsigned index type.
+fn driver_number(DriverValue value, int maximum) -> result<int> {
+    let DriverValue::Number(raw) = value else { return err("expected JSON number"); };
+    let some(number) = utf8.parse_u64(raw) else { return err("expected unsigned integer"); };
+    if number>maximum { return err("expected unsigned integer"); }
+    ok(number)
+}
+
+// Keep errors identical for the snapshot, each row and each binding.
+fn driver_array(DriverValue value) -> result<list<DriverValue>> {
+    let DriverValue::Array(rows) = value else { return err("expected JSON array"); };
+    ok(rows)
+}

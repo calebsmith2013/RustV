@@ -26,10 +26,10 @@ fn editor_separate(bool targeted, int count, fn(int) -> bool is_use,
 fn editor_site(DriverValue location, int maximum, fn(text) -> bool present,
                fn(text,int,int) -> option<(text,text)> locate) -> result<option<(text,text)>> {
     if let DriverValue::Null = location { return ok(none()); }
-    let path = editor_string(editor_field(location,"path")?)?;
+    let path = driver_string(driver_field(location,"path")?)?;
     if !present(path) { return ok(none()); }
-    let start = editor_number(editor_field(location,"start")?,maximum)?;
-    let end = editor_number(editor_field(location,"end")?,maximum)?;
+    let start = driver_number(driver_field(location,"start")?,maximum)?;
+    let end = driver_number(driver_field(location,"end")?,maximum)?;
     ok(locate(path,start,end))
 }
 
@@ -38,23 +38,23 @@ fn editor_site(DriverValue location, int maximum, fn(text) -> bool present,
 fn editor_source_reports(DriverValue reply, int maximum, fn(text) -> bool present,
                          fn(text,int,int) -> option<(text,text)> locate,
                          mut fn(text,text) -> unit record) -> result<unit> {
-    let rows = editor_array(editor_field(reply,"diagnostics")?)?;
+    let rows = driver_array(driver_field(reply,"diagnostics")?)?;
     for row in rows {
-        let site = editor_field(row,"location")?;
+        let site = driver_field(row,"location")?;
         let some((uri,span)) = editor_site(site,maximum,present,locate)? else { continue; };
-        let mut message = editor_string(editor_field(row,"message")?)?;
-        for hint in editor_array(editor_field(row,"help")?)? {
-            text_append(message,"\n"+editor_string(hint)?);
+        let mut message = driver_string(driver_field(row,"message")?)?;
+        for hint in driver_array(driver_field(row,"help")?)? {
+            text_append(message,"\n"+driver_string(hint)?);
         }
-        let code = match editor_field(row,"code")? {
+        let code = match driver_field(row,"code")? {
             DriverValue::Text(value) { ",\"code\":"+editor_quote(value) }
             _ { "" }
         };
         let mut related = list<text>();
-        for note in editor_array(editor_field(row,"related")?)? {
-            let source = editor_field(note,"location")?;
+        for note in driver_array(driver_field(row,"related")?)? {
+            let source = driver_field(note,"location")?;
             let some((file,area)) = editor_site(source,maximum,present,locate)? else { continue; };
-            let label = editor_string(editor_field(note,"message")?)?;
+            let label = driver_string(driver_field(note,"message")?)?;
             push(related,"{\"location\":{\"uri\":"+editor_quote(file)+",\"range\":"+area+
                 "},\"message\":"+editor_quote(label)+"}");
         }

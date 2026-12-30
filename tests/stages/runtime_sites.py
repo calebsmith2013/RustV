@@ -101,6 +101,25 @@ def snapshot_display(driver, path):
             assert refused.returncode and not refused.stdout and reason in refused.stderr, (
                 driver, flags, refused.returncode, refused.stdout[:128], refused.stderr[:128])
 
+    # JSON output passes through future row layouts. Human display
+    # validates fields in order and streams the same prefix in every stage.
+    extension = dict(schema=1, pid=2, omitted=0, tasks=[{}])
+    path.write_bytes(json.dumps(extension).encode()+b"\r\n")
+    assert subprocess.check_output([driver, "tasks", "--json", path], env=ENV) == path.read_bytes()
+    def reject(value, reason, prefix=b""):
+        path.write_bytes(json.dumps(value).encode())
+        p = subprocess.run([driver, "tasks", path], capture_output=True, env=ENV, timeout=10)
+        assert p.returncode and reason in p.stderr, (driver, p.stderr)
+        assert p.stdout.replace(b"\r\n", b"\n")==prefix, (driver, p.stdout)
+    reject(extension, b"missing finished")
+    reject(dict(extension, finished=False), b"missing id", b"RustV process 2 (running)  1 live tasks  0 omitted\n")
+    bad = dict(id=3, parent=None, wait=dict(operation="send", milliseconds=4, site=None, capacity=1))
+    reject(dict(extension, finished=True, tasks=[bad]), b"missing queued",
+           b"RustV process 2 (finished)  1 live tasks  0 omitted\ntask 3  root\n")
+    reject(dict(extension, omitted=-1), b"expected unsigned integer")
+    reject(dict(extension, pid=1 << 64), b"expected unsigned integer")
+    reject(dict(extension, tasks={}), b"expected JSON array")
+
     sample.update(finished=True, omitted=0, tasks=[])
     path.write_bytes(json.dumps(sample).encode())
     lines = subprocess.check_output([driver, "tasks", path], env=ENV, text=True).splitlines()

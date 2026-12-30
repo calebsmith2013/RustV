@@ -89,16 +89,16 @@ fn editor_hint(text details, int maximum) -> option<(int,int,text,bool)> {
 // endpoints to match the discarded semicolon in this same document.
 fn editor_semicolon(DriverValue diagnostic, text label, text uri, int start, int end, int maximum,
                     fn(int,int) -> int offset) -> result<bool> {
-    let notes = editor_array(editor_field(diagnostic,"relatedInformation")?)?;
+    let notes = driver_array(driver_field(diagnostic,"relatedInformation")?)?;
     if list_len(notes)!=1 { return ok(false); }
     let note = notes[0];
-    if editor_string(editor_field(note,"message")?)? != label { return ok(false); }
-    let location = editor_field(note,"location")?;
-    if editor_string(editor_field(location,"uri")?)? != uri { return ok(false); }
-    let range = editor_field(location,"range")?;
-    let (line,column) = editor_location(editor_field(range,"start")?,maximum)?;
+    if driver_string(driver_field(note,"message")?)? != label { return ok(false); }
+    let location = driver_field(note,"location")?;
+    if driver_string(driver_field(location,"uri")?)? != uri { return ok(false); }
+    let range = driver_field(location,"range")?;
+    let (line,column) = editor_location(driver_field(range,"start")?,maximum)?;
     if offset(line,column)!=start { return ok(false); }
-    let (last,finish) = editor_location(editor_field(range,"end")?,maximum)?;
+    let (last,finish) = editor_location(driver_field(range,"end")?,maximum)?;
     ok(offset(last,finish)==end)
 }
 

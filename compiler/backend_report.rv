@@ -8,16 +8,16 @@ struct BackendSite(text word, bool generated_exit, option<(text,text)> excerpt);
 struct BackendFeedback(bool mapped, option<text> previous);
 
 fn backend_field(DriverValue value, text name) -> text {
-    if let ok(DriverValue::Text(raw)) = editor_field(value,name) { return raw; }
+    if let ok(DriverValue::Text(raw)) = driver_field(value,name) { return raw; }
     ""
 }
 
 fn backend_site(DriverValue span, fn(text,int,int) -> option<BackendSite> locate) -> option<BackendSite> {
-    let ok(DriverValue::Text(name)) = editor_field(span,"file_name") else { return none(); };
-    let ok(first) = editor_field(span,"byte_start") else { return none(); };
-    let ok(last) = editor_field(span,"byte_end") else { return none(); };
-    let ok(start) = editor_number(first,18446744073709551615) else { return none(); };
-    let ok(end) = editor_number(last,18446744073709551615) else { return none(); };
+    let ok(DriverValue::Text(name)) = driver_field(span,"file_name") else { return none(); };
+    let ok(first) = driver_field(span,"byte_start") else { return none(); };
+    let ok(last) = driver_field(span,"byte_end") else { return none(); };
+    let ok(start) = driver_number(first,18446744073709551615) else { return none(); };
+    let ok(end) = driver_number(last,18446744073709551615) else { return none(); };
     locate(name,start,end)
 }
 
@@ -26,7 +26,7 @@ fn backend_site(DriverValue span, fn(text,int,int) -> option<BackendSite> locate
 fn backend_primary(list<DriverValue> spans, fn(text,int,int) -> option<BackendSite> locate)
                    -> result<(int,BackendSite)> {
     for i,span in spans {
-        let ok(DriverValue::Bool(true)) = editor_field(span,"is_primary") else { continue; };
+        let ok(DriverValue::Bool(true)) = driver_field(span,"is_primary") else { continue; };
         if let some(site) = backend_site(span,locate) { return ok((i,site)); }
     }
     err("no primary RustV span")
@@ -37,7 +37,7 @@ fn backend_notes(DriverValue child, text code, text label, text remove,
     let detail = backend_field(child,"message");
     let mut out = "";
     if detail=="function defined here" {
-        for span in editor_array(editor_field(child,"spans")?)? {
+        for span in driver_array(driver_field(child,"spans")?)? {
             let some(site) = backend_site(span,locate) else { continue; };
             if let some((at,_)) = site.excerpt {
                 out+="\n  = function defined at "+at;
@@ -49,8 +49,8 @@ fn backend_notes(DriverValue child, text code, text label, text remove,
         out+="\n  = available fields include "+backend_label(names);
     }
     if backend_field(child,"level")!="help" { return ok(out); }
-    for action in editor_array(editor_field(child,"spans")?)? {
-        let ok(DriverValue::Text(fix)) = editor_field(action,"suggested_replacement") else { continue; };
+    for action in driver_array(driver_field(child,"spans")?)? {
+        let ok(DriverValue::Text(fix)) = driver_field(action,"suggested_replacement") else { continue; };
         if fix=="" && code=="E0308" && text_contains(detail,"semicolon") {
             let some(site) = backend_site(action,locate) else { continue; };
             if site.word!=";" { continue; }
@@ -64,17 +64,17 @@ fn backend_notes(DriverValue child, text code, text label, text remove,
 
 fn backend_report(DriverValue message, text remove, fn(text,int,int) -> option<BackendSite> locate)
                   -> result<text> {
-    let spans = editor_array(editor_field(message,"spans")?)?;
+    let spans = driver_array(driver_field(message,"spans")?)?;
     let (index,primary) = backend_primary(spans,locate)?;
     let some((position,excerpt)) = primary.excerpt else { return err("missing source excerpt"); };
     let label = backend_field(spans[index],"label");
-    let level = editor_string(editor_field(message,"level")?)?;
-    let detail = editor_string(editor_field(message,"message")?)?;
-    let children = editor_array(editor_field(message,"children")?)?;
+    let level = driver_string(driver_field(message,"level")?)?;
+    let detail = driver_string(driver_field(message,"message")?)?;
+    let children = driver_array(driver_field(message,"children")?)?;
     let mut code = "";
     let mut number = "";
-    if let ok(id) = editor_field(message,"code") {
-        if let ok(DriverValue::Text(value)) = editor_field(id,"code") {
+    if let ok(id) = driver_field(message,"code") {
+        if let ok(DriverValue::Text(value)) = driver_field(id,"code") {
             code=value;
             number="["+value+"]";
         }
@@ -115,7 +115,7 @@ fn backend_output(BackendFeedback state, DriverValue message, result<text> repor
         if state.previous==some(body) { return (state,some("")); }
         return (BackendFeedback(true,some(body)),some(body+"\n"));
     }
-    let ok(DriverValue::Text(raw)) = editor_field(message,"rendered") else { return (state,none()); };
+    let ok(DriverValue::Text(raw)) = driver_field(message,"rendered") else { return (state,none()); };
     if state.mapped && (backend_field(message,"level")=="failure-note" ||
                         utf8.starts_with(backend_field(message,"message"),"aborting due to ")) {
         return (state,some(""));
