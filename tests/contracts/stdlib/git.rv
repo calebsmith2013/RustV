@@ -7781,6 +7781,22 @@ fn test_git_install_rows() -> result<unit> {
         test.equal(files[0].oid,encoding.hex(oid));
         let cached = bytes.join([header,row,hex"5452454500000006002d3120300a",oid],b"");
         test.expect(is_some(_install_rows(cached,files)),"invalidate tree");
+        // The entry reader has already checked the checksum and the
+        // TREE body. The writer needs only the boundaries of each cache.
+        let mut chain = hex"5452454500000006002d3120300a";
+        for label in [b"IEOT",b"UNTR",b"FSMN",b"EOIE"] {
+            let body = name[..n%bytes.len(name)];
+            chain=bytes.join([chain,label,encoding.uint_be(bytes.len(body),4)?,body],b"");
+            let data = bytes.join([header,row,chain,oid],b"");
+            test.equal(_install_rows(data,files),some(kept));
+        }
+        test.expect(!_install_caches(chain,1,0) && !_install_caches(chain,0,bytes.len(chain)+1),"cache bounds");
+        let bad_order = bytes.join([chain,b"UNTR",hex"00000000"],b"");
+        test.expect(!_install_caches(bad_order,0,bytes.len(bad_order)),"EOIE must be last");
+        for label in [b"NAME",b"REUC",b"sdir",b"link",b"ZZZZ"] {
+            let extra = bytes.join([b"UNTR",hex"00000000",label,hex"00000000"],b"");
+            test.expect(is_none(_install_rows(bytes.join([header,row,extra,oid],b""),files)),"retain index metadata");
+        }
         for extra in [b"x",hex"5245554300000000",hex"5452454500000011"] {
             test.expect(is_none(_install_rows(bytes.join([header,row,extra,oid],b""),files)),"index metadata");
         }

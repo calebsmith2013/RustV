@@ -9,9 +9,29 @@ struct _InstallMoves(int replacements, list<bytes> create, list<bytes> missing,
                      list<bytes> backup, list<bytes> prune, list<_InstallDirectory> blocked);
 struct _InstallPlan(int version, bool symlinks, map<bytes,bytes> kept, list<_InstallFile> added);
 
+// These extensions describe the current rows or cache filesystem probes.
+// Regenerate them on demand. Keep conflict recovery data, mandatory
+// extensions and unknown signatures on the provider's writer.
+fn _install_caches(bytes index, mut int at, int end) -> bool {
+    if at>end || end>buf.len(index) { return false; }
+    while at<end {
+        if end-at<8 { return false; }
+        let name = index[at..at+4];
+        if name!=b"TREE" && name!=b"UNTR" && name!=b"FSMN" && name!=b"IEOT" && name!=b"EOIE" {
+            return false;
+        }
+        let size = option_unwrap_or(encoding.read_uint_be(index,at+4,4),4294967295);
+        at+=8;
+        if size>end-at { return false; }
+        at+=size;
+        if name==b"EOIE" && at!=end { return false; }
+    }
+    true
+}
+
 // Keep the fixed portion of each checked entry. The previous name can
 // change when an entry is inserted, so compressed tails must be rebuilt.
-// Discard a stale tree cache. Other extensions require the full writer.
+// Invalidate probe and offset caches after every row rewrite.
 fn _install_rows(bytes index, list<_StatusFile> files) -> option<map<bytes,bytes>> {
     let size = buf.len(index);
     if size<32 || index[..4]!=b"DIRC" ||
@@ -33,8 +53,7 @@ fn _install_rows(bytes index, list<_StatusFile> files) -> option<map<bytes,bytes
         previous=key;
         at=next;
     }
-    if at!=end && (end-at<8 || index[at..at+4]!=b"TREE" ||
-                   encoding.read_uint_be(index,at+4,4)!=some(end-at-8)) { return none(); }
+    if !_install_caches(index,at,end) { return none(); }
     some(kept)
 }
 
