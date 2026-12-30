@@ -9359,6 +9359,41 @@ fn test_git_install_emulated() -> result<unit> {
     })
 }
 
+fn test_git_clone_cross_device() -> result<unit> {
+    trials(|n| {
+        let prior = (0o100640,7,1,10,n,8,4,6,3);
+        let linked = (0o100640,7,1,10,n,8,4,9,0);
+        let duplicate = (0o100600,7,2,10,n,9,5,9,0);
+        let changed = err::<unit>("Git object changed during clone");
+        let refuse = |size,mode| err::<int>("unexpected copy");
+        let write = |size,mode| if size==n && mode==0o640 { ok(n) } else { refuse(size,mode) };
+        test.equal(_clone_local_file(7,1,prior,|| true,refuse,|target| ok(linked)),ok(()));
+        test.equal(_clone_local_file(7,2,prior,|| true,write,
+            |target| if target { ok(duplicate) } else { ok(prior) }),ok(()));
+        test.equal(_clone_local_file(7,1,prior,|| false,write,|target| {
+            if target { ok((0o100640,7,1,12,n,9,4,9,0)) } else { ok(prior) }
+        }),ok(()));
+        test.equal(_clone_local_file(8,1,prior,|| true,refuse,|target| ok(linked)),
+            err("Git object changed before clone"));
+        test.equal(_clone_local_file(7,1,(0o120777,7,1,10,n,8,4,6,3),|| true,refuse,|target| ok(linked)),
+            err("Git object changed before clone"));
+        test.equal(_clone_local_file(7,1,prior,|| false,write,|target| ok(prior)),changed);
+        test.equal(_clone_local_file(7,2,prior,|| false,write,|target| ok(linked)),changed);
+        test.equal(_clone_local_file(7,2,prior,|| true,|size,mode| ok(0),|target| ok(prior)),changed);
+        test.equal(_clone_local_file(7,2,prior,|| false,refuse,|target| ok(prior)),err("unexpected copy"));
+        test.equal(_clone_local_file(7,2,prior,|| false,write,|target| err("gone")),err("gone"));
+        test.equal(_clone_local_file(7,1,prior,|| true,refuse,|target| err("vanished")),err("vanished"));
+        let size = if n==0 { 1 } else { n-1 };
+        for bad in [(0o120777,7,1,10,n,8,4,9,0),(0o100640,8,1,10,n,8,4,9,0),duplicate,
+                    (0o100640,7,1,13,n,8,4,9,0),(0o100640,7,1,10,size,8,4,9,0),
+                    (0o100640,7,1,10,n,8,5,9,0),(0o100640,7,1,10,n,9,4,9,0),
+                    (0o100600,7,1,10,n,8,4,9,0)] {
+            test.equal(_clone_local_file(7,1,prior,|| true,refuse,|target| ok(bad)),changed);
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

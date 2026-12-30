@@ -189,13 +189,41 @@ fn clone_directory(&Path root, text key, u32 user) -> option<rustv::RvList<(text
     some(rustv::RvList::new(names))
 }
 
-// The source and stage are on the same filesystem. Pin each directory,
-// then check both identities after linking. A failed attempt is discarded
-// in its entirety, including any links created before an error.
+// Keep full timestamps for the source. The cached index representation
+// truncates fields and is unsuitable for detecting a substituted object.
 #[cfg(target_os = "linux")]
-fn clone_links(&Path root, &Path store, u32 user, rustv::RvList<(text,rustv::RvList<text>)> groups)
+fn clone_stamp(&std::fs::Metadata info) -> (int,int,int,int,int,int,int,int,int) {
+    use std::os::unix::fs::MetadataExt;
+    (info.mode() as int, info.uid() as int, info.dev(), info.ino(), info.len(),
+     info.mtime() as int, info.mtime_nsec() as int, info.ctime() as int, info.ctime_nsec() as int)
+}
+
+// Keep both handles until the copy completes. Never follow a link or
+// wait on a substituted pipe between the directory scan and the open.
+#[cfg(target_os = "linux")]
+fn copy_clone_file(&Path from, &Path to, (int,int,int,int,int,int,int,int,int) prior, int size, int mode)
+        -> std::io::Result<int> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let input = rustv_std::unix::open_sample(from)?;
+    if clone_stamp(&input.metadata()?) != prior {
+        return err(std::io::Error::other("Git object changed before copy"));
+    }
+    let mut output = std::fs::File::options().write(true).create_new(true).mode(mode as u32).open(to)?;
+    let count = std::io::copy(&mut (&input).take(size), &mut output)?;
+    if clone_stamp(&input.metadata()?) != prior {
+        return err(std::io::Error::other("Git object changed during copy"));
+    }
+    ok(count)
+}
+
+// Pin each source directory while linking or copying to the private
+// clone stage. A failed attempt is discarded in its entirety.
+#[cfg(target_os = "linux")]
+fn clone_objects(&Path root, &Path store, u32 user, rustv::RvList<(text,rustv::RvList<text>)> groups)
         -> result<(), text> {
     use std::os::unix::fs::MetadataExt;
+    let device = store.metadata().map_err(|e| e.to_string())?.dev();
     for (dir, names) in groups.into_vec() {
         let (held, source) = CheckoutParent::pin(root, Path::new(&dir))?;
         let folder = store.join(&dir);
@@ -205,14 +233,13 @@ fn clone_links(&Path root, &Path store, u32 user, rustv::RvList<(text,rustv::RvL
         for leaf in names.into_vec() {
             let from = source.join(&leaf);
             let to = folder.join(&leaf);
-            let prior = from.symlink_metadata().map_err(|e| e.to_string())?;
-            if !prior.is_file() || prior.uid() != user { return err("Git object changed before clone".into()); }
-            std::fs::hard_link(&from, &to).map_err(|e| e.to_string())?;
-            let linked = to.symlink_metadata().map_err(|e| e.to_string())?;
-            if !linked.is_file() || linked.uid() != user || prior.dev() != linked.dev() ||
-                prior.ino() != linked.ino() || prior.len() != linked.len() {
-                return err("Git object changed during clone".into());
-            }
+            let inspect = |path: &Path| path.symlink_metadata().map(|info| clone_stamp(&info))
+                .map_err(|e| e.to_string());
+            let prior = inspect(&from)?;
+            rustv::rv__clone_local_file(user as int, device, prior,
+                || std::fs::hard_link(&from, &to).is_ok(),
+                |size, mode| copy_clone_file(&from, &to, prior, size, mode).map_err(|e| e.to_string()),
+                |target| inspect(if target { &to } else { &from }))?;
         }
         if !held.unchanged() { return err("Git object directory changed during clone".into()); }
     }
@@ -296,7 +323,7 @@ fn write_clone_pack(&Path root, rustv::rv__PackOutput output) -> result<(), text
 enum CloneSource {
     Empty,
     Pack(rustv::rv__PackOutput),
-    Links(PathBuf, u32, rustv::RvList<(text,rustv::RvList<text>)>),
+    Local(PathBuf, u32, rustv::RvList<(text,rustv::RvList<text>)>),
 }
 
 #[cfg(target_os = "linux")]
@@ -310,14 +337,10 @@ pub(super) struct CloneTree {
 // other object stores, checkout modes or transfer policies still goes
 // through the provider.
 #[cfg(target_os = "linux")]
-fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url, text initial,
+fn checkout_source(&Repository repo, Arc<[u8]> head, text url, text initial,
                    rustv::rv__GitSettings settings, bool transfer) -> option<CloneTree> {
-    use std::os::unix::fs::MetadataExt;
     let user = repository_user().ok()?;
     let objects = repo.path().join("objects");
-    if !transfer && destination.metadata().ok()?.dev() != objects.symlink_metadata().ok()?.dev() {
-        return none();
-    }
     let groups = rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
     let odb = repo.odb();
     let rows = repo.transfer_refs()?;
@@ -340,7 +363,7 @@ fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url
         if ids.as_slice().is_empty() { CloneSource::Empty }
         else { CloneSource::Pack(transfer_pack(&odb, none(), ids)?) }
     } else {
-        CloneSource::Links(objects, user, groups)
+        CloneSource::Local(objects, user, groups)
     };
     some(CloneTree { refs, plan, source })
 }
@@ -639,7 +662,7 @@ impl CloneTree {
         match self.source {
             CloneSource::Empty => (),
             CloneSource::Pack(pack) => write_clone_pack(&dest.join("objects/pack"), pack)?,
-            CloneSource::Links(objects, user, groups) => clone_links(&objects, &dest.join("objects"), user, groups)?,
+            CloneSource::Local(objects, user, groups) => clone_objects(&objects, &dest.join("objects"), user, groups)?,
         }
         for (key, data) in self.refs.p_files.entries() {
             let path = dest.join(key);
@@ -882,7 +905,7 @@ fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
         }
         some(rustv::RvList::new(names))
     }) { none() } else {
-        some(checkout_source(&repo, destination, head, url.clone(), initial.clone(), defaults, transfer)?)
+        some(checkout_source(&repo, head, url.clone(), initial.clone(), defaults, transfer)?)
     };
     repo.check_identity().ok()?;
     match clone_filesystem(destination) {

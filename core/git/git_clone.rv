@@ -241,6 +241,27 @@ fn _clone_hex(text key, int length) -> bool {
     true
 }
 
+// Prefer shared immutable objects. Crossing a mount or refusing a link
+// requires a new file containing exactly the observed bytes. A hard link
+// changes ctime, so only copies may compare both complete timestamps.
+fn _clone_local_file(int user, int device, (int,int,int,int,int,int,int,int,int) prior,
+                     fn() -> bool link, fn(int,int) -> result<int> copy_file,
+                     fn(bool) -> result<(int,int,int,int,int,int,int,int,int)> inspect) -> result<unit> {
+    let (mode,owner,dev,ino,size,seconds,nanos,_,_) = prior;
+    if (mode&0o170000)!=0o100000 || owner!=user { return err("Git object changed before clone"); }
+    let changed = "Git object changed during clone";
+    let linked = dev==device && link();
+    if !linked {
+        if copy_file(size,mode&0o777)?!=size || inspect(false)?!=prior { return err(changed); }
+    }
+    let (kind,uid,disk,id,length,mtime,fraction,_,_) = inspect(true)?;
+    if (kind&0o170000)!=0o100000 || uid!=user || length!=size || disk!=device { return err(changed); }
+    if linked {
+        if id!=ino || kind!=mode || mtime!=seconds || fraction!=nanos { return err(changed); }
+    } else if disk==dev && id==ino { return err(changed); }
+    ok(())
+}
+
 // Only transfer known immutable object files or the standard pack
 // inventory. In particular, do not copy alternates, locks or temporary
 // files. Each nonempty group will be read from a pinned directory.

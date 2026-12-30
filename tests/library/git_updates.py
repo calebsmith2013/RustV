@@ -104,6 +104,23 @@ def exercise(app, work):
     unattached.write_bytes(b"missing from this transfer\n")
     hidden = git(empty, "hash-object", "-w", str(unattached))
     git(empty, "gc", "--quiet")
+    # If the runner exposes a second filesystem, local clones must
+    # preserve even objects that a file URL intentionally leaves out.
+    scratch = Path("/dev/shm")
+    if (sys.platform.startswith("linux") and scratch.is_dir() and os.access(scratch, os.W_OK | os.X_OK)
+            and scratch.stat().st_dev != work.stat().st_dev and shutil.disk_usage(scratch).free > 8 << 20):
+        with tempfile.TemporaryDirectory(dir=scratch, prefix="rustv-git-") as elsewhere:
+            other = Path(elsewhere) / "other drive"
+            subprocess.check_call([app, "clone", empty, other], cwd=work, env=env, timeout=30)
+            assert git(other, "rev-parse", "HEAD") == tip
+            assert git(other, "cat-file", "-t", hidden) == "blob"
+            assert not git(other, "status", "--porcelain")
+            git(other, "fsck", "--no-dangling")
+            for obj in (empty / ".git/objects").rglob("*"):
+                if obj.is_file():
+                    target = other / obj.relative_to(empty)
+                    assert not os.path.samefile(obj, target)
+                    assert obj.read_bytes() == target.read_bytes()
     copied = work / "file transfer"
     uri = empty.resolve().as_uri()
     subprocess.check_call([app, "clone", uri, copied], cwd=work, env=env, timeout=30)
