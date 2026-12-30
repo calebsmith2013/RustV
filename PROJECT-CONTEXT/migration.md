@@ -1394,6 +1394,13 @@ plan in `bootstrap/driver_seed.rs` against later stages with
 `python3 tools/contracts.py compiler.driver_link compiler.entrypoints`
 and `python3 tests/stages/incremental.py`.
 
+`compiler/backend_labels.rv` rewrites generated identifiers inside quoted
+backend diagnostics. Consume complete result wrappers iteratively. Split
+ASCII words only at valid byte boundaries and apply `module_display` after
+the generated prefixes are removed. Compare the independent formatter
+in `bootstrap/diagnostics.rs` with `python3 tests/compiler/diagnostics.py`
+and `python3 tools/contracts.py compiler.backend_labels`.
+
 The bundled Linux driver also uses `compiler/driver_receipts.rv` for
 reuse exclusions, asset deferral and the versioned input order. Only
 the bundled build uses these rules. The adapter in `bootstrap/build_reuse.rs`

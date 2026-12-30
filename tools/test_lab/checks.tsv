@@ -2847,3 +2847,7 @@ Integrity	compiler.driver_link	test_driver_backend	compiler.driver_backend	Skip 
 Integrity	compiler.driver_link	test_driver_link	compiler.driver_link	Preserve host, archive and dynamic link precedence and flag order
 Integrity	compiler.driver_link	test_driver_incremental	compiler.driver_incremental	Select source materialization or direct backend caches only for eligible builds
 Integrity	compiler.driver_link	test_driver_package	compiler.driver_package	Check SDK archive names and missing package diagnostics
+Integrity	compiler.backend_labels	test_backend_words	compiler.backend_word compiler.backend_words	Display application paths and library types without changing punctuation
+Integrity	compiler.backend_labels	test_backend_spelling	compiler.backend_spelling compiler.backend_marker	Consume nested backend wrappers on valid character boundaries
+Integrity	compiler.backend_labels	test_backend_label	compiler.backend_label	Limit identifier rewriting to paired and trailing code fragments
+Integrity	compiler.backend_labels	test_backend_hint	compiler.backend_hint	Keep numeric and propagation hints ordered for mismatched types

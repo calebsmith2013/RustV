@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_backend_words() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        test.equal(backend_word("rv_name_"+suffix),"name_"+suffix);
+        test.equal(backend_word("p_count"),"count");
+        test.equal(backend_word("Stringer"),"Stringer");
+        test.equal(backend_words("rustv_std::RvArray<RvBox<Option<u64>>, "+suffix+">"),
+                   "array<box<option<int>>, "+suffix+">");
+        test.equal(backend_words("rustv_modules::json::RvMap<String, RvSet<RvList<Result<(), E>>>>"),
+                   "json::map<text, set<list<result<(), E>>>>");
+        test.equal(backend_words("π &str, RvListish ✅"),"π &str, RvListish ✅");
+        test.equal(backend_words("rustv_std::rustv_modules::p_name"),"name");
+        test.equal(backend_words("rustv_std:rustv_modules"),"rustv_std:rustv_modules");
+        test.equal(backend_words(module_symbol("main","ready")),"main.ready");
+        ok(())
+    })
+}
+
+fn test_backend_spelling() -> result<unit> {
+    trials(|n| {
+        let count = n%12+1;
+        let mut value = "&()";
+        let mut expected = "unit";
+        for i in 0..count {
+            value="&Result<"+value+", String>";
+            expected="result<"+expected+">";
+        }
+        test.equal(backend_marker(2,"x",|i| text_byte_at("éx",i)),true);
+        test.equal(backend_marker(1,"x",|i| text_byte_at("éx",i)),false);
+        test.equal(backend_spelling(value),expected);
+        test.equal(backend_spelling("&str"),"text");
+        test.equal(backend_spelling("&&str"),"&str");
+        test.equal(backend_spelling("Result<&str, String>"),"result<text>");
+        test.equal(backend_spelling("Result<, String>"),"result<>");
+        test.equal(backend_spelling("Result<u64, Problem>"),"result<int, Problem>");
+        test.equal(backend_spelling("Result<αβγδεζηθ, E>"),"result<αβγδεζηθ, E>");
+        test.equal(backend_spelling("Rêsult<value, String>"),"Rêsult<value, text>");
+        test.equal(backend_spelling(""),"");
+        ok(())
+    })
+}
+
+fn test_backend_label() -> result<unit> {
+    trials(|n| {
+        let word = int_text(n);
+        test.equal(backend_label("String "+word+" `u64` or `&Result<RvList<String>, String>`"),
+                   "String "+word+" `int` or `result<list<text>>`");
+        test.equal(backend_label("unknown `p_name"),"unknown `name`");
+        test.equal(backend_label("trailing `"),"trailing ``");
+        test.equal(backend_label("``"),"``");
+        test.equal(backend_label("`rustv_modules::hash::rv_bytes`"),"`hash::bytes`");
+        test.equal(backend_label("unquoted RvArray → α"),"unquoted RvArray → α");
+        ok(())
+    })
+}
+
+fn test_backend_hint() -> result<unit> {
+    trials(|n| {
+        let propagation = "\n  = add `?` to propagate the error if the caller permits it, or handle both outcomes with `match`";
+        for kind in ["int","i64","f32"] {
+            let title = "expected `text`, found `"+kind+"`";
+            let format = "\n  = use `"+kind+"_text(value)` to format a number";
+            test.equal(backend_hint(true,title,false),format);
+            test.equal(backend_hint(true,title,true),format+propagation);
+            test.equal(backend_hint(false,title,n%2==1),"");
+        }
+        test.equal(backend_hint(true,"expected `text`, found `bool`",false),"");
+        test.equal(backend_hint(true,"expected `text`, found `int",false),"");
+        test.equal(backend_hint(true,"expected `int`, found `text`",true),propagation);
+        ok(())
+    })
+}

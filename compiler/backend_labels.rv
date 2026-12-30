@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Translate whole identifiers. Inside a path or tuple a reference to
+// str is distinct from an entire borrowed string diagnostic.
+fn backend_word(text value) -> text {
+    match value {
+        "String" { "text" }
+        "u64" { "int" }
+        "RvArray" { "array" }
+        "RvList" { "list" }
+        "RvBox" { "box" }
+        "RvMap" { "map" }
+        "RvSet" { "set" }
+        "Option" { "option" }
+        "Result" { "result" }
+        _ {
+            if let some(name) = utf8.strip_prefix(value,"rv_") { return name; }
+            if let some(name) = utf8.strip_prefix(value,"p_") { return name; }
+            value
+        }
+    }
+}
+
+// Preserve punctuation and non-ASCII spans between generated names.
+// Slices start and end on the edges of ASCII words or path separators.
+fn backend_words(text value) -> text {
+    let size = utf8.byte_len(value);
+    let mut at = 0;
+    let mut out = "";
+    while at<size {
+        let first = at;
+        if !word_byte(text_byte_at(value,at)) {
+            while at<size && !word_byte(text_byte_at(value,at)) { at+=1; }
+            out+=value[first..at];
+            continue;
+        }
+        while word_byte(text_byte_at(value,at)) { at+=1; }
+        let word = value[first..at];
+        let next = at+1;
+        if (word=="rustv_std" || word=="rustv_modules") &&
+            text_byte_at(value,at)==58 && text_byte_at(value,next)==58 {
+            at+=2;
+        } else {
+            out+=backend_word(word);
+        }
+    }
+    module_display(out)
+}
+
+// Match a fixed delimiter without slicing through a UTF-8 character.
+fn backend_marker(int start, text marker, fn(int) -> int read) -> bool {
+    for i in 0..utf8.byte_len(marker) {
+        if read(start+i)!=text_byte_at(marker,i) { return false; }
+    }
+    true
+}
+
+// Generated clones add a leading reference. Strip only one per layer,
+// and consume nested error wrappers in one pass without recursing.
+fn backend_spelling(text value) -> text {
+    let mut start = 0;
+    let mut end = utf8.byte_len(value);
+    let mut depth = 0;
+    loop {
+        if start<end && text_byte_at(value,start)==38 { start+=1; }
+        if end-start<16 || !backend_marker(start,"Result<",|i| text_byte_at(value,i)) ||
+            !backend_marker(end-9,", String>",|i| text_byte_at(value,i)) { break; }
+        depth+=1;
+        start+=7;
+        end-=9;
+    }
+    let core = value[start..end];
+    let name = match core {
+        "str" { "text" }
+        "()" { "unit" }
+        _ { backend_words(core) }
+    };
+    if depth==0 { return name; }
+    utf8.repeat("result<",depth)+name+utf8.repeat(">",depth)
+}
+
+// Only code spans contain generated names. A trailing open delimiter
+// still denotes a span, even when the quoted fragment is empty.
+fn backend_label(text message) -> text {
+    let mut out = "";
+    let mut quoted = false;
+    for part in text_split(message,"`") {
+        if quoted { out+="`"+backend_spelling(part)+"`"; }
+        else { out+=part; }
+        quoted=!quoted;
+    }
+    out
+}
+
+// Suggest explicit formatting only for types with these conversions.
+// A propagation hint follows the numeric hint for type mismatches.
+fn backend_hint(bool mismatch, text title, bool propagate) -> text {
+    if !mismatch { return ""; }
+    let mut out = "";
+    if let some(rest) = utf8.strip_prefix(title,"expected `text`, found `") {
+        if let some(kind) = utf8.strip_suffix(rest,"`") {
+            if kind=="int" || kind=="i64" || kind=="f32" {
+                out="\n  = use `"+kind+"_text(value)` to format a number";
+            }
+        }
+    }
+    if propagate {
+        out+="\n  = add `?` to propagate the error if the caller permits it, or handle both outcomes with `match`";
+    }
+    out
+}

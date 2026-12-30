@@ -3,6 +3,8 @@
 //! Never annotate generated code. Emitted modules, cache keys and executable
 //! contents must be independent of compiler diagnostics.
 use super::json;
+#[cfg(rv_scanner)]
+use super::scanner::{rv_backend_label as pretty, rv_backend_spelling as spelling};
 use std::io::{BufRead, BufReader, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -322,7 +324,7 @@ impl Sources {
         let level = field(message, "level")?;
         let id = message.field("code").ok().and_then(|c| field(c, "code"));
         let description = field(message, "message")?;
-        let mut title = pretty(description);
+        let mut title = pretty(description.into());
         // The full engine and the check-only interface have different private
         // fields. Neither name is part of the RustV API.
         if id == Some("E0451") && title.contains("of struct `Window`") {
@@ -339,7 +341,7 @@ impl Sources {
             } else if label.starts_with("expected `Option<") && label.contains("found `Result<") {
                 "try option needs an option before ?, found a result".into()
             } else {
-                pretty(label)
+                pretty(label.into())
             };
         } else if let Some(ty) = title.strip_prefix("the trait bound `")
             .and_then(|s| s.strip_suffix(": Ord` is not satisfied"))
@@ -360,7 +362,7 @@ impl Sources {
             title = "the `number` bound requires an integer or float".into();
         } else if id == Some("E0271") && description.contains("a future that resolves to")
             && label.starts_with("expected `") {
-            title = pretty(label);
+            title = pretty(label.into());
         } else if id == Some("E0599") && description.contains("`rv_plus`")
             || id == Some("E0277") && word == "RvAdd::rv_plus" {
             title = "`+` expects two text values or two numbers of the same type".into();
@@ -374,10 +376,10 @@ impl Sources {
             };
         } else if !label.is_empty() {
             if id == Some("E0308") {
-                title = pretty(label);
+                title = pretty(label.into());
             } else if label != "unknown field" && label != title {
                 title.push_str(" (");
-                title.push_str(&pretty(label));
+                title.push_str(&pretty(label.into()));
                 title.push(')');
             }
         }
@@ -399,10 +401,13 @@ impl Sources {
             }
             if let Some((f, part, word)) = lookup(other) {
                 if let Some((position, _)) = f.excerpt(part, word) {
-                    output.push_str(&format!("\n  = {position}: {}", pretty(label)));
+                    output.push_str(&format!("\n  = {position}: {}", pretty(label.into())));
                 }
             }
         }
+        #[cfg(rv_scanner)]
+        output.push_str(&super::scanner::rv_backend_hint(true, title.clone(), false));
+        #[cfg(not(rv_scanner))]
         numeric_hint(&mut output, &title);
         for child in message.field("children").ok()?.list().ok()? {
             let text = field(child, "message").unwrap_or_default();
@@ -421,7 +426,7 @@ impl Sources {
                 }
             }
             if let Some(names) = text.strip_prefix("available fields are: ") {
-                output.push_str(&format!("\n  = available fields include {}", pretty(names)));
+                output.push_str(&format!("\n  = available fields include {}", pretty(names.into())));
             }
             if field(child, "level") != Some("help") {
                 continue;
@@ -474,7 +479,7 @@ impl Sources {
                 } else if fix.starts_with("#[derive(PartialEq)]") && subject.starts_with("rv_") {
                     output.push_str(&format!(
                         "\n  = add `eq` before the declaration of `{}` to enable equality",
-                        spelling(subject)
+                        spelling(subject.to_string())
                     ));
                 } else if fix == "?" && label.contains("Result<") {
                     output.push_str("\n  = add `?` after this expression to propagate an error, or handle both outcomes with `match`");
@@ -519,6 +524,7 @@ impl File {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn numeric_hint(output: &mut String, title: &str) {
     if let Some(kind) = title
         .strip_prefix("expected `text`, found `")
@@ -535,6 +541,12 @@ fn numeric_hint(output: &mut String, title: &str) {
 pub(super) const REMOVE_SEMICOLON: &str = "remove this semicolon to return the value";
 
 pub(super) fn suggest(output: &mut String, issue: &super::inference::Issue) {
+    #[cfg(rv_scanner)]
+    output.push_str(&super::scanner::rv_backend_hint(
+        issue.code == "E0308", issue.title.clone(),
+        matches!(issue.hint, Some(super::inference::Hint::Propagate)),
+    ));
+    #[cfg(not(rv_scanner))]
     if issue.code == "E0308" {
         numeric_hint(output, &issue.title);
         if matches!(issue.hint, Some(super::inference::Hint::Propagate)) {
@@ -616,7 +628,8 @@ fn field<'a>(obj: &'a json::Value, key: &str) -> Option<&'a str> {
     obj.field(key).ok()?.text().ok()
 }
 
-fn pretty(text: &str) -> String {
+#[cfg(not(rv_scanner))]
+fn pretty(text: String) -> String {
     text.split('`')
         .enumerate()
         .map(|(i, piece)| {
@@ -629,7 +642,9 @@ fn pretty(text: &str) -> String {
         .collect()
 }
 
-fn spelling(rust: &str) -> String {
+#[cfg(not(rv_scanner))]
+fn spelling(value: impl AsRef<str>) -> String {
+    let rust = value.as_ref();
     // Cloning a local introduces a reference only in generated Rust.
     let rust = rust.strip_prefix('&').unwrap_or(rust);
     if let Some(result) = rust
