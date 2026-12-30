@@ -7831,6 +7831,56 @@ fn test_git_install_capacity() -> result<unit> {
     })
 }
 
+fn test_git_install_commit() -> result<unit> {
+    trials(|n| {
+        let uid = n & 0xffffffff;
+        let old = some((0o100664,uid,21));
+        test.equal(_install_rights(0o100644,old),(0o600,some((0o664,uid,21))));
+        test.equal(_install_rights(0o100755,some((0o107751,uid,21))),(0o600,some((0o751,uid,21))));
+        let fresh = none::<(int,int,int)>();
+        test.equal(_install_rights(0o100755,old),(0o755,fresh));
+        test.equal(_install_rights(0o100644,fresh),(0o644,fresh));
+        test.equal(_install_rights(0o100644,some((0o120644,uid,21))),(0o644,fresh));
+        let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let id = encoding.hex(oid);
+        let file = _InstallFile(b"one",oid,0o100644,b"x");
+        let link = _InstallFile(b"two",oid,0o120000,b"one");
+        let module = _InstallFile(b"three",oid,0o160000,b"");
+        let plan = _InstallPlan(4,true,map<bytes,bytes>(),[file,link,module]);
+        let mut existing = map<bytes,(int,int,int)>();
+        put(existing,b"one",(0o100664,uid,21));
+        let stat = |size| [1,2,3,4,5,6,uid,21,size];
+        let expected = _install_index(plan,|key,mode,data| ok(stat(bytes.len(data))),|_| id)?;
+        let order = [_InstallStep::Save,_InstallStep::Folders,
+            _InstallStep::File(b"one",b"x",0o600,some((0o664,uid,21))),
+            _InstallStep::Link(b"two",b"one"),_InstallStep::Module(b"three"),
+            _InstallStep::Stage(expected),_InstallStep::Verify,_InstallStep::Publish];
+        let fail = n%9;
+        let mut called = 0;
+        let result = _install_commit(plan,none(),existing,|_| id,|op| {
+            test.equal(op,order[called]);
+            called+=1;
+            if called==fail { return err("stopped"); }
+            match op {
+                _InstallStep::File(_,data,_,_) { ok(stat(bytes.len(data))) }
+                _InstallStep::Link(_,data) { ok(stat(bytes.len(data))) }
+                _InstallStep::Module(_) { ok(stat(0)) }
+                _ { ok([]) }
+            }
+        });
+        if fail==0 { test.equal(result,ok(())); test.equal(called,list_len(order)); }
+        else { test.equal(result,err("stopped")); test.equal(called,fail); }
+        let mut phase = 0;
+        let wrong = _install_commit(plan,none(),existing,|_| id,|op| {
+            phase+=1;
+            ok(stat(7))
+        });
+        test.equal(wrong,err("Git checkout size changed"));
+        test.equal(phase,3);
+        ok(())
+    })
+}
+
 fn test_git_install_plan() -> result<unit> {
     trials(|n| {
         let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";

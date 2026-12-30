@@ -625,3 +625,42 @@ fn _install_update(_InstallPlan plan, option<bytes> original,
     }
     _install_index(plan,create,digest)
 }
+
+// A replacement that preserves the execute bit keeps the original
+// permissions, provided the new file has the same owner and group.
+// Create it privately until both identities have been verified.
+fn _install_rights(int mode, option<(int,int,int)> previous)
+        -> (int,option<(int,int,int)>) {
+    if let some((old,user,group)) = previous {
+        if (old & 0o170000)==0o100000 && ((old ^ mode) & 0o100)==0 {
+            return (0o600,some((old & 0o777,user,group)));
+        }
+    }
+    (mode & 0o777,none())
+}
+
+eq enum _InstallStep {
+    Save, Folders, Module(bytes), Link(bytes,bytes),
+    File(bytes,bytes,int,option<(int,int,int)>),
+    Stage(bytes), Verify, Publish
+}
+
+// The caller already holds index.lock. Move originals before creating
+// directories, and retain all rollback guards until the last rename.
+// Only a file, link or module returns stat fields to the index encoder.
+fn _install_commit(_InstallPlan plan, option<bytes> original,
+                   map<bytes,(int,int,int)> existing, fn(bytes) -> text digest,
+                   mut fn(_InstallStep) -> result<list<int>> action) -> result<unit> {
+    action(_InstallStep::Save)?;
+    action(_InstallStep::Folders)?;
+    let payload = _install_update(plan,original,|key,mode,data| {
+        if mode==0o160000 { return action(_InstallStep::Module(key)); }
+        if mode==0o120000 { return action(_InstallStep::Link(key,data)); }
+        let (permissions,restore) = _install_rights(mode,map_get(existing,key));
+        action(_InstallStep::File(key,data,permissions,restore))
+    },digest)?;
+    action(_InstallStep::Stage(payload))?;
+    action(_InstallStep::Verify)?;
+    action(_InstallStep::Publish)?;
+    ok(())
+}

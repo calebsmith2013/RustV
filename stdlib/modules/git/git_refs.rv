@@ -976,6 +976,7 @@ struct CheckoutEdits;
 fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original, u32 permissions,
                      rustv::rv__InstallPlan plan, rustv::RvList<Arc<[u8]>> folders,
                      CheckoutEdits originals) -> result<(), text> {
+    use rustv::rv__InstallStep as Step;
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let path = destination.with_file_name("index.lock");
@@ -993,104 +994,130 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
     };
     if !current() { return err("Git index changed during checkout".into()); }
     #[cfg(not(target_os = "linux"))]
-    if !folders.as_slice().is_empty() { return err("unsupported new Git directories".into()); }
-    #[cfg(target_os = "linux")]
-    let mut edits = originals;
-    #[cfg(not(target_os = "linux"))]
     let _ = originals;
     #[cfg(target_os = "linux")]
-    edits.save(lock.destination.parent().ok_or("missing Git directory")?)?;
-    // Move originals before creating directories at the same paths.
-    // Drop files first on error, then new directories, then restore edits.
+    let existing = originals.entries.iter().map(|old| {
+        (old.key.clone(), (old.mode as int, old.uid as int, old.gid as int))
+    }).collect::<std::collections::BTreeMap<_, _>>();
+    #[cfg(not(target_os = "linux"))]
+    let existing = std::collections::BTreeMap::new();
+
+    // On failure drop new files, then directories, then restore originals.
     #[cfg(target_os = "linux")]
-    let mut dirs = CheckoutFolders::prepare(root, folders)?;
-    let mut files = Vec::new();
-    let payload = rustv::rv__install_update(plan, original.clone(), |key, mode, data| {
-        #[cfg(target_os = "linux")]
-        if mode == 0o160000 {
-            let relative = Path::new(stored_git_name(&key).ok_or("invalid Git submodule path")?);
-            let dir = edits.modules.iter().find(|(path, _)| *path == key).map(|(_, dir)| dir)
-                .or_else(|| dirs.created.iter().map(|(_, _, child)| child)
-                    .find(|child| child.relative == relative))
-                .ok_or("missing Git submodule directory")?;
-            let info = dir.handle.metadata().map_err(|e| e.to_string())?;
-            return ok(checkout_stat(&info));
-        }
-        let relative = Path::new(stored_git_name(&key).ok_or("invalid Git checkout path")?);
-        let leaf = relative.file_name().ok_or("missing Git checkout name")?;
-        let folder = relative.parent().ok_or("missing Git checkout directory")?;
-        #[cfg(target_os = "linux")]
-        let (parent, name) = if folder.as_os_str().is_empty() {
-            (none(), root.join(leaf))
-        } else {
-            let (parent, path) = CheckoutParent::pin(root, folder)?;
-            (some(parent), path.join(leaf))
-        };
-        #[cfg(not(target_os = "linux"))]
-        let name = if folder.as_os_str().is_empty() { root.join(leaf) }
-            else { return err("unsupported nested Git checkout".into()); };
-        #[cfg(target_os = "linux")]
-        if mode == 0o120000 {
-            let guard = CheckoutAddition::link(parent, name, data)?;
-            let stat = checkout_stat(guard.stamp.as_ref().ok_or("missing Git link metadata")?);
-            files.push(guard);
-            return ok(stat);
-        }
-        // Updating contents in place would preserve the file's mode,
-        // including group permissions. An executable-bit transition
-        // instead creates a new file under the process umask.
-        let create_mode = mode as u32 & 0o777;
-        #[cfg(target_os = "linux")]
-        let reuse = edits.entries.iter().find(|old| old.key == key && old.mode & 0o170000 == 0o100000
-            && (old.mode ^ create_mode) & 0o100 == 0);
-        #[cfg(target_os = "linux")]
-        let create_mode = if reuse.is_some() { 0o600 } else { create_mode };
-        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true)
-            .mode(create_mode).open(&name).map_err(|e| format!("cannot create Git checkout file: {e}"))?;
-        let mut guard = CheckoutAddition {
-            #[cfg(target_os = "linux")]
-            parent,
-            name, file, data, pending: true, stamp: none(),
-        };
-        let write = guard.file.write_all(&guard.data);
-        #[cfg(target_os = "linux")]
-        let write = write.and_then(|_| {
-            use std::os::unix::fs::{MetadataExt, PermissionsExt};
-            if let some(old) = reuse {
-                let current = guard.file.metadata()?;
-                if current.uid() != old.uid || current.gid() != old.gid {
-                    return err(std::io::Error::other("Git checkout ownership changed"));
-                }
-                guard.file.set_permissions(std::fs::Permissions::from_mode(old.mode & 0o777))?;
+    let mut edits = originals;
+    #[cfg(target_os = "linux")]
+    let mut dirs: option<CheckoutFolders> = none();
+    let mut files: Vec<CheckoutAddition> = Vec::new();
+    rustv::rv__install_commit(plan, original.clone(), existing.into(),
+        |data| object_digest(&data, data.len() as int), |action| {
+        match action {
+            Step::v_Save => {
+                #[cfg(target_os = "linux")]
+                edits.save(lock.destination.parent().ok_or("missing Git directory")?)?;
             }
-            ok(())
-        });
-        guard.stamp = guard.file.metadata().ok();
-        write.and_then(|_| guard.file.sync_all()).map_err(|e| e.to_string())?;
-        let info = guard.stamp.as_ref().ok_or("missing Git checkout file metadata")?;
-        let stat = checkout_stat(info);
-        files.push(guard);
-        ok(stat)
-    }, |data| object_digest(&data, data.len() as int))?;
-    let index = lock.file.as_mut().ok_or("missing Git index lock")?;
-    index.write_all(&payload).and_then(|_| index.sync_all()).map_err(|e| e.to_string())?;
-    #[cfg(target_os = "linux")]
-    if !dirs.created.iter().all(|(_, _, child)| child.unchanged()) {
-        return err("Git directory changed during checkout".into());
-    }
-    #[cfg(target_os = "linux")]
-    edits.verify()?;
-    if !current() || !files.iter().all(|item| item.matches(true)) {
-        return err("Git checkout changed while installing new files".into());
-    }
-    lock.file.take();
-    std::fs::rename(lock.path.as_ref().ok_or("missing Git index path")?, &lock.destination)
-        .map_err(|e| e.to_string())?;
-    lock.path = none();
-    for item in &mut files { item.pending = false; }
-    #[cfg(target_os = "linux")]
-    { dirs.pending = false; edits.pending = false; edits.retired.pending = true; }
-    ok(())
+            Step::v_Folders => {
+                #[cfg(target_os = "linux")]
+                { dirs = some(CheckoutFolders::prepare(root, folders.clone())?); }
+                #[cfg(not(target_os = "linux"))]
+                if !folders.as_slice().is_empty() { return err("unsupported new Git directories".into()); }
+            }
+            #[cfg(target_os = "linux")]
+            Step::v_Module(key) => {
+                let relative = Path::new(stored_git_name(&key).ok_or("invalid Git submodule path")?);
+                let created = &dirs.as_ref().ok_or("missing Git checkout directories")?.created;
+                let dir = edits.modules.iter().find(|(path, _)| *path == key).map(|(_, dir)| dir)
+                    .or_else(|| created.iter().map(|(_, _, child)| child).find(|child| child.relative == relative))
+                    .ok_or("missing Git submodule directory")?;
+                let info = dir.handle.metadata().map_err(|e| e.to_string())?;
+                return ok(checkout_stat(&info));
+            }
+            #[cfg(target_os = "linux")]
+            Step::v_Link(key, data) => {
+                let (parent, name) = checkout_leaf(root, &key)?;
+                let guard = CheckoutAddition::link(parent, name, data)?;
+                let stat = checkout_stat(guard.stamp.as_ref().ok_or("missing Git link metadata")?);
+                files.push(guard);
+                return ok(stat);
+            }
+            #[cfg(not(target_os = "linux"))]
+            Step::v_Module(_) | Step::v_Link(_, _) => return err("unsupported Git checkout entry".into()),
+            Step::v_File(key, data, mode, restore) => {
+                #[cfg(target_os = "linux")]
+                let (parent, name) = checkout_leaf(root, &key)?;
+                #[cfg(not(target_os = "linux"))]
+                let name = {
+                    let relative = Path::new(stored_git_name(&key).ok_or("invalid Git checkout path")?);
+                    if relative.parent() != some(Path::new("")) { return err("unsupported nested Git checkout".into()); }
+                    root.join(relative)
+                };
+                let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true)
+                    .mode(mode as u32).open(&name).map_err(|e| format!("cannot create Git checkout file: {e}"))?;
+                let mut guard = CheckoutAddition {
+                    #[cfg(target_os = "linux")]
+                    parent,
+                    name, file, data, pending: true, stamp: none(),
+                };
+                let write = guard.file.write_all(&guard.data).and_then(|_| {
+                    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+                    if let some((permissions, user, group)) = restore {
+                        let current = guard.file.metadata()?;
+                        if current.uid() as int != user || current.gid() as int != group {
+                            return err(std::io::Error::other("Git checkout ownership changed"));
+                        }
+                        guard.file.set_permissions(std::fs::Permissions::from_mode(permissions as u32))?;
+                    }
+                    ok(())
+                });
+                guard.stamp = guard.file.metadata().ok();
+                write.and_then(|_| guard.file.sync_all()).map_err(|e| e.to_string())?;
+                let info = guard.stamp.as_ref().ok_or("missing Git checkout file metadata")?;
+                let stat = checkout_stat(info);
+                files.push(guard);
+                return ok(stat);
+            }
+            Step::v_Stage(payload) => {
+                let index = lock.file.as_mut().ok_or("missing Git index lock")?;
+                index.write_all(&payload).and_then(|_| index.sync_all()).map_err(|e| e.to_string())?;
+            }
+            Step::v_Verify => {
+                #[cfg(target_os = "linux")]
+                {
+                    let folders = dirs.as_ref().ok_or("missing Git checkout directories")?;
+                    if !folders.created.iter().all(|(_, _, child)| child.unchanged()) {
+                        return err("Git directory changed during checkout".into());
+                    }
+                    edits.verify()?;
+                }
+                if !current() || !files.iter().all(|item| item.matches(true)) {
+                    return err("Git checkout changed while installing new files".into());
+                }
+            }
+            Step::v_Publish => {
+                lock.file.take();
+                std::fs::rename(lock.path.as_ref().ok_or("missing Git index path")?, &lock.destination)
+                    .map_err(|e| e.to_string())?;
+                lock.path = none();
+                for item in &mut files { item.pending = false; }
+                #[cfg(target_os = "linux")]
+                {
+                    if let some(guard) = &mut dirs { guard.pending = false; }
+                    edits.pending = false;
+                    edits.retired.pending = true;
+                }
+            }
+        }
+        ok(rustv::RvList::new(Vec::new()))
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn checkout_leaf(&Path root, &[u8] key) -> result<(option<CheckoutParent>,PathBuf), text> {
+    let relative = Path::new(stored_git_name(key).ok_or("invalid Git checkout path")?);
+    let leaf = relative.file_name().ok_or("missing Git checkout name")?;
+    let folder = relative.parent().ok_or("missing Git checkout directory")?;
+    if folder.as_os_str().is_empty() { return ok((none(),root.join(leaf))); }
+    let (parent,path) = CheckoutParent::pin(root,folder)?;
+    ok((some(parent),path.join(leaf)))
 }
 
 #[cfg(unix)]
