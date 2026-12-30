@@ -89,6 +89,19 @@ fn test_instantiate_type() -> result<unit> {
         let standalone = instantiate_type(next,2,read,lookup,|step| { push(actions,step); 0 });
         test.equal(standalone,a+1);
         test.equal(instance_tree(InstancePlan::Done(a),2,read,lookup,|step| 0),a);
+        // A record can hold both completed arguments and nested records.
+        // The outer record needs the original parameter on both sides of
+        // the inner term, even after its child stack has been truncated.
+        let pair = TypeShape::Named("Leaf",[TypeShape::Infer,next]);
+        let outer = TypeShape::Named("Outer",[first,pair,first]);
+        let mut records = list<InstanceStep>();
+        let mixed = instantiate_type(outer,2,read,lookup,|step| {
+            push(records,step);
+            list_len(records)+2000
+        });
+        test.equal(mixed,2003);
+        test.equal(records,[InstanceStep::Fresh,InstanceStep::Record("Leaf",InstanceParts::Pair(2001,a+1)),
+                            InstanceStep::Record("Outer",InstanceParts::Triple(a,2002,a))]);
         let expanded = TypeShape::Named("Alias",[next]);
         let args = [TypeShape::Named("Unknown",[int_type]),TypeShape::Named("Alias",[next,int_type]),
                     TypeShape::Named("Leaf",[TypeShape::Infer,first]),expanded];
