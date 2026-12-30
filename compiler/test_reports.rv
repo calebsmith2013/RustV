@@ -127,3 +127,44 @@ fn report_coverage_totals(TestTotals counts, option<int> lines, option<int> bran
     }
     ok(())
 }
+
+// Validate the entire per-process bitmap before changing any counters.
+// A trial marker in an ordinary executable indicates mismatched probes.
+fn report_bitmap(int expected, int size, bool trials, fn(int) -> int read) -> result<unit> {
+    let bad = "invalid test coverage data";
+    if size!=expected { return err(bad); }
+    let maximum = if trials { 2 } else { 1 };
+    for i in 0..size {
+        if read(i)>maximum { return err(bad); }
+    }
+    ok(())
+}
+
+// Count a source line or arm at most once per process. A later probe
+// on the same line can upgrade an example hit to a trial hit.
+fn report_probe(int count, bool trials, int tests, bool sampled, fn(int) -> int read) -> (int,bool,int) {
+    let mut mark = 0;
+    for index in 0..count {
+        let value = read(index);
+        if value>mark { mark=value; }
+        if mark==2 || (!trials && mark==1) { break; }
+    }
+    if mark==0 { return (tests,sampled,0); }
+    (tests+1,sampled || mark==2,mark)
+}
+
+// Retain only this case's line numbers. Resolve the display name lazily
+// so tracing a small filter does not format every source path.
+fn report_case_hits(text name, fn() -> text file, mut fn() -> option<(int,int)> next,
+                    mut fn(text) -> unit emit) {
+    let mut covered = list<int>();
+    let mut sampled = list<int>();
+    while let some((line,mark)) = next() {
+        if mark!=0 { push(covered,line); }
+        if mark==2 { push(sampled,line); }
+    }
+    if list_len(covered)==0 { return; }
+    let label = "  "+name+"  "+file()+"  ";
+    emit("covered"+label+report_intervals(covered));
+    if list_len(sampled)>0 { emit("sampled"+label+report_intervals(sampled)); }
+}

@@ -245,41 +245,76 @@ impl Coverage {
         fs::File::open(path)
             .and_then(|file| file.take(self.count as u64 + 1).read_to_end(&mut hits))
             .map_err(|e| format!("missing test coverage data: {e}"))?;
-        let maximum = if self.trials { 2 } else { 1 };
-        if hits.len() != self.count || hits.iter().any(|&n| n > maximum) {
-            return Err("invalid test coverage data".into());
+        #[cfg(rv_scanner)]
+        {
+            use super::scanner;
+            scanner::rv_report_bitmap(self.count as u64, hits.len() as u64, self.trials,
+                                      |i| u64::from(hits[i as usize]))?;
+            let update = |line: &mut Line| {
+                let (tests, sampled, mark) = scanner::rv_report_probe(
+                    line.probes.len() as u64, self.trials, line.tests as u64, line.in_trial,
+                    |i| u64::from(hits[line.probes[i as usize]]),
+                );
+                line.tests = tests as usize;
+                line.in_trial = sampled;
+                mark
+            };
+            for (file, source) in &mut self.files {
+                if let Some((name, root)) = trace {
+                    let mut lines = source.lines.iter_mut();
+                    scanner::rv_report_case_hits(
+                        name.into(), || file.strip_prefix(root).unwrap_or(file).display().to_string(),
+                        || lines.next().map(|(&line, probes)| (line as u64, update(probes))),
+                        |row| println!("{row}"),
+                    );
+                } else {
+                    for line in source.lines.values_mut() {
+                        update(line);
+                    }
+                }
+                for arm in source.decisions.values_mut().flat_map(|d| &mut d.arms) {
+                    update(arm);
+                }
+            }
         }
-        // Report each case while its probes are available. Retain only
-        // aggregate counts across tests, even for a large workspace.
-        let reached = |line: &Line| line.probes.iter().any(|&id| hits[id] != 0);
-        for (file, source) in &mut self.files {
-            let mut covered = Vec::new();
-            let mut sampled = Vec::new();
-            for (&number, line) in &mut source.lines {
-                if reached(line) {
-                    line.tests += 1;
-                    if trace.is_some() {
-                        covered.push(number);
-                        if self.trials && line.probes.iter().any(|&id| hits[id] == 2) {
-                            sampled.push(number);
+        #[cfg(not(rv_scanner))]
+        {
+            let maximum = if self.trials { 2 } else { 1 };
+            if hits.len() != self.count || hits.iter().any(|&n| n > maximum) {
+                return Err("invalid test coverage data".into());
+            }
+            // Report each case while its probes are available. Retain only
+            // aggregate counts across tests, even for a large workspace.
+            let reached = |line: &Line| line.probes.iter().any(|&id| hits[id] != 0);
+            for (file, source) in &mut self.files {
+                let mut covered = Vec::new();
+                let mut sampled = Vec::new();
+                for (&number, line) in &mut source.lines {
+                    if reached(line) {
+                        line.tests += 1;
+                        if trace.is_some() {
+                            covered.push(number);
+                            if self.trials && line.probes.iter().any(|&id| hits[id] == 2) {
+                                sampled.push(number);
+                            }
                         }
                     }
                 }
-            }
-            for arm in source.decisions.values_mut().flat_map(|d| &mut d.arms) {
-                if reached(arm) {
-                    arm.tests += 1;
-                    if self.trials && !arm.in_trial {
-                        arm.in_trial = arm.probes.iter().any(|&id| hits[id] == 2);
+                for arm in source.decisions.values_mut().flat_map(|d| &mut d.arms) {
+                    if reached(arm) {
+                        arm.tests += 1;
+                        if self.trials && !arm.in_trial {
+                            arm.in_trial = arm.probes.iter().any(|&id| hits[id] == 2);
+                        }
                     }
                 }
-            }
-            if let Some((test, root)) = trace {
-                if !covered.is_empty() {
-                    let name = file.strip_prefix(root).unwrap_or(file).display();
-                    println!("covered  {test}  {name}  {}", ranges(&covered));
-                    if !sampled.is_empty() {
-                        println!("sampled  {test}  {name}  {}", ranges(&sampled));
+                if let Some((test, root)) = trace {
+                    if !covered.is_empty() {
+                        let name = file.strip_prefix(root).unwrap_or(file).display();
+                        println!("covered  {test}  {name}  {}", ranges(&covered));
+                        if !sampled.is_empty() {
+                            println!("sampled  {test}  {name}  {}", ranges(&sampled));
+                        }
                     }
                 }
             }
@@ -446,11 +481,6 @@ impl Coverage {
         }
         Ok(())
     }
-}
-
-#[cfg(rv_scanner)]
-fn ranges(numbers: &[usize]) -> String {
-    super::scanner::rv_report_intervals(super::scanner::RvList::new(numbers.iter().map(|&n| n as u64).collect()))
 }
 
 #[cfg(not(rv_scanner))]

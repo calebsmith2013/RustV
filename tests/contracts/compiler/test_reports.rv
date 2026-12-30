@@ -88,3 +88,43 @@ fn test_report_totals() -> result<unit> {
         ok(())
     })
 }
+
+fn test_report_probes() -> result<unit> {
+    trials(|n| {
+        let size = n%79+2;
+        test.equal(report_bitmap(0,0,false,|i| 255),ok(()));
+        test.equal(report_bitmap(size,size,true,|i| i%3),ok(()));
+        test.equal(report_bitmap(size,size,false,|i| i%2),ok(()));
+        let bad = "invalid test coverage data";
+        test.equal(report_bitmap(size,size-1,true,|i| 0),err(bad));
+        test.equal(report_bitmap(size,size+1,false,|i| 0),err(bad));
+        test.equal(report_bitmap(size,size,false,|i| if i+1==size { 2 } else { 0 }),err(bad));
+        test.equal(report_bitmap(size,size,true,|i| if i==1 { 3 } else { 2 }),err(bad));
+        test.equal(report_probe(0,true,1,false,|i| 0),(1,false,0));
+        test.equal(report_probe(size,false,3,false,|i| 0),(3,false,0));
+        test.equal(report_probe(size,true,5,true,|i| 0),(5,true,0));
+        test.equal(report_probe(size,false,2,false,|i| if i==0 { 0 } else { 1 }),(3,false,1));
+        test.equal(report_probe(size,true,0,false,|i| if i+1==size { 2 } else { 1 }),(1,true,2));
+        test.equal(report_probe(size,true,1,false,|i| if i==0 { 1 } else { 0 }),(2,false,1));
+        test.equal(report_probe(size,true,7,true,|i| 1),(8,true,1));
+        ok(())
+    })
+}
+
+fn test_report_trace() -> result<unit> {
+    trials(|n| {
+        let name = "case_"+int_text(n);
+        let mut output = list<text>();
+        let mut entries = [(6,2),(5,1),(4,0),(3,2),(2,2),(1,1)];
+        report_case_hits(name,|| "file.rv",|| list_pop(entries),|s| { push(output,s); });
+        test.equal(output,["covered  "+name+"  file.rv  1-3, 5-6","sampled  "+name+"  file.rv  2-3, 6"]);
+        let mut none_seen = [(7,0)];
+        report_case_hits(name,|| "none",|| list_pop(none_seen),|s| { push(output,s); });
+        test.equal(list_len(output),2);
+        let mut ordinary = [(9,1)];
+        report_case_hits(name,|| "test.rv",|| list_pop(ordinary),|s| { push(output,s); });
+        test.equal(list_len(output),3);
+        test.equal(output[2],"covered  "+name+"  test.rv  9");
+        ok(())
+    })
+}

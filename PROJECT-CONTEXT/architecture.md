@@ -123,7 +123,10 @@ guards the script insertion point and does not authenticate the SDK. With `RUSTV
 
 ## Test coverage reports
 
-`compiler/test_reports.rv` formats coverage one source at a time. Decision
+`compiler/test_reports.rv` validates a complete bitmap before counting
+any hits. `report_probe` returns the new count, cumulative trial flag and
+current test mark. Only the current mark belongs in a per-test trace.
+`report_coverage_file` formats coverage one source at a time. Decision
 and arm numbers follow the native ordered source map. For LCOV, use a dash
 only when every arm of a decision was missed. Keep property trial output
 out of LCOV. `report_below` rounds the required hit count up using integer
