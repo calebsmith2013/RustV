@@ -69,6 +69,14 @@ fn test_tls_wire_lengths() -> result<unit> {
         test.equal(_tls_rsa_bytes(3071,3072),none());
         test.equal(_tls_rsa_bytes(2048,0),none());
         test.equal(_tls_rsa_bytes(2047,2048),none());
+        test.equal(_message_width(false,2047),none());
+        test.equal(_message_width(false,2048),some(0));
+        test.equal(_message_width(false,16384),some(0));
+        test.equal(_message_width(false,16385),none());
+        test.equal(_message_width(true,256),some(32));
+        test.equal(_message_width(true,384),some(48));
+        test.equal(_message_width(true,521),some(66));
+        test.equal(_message_width(true,512),none());
         for (group,key,sig) in [(44,1312,2420),(65,1952,3309),(87,2592,4627),(25519,32,64),(0,0,0)] {
             test.equal(_tls_signature_width(group,false),key);
             test.equal(_tls_signature_width(group,true),sig);

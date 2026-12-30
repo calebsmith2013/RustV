@@ -387,6 +387,16 @@ single-message signature operations with the service provider. Each
 backend creates its own handle and supplies the matching EVP functions.
 `stdlib/vendor/crates.txt` is empty. Keep the mirror for separately locked targets and build tools.
 
+For signed documents, `stdlib/certificate_checks/lib.rv` extracts the
+subject key from a configured certificate. This is an explicit public
+key pin, with no TLS trust decision. `stdlib/tls_provider/provider_messages.rv`
+validates optional DER private keys and checks for an exact public key
+match. It reuses `provider_signed.rv` for PKCS#1 v1.5 and ECDSA using
+SHA-256, SHA-384 or SHA-512. `_message_width` in `core/net/tls_material.rv`
+allows 2048–16384 bit RSA independently of TLS limits and three named
+NIST curves. Run `python3 tools/contracts.py stdlib.tls_provider
+stdlib.certificate_checks stdlib.tls_material`.
+
 ## Bootstrap adapter generation
 
 `mk/compiler.mk` builds `build/rustv-native` with the stage-zero compiler,

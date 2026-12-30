@@ -23,6 +23,7 @@ provider and makes no FIPS validation claim.
 | TLS key shares | [Group policy and wire format](../../core/net/tls_groups.rv), [one-use key handles](provider_groups.rv) |
 | Base-mode HPKE | [Profiles](provider_hpke.rv), [schedule](../../core/net/hpke_schedule.rv), [secret handles](provider_hpke_schedule.rv), [message contexts](provider_hpke_context.rv) |
 | Certificates and handshake signatures | [Key selection](provider_signature.rv), [RSA](provider_rsa.rv), [signing and verification](provider_signed.rv) |
+| Message signatures | [Pinned public keys and private key pairing](provider_messages.rv) |
 
 [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html#section-7.1)
 binds handshake, application and resumption keys to different transcript

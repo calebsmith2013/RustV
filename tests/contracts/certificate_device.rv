@@ -131,6 +131,10 @@ pub async fn rv_certificate_trial(int n) -> result<(),text> {
     let roots=[anchor_from_trusted_cert(&root).unwrap()];
     let peer=CertificateDer::from(PEER);
     let leaf=EndEntityCert::try_from(&peer).unwrap();
+    let extracted=await_rust(messages::rv_subject_key(PEER.into())).unwrap();
+    assert_eq!(extracted.as_ref(),leaf.subject_public_key_info().as_ref());
+    let short = await_rust(messages::rv_subject_key(PEER[..PEER.len()-1].into()));
+    assert!(short.is_err());
     let mid=CertificateDer::from(ISSUER);
     let peers=[mid.clone()];
     let keys=ALL_VERIFICATION_ALGS;

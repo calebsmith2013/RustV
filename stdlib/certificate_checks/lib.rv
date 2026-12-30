@@ -176,3 +176,18 @@ pub static ALL_VERIFICATION_ALGS: &[&dyn SignatureVerificationAlgorithm] = &[
 pub mod handshake {
     include!(concat!(env!("RUSTV_CORE_DIR"),"/certificate_handshake.rs"));
 }
+
+// The application pins its own message verification certificates. Extract
+// just the subject key from one complete DER document. This operation
+// never grants TLS trust or replaces issuer path validation.
+#[forbid(unsafe_code)]
+pub mod messages {
+    use std::sync::Arc;
+    pub use ::aws_lc_rs::messages::{MessageKey,rv_message_key,rv_sign,rv_digest,rv_verified};
+
+    // Accept a directly supplied certificate in either v1 or v3 form.
+    pub async fn rv_subject_key(Arc<[u8]> bytes) -> result<Arc<[u8]>,text> {
+        let cert = super::Cert::parse(&bytes,true).map_err(|_|"Invalid signing certificate")?;
+        Ok(super::encoded(&bytes,cert.fields.p_spki).into())
+    }
+}

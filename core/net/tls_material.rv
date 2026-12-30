@@ -120,3 +120,12 @@ fn _tls_signature_width(int group, bool signature) -> int {
         _ { 0 }
     }
 }
+
+// In XML signatures RSA uses one opaque proof. EC encodes two integer
+// components of equal width. This profile is independent of TLS limits.
+fn _message_width(bool ec, int bits) -> option<int> {
+    if ec {
+        if bits==256 || bits==384 || bits==521 { return some((bits+7)/8); }
+    } else if bits>=2048 && bits<=16384 { return some(0); }
+    none()
+}

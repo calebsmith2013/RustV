@@ -1,0 +1,112 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Reuse the SDK's key handles, digests and signature contexts outside TLS.
+// The caller supplies an independently trusted subject public key.
+use super::{digest,keys::Key,policy,signed::Operation,status,sys,Unspecified};
+use std::ptr::null_mut;
+use std::sync::Arc;
+
+const FAILED: &str = "Signing provider error";
+
+#[derive(Clone)]
+pub struct MessageKey {
+    Arc<Key> handle,
+    bool ec,
+    bool private,
+}
+
+// Decode exactly one private key. A parsed key must be internally valid
+// and have the public component expected by the application.
+fn paired(&Key public,&[u8] bytes) -> Result<Key,Unspecified> {
+    if bytes.is_empty() || bytes.len()>65536 { return Err(Unspecified); }
+    let mut at = bytes.as_ptr();
+    let key = unsafe { Key::take(sys::d2i_AutoPrivateKey(null_mut(),&mut at,bytes.len() as _)) }?;
+    if at!=bytes.as_ptr().wrapping_add(bytes.len()) { return Err(Unspecified); }
+    {
+        let guard = key.lock()?;
+        let ctx = guard.context()?;
+        status(unsafe { sys::EVP_PKEY_cmp(public.lock()?.ptr(),guard.ptr()) })?;
+        status(unsafe { sys::EVP_PKEY_check(ctx.ptr()) })?;
+    }
+    Ok(key)
+}
+
+// Recognize the named curve itself. Two curves can have the same degree.
+fn profile(&Key key) -> Result<(bool,u64),Unspecified> {
+    let handle = key.lock()?;
+    let raw = handle.ptr();
+    unsafe {
+        match sys::EVP_PKEY_id(raw) {
+            sys::EVP_PKEY_RSA => Ok((false,sys::EVP_PKEY_bits(raw) as u64)),
+            sys::EVP_PKEY_EC => {
+                let ec = sys::EVP_PKEY_get0_EC_KEY(raw);
+                if ec.is_null() { return Err(Unspecified); }
+                let group = sys::EC_KEY_get0_group(ec);
+                if group.is_null() { return Err(Unspecified); }
+                match sys::EC_GROUP_get_curve_name(group) {
+                    sys::NID_X9_62_prime256v1 => Ok((true,256)),
+                    sys::NID_secp384r1 => Ok((true,384)),
+                    sys::NID_secp521r1 => Ok((true,521)),
+                    _ => Err(Unspecified),
+                }
+            }
+            _ => Err(Unspecified),
+        }
+    }
+}
+
+// Parse a complete SubjectPublicKeyInfo before touching any private key.
+// Never retain the serialized secret in a provider handle.
+pub async fn rv_message_key(Arc<[u8]> spki,option<Arc<[u8]>> secret)
+        -> result<(MessageKey,int),text> {
+    if spki.is_empty() || spki.len()>65536 { return Err(FAILED.into()); }
+    sys::init();
+    let mut input = sys::CBS { data:spki.as_ptr(),len:spki.len() };
+    let public = unsafe { Key::take(sys::EVP_parse_public_key(&mut input)) }.map_err(|_|FAILED)?;
+    if input.len!=0 { return Err(FAILED.into()); }
+    let (ec,bits) = profile(&public).map_err(|_|FAILED)?;
+    let width = policy::rv__message_width(ec,bits).ok_or(FAILED)?;
+    let private = secret.is_some();
+    let key = match secret {
+        Some(bytes) => paired(&public,&bytes).map_err(|_|FAILED)?,
+        None => public,
+    };
+    Ok((MessageKey { handle:Arc::new(key),ec,private },width))
+}
+
+// Restrict all three operations to the SDK's SHA-2 descriptors.
+fn hash(int bits) -> result<&'static digest::Algorithm,text> {
+    match bits {
+        256 => Ok(&digest::SHA256),
+        384 => Ok(&digest::SHA384),
+        512 => Ok(&digest::SHA512),
+        _ => Err(FAILED.into()),
+    }
+}
+
+// Preserve leading zeroes in a reference digest.
+pub async fn rv_digest(int bits,Arc<[u8]> bytes) -> result<Arc<[u8]>,text> {
+    let mut ctx = digest::Context::new(hash(bits)?);
+    ctx.update(&bytes);
+    Ok(Arc::from(ctx.finish().as_ref()))
+}
+
+impl MessageKey {
+    // The validated key selects the family. RSA signatures use PKCS#1 v1.5.
+    fn algorithm(&self,int bits) -> result<Operation,text> {
+        let md = *hash(bits)?;
+        Ok(if self.ec { Operation::Ecdsa(md) } else { Operation::Rsa(md,false) })
+    }
+}
+
+// Verification-only handles never authorize signing.
+pub async fn rv_sign(MessageKey key,int bits,Arc<[u8]> bytes) -> result<Arc<[u8]>,text> {
+    if !key.private { return Err(FAILED.into()); }
+    key.algorithm(bits)?.sign(&key.handle,&bytes).map(Into::into).map_err(|_|FAILED.into())
+}
+
+// The provider verifies a complete RSA proof or ASN.1 ECDSA signature.
+pub async fn rv_verified(MessageKey key,int bits,Arc<[u8]> bytes,Arc<[u8]> proof)
+        -> result<bool,text> {
+    Ok(key.algorithm(bits)?.verify(&key.handle,&bytes,&proof).is_ok())
+}

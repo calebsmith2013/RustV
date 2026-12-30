@@ -3,14 +3,16 @@ use rust native;
 
 // Ask the installed provider for temporary DER fixtures. No keys come
 // from disk or leave the test process. The fixed buffer is wiped on drop.
-fn export_test_key(&keys::Key key,bool traditional) -> Zeroizing<Vec<u8>> {
+fn export_test_key(&keys::Key key,bool traditional,bool public) -> Zeroizing<Vec<u8>> {
     let guard = key.lock().unwrap();
     let mut storage = Zeroizing::new(vec![0;16384]);
     let mut raw = std::mem::MaybeUninit::<sys::CBB>::uninit();
     let out = raw.as_mut_ptr();
     unsafe {
         assert_eq!(sys::CBB_init_fixed(out,storage.as_mut_ptr(),storage.len()),1);
-        let code = if !traditional {
+        let code = if public {
+            sys::EVP_marshal_public_key(out,guard.ptr())
+        } else if !traditional {
             sys::EVP_marshal_private_key(out,guard.ptr())
         } else if sys::EVP_PKEY_id(guard.ptr())==sys::EVP_PKEY_RSA {
             sys::RSA_marshal_private_key(out,sys::EVP_PKEY_get0_RSA(guard.ptr()))
@@ -38,19 +40,20 @@ fn verify(&'static dyn signature::VerificationAlgorithm alg,&signature::PublicKe
 
 // Generate the RSA key once for the life of this test binary. All other
 // inputs, including the freshly signed message, depend on the trial.
-fn signatures(&[u8] data,usize index) {
+async fn signatures(&[u8] data,usize index) {
     use signature::*;
     let rng = rand::SystemRandom::new();
-    static RSA:std::sync::OnceLock<RsaKeyPair> = std::sync::OnceLock::new();
-    let key = RSA.get_or_init(|| {
+    static RSA:std::sync::OnceLock<(RsaKeyPair,keys::Key)> = std::sync::OnceLock::new();
+    let (key,handle) = RSA.get_or_init(|| {
         let key = keys::Key::generate(sys::EVP_PKEY_RSA,|ctx| {
             status(unsafe { sys::EVP_PKEY_CTX_set_rsa_keygen_bits(ctx.ptr(),2048) })
         }).unwrap();
-        let one = RsaKeyPair::from_der(&export_test_key(&key,true)).unwrap();
-        let two = RsaKeyPair::from_pkcs8(&export_test_key(&key,false)).unwrap();
+        let one = RsaKeyPair::from_der(&export_test_key(&key,true,false)).unwrap();
+        let two = RsaKeyPair::from_pkcs8(&export_test_key(&key,false,false)).unwrap();
         assert_eq!(one.public_key().as_ref(),two.public_key().as_ref());
-        one
+        (one,key)
     });
+    await_rust(message_signatures(handle,0,data,index));
     let mut buf = vec![0;key.public_modulus_len()];
     let (rsa,expected) = [
         (&RSA_PSS_SHA256,&RSA_PSS_2048_8192_SHA256),
@@ -67,12 +70,20 @@ fn signatures(&[u8] data,usize index) {
         (&curves::ECDH_P521,&ECDSA_P521_SHA512_ASN1_SIGNING)
     ][index%3];
     let key = curve.generate().unwrap();
-    let ec = EcdsaKeyPair::from_pkcs8(alg,&export_test_key(&key,false)).unwrap();
-    let sec = EcdsaKeyPair::from_private_key_der(alg,&export_test_key(&key,true)).unwrap();
+    await_rust(message_signatures(&key,curve.width(),data,index));
+    let spki = export_test_key(&key,false,true);
+    let wrong = export_test_key(handle,false,false);
+    let mismatch = await_rust(messages::rv_message_key(spki.as_slice().into(),Some(wrong.as_slice().into())));
+    assert!(mismatch.is_err());
+    let ec = EcdsaKeyPair::from_pkcs8(alg,&export_test_key(&key,false,false)).unwrap();
+    let sec = EcdsaKeyPair::from_private_key_der(alg,&export_test_key(&key,true,false)).unwrap();
     assert_eq!(ec.public_key().as_ref(),sec.public_key().as_ref());
     verify(alg,ec.public_key(),data,sec.sign(&rng,data).unwrap().as_ref());
     let key = keys::Key::generate(sys::EVP_PKEY_ED25519,|_| Ok(())).unwrap();
-    let ed = Ed25519KeyPair::from_pkcs8_maybe_unchecked(&export_test_key(&key,false)).unwrap();
+    let spki = export_test_key(&key,false,true);
+    let unsupported = await_rust(messages::rv_message_key(spki.as_slice().into(),None));
+    assert!(unsupported.is_err());
+    let ed = Ed25519KeyPair::from_pkcs8_maybe_unchecked(&export_test_key(&key,false,false)).unwrap();
     verify(&ED25519,ed.public_key(),data,ed.sign(data).as_ref());
     let (kind,alg) = [
         (sys::NID_MLDSA44,&ML_DSA_44_SIGNING),
@@ -82,8 +93,48 @@ fn signatures(&[u8] data,usize index) {
     let key = keys::Key::generate(sys::EVP_PKEY_PQDSA,|ctx| {
         status(unsafe { sys::EVP_PKEY_CTX_pqdsa_set_params(ctx.ptr(),kind) })
     }).unwrap();
-    let ml = PqdsaKeyPair::from_pkcs8(alg,&export_test_key(&key,false)).unwrap();
+    let ml = PqdsaKeyPair::from_pkcs8(alg,&export_test_key(&key,false,false)).unwrap();
     let mut buf = vec![0;ml.algorithm().signature_len()];
     assert_eq!(ml.sign(data,&mut buf).unwrap(),buf.len());
     verify(alg,ml.public_key(),data,&buf);
+}
+
+// Test a borrowed public key and a private key for the same certificate.
+// A pending signature cannot change the family or digest during verification.
+async fn message_signatures(&keys::Key key,usize width,&[u8] data,usize index) {
+    use messages::*;
+    use std::sync::Arc;
+    let public:Arc<[u8]> = export_test_key(key,false,true).as_slice().into();
+    let secret:Arc<[u8]> = export_test_key(key,index%2==0,false).as_slice().into();
+    let (signer,a) = await_rust(rv_message_key(public.clone(),Some(secret.clone()))).unwrap();
+    let (verifier,b) = await_rust(rv_message_key(public.clone(),None)).unwrap();
+    assert_eq!((a,b),(width as u64,width as u64));
+    let input:Arc<[u8]> = Arc::from(data);
+    let bits = [256,384,512][index%3];
+    let hash = await_rust(rv_digest(bits,input.clone())).unwrap();
+    assert_eq!(hash.len(),bits as usize/8);
+    let proof = await_rust(rv_sign(signer.clone(),bits,input.clone())).unwrap();
+    let valid = await_rust(rv_verified(verifier.clone(),bits,input.clone(),proof.clone()));
+    assert!(valid.unwrap());
+    let other = if bits==256 { 512 } else { 256 };
+    let different = await_rust(rv_verified(verifier.clone(),other,input.clone(),proof.clone()));
+    assert!(!different.unwrap());
+    let short = await_rust(rv_verified(verifier.clone(),bits,input.clone(),proof[1..].into()));
+    assert!(!short.unwrap());
+    let restricted = await_rust(rv_sign(verifier,bits,input.clone()));
+    assert!(restricted.is_err());
+    let weak = await_rust(rv_sign(signer,160,input.clone()));
+    assert!(weak.is_err());
+    let unknown = await_rust(rv_digest(160,input));
+    assert!(unknown.is_err());
+    let mut extra = public.to_vec();
+    extra.push(0);
+    let trailing = await_rust(rv_message_key(extra.into(),None));
+    assert!(trailing.is_err());
+    let mut bad = secret.to_vec();
+    bad.push(0);
+    let padded = await_rust(rv_message_key(public.clone(),Some(bad.into())));
+    assert!(padded.is_err());
+    let empty = await_rust(rv_message_key(public,Some(Arc::from([]))));
+    assert!(empty.is_err());
 }

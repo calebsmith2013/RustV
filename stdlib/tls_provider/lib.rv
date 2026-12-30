@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Only the interfaces used by the SDK's TLS engine and certificate verifier.
+// Interfaces for the SDK's TLS engine, certificates and message signatures.
 // All primitives, key objects and random generation belong to AWS-LC.
 use aws_lc_sys as sys;
 use error::Unspecified;
@@ -131,6 +131,10 @@ mod rsa_key {
 
 mod signed {
     include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_signed.rs"));
+}
+
+pub mod messages {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_messages.rs"));
 }
 
 pub mod signature {

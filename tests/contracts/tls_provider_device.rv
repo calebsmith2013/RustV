@@ -266,6 +266,6 @@ pub async fn rv_provider_trial(int n) -> result<(),text> {
     schedule_roundtrip(index);
     hpke_roundtrip(&bytes,index);
     records(&bytes,index);
-    signatures(&bytes,index);
+    await_rust(signatures(&bytes,index));
     ok(())
 }
