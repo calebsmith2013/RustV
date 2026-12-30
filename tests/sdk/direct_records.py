@@ -26,6 +26,10 @@ assert not any(Path(entry).name.startswith(("liblibgit2_sys", "liblibssh2_sys", 
 for file in ("libgit2.tar.xz", "libssh2.tar.xz", "zlib.tar.xz", "libgit2-worktree-mode.patch",
              "libgit2-known-hosts.patch", "libgit2-COPYING", "libssh2-COPYING", "zlib-LICENSE", "NOTICE.txt", "SHA256SUMS"):
     assert (ROOT / "build/sources/git-engine" / file).is_file(), file
+assert any(Path(entry).name == "libaws_lc_sys.rlib" for entry in FILES)
+assert not any("libaws_lc_sys-" in entry for entry in FILES)
+for file in ("aws-lc.tar.xz", "NOTICE.txt", "LICENSE", "LICENSE.aws-lc", "SHA256SUMS"):
+    assert (ROOT / "build/sources/aws-lc" / file).is_file(), file
 assert any(Path(entry).name == "librustv_sqlite.rlib" for entry in FILES)
 assert not any("liblibsqlite3_sys-" in entry for entry in FILES)
 assert not any("librusqlite-" in entry for entry in FILES)

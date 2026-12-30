@@ -54,6 +54,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.fs_stream": ("fs",),
     "stdlib.net_tls": ("net",),
     "stdlib.git_build": ("git",),
+    "stdlib.aws_lc_build": ("crypto",),
     contract_adapters.GIT_EXPORTS: ("git",),
     contract_adapters.FILE_WORKERS: ("encoding",),
     contract_adapters.TEXTURE: ("raster",),
@@ -180,6 +181,7 @@ TARGET_SOURCES = {
     # The engine recipe runs before the SDK exists. Its direct trials
     # exercise the same source as the native build adapter.
     "stdlib.git_build": ("git_build",),
+    "stdlib.aws_lc_build": ("aws_lc_build", "aws_lc_errors"),
     "stdlib.sqlite": ("native_tools", "sqlite_build"),
 }
 # Link pure sources for helpers which normally run behind platform
@@ -418,6 +420,9 @@ def snapshot_files(root):
     yield root / "tools/sqlite_build.rv"
     yield root / "tools/native_archive.rv"
     yield root / "tools/git_build.rv"
+    yield root / "tools/aws_lc_build.rv"
+    yield root / "stdlib/aws_lc_driver/aws-lc.tar.xz"
+    yield root / "stdlib/aws_lc_driver/configuration.txt"
     yield from prepare_libgit2.inputs(root)
     yield root / "stdlib/sqlite_driver/sqlite3.c.xz"
     yield from (root / "tests/contracts").rglob("*.rv")
@@ -1746,6 +1751,7 @@ def source_coverage(root, suites, measurement):
                      *contract_adapters.SOURCES[contract_adapters.PROVIDERS].values(),
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_GIT].values(),
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_SQLITE].values(),
+                     *contract_adapters.SOURCES[contract_adapters.AWS_LC].values(),
                      *contract_coverage.CODEC_ADAPTERS.values(),
                      *contract_coverage.METRIC_ADAPTERS.values(), *contract_coverage.SYSTEM_ADAPTERS.values()}
     for path in source_files(root):

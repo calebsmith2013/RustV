@@ -1,0 +1,32 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The provider publishes these exact declarations with its C sources.
+// Keep the Rust ABI required by aws-lc-rs without linking a second runtime.
+include!(concat!(env!("OUT_DIR"), "/provider.rs"));
+pub use bindings::*;
+
+#[allow(unused, nonstandard_style)]
+mod codes {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/aws_lc_errors.rs"));
+}
+
+// Decode the library number from the provider's packed diagnostic.
+pub fn ERR_GET_LIB(u32 packed) -> i32 {
+    codes::rv__lc_errors(packed as int).0 as i32
+}
+
+// Decode the reason without returning provider-specific flags.
+pub fn ERR_GET_REASON(u32 packed) -> i32 {
+    codes::rv__lc_errors(packed as int).1 as i32
+}
+
+// AWS-LC retains this compatibility field with value zero.
+pub fn ERR_GET_FUNC(u32 _packed) -> i32 { 0 }
+
+// Initialize the selected native provider using its public entry point.
+pub fn init() {
+    unsafe { CRYPTO_library_init() }
+}
+
+// The SDK uses the mainline provider.
+pub const fn fips_version() -> u32 { 0 }

@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_lc_platform() -> result<unit> {
+    trials(|n| {
+        let cross = n%2==0;
+        for (arch,abi) in [("arm","armeabi-v7a"),("aarch64","arm64-v8a"),("x86_64","x86_64")] {
+            test.equal(_lc_platform("android",arch,cross),["-DANDROID_ABI="+abi]);
+        }
+        for (arch,apple) in [("aarch64","arm64"),("x86_64","x86_64")] {
+            let flag = "-DCMAKE_OSX_ARCHITECTURES="+apple;
+            test.equal(_lc_platform("macos",arch,false),[flag]);
+            test.equal(_lc_platform("macos",arch,true),[flag,"-DCMAKE_SYSTEM_NAME=Darwin",
+                       "-DCMAKE_SYSTEM_PROCESSOR="+apple]);
+        }
+        for (os,target) in [("windows","Windows"),("linux","Linux"),("freebsd","FreeBSD")] {
+            test.equal(_lc_platform(os,"x86_64",false),list<text>());
+            test.equal(_lc_platform(os,"aarch64",true),["-DCMAKE_SYSTEM_NAME="+target,
+                       "-DCMAKE_SYSTEM_PROCESSOR=aarch64"]);
+            test.equal(_lc_platform(os,"x86",true)[1],"-DCMAKE_SYSTEM_PROCESSOR=i686");
+        }
+        test.equal(_lc_platform("other"+int_text(n),"arm",true),list<text>());
+        ok(())
+    })
+}
+
+fn test_lc_toolchain() -> result<unit> {
+    trials(|n| {
+        let cross = n%2==0;
+        test.equal(_lc_compiler("aarch64-pc-windows-msvc","aarch64",true,cross),some("clang-cl"));
+        test.equal(_lc_compiler("x86_64-pc-windows-msvc","x86_64",true,cross),some("cl"));
+        test.equal(_lc_compiler("i686-pc-windows-gnu","x86",false,true),some("i686-w64-mingw32-gcc"));
+        test.equal(_lc_compiler("x86_64-pc-windows-gnu","x86_64",false,true),some("x86_64-w64-mingw32-gcc"));
+        for arch in ["aarch64","x86_64"] {
+            for abi in ["gnu","musl"] {
+                let target = arch+"-unknown-linux-"+abi;
+                test.equal(_lc_compiler(target,arch,false,false),none::<text>());
+                test.equal(_lc_compiler(target,arch,false,true),some(arch+"-linux-"+abi+"-gcc"));
+            }
+            test.equal(_lc_compiler(arch+"-apple-darwin",arch,false,true),none::<text>());
+        }
+        test.equal(_lc_archive(false),"libaws_lc_0_48_0_crypto.a");
+        test.equal(_lc_archive(true),"aws_lc_0_48_0_crypto.lib");
+        test.equal(_lc_assembler("linux","x86_64",cross),none::<text>());
+        test.equal(_lc_assembler("windows","aarch64",cross),none::<text>());
+        test.equal(_lc_assembler("windows","x86_64",true),some("builder/prebuilt-nasm.bat"));
+        test.equal(_lc_assembler("windows","x86_64",false),some("builder/prebuilt-nasm.sh"));
+        ok(())
+    })
+}
+
+fn test_lc_options() -> result<unit> {
+    trials(|n| {
+        for msvc in [true,false] {
+            for prebuilt in [true,false] {
+                for crt in [true,false] {
+                    let small = n%2==0;
+                    let flags = _lc_options(msvc,crt,small,prebuilt);
+                    for flag in ["-DBUILD_SHARED_LIBS=OFF","-DBORINGSSL_PREFIX=aws_lc_0_48_0_",
+                                 "-DBUILD_LIBSSL=OFF","-DDISABLE_PERL=ON","-DDISABLE_GO=ON",
+                                 "-DENABLE_SOURCE_MODIFICATION=OFF","-DCMAKE_POSITION_INDEPENDENT_CODE=ON"] {
+                        test.equal(list_contains(flags,flag),true);
+                    }
+                    test.equal(list_contains(flags,"-DOPENSSL_SMALL=ON"),small);
+                    test.equal(list_contains(flags,"-DOPENSSL_SMALL=OFF"),!small);
+                    test.equal(list_contains(flags,"-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"),msvc && crt);
+                    test.equal(list_contains(flags,"-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL"),msvc && !crt);
+                    test.equal(list_contains(flags,
+                        "-DCMAKE_ASM_NASM_COMPILE_OPTIONS_MSVC_RUNTIME_LIBRARY_MultiThreaded="),msvc && prebuilt);
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_lc_errors() -> result<unit> {
+    trials(|n| {
+        let library = n%256;
+        let reason = n%4096;
+        let message = (library<<24)|reason;
+        test.equal(_lc_errors(message),(library,reason));
+        test.equal(_lc_errors(message|(4095<<12)),(library,reason));
+        test.equal(_lc_errors(4294967295),(255,4095));
+        ok(())
+    })
+}

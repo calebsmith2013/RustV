@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn aws_lc_status(int packed) -> (bool,int,int,int);
+
+fn test_aws_lc() -> result<unit> {
+    trials(|n| {
+        let code = n%4294967296;
+        let (ready,library,reason,function) = aws_lc_status(code);
+        test.equal(ready,true);
+        test.equal(library,code/16777216);
+        test.equal(reason,code%4096);
+        test.equal(function,0);
+        ok(())
+    })
+}

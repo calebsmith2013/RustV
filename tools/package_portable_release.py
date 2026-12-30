@@ -13,6 +13,7 @@ from docs_licenses import LICENSE_NAMES
 import sdk_archive
 import sdk_packages
 import vendor_sdk
+import prepare_aws_lc
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = {f"{cpu}-{triple}": f"{os_name}-{arch}"
@@ -62,6 +63,10 @@ def add_notices(stage, workspaces=("stdlib", "tools/rust-import")):
     notices.mkdir()
     if "stdlib" in workspaces:
         shutil.copyfile(ROOT / "stdlib/sqlite_driver/NOTICE.txt", notices / "SQLite.txt")
+        tree, _ = prepare_aws_lc.prepare(ROOT, ROOT / "build", bundle=False)
+        shutil.copyfile(ROOT / "stdlib/aws_lc_driver/NOTICE.txt", notices / "AWS-LC.txt")
+        shutil.copyfile(tree / "provider/LICENSE", notices / "AWS-LC-bindings-LICENSE")
+        shutil.copyfile(tree / "provider/aws-lc/LICENSE", notices / "AWS-LC-LICENSE")
     for path in (ROOT / "stdlib/sdl").glob("LICENSE*.txt"):
         shutil.copyfile(path, notices / ("SDL-" + path.name))
     packages = {}

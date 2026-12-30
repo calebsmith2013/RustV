@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from prepare_libgit2 import prepare
+import prepare_aws_lc
 import vendor_sdk
 import sqlite_source
 import sdk_packages
@@ -51,6 +52,8 @@ sdk = build / "serde-sdk" if options.serde_records else build / "direct-sdk" if 
 deps = sdk / "stdlib-deps"
 deps.mkdir(parents=True, exist_ok=True)
 _, source_files = prepare(root, build)
+_, provider_files = prepare_aws_lc.prepare(root, build)
+source_files.extend(provider_files)
 bindings = vendor_sdk.bindings(build)
 source_files.extend(vendor_sdk.bundled(build))
 engine = build / "sources/sqlite3.c.xz"
@@ -90,6 +93,7 @@ env = {
 # Both additional local kits reference the same shared build directory.
 artifacts = [str(path.relative_to(build)) for path in source_files] if sdk == build else []
 saw_git = False
+saw_provider = False
 compiled = set()
 host = sdk_packages.HostLibraries(direct)
 binding_paths = {path: name for name, path in bindings.items()}
@@ -103,6 +107,10 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
         if manifest.parent.parent != build / "registry":
             if not (manifest.is_relative_to(root / "stdlib") or manifest == root / "native/Cargo.toml"):
                 raise RuntimeError(f"unexpected SDK dependency source: {manifest}")
+        if event["target"]["name"] == "aws_lc_sys":
+            if manifest != root / "stdlib/aws_lc_driver/Cargo.toml":
+                raise RuntimeError("Cargo compiled an unexpected AWS-LC adapter")
+            saw_provider = True
         if event["target"]["name"] == "rustv_git":
             if manifest != root / "stdlib/git_driver/Cargo.toml":
                 raise RuntimeError("Cargo compiled an unexpected Git driver")
@@ -125,6 +133,8 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
                     or dest.stat().st_mtime_ns != file.stat().st_mtime_ns
                 ):
                     install_library(file, dest)
+if not saw_provider:
+    raise RuntimeError("Cargo did not report the SDK AWS-LC adapter")
 if not saw_git:
     raise RuntimeError("Cargo did not report the SDK Git driver")
 if missing := bindings.keys() - compiled:

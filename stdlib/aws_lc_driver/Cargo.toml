@@ -1,0 +1,19 @@
+[package]
+name = "aws-lc-sys"
+version = "0.48.0+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+build = "../../bootstrap/native_build.rs"
+links = "aws_lc_0_48_0"
+
+[lib]
+name = "aws_lc_sys"
+path = "../../bootstrap/native_library.rs"
+
+[features]
+default = []
+prebuilt-nasm = []
+
+[lints.rust]
+non_snake_case = "allow"

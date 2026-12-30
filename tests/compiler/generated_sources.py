@@ -198,6 +198,14 @@ def source_inputs():
         callbacks = {"host_canvas", "host_engine"}
 
         def record(name, sources, *options):
+            if name in ("aws_lc_build", "aws_lc_errors"):
+                prefix = [ROOT / "core/system/native_tools.rv"] if name == "aws_lc_build" else []
+                assert sources == [*prefix, ROOT / f"core/system/{name}.rv"]
+                assert options == ("emit-sync", "--inline")
+            if name in ("aws-lc-sys", "aws-lc-sys_build"):
+                assert options == ("project", "lower")
+                assert sources == [ROOT / ("tools/aws_lc_build.rv" if name.endswith("_build")
+                                           else "stdlib/aws_lc_driver/lib.rv")]
             if name == "git_build":
                 assert sources == [ROOT / "core/system/native_tools.rv", ROOT / "core/git/git_build.rv"]
                 assert options == ("emit-sync", "--inline")
@@ -269,6 +277,7 @@ def source_inputs():
         package_native_sdk.generate_native(work, record, "gitbox", prepare_importer)
         assert (work / "sqlite3.c").is_file()
         assert {"rustv_git", "git_build", "rustv_git_build"} <= generated
+        assert {"aws-lc-sys", "aws-lc-sys_build", "aws_lc_build", "aws_lc_errors"} <= generated
         required = native | {Path(output).stem for output in support.split()}
         storage = ROOT / "ports/gitbox/storage"
         assert not list(storage.rglob("*.rs"))

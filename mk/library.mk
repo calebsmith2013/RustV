@@ -177,6 +177,12 @@ build/mount_table.rs: core/system/mount_table.rv build/rustv0 $(GENERATOR_RULES)
 build/pressure_scope.rs: core/system/pressure_scope.rv $(METRIC_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $< $(METRIC_SOURCES))
 
+build/aws_lc_build.rs: core/system/native_tools.rv core/system/aws_lc_build.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
+
+build/aws_lc_errors.rs: core/system/aws_lc_errors.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
+
 build/git_build.rs: core/system/native_tools.rv core/git/git_build.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
@@ -296,6 +302,9 @@ PACKAGE_ADAPTERS += build/rustv_git.rs build/rustv_git_build.rs
 build/rustv_sqlite.rs: stdlib/sqlite_driver/lib.rv
 build/sqlite_system.rs: stdlib/sqlite_driver/system.rv
 build/rustv_sqlite_build.rs: tools/sqlite_build.rv
+build/aws-lc-sys.rs: stdlib/aws_lc_driver/lib.rv
+build/aws-lc-sys_build.rs: tools/aws_lc_build.rv
+PACKAGE_ADAPTERS += build/aws-lc-sys.rs build/aws-lc-sys_build.rs
 build/native_archive.rs: tools/native_archive.rv
 build/rustv_host_url.rs: stdlib/host_url/lib.rv
 PACKAGE_ADAPTERS += build/entry_stamp.rs build/read_prefix.rs build/sqlite_binding.rs build/rustv_sqlite.rs build/sqlite_system.rs build/rustv_sqlite_build.rs build/rustv_host_url.rs build/native_archive.rs
@@ -709,6 +718,7 @@ SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs b
     build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/sqlite_build.rs build/git_build.rs
+SDK_SUPPORT += build/aws_lc_build.rs build/aws_lc_errors.rs
 SDK_INPUTS += build/sqlite3.c
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/texture_pixels.rs build/texture_png.rs build/glb_reader.rs build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \

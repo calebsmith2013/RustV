@@ -1,0 +1,116 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Build the provider with its unmodified CMake project. Every path passed
+// to a child process is a separate argument, including the prefix headers.
+#[allow(unused, nonstandard_style)]
+mod recipe {
+    include!(concat!(std::env!("RUSTV_CORE_DIR"), "/aws_lc_build.rs"));
+}
+
+#[allow(dead_code)]
+mod host {
+    use super::recipe;
+    include!(concat!(std::env!("RUSTV_CORE_DIR"), "/native_archive.rs"));
+
+    // Preserve the native OS string for compiler paths and SDK roots.
+    fn define(&mut Command config, &str key, &std::ffi::OsStr path) {
+        let mut arg = OsString::from(format!("-D{key}="));
+        arg.push(path);
+        config.arg(arg);
+    }
+
+    // Use the NDK toolchain selected by the host, including the target API.
+    fn android(&mut Command config, &str target, bool cross) -> io::Result<()> {
+        for key in ["ANDROID_NDK_HOME","ANDROID_NDK_ROOT","ANDROID_NDK"] {
+            if let some(ndk) = setting(key,target,cross) {
+                let toolchain = PathBuf::from(ndk).join("build/cmake/android.toolchain.cmake");
+                define(config,"CMAKE_TOOLCHAIN_FILE",toolchain.as_os_str());
+                if let some(platform) = setting("ANDROID_PLATFORM",target,cross) {
+                    define(config,"ANDROID_PLATFORM",&platform);
+                }
+                return ok(());
+            }
+        }
+        err(io::Error::other("set ANDROID_NDK_HOME to the NDK for this target"))
+    }
+
+    // Retain the provider metadata used by the high-level wrapper and its
+    // downstream native builds. Compile only the verified universal ABI.
+    fn publish(&Path root, &Path out, &Path objects, bool msvc, bool mingw) -> io::Result<()> {
+        let dir = objects.join("artifacts");
+        let library = dir.join(recipe::rv__lc_archive(msvc));
+        if !library.is_file() { return err(io::Error::other(format!("missing {}",library.display()))); }
+        fs::copy(root.join("provider/src/universal_crypto.rs"),out.join("universal_crypto.rs"))?;
+        fs::write(out.join("provider.rs"),"#[path = \"universal_crypto.rs\"] mod bindings;\n")?;
+        println!("cargo:rustc-link-search=native={}",dir.display());
+        println!("cargo:rustc-link-lib=static=aws_lc_0_48_0_crypto");
+        println!("cargo:libcrypto_path={}",library.display());
+        println!("cargo:libcrypto=aws_lc_0_48_0_crypto");
+        println!("cargo:include={}",root.join("headers").display());
+        if mingw { println!("cargo:rustc-link-lib=bcrypt"); }
+        println!("cargo:system_libs={}",if mingw { "bcrypt" } else { "" });
+        println!("cargo:conf={}",include_str!(concat!(std::env!("RUSTV_CORE_DIR"),"/aws_lc.conf")).trim());
+        ok(())
+    }
+
+    pub(super) fn build() -> io::Result<()> {
+        let source = include_str!(concat!(std::env!("RUSTV_CORE_DIR"),"/aws_lc.id")).trim();
+        if source.len()!=19 || !source.starts_with("lc-") || !source[3..].bytes().all(|c| c.is_ascii_hexdigit()) {
+            return err(io::Error::other("invalid AWS-LC source ID"));
+        }
+        let root = Path::new(std::env!("RUSTV_CORE_DIR")).join(source);
+        let provider = root.join("provider");
+        println!("cargo:rerun-if-changed={}",root.display());
+        println!("cargo:rerun-if-env-changed=RUSTV_CORE_DIR");
+        let out = PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("missing OUT_DIR"))?);
+        let target = env::var("TARGET").map_err(io::Error::other)?;
+        let cross = env::var("HOST").as_deref()!=ok(target.as_str());
+        let system = env::var("CARGO_CFG_TARGET_OS").map_err(io::Error::other)?;
+        let arch = env::var("CARGO_CFG_TARGET_ARCH").map_err(io::Error::other)?;
+        let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref()==ok("msvc");
+        let crt = env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default().split(',').any(|s| s=="crt-static");
+        let small = matches!(env::var("OPT_LEVEL").as_deref(),Ok("s"|"z"));
+        let cmake = setting("CMAKE",&target,cross).unwrap_or_else(|| "cmake".into());
+        let mut config = Command::new(&cmake);
+        let mut compile = Command::new(&cmake);
+        let jobs = env::var("NUM_JOBS").ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(1).clamp(1,4);
+        // Do not reuse a stale toolchain or a partially configured cache.
+        let objects = out.join("lc");
+        if objects.exists() { fs::remove_dir_all(&objects)?; }
+        config.arg("-S").arg(&provider).arg("-B").arg(&objects);
+        compile.arg("--build").arg(&objects).args(["--config","Release","--parallel"]).arg(jobs.to_string());
+        define(&mut config,"BORINGSSL_PREFIX_HEADERS",provider.join("generated-include").as_os_str());
+        let assembler = recipe::rv__lc_assembler(system.clone(),arch.clone(),cfg!(windows));
+        let options = recipe::rv__lc_options(msvc,crt,small,assembler.is_some());
+        config.args(options.as_slice());
+        config.args(recipe::rv__lc_platform(system.clone(),arch.clone(),cross).as_slice());
+        if let some(name) = assembler {
+            define(&mut config,"CMAKE_ASM_NASM_COMPILER",provider.join(name).as_os_str());
+        }
+        if msvc {
+            #[cfg(windows)]
+            visual_studio(&mut config,&mut compile,&arch)?;
+            config.args(["-G","Ninja"]);
+        }
+        if let some(toolchain) = setting("CMAKE_TOOLCHAIN_FILE",&target,cross) {
+            define(&mut config,"CMAKE_TOOLCHAIN_FILE",&toolchain);
+        } else if system=="android" {
+            android(&mut config,&target,cross)?;
+        } else {
+            let cc = setting("CC",&target,cross).or_else(||
+                recipe::rv__lc_compiler(target.clone(),arch.clone(),msvc,cross).map(OsString::from));
+            if let some(cc) = cc { define(&mut config,"CMAKE_C_COMPILER",&cc); }
+            for key in ["AR","RANLIB"] {
+                if let some(value) = setting(key,&target,cross) {
+                    define(&mut config,&format!("CMAKE_{key}"),&value);
+                }
+            }
+        }
+        if let some(extra) = setting("CFLAGS",&target,cross) { config.env("CFLAGS",extra); }
+        run(&mut config)?;
+        run(&mut compile)?;
+        publish(&root,&out,&objects,msvc,system=="windows" && !msvc)
+    }
+}
+
+fn main() -> std::io::Result<()> { host::build() }

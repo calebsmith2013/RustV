@@ -495,7 +495,11 @@ with `make compiler-lantern`. Hosts that import Serde use
 ## Prepare the host SDK
 
 Install Python 3.11 or newer, rustc and Cargo from one toolchain and the
-host C compiler, archiver and linker. On macOS use the Command Line Tools.
+host C compiler, archiver, linker and CMake 3.15 or newer. On macOS use
+the Command Line Tools. For MSVC, install the Visual Studio C++ tools for
+the target and Ninja. For Windows on Arm64, also install clang-cl.
+The [native TLS provider](toolchain.md#build-the-native-tls-provider)
+uses these tools even in a headless source build.
 From the RustV source directory, choose a new directory for each SDK.
 
 ```sh

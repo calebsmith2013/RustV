@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build the pinned, prefixed AWS-LC crypto provider using its own CMake
+// project. The SDK uses the universal bindings on every supported host.
+
+// Cross builds must select the target CPU and operating system before
+// CMake selects assembly inputs. The NDK toolchain sets both on Android.
+fn _lc_platform(text system, text arch, bool cross) -> list<text> {
+    if system=="android" {
+        let abi = match arch {
+            "aarch64" { "arm64-v8a" }
+            "arm" { "armeabi-v7a" }
+            _ { arch }
+        };
+        return ["-DANDROID_ABI="+abi];
+    }
+    let cpu = if arch=="x86" { "i686" } else { arch };
+    if system=="macos" {
+        let apple = if arch=="aarch64" { "arm64" } else { cpu };
+        let mut flags = ["-DCMAKE_OSX_ARCHITECTURES="+apple];
+        if cross {
+            push(flags,"-DCMAKE_SYSTEM_NAME=Darwin");
+            push(flags,"-DCMAKE_SYSTEM_PROCESSOR="+apple);
+        }
+        return flags;
+    }
+    if !cross { return []; }
+    let name = match system {
+        "windows" { "Windows" }
+        "linux" { "Linux" }
+        "freebsd" { "FreeBSD" }
+        _ { return []; }
+    };
+    ["-DCMAKE_SYSTEM_NAME="+name,"-DCMAKE_SYSTEM_PROCESSOR="+cpu]
+}
+
+// Prefer an explicit compiler. Use the target compiler for foreign GNU
+// packs and the Clang front end for ARM64 Windows assembly.
+fn _lc_compiler(text target, text arch, bool msvc, bool cross) -> option<text> {
+    if msvc {
+        if arch=="aarch64" { return some("clang-cl"); }
+        return some("cl");
+    }
+    if !cross { return none(); }
+    match target {
+        "x86_64-pc-windows-gnu" { some("x86_64-w64-mingw32-gcc") }
+        "i686-pc-windows-gnu" { some("i686-w64-mingw32-gcc") }
+        "x86_64-unknown-linux-gnu" { some("x86_64-linux-gnu-gcc") }
+        "aarch64-unknown-linux-gnu" { some("aarch64-linux-gnu-gcc") }
+        "x86_64-unknown-linux-musl" { some("x86_64-linux-musl-gcc") }
+        "aarch64-unknown-linux-musl" { some("aarch64-linux-musl-gcc") }
+        _ { none() }
+    }
+}
+
+// The published x64 Windows objects use the same symbol prefix as the
+// generated declarations. The wrapper belongs to the build host.
+fn _lc_assembler(text system, text arch, bool windows_host) -> option<text> {
+    if system!="windows" || arch!="x86_64" { return none(); }
+    if windows_host { return some("builder/prebuilt-nasm.bat"); }
+    some("builder/prebuilt-nasm.sh")
+}
+
+// Keep the provider static and separate from the system TLS library.
+// Use only the source and generated files verified by the SDK builder.
+fn _lc_options(bool msvc, bool static_crt, bool small, bool prebuilt) -> list<text> {
+    let mut flags = ["-DCMAKE_BUILD_TYPE=Release","-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+        "-DBUILD_SHARED_LIBS=OFF","-DBORINGSSL_PREFIX=aws_lc_0_48_0_",
+        "-DBUILD_TESTING=OFF","-DBUILD_TOOL=OFF","-DENABLE_SOURCE_MODIFICATION=OFF",
+        "-DBUILD_LIBSSL=OFF","-DDISABLE_GO=ON","-DDISABLE_PERL=ON"];
+    push(flags,if small { "-DOPENSSL_SMALL=ON" } else { "-DOPENSSL_SMALL=OFF" });
+    if msvc {
+        let runtime = if static_crt { "MultiThreaded" } else { "MultiThreadedDLL" };
+        push(flags,"-DCMAKE_MSVC_RUNTIME_LIBRARY="+runtime);
+        if prebuilt {
+            for variant in ["MultiThreaded","MultiThreadedDLL","MultiThreadedDebug","MultiThreadedDebugDLL"] {
+                push(flags,"-DCMAKE_ASM_NASM_COMPILE_OPTIONS_MSVC_RUNTIME_LIBRARY_"+variant+"=");
+            }
+            push(flags,"-DCMAKE_ASM_NASM_COMPILE_OPTIONS_MSVC_DEBUG_INFORMATION_FORMAT_ProgramDatabase=");
+        }
+    }
+    flags
+}
+
+// The Rust wrapper and its downstream consumers need the exact same
+// archive name, including the MSVC naming convention.
+fn _lc_archive(bool msvc) -> text {
+    if msvc { "aws_lc_0_48_0_crypto.lib" } else { "libaws_lc_0_48_0_crypto.a" }
+}

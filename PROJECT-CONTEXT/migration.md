@@ -55,6 +55,25 @@ for these inputs. Only change a pin after reviewing the corresponding
 Rust reference independently. Run the six `rust_import*.py` commands
 in [the suite](../mk/check/suites.mk) for a focused check.
 
+## Native TLS provider
+
+The `stdlib` workspace patches `aws-lc-sys` to `stdlib/aws_lc_driver`.
+Cargo still resolves the wrapper `aws-lc-rs` and `rustls`. Keep their
+native cryptographic provider and its bindings visible in migration reports.
+The source pin is in `tools/repack_aws_lc.py`. To reproduce the native
+archive see `stdlib/vendor/README.md`. The archive keeps the generated
+universal ABI and x64 Windows objects paired with the prefixed C sources.
+Only `src/universal_crypto.rs` remains from the upstream Rust source tree.
+
+`core/system/aws_lc_build.rv` chooses targets, runtime flags and the
+host assembler wrapper. `tools/aws_lc_build.rv` passes arguments to
+CMake and publishes the static library, include directory and metadata.
+`tools/prepare_aws_lc.py` verifies the archive, repeated extraction and
+merged headers. Preserve the order of the three header directories.
+A change to `configuration.txt` must invalidate the probe cache, too.
+The compatibility functions in `stdlib/aws_lc_driver/lib.rv` reuse
+`core/system/aws_lc_errors.rv` and the provider's initialization entry point.
+
 ## Bootstrap adapter generation
 
 `mk/compiler.mk` builds `build/rustv-native` with the stage-zero compiler,

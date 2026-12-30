@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// The provider exposes a library number in the high byte and a
+// reason in the low twelve bits. Discard intervening flags.
+fn _lc_errors(int packed) -> (int,int) {
+    ((packed>>24)&255,packed&4095)
+}

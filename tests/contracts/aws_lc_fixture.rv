@@ -1,0 +1,22 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Probe the native provider ABI through a separate test device.
+use rustv_std::prelude::*;
+
+mod host {
+    pub use rustv_aws_lc_device::rv_aws_lc_status;
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_aws_lc()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_aws_lc");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_aws_lc");
+        std::process::ExitCode::SUCCESS
+    }))
+}

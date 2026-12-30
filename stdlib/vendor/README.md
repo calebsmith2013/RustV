@@ -8,8 +8,17 @@ Each `.crate` is an unmodified, gzip-compressed source tarball with the files th
 
 1. Check the tarball SHA-256 against the appropriate lockfile before opening it. Reject foreign roots, links, path traversal and duplicate entries.
 2. Install one directory per name and version in `build/registry` with Cargo's per-file checksums. Verify reused files against the archive. Reject modified, missing and additional files.
-3. Use `build/vendor.toml` for Cargo source replacement. Check that the selected standard bindings in `crates.txt` actually compiled from this tree. The separately patched `libgit2-sys` copy is the one exception. Its original source and both patches ship with the SDK.
+3. Use `build/vendor.toml` for Cargo source replacement. Check that the selected standard bindings in `crates.txt` actually compiled from this tree.
 4. Package the original archives and `SHA256SUMS` in `sources/crates/`. RustV applications link precompiled libraries.
+
+The RustV build recipes for the [Git engine](../git_driver/NOTICE.txt) and
+[AWS-LC](../aws_lc_driver/NOTICE.txt) use separate native source archives.
+The full SDK bundles these inputs, notices and checksums in `sources/git-engine/`
+and `sources/aws-lc/`. The Git bundle includes the patches applied during
+the build. The provider uses the unmodified upstream C and assembly sources,
+prebuilt NASM objects and universal declarations. To reproduce that archive
+from the published package, run `python3 tools/repack_aws_lc.py aws-lc-sys-0.48.0.crate build/aws-lc.tar.xz`
+with a new output path. Compare the result with `stdlib/aws_lc_driver/aws-lc.tar.xz`.
 
 If verification fails, inspect the indicated file. Move a damaged generated directory out of `build/registry` and run `python3 tools/vendor_sdk.py --prepare` to recreate it. Keep deliberate changes as reviewed patches in the repository.
 

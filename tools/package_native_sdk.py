@@ -41,6 +41,7 @@ import tempfile
 import build_portable_sdk
 from sdk_packages import DIRECT_FEATURES, GIT_HISTORY, GIT_TREE, SERDE_CRATES, HostLibraries, core_source
 from prepare_libgit2 import prepare
+import prepare_aws_lc
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = "x86_64-pc-windows-gnu"
@@ -268,6 +269,8 @@ def native_build(stage, work, target, profile, compiler, version, records="direc
     host = None
     if profile == "gitbox":
         _, sources = prepare(ROOT, work)
+        _, provider = prepare_aws_lc.prepare(ROOT, work)
+        sources.extend(provider)
         for source in sources:
             copy(source, stage / source.relative_to(work))
         cargo.append("--workspace")

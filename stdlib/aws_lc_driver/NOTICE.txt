@@ -1,0 +1,15 @@
+The AWS-LC source files, CMake project, headers, prebuilt NASM objects and
+generated universal declarations are from aws-lc-sys 0.48.0, AWS-LC commit
+aadfbaa4c5d9ca44715cba9848157354c56c21bb. See LICENSE and aws-lc/LICENSE
+inside the archive for copyright and license terms. The SDK also ships
+both files alongside the archive.
+
+The C and assembly sources, generated bindings and prebuilt objects are
+unmodified. The archive excludes the Rust build scripts, Cargo manifests,
+unused target-specific declarations and upstream Rust implementation.
+The package configuration is transcribed from the pinned provider's
+build metadata. The error accessors and initialization entry point
+preserve the aws-lc-rs interface.
+
+Source https://crates.io/crates/aws-lc-sys/0.48.0
+SHA-256 82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563

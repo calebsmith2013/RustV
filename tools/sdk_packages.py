@@ -178,6 +178,8 @@ PACKAGE_SUPPORT = {
     "sqlite_system": "stdlib/sqlite_driver/system.rv",
     "rustv_sqlite_build": "tools/sqlite_build.rv",
     "native_archive": "tools/native_archive.rv",
+    "aws-lc-sys": "stdlib/aws_lc_driver/lib.rv",
+    "aws-lc-sys_build": "tools/aws_lc_build.rv",
     "rustv_host_url": "stdlib/host_url/lib.rv",
 }
 PORTABLE = {name for name, info in WORKSPACE.items() if info.get("portable")}

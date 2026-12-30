@@ -1,0 +1,16 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Link to the actual installed provider. Keep the probes on the
+// adapter copy outside the provider's build and startup paths.
+#[allow(unused,nonstandard_style)]
+mod adapter {
+    include!("aws_lc_driver.rs");
+}
+
+pub async fn rv_aws_lc_status(int packed) -> (bool,int,int,int) {
+    adapter::init();
+    let code = packed as u32;
+    let ready = adapter::fips_version()==0 && aws_lc_sys::fips_version()==0;
+    (ready,adapter::ERR_GET_LIB(code) as int,adapter::ERR_GET_REASON(code) as int,
+     adapter::ERR_GET_FUNC(code) as int)
+}

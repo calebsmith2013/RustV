@@ -25,18 +25,18 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def fingerprint(tree):
+def fingerprint(tree, label="Git engine"):
     """Check the exact staged sources, including patch results and headers."""
     if tree.is_symlink() or not tree.is_dir():
-        raise ValueError("expected a Git engine source directory")
+        raise ValueError(f"expected a valid {label} source directory")
     proof = hashlib.sha256()
     for path in sorted(tree.rglob("*"), key=lambda p: p.relative_to(tree).as_posix()):
         if path.is_symlink():
-            raise ValueError("unexpected Git engine source link")
+            raise ValueError(f"unexpected {label} source link")
         if path.is_dir():
             continue
         if not path.is_file():
-            raise ValueError("unexpected Git engine input")
+            raise ValueError(f"unexpected {label} input")
         proof.update(path.relative_to(tree).as_posix().encode("utf-8") + b"\0")
         proof.update(bytes.fromhex(digest(path)))
     return proof.hexdigest()
@@ -50,14 +50,14 @@ def inputs(root):
         yield root / "tools/patches" / name
 
 
-def unpack(data, directory, project):
+def unpack(data, directory, project, label="Git engine"):
     """Read only regular files under this project's pinned prefix."""
     with tarfile.open(fileobj=BytesIO(data), mode="r:xz") as archive:
         for member in archive:
             path = PurePosixPath(member.name)
             if (not member.isfile() or path.parts[:1] != (project,) or ".." in path.parts
                     or "\\" in member.name or ":" in member.name):
-                raise ValueError(f"unexpected Git engine archive member {member.name!r}")
+                raise ValueError(f"unexpected {label} archive member {member.name!r}")
             file = directory.joinpath(*path.parts)
             file.parent.mkdir(parents=True, exist_ok=True)
             with archive.extractfile(member) as source, file.open("xb") as output:

@@ -18,6 +18,7 @@ import sdk_packages
 import sqlite_source
 from sdk_packages import core_source
 import vendor_sdk
+import prepare_aws_lc
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -444,6 +445,8 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     sqlite_source.prepare(generated)
     translate("sqlite_policy", [core_source("sqlite_policy")], "emit-sync")
     translate("sqlite_build", [core_source("native_tools"), core_source("sqlite_build")], "emit-sync", "--inline")
+    translate("aws_lc_build", [core_source("native_tools"), core_source("aws_lc_build")], "emit-sync", "--inline")
+    translate("aws_lc_errors", [core_source("aws_lc_errors")], "emit-sync", "--inline")
     translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
     for name, source in (("snap", "snap/lib"), ("snap_raw", "snap/raw"),
@@ -532,6 +535,8 @@ def generate_graphics(generated, translate):
 
 
 def cargo_events(manifest, directory, env, *options):
+    if manifest == "stdlib/Cargo.toml":
+        prepare_aws_lc.prepare(ROOT, Path(env["RUSTV_CORE_DIR"]), bundle=False)
     command = ["cargo", "build", "--manifest-path", manifest, "--locked", "--offline",
                "--config", BUILD / "vendor.toml",
                "--message-format=json-render-diagnostics", "--target-dir", directory, *options]

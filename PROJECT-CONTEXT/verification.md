@@ -4209,6 +4209,14 @@ and uses the local HTTPS fixture. Only its child sees `SSL_CERT_FILE`.
 `tests/contracts/git_system_device.rv` includes the lowered `ready` body in
 separate modules to isolate its cached results, including failures. The
 optional linked check needs the Linux libgit2 1.9 shared library. Run `python3 tools/contracts.py stdlib.git_build --stage 2 --sdk-coverage` to measure the offline build recipe and `python3 tests/sdk/vendor_sources.py` to check its archive and patched source pins. Run `python3 tests/sdk/git_layout.py` against the actual prepared headers.
+Run `python3 tools/contracts.py stdlib.aws_lc stdlib.aws_lc_build stdlib.crypto stdlib.hash stdlib.net_tls stdlib.https --stage 2 --sdk-coverage`
+for the AWS-LC adapter, build plan and consumers. The adapter fixture links
+the installed provider. Only the instrumented copy of the constant version
+accessor becomes a runtime function. `tests/sdk/vendor_sources.py` changes
+the source archive, CMake inputs, declarations and merged headers one at
+a time. `tests/sdk/direct_records.py build` checks the library and source
+bundle. Test both Windows architectures when changing CMake or assembly flags.
+
 The SQLite fixture measures the standalone SQL text copy token even when
 there is no system library. Lower the real command SDK driver for the linked
 test, overwrite the parameter before stepping and check empty strings and

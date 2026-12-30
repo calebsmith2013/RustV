@@ -19,6 +19,7 @@ from package_portable_release import HOSTS
 import sdk_packages
 import sqlite_source
 import prepare_libgit2
+import prepare_aws_lc
 import stdlib_progress
 import syntax_tables
 
@@ -91,6 +92,37 @@ with tempfile.TemporaryDirectory() as td:
                 prepare_libgit2.prepare(tree, build)
             archive.write_bytes(data)
 
+    # The provider only imports C, assembly, its build system and the universal declarations.
+    lc, bundled = prepare_aws_lc.prepare(ROOT, build)
+    assert prepare_libgit2.fingerprint(lc) == prepare_aws_lc.TREE
+    assert (build / "aws_lc.id").read_text().strip() == lc.name
+    config = (ROOT / "stdlib/aws_lc_driver/configuration.txt").read_text().strip()
+    assert (build / "aws_lc.conf").read_text().strip() == config
+    assert list(lc.rglob("*.rs")) == [lc / "provider/src/universal_crypto.rs"]
+    assert not list(lc.rglob("Cargo.toml"))
+    assert {p.name for p in bundled} == {prepare_aws_lc.ARCHIVE, "NOTICE.txt", "LICENSE", "LICENSE.aws-lc", "SHA256SUMS"}
+    for line in (build / "sources/aws-lc/SHA256SUMS").read_text().splitlines():
+        expected, name = line.split("  ")
+        assert vendor_sdk.sha256(build / "sources/aws-lc" / name) == expected
+    stamp = (lc / "provider/CMakeLists.txt").stat().st_mtime_ns
+    assert prepare_aws_lc.prepare(ROOT, build, bundle=False) == (lc, [])
+    assert (lc / "provider/CMakeLists.txt").stat().st_mtime_ns == stamp
+    for file in ("provider/CMakeLists.txt", "provider/src/universal_crypto.rs",
+                 "provider/aws-lc/crypto/CMakeLists.txt", "headers/openssl/boringssl_prefix_symbols.h"):
+        data = (lc / file).read_bytes()
+        (lc / file).write_bytes(data + b"changed")
+        with rejected("modified AWS-LC build inputs"):
+            prepare_aws_lc.prepare(ROOT, build)
+        (lc / file).write_bytes(data)
+    with tempfile.TemporaryDirectory(dir=build) as temp:
+        relative = Path("stdlib/aws_lc_driver") / prepare_aws_lc.ARCHIVE
+        path = Path(temp) / relative
+        path.parent.mkdir(parents=True)
+        data = (ROOT / relative).read_bytes()
+        path.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        with rejected("modified AWS-LC source archive"):
+            prepare_aws_lc.prepare(Path(temp), build)
+
     engine = build / "sqlite3.c"
     sqlite_source.prepare(build)
     assert vendor_sdk.sha256(engine) == sqlite_source.SOURCE
@@ -159,6 +191,8 @@ with tempfile.TemporaryDirectory() as td:
                 "rustls-native-certs", "openssl-probe", "security-framework", "schannel",
                 "webpki-root-certs", "webpki-roots"}
     assert "rustls" in resolved and resolved.isdisjoint(verifier)
+    assert "aws-lc-rs" in resolved
+    assert resolved.isdisjoint({"aws-lc-sys", "dunce", "cmake", "jobserver", "pkg-config", "r-efi"})
     assert resolved.isdisjoint({"rustix", "errno", "linux-raw-sys"})
     # Check the exact root data shared by the bundled TLS clients.
     assert hashlib.sha256((ROOT / "core/net/web_roots.bin").read_bytes()).hexdigest() == (

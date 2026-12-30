@@ -815,7 +815,7 @@ source files. Use [project settings](api/dotenv.md) for private values.
 
 Use [`rustv bundle`](application-bundles.md) to deliver an executable with assets, libraries and notices for the current host.
 
-`make compiler` builds the Rust seed, the compiler components written in RustV, and the host's standard libraries. Cargo uses the workspace lockfile under `stdlib/`. The Linux build needs GNU Make 4.3+, Git, Python 3.11+, rustc and Cargo from the same toolchain, a C compiler, an archiver, pkg-config, libc, OpenSSL and ALSA development files.
+`make compiler` builds the Rust seed, the compiler components written in RustV, and the host's standard libraries. Cargo uses the workspace lockfile under `stdlib/`. The Linux build needs GNU Make 4.3+, Git, Python 3.11+, rustc and Cargo from the same toolchain, a C compiler, an archiver, CMake 3.15 or newer, pkg-config, libc, OpenSSL and ALSA development files.
 
 Games can use [Lantern music](lantern-music.md) and the [RustV-SDL audio converter](sdl.md#convert-recorded-audio) directly. The build compiles the synthesizer in [core/audio/sound.rv](../core/audio/sound.rv) for each target and verifies the [SDL implementation](sdl.md#build-from-source) in native Lantern packages.
 
@@ -830,6 +830,14 @@ The full SDK checks the pinned libgit2, libssh2 and zlib source archives and app
 For custom Unix builds, set `OPENSSL_DIR` or supply `OPENSSL_INCLUDE_DIR` and `OPENSSL_LIB_DIR` separately. The builder also checks the target-qualified names and native pkg-config paths. The macOS builder looks for Homebrew OpenSSL 3. Windows uses platform cryptography and WinHTTP. Programs using `std git` need no changes. Native code using a private `libgit2_sys` dependency must supply its own crate and engine.
 
 [Checkout patch](../tools/patches/libgit2-worktree-mode.patch) · [SSH trust-file patch](../tools/patches/libgit2-known-hosts.patch)
+
+### Build the native TLS provider
+
+The full and portable SDK builders verify the pinned [AWS-LC sources](../stdlib/aws_lc_driver/NOTICE.txt) and use CMake to build the static provider for `rustls`. The SDK supplies prefixed declarations and the x64 Windows assembly objects. Building an application with a prebuilt SDK needs no CMake, Go, Perl or NASM for this library.
+
+For a source build, put CMake on `PATH` or set `CMAKE` to the executable. MSVC builds use Ninja and the Visual Studio C++ tools for the target. Arm64 MSVC builds use clang-cl. For a custom target, set `CMAKE_TOOLCHAIN_FILE` or supply the tools separately with `CC`, `AR` and `RANLIB`. You can append an underscore and the target triple with hyphens replaced by underscores to each variable name. For Android, set `ANDROID_NDK_HOME` to the NDK and `ANDROID_PLATFORM` to the target API.
+
+Programs using the RustV crypto and TLS APIs need no changes. The local `aws-lc-sys` package implements the bindings used by the SDK. Native integrations that need additional features of the upstream package must supply their own dependency and use compatible symbol prefixes.
 
 `rustv1 build program.rv -o program` emits the application as Rust and invokes rustc. Runtime, Lantern and standard module implementations are already compiled. Programs pay for native code generation, applicable generic instantiations and linking. A standard-only build can run offline with the SDK and matching host Rust toolchain. Playback uses a separate precompiled library so a WAV converter can run without opening a sound device.
 

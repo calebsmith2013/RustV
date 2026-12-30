@@ -16,6 +16,7 @@ import cargo_build
 import contract_sites
 import docs_api
 import prepare_libgit2
+import prepare_aws_lc
 import sqlite_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,6 +81,7 @@ SYSTEM_ADAPTERS = {stem + ".rs": path.relative_to(ROOT).as_posix()
 # The Git startup check is shared by the engine rlib and developer
 # kit. The system fixture reaches both startup errors and success.
 STANDALONE_OUTPUTS = {"host_git_system.rs", "rustv_git.rs", "git_build.rs", "rustv_git_build.rs",
+                      "aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs",
                        "sqlite_build.rs", "rustv_sqlite_build.rs", "native_archive.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
 
@@ -121,6 +123,7 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   "stdlib/runtime/", "stdlib/prelude/", "stdlib/lib.rv", "stdlib/sdk.rv",
                   "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
                   "tools/sqlite_build.rv", "tools/native_archive.rv", "tools/git_build.rv",
+                  "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/",
                   # The test targets live beside their library. Count only
                   # production inputs used by the portable SDK.
                   *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))
@@ -329,7 +332,7 @@ def inputs(root=ROOT):
         cwd=root, env=worker_environment(os.environ), input="contract-sources: ; @:\n", text=True)
     targets = {name for row in re.findall(r"^(?:CORE_MODULES|SDK_SUPPORT) := (.+)", database, re.M)
                for name in row.split()}
-    rules = dict(re.findall(r"^(build/\w+\.rs): (.*)$", database, re.M))
+    rules = dict(re.findall(r"^(build/[\w-]+\.rs): (.*)$", database, re.M))
     if not targets:
         raise ValueError("No generated SDK modules in Makefile")
     for target in sorted(targets):
@@ -686,6 +689,8 @@ def compile_sdk(sdk, stage, root=ROOT):
     key = hashlib.sha256()
     key.update(bytes.fromhex(sqlite_source.SOURCE))
     key.update(bytes.fromhex(prepare_libgit2.TREE))
+    key.update(bytes.fromhex(prepare_aws_lc.TREE))
+    key.update(hashlib.sha256((root / "stdlib/aws_lc_driver/configuration.txt").read_bytes()).digest())
     for file in sorted(sdk.glob("*.rs")):
         key.update(file.name.encode())
         key.update(hashlib.sha256(file.read_bytes()).digest())
@@ -703,6 +708,7 @@ def compile_sdk(sdk, stage, root=ROOT):
                     raise
     sqlite_source.prepare(source, root / "stdlib/sqlite_driver/sqlite3.c.xz")
     prepare_libgit2.prepare(root, source, bundle=False)
+    prepare_aws_lc.prepare(root, source, bundle=False)
     # Cargo reads the small include wrapper next to the workspace.
     # Refuse to mix a changed wrapper with frozen generation inputs.
     wrapper = Path("bootstrap/native_build.rs")

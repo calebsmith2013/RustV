@@ -399,6 +399,11 @@ assert "host_git_system.rs" in contract_coverage.STANDALONE_OUTPUTS
 assert outputs["rustv_git.rs"] == ["stdlib/git_driver/lib.rv"]
 assert outputs["rustv_git_build.rs"] == ["tools/git_build.rv"]
 assert outputs["git_build.rs"] == ["core/system/native_tools.rv", "core/git/git_build.rv"]
+assert outputs["aws_lc_build.rs"] == ["core/system/native_tools.rv", "core/system/aws_lc_build.rv"]
+assert outputs["aws_lc_errors.rs"] == ["core/system/aws_lc_errors.rv"]
+assert outputs["aws-lc-sys.rs"] == ["stdlib/aws_lc_driver/lib.rv"]
+assert outputs["aws-lc-sys_build.rs"] == ["tools/aws_lc_build.rv"]
+assert {"aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert {"git_build.rs", "rustv_git.rs", "rustv_git_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert {"native_archive.rs", "rustv_sqlite_build.rs", "sqlite_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["http_component.rs"] == ["stdlib/http_component.rv"]
@@ -1888,6 +1893,7 @@ fn main() {
     probe = work / "measured"
     probe.mkdir()
     with patch.object(contract_coverage, "CACHE", work), \
+            patch.object(contract_coverage.prepare_aws_lc, "prepare", return_value=(work, [])), \
             patch.object(contract_coverage.prepare_libgit2, "prepare", return_value=(work, [])), \
             patch.object(subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, ["cargo"])) as cargo:
         try:
@@ -2169,6 +2175,8 @@ fn test_fixed() -> bool { "trials(" != "" }
                  Path("bootstrap/native_build.rs"), Path("tools/sqlite_build.rv"), Path("tools/native_archive.rv"),
                  Path("stdlib/sqlite_driver/sqlite3.c.xz"),
                  Path("tools/git_build.rv"),
+                 Path("tools/aws_lc_build.rv"), Path("stdlib/aws_lc_driver/aws-lc.tar.xz"),
+                 Path("stdlib/aws_lc_driver/configuration.txt"),
                  *(p.relative_to(ROOT) for p in contract_coverage.prepare_libgit2.inputs(ROOT)),
                  *(p.relative_to(ROOT) for p in sorted((ROOT / "tools/native").glob("*.rv")))]
     assert Path("tools/native/lower.rv") in generator
@@ -2339,7 +2347,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert sources["executed"] == 2 and note in sources["shared"]
     # Standalone provider files have their own probes. Registering a
     # probe must never count as executing the provider.
-    for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.platform_verifier", "stdlib.service_providers"):
+    for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.aws_lc", "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
             assert bodies and bodies <= set(sources["missing"])
@@ -2611,7 +2619,10 @@ impl<T: Writer> Writer for Buffer<T> {
     git_helpers = {"core/git/git_build.rv/" + name
                    for name in contract_coverage.definitions(frozen / "core/git/git_build.rv")}
     assert git_helpers and git_helpers <= set(adapters["sources"]["missing"])
-    assert set(adapters["library"]["untouched"]) == archive_helpers | board_helpers | recipe | git_helpers
+    lc_helpers = {f"core/system/{stem}.rv/{name}" for stem in ("aws_lc_build", "aws_lc_errors")
+                  for name in contract_coverage.definitions(frozen / f"core/system/{stem}.rv")}
+    assert lc_helpers and lc_helpers <= set(adapters["sources"]["missing"])
+    assert set(adapters["library"]["untouched"]) == archive_helpers | board_helpers | recipe | git_helpers | lc_helpers
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.
