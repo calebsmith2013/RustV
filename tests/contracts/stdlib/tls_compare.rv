@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn compare_trial(int index) -> result<unit>;
+
+fn test_tls_compare() -> result<unit> {
+    trials(|n| {
+        test.equal(compare_trial(0),ok(()));
+        test.equal(compare_trial(n),ok(()));
+        test.equal(compare_trial(96),ok(()));
+        ok(())
+    })
+}

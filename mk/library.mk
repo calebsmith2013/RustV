@@ -319,6 +319,8 @@ build/pki_containers.rs: stdlib/pki_types/containers.rv
 PACKAGE_ADAPTERS += build/rustls-pki-types.rs build/pki_server.rs build/pki_bundle.rs build/pki_alg_id.rs build/pki_containers.rs
 build/zeroize.rs: stdlib/secret_memory/lib.rv
 PACKAGE_ADAPTERS += build/zeroize.rs
+build/subtle.rs: stdlib/tls_compare/lib.rv
+PACKAGE_ADAPTERS += build/subtle.rs
 build/untrusted.rs: stdlib/byte_input/lib.rv
 PACKAGE_ADAPTERS += build/untrusted.rs
 build/aws-lc-sys.rs: stdlib/aws_lc_driver/lib.rv

@@ -184,6 +184,7 @@ PACKAGE_SUPPORT = {
     "pki_alg_id": "stdlib/pki_types/alg_id.rv",
     "pki_containers": "stdlib/pki_types/containers.rv",
     "zeroize": "stdlib/secret_memory/lib.rv",
+    "subtle": "stdlib/tls_compare/lib.rv",
     "untrusted": "stdlib/byte_input/lib.rv",
     "aws-lc-sys": "stdlib/aws_lc_driver/lib.rv",
     "aws-lc-sys_build": "tools/aws_lc_build.rv",

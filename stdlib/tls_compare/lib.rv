@@ -1,0 +1,37 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Rustls compares public-length byte strings in the TLS handshake.
+// Always delegate nonempty, equal-length inputs to the linked provider.
+#[derive(Clone,Copy,Debug)]
+#[repr(transparent)]
+pub struct Choice(bool);
+
+impl Choice {
+    // Expose the bit in the form expected by the host trait.
+    pub fn unwrap_u8(&self) -> u8 { self.0 as u8 }
+}
+
+impl From<Choice> for bool {
+    // The caller decides when to disclose the result.
+    fn from(Choice value) -> Self { value.0 }
+}
+
+pub trait ConstantTimeEq {
+    // Both public lengths must agree before a content comparison.
+    fn ct_eq(&self, &Self other) -> Choice;
+
+    // Invert only the final verdict.
+    fn ct_ne(&self, &Self other) -> Choice { Choice(!self.ct_eq(other).0) }
+}
+
+impl ConstantTimeEq for [u8] {
+    // Empty slices do not have to refer to readable storage. Each
+    // nonempty slice supplies exactly the public number of bytes.
+    fn ct_eq(&self, &Self other) -> Choice {
+        if self.len()!=other.len() { return Choice(false); }
+        if self.is_empty() { return Choice(true); }
+        Choice(unsafe {
+            aws_lc_sys::CRYPTO_memcmp(self.as_ptr().cast(),other.as_ptr().cast(),self.len())==0
+        })
+    }
+}

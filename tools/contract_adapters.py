@@ -47,6 +47,7 @@ SYSTEM_GIT = "stdlib.git_system"
 SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
+TLS_COMPARE = "stdlib.tls_compare"
 SECRET_MEMORY = "stdlib.secret_memory"
 PKI = "stdlib.pki_types"
 SQLITE_DRIVER = "stdlib/sqlite_driver/lib.rv"
@@ -97,6 +98,7 @@ DEVICES = {
     PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
+    TLS_COMPARE: "tls_compare_device",
     SECRET_MEMORY: "secret_memory_device",
     PKI: "pki_device",
     WIN_HOST: "windows_host_device", CONNECT: "connect_device",
@@ -143,6 +145,7 @@ HOST = {
     SYSTEM_SQLITE: "tests/contracts/sqlite_system_fixture.rv",
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
+    TLS_COMPARE: "tests/contracts/tls_compare_fixture.rv",
     SECRET_MEMORY: "tests/contracts/secret_memory_fixture.rv",
     PKI: "tests/contracts/pki_fixture.rv",
     GIT_EXPORTS: "tests/contracts/git_export_fixture.rv",
@@ -252,6 +255,7 @@ SOURCES = {
     SYSTEM_SQLITE: {"sqlite_system.rs": "stdlib/sqlite_driver/system.rv"},
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
+    TLS_COMPARE: {"subtle.rs": "stdlib/tls_compare/lib.rv"},
     SECRET_MEMORY: {"zeroize.rs": "stdlib/secret_memory/lib.rv"},
     PKI: {"rustls-pki-types.rs": "stdlib/pki_types/lib.rv",
           "pki_server.rs": "stdlib/pki_types/server.rv",
@@ -898,7 +902,7 @@ def build(work, root, driver, suite, timeout, env, measured):
         features = ["--cfg", 'feature="full"'] if name == WINDOWS_FILES else []
         if name == PLATFORM:
             features.extend(("--extern", f"rustls={dependency(sdk, 'rustls')}"))
-        if name in (AWS_LC, PKI):
+        if name in (AWS_LC, PKI, TLS_COMPARE):
             features.extend(("--extern", f"aws_lc_sys={dependency(sdk, 'aws_lc_sys')}"))
         if name == PKI:
             features.extend(("--extern", f"zeroize={dependency(sdk, 'zeroize')}"))

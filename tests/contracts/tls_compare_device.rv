@@ -1,0 +1,29 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+mod adapter { include!("subtle.rs"); }
+use adapter::ConstantTimeEq;
+
+// Test exact borrowed ranges, including odd alignments. Lengths are
+// public. Every possible mismatch offset must reject the full input.
+pub async fn rv_compare_trial(int index) -> result<(),text> {
+    let len = (index%97) as usize;
+    let mut data = vec![0u8;len+2];
+    for (i,b) in data.iter_mut().enumerate() {
+        *b=(index as u8).wrapping_add(i as u8);
+    }
+    let left = &data[1..len+1];
+    let mut right = left.to_vec();
+    let equal: bool = ConstantTimeEq::ct_eq(left,&right).into();
+    assert!(equal);
+    assert_eq!(left.ct_ne(&right).unwrap_u8(),0);
+    for i in 0..len {
+        right[i]^=1;
+        assert_eq!(left.ct_eq(&right).unwrap_u8(),0);
+        assert!(bool::from(left.ct_ne(&right)));
+        right[i]^=1;
+    }
+    right.push(0);
+    assert!(!bool::from(left.ct_eq(&right)));
+    assert!(!bool::from(right.as_slice().ct_eq(left)));
+    ok(())
+}

@@ -57,6 +57,12 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 
 ## Native TLS provider
 
+`stdlib/tls_compare/lib.rv` supplies Rustls with the byte-slice
+`ConstantTimeEq` interface. The TLS caller provides public lengths.
+Only empty or differently sized slices bypass AWS-LC `CRYPTO_memcmp`.
+The hosted adapter implements the comparison and result conversions
+needed here. Keep other uses of constant-time operations separate.
+
 `stdlib/secret_memory/lib.rv` implements the `zeroize` surface used by
 the SDK's TLS stack. Keep volatile writes and the compiler fence. A byte
 vector must clear its spare capacity before resetting its length. Replacing

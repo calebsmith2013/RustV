@@ -4253,6 +4253,11 @@ After `make build/zeroize.rs` inspect optimized output with
 `rustc --edition=2021 --crate-type=lib --emit=llvm-ir -O build/zeroize.rs -o build/wipe.ll`.
 Check for volatile zero stores and a compiler fence in the wipe function.
 
+Check `stdlib.tls_compare` and `stdlib.net_tls` with `tools/contracts.py --stage 2 --sdk-coverage`.
+`tests/contracts/tls_compare_device.rv` checks empty, unequal and unaligned
+inputs and changes every byte in turn. These functional checks do not
+measure timing. Keep the actual comparison in the cryptographic provider.
+
 The SQLite fixture measures the standalone SQL text copy token even when
 there is no system library. Lower the real command SDK driver for the linked
 test, overwrite the parameter before stepping and check empty strings and

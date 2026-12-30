@@ -97,6 +97,11 @@ saw_provider = False
 compiled = set()
 host = sdk_packages.HostLibraries(direct)
 binding_paths = {path: name for name, path in bindings.items()}
+# Cargo must resolve the TLS adapters to the same local implementations
+# that we ship and measure. A registry package with the same name is not
+# an equivalent input.
+tls_sources = {name.replace("-", "_"): root / sdk_packages.PACKAGE_SUPPORT[name]
+               for name in ("rustls-pki-types", "untrusted", "zeroize", "subtle")}
 for line in subprocess.check_output(command, text=True, env=env).splitlines():
     event = json.loads(line)
     if event["reason"] == "compiler-artifact":
@@ -107,12 +112,9 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
         if manifest.parent.parent != build / "registry":
             if not (manifest.is_relative_to(root / "stdlib") or manifest == root / "native/Cargo.toml"):
                 raise RuntimeError(f"unexpected SDK dependency source: {manifest}")
-        if event["target"]["name"] == "rustls_pki_types" and manifest != root / "stdlib/pki_types/Cargo.toml":
-            raise RuntimeError("Cargo compiled an unexpected TLS certificate adapter")
-        if event["target"]["name"] == "zeroize" and manifest != root / "stdlib/secret_memory/Cargo.toml":
-            raise RuntimeError("Cargo compiled an unexpected TLS memory guard")
-        if event["target"]["name"] == "untrusted" and manifest != root / "stdlib/byte_input/Cargo.toml":
-            raise RuntimeError("Cargo compiled an unexpected TLS input reader")
+        target = event["target"]["name"]
+        if target in tls_sources and manifest != tls_sources[target].with_name("Cargo.toml"):
+            raise RuntimeError(f"Cargo compiled an unexpected TLS adapter for {target}: {manifest}")
         if event["target"]["name"] == "aws_lc_sys":
             if manifest != root / "stdlib/aws_lc_driver/Cargo.toml":
                 raise RuntimeError("Cargo compiled an unexpected AWS-LC adapter")
@@ -122,7 +124,6 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
                 raise RuntimeError("Cargo compiled an unexpected Git driver")
             saw_git = True
         for file in map(Path, event["filenames"]):
-            target = event["target"]["name"]
             if target in sdk_packages.WORKSPACE and file.suffix == ".rlib":
                 dest = sdk / "packages" / f"lib{target}.rlib"
                 dest.parent.mkdir(exist_ok=True)

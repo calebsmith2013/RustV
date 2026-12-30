@@ -1,0 +1,15 @@
+[package]
+name = "subtle"
+version = "2.6.1+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[dependencies]
+aws-lc-sys = { path = "../aws_lc_driver" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

@@ -214,6 +214,9 @@ def source_inputs():
             if name == "zeroize":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/secret_memory/lib.rv"]
+            if name == "subtle":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/tls_compare/lib.rv"]
             if name == "untrusted":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/byte_input/lib.rv"]
