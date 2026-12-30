@@ -729,6 +729,22 @@ impl Document {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn binding_index(&self, name: &str, at: usize) -> Option<u64> {
+        scanner::rv_editor_binding_at(
+            self.definitions.len() as u64, |i| {
+                let def = &self.definitions[i as usize];
+                (def.kind as u64, def.name == name)
+            }, |i| self.visible(&self.definitions[i as usize], at),
+        )
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn binding_at(&self, name: &str, i: usize) -> Option<&Definition> {
+        self.definitions.get(self.binding_index(name, i)? as usize)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn binding_at(&self, name: &str, i: usize) -> Option<&Definition> {
         self.definitions
             .iter()
@@ -736,6 +752,15 @@ impl Document {
             .find(|d| d.kind == 13 && d.name == name && self.visible(d, i))
     }
 
+    #[cfg(rv_scanner)]
+    pub fn associated(&self, def: &Definition) -> bool {
+        scanner::rv_editor_associated(
+            def.kind as u64, def.index as u64, def.limit as u64, |i| self.word(i as usize).to_owned(),
+            |start| super::super::signatures::receiver_width(&self.names[start as usize..]) as u64,
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn associated(&self, def: &Definition) -> bool {
         if def.kind != 6 { return false; }
         let Some(open) = (def.index + 1..def.limit).find(|&i| self.word(i) == "(") else {
@@ -750,6 +775,17 @@ impl Document {
 
     // A package key and its local alias may have the same spelling.
     // Only the name after 'as' and uses of it belong to an alias rename.
+    #[cfg(rv_scanner)]
+    pub fn explicit_alias(&self, i: usize) -> bool {
+        let name = self.word(i);
+        self.local_imports.iter().any(|(&pos, alias)| {
+            name == alias && scanner::rv_editor_explicit_alias(
+                i as u64, pos as u64, |at| self.word(at as usize).to_owned(),
+            )
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn explicit_alias(&self, i: usize) -> bool {
         let name = self.word(i);
         self.local_imports.iter().any(|(&pos, alias)| {
@@ -758,6 +794,26 @@ impl Document {
         })
     }
 
+    #[cfg(rv_scanner)]
+    pub fn key(&self, i: usize) -> Option<Key> {
+        use scanner::rv_EditorName as Name;
+        if !identifier(self.word(i)) { return None; }
+        let key = scanner::rv_editor_document_key(
+            i as u64, self.namespace.clone(), |i| self.word(i as usize).to_owned(),
+            |i| self.local_imports.get(&(i as usize)).cloned(),
+            |name| self.imports.get(&name).cloned(),
+            |i| self.definitions.iter().position(|def| def.index == i as usize).map(|n| n as u64),
+            |name, i| self.binding_index(&name, i as usize),
+        )?;
+        Some(match key {
+            Name::v_Definition(pos) => self.definitions.get(pos as usize)?.key.clone(),
+            Name::v_Module(name) => Key::Module(name),
+            Name::v_Item(ns, name) => Key::Item(ns, name),
+            Name::v_Api(name) => Key::Api(name),
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn key(&self, i: usize) -> Option<Key> {
         let name = self.word(i);
         if !identifier(name) {
@@ -957,6 +1013,20 @@ impl Index {
         })
     }
     // Implementations of exported traits are public without a second pub.
+    #[cfg(rv_scanner)]
+    pub fn public(&self, doc: &Document, def: &Definition) -> bool {
+        scanner::rv_editor_exported(def.public, || {
+            let Key::Method(ns, owner, _) = &def.key else { return None; };
+            let key = match doc.contracts.get(&def.index) {
+                Some(pos) => doc.key(*pos)?,
+                None => Key::Item(ns.clone(), owner.clone()),
+            };
+            let (_, item) = self.find(&key)?;
+            Some((item.kind as u64, item.public))
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn public(&self, doc: &Document, def: &Definition) -> bool {
         if def.public {
             return true;
@@ -971,6 +1041,21 @@ impl Index {
         key.and_then(|key| self.find(&key))
             .is_some_and(|(_, item)| item.public && item.kind == 11)
     }
+
+    #[cfg(rv_scanner)]
+    pub fn variant_owner(&self, doc: &Document, i: usize) -> Option<TraitName> {
+        let pos = scanner::rv_editor_variant_start(
+            i as u64, |i| doc.word(i as usize).to_owned(),
+            |i| super::features::type_arguments_start(doc, i as usize).map(|n| n as u64),
+        )?;
+        let key = self.declared_type(doc, pos as usize, 0)?;
+        scanner::rv_editor_variant_owner(doc.namespace.clone(), key, |ns, ty| {
+            let (_, owner) = self.find(&Key::Item(ns, ty))?;
+            Some((owner.kind as u64, owner.public))
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn variant_owner(&self, doc: &Document, i: usize) -> Option<(String, String)> {
         if i < 3 || doc.word(i - 2) != ":" || doc.word(i - 1) != ":" {
             return None;
