@@ -316,6 +316,9 @@ fn test_editor_field_receiver() -> result<unit> {
         test.equal(receiver(["v","="],0,some(0),missing),none::<text>());
         test.equal(receiver(["v","=","f","(",")","?"],0,some(0),some(5)),some(ty));
         test.equal(receiver(["f","(",")"],2,missing,missing),some("result"));
+        let typed=["f",":",":","<","list","<",ty,">",">","(",")","?"];
+        test.equal(receiver(typed,11,missing,missing),some(ty));
+        test.equal(receiver(["f","<",ty,">","(",")"],5,missing,missing),none::<text>());
         test.equal(receiver(["shadow","(",")"],2,missing,missing),none::<text>());
         test.equal(receiver(["absent","(",")"],2,missing,missing),none::<text>());
         test.equal(receiver(["later","(",")","?"],3,missing,missing),none::<text>());

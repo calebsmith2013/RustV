@@ -2,6 +2,14 @@
 
 For the native RustV IDE, its language server client and project review workflow see [RustV Studio](studio.md).
 
+## Check generic receivers
+
+Exercise `editor_arguments` through the receiver callbacks with a complete
+`f::<T>()`. A bare `f()` skips that callback. The tests in `editor_calls`,
+`editor_types` and `editor_fragments` check library fields, project aliases
+and method calls respectively. Run Test Lab's `--verify-checks compiler`
+on the measured report to check each reference in its own input trials.
+
 ## Include the review checklist and provider notice
 
 The contract guide links to `tools/test_lab/checks.tsv` and the toolchain

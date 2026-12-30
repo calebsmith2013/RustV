@@ -205,6 +205,8 @@ fn test_editor_partial_fields() -> result<unit> {
         };
         let words=["item",".","result"];
         test.equal(field(["item",".","result","(",")"],"",some((name,true))),none::<EditorKey>());
+        let called=["item",".","result",":",":","<",name,">","(",")"];
+        test.equal(field(called,"",some((name,true))),none::<EditorKey>());
         test.equal(field(words,"",none()),none::<EditorKey>());
         test.equal(field(words,"?[",some(("option<T>",true))),some(EditorKey::Item("item","@task.Slot:[")));
         test.equal(field(words,"",some((name,true))),some(EditorKey::Api(name)));
