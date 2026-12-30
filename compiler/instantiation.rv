@@ -54,25 +54,34 @@ fn instance_parameter(int slot, int count, fn(int) -> int read) -> int {
     read(slot)
 }
 
-// A leaf has no pending children. Keep ID zero distinct from a request
-// to visit a named or composite type.
-fn instance_leaf(TypeShape shape, int slots, fn(int) -> int read,
-                 mut fn(InstanceStep) -> int graph) -> option<int> {
+enum InstancePlan { Done(int), Children(text,bool,list<TypeShape>) }
+
+// Consume the parsed node once. The common scalar case needs neither a
+// catalog lookup nor a copy of the name for a second pattern match.
+fn instance_head(TypeShape shape, int slots, fn(int) -> int read,
+                 mut fn(InstanceStep) -> int graph) -> InstancePlan {
     match shape {
-        TypeShape::Opaque { some(0) }
-        TypeShape::Scalar(name) { some(graph(InstanceStep::Atom(name))) }
-        TypeShape::Length(name) { some(graph(InstanceStep::Atom(name))) }
-        TypeShape::Infer { some(graph(InstanceStep::Fresh)) }
-        TypeShape::Parameter(slot) { some(instance_parameter(slot,slots,read)) }
+        TypeShape::Opaque { InstancePlan::Done(0) }
+        TypeShape::Scalar(name) { InstancePlan::Done(graph(InstanceStep::Atom(name))) }
+        TypeShape::Length(name) { InstancePlan::Done(graph(InstanceStep::Atom(name))) }
+        TypeShape::Infer { InstancePlan::Done(graph(InstanceStep::Fresh)) }
+        TypeShape::Parameter(slot) { InstancePlan::Done(instance_parameter(slot,slots,read)) }
         TypeShape::Associated(slot,name) {
             let owner = instance_parameter(slot,slots,read);
-            some(graph(InstanceStep::Project(owner,name)))
+            InstancePlan::Done(graph(InstanceStep::Project(owner,name)))
         }
-        _ { none() }
+        TypeShape::Named(name,parts) { InstancePlan::Children(name,true,parts) }
+        TypeShape::Composite(name,parts) { InstancePlan::Children(name,false,parts) }
     }
 }
 
-enum InstancePlan { Done(int), Children(text,bool,list<TypeShape>) }
+// Only validated leaf rows and direct substitutions use this projection.
+fn instance_id(InstancePlan item) -> int {
+    match item {
+        InstancePlan::Done(id) { id }
+        InstancePlan::Children(_,_,_) { 0 }
+    }
+}
 
 // A small term with leaf arguments fits entirely in InstanceParts.
 // Check the whole row before resolving any child. Even a single fresh
@@ -90,7 +99,7 @@ fn instance_row(text name, bool record, list<TypeShape> children, int slots,
         }
     }
     let parts = instance_parts(count,|i| {
-        option_unwrap_or(instance_leaf(children[i],slots,read,graph),0)
+        instance_id(instance_head(children[i],slots,read,graph))
     });
     if record { return InstancePlan::Done(graph(InstanceStep::Record(name,parts))); }
     InstancePlan::Done(graph(InstanceStep::Term(name,parts)))
@@ -100,18 +109,19 @@ fn instance_alias(text name, list<TypeShape> parts, int arity, TypeShape body,
                   int slots, fn(int) -> int read, mut fn(InstanceStep) -> int graph) -> int {
     let some((kind,fields)) = direct_instance(arity,parts,body)
         else { return graph(InstanceStep::Expand(TypeShape::Named(name,parts))); };
-    let args = [for item in parts { option_unwrap_or(instance_leaf(item,slots,read,graph),0) }];
+    let args = [for item in parts { instance_id(instance_head(item,slots,read,graph)) }];
     let ids = instance_parts(list_len(fields),|i| {
-        option_unwrap_or(instance_leaf(fields[i],list_len(args),|j| args[j],graph),0)
+        instance_id(instance_head(fields[i],list_len(args),|j| args[j],graph))
     });
     graph(InstanceStep::Term(kind,ids))
 }
 
-fn instance_plan(TypeShape node, int slots, fn(int) -> int read,
+fn instance_plan(InstancePlan head, int slots, fn(int) -> int read,
                  fn(text) -> InstanceSource lookup, mut fn(InstanceStep) -> int graph) -> InstancePlan {
-    match node {
-        TypeShape::Composite(name,parts) { instance_row(name,false,parts,slots,read,graph) }
-        TypeShape::Named(name,parts) {
+    match head {
+        InstancePlan::Done(id) { InstancePlan::Done(id) }
+        InstancePlan::Children(name,named,parts) {
+            if !named { return instance_row(name,false,parts,slots,read,graph); }
             match lookup(name) {
                 InstanceSource::Unknown { InstancePlan::Done(0) }
                 InstanceSource::Record { instance_row(name,true,parts,slots,read,graph) }
@@ -120,16 +130,16 @@ fn instance_plan(TypeShape node, int slots, fn(int) -> int read,
                 }
             }
         }
-        _ { InstancePlan::Done(option_unwrap_or(instance_leaf(node,slots,read,graph),0)) }
     }
 }
 
 // Specialize the parsed declaration in source order. Allocate a stack only
 // for nested or wide terms. The alias expander has its own
 // recursion checks and substitution budget.
-fn instantiate_type(TypeShape shape, int slots, fn(int) -> int read,
+fn instance_tree(InstancePlan head, int slots, fn(int) -> int read,
                     fn(text) -> InstanceSource lookup, mut fn(InstanceStep) -> int graph) -> int {
-    let mut plan = instance_plan(shape,slots,read,lookup,graph);
+    if let InstancePlan::Done(id) = head { return id; }
+    let mut plan = instance_plan(head,slots,read,lookup,graph);
     if let InstancePlan::Done(id) = plan { return id; }
     let mut work = list<InstanceTask>();
     let mut values = list<int>();
@@ -148,7 +158,8 @@ fn instantiate_type(TypeShape shape, int slots, fn(int) -> int read,
         while let some(task) = list_pop(work) {
             match task {
                 InstanceTask::Visit(node) {
-                    plan=instance_plan(node,slots,read,lookup,graph);
+                    let child = instance_head(node,slots,read,graph);
+                    plan=instance_plan(child,slots,read,lookup,graph);
                     break;
                 }
                 InstanceTask::Build(name,record,start) {
@@ -161,4 +172,9 @@ fn instantiate_type(TypeShape shape, int slots, fn(int) -> int read,
         }
         if list_len(work)==0 { return values[0]; }
     }
+}
+
+fn instantiate_type(TypeShape shape, int slots, fn(int) -> int read,
+                    fn(text) -> InstanceSource lookup, mut fn(InstanceStep) -> int graph) -> int {
+    instance_tree(instance_head(shape,slots,read,graph),slots,read,lookup,graph)
 }

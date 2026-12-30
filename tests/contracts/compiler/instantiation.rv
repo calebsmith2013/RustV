@@ -40,7 +40,7 @@ fn test_direct_instance() -> result<unit> {
     })
 }
 
-fn test_instance_leaf() -> result<unit> {
+fn test_instance_head() -> result<unit> {
     trials(|n| {
         let a = n%1000+1;
         let read = |i| a+i;
@@ -50,11 +50,18 @@ fn test_instance_leaf() -> result<unit> {
         let mut results = list<option<int>>();
         let mut steps = list<InstanceStep>();
         for node in nodes {
-            let id = instance_leaf(node,2,read,|step| {
+            let head = instance_head(node,2,read,|step| {
                 push(steps,step);
                 list_len(steps)
             });
-            push(results,id);
+            let id = instance_id(head);
+            if let InstancePlan::Done(actual) = head {
+                test.equal(actual,id);
+                push(results,some(id));
+            } else {
+                test.equal(id,0);
+                push(results,none());
+            }
         }
         test.equal(results,[some(0),some(1),some(2),some(3),some(a+1),some(4),some(5),none(),none()]);
         test.equal(steps,[InstanceStep::Atom("text"),InstanceStep::Atom("8"),InstanceStep::Fresh,
@@ -81,6 +88,7 @@ fn test_instantiate_type() -> result<unit> {
         let mut actions = list<InstanceStep>();
         let standalone = instantiate_type(next,2,read,lookup,|step| { push(actions,step); 0 });
         test.equal(standalone,a+1);
+        test.equal(instance_tree(InstancePlan::Done(a),2,read,lookup,|step| 0),a);
         let expanded = TypeShape::Named("Alias",[next]);
         let args = [TypeShape::Named("Unknown",[int_type]),TypeShape::Named("Alias",[next,int_type]),
                     TypeShape::Named("Leaf",[TypeShape::Infer,first]),expanded];
@@ -126,16 +134,16 @@ fn test_instance_plan() -> result<unit> {
             else { return err("wide row"); };
         test.equal((name,record,children),("N",true,[..parts,atom]));
         let nested = [TypeShape::Infer,leaf];
-        let InstancePlan::Children(_,_,saved) = instance_plan(TypeShape::Composite("tuple",nested),2,read,lookup,|step| { push(actions,step); list_len(actions) })
+        let InstancePlan::Children(_,_,saved) = instance_plan(InstancePlan::Children("tuple",false,nested),2,read,lookup,|step| { push(actions,step); list_len(actions) })
             else { return err("defer before allocating a variable"); };
         test.equal(saved,nested);
         let InstancePlan::Done(id) = instance_row("N",true,parts,2,read,|step| { push(actions,step); list_len(actions) })
             else { return err("inline record"); };
         test.equal(id,3);
-        let InstancePlan::Done(tag) = instance_plan(leaf,2,read,lookup,|step| { push(actions,step); list_len(actions) })
+        let InstancePlan::Done(tag) = instance_plan(InstancePlan::Children("Tag",true,[]),2,read,lookup,|step| { push(actions,step); list_len(actions) })
             else { return err("empty record"); };
         test.equal(tag,4);
-        let InstancePlan::Done(pair) = instance_plan(TypeShape::Named("Pair",[first]),2,read,lookup,|step| { push(actions,step); list_len(actions) })
+        let InstancePlan::Done(pair) = instance_plan(InstancePlan::Children("Pair",true,[first]),2,read,lookup,|step| { push(actions,step); list_len(actions) })
             else { return err("alias body"); };
         test.equal(pair,5);
         test.equal(instance_alias("Pair",[leaf],1,body,2,read,|step| { push(actions,step); list_len(actions) }),6);
