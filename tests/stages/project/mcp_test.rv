@@ -82,6 +82,23 @@ fn test_mcp_tools() -> result<unit> {
 
 // Exercise exactly the same result shape as a client that reads
 // structuredContent. Do not mix the legacy prefix and ranked pages.
+fn test_mcp_enum_usage() -> result<unit> {
+    let mut sdk=fixture_catalog().sdk;
+    let name="demo.Phase";
+    let signature="enum demo.Phase { Starting, Ready }";
+    put(sdk.types,name,signature);
+    let response=api_batch(sdk,json.parse("[\"demo.Phase\",\"demo.First\"]")?)?;
+    let code="fn label(demo.Phase value) -> text {\n    match value {\n"+
+        "        demo.Phase::Starting { \"Starting\" }\n        demo.Phase::Ready { \"Ready\" }\n    }\n}";
+    test.equal(json.decode_at::<text>(response,"/matches/0/example")?,code);
+    test.equal(json.decode_at::<text>(response,"/matches/0/signature")?,signature);
+    test.expect(is_none(json.pointer(response,"/matches/1/example")),"Record entries keep their previous shape");
+    test.equal(enum_example(name,"enum demo.Phase { Ready(int) }"),none::<text>());
+    test.equal(enum_example(name,"enum other.Phase { Ready }"),none::<text>());
+    test.expect(text_contains(lesson("basics")?.guide,"Type::Variant"),"Missing enum spelling");
+    ok(())
+}
+
 fn test_mcp_search() -> result<unit> {
     let catalog=fixture_catalog();
     let lookup=|q,offset,limit| json.decode::<ApiPage>(json.encode(search_api(catalog,q,offset,limit)?));

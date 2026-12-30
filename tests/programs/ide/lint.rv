@@ -17,6 +17,11 @@ fn test_lint_report_and_revision() -> result<unit> {
     let raw=json.encode_record([other,item])?;
     let result=lint_report(p,snapshot.stamps,raw)?;
     test.equal((result.count,list_len(result.issues)),(1,1));
+    let alias=LintItem(path_text(p.root)?+"/./main.rv",2,21,item.code,item.message,true);
+    let relative=LintItem("main.rv",2,21,item.code,item.message,true);
+    let alternate=lint_report(p,snapshot.stamps,json.encode_record([alias,other,relative])?)?;
+    test.equal((alternate.count,list_len(alternate.issues)),(1,1));
+    test.equal(alternate.issues[0].file,"main.rv");
     let finding=result.issues[0];
     test.equal((finding.span.start.line,finding.span.start.character),(1,21));
     let clean=editor_text(doc);

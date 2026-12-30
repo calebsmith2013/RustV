@@ -119,15 +119,15 @@ fn repair_draft(mut Studio s, EditReview review) -> result<Studio> {
     let source=unbox(review.version);
     if revision_text(s.editor,review.file)?!=source { return err("The tab changed. Reopen this edit."); }
     if s.chat.job!=0 || s.chat.mode!="Edit" { return err("Return to Edit when the chat is idle to draft a fix."); }
-    let selected=selected_edits(source,s.chat.changes[0],review.selected)?;
-    let edits=json.encode_record(Proposal(selected.summary,selected.edits))?;
+    let edits=repair_payload(source,s.chat.changes[0],review.selected)?;
     let mut draft=add_reference(s.chat,Reference("code","Unapplied replacements   ·   "+review.file,edits))?;
     draft=add_reference(draft,Reference("diagnostic","Compiler check   ·   "+review.file,unbox(review.check.report).details))?;
     let _=resolve_references(s.editor,draft.refs,review.file)?;
     draft.pinned=review.file;
     draft.grant=[];
     let note="Revise the selected replacements to address the compiler errors. The changes are still unapplied. "+
-        "Match every replacement against the current editor buffer and include the complete corrected edit. "+
+        "Check every selected change. One error can hide later errors in the same function. "+
+        "Match each replacement against the current editor buffer and return the complete corrected selection. "+
         "Leave unrelated pre-existing errors alone. If the fix needs another file, explain why in the summary.";
     let prompt=value("request");
     s=close_revision(s);

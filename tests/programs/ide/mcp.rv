@@ -84,6 +84,22 @@ fn test_mcp_transport_and_scope() -> result<unit> {
     ok(())
 }
 
+fn test_mcp_enum_examples() -> result<unit> {
+    let query=McpQuery("rustv_api","demo.Phase",0);
+    let record="{\"name\":\"demo.Phase\",\"signature\":\"enum demo.Phase { A }\",\"importLine\":\"use std demo;\",\"fields\":[]";
+    let item=mcp_api_item(json.parse(record+",\"example\":\"demo.Phase::A\"}")?,query.input,true)?;
+    let signature="use std demo;\n\nenum demo.Phase { A }";
+    test.equal(item.body,signature+"\n\n// Match a variant\ndemo.Phase::A");
+    test.equal(mcp_reference(query,item).body,item.body);
+    test.equal(mcp_api_item(json.parse(record+"}")?,query.input,true)?.body,signature);
+    for invalid in ["0","null","\"bad\\u0000end\""] {
+        test.expect(is_err(mcp_api_item(json.parse(record+",\"example\":"+invalid+"}")?,query.input,true)),"Invalid enum example");
+    }
+    let value=text_replace(record,"enum demo.Phase { A }","demo.Phase");
+    test.equal(mcp_api_item(json.parse(value+",\"example\":\"spurious\"}")?,query.input,true)?.body,"use std demo;\n\ndemo.Phase");
+    ok(())
+}
+
 fn test_mcp_ranked_results() -> result<unit> {
     let query=McpQuery("rustv_api","HTTP REQ",0);
     let raw="{\"isError\":false,\"structuredContent\":{\"offset\":0,\"total\":1,\"nextOffset\":null,"+

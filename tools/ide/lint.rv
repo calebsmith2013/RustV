@@ -56,6 +56,16 @@ fn lint_report(Project p, list<(text,fs.FileStamp)> stamps, text raw) -> result<
         if language(name)=="rustv" { map_set(members,path_text(fs.join(p.root,name))?,name); }
     }
     for item in records {
+        // Older drivers and launchers may spell an absolute path through
+        // a directory symlink. Only accept aliases of snapshot members.
+        // All reads and edits still use the checked project-relative name.
+        if !map_contains(members,item.path) && text.starts_with(item.path,"/") && text.ends_with(item.path,".rv") {
+            if let ok(resolved)=fs.canonical(path(item.path)) {
+                if let ok(key)=path_text(resolved) {
+                    if let some(member)=map_get(members,key) { map_set(members,item.path,member); }
+                }
+            }
+        }
         let some(name)=map_get(members,item.path) else { continue; };
         count+=1;
         if list_len(issues)>=PROBLEM_LIMIT { continue; }

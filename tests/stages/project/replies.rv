@@ -19,6 +19,7 @@ fn main() -> result<unit> {
         let some(id) = json.get(response, "id") else { return err("missing response id"); };
         if count >= list_len(expected) || json.int(id) != some(count + 1) ||
            !text_contains(line, expected[count]) { return err("unexpected tool response"); }
+        if count == 11 && !text_contains(line, "webapp.Status::Found") { return err("missing RustV match syntax"); }
         count += 1;
     }
     if count != list_len(expected) { return err("incomplete MCP session"); }

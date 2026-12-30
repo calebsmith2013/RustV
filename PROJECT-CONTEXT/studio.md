@@ -135,6 +135,9 @@ both the editor and terminal on a desktop keyboard.
   dirty, cancel the job on project switches and compare stamps in a worker
   before publishing. Keep compiler errors first under the Problems cap.
   `lint.rv` converts one-based scalar columns and checks project membership.
+  An absolute compiler path can contain a directory symlink. Resolve it
+  only on a miss and accept only canonical keys in the captured member
+  map. Keep using the original project-relative name for all reads.
   The CLI supplies fixability flags without replacement spans. Preview
   only verified edits through `refactor.rv` and preflight again at Apply.
   Run `make check-ide-desktop` for `tests/programs/ide/lint.rv` and
@@ -160,6 +163,9 @@ both the editor and terminal on a desktop keyboard.
   hand a snapshot to chat drafts without changing provider permissions.
   Preserve the inline `@name` until the original, unchanged draft receives
   a result. See `mentions.rv`, `chat_targets.rv` and `mcp_draft_checks`.
+  For an SDK enum, `mcp_api_item` preserves the optional match example
+  in the preview and snapshot. Older servers may omit it. Check the
+  highlighted variant with `mcp_completion_owners`.
   Keep the ordered API and guide snapshots in `McpPanel.picks`. The
   selection survives searches, never enters `IdleSdk` and stays separate
   from Environment and `@sdk`. In `mcp_send` validate the entire draft
@@ -449,7 +455,9 @@ both the editor and terminal on a desktop keyboard.
   Keep its request ID separate from `Service.query`. Invalidate on
   selection changes, stale open versions or server restarts. A repair
   draft attaches the selected substitutions and comparison as snapshots,
-  pins the target and clears remembered approval. Keep it unsent and
+  pins the target and clears remembered approval. `repair_payload` keeps
+  the summary only on a full selection. A narrower retry replaces both
+  attachments and preserves the typed prompt. Keep it unsent and
   preserve the original proposal. Keep the source and report boxed during
   polling and use bounded `issue_context` text for each side of the
   comparison. Test `test_edit_check_report` and

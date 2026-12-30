@@ -11,7 +11,7 @@ json struct SdkIndex(map<text,text> signatures, map<text,text> types, map<text,l
 struct SearchName(text name, text folded);
 struct Catalog(text version, bool project, list<text> calls, list<SearchName> names, SdkIndex sdk);
 ord struct CatalogMatch(int rank, text name);
-json struct ApiItem(text name, text signature, text importLine, list<text> fields);
+json sparse struct ApiItem(text name, text signature, text importLine, list<text> fields, option<text> example);
 json struct ApiPage(int total, int offset, option<int> nextOffset, list<ApiItem> matches);
 json struct ApiBatch(list<ApiItem> matches, list<text> missing);
 json struct ToolHints(bool readOnlyHint, bool destructiveHint, bool openWorldHint);
@@ -83,7 +83,7 @@ fn tool_list(bool project) -> result<json.Value> {
     let topics = json.parse("{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\",\"enum\":[\"basics\",\"errors\",\"projects\",\"environment\",\"testing\",\"web\",\"collections\"]}},\"additionalProperties\":false}")?;
     let mut definitions = [
         ToolDefinition("rustv_syntax", "Get a compact RustV guide and runnable example. Use web for query parsing and HTML, collections for lists and maps.", topics, hints),
-        ToolDefinition("rustv_api", "Read installed SDK signatures, imports and public fields. Prefer names for 1–8 exact names in one call. Use query for discovery, e.g. webapp query or trim (8 results). Use prefix for case-sensitive calls only (32). Follow nextOffset for more search results.", api, hints)
+        ToolDefinition("rustv_api", "Read SDK signatures, imports, public fields and enum match examples. Prefer names for 1–8 exact names in one call. Use query for discovery, e.g. webapp query or trim (8 results). Use prefix for case-sensitive calls only (32). Follow nextOffset for more search results.", api, hints)
     ];
     if project {
         push(definitions, ToolDefinition("project_environment",
@@ -96,7 +96,7 @@ fn tool_list(bool project) -> result<json.Value> {
 // same imports, error handling and test entry points as the local SDK.
 fn lesson(text topic) -> result<Lesson> {
     let guide = match topic {
-        "basics" { "Declare parameters as type then name. Bind immutable values with let or use let mut. Import with use std NAME and call NAME.function. A block's final expression returns its value." }
+        "basics" { "Declare parameters as type then name. Bind immutable values with let or use let mut. Import with use std NAME and call NAME.function. A block's final expression returns its value. Use Type::Variant and a block for each match arm. Omit arrows and commas between arms." }
         "errors" { "Use result<T> with ok or err. Propagate errors with ? inside a result function. Match option<T> with some and none." }
         "projects" { "Start with rustv new demo or rustv new --lib demo. RustV.toml selects the project. Use rustv check --fast, rustv test and rustv run from that directory. Use rustv --modules --json to inspect target availability." }
         "environment" { "Invite the user to configure values with rustv env. Resolve names locally with std dotenv. Never send credentials to an agent or store real values in a template." }
@@ -162,11 +162,23 @@ fn api_import(text name, list<text> packages) -> text {
     }
 }
 
+// A declaration lists the choices but does not show how to name or
+// match one. Generate the example from the same fieldless catalog entry.
+fn enum_example(text name, text signature) -> option<text> {
+    let body=text.strip_suffix(text.strip_prefix(signature,"enum "+name+" { ")?," }")?;
+    let mut code="fn label("+name+" value) -> text {\n    match value {\n";
+    for choice in text_split(body,", ") {
+        if !dotenv.valid_name(choice) { return none(); }
+        code+="        "+name+"::"+choice+" { \""+choice+"\" }\n";
+    }
+    some(code+"    }\n}")
+}
+
 fn api_item(SdkIndex sdk, text name) -> ApiItem {
     let signature=if let some(call)=map_get(sdk.signatures,name) { call }
         else { option_unwrap_or(map_get(sdk.types,name),name) };
     let fields=option_unwrap_or(map_get(sdk.fields,name),[]);
-    ApiItem(name,signature,api_import(name,sdk.packages),fields)
+    ApiItem(name,signature,api_import(name,sdk.packages),fields,enum_example(name,signature))
 }
 
 // Exact lookups are ordered, bounded and independent of search ranking.

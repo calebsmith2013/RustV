@@ -28,6 +28,20 @@ fn test_proposal_boundaries() -> result<unit> {
     ok(())
 }
 
+fn test_repair_selection_scope() -> result<unit> {
+    let src="title\nsubtitle\n";
+    let proposal=Proposal("Capitalize the heading",[Change("title\nsubtitle","Title\nsubtitle")]);
+    let full=validate_edits(src,proposal)?;
+    test.equal(repair_payload(src,full,[0])?,json.encode_record(proposal)?);
+    let old="headline\nsubtitle\n";
+    let first=Change("headline","Dashboard");
+    let mixed=validate_edits(old,Proposal("Add Dashboard and an excluded banner",[first,Change("subtitle","Unwanted")]))?;
+    test.equal(repair_payload(old,mixed,[0])?,json.encode_record(Proposal("Selected replacements only",[first]))?);
+    test.expect(is_err(repair_payload(old,mixed,[])),"An empty selection cannot be shared");
+    test.expect(is_err(repair_payload(src,mixed,[0])),"A changed target cannot be shared");
+    ok(())
+}
+
 fn test_review_after_typing() -> result<unit> {
     let src="a\nb\nc\n";
     let patch=validate_edits(src,Proposal("case",[Change("a","A"),Change("c","C")]))?;

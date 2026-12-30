@@ -44,6 +44,16 @@ fn selected_edits(text original, Revision proposed, list<int> selected) -> resul
     validate_edits(original,Proposal(proposed.summary,edits))
 }
 
+// The assistant's summary describes the whole proposal. When the
+// reviewer narrows the selection, that text can ask for excluded edits.
+fn repair_payload(text original, Revision proposed, list<int> selected) -> result<text> {
+    let checked=selected_edits(original,proposed,selected)?;
+    let summary=if list_len(checked.edits)==list_len(proposed.edits) {
+        checked.summary
+    } else { "Selected replacements only" };
+    json.encode_record(Proposal(summary,checked.edits))
+}
+
 fn validate_edits(text original, Proposal changes) -> result<Revision> {
     if list_len(changes.edits)==0 || list_len(changes.edits)>16 { return err("Expected 1 to 16 replacements."); }
     let mut updated = "";

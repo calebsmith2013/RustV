@@ -340,6 +340,13 @@ fn mcp_api_item(json.Value record, text name, bool ranked) -> result<McpItem> {
         body+="\n\n// Public fields";
         for field in fields { body+="\n"+option_ok_or(json.text(field),bad)?; }
     }
+    if text.starts_with(signature,"enum "+name+" { ") {
+        if let some(example)=json.get(record,"example") {
+            let code=option_ok_or(json.text(example),bad)?;
+            if text.byte_len(code)>8192 || text_contains(code,"\0") { return err(bad); }
+            body+="\n\n// Match a variant\n"+code;
+        }
+    }
     ok(McpItem(name,signature,body))
 }
 

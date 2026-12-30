@@ -380,7 +380,7 @@ If an Edit reply explains why it needs more information or why the code is alrea
 1. Open **Review edit** for a RustV file. Select the replacements you want to keep.
 2. Choose **Check** or press **Ctrl+Enter**. The language server compares the current project with that selection. **Proposed** and **Current** show compiler errors, including errors in other unsaved RustV tabs. Neither check changes your files or the live **Problems** list.
 3. Return to **Diff** or **Result** to inspect the changes. Changing the selection clears the report. Check again after an external file change. The check uses the compiler frontend. Use the regular project check for custom native packages and run your tests separately.
-4. If the proposed version has errors, **Draft fix** attaches the proposal summary, selected replacements and compiler report to this chat. Long reports show the full error count and mark any omitted details. Studio pins the original tab, keeps any text you typed and leaves the message unsent. Review the context before sending. The proposed changes are still available until you apply them, discard them or confirm a new request.
+4. If the proposed version has errors, **Draft fix** attaches the selected replacements and compiler report to this chat. Studio includes the original summary only when you keep every replacement. Check the revision again before applying it. An error early in a function can hide another error later in the same function. Long reports show the full error count and mark any omitted details. Studio pins the original tab, keeps any text you typed and leaves the message unsent. Review the context before sending. The proposed changes are still available until you apply them, discard them or confirm a new request.
 
 You can choose **Apply anyway** to make corrections in the editor. Checking is optional and does not change the **Auto apply** setting.
 
@@ -442,7 +442,7 @@ You can also paste exact names, such as `http.Request, webapp.query, webapp.sing
 
 ![RustV MCP showing the installed webapp.room signature and matching calls for webapp.ro](assets/rustv-studio-mcp.png)
 
-**Copy** copies the displayed signature, example or setting status. API results include the import, public fields and enum choices when available. **Attach** (**Ctrl+L**) adds a snapshot to the current draft. **Choose chats…** lets you preview it for several drafts. Review setting names before sharing, since they can reveal services you use. Attaching a result leaves the draft unsent and gives the assistant no permission to run tools.
+**Copy** copies the displayed signature, example or setting status. API results include the import, public fields and enum choices when available. For example, look up `webapp.Status` to see a complete `match` with branches such as `webapp.Status::Found { "Found" }`. The example travels with the snapshot. **Attach** (**Ctrl+L**) adds a snapshot to the current draft. **Choose chats…** lets you preview it for several drafts. Review setting names before sharing, since they can reveal services you use. Attaching a result leaves the draft unsent and gives the assistant no permission to run tools.
 
 To share several SDK examples at once, choose **Select** or press **Ctrl+Space** on each API or guide. Keep searching across pages or switch between API and Guides. For example, select `http.Request`, `webapp.query`, `webapp.single` and the **Web requests** guide.
 

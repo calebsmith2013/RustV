@@ -8,6 +8,40 @@ import sys
 import tempfile
 
 
+def enum_batches():
+    """Look up every fieldless SDK enum in the same session as a normal request."""
+    catalog = Path(__file__).resolve().parents[2] / "bootstrap" / "lsp" / "catalog.api"
+    enums = {}
+    for line in catalog.read_text().splitlines():
+        if line.startswith("enum\t"):
+            _, name, *variants = line.split("\t")
+            enums[name] = variants
+    assert "webapp.Status" in enums
+    names = list(enums)
+    calls = [dict(id=4+i, method="tools/call", params=dict(name="rustv_api", arguments=dict(names=names[n:n+8])))
+             for i, n in enumerate(range(0, len(names), 8))]
+    return enums, calls
+
+
+def check_examples(enums, responses, moved, project, env):
+    """Check the actual import and match code returned to an SDK client."""
+    results = [hit for row in responses for hit in row["result"]["structuredContent"]["matches"]]
+    assert [hit["name"] for hit in results] == list(enums)
+    imports = sorted({hit["importLine"] for hit in results})
+    functions = []
+    for i, hit in enumerate(results):
+        name, example = hit["name"], hit["example"]
+        assert example.startswith(f"fn label({name} value)")
+        for variant in enums[name]:
+            assert f"{name}::{variant} {{" in example
+        functions.append(example.replace("fn label(", f"fn label_{i}(", 1))
+    source = project / "examples.rv"
+    source.write_text("\n".join(imports + functions) + "\n")
+    result = subprocess.run([moved / "rustv1", "check", "--fast", "--lib", source], env=env, cwd=project,
+                            capture_output=True, text=True, timeout=30)
+    assert not result.returncode, result.stderr
+
+
 def verify_worker(kit):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -29,6 +63,8 @@ def verify_worker(kit):
             dict(id=3, method="tools/call", params=dict(name="rustv_api", arguments=dict(
                 names=["http.Request", "webapp.query"]))),
         ]
+        enums, examples = enum_batches()
+        calls.extend(examples)
         stdin = "".join(json.dumps(dict(jsonrpc="2.0", **call)) + "\n" for call in calls)
 
         def run(*args):
@@ -40,11 +76,13 @@ def verify_worker(kit):
             assert not response.returncode, response.stderr
             assert "private-value" not in response.stdout
             rows = [json.loads(line) for line in response.stdout.splitlines()]
-            assert [row["id"] for row in rows] == [1, 2, 3]
+            assert [row["id"] for row in rows] == [call["id"] for call in calls if "id" in call]
             tools = [tool["name"] for tool in rows[1]["result"]["tools"]]
             assert ("project_environment" in tools) == scoped
             entries = rows[2]["result"]["structuredContent"]["matches"]
             assert [hit["name"] for hit in entries] == ["http.Request", "webapp.query"]
+            if not scoped:
+                check_examples(enums, rows[3:], moved, project, env)
         # There are no libraries or Rust compiler in the isolated copy.
         # Falling back to embedded sources must fail before serving data.
         receipt = moved / "rustv-mcp.sha256"

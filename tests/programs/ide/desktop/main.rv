@@ -2160,7 +2160,7 @@ fn mcp_block_checks(mut Studio s, path tmp) -> result<Studio> {
 fn mcp_completion_owners(mut Studio s) -> result<Studio> {
     let id="doc:main.rv";
     for (prefix,kind,name,proof) in [
-        ("use std webapp as site; fn main(){site.Status::noT","variant","webapp.Status","MethodNotAllowed"),
+        ("use std webapp as site; fn main(){site.Status::noT","variant","webapp.Status","webapp.Status::MethodNotAllowed"),
         ("use std multipart; fn file(multipart.Batch b){b.pieces[0].part.fil","field","multipart.Part","option<text> filename")
     ] {
         let source=prefix+"}";
@@ -2404,6 +2404,24 @@ fn proposal_check_tests(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"preview-agent","")?;
     if is_none(s.pending) || !text_contains(value("request-body"),"Unapplied replacements") ||
         !text_contains(value("request-body"),"Compiler check") { return err("Incomplete fix context."); }
+    s=dispatch(s,"cancel-request","")?;
+    // Narrow a previous draft and inspect the real outbound context.
+    // Both attachments must be replaced, with no trace of the full summary.
+    s=dispatch(s,"inspect-edit","")?;
+    s=pump(s,120)?;
+    set_value("revision-toggle:0","0");
+    s=pump(s,120)?;
+    s=wait_edit_check(dispatch(s,"revision-check","")?,"errors")?;
+    s=dispatch(s,"revision-repair","")?;
+    s=dispatch(s,"preview-agent","")?;
+    let body=value("request-body");
+    if is_none(s.pending) || list_len(s.chat.refs)!=2 || !text_contains(body,"Selected replacements only") ||
+        text_contains(body,"Update the welcome") || text_contains(body,"\"after\":\"12\"") ||
+        !text_contains(body,"helper.absent()") || !text_contains(body,"One error can hide later errors") ||
+        list_len(text_split(value("request"),"Revise the selected replacements"))!=2 ||
+        value("doc:main.rv")!=original || s.chat.job!=0 {
+        return err("A repair preview kept excluded context or duplicated the previous draft.");
+    }
     s=dispatch(s,"cancel-request","")?;
     print("ok  isolated edit checks, selected substitutions, stale replies, unsaved sibling and unsent fix draft");
     ok(s)

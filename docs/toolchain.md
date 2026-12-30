@@ -279,7 +279,7 @@ Choose one search mode per `rustv_api` call.
 | `{"query":"webapp query"}` | Find calls and types containing all one to six terms, ignoring ASCII case. Exact spelling ranks first. The default page has eight rows. |
 | `{"prefix":"webapp."}` | List calls starting with this case-sensitive prefix. The default page has 32 rows. |
 
-Both `names` and `query` return a signature, an `importLine` and a list of public `fields` for each match. For an SDK enum such as `webapp.Status`, the signature lists its fieldless variants in declaration order. An empty import means the name is already available. Use `prefix` for the original name and signature format. The settings tool also accepts `prefix` with 32 rows by default.
+Both `names` and `query` return a signature, an `importLine` and a list of public `fields` for each match. For an SDK enum such as `webapp.Status`, the signature lists its fieldless variants in declaration order. An optional `example` shows how to match them using `webapp.Status::Found { … }`. Use the alias in place of `webapp` when the module has an alias. An empty import means the name is already available. Use `prefix` for the original name and signature format. The settings tool also accepts `prefix` with 32 rows by default.
 
 For paged results, set `limit` between 1 and 64 and use `nextOffset` as the next `offset` until it is null. Clients can also read `rustv://language/quickstart` and, with a project, the first 64 names from `rustv://project/environment`.
 
