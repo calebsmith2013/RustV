@@ -7623,6 +7623,29 @@ fn test_git_revision_candidates() -> result<unit> {
 
 // PCRE2 uses byte classes in the bundled provider. A system build
 // keeps provider-specific escapes on its own revision parser.
+fn test_git_message_quotes() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n);
+        let marker = "\\Q[fix]+.\\E";
+        let literal = "\\x5b\\x66\\x69\\x78\\x5d\\x2b\\x2e";
+        test.equal(_message_quoted(encoding.bytes(marker),2),some((11,literal)));
+        test.equal(_message_quoted(b"\\E",0),none::<(int,text)>());
+        test.equal(_message_quoted(b"q\0",0),none::<(int,text)>());
+        test.equal(_message_quoted(b"\\t\\",0),some((3,"\\x5c\\x74\\x5c")));
+        test.equal(_message_pattern(false,marker),none::<text>());
+        test.equal(_message_pattern(true,"^"+marker+digits+"$"),some("^"+literal+digits+"\\n?\\z"));
+        test.equal(_message_pattern(true,"\\Qé\\E+"+digits),some("\\xc3\\xa9+"+digits));
+        test.equal(_message_pattern(true,marker+"λ"+marker),some(literal+"\\xce\\xbb"+literal));
+        test.equal(_message_pattern(true,"\\Q.*$"),some("\\x2e\\x2a\\x24"));
+        test.equal(_message_pattern(true,"\\Q\\d\\\\E"),some("\\x5c\\x64\\x5c"));
+        test.equal(_message_pattern(true,"\\\\Qx"),some("\\\\Qx"));
+        test.equal(_message_pattern(true,"\\Q\\E"),none::<text>());
+        test.equal(_message_pattern(true,"\\Qa\0b\\E"),none::<text>());
+        test.equal(_message_pattern(true,"[\\Qx\\E]"),none::<text>());
+        ok(())
+    })
+}
+
 fn test_git_message_anchors() -> result<unit> {
     trials(|n| {
         let digits = int_text(n);

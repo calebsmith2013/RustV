@@ -84,6 +84,26 @@ fn _message_bytes(text value) -> text {
     out+value[start..]
 }
 
+// PCRE2 stops quoting before a backslash followed by E, or at pattern
+// end. Escape every byte so punctuation and character-class delimiters
+// stay literal. Repetition still applies to just the final byte.
+fn _message_quoted(bytes raw, mut int at) -> option<(int,text)> {
+    let mut out = list<text>();
+    while at<buf.len(raw) {
+        let c = byte_at(raw,at);
+        if c==0 { return none(); }
+        if c==92 && at+1<buf.len(raw) && byte_at(raw,at+1)==69 {
+            at+=2;
+            break;
+        }
+        push(out,"\\x"+encoding.hex(raw[at..at+1]));
+        at+=1;
+    }
+    // An empty quote can join operators or split a longer escape.
+    if list_len(out)==0 { return none(); }
+    some((at,text_join(out,"")))
+}
+
 // Keep portable expressions on either provider. The bundled PCRE2
 // configuration uses byte classes and LF. A final $ or \Z may also
 // match before one LF. Only consume it at the very end of the pattern.
@@ -93,6 +113,8 @@ fn _message_pattern(bool bundled, text pattern) -> option<text> {
     if size==0 { return none(); }
     let mut i = 0;
     let mut end = size;
+    let mut start = 0;
+    let mut parts = list<text>();
     while i<size {
         let c = byte_at(raw,i);
         if c==0 || c==93 || c==125 { return none(); }
@@ -129,6 +151,14 @@ fn _message_pattern(bool bundled, text pattern) -> option<text> {
             let escape = byte_at(raw,i);
             if !buf.contains(b"\\.[]()^$|?*+-",escape) {
                 if !bundled { return none(); }
+                if escape==81 {
+                    let (next,literal) = _message_quoted(raw,i+1)?;
+                    push(parts,_message_bytes(pattern[start..i-1]));
+                    push(parts,literal);
+                    start=next;
+                    i=next;
+                    continue;
+                }
                 if escape==90 && i+1==size { end=i-1; break; }
                 if escape==120 {
                     if size-i<3 { return none(); }
@@ -147,7 +177,8 @@ fn _message_pattern(bool bundled, text pattern) -> option<text> {
         i+=1;
     }
     if !bundled { return some(pattern); }
-    let body = _message_bytes(pattern[..end]);
+    let tail = _message_bytes(pattern[start..end]);
+    let body = if start==0 { tail } else { text_join(parts,"")+tail };
     if end<size { return some(body+"\\n?\\z"); }
     some(body)
 }
