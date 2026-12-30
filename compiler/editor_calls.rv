@@ -266,3 +266,78 @@ fn editor_argument_items(list<text> params, int positional, list<text> labels)
     }
     items
 }
+
+// Recover the callable before a completed argument list. A nested
+// argument may contain its own calls or a generic argument list.
+fn editor_field_callee(mut int end, fn(int) -> text word) -> option<int> {
+    if word(end)!=")" { return none(); }
+    let mut depth = 1;
+    while depth>0 {
+        if end==0 { return none(); }
+        end-=1;
+        match word(end) {
+            ")" { depth+=1; }
+            "(" { depth-=1; }
+            _ {}
+        }
+    }
+    if end==0 { return none(); }
+    let before = end-1;
+    if word(before)==">" { return some(editor_arguments(before,word)?-1); }
+    some(before)
+}
+
+// Awaiting and optional propagation are separate operations. Strip only
+// the outer result or option consumed by an actual question mark.
+fn editor_field_output(text output, bool pending, bool awaited, bool unwrap) -> option<text> {
+    if pending!=awaited { return none(); }
+    let mut ty = output;
+    if unwrap {
+        let rest = match utf8.strip_prefix(ty,"result<") {
+            some(inner) { inner }
+            none() { utf8.strip_prefix(ty,"option<")? }
+        };
+        ty=utf8.strip_suffix(rest,">")?;
+    }
+    if let ok(parts) = utf8.split_once(ty,"<") { return some(parts[0]); }
+    some(ty)
+}
+
+// Resolve explicit types before following an initializer. Only names
+// resolved to library symbols can lead to library field completions.
+fn editor_field_receiver(int end, option<int> binding, fn(int) -> text word,
+        fn(int) -> option<int> initializer, fn(int) -> option<text> standard,
+        fn(text) -> option<(text,bool)> signature) -> option<text> {
+    let mut last = end;
+    if let some(i) = binding {
+        let token = word(i+1);
+        if token==":" {
+            return standard(if word(i+3)=="." { i+4 } else { i+2 });
+        }
+        if token!="=" {
+            if i==0 { return none(); }
+            let mut name = i-1;
+            if word(name)==">" {
+                let open = editor_type_open(name,word)?;
+                if open==0 { return none(); }
+                name=open-1;
+            }
+            return standard(name);
+        }
+        last=initializer(i)?;
+    }
+    let unwrap = word(last)=="?";
+    if unwrap {
+        if last==0 { return none(); }
+        last-=1;
+    }
+    let mut call = editor_field_callee(last,word)?;
+    let awaited = word(call)=="await_rust";
+    if awaited {
+        last-=1;
+        if word(last)=="," { last-=1; }
+        call=editor_field_callee(last,word)?;
+    }
+    let (output,pending) = signature(standard(call)?)?;
+    editor_field_output(output,pending,awaited,unwrap)
+}

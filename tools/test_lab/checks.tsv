@@ -2811,3 +2811,6 @@ Integrity	compiler.editor_rename	test_editor_rename_project	compiler.editor_rena
 Integrity	compiler.editor_calls	test_editor_argument_slot	compiler.editor_argument_slot compiler.editor_argument_target	Offer labels only for unfilled argument slots of callable definitions
 Integrity	compiler.editor_calls	test_editor_argument_scan	compiler.editor_argument_scan	Identify positional and named arguments across incomplete and nested calls
 Integrity	compiler.editor_calls	test_editor_argument_items	compiler.editor_parameter_name compiler.editor_argument_items	Preserve parameter details and insert only unused labels
+Integrity	compiler.editor_calls	test_editor_field_callee	compiler.editor_field_callee	Locate generic and nested calls before library field access
+Integrity	compiler.editor_calls	test_editor_field_output	compiler.editor_field_output	Check async calls and option or result propagation before field completion
+Integrity	compiler.editor_calls	test_editor_field_receiver	compiler.editor_field_receiver	Resolve library fields on declared and inferred receivers without bypassing local names

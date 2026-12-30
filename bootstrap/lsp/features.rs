@@ -450,6 +450,28 @@ fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, api: &Cata
     }
 }
 
+#[cfg(rv_scanner)]
+fn standard_fields<'a>(
+    api: &'a Catalog,
+    index: &Index,
+    doc: &Document,
+    end: usize,
+) -> Option<&'a BTreeMap<String, String>> {
+    let binding = doc.binding_at(doc.word(end), end).map(|def| def.index as u64);
+    let name = scanner::rv_editor_field_receiver(
+        end as u64, binding,
+        |i| doc.word(i as usize).to_owned(),
+        |i| doc.initializer_last(i as usize).map(|last| last as u64),
+        |i| match index.resolve(doc, i as usize)? {
+            Key::v_Api(name) => Some(name),
+            _ => None,
+        },
+        |name| api.entries.get(&name).map(|item| (item.output.clone(), item.needs_await)),
+    )?;
+    api.fields.get(&name)
+}
+
+#[cfg(not(rv_scanner))]
 fn standard_fields<'a>(
     api: &'a Catalog,
     index: &Index,
@@ -556,12 +578,6 @@ pub(super) fn type_arguments_start(doc: &Document, close: usize) -> Option<usize
 }
 
 // Also used in type positions, where generic records take plain brackets.
-#[cfg(rv_scanner)]
-fn type_open(doc: &Document, close: usize) -> Option<usize> {
-    scanner::rv_editor_type_open(close as u64, |i| doc.word(i as usize).to_owned())
-        .map(|i| i as usize)
-}
-
 #[cfg(not(rv_scanner))]
 fn type_open(doc: &Document, close: usize) -> Option<usize> {
     if doc.word(close) != ">" {

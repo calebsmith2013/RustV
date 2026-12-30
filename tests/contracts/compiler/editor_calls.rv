@@ -174,3 +174,68 @@ fn test_editor_argument_items() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_field_callee() -> result<unit> {
+    trials(|n| {
+        let name = "f"+int_text(n);
+        let call = |tokens| editor_field_callee(list_len(tokens)-1,|i| tokens[i]);
+        test.equal(call([name]),none::<int>());
+        test.equal(call([")"]),none::<int>());
+        test.equal(call(["(",")"]),none::<int>());
+        test.equal(call([name,">","(",")"]),none::<int>());
+        test.equal(call([name,"(","g","(","arg",")",")"]),some(0));
+        test.equal(call(["mod",".",name,":",":","<","T",">","(",")"]),some(2));
+        ok(())
+    })
+}
+
+fn test_editor_field_output() -> result<unit> {
+    trials(|n| {
+        let ty = "Thing"+int_text(n);
+        test.equal(editor_field_output(ty,false,false,false),some(ty));
+        test.equal(editor_field_output(ty,false,true,false),none::<text>());
+        test.equal(editor_field_output(ty,true,false,false),none::<text>());
+        test.equal(editor_field_output("option<"+ty+">",false,false,false),some("option"));
+        test.equal(editor_field_output("option<"+ty+">",false,false,true),some(ty));
+        test.equal(editor_field_output("result<"+ty+"<bool>>",true,true,true),some(ty));
+        test.equal(editor_field_output("result<"+ty,false,false,true),none::<text>());
+        test.equal(editor_field_output(ty,false,false,true),none::<text>());
+        ok(())
+    })
+}
+
+fn test_editor_field_receiver() -> result<unit> {
+    trials(|n| {
+        let ty = "Record"+int_text(n);
+        let receiver = |tokens,end,binding,last| editor_field_receiver(end,binding,
+            |i| if i<list_len(tokens) { tokens[i] } else { "" },|i| last,
+            |i| if i>=list_len(tokens) || tokens[i]=="shadow" { none::<text>() } else { some(tokens[i]) },
+            |name| if name=="absent" { none::<(text,bool)>() }
+                   else { some(("result<"+ty+">",name=="later")) });
+        let missing = none::<int>();
+        test.equal(receiver(["v",":","io",".",ty],0,some(0),missing),some(ty));
+        test.equal(receiver(["v",":",ty],0,some(0),missing),some(ty));
+        test.equal(receiver([ty,"v"],1,some(1),missing),some(ty));
+        test.equal(receiver([ty,"<","T",">","v"],4,some(4),missing),some(ty));
+        test.equal(receiver(["<","T",">","v"],3,some(3),missing),none::<text>());
+        test.equal(receiver([">","v"],1,some(1),missing),none::<text>());
+        test.equal(receiver(["v"],0,some(0),missing),none::<text>());
+        test.equal(receiver(["?"],0,missing,missing),none::<text>());
+        test.equal(receiver([ty],0,missing,missing),none::<text>());
+        test.equal(receiver(["v","="],0,some(0),missing),none::<text>());
+        test.equal(receiver(["v","=","f","(",")","?"],0,some(0),some(5)),some(ty));
+        test.equal(receiver(["f","(",")"],2,missing,missing),some("result"));
+        test.equal(receiver(["shadow","(",")"],2,missing,missing),none::<text>());
+        test.equal(receiver(["absent","(",")"],2,missing,missing),none::<text>());
+        test.equal(receiver(["later","(",")","?"],3,missing,missing),none::<text>());
+        test.equal(receiver(["await_rust","(","x",")"],3,missing,missing),none::<text>());
+        for comma in [true,false] {
+            let mut tokens = ["await_rust","(","later","(",")"];
+            if comma { push(tokens,","); }
+            push(tokens,")");
+            push(tokens,"?");
+            test.equal(receiver(tokens,list_len(tokens)-1,missing,missing),some(ty));
+        }
+        ok(())
+    })
+}
