@@ -2330,6 +2330,13 @@ impl<T: Writer> Writer for Buffer<T> {
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
             assert bodies and bodies <= set(sources["missing"])
+    recipe = {"core/database/sqlite_build.rv/" + name for name in (
+        "_sqlite_tool_keys", "_sqlite_engine_defines", "_sqlite_engine_options", "_sqlite_engine_outputs")}
+    assert recipe <= set(sources["missing"])
+    trials = [dict(results=dict(build=dict(hits=sorted(recipe), inputs=1, trial_hits=sorted(recipe))))]
+    attributed = contracts.source_coverage(extra_copy, trials, measured)
+    assert attributed["trial_executed"] == len(recipe)
+    assert recipe.isdisjoint(attributed["missing"])
     assert "stdlib/windows/extra.rv/future" in sources["unassigned"]
     assert "stdlib/android/extra.rv/future" in sources["unassigned"]
     assert "stdlib/service_clients/extra.rv/future" in sources["unassigned"]
@@ -2580,14 +2587,14 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["library"]["source_only"] == [
         "core/bytes/encoding_sync.rv/bytes", "core/bytes/encoding_sync.rv/text",
         "core/runtime/source_playground.rv/text_byte_at", "core/uefi/disk_playground.rv/_crc"]
-    # Register the embedded archive and board helpers even in a partial run.
-    # Neither can be reached through the native SDK or this adapter batch.
+    # Register the embedded archive, board and engine recipe helpers even
+    # in a partial run. This adapter batch cannot reach them.
     archive_helpers = {"core/compression/library_archive.rv/" + name
                        for name in contract_coverage.definitions(frozen / "core/compression/library_archive.rv")}
     board_helpers = {"core/arduino/avr_settings.rv/" + name
                      for name in contract_coverage.definitions(frozen / "core/arduino/avr_settings.rv")}
     assert archive_helpers and len(board_helpers) == 9
-    assert set(adapters["library"]["untouched"]) == archive_helpers | board_helpers
+    assert set(adapters["library"]["untouched"]) == archive_helpers | board_helpers | recipe
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.

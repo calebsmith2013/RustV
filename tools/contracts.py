@@ -175,6 +175,9 @@ TARGET_SOURCES = {
     "stdlib.adapters": ("encoding_sync", "source_playground", "disk_playground"),
     "stdlib.arduino_settings": ("avr_settings",),
     "stdlib.library_archive": ("library_archive",),
+    # The engine recipe runs before the SDK exists. Its direct trials
+    # exercise the same source as the native build adapter.
+    "stdlib.sqlite": ("sqlite_build",),
 }
 # Link pure sources for helpers which normally run behind platform
 # adapters or require very large files. Keep these out of the SDK tally.
@@ -258,7 +261,7 @@ COMPANIONS = {
     "stdlib.clock_state": ("clock_state",),
     "stdlib.mount_table": ("mount_table",),
     "stdlib.pressure_scope": ("pressure_scope", "unix_open"),
-    "stdlib.sqlite": ("sqlite_policy", "sqlite_build"),
+    "stdlib.sqlite": ("sqlite_policy", *TARGET_SOURCES["stdlib.sqlite"]),
     "stdlib.state_files": ("json_string", "json_scan", "json_raw", "json_typed",
                            "json_value", "json_parse", "json_numbers", "json_path",
                            "json_binding", "json_groups",
