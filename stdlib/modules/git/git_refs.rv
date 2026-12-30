@@ -807,6 +807,7 @@ impl CheckoutDirectory {
 #[cfg(target_os = "linux")]
 struct CheckoutEdits {
     Vec<CheckoutOriginal> entries,
+    Vec<(Arc<[u8]>, CheckoutParent)> modules,
     usize replacements,
     CheckoutFolders retired,
     Vec<CheckoutDirectory> blocked,
@@ -820,6 +821,7 @@ struct CheckoutEdits {
 impl CheckoutEdits {
     // All reads finish before acquiring index.lock. Recheck under it.
     fn capture(&Path root, &Path gitdir, &rustv::RvList<rustv::rv__InstallFile> prior,
+               &rustv::RvList<rustv::rv__InstallFile> added,
                rustv::rv__InstallMoves moves) -> option<Self> {
         use std::os::unix::fs::MetadataExt;
         let mut entries = Vec::new();
@@ -834,8 +836,16 @@ impl CheckoutEdits {
                 blocked.push(CheckoutDirectory::capture(root, dir, owner, device)?);
             }
         }
+        // Never create, modify or remove a nested checkout for an ID
+        // change. Keep its directory open through index publication.
+        let mut modules = Vec::new();
+        for item in added.as_slice().iter().filter(|item| item.p_mode == 0o160000) {
+            let relative = Path::new(stored_git_name(&item.p_name)?);
+            let (held, _) = CheckoutParent::pin(root, relative).ok()?;
+            modules.push((item.p_name.clone(), held));
+        }
         let retired = CheckoutFolders::retire(root, &moves.p_prune)?;
-        some(Self { entries, replacements: moves.p_replacements as usize, retired, blocked,
+        some(Self { entries, modules, replacements: moves.p_replacements as usize, retired, blocked,
             stage: none(), folders: moves.p_backup, created: none(), pending: true })
     }
 
@@ -867,6 +877,9 @@ impl CheckoutEdits {
 
     // Do not install the new index while an original is being edited.
     fn verify(&self) -> result<(), text> {
+        if self.modules.iter().any(|(_, dir)| !dir.unchanged()) {
+            return err("Git submodule directory changed during checkout".into());
+        }
         if let some(stage) = self.stage.as_ref() { stage.verify().map_err(|e| e.to_string())?; }
         if self.blocked.iter().any(|dir| !dir.contains_only(0)) {
             return err("Git checkout directory changed".into());
@@ -958,6 +971,13 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
     let mut dirs = CheckoutFolders::prepare(root, folders)?;
     let mut files = Vec::new();
     let payload = rustv::rv__install_update(plan, original.clone(), |key, mode, data| {
+        #[cfg(target_os = "linux")]
+        if mode == 0o160000 {
+            let (_, dir) = edits.modules.iter().find(|(path, _)| *path == key)
+                .ok_or("missing Git submodule directory")?;
+            let info = dir.handle.metadata().map_err(|e| e.to_string())?;
+            return ok(checkout_stat(&info));
+        }
         let relative = Path::new(stored_git_name(&key).ok_or("invalid Git checkout path")?);
         let leaf = relative.file_name().ok_or("missing Git checkout name")?;
         let folder = relative.parent().ok_or("missing Git checkout directory")?;
@@ -1060,7 +1080,7 @@ impl Repository {
         let (plan, prior, moves) = rustv::rv__install_plan(image.clone(), files, entries, attributes,
             rustv::rv_map_len(staged.p_flags) == 0, policy, |oid, room| checkout_body(&odb, oid, room))?;
         #[cfg(not(target_os = "linux"))]
-        if plan.p_added.as_slice().iter().any(|item| item.p_mode == 0o120000) { return none(); }
+        if plan.p_added.as_slice().iter().any(|item| item.p_mode == 0o120000 || item.p_mode == 0o160000) { return none(); }
         if plan.p_added.as_slice().iter().any(|item| item.p_name.contains(&b'/')) &&
             !(cfg!(target_os = "linux") && Path::new("/proc/self/fd").is_dir()) {
             return none();
@@ -1073,7 +1093,7 @@ impl Repository {
             }
         }
         #[cfg(target_os = "linux")]
-        let originals = CheckoutEdits::capture(&root, destination.parent()?, &prior, moves)?;
+        let originals = CheckoutEdits::capture(&root, destination.parent()?, &prior, &plan.p_added, moves)?;
         #[cfg(not(target_os = "linux"))]
         let originals = if prior.as_slice().is_empty() { CheckoutEdits } else { return none(); };
         some(install_checkout(&root, destination, image, permissions, plan, folders, originals).map_err(Error::new))

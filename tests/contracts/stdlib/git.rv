@@ -9477,6 +9477,45 @@ fn test_git_install_identical() -> result<unit> {
     })
 }
 
+fn test_git_install_submodule_ids() -> result<unit> {
+    trials(|n| {
+        let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let target = hex"1234567890123456789012345678901234567890";
+        let id = encoding.hex(oid);
+        let name = b"deps/pkg";
+        let module = _InstallFile(name,oid,0o160000,b"");
+        let stat = [1,2,3,4,5,6,7,8,n];
+        let version = 2+n%3;
+        let raw = _install_index(_InstallPlan(version,true,map<bytes,bytes>(),[module]),|_,_,_| ok(stat),|_| id)?;
+        let some(files) = _status_index(some(raw),|_| id) else { return err("module index"); };
+        let some(attrs) = _attribute_table([],[],[],b"",false,|_| none()) else { return err("attributes"); };
+        let plain = _InstallPolicy(false,false,true);
+        let update = _StatusEntry(name,encoding.hex(target),0o160000);
+        let some(item) = _install_gitlink(update,some((id,0o160000))) else { return err("gitlink"); };
+        test.equal((item.name,item.oid,item.mode,item.data),(name,target,0o160000,b""));
+        let some((plan,prior,moves)) = _install_plan(some(raw),files,[update],attrs,true,plain,|_,_| none())
+            else { return err("advance gitlink"); };
+        test.equal((list_len(prior),moves.replacements,list_len(moves.create),list_len(moves.prune)),(0,0,0,0));
+        let image = _install_update(plan,some(raw),|path,mode,data| {
+            test.equal((path,mode,data),(name,0o160000,b""));
+            ok(stat)
+        },|_| id)?;
+        let some(next) = _status_index(some(image),|_| id) else { return err("new module index"); };
+        test.equal((next[0].mode,next[0].oid,next[0].path),(0o160000,encoding.hex(target),name));
+        test.equal(is_none(_install_gitlink(update,none())),true);
+        test.equal(is_none(_install_gitlink(update,some((id,0o100644)))),true);
+        for bad in [_StatusEntry(name,"abc",0o160000),_StatusEntry(name,"0000000000000000000000000000000000000000",0o160000),
+                    _StatusEntry(b".gitmodules",id,0o160000),_StatusEntry(b"dir/.gitattributes",id,0o160000)] {
+            test.equal(is_none(_install_gitlink(bad,some((id,0o160000)))),true);
+        }
+        for rows in [[update,_StatusEntry(b"deps/pkg/inner",id,0o100644)],
+                     [update,_StatusEntry(b".gitmodules",id,0o100644)]] {
+            test.equal(is_none(_install_plan(some(raw),files,rows,attrs,true,plain,|_,_| some(b""))),true);
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

@@ -1980,6 +1980,53 @@ def exercise(app, work):
             assert (after.st_ino, after.st_mtime_ns) == (stamp.st_ino, stamp.st_mtime_ns)
         git(same_copy, "fsck", "--no-dangling")
 
+    # An ordinary parent fast-forward updates the gitlink without
+    # changing the checked-out revision or local files in the child.
+    if sys.platform.startswith("linux"):
+        child = work / "gitlink-child"
+        parent = work / "gitlink-parent"
+        git(work, "init", "-q", "-b", "main", child)
+        old = commit(child, "first")
+        new = commit(child, "second")
+        git(work, "init", "-q", "-b", "main", parent)
+        (parent / ".gitmodules").write_text(
+            '[submodule "lib"]\npath = deps/lib\nurl = ./unused\n', encoding="utf-8")
+        git(parent, "add", ".gitmodules")
+        git(parent, "update-index", "--add", "--cacheinfo", "160000," + old + ",deps/lib")
+        git(parent, "commit", "-qm", "old module")
+        for state in ("plain", "local", "initialized", "edited"):
+            git(work, "clone", "-q", parent, work / ("gitlink-" + state))
+        git(parent, "update-index", "--cacheinfo", "160000," + new + ",deps/lib")
+        tip = commit(parent, "sibling")
+        for state in ("plain", "local", "initialized", "edited"):
+            directory = work / ("gitlink-" + state)
+            nested = directory / "deps/lib"
+            if state in ("initialized", "edited"):
+                git(directory, "clone", "-q", child, nested)
+                git(nested, "checkout", "-q", old)
+            if state == "local":
+                (nested / "keep").write_bytes(b"local")
+            if state == "edited":
+                (nested / "first").write_bytes(b"edited")
+            prior = nested.stat()
+            reply = subprocess.check_output([app, "update", str(parent)], cwd=directory,
+                                            env=env, text=True, timeout=30).strip()
+            assert nested.stat().st_ino == prior.st_ino
+            if state == "edited":
+                assert reply == "dirty" and (nested / "first").read_bytes() == b"edited"
+                assert not (directory / "sibling").exists()
+                assert git(directory, "rev-parse", ":deps/lib") == old
+                continue
+            assert reply == "pulled" and git(directory, "rev-parse", "HEAD") == tip
+            assert git(directory, "rev-parse", ":deps/lib") == new
+            if state == "initialized":
+                assert git(nested, "rev-parse", "HEAD") == old
+            elif state == "local":
+                assert (nested / "keep").read_bytes() == b"local"
+            else:
+                assert not list(nested.iterdir())
+            git(directory, "fsck", "--no-dangling")
+
     # Start without an index, then add several children under new and
     # existing folders. No checkout file may be created before index.lock.
     first = work / "initial-tree"

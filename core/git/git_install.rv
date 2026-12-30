@@ -337,6 +337,18 @@ fn _install_image(bytes key, text id, int mode, int room, _Attributes attrs, _In
     some((_InstallFile(key,oid,mode,body),room-charge))
 }
 
+// Advancing a gitlink does not transfer a blob or update the nested
+// worktree. An existing directory must stay at this exact path.
+fn _install_gitlink(_StatusEntry item, option<(text,int)> previous) -> option<_InstallFile> {
+    let some((_,mode)) = previous else { return none(); };
+    if mode!=0o160000 || _install_rule_file(item.path) || _index_match(item.path,b".gitmodules",true) {
+        return none();
+    }
+    let ok(oid) = _ref_oid(item.oid) else { return none(); };
+    if is_none(buf.find_not(oid,0,0)) { return none(); }
+    some(_InstallFile(item.path,oid,0o160000,b""))
+}
+
 // Prepare new files and the exact worktree images to check before
 // replacing or deleting files and links. Bound memory and handles even
 // when all blobs are empty. Keep case-folding checkouts with the provider.
@@ -388,6 +400,12 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
     for key in map_keys(updates) {
         if _install_prefix(buf.concat(key,b"/"),paths) { return none(); }
         let (item,previous) = map_get(updates,key)?;
+        if item.mode==0o160000 {
+            // Leave changes to the module declarations to the provider.
+            if map_contains(updates,b".gitmodules") || map_contains(original,b".gitmodules") { return none(); }
+            push(added,_install_gitlink(item,previous)?);
+            continue;
+        }
         if let some((id,mode)) = previous {
             let (old,left) = _install_image(key,id,mode,room,attrs,policy,load)?;
             push(prior,_install_work_file(old,policy.symlinks));
