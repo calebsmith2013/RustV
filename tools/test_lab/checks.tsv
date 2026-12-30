@@ -2806,3 +2806,5 @@ Integrity	compiler.editor_names	test_editor_project_resolve	compiler.editor_reso
 Integrity	compiler.editor_names	test_editor_reference_slots	compiler.editor_declaration_slot compiler.editor_named_reference compiler.editor_reference_target	Resolve call labels only against parameters inside the callee signature
 Integrity	compiler.editor_names	test_editor_reference_names	compiler.editor_reference_spelling	Filter project references by declaration name without losing aliases
 Integrity	compiler.editor_names	test_editor_reference_renames	compiler.editor_method_contract compiler.editor_rename_allowed compiler.editor_alias_target	Keep trait method renames together and restrict module aliases to owned documents
+Integrity	compiler.editor_rename	test_editor_rename_locations	compiler.editor_rename_location compiler.editor_rename_unique	Reject missing, read-only or ambiguous rename targets in any project file
+Integrity	compiler.editor_rename	test_editor_rename_project	compiler.editor_rename_family	Rename complete trait method and parameter families in deterministic order

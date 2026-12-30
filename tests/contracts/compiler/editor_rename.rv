@@ -70,3 +70,61 @@ fn test_editor_rename_validation() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_rename_locations() -> result<unit> {
+    trials(|n| {
+        let item = EditorKey::Item("pkg","item"+int_text(n));
+        let other = EditorKey::Item("pkg","other");
+        let symbols = |file,i| if file==1 && i==1 { item } else { other };
+        test.equal(editor_rename_location(item,2,|file| 2,symbols),some((1,1)));
+        test.equal(is_none(editor_rename_location(item,1,|file| 2,symbols)),true);
+        let mut keys = set<EditorKey>();
+        set_insert(keys,item);
+        test.equal(editor_rename_unique(keys,2,|file| 2,symbols,|file| file==1),true);
+        test.equal(editor_rename_unique(keys,2,|file| 2,symbols,|file| file==0),false);
+        test.equal(editor_rename_unique(keys,1,|file| 2,symbols,|file| true),false);
+        set_insert(keys,other);
+        test.equal(editor_rename_unique(keys,2,|file| 2,symbols,|file| true),false);
+        ok(())
+    })
+}
+
+fn test_editor_rename_project() -> result<unit> {
+    trials(|n| {
+        let arg = "input"+int_text(n);
+        let required = EditorKey::Method("mod","Action","run");
+        let provided = EditorKey::Method("mod","Task","run");
+        let own = EditorKey::Method("mod","Worker","run");
+        let first = EditorKey::Binding("a",2);
+        let second = EditorKey::Binding("b",2);
+        let outside = EditorKey::Binding("b",7);
+        let item = EditorKey::Item("mod","main");
+        let entry = EditorKey::Item("","main");
+        let missing = EditorKey::Item("","unknown");
+        let keys = [[required,first,item,entry],[provided,second,outside,own]];
+        let names = [["run",arg,"main","main"],["run",arg,"local_value","run"]];
+        let positions = [[(6,1,5),(13,2,5),(12,8,20),(12,24,30)],[(6,1,5),(13,2,5),(13,7,10),(6,9,15)]];
+        let family = |key,mode| editor_rename_family(key,2,|file| 4,
+            |file,i| keys[file][i],
+            |file,i| if mode==5 && file==1 && i==1 { "extra" } else { names[file][i] },
+            |file,i| positions[file][i],
+            |file,i| if i==3 { some(own) }
+                else if mode==1 { none() }
+                else if mode==2 { some(missing) }
+                else if mode==3 && file==1 { none() }
+                else { some(required) },
+            |file| mode!=4 || file==0);
+        test.equal(family(provided,0),some([required,provided]));
+        test.equal(family(required,0),some([required,provided]));
+        test.equal(family(first,0),some([first,second]));
+        test.equal(family(second,0),some([first,second]));
+        test.equal(family(own,0),some([own]));
+        test.equal(family(outside,0),some([outside]));
+        test.equal(family(item,0),some([item]));
+        test.equal(is_none(family(missing,0)),true);
+        test.equal(is_none(family(entry,0)),true);
+        for mode in [1,2,3,4] { test.equal(is_none(family(required,mode)),true); }
+        test.equal(is_none(family(first,5)),true);
+        ok(())
+    })
+}

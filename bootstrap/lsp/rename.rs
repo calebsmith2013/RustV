@@ -56,13 +56,26 @@ fn position(doc: &Document, i: u64) -> (u64, u64, u64) {
     (d.kind as u64, d.index as u64, d.limit as u64)
 }
 
+#[cfg(rv_scanner)]
+fn family(index: &Index, key: &Key) -> Option<BTreeSet<Key>> {
+    let files = index.files.iter().collect::<Vec<_>>();
+    let doc = |f: u64| files[f as usize].1;
+    let definition = |f: u64, i: u64| &doc(f).definitions[i as usize];
+    let members = scanner::rv_editor_rename_family(
+        key.clone(), files.len() as u64,
+        |f| doc(f).definitions.len() as u64,
+        |f, i| definition(f, i).key.clone(),
+        |f, i| definition(f, i).name.clone(),
+        |f, i| position(doc(f), i),
+        |f, i| contract(index, doc(f), definition(f, i)),
+        |f| index.owned.contains(files[f as usize].0),
+    )?;
+    Some(members.into_vec().into_iter().collect())
+}
+
+#[cfg(not(rv_scanner))]
 fn family(index: &Index, key: &Key) -> Option<BTreeSet<Key>> {
     let (doc, def) = index.find(key)?;
-    #[cfg(rv_scanner)]
-    if !scanner::rv_editor_rename_allowed(key.clone(), allowed_name(&def.name)) {
-        return None;
-    }
-    #[cfg(not(rv_scanner))]
     if !allowed_name(&def.name)
         || matches!(key, Key::v_Module(..) | Key::v_Api(..))
         || matches!(key, Key::v_Item(ns, name) if ns.is_empty() && name == "main")
@@ -73,18 +86,6 @@ fn family(index: &Index, key: &Key) -> Option<BTreeSet<Key>> {
     let parameter = def.kind == 13;
     let method = match key {
         Key::v_Method(..) => Some(def),
-        #[cfg(rv_scanner)]
-        Key::v_Binding(..) => scanner::rv_editor_rename_scope(
-            doc.definitions.len() as u64,
-            6,
-            def.index as u64,
-            0,
-            true,
-            |i| position(doc, i),
-            |_| false,
-        )
-        .map(|i| &doc.definitions[i as usize]),
-        #[cfg(not(rv_scanner))]
         Key::v_Binding(..) => doc
             .definitions
             .iter()
@@ -95,21 +96,6 @@ fn family(index: &Index, key: &Key) -> Option<BTreeSet<Key>> {
         let group = contract(index, doc, method)?;
         index.find(&group)?;
         for file in index.files.values() {
-            #[cfg(rv_scanner)]
-            {
-                let members = scanner::rv_editor_rename_members(
-                    file.definitions.len() as u64,
-                    parameter,
-                    |i| position(file, i),
-                    |i| file.definitions[i as usize].name == method.name,
-                    |i| Some(contract(index, file, &file.definitions[i as usize])? == group),
-                    |i| file.definitions[i as usize].name == def.name,
-                )?;
-                for &i in members.as_slice() {
-                    keys.insert(file.definitions[i as usize].key.clone());
-                }
-            }
-            #[cfg(not(rv_scanner))]
             for other in file
                 .definitions
                 .iter()

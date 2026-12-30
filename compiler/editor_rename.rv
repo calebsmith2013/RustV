@@ -106,3 +106,66 @@ fn editor_rename_verify(bool success, fn() -> text diagnostic) -> result<unit> {
 fn editor_workspace_edit(list<text> changes) -> text {
     "{\"changes\":{"+text_join(changes,",")+"}}"
 }
+
+// Follow the same ordered file and declaration tables as navigation.
+// Host indexes retain ownership of document text and token ranges.
+fn editor_rename_location(EditorKey key, int files, fn(int) -> int size,
+                          fn(int,int) -> EditorKey symbol) -> option<(int,int)> {
+    for file in 0..files {
+        for row in 0..size(file) {
+            if symbol(file,row)==key { return some((file,row)); }
+        }
+    }
+    none()
+}
+
+// Every affected definition must have exactly one editable declaration.
+// A second occurrence in an imported package also makes the edit unsafe.
+fn editor_rename_unique(set<EditorKey> keys, int files, fn(int) -> int size,
+                        fn(int,int) -> EditorKey symbol, fn(int) -> bool editable) -> bool {
+    let mut found = set<EditorKey>();
+    for file in 0..files {
+        for i in 0..size(file) {
+            let key = symbol(file,i);
+            if !set_contains(keys,key) { continue; }
+            if !editable(file) || set_contains(found,key) { return false; }
+            set_insert(found,key);
+        }
+    }
+    set_len(found)==set_len(keys)
+}
+
+// Rename a trait method or one of its parameters across every matching
+// implementation. Ordinary methods and non-method bindings stay separate.
+fn editor_rename_family(EditorKey key, int files, fn(int) -> int size,
+                        fn(int,int) -> EditorKey symbol, fn(int,int) -> text name,
+                        fn(int,int) -> (int,int,int) position,
+                        fn(int,int) -> option<EditorKey> contract, fn(int) -> bool editable)
+                        -> option<list<EditorKey>> {
+    let (source,slot) = editor_rename_location(key,files,size,symbol)?;
+    let old = name(source,slot);
+    if !editor_rename_allowed(key,editor_rename_name(old)) { return none(); }
+    let mut keys = set<EditorKey>();
+    set_insert(keys,key);
+    let (kind,start,_) = position(source,slot);
+    let method = match key {
+        EditorKey::Method(_,_,_) { some(slot) }
+        EditorKey::Binding(_,_) {
+            editor_rename_scope(size(source),6,start,0,true,|i| position(source,i),|i| false)
+        }
+        _ { none() }
+    };
+    if let some(row) = method {
+        let group = contract(source,row)?;
+        let _ = editor_rename_location(group,files,size,symbol)?;
+        let method_name = name(source,row);
+        for file in 0..files {
+            let members = editor_rename_members(size(file),kind==13,
+                |i| position(file,i), |i| name(file,i)==method_name,
+                |i| some(contract(file,i)?==group), |i| name(file,i)==old)?;
+            for i in members { set_insert(keys,symbol(file,i)); }
+        }
+    }
+    if !editor_rename_unique(keys,files,size,symbol,editable) { return none(); }
+    some(set_values(keys))
+}
