@@ -239,6 +239,12 @@ toolchain. An earlier native build can hide a missing prerequisite.
 
 ## Check asynchronous buffers
 
+Run `python3 tools/contracts.py stdlib.async_entry stdlib.async_macros --stage 2 --sdk-coverage`
+to check the builder and branch mask, then load the procedural macro
+through the host compiler. The device captures compiler stderr for both
+accepted and rejected fixtures during a test trial. Check the installed
+runtime with `tests/sdk/portable_data.py`.
+
 Run `python3 tools/contracts.py stdlib.buffer_window stdlib.async_bytes --stage 2 --sdk-coverage`
 for cursor limits, partial transfers, shared views and both byte orders.
 Build a `--data-libs` kit for Tokio I/O, then run

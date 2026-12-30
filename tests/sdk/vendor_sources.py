@@ -213,6 +213,8 @@ with tempfile.TemporaryDirectory() as td:
     assert "bytes" not in resolved
     assert not any(p["name"] == "bytes" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
     assert not (ROOT / "stdlib/vendor/bytes-1.12.2.crate").exists()
+    assert "tokio-macros" not in resolved
+    assert not (ROOT / "stdlib/vendor/tokio-macros-2.7.2.crate").exists()
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)

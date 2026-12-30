@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Check the branch mask and every enabled scheduler option without a host.
+fn test_async_entry() -> result<unit> {
+    trials(|n| {
+        let count = n%64+1;
+        let code = _select_output(count)?;
+        let width = if count<=8 { 8 } else if count<=16 { 16 } else if count<=32 { 32 } else { 64 };
+        test.expect(text_contains(code,"type Mask = u"+int_text(width)+";"),"mask width");
+        let last = "_"+int_text(count-1);
+        test.expect(text_contains(code,last+"("+last+"), Disabled"),"final branch");
+        test.expect(is_err(_select_output(0)) && is_err(_select_output(65)),"select arity");
+        test.expect(is_err(_entry_builder(true,true,["name"],list<text>())),"missing name");
+        test.expect(is_err(_entry_builder(true,true,["name","name"],["a","b"])),"duplicate");
+        test.expect(is_err(_entry_builder(true,true,["unknown"],["x"])),"unknown");
+        test.expect(is_err(_entry_builder(false,true,["flavor"],["bad"])),"flavor");
+        test.expect(is_err(_entry_builder(false,false,list<text>(),list<text>())),"feature");
+        test.expect(is_err(_entry_builder(false,true,["worker_threads"],["0"])),"zero");
+        test.expect(is_err(_entry_builder(false,true,["worker_threads"],["a"])),"numeric");
+        test.expect(is_err(_entry_builder(true,true,["worker_threads"],["2"])),"test workers");
+        test.expect(is_err(_entry_builder(false,true,["start_paused"],["false"])),"invalid pause");
+        test.expect(is_err(_entry_builder(true,true,["start_paused"],["no"])),"boolean");
+        test.expect(is_err(_entry_builder(true,true,["unhandled_panic"],["other"])),"policy");
+        test.expect(is_err(_entry_builder(false,true,["unhandled_panic"],["ignore"])),"panic mode");
+        let run = _entry_builder(false,true,["worker_threads","name","crate"],
+            [int_text(count),"\"pool\"","rt"])?;
+        test.expect(text_contains(run,"rt::runtime::Builder::new_multi_thread()"),"builder");
+        test.expect(text_contains(run,".worker_threads("+int_text(count)+").name(\"pool\")"),"setters");
+        let check = _entry_builder(true,false,["start_paused","unhandled_panic"],["true","shutdown_runtime"])?;
+        test.expect(text_contains(check,".start_paused(true)"),"paused time");
+        test.expect(text_contains(check,"::UnhandledPanic::ShutdownRuntime"),"shutdown");
+        let local = _entry_builder(false,false,["flavor","unhandled_panic"],["local","ignore"])?;
+        test.expect(text_contains(local,".build_local(") && text_contains(local,"::Ignore"),"local");
+        ok(())
+    })
+}

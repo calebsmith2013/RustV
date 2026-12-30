@@ -104,6 +104,7 @@ local_sources = {name.replace("-", "_"): root / sdk_packages.PACKAGE_SUPPORT[nam
                for name in ("rustls-pki-types", "untrusted", "zeroize", "subtle", "once_cell",
                             "itoa", "memchr", "zmij", "serde_json")}
 local_sources["bytes"] = root / sdk_packages.PACKAGE_SUPPORT["pkg_bytes"]
+local_sources["tokio_macros"] = root / sdk_packages.PACKAGE_SUPPORT["tokio-macros"]
 for line in subprocess.check_output(command, text=True, env=env).splitlines():
     event = json.loads(line)
     if event["reason"] == "compiler-artifact":

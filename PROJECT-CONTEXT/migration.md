@@ -57,6 +57,14 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 
 ## Async I/O buffers
 
+The optional Tokio macro crate now uses `core/runtime/async_entry.rv` and
+a native compiler token bridge. Preserve the caller's body as a token
+group. Parsing a stringified function would discard spans and macro
+hygiene. Keep the generated `tokio-macros.rs` spelling with its hyphen,
+as `bootstrap/native_library.rs` reads the Cargo package name.
+The proc macro compiles for the host even when its caller targets
+another platform.
+
 The standard and web workspaces patch `bytes` to `stdlib/async_bytes`.
 Use the package bootstrap for `pkg_bytes.rs` because `bytes.rs` already
 contains the SDK's byte kernel. Keep `core/bytes/buffer_window.rv`

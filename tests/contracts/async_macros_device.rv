@@ -1,0 +1,30 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{process::Command,sync::OnceLock};
+
+// Invoke the real procedural macros during a trial. Forward the compiler's
+// measurement output even for expected compile-time failures.
+fn expand(bool rejected) {
+    let mut command = Command::new("rustc");
+    command.args(["--edition=2021","--test","--emit=metadata","--extern",env!("RUSTV_ATTRIBUTES"),
+        "async_expansion.rs","-o","expansion.rmeta"]);
+    if rejected { command.args(["--cfg","rejected"]); }
+    let result = command.output().unwrap();
+    let log = String::from_utf8_lossy(&result.stderr);
+    eprint!("{log}");
+    assert_ne!(result.status.success(),rejected);
+    if rejected {
+        for part in ["main attribute requires","test attribute requires","expected a crate path",
+                     "duplicate runtime option","multi_thread requires","runtime entry must be async"] {
+            assert!(log.contains(part),"missing diagnostic {part}");
+        }
+    }
+}
+
+// One compiler invocation per mode suffices for the token interface.
+// The standalone entry policy suite varies the branch counts and options.
+pub async fn rv_expand_attributes() -> result<(),text> {
+    static CHECK: OnceLock<()> = OnceLock::new();
+    CHECK.get_or_init(|| { expand(false); expand(true); });
+    ok(())
+}

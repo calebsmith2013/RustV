@@ -1,0 +1,181 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+extern crate proc_macro;
+#[allow(unused, nonstandard_style)]
+mod entry {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/async_entry.rs"));
+}
+
+use proc_macro::{Delimiter,Group,TokenStream,TokenTree};
+use std::str::FromStr;
+
+// Generate a compiler diagnostic without treating its text as code.
+fn diagnostic(&str message) -> TokenStream {
+    format!("compile_error!({message:?});").parse().unwrap()
+}
+
+// Remove the delimiters from an ordinary or raw literal. Configuration
+// keywords and crate paths are checked independently of the spelling.
+fn string_token(&str literal) -> option<&str> {
+    if let some(raw) = literal.strip_prefix('r') {
+        let start = raw.find("\"")?;
+        let hashes = &raw[..start];
+        if hashes.bytes().any(|byte| byte!=b'#') { return none(); }
+        return raw[start+1..].strip_suffix(hashes)?.strip_suffix("\"");
+    }
+    literal.strip_prefix("\"")?.strip_suffix("\"")
+}
+
+// Accept absolute and relative module paths but never interpolate arbitrary
+// tokens from a string attribute into the generated builder expression.
+fn crate_path(&str value) -> bool {
+    value.strip_prefix("::").unwrap_or(value).split("::").all(|part| {
+        let id = part.strip_prefix("r#").unwrap_or(part);
+        let mut chars = id.chars();
+        chars.next().is_some_and(|c| c=='_' || c.is_alphabetic()) &&
+            chars.all(|c| c=='_' || c.is_alphanumeric())
+    })
+}
+
+// Retain the literal token for a runtime name. The other string arguments
+// identify finite choices or a path checked before expansion.
+fn literal(&str key, TokenTree token) -> result<text,text> {
+    let value = token.to_string();
+    if key=="start_paused" && matches!(token,TokenTree::Ident(_)) { return ok(value); }
+    if !matches!(token,TokenTree::Literal(_)) { return err("expected a runtime option literal".into()); }
+    if key=="worker_threads" { return ok(value); }
+    let body = string_token(&value).ok_or("expected a string literal")?;
+    if key=="crate" && !crate_path(body) { return err("expected a crate path".into()); }
+    if key=="name" { return ok(value); }
+    ok(body.to_owned())
+}
+
+// Read flat key/value pairs. Groups are not literals and a final comma
+// is optional. Leave defaults and conflicts to the RustV policy.
+fn builder(TokenStream args, bool testing, bool threaded) -> result<text,text> {
+    let mut pairs = args.into_iter();
+    let mut keys = Vec::new();
+    let mut values = Vec::new();
+    while let some(next) = pairs.next() {
+        let TokenTree::Ident(key) = next else { return err("expected a runtime option".into()); };
+        let key = key.to_string();
+        let equals = pairs.next().ok_or("missing runtime option value")?;
+        if !matches!(equals,TokenTree::Punct(ref p) if p.as_char()=='=') {
+            return err("expected '=' after runtime option".into());
+        }
+        values.push(literal(&key,pairs.next().ok_or("missing runtime option value")?)?);
+        keys.push(key);
+        if let some(sep) = pairs.next() {
+            if !matches!(sep,TokenTree::Punct(ref p) if p.as_char()==',') {
+                return err("expected comma after runtime option".into());
+            }
+        }
+    }
+    entry::rv__entry_builder(testing,threaded,entry::RvList::from_vec(keys),entry::RvList::from_vec(values))
+}
+
+// Keep the function signature, attributes, return type and original body
+// tokens. Parsing only newly generated text preserves nested macro hygiene.
+fn expand(TokenStream args, TokenStream item, bool testing, bool threaded) -> result<TokenStream,text> {
+    let code = builder(args,testing,threaded)?;
+    let mut tokens: Vec<TokenTree> = item.into_iter().collect();
+    let some(TokenTree::Group(body)) = tokens.pop() else { return err("expected an async function".into()); };
+    if body.delimiter()!=Delimiter::Brace { return err("expected an async function body".into()); }
+    let keyword = tokens.iter().position(|t| matches!(t,TokenTree::Ident(i) if i.to_string()=="fn"))
+        .ok_or("expected a function declaration")?;
+    let index = tokens[..keyword].iter().position(|t| matches!(t,TokenTree::Ident(i) if i.to_string()=="async"))
+        .ok_or("runtime entry must be async")?;
+    if testing || tokens.get(keyword+1).is_some_and(|n| n.to_string()=="main") {
+        let params = tokens[keyword+1..].iter().find_map(|t| match t {
+            TokenTree::Group(g) if g.delimiter()==Delimiter::Parenthesis => some(g),
+            _ => none(),
+        }).ok_or("missing parameter list")?;
+        if !params.stream().is_empty() { return err("runtime entry cannot take arguments".into()); }
+    }
+    tokens.remove(index);
+    let mut output = if testing {
+        TokenStream::from_str("#[::core::prelude::v1::test]").unwrap()
+    } else { TokenStream::new() };
+    output.extend(tokens);
+    let mut block = TokenStream::from_str(&(code+".block_on")).map_err(|e| e.to_string())?;
+    let mut future = TokenStream::from_str("async move").unwrap();
+    future.extend([TokenTree::Group(body)]);
+    block.extend([TokenTree::Group(Group::new(Delimiter::Parenthesis,future))]);
+    output.extend([TokenTree::Group(Group::new(Delimiter::Brace,block))]);
+    ok(output)
+}
+
+// Use the multithread scheduler by default when available.
+#[proc_macro_attribute]
+pub fn main(TokenStream args, TokenStream item) -> TokenStream {
+    expand(args,item,false,true).unwrap_or_else(|issue| diagnostic(&issue))
+}
+
+// Require an explicit current-thread or local flavor without a worker pool.
+#[proc_macro_attribute]
+pub fn main_rt(TokenStream args, TokenStream item) -> TokenStream {
+    expand(args,item,false,false).unwrap_or_else(|issue| diagnostic(&issue))
+}
+
+// Run one test with its own runtime, defaulting to the current thread.
+#[proc_macro_attribute]
+pub fn test(TokenStream args, TokenStream item) -> TokenStream {
+    expand(args,item,true,true).unwrap_or_else(|issue| diagnostic(&issue))
+}
+
+// Keep the test entry point available with only the single-thread runtime.
+#[proc_macro_attribute]
+pub fn test_rt(TokenStream args, TokenStream item) -> TokenStream {
+    expand(args,item,true,false).unwrap_or_else(|issue| diagnostic(&issue))
+}
+
+// Explain a missing runtime when the host enables only the main attribute.
+#[proc_macro_attribute]
+pub fn main_fail(TokenStream _args, TokenStream _item) -> TokenStream {
+    diagnostic("the main attribute requires Tokio's rt feature")
+}
+
+// Explain a missing runtime when the host enables only the test attribute.
+#[proc_macro_attribute]
+pub fn test_fail(TokenStream _args, TokenStream _item) -> TokenStream {
+    diagnostic("the test attribute requires Tokio's rt feature")
+}
+
+// Count the branch markers supplied by the public select macro.
+#[proc_macro]
+pub fn select_priv_declare_output_enum(TokenStream input) -> TokenStream {
+    let mut tokens = input.into_iter();
+    let some(TokenTree::Group(group)) = tokens.next() else {
+        return diagnostic("expected select branch markers");
+    };
+    match entry::rv__select_output(group.stream().into_iter().count() as int) {
+        ok(code) => TokenStream::from_str(&code).unwrap(),
+        err(issue) => diagnostic(&issue),
+    }
+}
+
+// A poll matches a shared reference first. Strip binding modifiers only
+// for that check, leaving the original binding for the winning handler.
+// Tokens inside a pattern macro or an attribute belong to that macro.
+#[proc_macro]
+pub fn select_priv_clean_pattern(TokenStream input) -> TokenStream {
+    let mut result = TokenStream::new();
+    let mut opaque = false;
+    for token in input {
+        match token {
+            TokenTree::Ident(ref ident) if matches!(ident.to_string().as_str(),"ref" | "mut") => {}
+            TokenTree::Group(group) if !opaque => {
+                let mut out = Group::new(group.delimiter(),select_priv_clean_pattern(group.stream()));
+                out.set_span(group.span());
+                result.extend([TokenTree::Group(out)]);
+            }
+            other => {
+                opaque = matches!(&other,TokenTree::Punct(p) if p.as_char()=='!' || p.as_char()=='#');
+                result.extend([other]);
+                continue;
+            }
+        }
+        opaque = false;
+    }
+    result
+}

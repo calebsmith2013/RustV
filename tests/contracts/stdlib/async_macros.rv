@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn expand_attributes() -> result<unit>;
+
+fn test_async_macros() -> result<unit> {
+    trials(|n| {
+        test.equal(expand_attributes(),ok(()));
+        ok(())
+    })
+}

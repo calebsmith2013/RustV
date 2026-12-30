@@ -47,6 +47,7 @@ SYSTEM_GIT = "stdlib.git_system"
 SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
+ASYNC_MACROS = "stdlib.async_macros"
 ASYNC_BYTES = "stdlib.async_bytes"
 FLOAT_TEXT = "stdlib.float_text"
 BYTE_MATCHES = "stdlib.byte_matches"
@@ -115,6 +116,7 @@ DEVICES = {
     PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
+    ASYNC_MACROS: "async_macros_device",
     ASYNC_BYTES: "async_bytes_device",
     FLOAT_TEXT: "float_text_device",
     JSON_HOST: "json_host_device",
@@ -168,6 +170,7 @@ HOST = {
     SYSTEM_SQLITE: "tests/contracts/sqlite_system_fixture.rv",
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
+    ASYNC_MACROS: "tests/contracts/async_macros_fixture.rv",
     ASYNC_BYTES: "tests/contracts/async_bytes_fixture.rv",
     FLOAT_TEXT: "tests/contracts/float_text_fixture.rv",
     JSON_HOST: "tests/contracts/json_host_fixture.rv",
@@ -284,6 +287,7 @@ SOURCES = {
     SYSTEM_SQLITE: {"sqlite_system.rs": "stdlib/sqlite_driver/system.rv"},
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
+    ASYNC_MACROS: {"tokio-macros.rs": "stdlib/async_macros/lib.rv"},
     ASYNC_BYTES: {"pkg_bytes.rs": "stdlib/async_bytes/lib.rv"},
     FLOAT_TEXT: {"zmij.rs": "stdlib/float_text/lib.rv"},
     JSON_HOST: {stem + ".rs": path for stem, path in contract_coverage.docs_api.sdk_packages.PACKAGE_SUPPORT.items()
@@ -373,6 +377,8 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
+        if name == ASYNC_MACROS:
+            paths.update(("core/runtime/async_entry.rv","tests/contracts/async_expansion.rv"))
         if name == ASYNC_BYTES:
             paths.add("core/bytes/buffer_window.rv")
         if name == JSON_HOST:
@@ -584,6 +590,9 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == BYTE_INPUT:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/input_cursor.rv", "-o", "input_cursor.rs")
+    if name == ASYNC_MACROS:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", "--inline", root / "core/runtime/async_entry.rv", "-o", "async_entry.rs")
     if name == ASYNC_BYTES:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/buffer_window.rv", "-o", "buffer_window.rs")
@@ -837,7 +846,14 @@ def build(work, root, driver, suite, timeout, env, measured):
             symbols = (["column"] if name == COLUMNS else
                        contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
-            code = contract_coverage.instrument_native(code, keys, include_browser=browser)
+            if name == ASYNC_MACROS:
+                # Each expansion runs in the compiler's process, separate
+                # from rustv_std. Its stderr is forwarded by the test device.
+                def macro_probe(key):
+                    return f'\n    eprintln!("{contract_coverage.MARK}{key}");\n'
+                code = contract_coverage.instrument_native(code, keys, macro_probe)
+            else:
+                code = contract_coverage.instrument_native(code, keys, include_browser=browser)
         if name == WINDOWS_FILES and file == "store.rs":
             code = "".join(native_body(code, "cfg.windows." + method, "#[cfg(windows)]")
                            for method in ("restore", "persist"))
@@ -981,6 +997,17 @@ def build(work, root, driver, suite, timeout, env, measured):
         if file == "sdl_host_stream.rs":
             code += "\n" + lower(STREAM)
         (output / file).write_text(code, encoding="utf-8")
+    if name == ASYNC_MACROS:
+        # The procedural macro bridge runs inside rustc. Compile the actual
+        # shared library here and exercise it from the test process so its
+        # probes run during a trial, including the rejected declarations.
+        reference = lower("tests/contracts/async_expansion.rv")
+        (work / "async_expansion.rs").write_text(reference, encoding="utf-8")
+        attr = ["rustc", "--edition=2021", "--crate-type=proc-macro",
+                "--crate-name=rustv_attributes", "-Funsafe-code", "tokio-macros.rs"]
+        library = run(*attr, "--print=file-names").decode().strip()
+        run(*attr, "-o", work / library)
+        child["RUSTV_ATTRIBUTES"] = f"rustv_attributes={work / library}"
     if name in DEVICES:
         stem = DEVICES[name]
         (output / f"{stem}.rs").write_text(lower(f"tests/contracts/{stem}.rv"), encoding="utf-8")

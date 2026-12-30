@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The native macro host preserves compiler tokens and source spans.
+// Decide the runtime and its options here, before emitting a call.
+
+// Interpret one supported worker count and reject zero or overflow.
+fn _thread_count(text raw) -> result<text> {
+    let digits = text_replace(raw,"_","");
+    let ok(count) = parse_int(digits) else { return err("expected a positive worker count"); };
+    if count==0 { return err("worker_threads must be positive"); }
+    ok(int_text(count))
+}
+
+// Derive a builder expression from checked literal values. The token
+// adapter validates crate paths and preserves the quoted name literal.
+fn _entry_builder(bool testing, bool threaded, list<text> keys, list<text> values) -> result<text> {
+    if list_len(keys)!=list_len(values) { return err("missing runtime option value"); }
+    let mut flavor = if testing { "current_thread" } else { "multi_thread" };
+    let mut root = "tokio";
+    let mut workers = "";
+    let mut paused = "";
+    let mut panic_mode = "";
+    let mut name = "";
+    for i in 0..list_len(keys) {
+        let key = keys[i];
+        let value = values[i];
+        for j in 0..i {
+            if key==keys[j] { return err(f"duplicate runtime option {key}"); }
+        }
+        if key=="flavor" {
+            flavor = value;
+        } else if key=="worker_threads" {
+            workers = _thread_count(value)?;
+        } else if key=="start_paused" {
+            if value!="true" && value!="false" { return err("start_paused requires a boolean"); }
+            paused = value;
+        } else if key=="unhandled_panic" {
+            if value=="ignore" { panic_mode = "Ignore"; }
+            else if value=="shutdown_runtime" { panic_mode = "ShutdownRuntime"; }
+            else { return err("unknown unhandled_panic policy"); }
+        } else if key=="crate" {
+            root = value;
+        } else if key=="name" {
+            name = value;
+        } else {
+            return err(f"unsupported runtime option {key}");
+        }
+    }
+    let multi = flavor=="multi_thread";
+    if !multi && flavor!="current_thread" && flavor!="local" {
+        return err("expected current_thread, multi_thread or local");
+    }
+    if multi && !threaded { return err("multi_thread requires the rt-multi-thread feature"); }
+    if !multi && workers!="" { return err("worker_threads requires multi_thread"); }
+    if multi && paused!="" { return err("start_paused requires current_thread"); }
+    if multi && panic_mode!="" { return err("unhandled_panic requires current_thread"); }
+    let constructor = if multi { "new_multi_thread()" } else { "new_current_thread()" };
+    let mut code = root+"::runtime::Builder::"+constructor;
+    if workers!="" { code += ".worker_threads("+workers+")"; }
+    if paused!="" { code += ".start_paused("+paused+")"; }
+    if panic_mode!="" { code += ".unhandled_panic("+root+"::runtime::UnhandledPanic::"+panic_mode+")"; }
+    if name!="" { code += ".name("+name+")"; }
+    code += ".enable_all()";
+    if flavor=="local" { code += ".build_local(::core::default::Default::default())"; }
+    else { code += ".build()"; }
+    ok(code+".expect(\"cannot start the async runtime\")")
+}
+
+// Tokio polls an integer bit mask and names each output by branch index.
+fn _select_output(int count) -> result<text> {
+    if count==0 || count>64 { return err("select requires between 1 and 64 branches"); }
+    let mut width = 8;
+    while width<count { width *= 2; }
+    let mut args = list<text>();
+    let mut variants = list<text>();
+    for i in 0..count {
+        let arg = "_"+int_text(i);
+        push(args,arg);
+        push(variants,arg+"("+arg+")");
+    }
+    let output = "pub(super) enum Out<"+text_join(args,",")+"> { "+text_join(variants,",")+", Disabled }";
+    ok(output+" pub(super) type Mask = u"+int_text(width)+";")
+}

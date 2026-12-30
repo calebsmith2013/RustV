@@ -1,0 +1,70 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A narrow runtime interface for type checking the token expansions.
+// The installed kit test uses Tokio itself.
+extern crate self as tokio;
+use rustv_attributes as attr;
+
+pub mod runtime {
+    pub struct Builder;
+    impl Builder {
+        pub fn new_current_thread() -> Self { Self }
+        pub fn new_multi_thread() -> Self { Self }
+        pub fn worker_threads(self, usize _count) -> Self { self }
+        pub fn name(self, &str _value) -> Self { self }
+        pub fn enable_all(self) -> Self { self }
+        pub fn build(self) -> result<Self,()> { ok(self) }
+        pub fn block_on<F: std::future::Future>(self, F _task) -> F::Output { unreachable!() }
+    }
+}
+
+#[attr::main(worker_threads=1, name="source", crate="::tokio")]
+async fn service<T>(T value) -> T { value }
+
+#[attr::main_rt(flavor=r#"current_thread"#)]
+async fn current() -> u32 { 9 }
+
+#[attr::test]
+async fn check() { assert_eq!(current(),9); }
+
+#[attr::test_rt]
+async fn check_single() { assert_eq!(service(21),21); }
+
+mod branches {
+    rustv_attributes::select_priv_declare_output_enum!((_ _ _));
+}
+
+fn inspect() {
+    let _: branches::Mask = 7u8;
+    let _: branches::Out<u32,u16,u8> = branches::Out::_0(3);
+    match &Some((12,34)) {
+        attr::select_priv_clean_pattern!(Some((mut first, ref second))) => {
+            let _: (&i32,&i32) = (first,second);
+        }
+        _ => {}
+    }
+}
+
+#[cfg(rejected)]
+#[attr::main_fail]
+async fn missing() {}
+
+#[cfg(rejected)]
+#[attr::test_fail]
+async fn disabled() {}
+
+#[cfg(rejected)]
+#[attr::main(crate="rt::x(); escape!()")]
+async fn invalid_path() {}
+
+#[cfg(rejected)]
+#[attr::test(flavor="current_thread", flavor="multi_thread")]
+async fn duplicate() {}
+
+#[cfg(rejected)]
+#[attr::main_rt]
+async fn wrong_runtime() {}
+
+#[cfg(rejected)]
+#[attr::main]
+fn synchronous() {}

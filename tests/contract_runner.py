@@ -205,6 +205,9 @@ for suite_name, required in {
     "stdlib.host_url": {"tests/contracts/url_fixture.rv", "stdlib/host_url/lib.rv"},
     "stdlib.byte_input": {"tests/contracts/byte_input_fixture.rv", "tests/contracts/byte_input_device.rv",
                           "stdlib/byte_input/lib.rv", "core/bytes/input_cursor.rv"},
+    "stdlib.async_macros": {"tests/contracts/async_macros_fixture.rv", "tests/contracts/async_macros_device.rv",
+                           "stdlib/async_macros/lib.rv", "core/runtime/async_entry.rv",
+                            "tests/contracts/async_expansion.rv"},
     "stdlib.async_bytes": {"tests/contracts/async_bytes_fixture.rv", "tests/contracts/async_bytes_device.rv",
                            "stdlib/async_bytes/lib.rv", "core/bytes/buffer_window.rv"},
     "stdlib.float_text": {"tests/contracts/float_text_fixture.rv", "tests/contracts/float_text_device.rv",
@@ -435,6 +438,9 @@ assert outputs["aws_lc_errors.rs"] == ["core/system/aws_lc_errors.rv"]
 assert outputs["input_cursor.rs"] == ["core/bytes/input_cursor.rv"]
 assert outputs["untrusted.rs"] == ["stdlib/byte_input/lib.rv"]
 assert {"input_cursor.rs", "untrusted.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert outputs["async_entry.rs"] == ["core/runtime/async_entry.rv"]
+assert outputs["tokio-macros.rs"] == ["stdlib/async_macros/lib.rv"]
+assert {"async_entry.rs", "tokio-macros.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["buffer_window.rs"] == ["core/bytes/buffer_window.rv"]
 assert outputs["pkg_bytes.rs"] == ["stdlib/async_bytes/lib.rv"]
 assert {"buffer_window.rs", "pkg_bytes.rs"} <= contract_coverage.STANDALONE_OUTPUTS
@@ -2435,6 +2441,7 @@ impl<T: Writer> Writer for Buffer<T> {
                   "stdlib.pki_types", "stdlib.secret_memory", "stdlib.tls_compare",
                   "stdlib.once_value", "stdlib.integer_text", "stdlib.byte_matches",
                   "stdlib.float_text", "stdlib.json_host", "stdlib.async_bytes",
+                  "stdlib.async_macros",
                   "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
@@ -2723,6 +2730,9 @@ impl<T: Writer> Writer for Buffer<T> {
     match_helpers = {"core/bytes/matching_bytes.rv/" + name
                      for name in contract_coverage.definitions(frozen / "core/bytes/matching_bytes.rv")}
     assert match_helpers and match_helpers <= set(adapters["sources"]["missing"])
+    entry_helpers = {"core/runtime/async_entry.rv/" + name
+                      for name in contract_coverage.definitions(frozen / "core/runtime/async_entry.rv")}
+    assert entry_helpers and entry_helpers <= set(adapters["sources"]["missing"])
     buffer_helpers = {"core/bytes/buffer_window.rv/" + name
                       for name in contract_coverage.definitions(frozen / "core/bytes/buffer_window.rv")}
     assert buffer_helpers and buffer_helpers <= set(adapters["sources"]["missing"])
@@ -2731,7 +2741,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert pki_helpers and pki_helpers <= set(adapters["sources"]["missing"])
     assert set(adapters["library"]["untouched"]) == (
         archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers | pki_helpers | integer_helpers |
-        match_helpers | buffer_helpers)
+        match_helpers | buffer_helpers | entry_helpers)
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.

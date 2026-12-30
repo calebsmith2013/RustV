@@ -240,6 +240,12 @@ def source_inputs():
             if name == "pkg_bytes":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/async_bytes/lib.rv"]
+            if name == "async_entry":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/runtime/async_entry.rv"]
+            if name == "tokio-macros":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/async_macros/lib.rv"]
             if name == "input_cursor":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/bytes/input_cursor.rv"]

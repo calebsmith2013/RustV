@@ -31,6 +31,13 @@ async fn check_buffers() -> std::io::Result<()> {
     while rx.read_buf(&mut data).await?!=0 {}
     sender.await.unwrap()?;
     assert_eq!(data,body);
+    let answer = tokio::select! {
+        biased;
+        None = async { Some(2u8) } => 0u8,
+        Some((mut x,ref y)) = async { Some((4u8,6u8)) } => { x += *y; x },
+        _ = std::future::pending::<()>() => 1u8,
+    };
+    assert_eq!(answer,10);
     ok(())
 }
 

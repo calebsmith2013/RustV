@@ -1,0 +1,13 @@
+[package]
+name = "tokio-macros"
+version = "2.7.2+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+proc-macro = true
+
+[lints.rust]
+unsafe_code = "forbid"
