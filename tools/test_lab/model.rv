@@ -355,7 +355,22 @@ fn manifest_path(text name) -> bool {
     }
     if name == "tests/contracts/android/Build.java" ||
        name == "tests/contracts/android/X509TrustManagerExtensions.java" { return true; }
-    if name == "bootstrap/native_builder.rs" { return true; }
+    // Non-module inputs in tools/contracts.py::snapshot_files. Keep the
+    // exceptional paths exact, including the frozen archives and fixtures.
+    match name {
+        "bootstrap/native_builder.rs" | "bootstrap/native_build.rs" |
+        "tools/aws_lc_build.rv" | "tools/git_build.rv" | "tools/native_archive.rv" |
+        "tools/record_build.rv" | "tools/sqlite_build.rv" |
+        "tools/patches/libgit2-known-hosts.patch" | "tools/patches/libgit2-worktree-mode.patch" |
+        "stdlib/aws_lc_driver/aws-lc.tar.xz" | "stdlib/aws_lc_driver/configuration.txt" |
+        "stdlib/git_driver/NOTICE.txt" | "stdlib/git_driver/libgit2.tar.xz" |
+        "stdlib/git_driver/libssh2.tar.xz" | "stdlib/git_driver/zlib.tar.xz" |
+        "stdlib/sqlite_driver/sqlite3.c.xz" |
+        "tests/contracts/stdlib/certs/root.der" | "tests/contracts/stdlib/certs/issuer.der" |
+        "tests/contracts/stdlib/certs/peer.der" | "tests/contracts/stdlib/certs/clear.der" |
+        "tests/contracts/stdlib/certs/revoked.der" | "tests/contracts/stdlib/certs/message.sig" { return true; }
+        _ {}
+    }
     if list_len(parts) == 3 && parts[0] == "tools" && parts[1] == "native" {
         return text.ends_with(name,".rv");
     }

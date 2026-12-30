@@ -2154,6 +2154,10 @@ so `mk/compiler.mk` can rebuild it. `tests/contract_runner.py` checks
 the second copy, individual fingerprints and fresh codec and SQLite adapter builds. Include `tools/native_archive.rv`, `tools/sqlite_build.rv`, `bootstrap/native_build.rs` and `stdlib/sqlite_driver/sqlite3.c.xz` in that snapshot. The SQLite adapter runs before the measured runtime exists. Rebuild it with the frozen generator, skip runtime probes for that adapter, and key the Cargo source directory by the verified engine digest as well as the generated modules. Register the build recipe in `TARGET_SOURCES` so the four helpers have direct probes even when the SDK has no runtime copy. Check the order of tool and engine sources with `python3 tests/compiler/generated_sources.py`. Check `stdlib.sqlite --stage 2 --sdk-coverage` and `tests/contract_runner.py`.
 Run `python3 tools/contracts.py stdlib.host_values --stage 2 --sdk-coverage`
 with a built compiler to exercise the isolated build.
+Match `manifest_path` to `tools/contracts.py::snapshot_files` and
+its archive, patch and certificate inputs. Keep the additional paths exact.
+`python3 tests/test_lab.py` imports the full current file list and
+rejects neighboring names outside those inputs.
 In `tools/test_lab/model.rv`, `manifest_path` accepts both
 `stdlib/modules/bindings.list` and its historical label
 `stdlib/modules/command/bindings.list`. Keep that exception exact.

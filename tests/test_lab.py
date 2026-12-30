@@ -739,6 +739,11 @@ def verify_file_edits(work, original):
         combined = export_report(mixed)
         assert "compiler.more" in combined and combined.count("data-first-input=") == 3
         assert export_report(saved) == html
+        # A report can contain every catalog input, including generated
+        # tables, build recipes, archives, patches and certificate fixtures.
+        inventory = json.loads(original)["file_ids"]
+        assert "tests/contracts/stdlib/certs/peer.der" in inventory
+        export_report(dict(saved, file_ids=inventory))
         for label in ("stdlib/modules/bindings.list", "stdlib/modules/command/bindings.list",
                       "native/system/linux.rv", "tools/native/lower.rv", "bootstrap/native_builder.rs"):
             moved = export_report(dict(saved, file_ids={**before, label: a}))
@@ -749,6 +754,9 @@ def verify_file_edits(work, original):
                     {"native/elsewhere.rv": a}, {"native/system/../bad.rv": a},
                     {"native/system2/linux.rv": a}, {"native/system/linux.rs": a},
                     {"bootstrap/other.rs": a}, {"tools/native/lower.rs": a},
+                    {"tools/unknown_build.rv": a}, {"tools/patches/other.patch": a},
+                    {"stdlib/aws_lc_driver/extra.tar.xz": a}, {"stdlib/git_driver/other.txt": a},
+                    {"tests/contracts/stdlib/certs/other.der": a}, {"tests/contracts/other/message.sig": a},
                     {"tools/native/nested/lower.rv": a},
                     {"/core/a.rv": a}, {"core/a\\b.rv": a}, {"core/a\nb.rv": a}):
             assert export_report(dict(saved, file_ids=bad), False) == html
