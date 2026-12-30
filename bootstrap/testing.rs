@@ -464,17 +464,21 @@ fn suite(
     }
     if let Some(text) = &request.filter {
         cases.retain(|name, _| name.contains(text));
-        if cases.is_empty() {
-            return Ok(0);
-        }
     }
-    if list {
+    #[cfg(rv_scanner)]
+    let execute = super::scanner::rv_case_execute(
+        cases.len() as u64, request.filter.is_some(), list, options.is_some(), measure,
+    )?;
+    #[cfg(not(rv_scanner))]
+    let execute = !list && !(request.filter.is_some() && cases.is_empty());
+    if !execute {
         for (name, case) in &cases {
             println!("{name}  {}", case.location);
         }
         return Ok(cases.len());
     }
     let mut measurements = if let Some(options) = options {
+        #[cfg(not(rv_scanner))]
         if cases.is_empty() {
             return Err("no bench_ functions found".into());
         }
@@ -485,6 +489,7 @@ fn suite(
         None
     };
     let coverage = if measure {
+        #[cfg(not(rv_scanner))]
         if cases.is_empty() {
             return Err("coverage needs at least one test".into());
         }
@@ -521,69 +526,100 @@ fn suite(
         coverage,
     };
     super::run_args(build, Some(&mut runner))?;
-    let kind = if bench { "benchmark" } else { "test" };
-    let plural = if cases.len() == 1 { "" } else { "s" };
-    println!("Running {} {kind}{plural}", cases.len());
+    #[cfg(rv_scanner)]
+    println!("{}", super::scanner::rv_case_heading(cases.len() as u64, bench));
+    #[cfg(not(rv_scanner))]
+    {
+        let kind = if bench { "benchmark" } else { "test" };
+        let plural = if cases.len() == 1 { "" } else { "s" };
+        println!("Running {} {kind}{plural}", cases.len());
+    }
     let start = Instant::now();
-    let mut failed = 0;
-    let mut incomplete = None;
     let mut clock = request.time.start()?;
-    for (index, (name, case)) in cases.iter().enumerate() {
+    let mut remaining = cases.iter();
+    let mut launch = |index: usize| -> Result<_> {
+        let (name, case) = remaining.next().ok_or("missing test case")?;
         let mut command = Command::new(&program);
         command.current_dir(&root).env("RUSTV_TEST_CASE", name);
         let hits = scratch.0.join(format!("hits-{index}"));
         if measure {
             command.env(test_coverage::HITS, &hits);
         }
-        let times = scratch.0.join(format!("times-{index}"));
         if direct {
-            command.env(benchmark::RESULT, &times);
+            command.env(benchmark::RESULT, scratch.0.join(format!("times-{index}")));
         }
         let status = clock.run(&mut command, name, &scratch.0, index)?;
-        if let Some(coverage) = &mut runner.coverage {
+        let issue = runner.coverage.as_mut().and_then(|coverage| {
             let trace = request.by_test.then_some((name.as_str(), root.as_path()));
-            if let Err(error) = coverage.collect(&hits, trace) {
+            let result = coverage.collect(&hits, trace);
+            let _ = fs::remove_file(&hits);
+            result.err()
+        });
+        Ok((name, &case.location, status, issue))
+    };
+    #[cfg(rv_scanner)]
+    let failed = super::scanner::rv_case_sequence(
+        cases.len() as u64, bench, measurements.is_some(),
+        |index| {
+            let (name, location, status, issue) = launch(index as usize)?;
+            Ok((name.clone(), location.clone(), (!status.success()).then(|| status.to_string()), issue))
+        },
+        |name, index| measurements.as_mut().ok_or("missing benchmark plan")?
+            .record(&name, &scratch.0.join(format!("times-{index}"))),
+        |error, line| if error { eprintln!("{line}"); } else { println!("{line}"); },
+        || format!("{:.2}", start.elapsed().as_secs_f64()),
+    )?;
+    #[cfg(not(rv_scanner))]
+    let failed = {
+        let mut failed = 0;
+        let mut incomplete = None;
+        for index in 0..cases.len() {
+            let (name, location, status, issue) = launch(index)?;
+            if let Some(error) = issue {
                 incomplete.get_or_insert(format!("{name}: {error}"));
             }
-            let _ = fs::remove_file(&hits);
-        }
-        if status.success() {
-            if let Some(plan) = &mut measurements {
-                plan.record(name, &times)?;
-            } else if !bench {
-                println!("ok  {name}");
+            if status.success() {
+                if let Some(plan) = &mut measurements {
+                    plan.record(name, &scratch.0.join(format!("times-{index}")))?;
+                } else if !bench {
+                    println!("ok  {name}");
+                }
+            } else {
+                failed += 1;
+                eprintln!("FAILED  {name} (defined at {location}, {status})");
             }
-        } else {
-            failed += 1;
-            eprintln!("FAILED  {name} (defined at {}, {status})", case.location);
         }
-    }
-    println!(
-        "{} passed, {failed} failed in {:.2}s",
-        cases.len() - failed,
-        start.elapsed().as_secs_f64()
-    );
-    if let Some(reason) = incomplete {
-        return Err(format!("incomplete coverage: {reason}"));
-    }
-    if let Some(coverage) = runner.coverage {
-        if let Some(all) = combined {
-            all.merge(coverage)?;
-            all.complete = true;
-        } else {
-            coverage.report(&root)?;
+        println!("{} passed, {failed} failed in {:.2}s", cases.len() - failed, start.elapsed().as_secs_f64());
+        if let Some(reason) = incomplete {
+            return Err(format!("incomplete coverage: {reason}"));
         }
-    }
-    if failed > 0 {
-        return Err(if direct {
-            "benchmark suite failed"
-        } else {
-            "test suite failed"
+        failed
+    };
+    let mut combined = combined;
+    let mut publish = || -> Result<()> {
+        if let Some(coverage) = runner.coverage.take() {
+            if let Some(all) = combined.take() {
+                all.merge(coverage)?;
+                all.complete = true;
+            } else {
+                coverage.report(&root)?;
+            }
         }
-        .into());
-    }
-    if let Some(plan) = measurements {
-        plan.finish(&root)?;
+        Ok(())
+    };
+    #[cfg(rv_scanner)]
+    super::scanner::rv_case_publish(failed, direct, &mut publish, || {
+        measurements.take().map_or(Ok(()), |plan| plan.finish(&root))
+    })?;
+    #[cfg(not(rv_scanner))]
+    {
+        publish()?;
+        if failed > 0 {
+            return Err(if direct { "benchmark suite failed" } else { "test suite failed" }.into());
+        }
+        if let Some(plan) = measurements {
+            plan.finish(&root)?;
+        }
     }
     Ok(cases.len())
 }

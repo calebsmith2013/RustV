@@ -157,3 +157,60 @@ fn case_options(list<text> args, text usage, bool direct, bool configured,
     let iterations=case_iterations(count,bench,direct)?;
     ok(some(SuiteOptions(paths,listing,history,bench,measure,by_test,iterations)))
 }
+
+// A filter can miss one project in a workspace. Only the caller with
+// the complete count can diagnose an unmatched filter.
+fn case_execute(int count, bool filtered, bool listing, bool samples, bool coverage) -> result<bool> {
+    if filtered && count==0 { return ok(false); }
+    if listing { return ok(false); }
+    if count==0 && samples { return err("no bench_ functions found"); }
+    if count==0 && coverage { return err("coverage needs at least one test"); }
+    ok(true)
+}
+
+// Start timing after printing the heading and before setting up the clock.
+fn case_heading(int size, bool bench) -> text {
+    let label = if bench { "benchmark" } else { "test" };
+    let suffix = if size==1 { "" } else { "s" };
+    "Running "+int_text(size)+" "+label+suffix
+}
+
+// Run in discovery order. Each launch returns the name, location, optional
+// failure status and optional collection issue for one isolated process.
+// Keep running after failed assertions so later cases still contribute hits.
+fn case_sequence(int count, bool bench, bool sampling,
+                 mut fn(int) -> result<(text,text,option<text>,option<text>)> launch,
+                 mut fn(text,int) -> result<unit> sample, mut fn(bool,text) -> unit emit,
+                 fn() -> text elapsed) -> result<int> {
+    let mut failed = 0;
+    let mut incomplete = "";
+    for index in 0..count {
+        let (name,location,status,issue) = launch(index)?;
+        if let some(reason) = issue {
+            if incomplete=="" { incomplete=name+": "+reason; }
+        }
+        if let some(error) = status {
+            failed+=1;
+            emit(true,"FAILED  "+name+" (defined at "+location+", "+error+")");
+        } else if sampling {
+            sample(name,index)?;
+        } else if !bench {
+            emit(false,"ok  "+name);
+        }
+    }
+    emit(false,int_text(count-failed)+" passed, "+int_text(failed)+" failed in "+elapsed()+"s");
+    if incomplete!="" { return err("incomplete coverage: "+incomplete); }
+    ok(failed)
+}
+
+// Complete coverage is useful even on an assertion failure. Benchmark
+// history instead requires successful execution of the entire suite.
+fn case_publish(int failed, bool direct, mut fn() -> result<unit> coverage,
+                mut fn() -> result<unit> finish) -> result<unit> {
+    coverage()?;
+    if failed>0 {
+        if direct { return err("benchmark suite failed"); }
+        return err("test suite failed");
+    }
+    finish()
+}

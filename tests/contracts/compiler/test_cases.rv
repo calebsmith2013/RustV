@@ -132,3 +132,68 @@ fn test_case_options() -> result<unit> {
         ok(())
     })
 }
+
+fn test_case_sequence() -> result<unit> {
+    trials(|n| {
+        let size = n%5+2;
+        let duration = int_text(n)+".09";
+        let name = "test_"+int_text(n);
+        test.equal(case_heading(1,false),"Running 1 test");
+        test.equal(case_heading(0,true),"Running 0 benchmarks");
+        test.equal(case_heading(size,true),"Running "+int_text(size)+" benchmarks");
+        test.equal(case_execute(0,true,false,false,true),ok(false));
+        test.equal(case_execute(0,false,true,true,false),ok(false));
+        test.equal(case_execute(0,false,false,false,false),ok(true));
+        test.equal(case_execute(size,true,false,false,true),ok(true));
+        test.equal(case_execute(0,false,false,false,true),err("coverage needs at least one test"));
+        test.equal(case_execute(0,false,false,true,false),err("no bench_ functions found"));
+        let mut output = list<(bool,text)>();
+        let normal = case_sequence(size,false,false,|i| {
+            let status = if i==0 { some("code 1") } else { none() };
+            ok((name+int_text(i),"unit.rv:5",status,none()))
+        },|label,i| err("unexpected sample"),|error,line| { push(output,(error,line)); },|| duration);
+        test.equal(normal,ok(1));
+        test.equal(list_len(output),size+1);
+        test.equal(output[0],(true,"FAILED  "+name+"0 (defined at unit.rv:5, code 1)"));
+        test.equal(output[1],(false,"ok  "+name+"1"));
+        test.equal(output[size],(false,int_text(size-1)+" passed, 1 failed in "+duration+"s"));
+        let mut samples = list<int>();
+        let mut events = list<text>();
+        let run = case_sequence(size,true,true,|i| ok((name,"",none(),none())),
+            |label,i| { test.equal(label,name); push(samples,i); ok(()) },
+            |error,line| { push(events,line); },|| "0.00");
+        test.equal(run,ok(0));
+        test.equal(list_len(samples),size);
+        test.equal(samples[size-1],size-1);
+        test.equal(events,[int_text(size)+" passed, 0 failed in 0.00s"]);
+        test.equal(case_sequence(1,true,false,|i| ok((name,"",none(),none())),
+            |label,i| err("unexpected sample"),|error,line| { test.equal(line,"1 passed, 0 failed in 1.00s"); },
+            || "1.00"),ok(0));
+        ok(())
+    })
+}
+
+fn test_case_publication() -> result<unit> {
+    trials(|n| {
+        let mut output = list<text>();
+        let issue = "read "+int_text(n);
+        let result = case_sequence(2,false,false,
+            |i| ok(("item"+int_text(i),"x",some("fail"),some(issue+int_text(i)))),
+            |label,i| err("unexpected sample"),|error,line| { push(output,line); },|| "0.01");
+        test.equal(result,err("incomplete coverage: item0: "+issue+"0"));
+        test.equal(list_len(output),3);
+        test.equal(case_sequence(2,false,false,|i| err(issue),|label,i| ok(()),
+            |error,line| { push(output,line); },|| ""),err(issue));
+        test.equal(case_sequence(2,true,true,|i| ok(("item","",none(),none())),|label,i| err(issue),
+            |error,line| { push(output,line); },|| ""),err(issue));
+        test.equal(list_len(output),3);
+        let mut published = 0;
+        test.equal(case_publish(1,false,|| { published+=1; ok(()) },|| err("history")),err("test suite failed"));
+        test.equal(case_publish(1,true,|| { published+=1; ok(()) },|| err("history")),err("benchmark suite failed"));
+        test.equal(published,2);
+        test.equal(case_publish(0,true,|| err(issue),|| err("history")),err(issue));
+        test.equal(case_publish(0,true,|| ok(()),|| err(issue)),err(issue));
+        test.equal(case_publish(0,false,|| ok(()),|| ok(())),ok(()));
+        ok(())
+    })
+}
