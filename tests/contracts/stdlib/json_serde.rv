@@ -22,11 +22,15 @@ fn test_json_serde_records() -> result<unit> {
         let low = "-170141183460469231731687303715884105728";
         let full = "340282366920938463463374607431768211455";
         serde_wide(n,"["+low+","+top+","+full+"]")?;
+        for real in ["0.0","1e0","0E+8","-1.0","-0.5"] {
+            test.expect(serde_overflow(true,real),"signed real "+real);
+            test.expect(serde_overflow(false,real),"unsigned real "+real);
+        }
         for bad in ["170141183460469231731687303715884105728",
                     "-170141183460469231731687303715884105729",top+int_text(n%10)] {
             test.expect(serde_overflow(true,bad),"signed overflow "+bad);
         }
-        for bad in ["-1","340282366920938463463374607431768211456",full+int_text(n%10)] {
+        for bad in ["-0","-1","340282366920938463463374607431768211456",full+int_text(n%10)] {
             test.expect(serde_overflow(false,bad),"unsigned overflow "+bad);
         }
         for invalid in ["\"Pair\"","\"Label\"","\"Count\"","{\"Pair\":false}","{\"Label\":[]}",

@@ -156,6 +156,13 @@ the next child's depth, including an optional variant wrapper. The Serde
 host's `write_pretty_message` preserves declaration order, raw JSON tokens
 and the original numeric precision without collecting an intermediate tree.
 
+`core/json/json_numbers.rv` parses typed 128-bit integers and numeric
+object keys with `_json_wide`. Check the full token before the range,
+then combine the two words in `stdlib/modules/json/input.rv` at the
+visitor boundary. Test with
+`python3 tools/contracts.py stdlib.json_serde --stage 2`. Include negative zero, carries out of the low word, signed
+endpoints and a key split across pages.
+
 `stdlib/modules/json/input.rv` keeps the caller's slice separate from
 the scanner snapshot. The Serde reader may lend the original bytes for an
 unescaped string, key or raw token. Escaped fields use the decoded value.

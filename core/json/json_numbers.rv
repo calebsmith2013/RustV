@@ -74,3 +74,46 @@ fn _json_narrow(f64 value) -> result<f32> {
     if !math.finite(number) { return err("number out of range"); }
     ok(number)
 }
+
+// Accumulate a decimal magnitude in two words. Multiply the low word
+// in halves and check the final carry before changing the high word.
+// The scanner already checked JSON syntax, including leading zeroes.
+fn _wide_magnitude(bytes data, int first, int end) -> option<(int,int)> {
+    if end-first>39 { return none(); }
+    let mut high=0;
+    let mut low=0;
+    for i in first..end {
+        let ch=byte_at(data,i);
+        if !_digit(ch) { return none(); }
+        let lower=(low & 0xffffffff)*10+(ch-48);
+        let upper=(low>>32)*10+(lower>>32);
+        let carry=upper>>32;
+        if high>(_LAST-carry)/10 { return none(); }
+        high=high*10+carry;
+        low=(upper<<32) | (lower & 0xffffffff);
+    }
+    some((high,low))
+}
+
+// Pass the exact 128-bit pattern to a typed visitor. Reject fractions,
+// exponents and unsigned minus signs, including -0. Diagnose any extra
+// characters in a numeric key before testing the target integer range.
+fn _json_wide(_Source src, int start, option<int> key_end, bool signed) -> result<(int,int,int)> {
+    let end=_number_end(src,start,true)?;
+    if let some(limit)=key_end {
+        if end!=limit { return err(_problem(src,end,"invalid numeric key")); }
+    }
+    let minus=byte_at(src.data,start)==45;
+    let first=if minus { start+1 } else { start };
+    if let some((high,low))=_wide_magnitude(src.data,first,end) {
+        let sign=0x8000000000000000;
+        if !minus {
+            if !signed || high<sign { return ok((end,high,low)); }
+        } else if signed && (high<sign || (high==sign && low==0)) {
+            if low!=0 { return ok((end,_LAST-high,_LAST-(low-1))); }
+            if high!=0 { return ok((end,_LAST-(high-1),0)); }
+            return ok((end,0,0));
+        }
+    }
+    err(_problem(src,end,"number out of range"))
+}

@@ -140,6 +140,25 @@ mod host {
         let keys = format!(r#"[{{"{signed}":1}},{{"{unsigned}":2}}]"#);
         type Wide = (BTreeMap<i128, u8>, BTreeMap<u128, u8>);
         let (left, right) = json::read_message::<Wide>(keys.as_bytes())?;
+        // High and low bits change independently. Include multiples of
+        // 2^64 so sign conversion has to carry across the low word.
+        let bits = ((n as u128) << 64) | u128::from(n.rotate_left(17));
+        let start = (n as i128) << 64;
+        let mixed = (bits, bits as i128, start, start.wrapping_neg(), 0i128);
+        let spelling = format!("[{bits},{},{start},{},-0]", bits as i128, start.wrapping_neg());
+        type Mixed = (u128, i128, i128, i128, i128);
+        let mut input = std::io::BufReader::with_capacity(1 + n as usize % 17, spelling.as_bytes());
+        if json::read_message::<Mixed>(spelling.as_bytes())? != mixed ||
+           json::read_pages::<Mixed>(&mut input)? != mixed {
+            return err("mixed integer words".into());
+        }
+        let mut keys_input = std::io::BufReader::with_capacity(1 + n as usize % 9, keys.as_bytes());
+        if json::read_pages::<Wide>(&mut keys_input)? != (left.clone(), right.clone()) {
+            return err("paged integer keys".into());
+        }
+        if !json::read_message::<BTreeMap<i128, u8>>(br#"{"1x":1}"#).unwrap_err().contains("invalid numeric key") {
+            return err("numeric key suffix".into());
+        }
         let tree = json::parse_row(keys)?;
         let pair = await_rust(json::rv_from_value::<Wide>(tree))?;
         if left != BTreeMap::from([(signed, 1)]) || right != BTreeMap::from([(unsigned, 2)]) ||

@@ -250,29 +250,18 @@ impl<'de> MapAccess<'de> for Items<'_, 'de> {
     }
 }
 
-// Preserve the original decimal spelling for native 128-bit visitors.
-// A dynamic RustV number would first round these through binary64.
-fn wide<T: std::str::FromStr>(
-    &rv::rv__Source src,
-    int start,
-    option<int> key_end,
-) -> result<(int, T), Error> {
-    let end = rv::rv__number_end(src.clone(), start, true)?;
-    if key_end.is_some_and(|limit| limit != end) {
-        return err(rv::rv__problem(src.clone(), end, "invalid numeric key".into()).into());
-    }
-    let digits = std::str::from_utf8(&src.p_data[start as usize..end as usize])
-        .expect("scanned ASCII digits");
-    let value = digits
-        .parse()
-        .map_err(|_| rv::rv__problem(src.clone(), end, "number out of range".into()))?;
-    ok((end, value))
+// Join the two words produced by the RustV scanner without narrowing
+// through a dynamic tree or converting the decimal token a second time.
+fn wide(&rv::rv__Source src, int start, option<int> key_end, bool signed)
+        -> result<(int, u128), Error> {
+    let (end, high, low) = rv::rv__json_wide(src.clone(), start, key_end, signed)?;
+    ok((end, ((high as u128) << 64) | low as u128))
 }
 
 impl Reader<'_> {
     // Parse a wide integer from its original decimal token.
-    fn wide<T: std::str::FromStr>(&mut self) -> result<T, Error> {
-        let (end, value) = wide(&self.src, self.at, none())?;
+    fn wide(&mut self, bool signed) -> result<u128, Error> {
+        let (end, value) = wide(&self.src, self.at, none(), signed)?;
         self.at = end;
         ok(value)
     }
@@ -280,12 +269,12 @@ impl Reader<'_> {
 
 impl Field<'_, '_> {
     // Parse a wide integer from an object key.
-    fn wide<T: std::str::FromStr>(self) -> result<T, Error> {
+    fn wide(self, bool signed) -> result<u128, Error> {
         let (_, value) = match self.range {
-            some((src, start, end)) => wide(src, start, some(end))?,
+            some((src, start, end)) => wide(src, start, some(end), signed)?,
             none() => {
                 let src = rv::rv__source(self.name.into_owned());
-                wide(&src, 0, some(src.p_end))?
+                wide(&src, 0, some(src.p_end), signed)?
             }
         };
         ok(value)
@@ -296,11 +285,11 @@ macro_rules! wide_integers {
     () => {
         // Deliver a signed 128-bit value without conversion through a float.
         fn deserialize_i128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-            visitor.visit_i128(self.wide()?)
+            visitor.visit_i128(self.wide(true)? as i128)
         }
         // Deliver an unsigned 128-bit value without rounding.
         fn deserialize_u128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-            visitor.visit_u128(self.wide()?)
+            visitor.visit_u128(self.wide(false)?)
         }
     };
 }
