@@ -1349,6 +1349,12 @@ mode ignores inherited directories. Keep the target lookup lazy and
 diagnose malformed standalone host options first. Compare
 `tests/stages/incremental.py`, `tests/stages/launch_plan.py` and
 `tests/contracts/compiler/driver_build.rv` against the independent seed.
+The bundled Linux driver also uses `compiler/driver_receipts.rv` for
+reuse exclusions, asset deferral and the versioned input order. Only
+the bundled build uses these rules. The adapter in `bootstrap/build_reuse.rs`
+reads native values by index, streams their original bytes and adds
+the SDK digest. Exercise `tests/contracts/compiler/driver_receipts.rv`
+and `tests/compiler/build_reuse.py` when changing this boundary.
 
 `compiler/check_plan.rv` orders `check` options for plain and JSON
 diagnostics. A plain check takes `--lib` before `--for`. A JSON check

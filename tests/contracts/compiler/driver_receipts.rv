@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_receipt_mode() -> result<unit> {
+    trials(|n| {
+        for mode in [DriverMode::Build,DriverMode::Check,DriverMode::Other] {
+            for flags in 0..32 {
+                let distribution = (flags&1)!=0;
+                let host = (flags&2)!=0;
+                let harness = (flags&4)!=0;
+                let cache = (flags&8)!=0;
+                let bypass = (flags&16)!=0;
+                let mut reads = 0;
+                let mut searches = 0;
+                let deferred = n%2==0;
+                let choice = receipt_mode(mode,distribution,host,harness,cache,
+                    || { reads+=1; bypass },|| { searches+=1; deferred });
+                let build = mode==DriverMode::Build;
+                test.equal(reads,if build && flags%16==0 { 1 } else { 0 });
+                test.equal(searches,if build && flags==0 { 1 } else { 0 });
+                if !build || flags!=0 {
+                    test.equal(choice,ReceiptMode::Disabled);
+                } else if deferred {
+                    test.equal(choice,ReceiptMode::Deferred);
+                } else {
+                    test.equal(choice,ReceiptMode::Early);
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_receipt_sdk() -> result<unit> {
+    trials(|n| {
+        let core = ["rustv1","sdk.version","packages","stdlib-deps","backend/bin",
+                    "backend/lib","backend/native","backend/runtime","backend/rustv-linker"];
+        test.equal(receipt_sdk(false),core);
+        let mut full = ["lantern-engine"];
+        for name in core { push(full,name); }
+        test.equal(receipt_sdk(true),full);
+        test.equal(receipt_sdk(n%2==0),if n%2==0 { full } else { core });
+        ok(())
+    })
+}
+
+fn test_receipt_fields() -> result<unit> {
+    trials(|n| {
+        let opt = n%2==0;
+        let mut expected = [ReceiptPart::Label("RustV bundled build v1"),
+            ReceiptPart::Optimization(opt),ReceiptPart::Executable,ReceiptPart::Working,
+            ReceiptPart::Output,ReceiptPart::Jobs,ReceiptPart::Mask,ReceiptPart::Count(2),
+            ReceiptPart::Variable(0),ReceiptPart::Variable(1),ReceiptPart::Count(1),ReceiptPart::Source(0)];
+        let mut fields = list<ReceiptPart>();
+        let prefix = int_text(n);
+        test.equal(receipt_fields(opt,2,1,0,|i| prefix+int_text(i),|part| {
+            push(fields,part);
+            some(())
+        }),some(()));
+        test.equal(fields,expected);
+        push(expected,ReceiptPart::Label("RustV embedded files v1"));
+        push(expected,ReceiptPart::Asset(0));
+        push(expected,ReceiptPart::Asset(1));
+        let count = list_len(expected);
+        for stop in 0..count+1 {
+            let mut used = 0;
+            let value = receipt_fields(opt,2,1,2,|i| "PATH",|part| {
+                test.equal(part,expected[used]);
+                used+=1;
+                if used>stop { none() } else { some(()) }
+            });
+            if stop==count {
+                test.equal(value,some(()));
+                test.equal(used,count);
+            } else {
+                test.equal(value,none::<unit>());
+                test.equal(used,stop+1);
+            }
+        }
+        let mut accepted = 0;
+        test.equal(receipt_fields(opt,2,1,0,|i| {
+            if i==0 { "LANG" } else { "LD_"+prefix }
+        },|part| { accepted+=1; some(()) }),none::<unit>());
+        test.equal(accepted,9);
+        ok(())
+    })
+}

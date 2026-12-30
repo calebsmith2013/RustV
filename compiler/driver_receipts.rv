@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+eq enum ReceiptMode { Disabled, Early, Deferred }
+
+// Only ordinary builds can be completely described by the bundled
+// receipt. Delay source inspection until the cheaper exclusions pass.
+fn receipt_mode(DriverMode mode, bool distribution, bool host, bool harness,
+                bool cache, mut fn() -> bool bypass, mut fn() -> bool assets) -> ReceiptMode {
+    if mode!=DriverMode::Build || distribution || host || harness || cache || bypass() {
+        return ReceiptMode::Disabled;
+    }
+    if assets() { return ReceiptMode::Deferred; }
+    ReceiptMode::Early
+}
+
+// Follow the sorted root libraries with the installed SDK components
+// in the order used by version one of the Linux build receipt.
+fn receipt_sdk(bool visual) -> list<text> {
+    let mut names = list<text>();
+    if visual { push(names,"lantern-engine"); }
+    for name in ["rustv1","sdk.version","packages","stdlib-deps",
+                 "backend/bin","backend/lib","backend/native","backend/runtime","backend/rustv-linker"] {
+        push(names,name);
+    }
+    names
+}
+
+eq enum ReceiptPart {
+    Label(text), Optimization(bool), Executable, Working, Output, Jobs, Mask,
+    Count(int), Variable(int), Source(int), Asset(int)
+}
+
+// Keep environment and source lengths separate. Embedded inputs use
+// a distinct prefix only when present. The adapter supplies original
+// bytes at each index and appends the SDK digest after the last field.
+fn receipt_fields(bool optimize, int variables, int sources, int assets,
+                  fn(int) -> text name, mut fn(ReceiptPart) -> option<unit> append) -> option<unit> {
+    append(ReceiptPart::Label("RustV bundled build v1"))?;
+    append(ReceiptPart::Optimization(optimize))?;
+    append(ReceiptPart::Executable)?;
+    append(ReceiptPart::Working)?;
+    append(ReceiptPart::Output)?;
+    append(ReceiptPart::Jobs)?;
+    append(ReceiptPart::Mask)?;
+    append(ReceiptPart::Count(variables))?;
+    for i in 0..variables {
+        if reuse_override(name(i)) { return none(); }
+        append(ReceiptPart::Variable(i))?;
+    }
+    append(ReceiptPart::Count(sources))?;
+    for i in 0..sources { append(ReceiptPart::Source(i))?; }
+    if assets!=0 {
+        append(ReceiptPart::Label("RustV embedded files v1"))?;
+        for i in 0..assets { append(ReceiptPart::Asset(i))?; }
+    }
+    some(())
+}

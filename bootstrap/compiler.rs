@@ -1578,7 +1578,7 @@ fn compile_command(
         .filter(|arg| arg.as_encoded_bytes().starts_with(b"--"))
         .and_then(|arg| arg.to_str()).unwrap_or_default();
     let plan = driver_host(
-        mode, flag.into(), args.len() as u64,
+        mode.clone(), flag.into(), args.len() as u64,
         args.get(3).is_some_and(|arg| arg == "--test"),
         args.iter().rev().nth(1).is_some_and(|arg| arg == "-o"),
         cfg!(target_arch = "wasm32"), buffers.is_some(),
@@ -1721,18 +1721,15 @@ fn compile_command(
         read_source(file, application).map(|source| (file, source))
     }).collect::<Result<_>>()?;
     #[cfg(bundled_driver)]
-    // A native host can include arbitrarily many Rust modules and assets.
-    // Never reuse a receipt that has only captured the RustV source files.
-    let receipt = |assets: &assets::Assets| {
-        if !distribute && args[0] == "build" && host.is_none() && harness.is_none() && cache_dir.is_none() {
-            build_reuse::BuildKey::capture(&sources, output, optimize, assets)
-        } else { None }
-    };
-    // Keep the fast path before parsing when no asset call is possible.
+    let reuse = scanner::rv_receipt_mode(
+        mode, distribute, host.is_some(), harness.is_some(), cache_dir.is_some(),
+        || env::var_os("RUSTV_FORCE_REBUILD").is_some() || env::var_os("RUSTV_INCREMENTAL_DIR").is_some(),
+        || sources.iter().any(|(_, source)| source.contains("embed_bytes") || source.contains("embed_text")),
+    );
     #[cfg(bundled_driver)]
-    let defer = sources.iter().any(|(_, source)| source.contains("embed_bytes") || source.contains("embed_text"));
+    let receipt = |assets: &assets::Assets| build_reuse::BuildKey::capture(&sources, output, optimize, assets);
     #[cfg(bundled_driver)]
-    let mut key = if defer { None } else { receipt(&libraries.assets) };
+    let mut key = if reuse == scanner::rv_ReceiptMode::v_Early { receipt(&libraries.assets) } else { None };
     #[cfg(bundled_driver)]
     if key.as_ref().is_some_and(|key| key.matches(output)) { return Ok(()); }
     if (application || args[0] == "build-lib") &&
@@ -1769,7 +1766,7 @@ fn compile_command(
         libraries.assets.check_output(Path::new(&preview))?;
     }
     #[cfg(bundled_driver)]
-    if defer {
+    if reuse == scanner::rv_ReceiptMode::v_Deferred {
         key = receipt(&libraries.assets);
         if key.as_ref().is_some_and(|key| key.matches(output)) { return Ok(()); }
     }

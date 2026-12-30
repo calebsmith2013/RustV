@@ -72,21 +72,8 @@ fn sdk_inputs(sdk: &Path) -> io::Result<Hash> {
     for file in root_libs {
         scan(&mut hash, &file)?;
     }
-    let visual = sdk.join("lantern-engine");
-    if visual.try_exists()? {
-        scan(&mut hash, &visual)?;
-    }
-    for name in [
-        "rustv1",
-        "sdk.version",
-        "packages",
-        "stdlib-deps",
-        "backend/bin",
-        "backend/lib",
-        "backend/native",
-        "backend/runtime",
-        "backend/rustv-linker",
-    ] {
+    let visual = sdk.join("lantern-engine").try_exists()?;
+    for name in super::scanner::rv_receipt_sdk(visual).into_vec() {
         scan(&mut hash, &sdk.join(name))?;
     }
     Ok(hash.into_bytes())
@@ -110,11 +97,7 @@ impl BuildKey {
     pub fn capture(
         sources: &[(&Path, String)], output: &Path, optimize: bool, assets: &super::assets::Assets,
     ) -> Option<Self> {
-        if env::var_os("RUSTV_FORCE_REBUILD").is_some()
-            || env::var_os("RUSTV_INCREMENTAL_DIR").is_some()
-        {
-            return None;
-        }
+        use super::scanner::rv_ReceiptPart as Part;
         let driver = super::driver_path().ok()?;
         let sdk = driver.parent()?.to_owned();
         if !sdk.join("backend").is_dir() {
@@ -124,53 +107,46 @@ impl BuildKey {
             return None;
         }
         let mut hash = Sha256::new();
-        field(&mut hash, b"RustV bundled build v1");
-        field(&mut hash, &[u8::from(optimize)]);
-        stamp(&mut hash, &driver, &fs::metadata("/proc/self/exe").ok()?);
-        field(&mut hash, env::current_dir().ok()?.as_os_str().as_bytes());
-        field(&mut hash, output.as_os_str().as_bytes());
-        field(
-            &mut hash,
-            &std::thread::available_parallelism()
-                .ok()?
-                .get()
-                .to_le_bytes(),
-        );
-        let status = fs::read_to_string("/proc/self/status").ok()?;
-        field(
-            &mut hash,
-            status
-                .lines()
-                .find(|line| line.starts_with("Umask:"))?
-                .as_bytes(),
-        );
         let mut vars: Vec<_> = env::vars_os().collect();
         vars.sort_unstable();
-        hash.update((vars.len() as u64).to_le_bytes());
-        for (k, v) in vars {
-            // User-selected backends, instrumentation and loader overrides can
-            // have additional file inputs or observable compiler side effects.
-            let name = k.as_bytes();
-            // The prefixes are ASCII. Match them even before a non-UTF-8
-            // suffix, but keep hashing the original name and value.
-            if super::scanner::rv_reuse_override(k.to_string_lossy().into_owned()) {
-                return None;
-            }
-            field(&mut hash, name);
-            field(&mut hash, v.as_bytes());
-        }
-        hash.update((sources.len() as u64).to_le_bytes());
-        for (path, source) in sources {
-            field(&mut hash, path.as_os_str().as_bytes());
-            field(&mut hash, source.as_bytes());
-        }
-        if !assets.is_empty() {
-            field(&mut hash, b"RustV embedded files v1");
-            for (file, data) in assets.inputs() {
-                field(&mut hash, file.as_os_str().as_bytes());
-                field(&mut hash, data);
-            }
-        }
+        let inputs: Vec<_> = assets.inputs().collect();
+        super::scanner::rv_receipt_fields(
+            optimize, vars.len() as u64, sources.len() as u64, inputs.len() as u64,
+            // Only the ASCII prefix check uses a lossy conversion. The receipt
+            // still uses original environment, path and asset bytes.
+            |i| vars[i as usize].0.to_string_lossy().into_owned(),
+            |part| {
+                match part {
+                    Part::v_Label(value) => field(&mut hash, value.as_bytes()),
+                    Part::v_Optimization(level) => field(&mut hash, &[u8::from(level)]),
+                    Part::v_Executable => stamp(&mut hash, &driver, &fs::metadata("/proc/self/exe").ok()?),
+                    Part::v_Working => field(&mut hash, env::current_dir().ok()?.as_os_str().as_bytes()),
+                    Part::v_Output => field(&mut hash, output.as_os_str().as_bytes()),
+                    Part::v_Jobs => field(&mut hash, &std::thread::available_parallelism().ok()?.get().to_le_bytes()),
+                    Part::v_Mask => {
+                        let status = fs::read_to_string("/proc/self/status").ok()?;
+                        field(&mut hash, status.lines().find(|s| s.starts_with("Umask:"))?.as_bytes());
+                    }
+                    Part::v_Count(count) => hash.update(count.to_le_bytes()),
+                    Part::v_Variable(i) => {
+                        let (name, value) = &vars[i as usize];
+                        field(&mut hash, name.as_bytes());
+                        field(&mut hash, value.as_bytes());
+                    }
+                    Part::v_Source(i) => {
+                        let (path, source) = &sources[i as usize];
+                        field(&mut hash, path.as_os_str().as_bytes());
+                        field(&mut hash, source.as_bytes());
+                    }
+                    Part::v_Asset(i) => {
+                        let (path, data) = inputs[i as usize];
+                        field(&mut hash, path.as_os_str().as_bytes());
+                        field(&mut hash, data);
+                    }
+                }
+                Some(())
+            },
+        )?;
         let sdk_hash = sdk_inputs(&sdk).ok()?;
         hash.update(sdk_hash);
         Some(Self {
