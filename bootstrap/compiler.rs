@@ -2176,21 +2176,41 @@ fn link(
         .arg(lib)
         .arg("-L")
         .arg(lib.join("stdlib-deps"));
-    // A partial linker write must not replace a working executable. The staged
-    // path stays stable so rustc can reuse its target-local incremental data.
+    // Keep staged outputs beside their destination for atomic replacement.
+    // The directory stays stable for target-local incremental builds.
     #[cfg(bundled_driver)]
-    let stage_without_key = !checking
-        && (host || native || incremental.is_some())
-        && build_reuse::replaceable_output(output);
+    use scanner::rv_ReceiptTarget as Target;
     #[cfg(bundled_driver)]
-    let stage = if use_bundle && (key.is_some() || stage_without_key) {
-        let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    #[cfg(bundled_driver)]
+    let target = scanner::rv_receipt_target(
+        use_bundle, checking, key.is_some(), host, native, incremental.is_some(),
+        parent.to_str().is_some(), output.file_name().is_none_or(|name| name.to_str().is_some()),
+        || build_reuse::replaceable_output(output),
+    )?;
+    #[cfg(bundled_driver)]
+    let stage = if target != Target::v_Direct {
         Some(launch::Work::stage(parent, incremental.map(|_| output))?)
     } else { None };
     #[cfg(bundled_driver)]
-    let staged_output = stage.as_ref().and_then(|dir| output.file_name().map(|name| dir.0.join(name)));
+    let staged_output = stage.as_ref().and_then(|dir| output.file_name().map(|name| {
+        if target == Target::v_Staged { dir.0.join(name) } else { dir.0.join("output") }
+    }));
+    // rustc accepts only UTF-8 output arguments. A private directory alias
+    // keeps the actual file on the destination filesystem, even across mounts.
     #[cfg(bundled_driver)]
-    let backend_output = staged_output.as_deref().unwrap_or(output);
+    let alias = if target == Target::v_SafeDirectory {
+        let temp = launch::Work::new(&std::env::temp_dir())?;
+        if temp.0.to_str().is_none() { return Err("temporary directory must be UTF-8 for this output".into()); }
+        let path = temp.0.join("stage");
+        let directory = stage.as_ref().ok_or("missing output stage")?;
+        std::os::unix::fs::symlink(std::path::absolute(&directory.0).map_err(|e| e.to_string())?, &path)
+            .map_err(|e| e.to_string())?;
+        Some((temp, path.join("output")))
+    } else { None };
+    #[cfg(bundled_driver)]
+    let backend_output = alias.as_ref().map(|(_, path)| path.as_path())
+        .or(staged_output.as_deref()).unwrap_or(output);
     #[cfg(not(bundled_driver))]
     let backend_output = output;
     #[cfg(not(target_arch = "wasm32"))]

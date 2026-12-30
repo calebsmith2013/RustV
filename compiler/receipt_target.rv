@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+eq enum ReceiptTarget { Direct, Staged, SafeName, SafeDirectory }
+
+// The bundled backend decodes output arguments as UTF-8. Stage an
+// ordinary output under a private name when its path cannot be passed
+// verbatim. Keep existing aliases and special files in place.
+fn receipt_target(bool bundled, bool checking, bool keyed, bool host, bool native,
+                  bool incremental, bool directory, bool name, mut fn() -> bool replaceable)
+                  -> result<ReceiptTarget> {
+    if !bundled || checking { return ok(ReceiptTarget::Direct); }
+    if !keyed {
+        if !host && !native && !incremental && directory && name {
+            return ok(ReceiptTarget::Direct);
+        }
+        if !replaceable() {
+            if !directory || !name {
+                return err("cannot stage a non-UTF-8 output over an alias or special file");
+            }
+            return ok(ReceiptTarget::Direct);
+        }
+    }
+    if !directory { return ok(ReceiptTarget::SafeDirectory); }
+    if !name { return ok(ReceiptTarget::SafeName); }
+    ok(ReceiptTarget::Staged)
+}

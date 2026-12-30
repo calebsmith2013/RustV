@@ -157,3 +157,26 @@ fn main() -> int {
     build(winner)
     assert identity() == current and marker() == last
     assert not list(work.glob(".rustv-build-*"))
+
+    # The backend requires UTF-8 arguments. The final name, containing
+    # directory and receipt key must still preserve the requested bytes.
+    folder = work / os.fsdecode(b"apps-\xfe")
+    folder.mkdir()
+    opaque = os.fsdecode(b"tool-\xff")
+    for target in (work / opaque, folder / "app", folder / opaque):
+        command = [*box, *driver, *sources, "-o", target.relative_to(work)]
+        subprocess.run(command, check=True)
+        saved = target.stat()
+        assert subprocess.check_output([*box, "./" + str(target.relative_to(work))]).strip() == b"two"
+        assert len(os.getxattr(target, "user.rustv.build.v1")) == 64
+        subprocess.run(command, check=True)
+        assert target.stat().st_ino == saved.st_ino and target.stat().st_ctime_ns == saved.st_ctime_ns
+        target.unlink()
+    duplicate = work / opaque
+    duplicate.hardlink_to(out)
+    original = out.read_bytes()
+    failure = subprocess.run([*box, *driver, *sources, "-o", opaque], capture_output=True)
+    assert failure.returncode and b"cannot stage" in failure.stderr and b"panicked" not in failure.stderr
+    assert duplicate.samefile(out) and out.read_bytes() == original
+    duplicate.unlink()
+    assert not list(work.glob(".rustv-*")) and not list(folder.iterdir())

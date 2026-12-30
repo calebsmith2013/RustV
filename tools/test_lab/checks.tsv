@@ -2835,3 +2835,4 @@ Integrity	compiler.driver_build	test_driver_host	compiler.driver_host	Preserve n
 Integrity	compiler.driver_receipts	test_receipt_mode	compiler.receipt_mode	Exclude partial builds and defer asset inspection until eligible
 Integrity	compiler.driver_receipts	test_receipt_sdk	compiler.receipt_sdk	Keep the optional engine ahead of SDK directories in the Linux receipt
 Integrity	compiler.driver_receipts	test_receipt_fields	compiler.receipt_fields	Preserve field order, stop on missing inputs and exclude loader overrides
+Integrity	compiler.receipt_target	test_receipt_target	compiler.receipt_target	Keep unsafe aliases untouched and pass only decodable bundled output paths to the backend

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_receipt_target() -> result<unit> {
+    trials(|n| {
+        for i in 0..512 {
+            let bits = n^i;
+            let bundled = (bits&1)!=0;
+            let checking = (bits&2)!=0;
+            let keyed = (bits&4)!=0;
+            let host = (bits&8)!=0;
+            let native = (bits&16)!=0;
+            let incremental = (bits&32)!=0;
+            let directory = (bits&64)!=0;
+            let name = (bits&128)!=0;
+            let replaceable = (bits&256)!=0;
+            let mut reads = 0;
+            let target = receipt_target(bundled,checking,keyed,host,native,incremental,directory,name,
+                || { reads+=1; replaceable });
+            let opaque = !name || !directory;
+            let stage = bundled && !checking && (keyed || host || native || incremental || opaque);
+            test.equal(reads,if stage && !keyed { 1 } else { 0 });
+            if !stage || (!keyed && !replaceable && !opaque) {
+                test.equal(target,ok(ReceiptTarget::Direct));
+            } else if !keyed && !replaceable {
+                test.equal(target,err::<ReceiptTarget>("cannot stage a non-UTF-8 output over an alias or special file"));
+            } else if !directory {
+                test.equal(target,ok(ReceiptTarget::SafeDirectory));
+            } else if !name {
+                test.equal(target,ok(ReceiptTarget::SafeName));
+            } else {
+                test.equal(target,ok(ReceiptTarget::Staged));
+            }
+        }
+        ok(())
+    })
+}

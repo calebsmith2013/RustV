@@ -1355,6 +1355,10 @@ the bundled build uses these rules. The adapter in `bootstrap/build_reuse.rs`
 reads native values by index, streams their original bytes and adds
 the SDK digest. Exercise `tests/contracts/compiler/driver_receipts.rv`
 and `tests/compiler/build_reuse.py` when changing this boundary.
+`compiler/receipt_target.rv` selects direct or adjacent writes. For
+non-UTF-8 output directories, the Linux adapter passes the backend
+a UTF-8 alias in a private temporary directory. Keep the actual file
+beside its final destination so publication still uses one rename.
 
 `compiler/check_plan.rv` orders `check` options for plain and JSON
 diagnostics. A plain check takes `--lib` before `--for`. A JSON check
