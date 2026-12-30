@@ -28,29 +28,20 @@ def install_target(destination, target_root, events):
     install_libraries(destination, target_root, files)
 
 
-def worker_provider():
-    """Verify the one external library used by the direct wasm32 build."""
-    import vendor_sdk
-    # This version's build.rs sets no target cfgs on wasm32. Review that
-    # decision and the standard feature before accepting another version.
-    package = "constant_time_eq"
-    version = "0.6.2"
-    name = f"{package}-{version}"
-    archive = vendor_sdk.VENDOR / f"{name}.crate"
-    digest = vendor_sdk.registry()[archive]
-    for manifest in (ROOT / "playground", ROOT / "web", ROOT / "web/console"):
-        pins = [(p["version"], p["checksum"]) for p in vendor_sdk.packages(manifest)
-                if p["name"] == package]
-        if pins != [(version, digest)]:
-            raise ValueError("browser workers require the same locked comparison provider")
-    vendor_sdk.verified(archive, digest)
-    registry = BUILD / "registry"
-    if registry.is_symlink():
-        raise ValueError("unexpected SDK registry link")
-    registry.mkdir(exist_ok=True)
-    folder = registry / name
-    vendor_sdk.unpack_verified(archive, folder, digest)
-    return folder
+def worker_inputs(product):
+    """Keep direct builds and their published dependency notices in agreement."""
+    folder = ROOT / product
+    manifest = tomllib.loads((folder / "Cargo.toml").read_text())
+    locked = tomllib.loads((folder / "Cargo.lock").read_text())["package"]
+    name = manifest["package"]["name"]
+    expected = {"lantern_engine": {"path": "../build/lantern-web-src"}} if product == "web" else {}
+    entries = [p for p in locked if p["name"] == name and "source" not in p]
+    if (manifest.get("dependencies", {}) != expected or
+            any(manifest.get(key) for key in ("build-dependencies", "target")) or
+            len(entries) != 1 or entries[0]["version"] != manifest["package"]["version"] or
+            entries[0].get("dependencies", []) != list(expected) or
+            (not expected and len(locked) != 1)):
+        raise ValueError(f"unexpected browser build dependencies in {product}")
 
 
 def worker_builder(work, source, lower, backend):
@@ -87,7 +78,8 @@ def direct_worker(destination, target_root, compiler, generated, *, lantern=None
     backend = shutil.which("rustc")
     if not backend:
         raise RuntimeError("the worker needs the Rust backend for its matching sysroot")
-    provider = worker_provider()
+    product = "web" if lantern else "web/console"
+    worker_inputs(product)
     compiler = compiler.absolute()
     worker_sources(compiler)
     lower = [compiler, "project", "lower"]
@@ -95,8 +87,8 @@ def direct_worker(destination, target_root, compiler, generated, *, lantern=None
         work = Path(directory)
         builder = worker_builder(work, ROOT / "web/sdk_build.rv", lower, backend)
         out = work / "runtime"
-        command = [builder, backend, target_root, generated, provider, out]
-        libraries = [out / "librustv_web.rlib", out / "libconstant_time_eq.rlib"]
+        command = [builder, backend, target_root, generated, out]
+        libraries = [out / "librustv_web.rlib"]
         if lantern:
             import rustv_sdl
             tree, module = lantern
@@ -111,9 +103,8 @@ def direct_worker(destination, target_root, compiler, generated, *, lantern=None
             command.extend([engine, module])
             libraries.extend([engine / "liblantern_engine.rlib", engine / "libsdl3_sys.rlib"])
         subprocess.run(command, cwd=ROOT, check=True)
-        worker_provider()
+        worker_inputs(product)
         install_libraries(destination, target_root, libraries)
-    return provider
 
 
 def install_libraries(destination, target_root, files):
@@ -183,20 +174,20 @@ def main():
     if args.fetch:
         print(f"Using {TARGET} from {root}")
         return
-    # Keep the last working editor until both the link and provider recheck
+    # Keep the last working editor until both the link and input checks
     # succeed. Only the selected WebAssembly file leaves the staging directory.
     backend = shutil.which("rustc")
     if not backend:
         raise RuntimeError("the browser compiler needs a Rust backend")
     lower = [BUILD / ("rustv-native.exe" if os.name == "nt" else "rustv-native")]
-    provider = worker_provider()
+    worker_inputs("playground")
     with tempfile.TemporaryDirectory(dir=BUILD) as directory:
         work = Path(directory)
         builder = worker_builder(work, ROOT / "web/sdk_build.rv", lower, backend)
         out = work / "frontend"
-        subprocess.run([builder, backend, root, BUILD, provider, out, "--playground"],
+        subprocess.run([builder, backend, root, BUILD, out, "--playground"],
                        cwd=ROOT, check=True)
-        worker_provider()
+        worker_inputs("playground")
         compiled = out / "rustv-frontend.wasm"
         compiled.chmod(0o644)
         compiled.replace(BUILD / compiled.name)

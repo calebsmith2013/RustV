@@ -318,7 +318,7 @@ make sdk-linux-lantern-web
 ```
 
 The pinned worker builds directly from RustV. The console target includes
-the web runtime and the locked `constant_time_eq` comparison library.
+the web runtime with its built-in RustV byte comparison.
 A game adds the player engine and the RustV-SDL type declarations. The
 browser supplies the canvas, input and sound. You don't need a desktop
 SDL installation to run the result. The engine’s windowed Emscripten

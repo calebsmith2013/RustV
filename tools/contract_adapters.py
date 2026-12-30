@@ -909,14 +909,7 @@ def build(work, root, driver, suite, timeout, env, measured):
         output = work / "build"
         contract_coverage.emit_modules(work, [output / f for f in ("hash.rs", "digests.rs")])
         child["RUSTV_CORE_DIR"] = str(output)
-        # Use the browser build's pinned provider and feature selection.
-        # This runs the browser adapter on the host, without a wasm sysroot.
-        from build_web_frontend import worker_provider
-        provider = worker_provider()
-        equality = output / "libconstant_time_eq.rlib"
-        run("rustc", "--crate-name=constant_time_eq", "--crate-type=rlib", "--edition=2021",
-            "--cfg", 'feature="std"', provider / "src/lib.rs", "-o", equality)
-        flags = ["--cfg", "rustv_test_browser", "--extern", f"constant_time_eq={equality}"]
+        flags = ["--cfg", "rustv_test_browser"]
     if name == PCM:
         # Compile the playback algorithm without duplicating SDK line probes.
         run(driver, "emit-sync", *(root / path for path in PCM_CORE), "-o", "audio.rs")

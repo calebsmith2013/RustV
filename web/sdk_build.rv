@@ -1,7 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Build the browser compiler and workers from a checked SDK source tree.
-//! The packager verifies the exact comparison provider before this step.
 //! All compiler paths go directly to the backend without shell evaluation.
 
 use std::env;
@@ -46,8 +45,8 @@ fn compile(&mut Command command, &Path source, &Path output) -> io::Result<()> {
 }
 
 /// Build the editor's compiler frontend with the same backend, target
-/// library and checked comparison source used by compiled web programs.
-fn playground(&Path backend, &Path sysroot, &Path generated, &Path equal, &Path out) -> io::Result<()> {
+/// library and RustV hash code used by compiled web programs.
+fn playground(&Path backend, &Path sysroot, &Path generated, &Path out) -> io::Result<()> {
     let mut command = Command::new(backend);
     let mut mapping = env::current_dir()?.into_os_string();
     mapping.push("=rustv");
@@ -57,7 +56,6 @@ fn playground(&Path backend, &Path sysroot, &Path generated, &Path equal, &Path 
             "-Ccodegen-units=8","-Clto=thin","-Cstrip=symbols","-Cmetadata=rustv-playground",
             "-Clink-arg=--max-memory=67108864","-Clink-arg=-zstack-size=2097152"])
         .arg("--remap-path-prefix").arg(mapping)
-        .arg("--extern").arg(named("constant_time_eq", equal))
         .env("RUSTV_CORE_DIR", generated);
     // The compiler loads its synchronous scanner through this single path.
     command.env("RUSTV_SCANNER_RS", generated.join("scanner.rs"));
@@ -70,14 +68,13 @@ enum Product { Console, Lantern, Playground }
 /// The editor is the only mode with a single trailing argument. Keep
 /// extra input from silently selecting the wrong worker or engine.
 fn product(&[OsString] args) -> io::Result<Product> {
-    if len(args) == 5 { return ok(Product::Console); }
-    if len(args) == 6 && args[5] == "--playground" { return ok(Product::Playground); }
-    if len(args) == 7 && args[5] != "--playground" { return ok(Product::Lantern); }
-    err(io::Error::other("usage: build-worker BACKEND SYSROOT GENERATED PROVIDER NEW_DIRECTORY [--playground | LANTERN MODULE]"))
+    if len(args) == 4 { return ok(Product::Console); }
+    if len(args) == 5 && args[4] == "--playground" { return ok(Product::Playground); }
+    if len(args) == 6 && args[4] != "--playground" { return ok(Product::Lantern); }
+    err(io::Error::other("usage: build-worker BACKEND SYSROOT GENERATED NEW_DIRECTORY [--playground | LANTERN MODULE]"))
 }
 
-/// The provider's locked build uses its standard portable implementation
-/// on wasm32. This driver never selects native assembly or test features.
+/// Build only the libraries selected for this browser product.
 fn main() -> io::Result<()> {
     let args = env::args_os().skip(1).collect::<list<_>>();
     let selected = product(&args)?;
@@ -85,30 +82,22 @@ fn main() -> io::Result<()> {
     let backend = Path::new(&args[0]);
     let sysroot = Path::new(&args[1]).canonicalize()?;
     let generated = Path::new(&args[2]).canonicalize()?;
-    let provider = Path::new(&args[3]).canonicalize()?.join("src/lib.rs");
-    if !provider.is_file() ||
-        (!editor && (!generated.join("binary.rs").is_file() || !generated.join("shared_modules.rs").is_file())) ||
+    if (!editor && (!generated.join("binary.rs").is_file() || !generated.join("shared_modules.rs").is_file())) ||
         (editor && (!generated.join("playground/wasm.rs").is_file() || !generated.join("scanner.rs").is_file())) ||
         !sysroot.join("lib/rustlib/wasm32-unknown-unknown/lib").is_dir() {
         return err(io::Error::other("missing worker sources or WebAssembly target"));
     }
-    fs::create_dir(&args[4])?;
-    let out = Path::new(&args[4]).canonicalize()?;
+    fs::create_dir(&args[3])?;
+    let out = Path::new(&args[3]).canonicalize()?;
     let identity = if editor { "metadata=rustv-playground" } else if selected == Product::Lantern {
         "metadata=rustv-lantern-web"
     } else { "metadata=rustv-console-web" };
-    let equal = out.join("libconstant_time_eq.rlib");
-    let mut comparison = library(backend, &sysroot, &generated, "constant_time_eq", identity)?;
-    comparison.args(["--cfg",r#"feature="std""#]);
-    compile(&mut comparison, &provider, &equal)?;
-
-    if editor { return playground(backend, &sysroot, &generated, &equal, &out); }
+    if editor { return playground(backend, &sysroot, &generated, &out); }
     let mut worker = library(backend, &sysroot, &generated, "rustv_web", identity)?;
-    worker.env("RUSTV_CORE_DIR", &generated)
-        .arg("--extern").arg(named("constant_time_eq", &equal));
+    worker.env("RUSTV_CORE_DIR", &generated);
     if selected == Product::Lantern {
-        let engine = Path::new(&args[5]).canonicalize()?;
-        worker.env("RUSTV_WEB_CORE", Path::new(&args[6]).canonicalize()?)
+        let engine = Path::new(&args[4]).canonicalize()?;
+        worker.env("RUSTV_WEB_CORE", Path::new(&args[5]).canonicalize()?)
             .arg("-L").arg(named("dependency", &engine))
             .arg("--extern").arg(named("lantern_engine", &engine.join("liblantern_engine.rlib")))
             .args(["--cfg=lantern_audio_blocks","--cfg=lantern_key_f6",
@@ -127,7 +116,7 @@ mod tests {
     #[test]
     fn separate_browser_products() {
         let mut args = Vec::<OsString>::new();
-        for entry in ["compiler","target","sources","provider","new directory"] {
+        for entry in ["compiler","target","sources","new directory"] {
             assert!(product(&args).is_err());
             args.push(entry.into());
         }
@@ -136,7 +125,7 @@ mod tests {
         assert_eq!(product(&args).unwrap(),Product::Playground);
         args.push("game".into());
         assert!(product(&args).is_err());
-        args[5] = "engine libraries".into();
+        args[4] = "engine libraries".into();
         assert_eq!(product(&args).unwrap(),Product::Lantern);
         args.pop();
         assert!(product(&args).is_err());

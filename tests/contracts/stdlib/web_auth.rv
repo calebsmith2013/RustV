@@ -2,6 +2,7 @@
 use std bytes;
 use std crypto;
 
+host fn web_equal(bytes left, bytes right) -> bool;
 host fn web_tag(bytes key, bytes data) -> bytes;
 host fn web_verify(bytes key, bytes data, bytes tag) -> bool;
 host fn web_derive(bytes key, bytes salt, bytes context, int count) -> result<bytes>;
@@ -11,6 +12,15 @@ fn test_web_message_tags() -> result<unit> {
     trials(|n| {
         let key = sample_bytes(n, n % 98);
         let data = sample_bytes(draw(n, 1), n % 257);
+        if !web_equal(data,data) || web_equal(data,bytes.concat(data,b"x")) ||
+           web_equal(bytes.concat(data,b"x"),data) {
+            return err("wrong browser byte comparison");
+        }
+        for i in 0..bytes.len(data) {
+            let mut changed = data;
+            changed[i] = byte_at(data,i) ^ (1 << (i % 8));
+            if web_equal(data,changed) { return err("missed changed byte"); }
+        }
         let tag = crypto.hmac_sha256(key, data);
         let other = web_tag(key, data);
         if other != tag || !crypto.verify_hmac_sha256(key, data, other) || !web_verify(key, data, tag) {

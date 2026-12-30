@@ -51,12 +51,11 @@ with tempfile.TemporaryDirectory() as td:
     build = Path(td).resolve()
     listed = list(vendor_sdk.inventory())
     assert not listed, listed
-    # Native verification shares AWS-LC. All three browser builds must
-    # retain the same comparison provider in the offline mirror.
-    assert "constant_time_eq" not in {p["name"] for p in vendor_sdk.packages(ROOT / "stdlib")}
-    browser = [[(p["version"], p["checksum"]) for p in vendor_sdk.packages(ROOT / path)
-                if p["name"] == "constant_time_eq"] for path in ("playground", "web", "web/console")]
-    assert len(browser[0]) == 1 and browser[0] == browser[1] == browser[2], browser
+    # The in-memory browser targets have no external packages. The
+    # compatibility engine retains its own lock for older overrides.
+    for folder in ("playground", "web/console"):
+        assert not list(vendor_sdk.packages(ROOT / folder))
+    assert "constant_time_eq" not in {p["name"] for p in vendor_sdk.packages(ROOT / "web")}
     assert vendor_sdk.graphics_pins(vendor_sdk.GRAPHICS) == vendor_sdk.GRAPHICS.read_bytes()
     # The engine is an independent, pinned input to native builds.
     git, bundled = prepare_libgit2.prepare(ROOT, build)

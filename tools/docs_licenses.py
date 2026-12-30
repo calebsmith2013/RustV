@@ -9,30 +9,12 @@ ROOT = Path(__file__).resolve().parents[1]
 LICENSE_NAMES = ("LICENSE", "LICENCE", "UNLICENSE", "COPYING", "COPYRIGHT", "NOTICE")
 
 
-def dependency_notices(package_dir, provider):
-    """Use the sources selected by the worker driver or the compatibility target."""
-    if provider:
-        manifest = provider / "Cargo.toml"
-        entry = tomllib.loads(manifest.read_text())["package"]
-        return [dict(entry, manifest_path=manifest)]
-    if package_dir == "playground":
-        # Direct browser builds need no Cargo metadata or full SDK registry.
-        # Preserve the complete locked notice set, including build dependencies.
-        import vendor_sdk
-        from build_web_frontend import worker_provider
-        registry = worker_provider().parent
-        entries = []
-        for pin in vendor_sdk.packages(ROOT / package_dir):
-            stem = f"{pin['name']}-{pin['version']}"
-            archive = vendor_sdk.VENDOR / (stem + ".crate")
-            vendor_sdk.verified(archive, pin["checksum"])
-            vendor_sdk.unpack_verified(archive, registry / stem, pin["checksum"])
-            manifest = registry / stem / "Cargo.toml"
-            entry = tomllib.loads(manifest.read_text())["package"]
-            if (entry["name"], entry["version"]) != (pin["name"], pin["version"]):
-                raise ValueError(f"unexpected source of {stem}")
-            entries.append(dict(entry, manifest_path=manifest))
-        return entries
+def dependency_notices(package_dir, direct):
+    """Only the compatibility build uses registry crates."""
+    if direct or package_dir in ("playground", "web/console"):
+        from build_web_frontend import worker_inputs
+        worker_inputs(package_dir)
+        return []
     metadata = json.loads(subprocess.check_output([
         "cargo", "metadata", "--manifest-path", ROOT / package_dir / "Cargo.toml",
         "--offline", "--locked", "--format-version", "1", "--filter-platform",
@@ -41,8 +23,8 @@ def dependency_notices(package_dir, provider):
     return [item for item in metadata["packages"] if item["source"]]
 
 
-def write_notices(compiled, package_dir="playground", *, provider=None):
-    dependencies = dependency_notices(package_dir, provider)
+def write_notices(compiled, package_dir="playground", *, direct=False):
+    dependencies = dependency_notices(package_dir, direct)
     packages = tomllib.loads((ROOT / package_dir / "Cargo.lock").read_text())["package"]
     digests = {(item["name"], item["version"]): item["checksum"]
                for item in packages if "checksum" in item}
@@ -54,7 +36,7 @@ def write_notices(compiled, package_dir="playground", *, provider=None):
     entries.append("Arm Optimized Routines coefficients    MIT\n"
                    f"LICENSE.math.txt [{math}]")
     if package_dir != "web/console":
-        if provider:
+        if direct and package_dir == "web":
             import rustv_sdl
             binding = rustv_sdl.direct_files()["bindings/License.sdl3-sys.md"]
             data = add_text(texts, binding.decode())

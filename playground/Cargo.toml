@@ -9,9 +9,6 @@ license = "GPL-3.0-only"
 path = "../build/playground/wasm.rs"
 crate-type = ["cdylib"]
 
-[dependencies]
-constant_time_eq = "=0.6.2"
-
 [profile.release]
 codegen-units = 1
 lto = "fat"

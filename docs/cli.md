@@ -202,7 +202,7 @@ Copies of `io.Writer` share state. A write failure, `io.discard(output)?` or dro
 * `hash.read(state, reader)?` reads to EOF without retaining the whole input.
 * `hash.pool(threads)?` creates a reusable worker pool. Zero selects the Rayon default. `hash.mapped(state, file, pool)?` uses BLAKE3's parallel file path when available. Only map files that will stay unchanged during the read.
 * `hash.digest(state)` returns 32 bytes. `hash.output(state, offset, length)?` returns a slice of the extended output, up to 16 MiB per call. Offsets and lengths count bytes before encoding.
-* `hash.equal(left, right)` compares complete byte buffers using AWS-LC on native systems and `constant_time_eq` on the web. Treat lengths as public. `encoding.hex` and `encoding.hex_upper` format bytes. `encoding.unhex` decodes either case.
+* `hash.equal(left, right)` compares complete byte buffers using AWS-LC on native systems and RustV on the web. Treat lengths as public. The web loop reads both equal-length inputs in full. Browser engines offer no constant-time guarantee. `encoding.hex` and `encoding.hex_upper` format bytes. `encoding.unhex` decodes either case.
 
 ## Export a console program
 

@@ -18,7 +18,7 @@ of another. Check the lockfile and notices for the build you distribute.
 | Asynchronous I/O and buffered parsing | [bytes](https://github.com/tokio-rs/bytes), [Tokio](https://tokio.rs/), [tokio-macros](https://github.com/tokio-rs/tokio/tree/master/tokio-macros), [combine](https://github.com/Marwes/combine), [pin-project-lite](https://github.com/taiki-e/pin-project-lite), [futures-util](https://github.com/rust-lang/futures-rs) |
 | Initialization, temporary files and paths | [once_cell](https://github.com/matklad/once_cell), [tempfile](https://github.com/Stebalien/tempfile) |
 | TLS and certificate interfaces | [aws-lc-rs](https://github.com/aws/aws-lc-rs), [rustls-webpki](https://github.com/rustls/webpki), [rustls](https://github.com/rustls/rustls), [rustls-pki-types](https://github.com/rustls/pki-types), [rustls-platform-verifier](https://github.com/rustls/rustls-platform-verifier), [untrusted](https://github.com/briansmith/untrusted) |
-| Secret handling and comparison interfaces | [zeroize](https://crates.io/crates/zeroize), [subtle](https://github.com/dalek-cryptography/subtle) |
+| Secret handling and comparison interfaces | [zeroize](https://crates.io/crates/zeroize), [subtle](https://github.com/dalek-cryptography/subtle), [constant_time_eq](https://crates.io/crates/constant_time_eq) |
 | Database and repository interfaces | [rusqlite](https://github.com/rusqlite/rusqlite), [git2-rs](https://github.com/rust-lang/git2-rs) |
 | Optional service clients | [bcrypt](https://crates.io/crates/bcrypt), [jsonwebtoken](https://crates.io/crates/jsonwebtoken), [lettre](https://crates.io/crates/lettre), [ldap3](https://crates.io/crates/ldap3), [saml-rs](https://crates.io/crates/saml-rs) |
 

@@ -44,13 +44,13 @@ the pair with that release's clean site.
 
 The [bindings](../playground/wasm/README.md) use the native RustV profile.
 `mk/playground.mk` lowers each file to the same relative path in
-`build/playground`. `web/sdk_build.rv --playground` takes the same checked
-comparison library and wasm32 sysroot as the compiled worker. Keep
-`playground/Cargo.lock` for provider verification, attribution and the
-compatibility manifest. Only the importer needs Cargo when starting
+`build/playground`. `web/sdk_build.rv --playground` uses the same RustV
+byte comparison and wasm32 sysroot as the compiled worker.
+`playground/Cargo.lock` and `web/console/Cargo.lock` each contain
+only the product they build. Only the importer needs Cargo when starting
 from source. Run `python3 tools/build_web_frontend.py` after generation
 to relink directly. It replaces the old binary after a successful link
-and second provider check.
+and a second check of the worker dependencies.
 The manual builder in `tools/build_docs.py` checks each helper separately.
 Keep `core/source/source.rv` and `compiler/scanner.rv` in the same group.
 Otherwise the checker cannot see the mutable callback of `stream_tokens`

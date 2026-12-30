@@ -44,7 +44,7 @@ def verify(kit, primary, dist, work):
     assert "Verified installed" in call("sdk", "verify", "console")
     assert not list(components.glob(".rustv-*"))
     assert {p.name for p in (installed / "lib").iterdir()} == {
-        "librustv_web.rlib", "libconstant_time_eq.rlib"
+        "librustv_web.rlib"
     }
 
     call("build", source, "-o", native)

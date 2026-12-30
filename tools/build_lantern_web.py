@@ -84,8 +84,9 @@ def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, 
     if version is not None:
         if version != 1 or not worker_api():
             raise RuntimeError("unsupported RustV worker build interface")
-        return direct_worker(destination, target_root, drivers / ("rustv1" + suffix), generated,
-                             lantern=(WEB_ENGINE, module))
+        direct_worker(destination, target_root, drivers / ("rustv1" + suffix), generated,
+                      lantern=(WEB_ENGINE, module))
+        return True
     # Older development overrides can still use the locked compatibility build.
     if worker_api():
         worker_sources(drivers / ("rustv1" + suffix))
@@ -115,17 +116,18 @@ def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, 
         *features, "--", *key_flags,
     ], cwd=ROOT, env=env, text=True)
     install_target(destination, target_root, engine_artifacts(artifacts, worker=True))
+    return False
 
 
 def assemble(staging, native, root, before, temp, **options):
     from docs_licenses import write_notices
     from web_player import template
 
-    provider = compile_target(staging, root, **options)
+    direct = compile_target(staging, root, **options)
     lantern_package.stamp(staging, WEB_ENGINE, REVISION, before)
     if (staging / "NOTICE").read_bytes() != (native / "NOTICE").read_bytes():
         raise RuntimeError("Lantern Web and desktop notices differ")
-    write_notices(temp, "web", provider=provider)
+    write_notices(temp, "web", direct=direct)
     page = template((WEB / "worker.js").read_text(), temp, (native / "NOTICE").read_text())
     (staging / "player.html").write_text(page)
     shutil.copy2(native / "SDL", staging / "SDL")

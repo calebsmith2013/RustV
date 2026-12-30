@@ -9,9 +9,6 @@ license = "GPL-3.0-only"
 name = "rustv_web"
 path = "../../build/web/lib.rs"
 
-[dependencies]
-constant_time_eq = "=0.6.2"
-
 [profile.release]
 codegen-units = 4
 opt-level = "s"

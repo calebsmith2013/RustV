@@ -10,7 +10,6 @@ path = "../build/web/lib.rs"
 
 [dependencies]
 lantern_engine = { path = "../build/lantern-web-src" }
-constant_time_eq = "=0.6.2"
 
 [profile.release]
 codegen-units = 4

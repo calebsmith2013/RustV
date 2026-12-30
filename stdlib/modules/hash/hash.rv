@@ -37,10 +37,11 @@ mod host {
     #[cfg(not(any(target_family = "wasm", rustv_command_sdk)))]
     include!(concat!(env!("RUSTV_CORE_DIR"), "/hash_compare.rs"));
 
-    // Delegate byte equality to the native comparison helper.
+    // RustV scans every word. Keep each update opaque to the backend
+    // as a precaution. WebAssembly engines do not guarantee timings.
     #[cfg(target_family = "wasm")]
     pub(crate) fn rv__secure_compare(Arc<[u8]> first, Arc<[u8]> second) -> bool {
-        constant_time_eq::constant_time_eq(&first, &second)
+        super::engine::rv__browser_equal(first,second,std::hint::black_box)
     }
 }
 

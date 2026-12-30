@@ -17,7 +17,7 @@ applications.
 
 Edit the `.rv` files here. `make build/rustv-frontend.wasm` lowers these
 files into `build/playground`. The [RustV builder](../../web/sdk_build.rv)
-links the compiler and its verified comparison library directly. The loader
+links the compiler and in-memory library directly. The loader
 expects no imports, a 2 MiB stack and a 64 MiB maximum linear memory.
 Keep request names and response fields in sync with the [browser SDK](../sdk.js).
 The host copies returned bytes before the next call can replace the buffer.

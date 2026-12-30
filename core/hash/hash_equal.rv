@@ -1,8 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use native;
+
 // Delegate byte equality for sensitive values to the host comparison primitive.
 host fn _secure_compare(bytes first, bytes second) -> bool;
 
 // Compare two complete byte buffers for equality.
 fn equal(bytes first, bytes second) -> bool {
     _secure_compare(first, second)
+}
+
+// WebAssembly has no native comparison provider. Scan equal-length
+// inputs in full, with one opaque accumulator update per word or tail
+// byte. The comparison is independent of the machine's byte order.
+fn _browser_words(native.View left, native.View right, fn(int) -> int keep) -> bool {
+    let length = native.length(left);
+    if length != native.length(right) { return false; }
+    let mut difference = keep(0);
+    let mut at = 0;
+    while length - at >= 4 {
+        difference = keep(difference | (native.u32(left,at) ^ native.u32(right,at)));
+        at += 4;
+    }
+    while at < length {
+        difference = keep(difference | (native.u8(left,at) ^ native.u8(right,at)));
+        at += 1;
+    }
+    difference == 0
+}
+
+// Hold both borrowed buffers for the duration of the comparison.
+fn _browser_equal(bytes first, bytes second, fn(int) -> int keep) -> bool {
+    _borrow(first, |left| _borrow(second, |right| _browser_words(left,right,keep)))
 }

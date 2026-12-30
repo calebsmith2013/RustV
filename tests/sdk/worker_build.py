@@ -15,57 +15,41 @@ import docs_licenses as licenses
 checks = TestCase()
 with TemporaryDirectory(dir=wasm.BUILD) as work:
     root = Path(work)
-    with mock.patch.object(wasm, "BUILD", root):
-        source = wasm.worker_provider()
-        checks.assertEqual(source, wasm.worker_provider())
-        with mock.patch.object(licenses.subprocess, "check_output", side_effect=AssertionError("Cargo invoked")):
-            notices = licenses.dependency_notices("playground", None)
-        locked = tomllib.loads((ROOT / "playground/Cargo.lock").read_text())["package"]
-        checks.assertEqual({(p["name"], p["version"]) for p in notices},
-                           {(p["name"], p["version"]) for p in locked if "checksum" in p})
-        for item in notices:
-            checks.assertTrue(item["manifest_path"].is_relative_to(root / "registry"))
-        # Changes in the local unpacked copy must not bypass the locked digest.
-        entry = source / "src/lib.rs"
-        original = entry.read_bytes()
-        entry.write_bytes(original + b"\n")
-        with checks.assertRaisesRegex(ValueError, "modified SDK source file"):
-            wasm.worker_provider()
-        entry.write_bytes(original)
-        (source / "unexpected.rs").touch()
-        with checks.assertRaisesRegex(ValueError, "unexpected SDK source file"):
-            wasm.worker_provider()
-        (source / "unexpected.rs").unlink()
-        # Vary each browser lock independently with the other two intact.
-        locks = []
-        for package in ("playground", "web", "web/console"):
-            (root / package).mkdir(parents=True)
-            lock = root / package / "Cargo.lock"
-            lock.write_bytes((ROOT / package / "Cargo.lock").read_bytes())
-            locks.append(lock)
-        with mock.patch.object(wasm, "ROOT", root):
-            checks.assertEqual(source, wasm.worker_provider())
-            pin = 'name = "constant_time_eq"\nversion = "0.6.2"'
-            for lock in locks:
-                before = lock.read_text()
-                checks.assertEqual(before.count(pin), 1)
-                lock.write_text(before.replace(pin, pin.replace("0.6.2", "0.6.3")))
-                with checks.assertRaisesRegex(ValueError, "same locked comparison"):
-                    wasm.worker_provider()
-                lock.write_text(before)
-                checks.assertEqual(source, wasm.worker_provider())
-        checks.assertEqual(source, wasm.worker_provider())
+    with mock.patch.object(wasm, "ROOT", root):
+        for package in ("playground", "web/console", "web"):
+            folder = root / package
+            folder.mkdir(parents=True, exist_ok=True)
+            manifest = folder / "Cargo.toml"
+            lock = folder / "Cargo.lock"
+            for path in (manifest, lock):
+                path.write_bytes((ROOT / package / path.name).read_bytes())
+            wasm.worker_inputs(package)
+            with mock.patch.object(licenses.subprocess, "check_output", side_effect=AssertionError("Cargo invoked")):
+                checks.assertEqual(licenses.dependency_notices(package, True), [])
+            before = manifest.read_text()
+            manifest.write_text(before + '\n[dependencies.extra]\nversion = "1"\n')
+            with checks.assertRaisesRegex(ValueError, "unexpected browser build dependencies"):
+                wasm.worker_inputs(package)
+            manifest.write_text(before)
+            before = lock.read_text()
+            name = tomllib.loads(manifest.read_text())["package"]["name"]
+            lock.write_text(before.replace(f'name = "{name}"', 'name = "wrong"'))
+            with checks.assertRaisesRegex(ValueError, "unexpected browser build dependencies"):
+                licenses.dependency_notices(package, True)
+            lock.write_text(before)
+            wasm.worker_inputs(package)
+        checks.assertFalse((root / "build/registry").exists())
 
 manifest = tomllib.loads((wasm.BUILD / "lantern-web-src/Cargo.toml").read_text())
 if manifest["package"].get("metadata", {}).get("rustv", {}).get("worker-builder") == 1:
     target = wasm.BUILD / "lantern-local/lantern-web/lib"
     checks.assertEqual({file.name for file in target.iterdir()}, {
-        "liblantern_engine.rlib", "libsdl3_sys.rlib", "librustv_web.rlib", "libconstant_time_eq.rlib"
+        "liblantern_engine.rlib", "libsdl3_sys.rlib", "librustv_web.rlib"
     })
     prefix = os.fsencode(ROOT)
     for library in target.iterdir():
         if prefix in library.read_bytes():
             raise AssertionError(f"local source path in {library.name}")
-    print("Checked four worker libraries and rejected modified or inconsistent worker sources")
+    print("Checked three worker libraries and rejected inconsistent direct build inputs")
 else:
     print("Checked worker sources for a compatibility build")

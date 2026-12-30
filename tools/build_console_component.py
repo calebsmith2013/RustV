@@ -19,8 +19,8 @@ def assemble(kit, host, stage, work):
         raise ValueError("build the native portable SDK in this checkout first")
     root = sysroot(False)
     web = ROOT / "web"
-    provider = direct_worker(stage, root, kit / ("rustv1" + SUFFIX), generated)
-    write_notices(work, "web/console", provider=provider)
+    direct_worker(stage, root, kit / ("rustv1" + SUFFIX), generated)
+    write_notices(work, "web/console")
     page = template((web / "worker.js").read_text(), work, compiled=True)
     (stage / "player.html").write_text(page, encoding="utf-8")
     add_notices(stage, ("web/console",))

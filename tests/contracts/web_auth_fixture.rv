@@ -12,6 +12,20 @@ mod encoding {
 }
 mod hash {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_hash.rs"));
+
+    // Count updates separately from the real browser comparison. The
+    // schedule should depend only on the two public lengths.
+    pub(super) fn counted(Arc<[u8]> left, Arc<[u8]> right) -> bool {
+        let size = len(left);
+        let expected = if size == len(right) { 1 + size/4 + size%4 } else { 0 };
+        let visits = std::cell::Cell::new(0usize);
+        let answer = engine::rv__browser_equal(left,right,|value| {
+            visits.set(visits.get()+1);
+            value
+        });
+        assert_eq!(visits.get(),expected);
+        answer
+    }
 }
 mod crypto {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_auth.rs"));
@@ -19,6 +33,13 @@ mod crypto {
 
 mod host {
     use std::sync::Arc;
+
+    // Exercise the public comparison and the counted core on identical inputs.
+    pub async fn rv_web_equal(Arc<[u8]> left, Arc<[u8]> right) -> bool {
+        let result = await_rust(super::hash::rv_equal(left.clone(),right.clone()));
+        assert_eq!(result,super::hash::counted(left,right));
+        result
+    }
 
     // Compute a tag through the browser's inline worker.
     pub async fn rv_web_tag(Arc<[u8]> key, Arc<[u8]> data) -> Arc<[u8]> {

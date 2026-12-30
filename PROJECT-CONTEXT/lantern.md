@@ -200,9 +200,14 @@ Keep the three RustV sources in the Linux kit and in [the embedded example](../d
 
 Both engine profiles include the bounded RustV JSON codec. `make check-lantern` builds `tests/programs/lantern/checkpoint.rv` with the installed engine and tests a reopen, integer precision and rejected saves. `FileStorage` assumes a trusted directory. The engine's separate `--emscripten --player` build needs an Emscripten SDK and the wasm RustV-SDL archive. It provides the localStorage callback as an addressable data segment. A custom WebAssembly section with the same name cannot supply the pointer used at runtime.
 
-For browser targets, `web/sdk_build.rv` compiles the runtime and the locked `constant_time_eq` sources. Version 0.6.2 has no build-script cfg for wasm32. Review the dependency, its build script and both web locks together before updating the version. `tools/build_web_frontend.py` verifies the unpacked files against the archive before and after compilation. Pass the provider to `tools/docs_licenses.py` so the downloadable license list describes the build and retains the RustV-SDL declaration license.
+The direct `web/sdk_build.rv` targets use the RustV comparison loop
+compiled into the runtime. Keep the console kit at one library and the
+game kit at three. `tools/build_web_frontend.py` checks the root dependency
+lists before and after building. `tools/docs_licenses.py` uses the direct
+game flag to retain the RustV-SDL declaration notice. Keep Cargo metadata
+for older engine overrides that use the compatibility dependency graph.
 
-The engine advertises `package.metadata.rustv.worker-builder = 1`. Its `--worker` mode builds RustV-SDL declarations without desktop objects, then compiles the `rustv-worker` player. Older overrides retain the locked Cargo path. After `make compiler-lantern-web` run `python3 tests/sdk/worker_build.py` for mismatched locks, changed files and local paths. Use `make check-lantern-web` for game, audio, export and console comparisons.
+The engine advertises `package.metadata.rustv.worker-builder = 1`. Its `--worker` mode builds RustV-SDL declarations without desktop objects, then compiles the `rustv-worker` player. Older overrides retain the locked Cargo path. After `make compiler-lantern-web` run `python3 tests/sdk/worker_build.py` for mismatched locks, extra dependencies and local paths. Use `make check-lantern-web` for game, audio, export and console comparisons.
 
 The native game entry points in `bootstrap/game_host.rs` select `main.rv` for a standalone tree or `lib.rv` when combined with portable logic. `bootstrap/synchronous.rs` supplies the engine and SDL externs. `tests/sdk/lantern.py` covers both standalone forms and output protection. `tests/sdk/sdl_sources.py` covers changed declarations and stale archive members. `core/sdl/stamp.rv` uses the shared grid split for `sdl.nine_slice`. See `tests/programs/media/sdl.rv` and `tests/sdk/web_target.py`.
 
