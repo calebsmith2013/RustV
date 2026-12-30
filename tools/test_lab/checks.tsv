@@ -2823,3 +2823,7 @@ Integrity	compiler.editor_completions	test_editor_trait_choices	compiler.editor_
 Integrity	compiler.editor_declarations	test_editor_header_span	compiler.editor_declaration_kind compiler.editor_declaration_start compiler.editor_declaration_end compiler.editor_header_mark compiler.editor_header_spans	Keep header ranges around generic arguments and defaults on partial input
 Integrity	compiler.editor_declarations	test_editor_header_roles	compiler.editor_private_field compiler.editor_parameter_roles	Separate method receivers, ordinary arguments and field visibility
 Integrity	compiler.editor_declarations	test_editor_declaration	compiler.editor_declaration	Plan definition ranges, visibility and resume positions for editor declarations
+Integrity	compiler.editor_index	test_editor_local	compiler.editor_local	Scope plain, destructured and conditional locals past their own initializers
+Integrity	compiler.editor_index	test_editor_loop	compiler.editor_loop	Plan separate loop key and value captures with a shared visibility position
+Integrity	compiler.editor_index	test_editor_index_sites	compiler.editor_callback_site compiler.editor_pattern_site	Distinguish callback and match pattern sites from ordinary expressions
+Integrity	compiler.editor_index	test_editor_index	compiler.editor_index	Collect ordered definition and visibility steps across complete and unfinished documents

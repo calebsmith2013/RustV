@@ -267,14 +267,6 @@ impl Document {
 
     // A capture can be inside a field pattern. Skip record braces to find
     // either the surrounding let statement or the arm that owns the name.
-    #[cfg(rv_scanner)]
-    fn capture_end(&self, at: usize, closing: &[usize]) -> usize {
-        scanner::rv_editor_capture_end(
-            at as u64, closing.len() as u64, |i| self.word(i as usize).to_owned(),
-            |i| closing[i as usize] as u64,
-        ) as usize
-    }
-
     #[cfg(not(rv_scanner))]
     fn capture_end(&self, at: usize, closing: &[usize]) -> usize {
         let record = |i: usize| i >= 2 && self.word(i - 2) == ":" && self.word(i - 1) == ":";
@@ -330,17 +322,6 @@ impl Document {
         }
     }
 
-    #[cfg(rv_scanner)]
-    fn callback(&mut self, open: usize, closing: &[usize]) -> Option<usize> {
-        let (close, body, end) = scanner::rv_editor_callback(
-            open as u64, closing.len() as u64, |i| self.word(i as usize).to_owned(),
-            |i| closing[i as usize] as u64,
-        )?;
-        self.callback_headers.insert(body as usize - 1, open);
-        self.pattern_bindings(open, close as usize, end as usize);
-        Some(body as usize)
-    }
-
     #[cfg(not(rv_scanner))]
     fn callback(&mut self, open: usize, closing: &[usize]) -> Option<usize> {
         let count = closing.len();
@@ -380,14 +361,6 @@ impl Document {
         }
         self.pattern_bindings(open, close, end);
         Some(body)
-    }
-
-    #[cfg(rv_scanner)]
-    fn initializer_end(&self, start: usize, closing: &[usize], conditional: bool) -> usize {
-        scanner::rv_editor_initializer(
-            start as u64, closing.len() as u64, conditional, |i| self.word(i as usize).to_owned(),
-            |i| closing[i as usize] as u64,
-        ) as usize
     }
 
     #[cfg(not(rv_scanner))]
@@ -573,28 +546,6 @@ impl Document {
     }
 
     fn collect(&mut self) {
-        let count = self.names.len();
-        #[cfg(rv_scanner)]
-        let ends = scanner::rv_editor_closing(count as u64, |i| self.word(i as usize).to_owned());
-        #[cfg(rv_scanner)]
-        let closing = ends.as_slice().iter().map(|&i| i as usize).collect::<Vec<_>>();
-        #[cfg(not(rv_scanner))]
-        let closing = {
-            let mut closing = vec![count; count];
-            let mut stack = vec![];
-            for (i, name) in self.names.iter().enumerate() {
-                match name.as_str() {
-                    "{" | "(" | "[" => stack.push(i),
-                    "}" | ")" | "]" => {
-                        if let Some(open) = stack.pop() {
-                            closing[open] = i;
-                        }
-                    }
-                    _ => (),
-                }
-            }
-            closing
-        };
         let mut methods = BTreeMap::new();
         let mut variants = BTreeMap::new();
         if self
@@ -617,6 +568,82 @@ impl Document {
                 }
             }
         }
+        #[cfg(rv_scanner)]
+        {
+            use scanner::{rv_EditorLocal as Local, rv_EditorStep as Step};
+            let global = self.namespace.is_empty();
+            let positions = scanner::RvList::new(methods.keys().map(|&i| i as u64).collect());
+            let steps = scanner::with_words(&mut self.names, |words| {
+                scanner::rv_editor_index(words, global, positions)
+            });
+            for step in steps.into_vec() {
+                match step {
+                    Step::v_Module => self.definitions.push(Definition {
+                        key: Key::v_Module(self.namespace.clone()),
+                        name: self.namespace.clone(),
+                        index: 1,
+                        kind: 2,
+                        detail: format!("module {}", self.namespace),
+                        docs: self.comment(0),
+                        public: true,
+                        limit: self.names.len(),
+                        params: vec![],
+                    }),
+                    Step::v_Import(i) => self.import(i as usize),
+                    Step::v_Callback(open, last) => {
+                        self.callback_headers.insert(last as usize, open as usize);
+                    }
+                    Step::v_Local(local, visible) => {
+                        let before = self.definitions.len();
+                        match local {
+                            Local::v_Name(i, end, first, last) => {
+                                let detail = self.text_span(first as usize, last as usize);
+                                self.binding(i as usize, end as usize, detail);
+                            }
+                            Local::v_Pattern(open, close, end) => {
+                                self.pattern_bindings(open as usize, close as usize, end as usize);
+                            }
+                        }
+                        if let Some(at) = visible {
+                            for binding in &self.definitions[before..] {
+                                self.visible_from.insert(binding.index, at as usize);
+                            }
+                        }
+                    }
+                    Step::v_Declaration(i, header) => {
+                        let i = i as usize;
+                        self.declaration(i, header, methods.remove(&i), variants.get(&i).map(Vec::as_slice));
+                    }
+                }
+            }
+        }
+        #[cfg(not(rv_scanner))]
+        self.collect_seed(methods, variants);
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn collect_seed(
+        &mut self,
+        mut methods: BTreeMap<usize, String>,
+        variants: BTreeMap<usize, Vec<super::super::symbols::Variant>>,
+    ) {
+        let count = self.names.len();
+        let closing = {
+            let mut closing = vec![count; count];
+            let mut stack = vec![];
+            for (i, name) in self.names.iter().enumerate() {
+                match name.as_str() {
+                    "{" | "(" | "[" => stack.push(i),
+                    "}" | ")" | "]" => {
+                        if let Some(open) = stack.pop() {
+                            closing[open] = i;
+                        }
+                    }
+                    _ => (),
+                }
+            }
+            closing
+        };
         let mut blocks = vec![];
         let mut i = 0;
         while i < count {
@@ -653,21 +680,6 @@ impl Document {
                         params: vec![],
                     });
                 }
-                #[cfg(rv_scanner)]
-                "fn" | "struct" | "enum" | "const" | "type" | "trait"
-                    if (blocks.is_empty() || methods.contains_key(&i)) && identifier(self.word(i + 1)) =>
-                {
-                    let method = methods.contains_key(&i);
-                    let global = self.namespace.is_empty();
-                    let header = scanner::with_words(&mut self.names, |words| {
-                        scanner::rv_editor_declaration(words, ends.clone(), i as u64, method, global)
-                    });
-                    let next = header.p_next as usize;
-                    self.declaration(i, header, methods.remove(&i), variants.get(&i).map(Vec::as_slice));
-                    i = next;
-                    continue;
-                }
-                #[cfg(not(rv_scanner))]
                 "fn" | "struct" | "enum" | "const" | "type" | "trait"
                     if (blocks.is_empty() || methods.contains_key(&i)) && identifier(self.word(i + 1)) =>
                 {

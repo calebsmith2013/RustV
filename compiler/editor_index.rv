@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// A binding can be a single name with a display range, or a pattern
+// that needs the constants visible at this point in the document.
+eq enum EditorLocal {
+    Name(int,int,int,int), Pattern(int,int,int)
+}
+
+// Apply in source order. A visibility position hides a new binding from
+// its own initializer. Captures have no initializer to skip.
+eq enum EditorStep {
+    Module, Import(int), Callback(int,int), Local(EditorLocal,option<int>),
+    Declaration(int,EditorDeclaration)
+}
+
+// Track destructuring and named captures, even while a type annotation
+// or the value after an equals sign is incomplete.
+fn editor_local(int i, int block, list<text> words, list<int> closing) -> option<EditorStep> {
+    let size = list_len(words);
+    let word = |at| option_unwrap_or(list_get(words,at),"");
+    let close = |at| closing[at];
+    let conditional = i>0 && match word(i-1) {
+        "if" | "while" | "for" | "&&" { true }
+        _ { false }
+    };
+    let mut j = i+1;
+    if word(j)=="mut" { j+=1; }
+    let local = if word(j)=="(" || word(j)=="[" {
+        EditorLocal::Pattern(j,close(j),editor_capture_end(j,size,word,close))
+    } else if word(j+1)=="(" {
+        EditorLocal::Pattern(j+1,close(j+1),editor_capture_end(j,size,word,close))
+    } else if word(j+1)=="=" || (word(j+1)==":" && word(j+2)!=":") {
+        let mut last = j+1;
+        for p in j+1..size {
+            if word(p)=="=" || word(p)==";" { last=p; break; }
+        }
+        let limit = if conditional { editor_capture_end(j,size,word,close) } else { block };
+        EditorLocal::Name(j,limit,i,last)
+    } else { return none(); };
+    some(EditorStep::Local(local,some(editor_initializer(j,size,conditional,word,close))))
+}
+
+// A loop can introduce a key and a value, each with its own pattern.
+// A filtering loop instead lets the following let token introduce names.
+fn editor_loop(int i, list<text> words, list<int> closing) -> list<EditorStep> {
+    let size = list_len(words);
+    let word = |at| option_unwrap_or(list_get(words,at),"");
+    let close = |at| closing[at];
+    let mut steps = list<EditorStep>();
+    if word(i+1)=="let" { return steps; }
+    let mut limit = size;
+    for j in i+1..size {
+        if word(j)=="{" { limit=close(j); break; }
+    }
+    let at = some(editor_initializer(i+1,size,true,word,close));
+    let mut first = i+1;
+    for slot in 0..2 {
+        let mut last = first;
+        let local = if word(first)=="(" || word(first)=="[" {
+            last=close(first);
+            EditorLocal::Pattern(first,last,limit)
+        } else { EditorLocal::Name(first,limit,i,first+1) };
+        push(steps,EditorStep::Local(local,at));
+        if word(last+1)!="," { break; }
+        first=last+2;
+    }
+    steps
+}
+
+// Distinguish callback headers from alternatives and boolean operators.
+fn editor_callback_site(text prior) -> bool {
+    match prior {
+        "(" | "," | ":" | "=" | "return" | "{" | "[" { true }
+        _ { false }
+    }
+}
+
+// A tuple pattern in an arm can be followed by a guard or alias.
+fn editor_pattern_site(text prior, text after) -> bool {
+    match prior {
+        "{" | "}" | "|" {
+            match after {
+                "{" | "if" | "as" | "|" { true }
+                _ { false }
+            }
+        }
+        _ { false }
+    }
+}
+
+// Walk the token stream once after balancing it. Skip declaration
+// headers, enum bodies and callback arguments. The body of a method
+// still introduces a normal block for local bindings.
+fn editor_index(list<text> words, bool global, list<int> methods) -> list<EditorStep> {
+    let size = list_len(words);
+    let word = |i| option_unwrap_or(list_get(words,i),"");
+    let closing = editor_closing(size,word);
+    let close = |i| closing[i];
+    let mut members = set<int>();
+    for at in methods { set_insert(members,at); }
+    let mut blocks = list<int>();
+    let mut steps = list<EditorStep>();
+    let mut i = 0;
+    while i<size {
+        let nested = list_len(blocks)>0;
+        match words[i] {
+            "{" { push(blocks,closing[i]); }
+            "}" { list_pop(blocks); }
+            "use" { if !nested { push(steps,EditorStep::Import(i)); } }
+            "module" { if i==0 && !global { push(steps,EditorStep::Module); } }
+            "|" | "||" {
+                if i>0 && editor_callback_site(words[i-1]) {
+                    if let some((last,body,end)) = editor_callback(i,size,word,close) {
+                        push(steps,EditorStep::Callback(i,body-1));
+                        push(steps,EditorStep::Local(EditorLocal::Pattern(i,last,end),none()));
+                        i=body;
+                        continue;
+                    }
+                }
+            }
+            "as" {
+                if nested {
+                    let limit = editor_capture_end(i,size,word,close);
+                    push(steps,EditorStep::Local(EditorLocal::Name(i+1,limit,i,i+2),none()));
+                }
+            }
+            "fn" | "struct" | "enum" | "const" | "type" | "trait" {
+                let method = set_contains(members,i);
+                let name = word(i+1);
+                if (!nested || method) && editor_identifier(text_byte_at(name,0),text_byte_at(name,1)) {
+                    let header = editor_declaration(words,closing,i,method,global);
+                    push(steps,EditorStep::Declaration(i,header));
+                    i=header.next;
+                    continue;
+                }
+            }
+            "let" {
+                if nested {
+                    if let some(step) = editor_local(i,blocks[list_len(blocks)-1],words,closing) {
+                        push(steps,step);
+                    }
+                }
+            }
+            "for" {
+                if nested {
+                    for step in editor_loop(i,words,closing) { push(steps,step); }
+                }
+            }
+            "(" {
+                if i>0 && editor_pattern_site(words[i-1],word(closing[i]+1)) {
+                    let limit = editor_capture_end(i,size,word,close);
+                    push(steps,EditorStep::Local(EditorLocal::Pattern(i,closing[i],limit),none()));
+                }
+            }
+            _ {}
+        }
+        i+=1;
+    }
+    steps
+}
