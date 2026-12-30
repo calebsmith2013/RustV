@@ -1,0 +1,16 @@
+[package]
+name = "bytes"
+version = "1.12.2+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_package.rs"
+
+[features]
+default = ["std"]
+std = []
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

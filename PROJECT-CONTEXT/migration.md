@@ -55,6 +55,20 @@ for these inputs. Only change a pin after reviewing the corresponding
 Rust reference independently. Run the six `rust_import*.py` commands
 in [the suite](../mk/check/suites.mk) for a focused check.
 
+## Async I/O buffers
+
+The standard and web workspaces patch `bytes` to `stdlib/async_bytes`.
+Use the package bootstrap for `pkg_bytes.rs` because `bytes.rs` already
+contains the SDK's byte kernel. Keep `core/bytes/buffer_window.rv`
+independent of the native host. It checks offsets before addition and
+avoids shifting a queue on every small read. Retain the older archive
+required by the standalone graphics lock.
+
+The exclusive spare-capacity borrow ends before the vector length grows.
+Do not reserve or move the allocation between initializing the spare
+bytes and committing that prefix. Test both Tokio's `ReadBuf` and the
+`combine` reader when changing the interface.
+
 ## Optional JSON host
 
 The optional `serde_json` package in `stdlib/json_host/` is a path dependency

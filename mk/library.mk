@@ -195,6 +195,9 @@ build/matching_bytes.rs: core/bytes/byte_search.rv core/bytes/matching_bytes.rv 
 build/float_digits.rs: core/text/decimal_parse.rv core/text/decimal_shortest.rv core/csv/csv_float.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
+build/buffer_window.rs: core/bytes/buffer_window.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
+
 build/input_cursor.rs: core/bytes/input_cursor.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)
 
@@ -343,6 +346,8 @@ JSON_HOST_PARTS := error raw number value index macros de
 JSON_HOST_ADAPTERS := $(addprefix build/json_host_,$(addsuffix .rs,$(JSON_HOST_PARTS)))
 $(JSON_HOST_ADAPTERS): build/%.rs: stdlib/json_host/%.rv
 PACKAGE_ADAPTERS += build/serde_json.rs $(JSON_HOST_ADAPTERS)
+build/pkg_bytes.rs: stdlib/async_bytes/lib.rv
+PACKAGE_ADAPTERS += build/pkg_bytes.rs
 build/untrusted.rs: stdlib/byte_input/lib.rv
 PACKAGE_ADAPTERS += build/untrusted.rs
 build/aws-lc-sys.rs: stdlib/aws_lc_driver/lib.rv
@@ -767,7 +772,7 @@ SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs b
 SDK_SUPPORT += build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/sqlite_build.rs build/git_build.rs
 SDK_SUPPORT += build/aws_lc_build.rs build/aws_lc_errors.rs build/input_cursor.rs
-SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/float_digits.rs build/json_host_scan.rs
+SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/buffer_window.rs build/float_digits.rs build/json_host_scan.rs
 SDK_SUPPORT += build/pki_names.rs build/pki_pem.rs
 SDK_INPUTS += build/sqlite3.c
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \

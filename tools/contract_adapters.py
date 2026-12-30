@@ -47,6 +47,7 @@ SYSTEM_GIT = "stdlib.git_system"
 SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
+ASYNC_BYTES = "stdlib.async_bytes"
 FLOAT_TEXT = "stdlib.float_text"
 BYTE_MATCHES = "stdlib.byte_matches"
 INTEGER_TEXT = "stdlib.integer_text"
@@ -114,6 +115,7 @@ DEVICES = {
     PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
+    ASYNC_BYTES: "async_bytes_device",
     FLOAT_TEXT: "float_text_device",
     JSON_HOST: "json_host_device",
     BYTE_MATCHES: "byte_matches_device",
@@ -166,6 +168,7 @@ HOST = {
     SYSTEM_SQLITE: "tests/contracts/sqlite_system_fixture.rv",
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
+    ASYNC_BYTES: "tests/contracts/async_bytes_fixture.rv",
     FLOAT_TEXT: "tests/contracts/float_text_fixture.rv",
     JSON_HOST: "tests/contracts/json_host_fixture.rv",
     BYTE_MATCHES: "tests/contracts/byte_matches_fixture.rv",
@@ -281,6 +284,7 @@ SOURCES = {
     SYSTEM_SQLITE: {"sqlite_system.rs": "stdlib/sqlite_driver/system.rv"},
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
+    ASYNC_BYTES: {"pkg_bytes.rs": "stdlib/async_bytes/lib.rv"},
     FLOAT_TEXT: {"zmij.rs": "stdlib/float_text/lib.rv"},
     JSON_HOST: {stem + ".rs": path for stem, path in contract_coverage.docs_api.sdk_packages.PACKAGE_SUPPORT.items()
                 if path.startswith("stdlib/json_host/")},
@@ -369,6 +373,8 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
+        if name == ASYNC_BYTES:
+            paths.add("core/bytes/buffer_window.rv")
         if name == JSON_HOST:
             paths.update(JSON_HOST_SUPPORT.values())
             paths.update(f"core/{stem}.rv" for stem in JSON_SCAN)
@@ -578,6 +584,9 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == BYTE_INPUT:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/input_cursor.rv", "-o", "input_cursor.rs")
+    if name == ASYNC_BYTES:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", "--inline", root / "core/bytes/buffer_window.rv", "-o", "buffer_window.rs")
     build_records = name in (JSON_SERDE, JSON_HOST) and not dependency(sdk, "serde_json")
     # Direct kits omit Serde. Build its test-only dependencies against the
     # same frozen sources used to exercise each adapter independently.
@@ -806,6 +815,11 @@ def build(work, root, driver, suite, timeout, env, measured):
             if code.count("pub const fn new(") != 1:
                 raise ValueError("unexpected integer buffer constructor")
             code = code.replace("pub const fn new(", "pub fn new(")
+        if name == ASYNC_BYTES and measured:
+            # Only instrumented copies of the static byte constructors need runtime calls.
+            if code.count("pub const fn ") != 2:
+                raise ValueError("unexpected static byte constructors")
+            code = code.replace("pub const fn ", "pub fn ")
         if name == BYTE_INPUT and measured:
             # Only this instrumented copy needs a runtime probe on the constructor.
             if code.count("pub const fn from(") != 1:

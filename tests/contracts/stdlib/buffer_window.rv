@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_buffer_window() -> result<unit> {
+    trials(|n| {
+        let limit = 0xffffffffffffffff;
+        let width = n%257;
+        test.equal(_buffer_end(limit-width,width,limit),some(limit));
+        test.equal(_buffer_end(limit-width,width+1,limit),none());
+        test.equal(_buffer_end(width+1,0,width),none());
+        test.equal(_buffer_transfer(width,0),if width==0 { some(0) } else { none() });
+        test.equal(_buffer_transfer(width,257),some(width));
+        test.equal(_buffer_transfer(width+1,1),some(1));
+        test.equal(_reserve_window(1,0,0,0,0),none());
+        test.equal(_reserve_window(0,1,0,0,1),none());
+        test.equal(_reserve_window(0,0,1,0,0),none());
+        test.equal(_reserve_window(0,width,width,limit-width,limit),some((0,width)));
+        test.equal(_reserve_window(width,limit,limit,width,limit),some((0,limit-width)));
+        test.equal(_reserve_window(width,limit,limit,width+1,limit),none());
+        let start = n%13;
+        let size = draw(n,1)%61;
+        let spare = draw(n,2)%17;
+        let extra = draw(n,3)%139;
+        let end = start+size;
+        let shrink = extra>spare && (start>=size || end+extra>100);
+        let next = if shrink { 0 } else { start };
+        let expected = if size+extra>100 { none() } else { some((next,next+size)) };
+        test.equal(_reserve_window(start,end,end+spare,extra,100),expected);
+        ok(())
+    })
+}

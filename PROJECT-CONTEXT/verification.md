@@ -237,6 +237,14 @@ modules through `playground/wasm/wasm.rv`, `stdlib/modules/url/adapter.rv` and
 Run `make docs` in a fresh checkout after setting up the documentation
 toolchain. An earlier native build can hide a missing prerequisite.
 
+## Check asynchronous buffers
+
+Run `python3 tools/contracts.py stdlib.buffer_window stdlib.async_bytes --stage 2 --sdk-coverage`
+for cursor limits, partial transfers, shared views and both byte orders.
+Build a `--data-libs` kit for Tokio I/O, then run
+`python3 tests/sdk/portable_data.py KIT`. The web workspace exercises
+the parser's distinct spare-capacity interface.
+
 ## Check native record profiles
 
 Run `make check-serde-sdk` to exercise the installed record kit and compare

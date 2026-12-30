@@ -859,6 +859,15 @@ Programs using the RustV crypto and TLS APIs need no changes. The local `aws-lc-
 
 The SDK also supplies the `untrusted` reader and `rustls-pki-types` containers used by its TLS stack. Use the types re-exported by the SDK's `rustls::pki_types` for native callers. The SDK targets the hosted TLS feature set. Its local `zeroize` package covers the byte storage and guards used by TLS. The local `subtle` package covers the byte comparisons required by Rustls. The local `once_cell` package supplies `race::OnceBox` and `unsync::Lazy` for the SDK and web bindings. Its PEM reader limits both a single line and the encoded contents of a section to 256 MiB.
 
+### Native I/O buffers
+
+The [RustV buffer adapter](../stdlib/async_bytes/README.md) supplies the
+`Buf`, `BufMut`, `Bytes` and `BytesMut` operations used by Tokio in
+`--data-libs` kits. Native callers can read and write primitive values in
+either byte order, use borrowed slices or grow a queue across partial reads.
+For other `bytes` APIs, build your native package with its own upstream
+dependencies and pass slices across the interface.
+
 ### JSON in native Serde hosts
 
 `make serde-sdk` and portable kits built with `--data-libs` supply a [local `serde_json` adapter](../stdlib/json_host/README.md). RustV programs can continue to use [`json`](api/json.md) with the default kit. Native callers can read from strings, slices and readers, write compact or indented JSON to strings, vectors and writers, and convert to and from `Value`. The adapter supports `json!`, `RawValue` and iterating over consecutive values in a string or slice.

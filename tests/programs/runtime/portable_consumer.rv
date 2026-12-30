@@ -16,9 +16,28 @@ struct Observation {
     text network,
 }
 
+// Force both the integer and the trailing slice across short I/O boundaries.
+async fn check_buffers() -> std::io::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut tx,mut rx) = tokio::io::duplex(7);
+    let number = 0xfedcba98765432100123456789abcdefu128;
+    let body = b"buffered across several writes";
+    let sender = tokio::spawn(async move {
+        tx.write_u128_le(number).await?;
+        tx.write_all_buf(&mut &body[..]).await
+    });
+    assert_eq!(rx.read_u128_le().await?,number);
+    let mut data = Vec::with_capacity(3);
+    while rx.read_buf(&mut data).await?!=0 {}
+    sender.await.unwrap()?;
+    assert_eq!(data,body);
+    ok(())
+}
+
 // Read the RustV observation, back up the in-memory database and return its key.
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> result<(), Box<dyn std::error::Error>> {
+    check_buffers().await?;
     let here = std::env::current_exe()?;
     assert!(tokio::fs::metadata(here).await?.is_file());
     let sample: Observation =

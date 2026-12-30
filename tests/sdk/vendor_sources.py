@@ -210,6 +210,9 @@ with tempfile.TemporaryDirectory() as td:
     assert "serde_json" not in resolved
     # The separate Gitbox compatibility workspace keeps its own reference.
     assert any(p["name"] == "serde_json" for p in vendor_sdk.packages(ROOT / "ports/gitbox/compat/Cargo.lock"))
+    assert "bytes" not in resolved
+    assert not any(p["name"] == "bytes" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
+    assert not (ROOT / "stdlib/vendor/bytes-1.12.2.crate").exists()
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)

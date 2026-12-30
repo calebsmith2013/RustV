@@ -234,6 +234,12 @@ def source_inputs():
             if name == "zmij":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/float_text/lib.rv"]
+            if name == "buffer_window":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/bytes/buffer_window.rv"]
+            if name == "pkg_bytes":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/async_bytes/lib.rv"]
             if name == "input_cursor":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/bytes/input_cursor.rv"]

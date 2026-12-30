@@ -1,0 +1,596 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Expose the buffer interfaces used by the optional Tokio I/O extension
+// traits and the web parser. Keep ownership and initialization at the ABI.
+use std::{io::IoSlice, mem::MaybeUninit, ops::{Bound,Deref,DerefMut,RangeBounds}, sync::Arc};
+
+#[allow(unused, nonstandard_style)]
+mod window {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/buffer_window.rs"));
+}
+
+// Validate a complete advance before changing the cursor.
+#[inline]
+fn end(usize start, usize count, usize limit) -> usize {
+    window::rv__buffer_end(start as int,count as int,limit as int)
+        .expect("buffer advance out of bounds") as usize
+}
+
+// Bound a transfer to the next contiguous chunk.
+#[inline]
+fn piece(usize pending, usize contiguous) -> usize {
+    window::rv__buffer_transfer(pending as int,contiguous as int)
+        .expect("empty chunk in a nonempty buffer") as usize
+}
+
+pub mod buf {
+    pub use super::{Buf,BufMut};
+    use std::mem::MaybeUninit;
+
+    // A writer may initialize bytes here. Safe methods never read them
+    // or replace initialized bytes with uninitialized ones.
+    #[repr(transparent)]
+    pub struct UninitSlice([MaybeUninit<u8>]);
+
+    impl UninitSlice {
+        // # Safety
+        // The pointer must be exclusively writable for len bytes during
+        // the returned lifetime and meet slice::from_raw_parts_mut's rules.
+        pub unsafe fn from_raw_parts_mut<'a>(*mut u8 ptr, usize len) -> &'a mut Self {
+            let span = std::ptr::slice_from_raw_parts_mut(ptr.cast::<MaybeUninit<u8>>(),len);
+            // SAFETY: Self is transparent over that slice. Its elements
+            // may be uninitialized and the caller guarantees exclusivity.
+            unsafe { &mut *(span as *mut Self) }
+        }
+        // Limit a writer to the caller's original spare capacity.
+        pub fn uninit(&mut [MaybeUninit<u8>] span) -> &mut Self {
+            // SAFETY: The borrow supplies exactly the required lifetime.
+            unsafe { Self::from_raw_parts_mut(span.as_mut_ptr().cast(),span.len()) }
+        }
+        // A previously initialized slice may never be deinitialized.
+        pub fn new(&mut [u8] span) -> &mut Self {
+            // SAFETY: Safe mutation of Self preserves initialized bytes.
+            unsafe { Self::from_raw_parts_mut(span.as_mut_ptr(),span.len()) }
+        }
+        // Count writable slots independently of their contents.
+        pub fn len(&self) -> usize { self.0.len() }
+        // Detect an exhausted destination.
+        pub fn is_empty(&self) -> bool { self.0.is_empty() }
+        // Return the start of the writable region.
+        pub fn as_mut_ptr(&mut self) -> *mut u8 { self.0.as_mut_ptr().cast() }
+        // # Safety
+        // Never deinitialize a slot or read a byte before writing it.
+        pub unsafe fn as_uninit_slice_mut(&mut self) -> &mut [MaybeUninit<u8>] { &mut self.0 }
+        // Initialize a single slot after a bounds check.
+        pub fn write_byte(&mut self, usize offset, u8 value) { self.0[offset].write(value); }
+        // Initialize a complete destination from a disjoint byte slice.
+        pub fn copy_from_slice(&mut self, &[u8] source) {
+            assert_eq!(source.len(),self.len());
+            self.write_prefix(source);
+        }
+        // Only the prefix copied here may subsequently be advanced.
+        pub(super) fn write_prefix(&mut self, &[u8] source) {
+            for (slot,value) in self.0[..source.len()].iter_mut().zip(source) { slot.write(*value); }
+        }
+        // Initialize the requested prefix without a temporary vector.
+        pub(super) fn fill_prefix(&mut self, usize count, u8 value) {
+            self.0[..count].fill(MaybeUninit::new(value));
+        }
+    }
+}
+
+use buf::UninitSlice;
+
+pub trait Buf {
+    // Return the total number of unread bytes.
+    fn remaining(&self) -> usize;
+    // Borrow the next contiguous readable chunk.
+    fn chunk(&self) -> &[u8];
+    // Move past count bytes, rejecting advances beyond the end.
+    fn advance(&mut self, usize count);
+    // Async writers stop when the source is empty.
+    fn has_remaining(&self) -> bool { self.remaining()!=0 }
+    // A single nonempty chunk is enough to make progress on a vectored write.
+    fn chunks_vectored<'a>(&'a self, &mut [IoSlice<'a>] dst) -> usize {
+        if dst.is_empty() || !self.has_remaining() { return 0; }
+        dst[0] = IoSlice::new(self.chunk());
+        1
+    }
+    // Allow the input to span several disjoint chunks.
+    fn copy_to_slice(&mut self, &mut [u8] dst) {
+        end(0,dst.len(),self.remaining());
+        let mut at = 0;
+        while at<dst.len() {
+            let chunk = self.chunk();
+            let count = piece(dst.len()-at,chunk.len());
+            dst[at..at+count].copy_from_slice(&chunk[..count]);
+            self.advance(count);
+            at += count;
+        }
+    }
+    // Collect a bounded prefix in an immutable buffer.
+    fn copy_to_bytes(&mut self, usize count) -> Bytes {
+        end(0,count,self.remaining());
+        let mut data = vec![0; count];
+        self.copy_to_slice(&mut data);
+        Bytes::from(data)
+    }
+
+    // Read one unsigned byte.
+    fn get_u8(&mut self) -> u8 {
+        let mut raw = [0;1];
+        self.copy_to_slice(&mut raw);
+        u8::from_be_bytes(raw)
+    }
+    // Read one signed byte.
+    fn get_i8(&mut self) -> i8 {
+        let mut raw = [0;1];
+        self.copy_to_slice(&mut raw);
+        i8::from_be_bytes(raw)
+    }
+    // Read a big-endian u16 value.
+    fn get_u16(&mut self) -> u16 {
+        let mut raw = [0;2];
+        self.copy_to_slice(&mut raw);
+        u16::from_be_bytes(raw)
+    }
+    // Read a little-endian u16 value.
+    fn get_u16_le(&mut self) -> u16 {
+        let mut raw = [0;2];
+        self.copy_to_slice(&mut raw);
+        u16::from_le_bytes(raw)
+    }
+    // Read a big-endian i16 value.
+    fn get_i16(&mut self) -> i16 {
+        let mut raw = [0;2];
+        self.copy_to_slice(&mut raw);
+        i16::from_be_bytes(raw)
+    }
+    // Read a little-endian i16 value.
+    fn get_i16_le(&mut self) -> i16 {
+        let mut raw = [0;2];
+        self.copy_to_slice(&mut raw);
+        i16::from_le_bytes(raw)
+    }
+    // Read a big-endian u32 value.
+    fn get_u32(&mut self) -> u32 {
+        let mut raw = [0;4];
+        self.copy_to_slice(&mut raw);
+        u32::from_be_bytes(raw)
+    }
+    // Read a little-endian u32 value.
+    fn get_u32_le(&mut self) -> u32 {
+        let mut raw = [0;4];
+        self.copy_to_slice(&mut raw);
+        u32::from_le_bytes(raw)
+    }
+    // Read a big-endian i32 value.
+    fn get_i32(&mut self) -> i32 {
+        let mut raw = [0;4];
+        self.copy_to_slice(&mut raw);
+        i32::from_be_bytes(raw)
+    }
+    // Read a little-endian i32 value.
+    fn get_i32_le(&mut self) -> i32 {
+        let mut raw = [0;4];
+        self.copy_to_slice(&mut raw);
+        i32::from_le_bytes(raw)
+    }
+    // Read a big-endian u64 value.
+    fn get_u64(&mut self) -> u64 {
+        let mut raw = [0;8];
+        self.copy_to_slice(&mut raw);
+        u64::from_be_bytes(raw)
+    }
+    // Read a little-endian u64 value.
+    fn get_u64_le(&mut self) -> u64 {
+        let mut raw = [0;8];
+        self.copy_to_slice(&mut raw);
+        u64::from_le_bytes(raw)
+    }
+    // Read a big-endian i64 value.
+    fn get_i64(&mut self) -> i64 {
+        let mut raw = [0;8];
+        self.copy_to_slice(&mut raw);
+        i64::from_be_bytes(raw)
+    }
+    // Read a little-endian i64 value.
+    fn get_i64_le(&mut self) -> i64 {
+        let mut raw = [0;8];
+        self.copy_to_slice(&mut raw);
+        i64::from_le_bytes(raw)
+    }
+    // Read a big-endian u128 value.
+    fn get_u128(&mut self) -> u128 {
+        let mut raw = [0;16];
+        self.copy_to_slice(&mut raw);
+        u128::from_be_bytes(raw)
+    }
+    // Read a little-endian u128 value.
+    fn get_u128_le(&mut self) -> u128 {
+        let mut raw = [0;16];
+        self.copy_to_slice(&mut raw);
+        u128::from_le_bytes(raw)
+    }
+    // Read a big-endian i128 value.
+    fn get_i128(&mut self) -> i128 {
+        let mut raw = [0;16];
+        self.copy_to_slice(&mut raw);
+        i128::from_be_bytes(raw)
+    }
+    // Read a little-endian i128 value.
+    fn get_i128_le(&mut self) -> i128 {
+        let mut raw = [0;16];
+        self.copy_to_slice(&mut raw);
+        i128::from_le_bytes(raw)
+    }
+    // Read a big-endian f32 value.
+    fn get_f32(&mut self) -> f32 {
+        let mut raw = [0;4];
+        self.copy_to_slice(&mut raw);
+        f32::from_be_bytes(raw)
+    }
+    // Read a little-endian f32 value.
+    fn get_f32_le(&mut self) -> f32 {
+        let mut raw = [0;4];
+        self.copy_to_slice(&mut raw);
+        f32::from_le_bytes(raw)
+    }
+    // Read a big-endian f64 value.
+    fn get_f64(&mut self) -> f64 {
+        let mut raw = [0;8];
+        self.copy_to_slice(&mut raw);
+        f64::from_be_bytes(raw)
+    }
+    // Read a little-endian f64 value.
+    fn get_f64_le(&mut self) -> f64 {
+        let mut raw = [0;8];
+        self.copy_to_slice(&mut raw);
+        f64::from_le_bytes(raw)
+    }
+}
+
+impl Buf for &[u8] {
+    // The slice itself is the unread suffix.
+    fn remaining(&self) -> usize { self.len() }
+    // A borrowed slice always forms a single chunk.
+    fn chunk(&self) -> &[u8] { self }
+    // Retain the input lifetime across a successful advance.
+    fn advance(&mut self, usize count) { *self = &self[count..]; }
+}
+
+impl<T: Buf + ?Sized> Buf for &mut T {
+    // Delegate through a borrowed buffer, including trait objects.
+    fn remaining(&self) -> usize { (**self).remaining() }
+    // Borrow the original chunk without copying it.
+    fn chunk(&self) -> &[u8] { (**self).chunk() }
+    // Keep the caller's cursor in sync.
+    fn advance(&mut self, usize count) { (**self).advance(count); }
+    // Preserve the source's scatter and gather implementation.
+    fn chunks_vectored<'a>(&'a self, &mut [IoSlice<'a>] dst) -> usize {
+        (**self).chunks_vectored(dst)
+    }
+}
+
+// # Safety
+// Each returned chunk must be exclusively writable. Until the next
+// mutation, advancing over its initialized prefix must expose precisely
+// those bytes. A nonempty destination must always supply a nonempty chunk.
+pub unsafe trait BufMut {
+    // Count bytes writable before exceeding the buffer limit.
+    fn remaining_mut(&self) -> usize;
+    // Borrow the next destination without reading uninitialized memory.
+    fn chunk_mut(&mut self) -> &mut UninitSlice;
+    // # Safety
+    // The caller must initialize the next count bytes before advancing.
+    unsafe fn advance_mut(&mut self, usize count);
+    // Avoid calling a reader on a full destination.
+    fn has_remaining_mut(&self) -> bool { self.remaining_mut()!=0 }
+    // Transfer bytes across arbitrary destination boundaries.
+    fn put_slice(&mut self, &[u8] source) {
+        end(0,source.len(),self.remaining_mut());
+        let mut at = 0;
+        while at<source.len() {
+            let dst = self.chunk_mut();
+            let count = piece(source.len()-at,dst.len());
+            dst.write_prefix(&source[at..at+count]);
+            // SAFETY: The preceding write initialized this exact prefix.
+            unsafe { self.advance_mut(count); }
+            at += count;
+        }
+    }
+    // Repeat a byte into successive writable chunks.
+    fn put_bytes(&mut self, u8 byte, usize count) {
+        end(0,count,self.remaining_mut());
+        let mut pending = count;
+        while pending!=0 {
+            let dst = self.chunk_mut();
+            let size = piece(pending,dst.len());
+            dst.fill_prefix(size,byte);
+            // SAFETY: The preceding fill initialized this exact prefix.
+            unsafe { self.advance_mut(size); }
+            pending -= size;
+        }
+    }
+    // Consume a whole readable buffer, preserving the order of its chunks.
+    fn put<T: Buf>(&mut self, mut T source) where Self: Sized {
+        end(0,source.remaining(),self.remaining_mut());
+        while source.has_remaining() {
+            let size = piece(source.remaining(),source.chunk().len());
+            self.put_slice(&source.chunk()[..size]);
+            source.advance(size);
+        }
+    }
+
+    // Write one unsigned byte.
+    fn put_u8(&mut self, u8 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write one signed byte.
+    fn put_i8(&mut self, i8 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a big-endian u16 value.
+    fn put_u16(&mut self, u16 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a little-endian u16 value.
+    fn put_u16_le(&mut self, u16 value) { self.put_slice(&value.to_le_bytes()); }
+    // Write a big-endian i16 value.
+    fn put_i16(&mut self, i16 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a little-endian i16 value.
+    fn put_i16_le(&mut self, i16 value) { self.put_slice(&value.to_le_bytes()); }
+    // Write a big-endian u32 value.
+    fn put_u32(&mut self, u32 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a little-endian u32 value.
+    fn put_u32_le(&mut self, u32 value) { self.put_slice(&value.to_le_bytes()); }
+    // Write a big-endian i32 value.
+    fn put_i32(&mut self, i32 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a little-endian i32 value.
+    fn put_i32_le(&mut self, i32 value) { self.put_slice(&value.to_le_bytes()); }
+    // Write a big-endian u64 value.
+    fn put_u64(&mut self, u64 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a little-endian u64 value.
+    fn put_u64_le(&mut self, u64 value) { self.put_slice(&value.to_le_bytes()); }
+    // Write a big-endian i64 value.
+    fn put_i64(&mut self, i64 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a little-endian i64 value.
+    fn put_i64_le(&mut self, i64 value) { self.put_slice(&value.to_le_bytes()); }
+    // Write a big-endian u128 value.
+    fn put_u128(&mut self, u128 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a little-endian u128 value.
+    fn put_u128_le(&mut self, u128 value) { self.put_slice(&value.to_le_bytes()); }
+    // Write a big-endian i128 value.
+    fn put_i128(&mut self, i128 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a little-endian i128 value.
+    fn put_i128_le(&mut self, i128 value) { self.put_slice(&value.to_le_bytes()); }
+    // Write a big-endian f32 value.
+    fn put_f32(&mut self, f32 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a little-endian f32 value.
+    fn put_f32_le(&mut self, f32 value) { self.put_slice(&value.to_le_bytes()); }
+    // Write a big-endian f64 value.
+    fn put_f64(&mut self, f64 value) { self.put_slice(&value.to_be_bytes()); }
+    // Write a little-endian f64 value.
+    fn put_f64_le(&mut self, f64 value) { self.put_slice(&value.to_le_bytes()); }
+}
+
+// SAFETY: The slice is initialized and only a bounds-checked suffix remains.
+unsafe impl BufMut for &mut [u8] {
+    // A slice has fixed capacity.
+    fn remaining_mut(&self) -> usize { self.len() }
+    // Do not allow initialized bytes to become uninitialized.
+    fn chunk_mut(&mut self) -> &mut UninitSlice { UninitSlice::new(self) }
+    // Preserve the caller's borrow while advancing the suffix.
+    unsafe fn advance_mut(&mut self, usize count) {
+        end(0,count,self.len());
+        *self = &mut std::mem::take(self)[count..];
+    }
+}
+
+// SAFETY: The underlying buffer provides storage and enforces its bounds.
+unsafe impl<T: BufMut + ?Sized> BufMut for &mut T {
+    // Report the underlying writable capacity.
+    fn remaining_mut(&self) -> usize { (**self).remaining_mut() }
+    // Preserve the original buffer's chunk.
+    fn chunk_mut(&mut self) -> &mut UninitSlice { (**self).chunk_mut() }
+    // The same initialized prefix belongs to the underlying buffer.
+    unsafe fn advance_mut(&mut self, usize count) {
+        // SAFETY: The caller initialized the delegated chunk.
+        unsafe { (**self).advance_mut(count); }
+    }
+}
+
+// SAFETY: Only spare capacity is lent to the writer. Advancing extends
+// the length over the prefix the caller has guaranteed to initialize.
+unsafe impl BufMut for list<u8> {
+    // Match the largest addressable byte allocation.
+    fn remaining_mut(&self) -> usize { isize::MAX as usize-self.len() }
+    // Grow only when the current allocation is exhausted.
+    fn chunk_mut(&mut self) -> &mut UninitSlice {
+        if self.len()==self.capacity() { self.reserve(self.remaining_mut().min(64)); }
+        UninitSlice::uninit(self.spare_capacity_mut())
+    }
+    // Never reallocate between writing spare bytes and making them visible.
+    unsafe fn advance_mut(&mut self, usize count) {
+        let size = end(self.len(),count,self.capacity());
+        // SAFETY: The caller initialized this range within the allocation.
+        unsafe { self.set_len(size); }
+    }
+}
+
+#[derive(Default,Clone,Debug)]
+pub struct BytesMut {
+    list<u8> data,
+    usize start,
+}
+
+impl BytesMut {
+    // An empty queue does not allocate until the first write.
+    pub fn new() -> Self { Self::default() }
+    // Reserve initial capacity for a parser or duplex stream.
+    pub fn with_capacity(usize requested) -> Self {
+        Self { data:Vec::with_capacity(requested),start:0 }
+    }
+    // Return the addressable capacity from the current read cursor.
+    pub fn capacity(&self) -> usize { self.data.capacity()-self.start }
+    // Count only the unread portion.
+    pub fn len(&self) -> usize { self.data.len()-self.start }
+    // An empty buffer can be reused immediately.
+    pub fn is_empty(&self) -> bool { self.len()==0 }
+    // Drop consumed and unconsumed bytes while preserving the allocation.
+    pub fn clear(&mut self) { self.data.clear(); self.start = 0; }
+    // Reclaim the consumed prefix only when the RustV growth policy
+    // selects a move. A read of one byte never shifts a full queue.
+    pub fn reserve(&mut self, usize extra) {
+        let (start,size) = window::rv__reserve_window(self.start as int,self.data.len() as int,
+            self.data.capacity() as int,extra as int,isize::MAX as int).expect("capacity overflow");
+        if start as usize!=self.start {
+            self.data.copy_within(self.start..,0);
+            self.data.truncate(size as usize);
+            self.start = start as usize;
+        }
+        self.data.reserve(extra);
+    }
+    // Hand the parser the unused tail without changing its readable length.
+    pub fn spare_capacity_mut(&mut self) -> &mut [MaybeUninit<u8>] { self.data.spare_capacity_mut() }
+    // Append a complete slice after a single reservation.
+    pub fn extend_from_slice(&mut self, &[u8] data) {
+        self.reserve(data.len());
+        self.data.extend_from_slice(data);
+    }
+    // Share the unread portion without copying its contents.
+    pub fn freeze(self) -> Bytes {
+        let stop = self.data.len();
+        Bytes { data:Storage::Shared(Arc::new(self.data)), start:self.start, stop }
+    }
+}
+impl From<&[u8]> for BytesMut {
+    // Copy a borrowed input into an independently writable queue.
+    fn from(&[u8] source) -> Self { Self { data:source.to_vec(),start:0 } }
+}
+impl Deref for BytesMut {
+    type Target = [u8];
+    // Hide the consumed prefix from range access.
+    fn deref(&self) -> &[u8] { &self.data[self.start..] }
+}
+impl DerefMut for BytesMut {
+    // Only the initialized, unread portion is mutable as an ordinary slice.
+    fn deref_mut(&mut self) -> &mut [u8] { &mut self.data[self.start..] }
+}
+impl AsRef<[u8]> for BytesMut {
+    // Allow readers that do not need the cursor to borrow the bytes.
+    fn as_ref(&self) -> &[u8] { self }
+}
+impl Buf for BytesMut {
+    // Bytes before the cursor no longer belong to the read window.
+    fn remaining(&self) -> usize { self.len() }
+    // All readable bytes are contiguous.
+    fn chunk(&self) -> &[u8] { self }
+    // Recycle the allocation when a read consumes the whole window.
+    fn advance(&mut self, usize count) {
+        self.start = end(self.start,count,self.data.len());
+        if self.is_empty() { self.clear(); }
+    }
+}
+
+// SAFETY: Reservation happens before the exclusive tail is borrowed.
+// The underlying vector checks its bounds before growing the length.
+unsafe impl BufMut for BytesMut {
+    // Reclaimable prefix bytes count toward the limit.
+    fn remaining_mut(&self) -> usize { isize::MAX as usize-self.len() }
+    // Keep repeated writes amortized across reads.
+    fn chunk_mut(&mut self) -> &mut UninitSlice {
+        if self.len()==self.capacity() { self.reserve(self.remaining_mut().min(64)); }
+        UninitSlice::uninit(self.spare_capacity_mut())
+    }
+    // The data vector's tail starts at the same location as the queue's.
+    unsafe fn advance_mut(&mut self, usize count) {
+        // SAFETY: The caller initialized the next count bytes in that tail.
+        unsafe { self.data.advance_mut(count); }
+    }
+}
+
+#[derive(Clone,Debug)]
+enum Storage { Static(&'static [u8]), Shared(Arc<Vec<u8>>) }
+
+#[derive(Clone,Debug)]
+pub struct Bytes {
+    Storage data,
+    usize start,
+    usize stop,
+}
+
+impl Bytes {
+    // Use a static slice for empty values.
+    pub const fn new() -> Self { Self::from_static(&[]) }
+    // Static inputs require neither a copy nor a reference count.
+    pub const fn from_static(&'static [u8] source) -> Self {
+        Self { data:Storage::Static(source),start:0,stop:source.len() }
+    }
+    // Take an owned snapshot of short-lived input.
+    pub fn copy_from_slice(&[u8] source) -> Self { Self::from(source.to_vec()) }
+    // Form a shared subrange relative to the current read position.
+    pub fn slice<R: RangeBounds<usize>>(&self, R range) -> Self {
+        let start = match range.start_bound() {
+            Bound::Included(i) => end(self.start,*i,self.stop),
+            Bound::Excluded(i) => end(end(self.start,*i,self.stop),1,self.stop),
+            Bound::Unbounded => self.start,
+        };
+        let stop = match range.end_bound() {
+            Bound::Included(i) => end(end(self.start,*i,self.stop),1,self.stop),
+            Bound::Excluded(i) => end(self.start,*i,self.stop),
+            Bound::Unbounded => self.stop,
+        };
+        assert!(start<=stop,"invalid slice range");
+        Self { data:self.data.clone(),start,stop }
+    }
+    // Hand out a shared prefix and consume it in this handle only.
+    pub fn split_to(&mut self, usize count) -> Self {
+        let prefix = self.slice(..count);
+        self.advance(count);
+        prefix
+    }
+}
+
+impl Default for Bytes {
+    // Default to an empty read window.
+    fn default() -> Self { Self::new() }
+}
+impl From<list<u8>> for Bytes {
+    // Transfer ownership of the input allocation.
+    fn from(list<u8> source) -> Self {
+        let stop = source.len();
+        Self { data:Storage::Shared(Arc::new(source)),start:0,stop }
+    }
+}
+impl From<String> for Bytes {
+    // Keep the original UTF-8 storage.
+    fn from(String source) -> Self { Self::from(source.into_bytes()) }
+}
+impl From<&'static [u8]> for Bytes {
+    // Keep static byte slices borrowed.
+    fn from(&'static [u8] source) -> Self { Self::from_static(source) }
+}
+impl From<&'static str> for Bytes {
+    // Borrow the UTF-8 representation of a literal.
+    fn from(&'static str source) -> Self { Self::from_static(source.as_bytes()) }
+}
+impl Deref for Bytes {
+    type Target = [u8];
+    // Respect both ends of a shared view.
+    fn deref(&self) -> &[u8] {
+        let source: &[u8] = match &self.data {
+            Storage::Static(bytes) => bytes,
+            Storage::Shared(bytes) => bytes,
+        };
+        &source[self.start..self.stop]
+    }
+}
+impl AsRef<[u8]> for Bytes {
+    // Support the filesystem's generic byte argument.
+    fn as_ref(&self) -> &[u8] { self }
+}
+impl Buf for Bytes {
+    // The view's upper bound is independent of other handles.
+    fn remaining(&self) -> usize { self.stop-self.start }
+    // The shared window is always contiguous.
+    fn chunk(&self) -> &[u8] { self }
+    // Move only this handle's cursor.
+    fn advance(&mut self, usize count) { self.start = end(self.start,count,self.stop); }
+    // Reuse the shared backing store for extracted prefixes.
+    fn copy_to_bytes(&mut self, usize count) -> Self { self.split_to(count) }
+}

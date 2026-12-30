@@ -192,6 +192,7 @@ PACKAGE_SUPPORT = {
     "serde_json": "stdlib/json_host/lib.rv",
     **{f"json_host_{name}": f"stdlib/json_host/json_host_{name}.rv"
        for name in ("error", "raw", "number", "value", "index", "macros", "de")},
+    "pkg_bytes": "stdlib/async_bytes/lib.rv",
     "untrusted": "stdlib/byte_input/lib.rv",
     "aws-lc-sys": "stdlib/aws_lc_driver/lib.rv",
     "aws-lc-sys_build": "tools/aws_lc_build.rv",

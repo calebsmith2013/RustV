@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn buffer_trial(int seed, int size) -> result<unit>;
+
+fn test_async_bytes() -> result<unit> {
+    trials(|n| {
+        test.equal(buffer_trial(n,129),ok(()));
+        test.equal(buffer_trial(0xffffffffffffffff-n,n),ok(()));
+        ok(())
+    })
+}

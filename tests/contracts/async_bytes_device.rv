@@ -1,0 +1,203 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+mod adapter { include!("pkg_bytes.rs"); }
+use adapter::{Bytes,BytesMut,buf::{Buf,BufMut,UninitSlice}};
+use std::io::IoSlice;
+
+// The byte oracle uses each primitive's specified byte order. Exercise both
+// borrowed read cursors and a queue that survives repeated partial drains.
+fn numbers(int seed) {
+    let mut out = Vec::new();
+    let mut want = Vec::new();
+    let wide = ((seed as u128)<<64) | (seed.rotate_left(19) as u128);
+    let single = f32::from_bits(seed as u32);
+    let double = f64::from_bits(seed);
+    out.put_u8(seed as u8);
+    want.extend_from_slice(&(seed as u8).to_be_bytes());
+    out.put_i8(seed as i8);
+    want.extend_from_slice(&(seed as i8).to_be_bytes());
+    out.put_u16(seed as u16);
+    want.extend_from_slice(&(seed as u16).to_be_bytes());
+    out.put_u16_le(seed as u16);
+    want.extend_from_slice(&(seed as u16).to_le_bytes());
+    out.put_i16(seed as i16);
+    want.extend_from_slice(&(seed as i16).to_be_bytes());
+    out.put_i16_le(seed as i16);
+    want.extend_from_slice(&(seed as i16).to_le_bytes());
+    out.put_u32(seed as u32);
+    want.extend_from_slice(&(seed as u32).to_be_bytes());
+    out.put_u32_le(seed as u32);
+    want.extend_from_slice(&(seed as u32).to_le_bytes());
+    out.put_i32(seed as i32);
+    want.extend_from_slice(&(seed as i32).to_be_bytes());
+    out.put_i32_le(seed as i32);
+    want.extend_from_slice(&(seed as i32).to_le_bytes());
+    out.put_u64(seed as u64);
+    want.extend_from_slice(&(seed as u64).to_be_bytes());
+    out.put_u64_le(seed as u64);
+    want.extend_from_slice(&(seed as u64).to_le_bytes());
+    out.put_i64(seed as i64);
+    want.extend_from_slice(&(seed as i64).to_be_bytes());
+    out.put_i64_le(seed as i64);
+    want.extend_from_slice(&(seed as i64).to_le_bytes());
+    out.put_u128(wide);
+    want.extend_from_slice(&wide.to_be_bytes());
+    out.put_u128_le(wide);
+    want.extend_from_slice(&wide.to_le_bytes());
+    out.put_i128(wide as i128);
+    want.extend_from_slice(&(wide as i128).to_be_bytes());
+    out.put_i128_le(wide as i128);
+    want.extend_from_slice(&(wide as i128).to_le_bytes());
+    out.put_f32(single);
+    want.extend_from_slice(&single.to_be_bytes());
+    out.put_f32_le(single);
+    want.extend_from_slice(&single.to_le_bytes());
+    out.put_f64(double);
+    want.extend_from_slice(&double.to_be_bytes());
+    out.put_f64_le(double);
+    want.extend_from_slice(&double.to_le_bytes());
+    assert_eq!(out,want);
+    let mut src = out.as_slice();
+    assert_eq!(src.get_u8(),seed as u8);
+    assert_eq!(src.get_i8(),seed as i8);
+    assert_eq!(src.get_u16(),seed as u16);
+    assert_eq!(src.get_u16_le(),seed as u16);
+    assert_eq!(src.get_i16(),seed as i16);
+    assert_eq!(src.get_i16_le(),seed as i16);
+    assert_eq!(src.get_u32(),seed as u32);
+    assert_eq!(src.get_u32_le(),seed as u32);
+    assert_eq!(src.get_i32(),seed as i32);
+    assert_eq!(src.get_i32_le(),seed as i32);
+    assert_eq!(src.get_u64(),seed as u64);
+    assert_eq!(src.get_u64_le(),seed as u64);
+    assert_eq!(src.get_i64(),seed as i64);
+    assert_eq!(src.get_i64_le(),seed as i64);
+    assert_eq!(src.get_u128(),wide);
+    assert_eq!(src.get_u128_le(),wide);
+    assert_eq!(src.get_i128(),wide as i128);
+    assert_eq!(src.get_i128_le(),wide as i128);
+    assert_eq!(src.get_f32().to_bits(),single.to_bits());
+    assert_eq!(src.get_f32_le().to_bits(),single.to_bits());
+    assert_eq!(src.get_f64().to_bits(),double.to_bits());
+    assert_eq!(src.get_f64_le().to_bits(),double.to_bits());
+    assert!(!src.has_remaining());
+}
+
+// Compare mixed writes, prefix reuse and spare-capacity reads with a queue.
+fn queue(int seed, int size) {
+    let mut bytes = BytesMut::with_capacity((size%31) as usize);
+    let mut want = Vec::new();
+    let mut random = seed;
+    for step in 0..32 {
+        random = random.wrapping_mul(0x5851f42d4c957f2d).wrapping_add(7);
+        let count = (random%29+1) as usize;
+        let value = (random>>11) as u8;
+        match step%6 {
+            0 => {
+                bytes.extend_from_slice(&vec![value;count]);
+                want.extend_from_slice(&vec![value;count]);
+            }
+            1 => {
+                let take = count.min(want.len());
+                assert_eq!(bytes.chunk()[..take],want[..take]);
+                bytes.advance(take);
+                want.drain(..take);
+            }
+            2 => {
+                let spare = bytes.chunk_mut();
+                let next = count.min(spare.len());
+                for i in 0..next { spare.write_byte(i,value); }
+                // SAFETY: Every byte in the advanced prefix was just written.
+                unsafe { bytes.advance_mut(next); }
+                want.extend_from_slice(&vec![value;next]);
+            }
+            3 => {
+                bytes.put_bytes(value,count);
+                want.extend_from_slice(&vec![value;count]);
+            }
+            4 => {
+                bytes.reserve(count);
+                for slot in &mut bytes.spare_capacity_mut()[..count] { slot.write(value); }
+                // SAFETY: The caller initialized count spare slots.
+                unsafe { bytes.advance_mut(count); }
+                want.extend_from_slice(&vec![value;count]);
+            }
+            _ => {
+                let take = count.min(want.len());
+                assert_eq!(bytes.copy_to_bytes(take).as_ref(),&want[..take]);
+                want.drain(..take);
+            }
+        }
+        assert_eq!(bytes.as_ref(),want.as_slice());
+        assert!(bytes.capacity()>=bytes.len());
+        assert_eq!(bytes.remaining_mut(),isize::MAX as usize-want.len());
+    }
+    let mut saved = bytes.clone().freeze();
+    bytes[0] ^= 1;
+    assert_eq!(saved.as_ref(),want);
+    let prefix = saved.copy_to_bytes(1);
+    assert_eq!(prefix[0],want[0]);
+    assert_eq!(saved.remaining(),want.len()-1);
+    assert_eq!(saved.chunk(),&want[1..]);
+    let mut part = BytesMut::from(saved.as_ref());
+    part.advance(part.len());
+    assert!(part.is_empty());
+    assert!(part.capacity()>=saved.len());
+    part.put(prefix);
+    assert_eq!(part[0],want[0]);
+}
+
+// Test fixed capacity, exclusive access and vectored forwarding.
+fn borrowed(u8 value) {
+    let mut space = [0u8;5];
+    let mut tail = &mut space[..];
+    let mut borrowed = &mut tail;
+    let dst = &mut borrowed as &mut dyn BufMut;
+    assert!(dst.has_remaining_mut());
+    dst.put_u16_le(0x3241);
+    dst.put_bytes(value,3);
+    assert!(!dst.has_remaining_mut());
+    assert_eq!(space,[0x41,0x32,value,value,value]);
+    let mut data = &space[..];
+    let mut reader = &mut data;
+    let src = &mut reader as &mut dyn Buf;
+    let mut slots = [IoSlice::new(&[]);2];
+    assert_eq!(src.chunks_vectored(&mut []),0);
+    assert_eq!(src.chunks_vectored(&mut slots),1);
+    assert_eq!(&*slots[0],space);
+    assert_eq!(src.chunk(),space);
+    assert_eq!(src.get_u16(),0x4132);
+    src.advance(3);
+    assert_eq!(src.remaining(),0);
+    assert_eq!(src.chunks_vectored(&mut [IoSlice::new(&[])]),0);
+    let dst = UninitSlice::new(&mut space);
+    assert!(!dst.is_empty());
+    dst.copy_from_slice(&[value;5]);
+    let raw = dst.as_mut_ptr();
+    // SAFETY: The original five-byte span is exclusively borrowed here.
+    let slice = unsafe { UninitSlice::from_raw_parts_mut(raw,5) };
+    // SAFETY: Write a byte without reading or deinitializing any slot.
+    unsafe { slice.as_uninit_slice_mut()[2].write(value^1); }
+    assert_eq!(space,[value,value,value^1,value,value]);
+}
+
+// Exercise immutable views and independent cursor lifetimes.
+pub async fn rv_buffer_trial(int seed, int size) -> result<(),text> {
+    numbers(seed);
+    queue(seed,size);
+    borrowed(seed as u8);
+    assert!(Bytes::new().is_empty() && Bytes::default().is_empty());
+    let mut empty = BytesMut::new();
+    empty.put(Bytes::from("abc"));
+    assert_eq!(empty.as_ref(),b"abc");
+    let src = Bytes::from_static(b"rustv");
+    assert_eq!(src.slice(..=2).as_ref(),b"rus");
+    assert_eq!(src.slice(1..).as_ref(),b"ustv");
+    let bounds = (std::ops::Bound::Excluded(1),std::ops::Bound::Included(3));
+    assert_eq!(src.slice(bounds).as_ref(),b"st");
+    let literal: &'static [u8] = b"rustv";
+    assert_eq!(Bytes::from(literal).chunk(),src.chunk());
+    assert_eq!(Bytes::from("rustv".to_owned()).chunk(),src.chunk());
+    assert_eq!(Bytes::copy_from_slice(literal).chunk(),src.chunk());
+    ok(())
+}

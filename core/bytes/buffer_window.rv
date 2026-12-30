@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A buffer owns the bytes from start through end, excluding end.
+// The prefix before start can be reused when the writer needs more room.
+
+// Check available space by subtraction before advancing either cursor.
+fn _buffer_end(int start, int count, int limit) -> option<int> {
+    if start>limit || count>limit-start { return none(); }
+    some(start+count)
+}
+
+// Return the new start and end before the backing store reserves extra
+// space. Amortize copies by moving at most as many bytes as were consumed,
+// unless the current offset alone prevents an otherwise valid allocation.
+fn _reserve_window(int start, int end, int capacity, int extra, int limit) -> option<(int,int)> {
+    if start>end || end>capacity || capacity>limit { return none(); }
+    if extra<=capacity-end { return some((start,end)); }
+    let live = end-start;
+    if extra>limit-live { return none(); }
+    if start>=live || extra>limit-end { return some((0,live)); }
+    some((start,end))
+}
+
+// A successful partial transfer must make progress. Hosts can expose
+// a shorter contiguous slice than the number of bytes still available.
+fn _buffer_transfer(int pending, int contiguous) -> option<int> {
+    if pending==0 { return some(0); }
+    if contiguous==0 { return none(); }
+    if pending<contiguous { some(pending) } else { some(contiguous) }
+}
