@@ -331,3 +331,42 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Stream<T> {
         Pin::new(&mut stream.transport).poll_shutdown(cx)
     }
 }
+
+// For a pinned connection the verified leaf is borrowed from the live
+// session. Reuse the full SDK's DER, validity and key usage policy.
+#[cfg(rustv_service_sdk)]
+#[allow(unused,nonstandard_style)]
+#[forbid(unsafe_code)]
+mod certificates {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/cert_policy.rs"));
+}
+
+#[cfg(rustv_service_sdk)]
+impl<T> Stream<T> {
+    // Return true only after the handshake, name check and exact match.
+    pub(crate) fn matches_leaf(&self, &[u8] expected) -> bool {
+        use certificates::rv__Der as Field;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        unsafe extern "C" {
+            // A null output queries the exact size of the encoded leaf.
+            fn i2d_X509(*const X509 certificate, *mut *mut u8 output) -> c_int;
+        }
+        if !self.session.ready || !self.session.verify { return false; }
+        let der = unsafe {
+            let leaf = SSL_get0_peer_certificate(self.session.raw);
+            if leaf.is_null() { return false; }
+            let n = i2d_X509(leaf, null_mut());
+            if n<=0 || n as usize!=len(expected) { return false; }
+            let mut bytes = vec![0u8; n as usize];
+            let mut cursor = bytes.as_mut_ptr();
+            if i2d_X509(leaf,&mut cursor)!=n { return false; }
+            bytes
+        };
+        let size = len(der) as u64;
+        let read = |i:u64| der[i as usize] as u64;
+        let ok(fields) = certificates::rv__cert_parse(size,false,read) else { return false; };
+        let ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else { return false; };
+        certificates::rv__cert_pinned_server(fields,Field(0,0,0,size),Field(0,0,0,size),
+            now.as_secs(),read,|i|expected[i as usize] as u64).is_ok()
+    }
+}

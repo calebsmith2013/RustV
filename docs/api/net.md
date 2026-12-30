@@ -101,6 +101,37 @@ Pass an idle TCP connection, the expected DNS name or IP address, an optional tr
 
 The call consumes the plaintext connection, including its aliases, even if verification fails. Never continue on the old handle. Use the returned connection for all later TCP reads, writes and close operations. Overlapping I/O, unread data buffered by the SDK or a second upgrade can cause a failure.
 
+## Pin one server certificate
+
+Use a pin when you can distribute the server certificate to every client through a trusted channel. This example checks that an empty pin fails and closes the plaintext socket.
+
+```rustv
+use std net;
+
+fn main() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let client = net.tcp_connect(room.address, 5000)?;
+    let refused = is_err(net.tcp_start_tls_pinned(client, "localhost", b"", 5000));
+    let closed = is_err(net.tcp_write(client, b"!", 5000));
+    net.listener_close(room);
+    if !refused || !closed { return err("expected rejected pin"); }
+    print("pin rejected");
+    ok(())
+}
+```
+
+```text
+pin rejected
+```
+
+### `net.tcp_start_tls_pinned`
+
+Pass an idle TCP connection, the expected DNS name or IP address, the complete DER server certificate (1 to 65536 bytes) and a timeout from 1 through 300000 milliseconds. Obtain the certificate independently of the connection being authenticated. Never learn a pin by accepting an unverified first connection.
+
+The pin replaces the issuer chain. Each connection must present that exact certificate, match the subject alternative name, pass validity and server key usage checks and prove possession of the private key. A CA certificate cannot authorize a different leaf. Session resumption is disabled. Distribute a new pin when the certificate changes, even when the server keeps its key.
+
+As with `net.tcp_start_tls`, all copies of the original handle are retired on success or failure. Send credentials only over the returned connection.
+
 ## Start a SQL Server connection
 
 The example uses an invalid timeout to exercise the boundary on loopback

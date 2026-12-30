@@ -1730,9 +1730,9 @@ Limits	stdlib.https	test_https_identity_limits	net.server_tls net.server_mtls ne
 Security	stdlib.https	test_https_workers	http.serve_content_tls http.serve_streams_tls	Serve encrypted responses while rejecting plaintext and isolating idle handshakes in separate workers
 Integrity	stdlib.https	test_https_uploads	http.serve_uploads_tls http.serve_uploads_with_tls	Deliver encrypted Continue, echo and rejection replies without committing rejected data
 Security	stdlib.https	test_https_deadlines	net.tcp_server_tls net.tcp_accept net.tcp_write	Retire every plaintext handle after expired or invalid server handshake deadlines
-Security	stdlib.net_tls	test_tls_local_identity	net.tcp_start_tls net.tcp_start_tds_tls net.tcp_read net.tcp_write	Reject mismatched identities and untrusted issuers on both TLS transports
-Integrity	stdlib.net_tls	test_tls_local_transfer	net.tcp_start_tls net.tcp_start_tds_tls net.tcp_finish net.tcp_send_frame net.tcp_receive_frame	Send encrypted frames across record boundaries and verify clean half-close
-Integrity	stdlib.net	test_net_start_tls	net.tcp_start_tls net.tcp_read net.tcp_write	Retire aliases after invalid TLS settings and reject buffered plaintext
+Security	stdlib.net_tls	test_tls_local_identity	net.tcp_start_tls net.tcp_start_tls_pinned net.tcp_start_tds_tls net.tcp_read net.tcp_write	Reject mismatched identities, pins and untrusted issuers on both TLS transports
+Integrity	stdlib.net_tls	test_tls_local_transfer	net.tcp_start_tls net.tcp_start_tls_pinned net.tcp_start_tds_tls net.tcp_finish net.tcp_send_frame net.tcp_receive_frame	Send encrypted frames across record boundaries and verify clean half-close
+Integrity	stdlib.net	test_net_start_tls	net.tcp_start_tls net.tcp_start_tls_pinned net.tcp_read net.tcp_write	Retire aliases after invalid TLS settings and reject buffered plaintext
 Integrity	stdlib.postgres	test_postgres_tls	postgres.connect_tls postgres.query_tls postgres.transaction_tls	Send only the SSLRequest before a verified server handshake
 Integrity	stdlib.mysql	test_mysql_tls	mysql.connect_tls mysql.query_tls mysql.transaction_tls	Send only the 32-byte SSLRequest before a verified server handshake
 Integrity	stdlib.postgres	test_postgres_request	postgres.request	Compare complete frontend packets with independent lengths, nulls, empty values and multibyte text

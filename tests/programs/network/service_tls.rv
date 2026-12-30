@@ -44,22 +44,27 @@ fn test_exact_der() -> result<unit> {
 fn test_identity_boundary() -> result<unit> {
     let cert = identity()?;
     let server = net.server_tls([cert.leaf],cert.key)?;
-    for hostname in ["localhost","127.0.0.2","127.0.0.1"] {
-        let listener = net.tcp_listen("127.0.0.1:0")?;
-        let jobs: task.Group<result<unit>> = task.group();
-        task.submit(jobs,(listener,server),|pair| {
-            let (room,owner) = pair;
-            let raw = option_ok_or(net.tcp_accept(room,WAIT)?,"missing test client")?;
-            if let ok(peer) = net.tcp_server_tls(raw,owner,WAIT) { net.tcp_close(peer); }
-            ok(())
-        });
-        let raw = net.tcp_connect(listener.address,WAIT)?;
-        let authority = if hostname=="127.0.0.1" { none() } else { some(cert.root) };
-        test.expect(is_err(net.tcp_start_tls(raw,hostname,authority,WAIT)),"untrusted server");
-        test.expect(is_err(net.tcp_write(raw,b"test",WAIT)),"retired plaintext writer");
-        let done = option_ok_or(task.next_timeout(jobs,WAIT)?,"test server stalled")?;
-        option_ok_or(done,"no test server")??;
-        net.listener_close(listener);
+    for pinned in [false,true] {
+        for hostname in ["localhost","127.0.0.2","127.0.0.1"] {
+            let listener = net.tcp_listen("127.0.0.1:0")?;
+            let jobs: task.Group<result<unit>> = task.group();
+            task.submit(jobs,(listener,server),|pair| {
+                let (room,owner) = pair;
+                let raw = option_ok_or(net.tcp_accept(room,WAIT)?,"missing test client")?;
+                if let ok(peer) = net.tcp_server_tls(raw,owner,WAIT) { net.tcp_close(peer); }
+                ok(())
+            });
+            let raw = net.tcp_connect(listener.address,WAIT)?;
+            let authority = if hostname=="127.0.0.1" { none() } else { some(cert.root) };
+            let pin = if hostname=="127.0.0.1" { cert.root } else { cert.leaf };
+            let attempted = if pinned { net.tcp_start_tls_pinned(raw,hostname,pin,WAIT) }
+                            else { net.tcp_start_tls(raw,hostname,authority,WAIT) };
+            test.expect(is_err(attempted),"untrusted server");
+            test.expect(is_err(net.tcp_write(raw,b"test",WAIT)),"retired plaintext writer");
+            let done = option_ok_or(task.next_timeout(jobs,WAIT)?,"test server stalled")?;
+            option_ok_or(done,"no test server")??;
+            net.listener_close(listener);
+        }
     }
     ok(())
 }
@@ -85,7 +90,8 @@ fn test_transfer() -> result<unit> {
             ok(())
         });
         let raw = net.tcp_connect(listener.address,WAIT)?;
-        let peer = net.tcp_start_tls(raw,"127.0.0.1",some(cert.root),WAIT)?;
+        let peer = if clean { net.tcp_start_tls(raw,"127.0.0.1",some(cert.root),WAIT)? }
+                   else { net.tcp_start_tls_pinned(raw,"127.0.0.1",cert.leaf,WAIT)? };
         let payload = encoding.bytes(text.repeat("xy\0",43693));
         net.tcp_send_frame(peer,payload,WAIT)?;
         net.tcp_finish(peer,WAIT)?;

@@ -225,6 +225,7 @@ pub(super) async fn rv_secure(
     option<Arc<[u8]>> authority,
     int ms,
     bool framed,
+    bool pinned,
     option<ServerTls> server,
     option<ClientTls> client,
 ) -> result<Connection, text> {
@@ -236,6 +237,24 @@ pub(super) async fn rv_secure(
     }
     let socket = socket_io::join(input.half, duplex.output.into_inner());
     let tls = await_rust(deadline(ms, async {
+        if pinned {
+            if framed || server.is_some() || client.is_some() {
+                return err("incompatible TLS pin settings".to_owned());
+            }
+            let name = ServerName::try_from(hostname).map_err(|_| "invalid TLS server name")?;
+            let expected = authority.ok_or("missing TLS server certificate")?;
+            #[cfg(not(rustv_service_sdk))]
+            let config = Arc::new(rustv_tls::Config::pinned_server(expected.as_ref().to_vec().into()));
+            #[cfg(rustv_service_sdk)]
+            let config = await_rust(crate::tls_client::Config::tcp(some(expected.clone())))?;
+            let stream = await_rust(crate::tls_client::connect(config,name,socket))
+                .map_err(|_| "TLS handshake or certificate verification failed".to_owned())?;
+            #[cfg(rustv_service_sdk)]
+            if !stream.matches_leaf(&expected) {
+                return err("TLS handshake or certificate verification failed".to_owned());
+            }
+            return ok(stream);
+        }
         if let some(identity) = server {
             return await_rust(crate::tls_client::accept(identity.snapshot()?,socket))
                 .map_err(|_| "TLS server handshake failed".to_owned());

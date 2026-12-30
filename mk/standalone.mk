@@ -47,7 +47,7 @@ ifeq ($(RUSTV_SERVICE_SDK),1)
 STANDALONE_MODULES := $(sort $(STANDALONE_MODULES) crypto mssql mysql postgres vault)
 STANDALONE_GENERATED := $(filter-out net_command http_command hash_command,$(STANDALONE_GENERATED))
 STANDALONE_GENERATED += net http hash hash_compare crypto mssql mysql postgres vault \
-    openssl_crypto openssl_tls openssl_stream openssl_identity trust_paths
+    openssl_crypto openssl_tls openssl_stream openssl_identity trust_paths cert_policy
 build/trust_paths.rs: core/net/trust_paths.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)
 

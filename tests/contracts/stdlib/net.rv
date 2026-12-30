@@ -330,7 +330,7 @@ fn test_net_start_tls() -> result<unit> {
         let stream = net.tcp_connect(listener.address,SOCKET_MS)?;
         let other = stream;
         let server = option_ok_or(net.tcp_accept(listener,SOCKET_MS)?,"missing client")?;
-        let which = n % 7;
+        let which = n % 9;
         let delay = if which == 0 { 0 } else if which == 1 { 300001 } else { SOCKET_MS };
         let host = if which == 2 { "a\0b" } else { "localhost" };
         let mut root = none::<bytes>();
@@ -347,7 +347,12 @@ fn test_net_start_tls() -> result<unit> {
             net.tcp_finish(server,SOCKET_MS)?;
             test.expect(is_err(net.tcp_read_exact(stream,2,SOCKET_MS)),"buffer a partial message");
         }
-        test.expect(is_err(net.tcp_start_tls(stream,host,root,delay)),"invalid TLS setup");
+        if which<7 {
+            test.expect(is_err(net.tcp_start_tls(stream,host,root,delay)),"invalid TLS setup");
+        } else {
+            let cert = if which==7 { b"" } else { sample_bytes(n,65537) };
+            test.expect(is_err(net.tcp_start_tls_pinned(stream,host,cert,delay)),"invalid TLS pin");
+        }
         test.expect(is_err(net.tcp_write(other,b"x",SOCKET_MS)),"old writer survived");
         test.expect(is_err(net.tcp_read(other,1,SOCKET_MS)),"old reader survived");
         test.equal(net.tcp_read(server,1,SOCKET_MS)?,some(b""));

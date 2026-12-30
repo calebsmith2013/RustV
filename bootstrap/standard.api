@@ -2499,6 +2499,7 @@ net	tcp_send_frame	result<unit>	net.Connection	bytes	int
 net	tcp_server_tls	result<net.Connection>	net.Connection	net.ServerTls	int
 net	tcp_start_tds_tls	result<net.Connection>	net.Connection	text	option<bytes>	int
 net	tcp_start_tls	result<net.Connection>	net.Connection	text	option<bytes>	int
+net	tcp_start_tls_pinned	result<net.Connection>	net.Connection	text	bytes	int
 net	tcp_write	result<unit>	net.Connection	bytes	int
 net	udp_bind	result<net.DatagramSocket>	text
 net	udp_close	unit	net.DatagramSocket

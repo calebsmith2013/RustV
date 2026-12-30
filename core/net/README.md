@@ -7,7 +7,7 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 | Task | Start with |
 | --- | --- |
 | Send a byte over TCP | `net.resolve`, `net.tcp_listen`, `net.tcp_connect` |
-| [Upgrade an idle TCP stream](../../docs/api/net.md#upgrade-tcp-to-verified-tls) | `net.tcp_start_tls`, `net.tcp_start_tds_tls` |
+| [Upgrade an idle TCP stream](../../docs/api/net.md#upgrade-tcp-to-verified-tls) | `net.tcp_start_tls`, [`net.tcp_start_tls_pinned`](../../docs/api/net.md#pin-one-server-certificate), `net.tcp_start_tds_tls` |
 | [Accept TLS connections](../../docs/api/net.md#accept-tls-connections) | `net.server_tls`, `net.tcp_server_tls`, `net.replace_tls` |
 | [Require client certificates](../../docs/api/net.md#require-client-certificates) | `net.client_tls`, `net.client_matches`, `net.tcp_client_tls`, `net.server_mtls` |
 | Exchange datagrams | `net.udp_bind`, `net.udp_send`, `net.udp_receive` |

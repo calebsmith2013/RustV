@@ -70,7 +70,7 @@ pub use host::{bind_listener, incoming};
 #[cfg(not(rustv_command_sdk))]
 pub use protocol::{
     rv_client_matches, rv_client_tls, rv_replace_tls, rv_server_mtls, rv_server_tls,
-    rv_tcp_client_tls, rv_tcp_server_tls, rv_tcp_start_tds_tls, rv_tcp_start_tls,
+    rv_tcp_client_tls, rv_tcp_server_tls, rv_tcp_start_tds_tls, rv_tcp_start_tls, rv_tcp_start_tls_pinned,
 };
 pub use protocol::{
     rv_resolve, rv_tcp_connect, rv_tcp_connect_detailed, rv_tcp_finish, rv_tcp_listen, rv_tcp_read,

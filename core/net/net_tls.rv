@@ -6,7 +6,7 @@ use std bytes as buf;
 use std text as utf8;
 
 // Consume an idle socket and conduct a host-verified TLS handshake.
-host fn secure(net.Connection stream, text hostname, option<bytes> authority, int delay, bool framed,
+host fn secure(net.Connection stream, text hostname, option<bytes> authority, int delay, bool framed, bool pinned,
     option<net.ServerTls> server, option<net.ClientTls> client) -> result<net.Connection>;
 // Parse an identity and publish it to a new or existing shared configuration.
 host fn identity(list<bytes> chain, bytes key, option<net.ServerTls> current,
@@ -22,19 +22,26 @@ host fn client_peer(net.ClientTls client) -> (text,option<bytes>);
 // A supplied DER certificate replaces the bundled list of trusted roots.
 fn tcp_start_tls(net.Connection stream, text hostname, option<bytes> authority, int milliseconds)
         -> result<net.Connection> {
-    _start_tls(stream, hostname, authority, milliseconds, false)
+    _start_tls(stream, hostname, authority, milliseconds, false, false)
+}
+
+// Verify the exact DER leaf on every handshake. A pin cannot be used
+// to sign a different leaf or to resume a previous TLS connection.
+fn tcp_start_tls_pinned(net.Connection stream, text hostname, bytes certificate, int milliseconds)
+        -> result<net.Connection> {
+    _start_tls(stream, hostname, some(certificate), milliseconds, false, true)
 }
 
 // Send a TDS 7.x PRELOGIN and require encryption for the whole session.
 // Verify the certificate before returning a stream ready to send LOGIN7.
 fn tcp_start_tds_tls(net.Connection stream, text hostname, option<bytes> authority, int milliseconds)
         -> result<net.Connection> {
-    _start_tls(stream, hostname, authority, milliseconds, true)
+    _start_tls(stream, hostname, authority, milliseconds, true, false)
 }
 
 // All upgrades consume the same idle plaintext slot, even on invalid input.
-fn _start_tls(net.Connection stream, text hostname, option<bytes> authority, int milliseconds, bool framed)
-        -> result<net.Connection> {
+fn _start_tls(net.Connection stream, text hostname, option<bytes> authority, int milliseconds,
+              bool framed, bool pinned) -> result<net.Connection> {
     if milliseconds == 0 || milliseconds > 300000 {
         net.tcp_close(stream);
         return err("TLS timeout out of range");
@@ -43,7 +50,7 @@ fn _start_tls(net.Connection stream, text hostname, option<bytes> authority, int
         net.tcp_close(stream);
         return err(issue);
     }
-    secure(stream,hostname,authority,milliseconds,framed,none(),none())
+    secure(stream,hostname,authority,milliseconds,framed,pinned,none(),none())
 }
 
 // Check the limits before copying a trust anchor into a provider store.
@@ -105,7 +112,7 @@ fn tcp_client_tls(net.Connection stream, net.ClientTls client, int milliseconds)
         return err("TLS timeout out of range");
     }
     let (name,root) = client_peer(client);
-    secure(stream,name,root,milliseconds,false,none(),some(client))
+    secure(stream,name,root,milliseconds,false,false,none(),some(client))
 }
 
 // Load an ordered DER chain, leaf first, and its matching DER private key.
@@ -139,5 +146,5 @@ fn tcp_server_tls(net.Connection stream, net.ServerTls server, int milliseconds)
         net.tcp_close(stream);
         return err("TLS timeout out of range");
     }
-    secure(stream,"",none(),milliseconds,false,some(server),none())
+    secure(stream,"",none(),milliseconds,false,false,some(server),none())
 }

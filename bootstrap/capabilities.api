@@ -2888,6 +2888,7 @@ call	net.tcp_send_frame	FP---	-
 call	net.tcp_server_tls	FP---	-
 call	net.tcp_start_tds_tls	FP---	-
 call	net.tcp_start_tls	FP---	-
+call	net.tcp_start_tls_pinned	FP---	-
 call	net.tcp_write	FP---	-
 call	net.udp_bind	FP---	-
 call	net.udp_close	FP---	-

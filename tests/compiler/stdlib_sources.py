@@ -293,7 +293,7 @@ def main():
         "net.ws_accept", "net.ws_connect", "net.ws_text", "net.ws_binary", "net.ws_receive", "net.ws_close",
         "net.resolve", "net.tcp_connect", "net.tcp_connect_detailed", "net.tcp_finish",
         "net.tcp_listen", "net.tcp_read", "net.tcp_read_detailed", "net.tcp_read_exact",
-        "net.tcp_receive_frame", "net.tcp_send_frame", "net.tcp_start_tls", "net.tcp_start_tds_tls", "net.tcp_write",
+        "net.tcp_receive_frame", "net.tcp_send_frame", "net.tcp_start_tls", "net.tcp_start_tls_pinned", "net.tcp_start_tds_tls", "net.tcp_write",
         "net.udp_bind", "net.udp_receive", "net.udp_send",
     }
     assert "net.Datagram" not in {item["name"] for item in api}

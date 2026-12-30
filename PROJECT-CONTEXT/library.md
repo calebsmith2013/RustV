@@ -1625,6 +1625,13 @@ commands. The kit uses system OpenSSL 3. Test `stdlib.net_tls` against
 the full SDK's RustV peer for both wire formats.
 Run `python3 tests/compiler/stdlib_sources.py` to check the RustV sources
 for the TCP upgrade, remote configuration and both drivers' TLS operations.
+`net.tcp_start_tls_pinned` authenticates a single DER leaf on an idle
+socket. Keep both providers on `_cert_pinned_server` in `core/net/cert_usage.rv`.
+The full SDK verifies the leaf in the handshake. The Linux service kit
+verifies the OpenSSL peer, then checks its encoded leaf before exposing
+the stream. Exercise both with `python3 tools/contracts.py stdlib.net_tls`
+and `make check-service-sdk`. Include wrong names and CA substitution.
+
 `net.tcp_start_tls` claims the shared socket at revision one before I/O.
 The host adapter requires exclusive ownership and no buffered application
 input. The WebSocket client and TCP upgrade share the SDK TLS adapter.

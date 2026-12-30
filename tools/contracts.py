@@ -1498,6 +1498,8 @@ def local_tls(suites, parent, root, env):
     _, ca = create_identity(work)
     authority = work / "authority.der"
     authority.write_bytes(ssl.PEM_cert_to_DER_cert(Path(ca).read_text(encoding="ascii")))
+    leaf = work / "server.der"
+    leaf.write_bytes(ssl.PEM_cert_to_DER_cert((work / "server.pem").read_text(encoding="ascii")))
     # Use the SDK's already built TLS implementation. The peer links neither
     # the client transport nor the TDS parser under test.
     deps = (build / "sdk-deps.list").read_text(encoding="utf-8").splitlines()
@@ -1519,7 +1521,7 @@ def local_tls(suites, parent, root, env):
                     raise ValueError("TLS loopback peer did not start")
                 time.sleep(0.01)
             env.update(RUSTV_CONTRACT_TLS_ADDRESS=ready.read_text(encoding="ascii"),
-                       RUSTV_CONTRACT_TLS_CA=str(authority))
+                       RUSTV_CONTRACT_TLS_CA=str(authority), RUSTV_CONTRACT_TLS_LEAF=str(leaf))
             yield
             if peer.poll() is not None:
                 raise ValueError("TLS loopback peer exited during the tests")

@@ -2466,6 +2466,7 @@ args	net.tcp_send_frame	stream	data	milliseconds
 args	net.tcp_server_tls	stream	server	milliseconds
 args	net.tcp_start_tds_tls	stream	hostname	authority	milliseconds
 args	net.tcp_start_tls	stream	hostname	authority	milliseconds
+args	net.tcp_start_tls_pinned	stream	hostname	certificate	milliseconds
 args	net.tcp_write	stream	data	milliseconds
 args	net.udp_bind	bind
 args	net.udp_close	socket
