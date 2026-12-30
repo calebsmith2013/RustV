@@ -21,6 +21,8 @@ fn mcp_controls() {
         button("mcp-tabs","mcp-tool:"+key,name,"compact section","",hint);
     }
     label("mcp-tabs","mcp-capability","","caption",true);
+    button("mcp-tabs","mcp-codex","Use with Codex","compact outline","network-wired",
+        "Add read-only SDK tools to this chat. Codex can look up signatures and guides when you send.");
     column("mcp-panel","mcp-content",9,"request-content",true);
     row("mcp-content","mcp-search",6);
     widget("mcp-search","mcp-query","search","Name prefix","finder-entry",true);
@@ -97,7 +99,7 @@ fn mcp_guide_index(text topic) -> int {
     0
 }
 
-fn mcp_draw(McpPanel panel, bool project) {
+fn mcp_draw(McpPanel panel, bool project, bool connected) {
     let query=panel.query;
     let api=query.tool=="rustv_api";
     let guide=query.tool=="rustv_syntax";
@@ -113,6 +115,9 @@ fn mcp_draw(McpPanel panel, bool project) {
     class("mcp-status","accent",ready);
     set_value("mcp-capability","   "+query.tool+"   ·   Read only");
     for key in ["rustv_api","rustv_syntax","project_environment"] { class("mcp-tool:"+key,"active",query.tool==key); }
+    show("mcp-codex",project && value("provider")=="Codex" && !gate && !panel.project);
+    set_value("mcp-codex",if connected { "Added to chat" } else { "Use with Codex" });
+    enable("mcp-codex",ready && !connected);
     show("mcp-gate",gate);
     show("mcp-columns",!gate);
     show("mcp-search",!gate && !guide);

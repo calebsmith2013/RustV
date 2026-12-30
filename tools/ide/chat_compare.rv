@@ -101,7 +101,7 @@ fn comparison_content(SavedChat item, text page) -> text {
     let mode=if let some(packet)=chat.sent { unbox(packet).mode } else { chat.mode };
     if mode=="Edit" {
         if list_len(chat.changes)>0 { return chat.changes[0].summary; }
-        if chat.job==0 && (chat.flow.stage=="Complete" || chat.flow.stage=="Edit applied") && list_len(chat.history)>0 {
+        if chat.job==0 && list_contains(["Complete","Edit applied","No changes proposed"],chat.flow.stage) && list_len(chat.history)>0 {
             return chat.history[list_len(chat.history)-1].answer;
         }
         return "";

@@ -137,11 +137,14 @@ fn finish_work(mut Worklog record, text result, int elapsed, bool stopped, bool 
 
 fn active_work(Worklog record) -> (int,text) {
     let mut count=0;
+    let mut wrappers=0;
     let mut label="";
     for row in record.rows {
         if row.state!="running" { continue; }
+        if row.label=="Codex tools" { wrappers+=1; continue; }
         count+=1;
         label=row.label;
     }
+    if count==0 && wrappers>0 { return (wrappers,"Codex tools"); }
     (count,label)
 }

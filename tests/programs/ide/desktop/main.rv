@@ -709,6 +709,7 @@ fn studio_main() -> result<unit> {
     present();
     s=lint_checks(s,tmp.path)?;
     s=mcp_checks(s,tmp.path)?;
+    edit_outcome_checks(s)?;
     let console = new_project(driver,"Console",fs.join(tmp.path,"Console app"))?;
     s = load_studio(s,console)?;
     s=palette_checks(s)?;
@@ -2065,7 +2066,7 @@ fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {
     if height("mcp-sheet")>height("window") { return err("A guide expanded beyond the browser window."); }
     s=dispatch(s,"mcp-tool:project_environment","")?;
     let before=unbox(option_ok_or(s.mcp,"Expected project gate.")?);
-    if !visible("mcp-gate") || before.project || is_some(mcp_selected(before)) || list_len(s.chat.refs)!=1 {
+    if !visible("mcp-gate") || visible("mcp-codex") || before.project || is_some(mcp_selected(before)) || list_len(s.chat.refs)!=1 {
         return err("Opening the Environment tab must not grant access.");
     }
     s=wait_mcp(dispatch(s,"mcp-allow","")?)?;
@@ -2087,8 +2088,100 @@ fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"mcp","")?;
     s=dispatch(s,"escape","")?;
     if is_some(s.mcp) || list_len(s.chat.refs)!=1 { return err("Closing a pending lookup changed a chat."); }
+    s=sdk_chat_checks(s)?;
     print("ok  RustV MCP completion lookup, reconnect, paging, stale results, guides, opt-in setting names and unsent chat context");
     mcp_draft_checks(s)
+}
+
+// Deterministic public responses exercise the real finish path without a CLI.
+fn edit_outcome_checks(mut Studio s) -> result<unit> {
+    let original=value("doc:main.rv");
+    for invalid in [false,true] {
+        let mut chat=empty_chat();
+        chat.mode="Edit";
+        chat.provider="Codex";
+        chat.question=["Check this file"];
+        chat.approval="Auto apply";
+        chat.shared=[SharedFile("main.rv",original)];
+        chat.flow.start=time.monotonic_ms();
+        let summary="Looks good as written.";
+        let edits=if invalid { [Change("unknown target","wrong")] } else { list<Change>() };
+        let payload=json.encode_record(Proposal(summary,edits))?;
+        chat.flow=report(chat.flow,signal("message",payload),chat.flow.start,true);
+        s.chat=chat;
+        s=finish_response(s,"0",chat.flow.start+100);
+        if value("doc:main.rv")!=original || list_len(s.chat.changes)!=0 || s.chat.flow.failed!=invalid {
+            return err("An invalid or empty proposal reached Apply.");
+        }
+        let state=thread_snapshot(s,0);
+        if invalid {
+            if state.stage!="No edit applied" || list_len(s.chat.history)!=0 ||
+                !text_contains(value("answer"),"Could not prepare an edit") {
+                return err("A rejected proposal qualified for follow-up.");
+            }
+        } else if state.stage!="No changes proposed" || list_len(s.chat.history)!=1 ||
+            !text_contains(value("answer"),summary) || text_contains(value("answer"),payload) ||
+            !text_contains(thread_excerpt(state,state.stage),summary) || comparison_content(state,"answer")!=summary {
+            return err("Expected the explanation in Chat, history and comparison.");
+        }
+    }
+    print("ok  no-op edit explanations and rejected replacements under Auto apply");
+    ok(())
+}
+
+// Never launch the user's provider. The chip must govern only future
+// launches, and both review modes can be exercised without credentials.
+fn sdk_chat_checks(mut Studio s) -> result<Studio> {
+    let snapshot=s.chat.refs;
+    let collision=ContextItems([Reference("file","sdk.rv",""),sdk_tools()],
+        [("sdk.rv",""),("RustV SDK tools","")],[],[],false);
+    if mention_matches(collision,"sdk")!=[1,0] { return err("A filename hid @sdk."); }
+    s=dispatch(s,"add-context","")?;
+    s=dispatch(s,"picker-group:SDK","")?;
+    let picker=unbox(option_ok_or(s.picker,"Missing SDK context picker.")?);
+    if list_len(picker.matches)!=2 || list_len(picker.picks)!=1 ||
+        picker.choices.items[picker.matches[0]]!=sdk_tools() {
+        return err("Show the live tools and the previously attached signature separately.");
+    }
+    s=dispatch(s,"picker-close","")?;
+    s=dispatch(s,"focus-chat","")?;
+    s=pump(s,100)?;
+    s.chat.grant=["prior"];
+    set_value("request","Review @sdk");
+    select_range("request",11,11);
+    s=dispatch(s,"mention-start","7")?;
+    if value("mention-pick:0-name")!="RustV SDK tools" { return err("Missing @sdk tool connection."); }
+    s=dispatch(s,"mention-apply","")?;
+    if value("request")!="Review " || s.chat.refs!=[snapshot[0],sdk_tools()] ||
+        s.chat.job!=0 || list_len(s.chat.grant)!=0 { return err("Tool selection sent text or retained approval."); }
+    s=dispatch(s,"preview-agent","")?;
+    if !text_contains(value("request-rights"),"no project access") || !text_contains(value("request-body"),"rustv_api") ||
+        text_contains(value("request-body"),"private-test-value") || text_contains(value("request-body"),"STUDIO_EXAMPLE") ||
+        text_contains(value("request-body"),"mcp_servers.") || s.chat.job!=0 { return err("Incorrect SDK tool preview."); }
+    s=dispatch(s,"share-jump:reference-1","")?;
+    let (picked,_,_)=selection("request-body");
+    if !text_contains(picked,sdk_tools().body) { return err("SDK tool preview did not select its text."); }
+    s=dispatch(s,"cancel-request","")?;
+    s=dispatch(s,"remove-context:1","")?;
+    if s.chat.refs!=snapshot { return err("Removing tools removed the signature."); }
+    s=wait_mcp(dispatch(s,"assistant-mcp","")?)?;
+    if !visible("mcp-codex") { return err("Missing Codex action in SDK browser."); }
+    s=dispatch(s,"mcp-codex","")?;
+    if s.chat.refs!=[snapshot[0],sdk_tools()] || is_some(s.mcp) || s.chat.job!=0 {
+        return err("Expected a tool connection on this draft only.");
+    }
+    s=wait_mcp(dispatch(s,"assistant-mcp","")?)?;
+    if value("mcp-codex")!="Added to chat" { return err("Missing tool connection indicator."); }
+    s=dispatch(s,"mcp-close","")?;
+    restore_value("provider","1");
+    s=dispatch(s,"provider","")?;
+    if s.chat.refs!=snapshot || includes_sdk(reference_choices(s).items) { return err("Tools crossed providers."); }
+    restore_value("provider","0");
+    s=dispatch(s,"provider","")?;
+    if s.chat.refs!=snapshot { return err("Switching back should require a fresh choice."); }
+    set_value("request","");
+    print("ok  Codex SDK connection from @sdk and MCP, preview, removal and provider changes");
+    ok(s)
 }
 
 fn mcp_draft_checks(mut Studio s) -> result<Studio> {
@@ -4749,7 +4842,7 @@ fn parallel_watcher_checks(mut Studio s) -> result<Studio> {
         s.chat.mode="Edit";
         s.chat.question=["Compare "+target];
         s.chat.shared=[SharedFile("main.rv","original")];
-        s.chat.changes=[revision("original",json.encode_record(proposal)?)?];
+        s.chat.changes=[validate_edits("original",proposal)?];
     }
     s=dispatch(s,"threads-compare","")?;
     s=dispatch(s,"threads-page:changes","")?;

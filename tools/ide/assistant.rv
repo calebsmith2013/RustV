@@ -139,7 +139,8 @@ fn assistant_job(text provider, text model, text prompt, path store, list<Review
 // images. Only the launch path reads and verifies every attachment again.
 fn prepare_job(text provider, text model, text prompt, option<path> store, list<Review> context,
                bool images, path executable, option<path> custom, bool agent,
-               bool automatic, text effort) -> result<Assistant> {
+               bool automatic, text effort, option<path> sdk=none()) -> result<Assistant> {
+    if is_some(sdk) && provider!="Codex" { return err("RustV SDK tools require Codex. Attach a signature for other providers."); }
     if agent && provider!="Codex" && provider!="Claude" {
         return err("Choose Codex or Claude for Agent, or use Edit with "+provider+".");
     }
@@ -172,6 +173,10 @@ fn prepare_job(text provider, text model, text prompt, option<path> store, list<
         } else {
             push(args,"--sandbox");
             push(args,if agent { "workspace-write" } else { "read-only" });
+        }
+        if let some(driver)=sdk {
+            push(args,"-c");
+            push(args,codex_sdk(driver)?);
         }
         if model != "" { push(args,"--model"); push(args,model); }
         if effort!="" { push(args,"--effort"); push(args,effort); }

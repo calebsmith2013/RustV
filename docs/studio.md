@@ -368,6 +368,8 @@ The example shows the Codex CLI with local test responses. **Live changes** open
 | Edit | Share one editor buffer. Check the target above the message, review **Diff**, **Current** or **Result**, and uncheck any changes you want to skip. Apply selected changes together. Undo them with Ctrl+Z or save with Ctrl+S. |
 | Agent | Let Codex or Claude edit files on disk. Save open tabs first. Codex can also run commands. Review the changed files after completion, cancellation or failure. |
 
+If an Edit reply explains why it needs more information or why the code is already correct, Studio shows the explanation as **No changes proposed**. An invalid replacement shows **No edit applied** and leaves any queued follow-up in the draft for review.
+
 ### Write and reuse prompts
 
 The message field grows as you type. **Ctrl+Alt+M** expands it further. Press **Esc** in the message to restore its size. While a reply is running you can still see progress and choose **Stop**.
@@ -397,6 +399,7 @@ Choose **+ Context** or press **Ctrl+Shift+A** to see a preview as you browse. S
 
 For three or more references, **Manage** opens the selected group. You can also remove an attachment with its **×**. The edit target, **Open notes** and **History** have separate controls.
 
+- In a Codex chat, type `@sdk` and press **Enter** to let Codex look up installed APIs and syntax guides during a request. You can also choose **Context → SDK → RustV SDK tools**.
 - Type `@webapp.` in a draft and press **Ctrl+M** to [browse SDK calls](#browse-the-rustv-sdk-with-mcp) by prefix. If no project reference matches, **Enter** opens **Browse MCP** for a dotted name. Attaching a result to this chat removes the typed reference. **Esc** keeps your text.
 - **Ctrl+L** attaches the selection or current file. **Ctrl+I** pins the current file as an edit target and includes your selection. You can now browse other files without changing the destination.
 - Drag a file, tab, search result, diagnostic or open note thumbnail to Assistant. Ctrl-click a file or tab to attach it without switching files. Click an attached name to inspect the contents or screenshot.
@@ -422,6 +425,10 @@ Press **Ctrl+M** or click **MCP** in the bottom bar or Assistant. Studio opens t
 ![RustV MCP showing the installed webapp.room signature and matching calls for webapp.ro](assets/rustv-studio-mcp.png)
 
 **Copy** copies the displayed signature, example or setting status. **Attach** (**Ctrl+L**) adds a snapshot to the current draft. **Choose chats…** lets you preview it for several drafts. Review setting names before sharing, since they can reveal services you use. Attaching a result leaves the draft unsent and gives the assistant no permission to run tools.
+
+**Use with Codex** adds a tools chip to the current chat. Preview the request before sending. Studio starts the SDK with `--no-project` for that Codex request and enables only `rustv_api` and `rustv_syntax`. The provider’s own file permissions still depend on its mode and configuration. Studio leaves your Codex configuration unchanged.
+
+Remove the chip with **×** to stop offering these tools on future requests. Switching providers also removes it. If Codex cannot start this SDK, check the connection with **Ctrl+M** or remove the chip and attach a signature instead. Activity lists SDK lookups, syntax guides and any cached input tokens the CLI reports.
 
 Use **Ctrl+R** to reconnect, or **Esc** to disconnect and close the browser. **Copy config** copies a client configuration for this SDK with `--no-project`, even while you’re viewing setting names.
 

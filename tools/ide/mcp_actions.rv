@@ -12,7 +12,7 @@ fn close_mcp(mut Studio s) -> Studio {
 }
 
 fn show_mcp(mut Studio s, McpPanel panel) -> Studio {
-    mcp_draw(panel,s.editor.project.target!="");
+    mcp_draw(panel,s.editor.project.target!="",includes_sdk(s.chat.refs));
     s.mcp=some(box(panel));
     s
 }
@@ -95,6 +95,24 @@ fn mcp_action(mut Studio s, text action) -> Studio {
     let mut panel=unbox(slot);
     let query=panel.query;
     if action=="mcp-close" || action=="escape" { return close_mcp(s); }
+    if action=="mcp-codex" {
+        if value("provider")!="Codex" || includes_sdk(s.chat.refs) || panel.project || mcp_gate(panel) || panel.job==0 ||
+            panel.pending==1 || panel.pending==2 || s.editor.project.target=="" { return s; }
+        match add_to_draft(s,sdk_tools()) {
+            ok(draft) {
+                s=close_mcp(s);
+                s.chat=draft;
+                s.editor=open_side(s.editor,"assistant");
+                // A tool connection has no selected result. Keep a typed
+                // reference so the user can still name the exact API.
+                render_references(s);
+                focus("request");
+                status("Added RustV SDK tools to this Codex chat");
+            }
+            err(why) { mcp_info(why,true); }
+        }
+        return s;
+    }
     if action=="mcp-config" {
         match mcp_config(s.driver) {
             ok(config) { copy_text(config); mcp_info("Copied MCP config   ·   SDK only"); }

@@ -12,7 +12,8 @@ fn context_category(Reference item) -> text {
     if item.kind=="file" || item.kind=="selection" { return "Files"; }
     if item.kind=="symbols" || item.kind=="project-symbols" || item.kind=="line" || item.kind=="symbol" || item.kind=="declaration" { return "Symbols"; }
     if item.kind=="note" { return "Notes"; }
-    if item.kind=="code" || item.kind=="quote" || item.kind=="mcp" { return "Chat"; }
+    if item.kind=="code" || item.kind=="quote" { return "Chat"; }
+    if item.kind=="mcp" || item.kind=="sdk" { return "SDK"; }
     if item.kind=="disk" || item.kind=="unsaved" || item.kind=="diff" { return "Changes"; }
     "Output"
 }
@@ -33,7 +34,7 @@ fn context_controls(ContextPicker p, text title, bool busy) {
     tip("picker-search","Search names, paths or descriptions   ·   Up / Down to preview");
     column("picker-panel","picker-content",6,"request-content",true);
     row("picker-content","picker-tabs",3);
-    for name in ["All","Files","Symbols","Changes","Notes","Output","Chat","Selected"] {
+    for name in ["All","Files","Symbols","SDK","Changes","Notes","Output","Chat","Selected"] {
         if name=="All" || name=="Selected" || list_contains(p.groups,name) {
             button("picker-tabs","picker-group:"+name,name,"section compact");
         }
@@ -149,7 +150,7 @@ fn context_rows(mut ContextPicker p, option<int> previous=none()) -> ContextPick
     let n=list_len(p.picks);
     if p.index>=count { p.index=if count==0 { 0 } else { count-1 }; }
     let page=p.index/p.rows*p.rows;
-    for name in ["All","Files","Symbols","Changes","Notes","Output","Chat","Selected"] {
+    for name in ["All","Files","Symbols","SDK","Changes","Notes","Output","Chat","Selected"] {
         if name=="All" || name=="Selected" || list_contains(p.groups,name) {
             class("picker-group:"+name,"active",p.category==name);
         }
@@ -296,6 +297,14 @@ fn preview_reference(Studio s, mut ContextPicker p) -> result<ContextPicker> {
         return ok(p);
     }
 
+    if kind=="sdk" {
+        set_value("picker-meta","Codex   ·   Read-only MCP tools");
+        set_value("picker-kind","Remove this chip to disconnect for future messages.");
+        code_preview("picker-body","","Codex can look up RustV calls and syntax during a request. "+
+            "The local server cannot read your project or environment settings. "+
+            "Other Codex permissions stay the same.\n\nIncluded in the request\n\n"+item.body,false);
+        return ok(p);
+    }
     let source=if kind=="file" {
         if is_some(document_index(s.editor,item.name)) { value("doc:"+item.name) }
         else { editor_text(read_document(s.editor.project.root,item.name)?) }

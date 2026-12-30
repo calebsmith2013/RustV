@@ -113,6 +113,7 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
     widget("request-header","request-host","label",destination,"caption",false);
     tip("request-host",if provider=="Ollama" { destination } else { program+"\n"+fs.display(s.editor.project.root) });
     let mut rights=permission_summary(provider,mode,policy);
+    if includes_sdk(refs) { text_append(rights," Codex can look up SDK calls and guides. This MCP connection has no project access."); }
     if !sent && mode=="Agent" && list_len(other_agents(s.chats))>0 {
         text_append(rights,"\n"+shared_agent_notice());
     }

@@ -2,6 +2,7 @@
 // Local SDK MCP speaks newline-delimited JSON-RPC. Do not send LSP
 // framing here, or turn a response into a command, path or live file.
 use std dotenv;
+use std fs;
 use std json;
 use std text;
 
@@ -83,6 +84,37 @@ fn mcp_args(bool project) -> list<text> {
 fn mcp_config(path driver) -> result<text> {
     let config=McpServer(path_text(driver)?,mcp_args(false));
     ok("{\"mcpServers\":{\"rustv\":"+json.encode_record(config)?+"}}")
+}
+
+// A tools chip is a local permission, distinct from a frozen MCP result.
+// Only this exact, Studio-authored instruction can activate the server.
+fn sdk_tools() -> Reference {
+    Reference("sdk","RustV SDK tools",
+        "Use the local rustv_studio MCP tools for this request. Discover them if needed. "+
+        "Verify unfamiliar calls and imports with rustv_api before writing RustV. "+
+        "Look up a module prefix such as webapp. if a guessed name has no matches. "+
+        "Use rustv_syntax for language examples. These tools only read the SDK.")
+}
+
+fn includes_sdk(list<Reference> refs) -> bool {
+    for item in refs { if item.kind=="sdk" { return true; } }
+    false
+}
+
+// Supply a single, process-local TOML table. Never persist a server, read
+// commands from a reference or grant project access here. The CLI normally
+// filters out rustup's selected toolchain when starting an MCP subprocess.
+fn codex_sdk(path driver) -> result<text> {
+    let name=path_text(driver)?;
+    if !text.starts_with(name,"/") { return err("Use the SDK beside Studio or set RUSTV_IDE_COMPILER to an absolute path."); }
+    for c in text.iter_codepoints(name) {
+        if c<32 || c==127 { return err("Choose an SDK path without control characters."); }
+    }
+    let directory=option_ok_or(fs.parent(driver),"Missing SDK directory.")?;
+    ok("mcp_servers.rustv_studio={command="+json.encode_record(name)?+
+        ",args="+json.encode_record(mcp_args(false))?+",cwd="+json.encode_record(path_text(directory)?)?+
+        ",enabled_tools=[\"rustv_api\",\"rustv_syntax\"],env_vars=[\"RUSTUP_HOME\",\"RUSTUP_TOOLCHAIN\"]"+
+        ",startup_timeout_sec=30,required=true}")
 }
 
 fn mcp_initialize() -> text {

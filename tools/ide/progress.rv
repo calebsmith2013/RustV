@@ -140,6 +140,9 @@ fn report(mut Progress flow, Signal update, int now, bool edit, int chat_id=0) -
     progress_line(style,brief(message,if warning { 420 } else { 165 }),elapsed,chat_id);
     if !warning {
         flow.steps=latest_steps(flow.steps,update,elapsed);
+        if message=="Done   ·   Codex tools" && list_len(flow.steps)>0 {
+            flow.stage=brief(flow.steps[list_len(flow.steps)-1].label);
+        }
     }
     flow
 }
@@ -225,12 +228,26 @@ fn finish_response(mut Studio s, text code, int now, int chat_id=0) -> Studio {
     let flow = chat.flow;
     let raw = text_join(flow.response,"");
     let empty = text.trim(raw)=="";
-    let failed = !cancelled && (code!="0" || flow.failed || empty);
+    let provider_error = !cancelled && (code!="0" || flow.failed || empty);
     let elapsed = clock_face(now-flow.start);
-    let stage = if cancelled { "Stopped" } else if failed { "Request failed" } else { "Complete" };
+    let mut change=none::<Revision>();
+    let mut answer=raw;
+    let mut rejected="";
+    let editing=!cancelled && !provider_error && chat.mode=="Edit" && list_len(chat.shared)==1;
+    if editing {
+        match edit_reply(chat.shared[0].original,raw) {
+            ok(reply) { answer=reply.0; change=reply.1; }
+            err(why) { rejected=why; }
+        }
+    }
+    let failed=provider_error || rejected!="";
+    let stage = if cancelled { "Stopped" } else if provider_error { "Request failed" }
+        else if rejected!="" { "No edit applied" }
+        else if editing && is_none(change) { "No changes proposed" } else { "Complete" };
     let detail = if flow.usage!="" { stage+"   ·   "+flow.usage } else { stage };
     progress_line("event",detail,now-flow.start,chat_id);
     s.chat.flow.stage=stage;
+    s.chat.flow.failed=failed;
     s.chat.flow.next=now;
     if chat_id==0 {
         chat_count("events",flow.events+1);
@@ -258,49 +275,46 @@ fn finish_response(mut Studio s, text code, int now, int chat_id=0) -> Studio {
         append_styled(reply_id(chat_id),"Stopped after "+elapsed+"\n","change");
         return s;
     }
+    if rejected!="" {
+        append_styled(reply_id(chat_id),"\nCould not prepare an edit. "+rejected+"\n","problem");
+        // Public plain-text messages have already been displayed.
+        if !flow.complete_message || text.starts_with(text.trim(raw),"{") ||
+            text.starts_with(text.trim(raw),"```") { append_output(reply_id(chat_id),raw+"\n"); }
+        if chat_id==0 { status("No edit applied. "+rejected,true); }
+        return s;
+    }
     if failed {
-        let why = if code!="0" { chat.provider+" exited with "+code+". Check Output for details." }
+        let why = if chat.provider=="Codex" && text_contains(flow.last_warning,"required MCP servers failed to initialize: rustv_studio") {
+                "Codex could not start RustV SDK tools. Check the local SDK with Ctrl+M or remove the tools from this chat and retry."
+            } else if code!="0" { chat.provider+" exited with "+code+". Check Output for details." }
             else if flow.failed { "Request failed. Check Activity for details." }
             else { "No answer received. Check the provider, model and sign-in." };
         append_styled(reply_id(chat_id),why+"\n","problem");
         return s;
     }
-    let mut answer = raw;
-    if chat.mode=="Edit" && list_len(chat.shared)==1 {
-        match revision(chat.shared[0].original,raw) {
-            ok(change) {
-                answer = change.summary;
-                s.chat.changes = [change];
-                if chat_id==0 {
-                    change_panel(s);
-                    set_value("inspect-edit","Review edit   ·   "+short_name(chat.shared[0].name,20));
-                    show("inspect-edit",true);
-                }
-                append_styled(reply_id(chat_id),"\n"+change.summary+"\n","change");
-                let policy=if let some(packet)=chat.sent { unbox(packet).policy } else { chat.approval };
-                if policy=="Auto apply" {
-                    match automatic_edit(s,chat_id) {
-                        ok(updated) { s = updated; }
-                        err(why) {
-                            if chat_id==0 { chat_problem(why); }
-                            else { append_styled(reply_id(chat_id),why+"\n","problem"); }
-                        }
-                    }
-                }
-            }
-            err(why) {
-                append_styled(reply_id(chat_id),"\nCould not prepare an edit. "+why+"\n","problem");
-                append_output(reply_id(chat_id),raw+"\n");
-                s.chat.flow.stage="No edit applied";
-                if chat_id==0 {
-                    status("No edit applied. "+why,true);
-                    set_value("agent-stage","No edit applied");
-                    tip("agent-stage",why);
-                    clock_help("No edit applied");
-                    class("agent-stage","error",true);
+    if let some(change)=change {
+        s.chat.changes = [change];
+        if chat_id==0 {
+            change_panel(s);
+            set_value("inspect-edit","Review edit   ·   "+short_name(chat.shared[0].name,20));
+            show("inspect-edit",true);
+        }
+        append_styled(reply_id(chat_id),"\n"+change.summary+"\n","change");
+        let policy=if let some(packet)=chat.sent { unbox(packet).policy } else { chat.approval };
+        if policy=="Auto apply" {
+            match automatic_edit(s,chat_id) {
+                ok(updated) { s = updated; }
+                err(why) {
+                    if chat_id==0 { chat_problem(why); }
+                    else { append_styled(reply_id(chat_id),why+"\n","problem"); }
                 }
             }
         }
+    } else if editing {
+        append_output(reply_id(chat_id),"\n");
+        display_message(answer,chat_id);
+        s.chat.flow.response=[answer];
+        s.chat.flow.bytes=text.byte_len(answer);
     }
     let mut history = s.chat.history;
     if list_len(history)>=3 { let _ = list_remove(history,0); }
@@ -322,6 +336,12 @@ fn chat_events(mut Studio s, int now, int chat_id=0) -> Studio {
         if kind=="exit" { return finish_chat(s,data,now,chat_id); }
         if kind=="out" { s.chat = receive(s.chat,data,now,false,chat_id); }
         if kind=="err" {
+            if s.chat.provider=="Codex" && codex_approval_notice(data) {
+                log_line(chat_diagnostic(chat_id,data));
+                let notice=signal("step","Codex will decline requests for additional permissions");
+                s.chat.flow=report(s.chat.flow,notice,now,s.chat.mode=="Edit",chat_id);
+                continue;
+            }
             let count = s.chat.flow.reported;
             if count<6 {
                 s.chat.flow = report(s.chat.flow,signal("warning",text.trim(data)),now,s.chat.mode=="Edit",chat_id);

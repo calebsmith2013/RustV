@@ -141,6 +141,11 @@ fn context_scope(text provider, text model, text mode, text approval, text targe
 
 fn request_context(mut list<Fragment> parts, list<Reference> refs, text thread, text contract="") -> result<RequestText> {
     for i,item in refs {
+        if item.kind=="sdk" {
+            if item!=sdk_tools() { return err("Remove and reattach RustV SDK tools."); }
+            push(parts,Fragment(f"reference-{i}","\n"+item.name+"\n"+item.body+"\n"));
+            continue;
+        }
         if text.byte_len(item.body)>131072 {
             return err(item.name+" exceeds 128 KiB. Attach a selection instead.");
         }

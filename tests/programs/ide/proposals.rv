@@ -5,7 +5,9 @@ use std test;
 fn test_proposal_boundaries() -> result<unit> {
     let original = "// 🌌\nfn hello() {\n    print(\"Hi\");\n}\n";
     let proposal = Proposal("Welcome",[Change("hello","greet"),Change("Hi","Welcome")]);
-    let update = revision(original,json.encode_record(proposal)?)?;
+    let (summary,change) = edit_reply(original,json.encode_record(proposal)?)?;
+    let update=option_ok_or(change,"Missing revision.")?;
+    test.equal(summary,"Welcome");
     test.equal(update.updated,"// 🌌\nfn greet() {\n    print(\"Welcome\");\n}\n");
     test.equal(update.offset,8);
     test.equal(update.replacements,[(8,13,"greet"),(29,31,"Welcome")]);
@@ -19,9 +21,9 @@ fn test_proposal_boundaries() -> result<unit> {
     for edits in [[Change("","x")],[Change("(","x")],[Change("absent","x")],
         [Change("Hi","x"),Change("hello","y")],[Change("hello","x"),Change("ello","y")],
         [Change("hello","bad\0byte")],[Change("hello","hello")]] {
-        test.expect(is_err(revision(original,json.encode_record(Proposal("",edits))?)),"bad proposal");
+        test.expect(is_err(edit_reply(original,json.encode_record(Proposal("",edits))?)),"bad proposal");
     }
-    test.expect(is_err(revision(original,"no JSON here")),"free text");
+    test.expect(is_err(edit_reply(original,"no JSON here")),"free text");
     ok(())
 }
 
@@ -35,5 +37,19 @@ fn test_review_after_typing() -> result<unit> {
     test.equal(review_locations("x\nc",patch),[0,2]);
     test.expect(is_err(selected_edits("c\na",patch,[0,1])),"changed order");
     test.expect(is_err(selected_edits("a\na\nc",patch,[0])),"ambiguous match");
+    ok(())
+}
+
+fn test_no_change_replies() -> result<unit> {
+    let answer=json.encode_record(Proposal("No changes needed.",[]))?;
+    for raw in [answer,"```json\n"+answer+"\n```"] {
+        let (summary,change)=edit_reply("a",raw)?;
+        test.equal(summary,"No changes needed.");
+        test.expect(is_none(change),"No replacement for an empty edit");
+    }
+    for invalid in ["{}", "No change", json.encode_record(Proposal("  ",[]))?,
+        json.encode_record(Proposal("Wrong text",[Change("x","y")]))?] {
+        test.expect(is_err(edit_reply("a",invalid)),"No silent fallback for bad edits");
+    }
     ok(())
 }

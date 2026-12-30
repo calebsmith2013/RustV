@@ -76,9 +76,24 @@ fn command_label(text command) -> text {
 
 fn token_total(json.Value v) -> text {
     let mut counts=list<text>();
-    if let some(n)=jint(v,"/usage/input_tokens") { push(counts,f"{n} in"); }
+    if let some(n)=jint(v,"/usage/input_tokens") {
+        let cached=option_unwrap_or(jint(v,"/usage/cached_input_tokens"),0);
+        if cached>0 && cached<=n { push(counts,f"{n} in ({cached} cached)"); }
+        else { push(counts,f"{n} in"); }
+    }
     if let some(n)=jint(v,"/usage/output_tokens") { push(counts,f"{n} out"); }
     text_join(counts,"   ·   ")
+}
+
+// Keep the raw CLI notice in Output. It describes ordinary noninteractive
+// operation. Unknown or additional diagnostics still need a warning badge.
+fn codex_approval_notice(text message) -> bool {
+    let lines=text_split(text.trim(message),"\n");
+    if list_len(lines)!=4 { return false; }
+    lines[0]=="WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives." &&
+        text.starts_with(lines[1],"- To review requests yourself,") &&
+        text.starts_with(lines[2],"- To change the thread's saved reviewer,") &&
+        text.starts_with(lines[3],"- To disable approval prompts for this and future turns,")
 }
 
 fn codex_event(json.Value v) -> list<Signal> {
@@ -145,8 +160,26 @@ fn codex_event(json.Value v) -> list<Signal> {
         if list_len(out)==0 { push(out,tool_signal(key,prefix+"   ·   file edit","File edit","",state,"")); }
         return out;
     }
+    // Recent Codex versions report a generic tool_call even when no
+    // command_execution follows. These can enclose one or more MCP calls.
+    if kind=="tool_call" {
+        let label=match field(v,"/item/tool") {
+            "tool_search" { "Find tools" }
+            "apply_patch" { "Edit files" }
+            _ { "Codex tools" }
+        };
+        return [tool_signal(key,prefix+"   ·   "+label,label,"",state,"")];
+    }
     if kind=="mcp_tool_call" || kind=="dynamic_tool_call" || kind=="web_search" {
-        let label=if kind=="web_search" { "web search" } else { brief(field(v,"/item/tool","Tool")) };
+        let tool=field(v,"/item/tool","Tool");
+        let sdk=kind=="mcp_tool_call" && field(v,"/item/server")=="rustv_studio";
+        let label=if kind=="web_search" { "web search" }
+            else if sdk && tool=="rustv_api" { "RustV API lookup" }
+            else if sdk && tool=="rustv_syntax" { "RustV syntax guide" }
+            else { brief(tool) };
+        let problem=failed || kind=="mcp_tool_call" &&
+            (mcp_flag(v,"/item/result/isError")==some(true) || mcp_flag(v,"/item/result/is_error")==some(true));
+        if problem { return [tool_signal(key,"Failed   ·   "+label,label,"","failed","")]; }
         return [tool_signal(key,prefix+"   ·   "+label,label,"",state,"")];
     }
     []
@@ -276,6 +309,18 @@ fn latest_steps(mut list<PublicStep> steps, Signal event, int elapsed) -> list<P
     if let some(info)=event.tool {
         let tool=unbox(info);
         key=tool.id;
+        // Codex can wrap several named operations in one generic exec.
+        // Keep the pair in Activity, but give the three Chat rows to the
+        // actual operations and never replace their errors with "Done".
+        if key!="" && tool.state=="running" {
+            steps=[for row in steps if row.label!="Done   ·   Codex tools" &&
+                (row.label!="Running   ·   Codex tools" || tool.label=="Codex tools") { row }];
+        }
+        if key!="" && tool.label=="Codex tools" && tool.state=="finished" {
+            let mut found=false;
+            for row in steps { if row.key==key { found=true; } }
+            if !found { return steps; }
+        }
         if tool.state=="running" && !text.starts_with(label,"Running   ·   ") { label="Running   ·   "+label; }
     }
     if key!="" {

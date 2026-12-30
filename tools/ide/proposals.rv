@@ -13,16 +13,25 @@ fn proposal_request() -> text {
     "\nReturn only a JSON object with a short summary and up to 16 exact replacements for the shared buffer. "+
     "Use this shape: {\"summary\":\"...\",\"edits\":[{\"before\":\"...\",\"after\":\"...\"}]}. "+
     "Each before text must be nonempty and match once in the original buffer. "+
-    "Use disjoint matches in file order. Preserve indentation and newlines. Do not write files.\n"
+    "Use disjoint matches in file order. Exclude Studio's four-space quote prefix. Preserve indentation and newlines. "+
+    "If no edit is needed or information is missing, explain in summary and return an empty edits array. Do not write files.\n"
 }
 
-fn revision(text original, text answer) -> result<Revision> {
+// Decode once before announcing completion. Only an explicitly empty
+// edits array with a nonempty summary can finish without a revision.
+fn edit_reply(text original, text answer) -> result<(text,option<Revision>)> {
     let mut raw = text.trim(answer);
     if let some(body) = text.strip_prefix(raw,"```json") {
         raw = text.trim(option_ok_or(text.strip_suffix(body,"```"),"Incomplete JSON.")?);
     }
-    let changes: Proposal = json.decode(raw)?;
-    validate_edits(original,changes)
+    let proposal=json.decode::<Proposal>(raw)?;
+    if list_len(proposal.edits)==0 {
+        let summary=text.trim(proposal.summary);
+        if summary=="" { return err("An empty edit needs an explanation."); }
+        return ok((summary,none()));
+    }
+    let change=validate_edits(original,proposal)?;
+    ok((change.summary,some(change)))
 }
 
 fn selected_edits(text original, Revision proposed, list<int> selected) -> result<Revision> {

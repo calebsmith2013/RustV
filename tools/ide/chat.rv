@@ -155,6 +155,10 @@ fn chat_mode(mut Studio s, text requested) -> Studio {
     let mode=if requested=="Agent" && !agent { "Ask" } else { requested };
     if mode!="Edit" { s.chat.pinned=""; }
     if provider!=s.chat.provider || mode!=s.chat.mode {
+        if provider!="Codex" && includes_sdk(s.chat.refs) {
+            s.chat.refs=[for item in s.chat.refs if item.kind!="sdk" { item }];
+            status("Disconnected RustV SDK tools. You can still attach signatures with MCP.");
+        }
         s.chat.provider=provider;
         s.chat.mode=mode;
         s.chat.approval="Preview first";
@@ -277,7 +281,10 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
         queue_history(provider,model,s.chat.question,none())?
     } else { follow_up(s.chat.history,provider,model) };
     let refs = resolve_references(s.editor,s.chat.refs,file)?;
-    let scope=writer_scope(context_scope(provider,model,mode,policy,file,refs,review,images,include_history,effort),writers);
+    let sdk=if includes_sdk(refs) { some(s.driver) } else { none() };
+    let sdk_key=if let some(driver)=sdk { codex_sdk(driver)? } else { "" };
+    let mut scope=writer_scope(context_scope(provider,model,mode,policy,file,refs,review,images,include_history,effort),writers);
+    if sdk_key!="" { push(scope,sdk_key); }
     let version=versioned_scope(scope,file,contents,refs,s.chat.exact);
     let parts=agent_parts(if question=="" { "[Your message will appear here]" } else { question },
         review,file,contents,images,agent)?;
@@ -288,7 +295,7 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     let checking=list_len(approved)==0 && (queue || preview || !covered);
     let fill_reply=releasing && include_history;
     let mut request=prepare_job(provider,model,outgoing.body,if checking || fill_reply { none() } else { some(store) },
-        review,images,process.executable()?,env.path("RUSTV_IDE_AGENT"),agent,policy=="Auto review",effort)?;
+        review,images,process.executable()?,env.path("RUSTV_IDE_AGENT"),agent,policy=="Auto review",effort,sdk)?;
     let mut details=if provider=="Claude" { request.input } else { outgoing.body };
     // Even when a remembered scope follows a file by name, review and
     // one-shot queue confirmations cover only these exact versions.
@@ -307,7 +314,7 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
         thread=queue_history(provider,model,s.chat.question,some(s.chat.history[n-1]))?;
         outgoing=request_context(parts,refs,thread,contract)?;
         request=prepare_job(provider,model,outgoing.body,some(store),review,images,process.executable()?,
-            env.path("RUSTV_IDE_AGENT"),false,false,effort)?;
+            env.path("RUSTV_IDE_AGENT"),false,false,effort,sdk)?;
         details=if provider=="Claude" { request.input } else { outgoing.body };
     }
     let mut names = list<text>();
@@ -355,7 +362,8 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
         if !remember { grant=[]; }
         if remember && policy=="Preview first" {
             saved="Auto send";
-            let updated=writer_scope(context_scope(provider,model,mode,saved,file,refs,review,images,include_history,effort),writers);
+            let mut updated=writer_scope(context_scope(provider,model,mode,saved,file,refs,review,images,include_history,effort),writers);
+            if sdk_key!="" { push(updated,sdk_key); }
             grant=versioned_scope(updated,file,contents,refs,exact);
             packet.policy=saved;
             set_value("approval","1");

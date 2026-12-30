@@ -20,7 +20,7 @@ fn reply_result(SavedChat item) -> text {
     if item.notice!="" { return "Check draft"; }
     if list_len(item.chat.changes)>0 { return "Review edit"; }
     if list_len(item.chat.disk)>0 { return "Review changes"; }
-    if item.stage=="Stopped" || item.stage=="Edit applied" { return item.stage; }
+    if list_contains(["Stopped","Edit applied","No changes proposed"],item.stage) { return item.stage; }
     "Reply ready"
 }
 
@@ -136,7 +136,7 @@ fn thread_row(SavedChat item) {
 // Only the manager shows a reply excerpt. Reuse the completed public
 // answer or the edit summary. A failed turn must not show an older reply.
 fn thread_excerpt(SavedChat item, text stage) -> text {
-    if item.chat.job!=0 || item.notice!="" || item.stage!="Complete" && item.stage!="Edit applied" { return stage; }
+    if item.chat.job!=0 || item.notice!="" || !list_contains(["Complete","Edit applied","No changes proposed"],item.stage) { return stage; }
     let count=list_len(item.chat.history);
     if count==0 { return stage; }
     let answer=brief(text.take_chars(item.chat.history[count-1].answer,172),160);

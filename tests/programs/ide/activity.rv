@@ -19,6 +19,8 @@ fn test_activity() {
     test.equal(rest.updates[3].kind,"usage");
     let usage=provider_event("Codex","{\"type\":\"turn.completed\",\"usage\":{\"output_tokens\":22}}");
     test.equal(usage[0].body,"22 out");
+    let reused=provider_event("Codex","{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1200,\"cached_input_tokens\":920,\"output_tokens\":41}}");
+    test.equal(reused[0].body,"1200 in (920 cached)   ·   41 out");
     let broken = decode_events("Codex","",true,"do not parse\n{\"type\":\"turn.failed\"}\n",false);
     test.equal(list_len(broken.updates),1);
     test.equal(broken.updates[0].kind,"failed");
@@ -159,4 +161,37 @@ fn test_public_plan_and_bounded_history() {
     let early=record_work(empty_worklog(),tool_signal("2","Running","rustv","","running",""),100);
     test.equal(finish_work(early,"Stopped",102,true,false).rows[0].state,"stopped");
     test.equal(finish_work(early,"Complete",109,false,false).rows[0].state,"unknown");
+}
+
+fn test_codex_tool_call_stream() {
+    let events="{\"type\":\"item.started\",\"item\":{\"id\":\"outer\",\"type\":\"tool_call\",\"tool\":\"exec\",\"arguments\":\"private\"}}\n"+
+        "{\"type\":\"item.started\",\"item\":{\"id\":\"inner\",\"type\":\"mcp_tool_call\",\"server\":\"rustv_studio\",\"tool\":\"rustv_api\"}}\n"+
+        "{\"type\":\"item.completed\",\"item\":{\"id\":\"inner\",\"type\":\"mcp_tool_call\",\"server\":\"rustv_studio\",\"tool\":\"rustv_api\",\"status\":\"completed\",\"result\":{\"isError\":true,\"content\":\"private\"}}}\n"+
+        "{\"type\":\"item.completed\",\"item\":{\"id\":\"outer\",\"type\":\"tool_call\",\"tool\":\"exec\",\"result\":\"private\"}}";
+    let messages=decode_events("Codex","",false,events,true).updates;
+    test.equal(list_len(messages),4);
+    let mut log=empty_worklog();
+    let mut steps=list<PublicStep>();
+    for i,update in messages {
+        test.expect(!text_contains(update.body,"private"),"No raw tool data");
+        log=record_work(log,update,i*100);
+        steps=latest_steps(steps,update,i*100);
+        if i==1 { test.equal(active_work(log),(1,"RustV API lookup")); }
+    }
+    test.equal(list_len(steps),1);
+    test.equal((steps[0].label,steps[0].elapsed,steps[0].key),("Failed   ·   RustV API lookup",200,"inner"));
+    test.equal(list_len(log.rows),2);
+    test.equal((log.rows[0].label,log.rows[0].state,log.rows[0].end),("Codex tools","finished",300));
+    test.equal((log.rows[1].label,log.rows[1].state,log.rows[1].end),("RustV API lookup","failed",200));
+    let guide=provider_event("Codex","{\"type\":\"item.completed\",\"item\":{\"type\":\"mcp_tool_call\",\"server\":\"rustv_studio\",\"tool\":\"rustv_syntax\",\"status\":\"completed\"}}");
+    test.equal(guide[0].body,"Done   ·   RustV syntax guide");
+}
+
+fn test_codex_noninteractive_notice() {
+    let info="WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n"+
+        "- To review requests yourself, use a terminal.\n- To change the thread's saved reviewer, update settings.\n"+
+        "- To disable approval prompts for this and future turns, check the CLI.\n";
+    test.expect(codex_approval_notice(info),"CLI notice");
+    test.expect(!codex_approval_notice(info+"Some other warning\n"),"Preserve additional diagnostics");
+    test.expect(!codex_approval_notice("Approval failed"),"Unexpected errors");
 }

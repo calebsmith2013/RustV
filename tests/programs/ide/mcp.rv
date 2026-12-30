@@ -76,3 +76,43 @@ fn test_mcp_structured_results() -> result<unit> {
     test.equal(mcp_reference(guide,item).body,"Tests\n\nfn test_one() {}");
     ok(())
 }
+
+fn test_codex_sdk_permission() -> result<unit> {
+    let driver=path("/kit #1/\"bin\"/rustv1");
+    let config=codex_sdk(driver)?;
+    for required in ["mcp_servers.rustv_studio={","command=\"/kit #1/\\\"bin\\\"/rustv1\"",
+        "cwd=\"/kit #1/\\\"bin\\\"\"","args=[\"mcp\",\"--stdio\",\"--no-project\"]",
+        "enabled_tools=[\"rustv_api\",\"rustv_syntax\"]","required=true","RUSTUP_HOME"] {
+        test.expect(text_contains(config,required),"Incomplete SDK server configuration");
+    }
+    for forbidden in ["--project","project_environment","approval_mode","--trust","--add-dir"] {
+        test.expect(!text_contains(config,forbidden),"Only SDK help");
+    }
+    for name in ["rustv","./rustv","/kit\npath/rustv1"] {
+        test.expect(is_err(codex_sdk(path(name))),"Invalid local SDK command");
+    }
+    let tools=sdk_tools();
+    let source=Reference("file","main.rv","rustv_studio");
+    let refs=[tools,source];
+    let request=request_context([Fragment("message","Question")],refs,"")?;
+    test.equal(request.sections[1].key,"reference-0");
+    test.expect(text_contains(request.body,"rustv_api") && !text_contains(request.body,"/kit"),"Wire text");
+    test.expect(!includes_sdk([source,Reference("mcp",tools.name,tools.body)]),"A snapshot cannot enable tools");
+    test.expect(is_err(context_prompt("",[Reference("sdk","other","untrusted")],"")),"No user-supplied instructions");
+    test.expect(context_scope("Codex","","Ask","Auto send","",refs,[],false,false)!=
+        context_scope("Codex","","Ask","Auto send","",[source],[],false,false),"Tool scope needs its own approval");
+    for agent in [false,true] {
+        let cli=prepare_job("Codex","",request.body,none(),[],false,path("test"),none(),agent,false,"low",some(driver))?;
+        test.expect(list_contains(cli.arguments,config) && list_contains(cli.arguments,"-c"),"Per-request tools");
+        test.expect(list_contains(cli.arguments,if agent { "workspace-write" } else { "read-only" }),"Preserve sandbox");
+        test.equal(cli.input,request.body);
+        test.equal(cli.arguments[list_len(cli.arguments)-2..],["--","-"]);
+    }
+    let plain=prepare_job("Codex","",request.body,none(),[],false,path("test"),none(),false,false,"")?;
+    test.expect(!list_contains(plain.arguments,"-c"),"The same text cannot enable a connection");
+    for provider in ["Claude","Ollama","Custom"] {
+        test.expect(is_err(prepare_job(provider,"m","",none(),[],false,path("test"),some(driver),false,false,"",some(driver))),
+            "Do not pass Codex tools to other providers");
+    }
+    ok(())
+}

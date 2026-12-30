@@ -70,6 +70,7 @@ fn new_mentions(int rows, bool slash) {
 }
 
 fn mention_kind(text kind, text name) -> (text,text) {
+    if kind=="sdk" { return ("network-wired","Tools"); }
     if kind=="mcp" { return ("network-wired","MCP"); }
     if kind=="note" { return ("camera-photo","Review"); }
     if kind=="selection" { return ("edit-select-all","Selection"); }
@@ -142,6 +143,22 @@ fn stop_mentions(mut Studio s) -> Studio {
     s
 }
 
+// A project can contain sdk.rv. Keep that file in the results and
+// reserve the first row for the exact @sdk shortcut in Codex chats.
+fn mention_matches(ContextItems choices, text query) -> list<int> {
+    let matches=rank_items(choices.rows,query);
+    if text.ascii_lower(query)=="sdk" {
+        for i,item in choices.items {
+            if item.kind=="sdk" {
+                let mut ordered=[i];
+                for pos in matches { if pos!=i { push(ordered,pos); } }
+                return ordered;
+            }
+        }
+    }
+    matches
+}
+
 fn start_mentions(mut Studio s, int start, bool slash=false) -> Studio {
     s=stop_mentions(s);
     if reviewing(s) || s.editor.side!="assistant" || is_some(s.book.draft) { return s; }
@@ -155,7 +172,7 @@ fn start_mentions(mut Studio s, int start, bool slash=false) -> Studio {
     let choices=if slash { ContextItems([],prompt_rows(cards),[],[],false) } else { reference_choices(s) };
     if list_len(choices.rows)==0 { return s; }
     let rows=if height("window")<650 { 4 } else { 6 };
-    let matches=if slash { prompt_matches(cards,query) } else { rank_items(choices.rows,query) };
+    let matches=if slash { prompt_matches(cards,query) } else { mention_matches(choices,query) };
     let m=Mention(start,query,choices,matches,[],0,rows,cards);
     new_mentions(rows,slash);
     paint_mentions(m);
@@ -171,7 +188,7 @@ fn update_mentions(mut Studio s, text action, text data) -> Studio {
     let some(query)=mention_query(m.start,slash) else { return stop_mentions(s); };
     if query!=m.query {
         m.query=query;
-        m.matches=if slash { prompt_matches(m.templates,query) } else { rank_items(m.choices.rows,query) };
+        m.matches=if slash { prompt_matches(m.templates,query) } else { mention_matches(m.choices,query) };
         m.index=0;
         paint_mentions(m);
         s.mention=some(box(m));

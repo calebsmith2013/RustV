@@ -138,6 +138,16 @@ both the editor and terminal on a desktop keyboard.
   a result. See `mentions.rv`, `chat_targets.rv` and `mcp_draft_checks`.
   `make check-ide-desktop` covers protocol and redaction cases in
   `tests/programs/ide/mcp.rv` and real SDK lookups in `mcp_checks`.
+- `@sdk` is a Codex-only chat permission. `context.rv` requires the exact
+  Studio-authored reference. Bind the generated command to review and
+  queue checks in `chat.rv`. `assistant.rv` passes one process-local MCP
+  server with an absolute SDK command, SDK working directory, `--no-project`
+  and two allowed tools. Preserve the rustup home and toolchain selection
+  so the MCP child can use the compiler matching the kit libraries.
+  A missing required server must fail visibly. `activity.rv` pairs generic
+  Codex events and nested lookups by ID, keeping raw tool data out of Chat.
+  Run `make check-ide-desktop` for `sdk_chat_checks` and tool stream fixtures.
+  These checks use no provider account.
 - Design opens `layout.form` directly. `canvas.rv` and `form_layout.rv`
   share the source buffer and its undo history with Code. Preview property
   drafts locally. Before applying, check the original text, rebuild through
@@ -401,7 +411,11 @@ both the editor and terminal on a desktop keyboard.
   LSP declarations attach the returned signature. The range covers
   just the name. `proposals.rv` validates ordered, unique
   matches against the exact original buffer and revalidates checked
-  subsets before applying a single undoable edit. Agent mode can write to
+  subsets before applying a single undoable edit. In `progress.rv`, finish
+  validation before publishing success or releasing a queue. An explicit
+  empty edit with a summary is a reply. Invalid edits must keep queued
+  drafts and stay out of history. See `edit_outcome_checks`.
+  Agent mode can write to
   disk. When static assets could exhaust a file or byte limit, use
   `snapshot_order` from `project.rv` to put the active file and entry
   ahead of those assets in both the local Agent baseline and run history.

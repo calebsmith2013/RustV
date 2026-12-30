@@ -75,6 +75,10 @@ fn reference_choices(Studio s) -> ContextItems {
             push(options,("Unsaved changes   ·   "+w.file,"Diff against the last saved version"));
         }
     }
+    if value("provider")=="Codex" && w.project.target!="" {
+        push(items,sdk_tools());
+        push(options,("RustV SDK tools","Let Codex look up calls and guides during the request   ·   SDK only"));
+    }
     if s.server.ready {
         push(items,Reference("project-symbols","",""));
         push(options,("Project symbols","Choose source lines by RustV symbol name"));
@@ -333,7 +337,7 @@ fn context_view(mut Studio s, int index) -> result<Studio> {
     }
 
     let ready=resolve_references(s.editor,[item],"")?;
-    let kind=if item.kind=="file" { "Current contents" } else { "Attached snapshot" };
+    let kind=if item.kind=="file" { "Current contents" } else if item.kind=="sdk" { "Read-only tools for Codex" } else { "Attached snapshot" };
     let size=text.byte_len(ready[0].body);
     let title=item.name+f"   ·   {kind}   ·   {size} bytes";
     let body=title+"\n\n"+ready[0].body;
@@ -350,7 +354,7 @@ fn reference_row(text parent, Reference ref, int index) {
     row(parent,id,1,"chip");
     let face = if ref.kind=="file" { glyph_for(ref.name) }
         else if ref.kind=="terminal" || ref.kind=="output" { "utilities-terminal" }
-        else if ref.kind=="mcp" { "network-wired" }
+        else if ref.kind=="mcp" || ref.kind=="sdk" { "network-wired" }
         else if ref.kind=="note" { "camera-photo" } else if ref.kind=="code" { "text-x-generic" }
         else if ref.kind=="quote" { "chat-message-new" } else { "edit-copy" };
     action_row(id,view,"compact","Inspect "+ref.kind+"   ·   "+ref.name,true,5);

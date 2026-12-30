@@ -105,7 +105,7 @@ fn mcp_events(mut Studio s, int now) -> Studio {
     if panel.job==0 { return s; }
     match mcp_poll(panel,now) {
         ok(next) {
-            if next.pending!=panel.pending || next.problem!=panel.problem { mcp_draw(next,s.editor.project.target!=""); }
+            if next.pending!=panel.pending || next.problem!=panel.problem { mcp_draw(next,s.editor.project.target!="",includes_sdk(s.chat.refs)); }
             panel=next;
         }
         err(why) {
@@ -114,7 +114,7 @@ fn mcp_events(mut Studio s, int now) -> Studio {
             panel.pending=0;
             panel.page=none();
             panel.problem=why;
-            mcp_draw(panel,s.editor.project.target!="");
+            mcp_draw(panel,s.editor.project.target!="",includes_sdk(s.chat.refs));
         }
     }
     s.mcp=some(box(panel));
