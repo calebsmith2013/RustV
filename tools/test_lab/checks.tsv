@@ -616,6 +616,7 @@ Input	compiler.bounds	test_compiler_requirement_implications	compiler.bound_proo
 Limits	compiler.bounds	test_inherited_bit_limits	compiler.inherited_bounds	Propagate all 64 bits in reverse declaration order and return only the self-cycle when it blocks descendants
 Limits	compiler.bounds	test_associated_type_limits	compiler.check_associated compiler.projection_type compiler.required_method	Preserve declaration positions at the last item, on duplicate and missing names and beyond the final token
 Limits	compiler.bounds	test_parameter_tail_limits	compiler.parse_bounds compiler.bound_proof compiler.parameter_problem compiler.bound_rule	Check truncated bound lists and reject conflicting float requirements in either order without consuming the next item
+Integrity	compiler.graphs	test_compiler_await_files	compiler.plan_awaits	Keep direct and scalar calls independent of declaration and file order across imports and stale sources
 Limits	compiler.graphs	test_compiler_stale_call_edges	compiler.call_body compiler.direct_calls	Preserve a stale callee in the scan and prevent expansion through an invalid graph edge
 Limits	compiler.graphs	test_compiler_call_budget	compiler.direct_calls	Check both the cost of a leaf and the combined cost of expanding a call at the size limit
 Limits	compiler.graphs	test_compiler_stale_dependencies	compiler.dependent_bodies	Reconsider every body if a changed node or a reachable dependency is out of range
@@ -633,6 +634,7 @@ Limits	compiler.inference	test_compiler_invalid_type_offsets	compiler.projected_
 Integrity	compiler.inference	test_compiler_immediate_projections	compiler.projected_type compiler.select_projection	Compare immediate projection lookups with stored layouts and check the tuple field against its arity
 Limits	compiler.matrices	test_compiler_pattern_limits	compiler.pattern_axis_shape compiler.search_patterns compiler.pattern_gap	Enforce axis, row and recursion bounds and distinguish budget exhaustion from a missing pattern
 Input	compiler.matrices	test_compiler_short_pattern_tables	compiler.search_patterns compiler.pattern_gap	Reject a malformed interval or short row table even when another row covers every value
+Integrity	compiler.callbacks	test_callback_files	compiler.plan_reentry	Mark only recursive local callback declarations across files and sparse declaration slots
 Integrity	compiler.callbacks	test_callback_cycles	compiler.callback_cycles compiler.callback_edges	Find direct and mutual recursion and leave calls into another cycle unmarked
 Integrity	compiler.callbacks	test_callback_parameter_ownership	compiler.relay_parameter compiler.relay_callback	Preserve a mutable callback loan and share read-only parameters across a recursive chain
 Integrity	compiler.callbacks	test_callback_signatures	compiler.relay_signature compiler.send_definition	Keep generic parameter order, mutable callback loans and output coercions in recursive entry points

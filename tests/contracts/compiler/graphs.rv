@@ -186,3 +186,29 @@ fn test_layout_problem() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_await_files() -> result<unit> {
+    trials(|n| {
+        let a = n%2;
+        let b = 1-a;
+        let first = ["{","twig","(","leaf","(",")",")","}","{","top","(",")","}",
+                     "{","external","(",")","}"];
+        let second = ["{","leaf","(",")","+","leaf","(",")","}","{","1","}",
+                      "{","loop","(",")","}"];
+        let files = if a==0 { [first,second] } else { [second,first] };
+        let plan = plan_awaits(files,9,|i| match i {
+            0 { ("rv_top",some((a,0)),true) }
+            1 { ("rv_external",none(),true) }
+            2 { ("rv_tree",some((a,8)),false) }
+            3 { ("rv_leaf",some((b,9)),true) }
+            4 { ("rv_loop",some((b,12)),true) }
+            5 { ("rv_twig",some((b,0)),true) }
+            6 { ("rv_uses_external",some((a,13)),true) }
+            7 { ("rv_missing",some((2+n%8,0)),true) }
+            _ { ("rv_past",some((a,list_len(first))),true) }
+        });
+        test.equal(plan,[(true,true),(false,false),(true,false),(true,true),(false,false),
+                         (true,true),(false,false),(false,false),(false,false)]);
+        ok(())
+    })
+}

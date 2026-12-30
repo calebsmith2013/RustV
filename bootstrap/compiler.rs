@@ -78,6 +78,7 @@ mod locals;
 #[path = "local_table.rs"]
 mod locals;
 mod source_sites;
+#[cfg(not(rv_scanner))]
 mod calls;
 mod signatures;
 mod symbols;
@@ -2385,38 +2386,6 @@ mod scanner {
             read(at as usize, part).map(|(pos, code)| (pos as u64, code))
         })?;
         Ok((end as usize, types.into_vec()))
-    }
-
-    pub(super) fn callback_edges(
-        words: &Arc<Vec<String>>, body: usize, lookup: impl Fn(usize) -> Option<u64>,
-    ) -> Vec<u64> {
-        rv_callback_edges(RvList(words.clone()), body as u64, |i| lookup(i as usize)).into_vec()
-    }
-
-    pub(super) fn callback_cycles(edges: Vec<Vec<u64>>) -> Vec<bool> {
-        rv_callback_cycles(RvList::new(edges.into_iter().map(RvList::new).collect())).into_vec()
-    }
-    pub(super) fn call_body(
-        words: &Arc<Vec<String>>,
-        start: usize,
-        scalar: bool,
-        lookup: impl Fn(usize) -> Option<u64>,
-    ) -> super::calls::Body {
-        let body = rv_call_body(RvList(words.clone()), start as u64, scalar, |i| lookup(i as usize));
-        super::calls::Body {
-            size: body.p_size,
-            callees: body.p_callees.into_vec(),
-            scalar: body.p_scalar,
-        }
-    }
-
-    pub(super) fn direct_calls(bodies: Vec<super::calls::Body>) -> Vec<(u64, bool)> {
-        let bodies = bodies.into_iter().map(|body| rv_CallBody {
-            p_size: body.size,
-            p_callees: RvList::new(body.callees),
-            p_scalar: body.scalar,
-        }).collect();
-        Arc::unwrap_or_clone(rv_direct_calls(RvList::new(bodies)).0)
     }
 
     #[cfg(not(target_arch = "wasm32"))]

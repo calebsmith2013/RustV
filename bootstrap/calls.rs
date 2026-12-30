@@ -10,12 +10,8 @@ pub(super) struct Body {
     pub scalar: bool,
 }
 
-#[cfg(rv_scanner)]
-pub(super) use super::scanner::{call_body, callback_cycles, callback_edges, direct_calls};
-
 // A size of zero keeps the indirection. Charge each use separately to
 // bound branching as well as depth, even on a dense acyclic graph.
-#[cfg(not(rv_scanner))]
 pub(super) fn direct_calls(bodies: Vec<Body>) -> Vec<(u64, bool)> {
     let mut costs = vec![(0, false); bodies.len()];
     for _ in 0..4 {
@@ -63,7 +59,6 @@ pub(super) fn body(
     })
 }
 
-#[cfg(not(rv_scanner))]
 fn call_body(
     words: &Arc<Vec<String>>,
     first: usize,
@@ -146,7 +141,6 @@ fn call_body(
 }
 
 // The caller keeps the single copy of the instrumented function body.
-#[cfg(not(rv_scanner))]
 pub(super) fn scalar_wrapper(
     signature: &str, entry: &str, result: &str, target: &str, types: &str, names: &[String],
 ) -> String {
@@ -157,7 +151,6 @@ pub(super) fn scalar_wrapper(
 
 // The seed uses two iterative graph walks. The RustV pass finds
 // components in one traversal, with the same ordering of flags.
-#[cfg(not(rv_scanner))]
 pub(super) fn callback_cycles(edges: Vec<Vec<u64>>) -> Vec<bool> {
     let n = edges.len();
     let mut back = vec![Vec::new(); n];
@@ -199,7 +192,6 @@ pub(super) fn callback_cycles(edges: Vec<Vec<u64>>) -> Vec<bool> {
     result
 }
 
-#[cfg(not(rv_scanner))]
 pub(super) fn callback_edges(
     words: &Arc<Vec<String>>, body: usize, lookup: impl Fn(usize) -> Option<u64>,
 ) -> Vec<u64> {

@@ -130,3 +130,27 @@ fn scalar_signature(text target, bool member, int variables, list<(int, text)> b
     }
     true
 }
+
+// Bind local calls across all files before considering the first body.
+// An imported declaration shadows a helper but can never be inlined.
+// Preserve the input positions for the emitter, including skipped bodies.
+fn plan_awaits(list<list<text>> files, int count,
+               fn(int) -> (text,option<(int,int)>,bool) declaration) -> list<(bool,bool)> {
+    let mut names = map<text,int>();
+    let mut sites = list<(option<(int,int)>,bool)>();
+    for i in 0..count {
+        let (name,site,scalar) = declaration(i);
+        put(names,name,i);
+        push(sites,(site,scalar));
+    }
+    let mut bodies = list<CallBody>();
+    for (site,scalar) in sites {
+        if let some((file,at)) = site && file<list_len(files) {
+            let words = files[file];
+            push(bodies,call_body(words,at,scalar,|pos| map_get(names,"rv_"+words[pos])));
+        } else {
+            push(bodies,CallBody(0,[],false));
+        }
+    }
+    [for item in direct_calls(bodies) { (item.0!=0,item.1) }]
+}

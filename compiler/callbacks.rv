@@ -386,3 +386,29 @@ fn callback_reference(text target, option<list<text>> types, int arity,
     };
     direct_function(target+suffix,arity,slots,synchronous)
 }
+
+// Only local functions that accept callbacks participate in this graph.
+// Give them dense indices, then map cyclic vertices back to their
+// declaration slots. Imported and ordinary functions keep their ABI.
+fn plan_reentry(list<list<text>> files, int count,
+                 fn(int) -> option<(text,int,int)> declaration) -> list<bool> {
+    let mut names = map<text,int>();
+    let mut sites = list<(int,int,int)>();
+    for i in 0..count {
+        if let some((name,file,at)) = declaration(i) && file<list_len(files) {
+            put(names,name,list_len(sites));
+            push(sites,(i,file,at));
+        }
+    }
+    let mut flags = [false;count];
+    if list_len(sites)==0 { return flags; }
+    let mut edges = list<list<int>>();
+    for site in sites {
+        let words = files[site.1];
+        push(edges,callback_edges(words,site.2,|pos| map_get(names,"rv_"+words[pos])));
+    }
+    for i,cyclic in callback_cycles(edges) {
+        if cyclic { flags[sites[i].0]=true; }
+    }
+    flags
+}

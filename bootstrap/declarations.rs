@@ -540,6 +540,34 @@ impl Declarations {
         self.signatures.contains_key(target)
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn plan_calls(&mut self, files: &mut [super::constants::Source]) {
+        use super::scanner::{RvList, rv_plan_awaits, rv_plan_reentry};
+        // Lend the original token storage for the duration of both passes.
+        let words = RvList::new(files.iter_mut()
+            .map(|file| RvList::new(std::mem::take(&mut file.words))).collect());
+        let items: Vec<_> = self.signatures.iter_mut().collect();
+        let count = items.len() as u64;
+        let cycles = rv_plan_reentry(words.clone(), count, |i| {
+            let (name, entry) = &items[i as usize];
+            let (file, at) = entry.callback_start?;
+            Some(((*name).clone(), file as u64, at as u64))
+        });
+        let awaits = rv_plan_awaits(words.clone(), count, |i| {
+            let (name, entry) = &items[i as usize];
+            let site = entry.body.map(|(file, at)| (file as u64, at as u64));
+            ((*name).clone(), site, self.typing.scalar_signature(name))
+        });
+        for (file, tokens) in files.iter_mut().zip(words.into_vec()) {
+            file.words = tokens.into_vec();
+        }
+        for (i, (_, entry)) in items.into_iter().enumerate() {
+            entry.callback_body = cycles.as_slice()[i];
+            (entry.direct, entry.scalar) = awaits.as_slice()[i];
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn plan_calls(&mut self, files: &mut [super::constants::Source]) {
         use std::sync::Arc;
         // Lend the token vectors to all bodies in their file without copying

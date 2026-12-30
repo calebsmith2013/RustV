@@ -449,3 +449,26 @@ fn test_callback_relay_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_callback_files() -> result<unit> {
+    trials(|n| {
+        let a = n%2;
+        let b = 1-a;
+        let first = ["{","right","(",")","}","{","left","(",")","}",
+                     "{","obj",".","method","(",")","}"];
+        let second = ["{","left","(",")","}","{","again","(",")","}"];
+        let files = if a==0 { [first,second] } else { [second,first] };
+        let flags = plan_reentry(files,8,|i| match i {
+            1 { some(("rv_left",a,0)) }
+            2 { some(("rv_caller",a,5)) }
+            3 { some(("rv_method",a,10)) }
+            5 { some(("rv_right",b,0)) }
+            6 { some(("rv_again",b,5)) }
+            7 { some(("rv_removed",2+n%8,0)) }
+            _ { none() }
+        });
+        test.equal(flags,[false,true,false,false,false,true,true,false]);
+        test.equal(plan_reentry([],3,|i| none()),[false,false,false]);
+        ok(())
+    })
+}
