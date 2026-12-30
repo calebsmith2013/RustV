@@ -41,13 +41,12 @@ if f"host: {host}\n" not in version or platform.system() != "Linux":
 sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
 rustlib = Path("lib/rustlib") / host
 files = {name: build / name for name in (build / "sdk-deps.list").read_text().splitlines()}
-for name in ("VERSION", "README.md", *PROJECT_NOTICES):
+for name in ("VERSION", "README.md", *PROJECT_NOTICES, "docs/assets/mark.svg", "tools/ide/rustv-studio.svg",
+             "docs/assets/logos/README.md"):
     files[name] = root / name
-for folder in (root / "docs", root / "docs/api"):
-    for guide in folder.glob("*.md"):
-        files[str(guide.relative_to(root))] = guide
-for asset in (root / "docs/assets").glob("*.png"):
-    files[str(asset.relative_to(root))] = asset
+for pattern in ("docs/*.md", "docs/api/*.md", "docs/assets/*.png", "docs/assets/logos/*.svg"):
+    for asset in root.glob(pattern):
+        files[str(asset.relative_to(root))] = asset
 for folder in (root / "docs/tutorials", root / "examples", root / "examples/arduino",
                root / "examples/iot", root / "examples/os", root / "examples/web"):
     for example in folder.glob("*.rv"):

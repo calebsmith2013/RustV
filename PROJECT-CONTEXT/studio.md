@@ -45,7 +45,16 @@ both the editor and terminal on a desktop keyboard.
 
 ## Contracts to preserve
 
-- `symbols.rv` writes fixed SVG paths into the private asset directory.
+- [RustV's mark](../docs/assets/mark.svg) appears in the README, manual and
+  exported web players. [Studio's mark](../tools/ide/rustv-studio.svg)
+  uses the same outline with a Run cutout and mint stroke. Keep it beside
+  `symbols.rv` so `embed_text` can bundle it without a parent path. Match
+  the paths in the [horizontal logos](../docs/assets/logos/README.md)
+  when editing either icon. The offline README needs both icons and the
+  logo guide in `mk/inputs.mk` and `tools/package_backend.py`.
+- `symbols.rv` writes fixed SVGs into the private asset directory. The
+  window switcher and project home button use the full-color
+  `rustv-studio` icon. The browser and file tree keep the home symbol.
   `linux/widgets.rv` asks GTK for `rustv-*-symbolic` icons with a system
   fallback. GTK recolors fills, so the strokes form a mask. Check
   `test_studio_symbols` and inspect both scales with `GDK_SCALE=1` and

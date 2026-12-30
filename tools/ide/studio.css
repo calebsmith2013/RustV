@@ -42,7 +42,7 @@ button:hover, .quiet:hover, button.item:hover { background: @hover; color: @brig
 button:active, button.active { background: @active_chip; color: @bright; }
 button:disabled, button:disabled label, button:disabled image { color: @quiet_ink; }
 button:focus { outline: 1px solid @mint; outline-offset: -3px; }
-button.primary:focus, button.warm:focus, button.logo:focus { outline-color: @mint_ink; }
+button.primary:focus, button.warm:focus { outline-color: @mint_ink; }
 button.icon:focus, button.small-icon:focus { outline-offset: -2px; }
 button image { margin-right: 4px; }
 button.icon { padding: 2px 5px; min-width: 18px; }
@@ -120,11 +120,10 @@ paned > separator:hover { background-color: @mint; }
 .topbar button.top-action { padding-left: 8px; padding-right: 8px; color: #c4c9d5; }
 .topbar button.top-action:disabled { color: @quiet_ink; }
 .topbar button.top-action:hover { color: @bright; }
-.topbar button.logo {
-  background: @orange; color: #321609; border-radius: 9px; font-weight: 900;
-  font-size: 17px; padding: 2px 6px; letter-spacing: -1px; box-shadow: inset 0 1px alpha(white,0.25);
-}
-.topbar button.logo:hover { background: #ffb28e; }
+.topbar button.logo { background: transparent; min-width: 28px; padding: 0; border-radius: 8px; }
+.topbar button.logo image { margin: 0; }
+.topbar button.logo:hover image { -gtk-icon-effect: highlight; }
+.topbar button.logo:focus { outline-offset: -1px; }
 .brand { font-weight: 700; color: @bright; font-size: 16px; letter-spacing: -0.4px; margin: 0 13px 0 4px; }
 .topbar .finder {
   margin: 0 13px 0 5px; padding: 1px 8px 1px 11px;

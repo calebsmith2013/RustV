@@ -1130,7 +1130,7 @@ fn bring_into_view(&str area, &str child) -> bool {
 // Icon-only buttons lose the label supplied by GTK. Use the action
 // line of the tooltip, leaving the accelerator and longer help in place.
 fn icon_caption(&str label) -> bool {
-    matches!(label,""|"+"|"−"|"×"|"●"|"…"|"¶"|"Aa"|"ab"|"Rv")
+    matches!(label,""|"+"|"−"|"×"|"●"|"…"|"¶"|"Aa"|"ab")
 }
 
 fn action_name(&str help) -> &str {
@@ -1186,7 +1186,10 @@ fn symbol(&str id, &str original) -> std::ffi::CString {
         (_,"pan-down")=>"go-down", (_,"pan-up")=>"go-up", (_,"pan-end")=>"go-next",
         _=>base,
     };
-    let name=c(&format!("rustv-{key}-symbolic"));
+    // Only the project home button uses the full-color window icon.
+    // Keep the browser and file tree on their normal home symbols.
+    let name=if id=="home" && base=="go-home" { c("rustv-studio") }
+        else { c(&format!("rustv-{key}-symbolic")) };
     unsafe {
         let info=gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(),name.as_ptr(),16,0);
         if info.is_null() { return c(original); }
@@ -1208,7 +1211,8 @@ pub async fn rv_icon(text id, text value) {
         let image=if button { gtk_button_get_image(n.widget) } else { n.widget };
         if image.is_null() {
             let child=gtk_image_new_from_icon_name(face.as_ptr(),1);
-            if n.parent=="railbar" { gtk_image_set_pixel_size(child,19); }
+            if id=="home" { gtk_image_set_pixel_size(child,28); }
+            else if n.parent=="railbar" { gtk_image_set_pixel_size(child,19); }
             gtk_button_set_image(n.widget,child);
             gtk_button_set_always_show_image(n.widget,1);
         } else {

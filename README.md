@@ -1,18 +1,24 @@
-# RustV
+# <img src="docs/assets/mark.svg" width="56" height="56" align="absmiddle" alt="">&nbsp;RustV
 
-Build a native app, run a web service or draw a game in the browser with RustV. The language is async by default. An ordinary call waits for its result. Use `spawn` to start work that the enclosing function joins on normal return.
+RustV is an async-by-default language for native apps, web services and browser games. An ordinary call waits for its result. Use `spawn` to start work that the enclosing function joins on normal return.
 
 **[Install 0.0.9](#install-rustv-with-one-command)** · **[Try the playground](https://ktheindifferent.github.io/RustV/)** · **[Find a module](docs/api/README.md)** · **[Run an example](examples/README.md)**
 
-[The 0.0.9 release](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) runs on Linux, macOS and Windows on x86-64 and ARM64. This checkout is **0.1.0-dev**. The projects below use the libraries on `main`. [Build the development SDK](#build-and-run) for the latest APIs or see the [changelog](CHANGELOG.md) for version details.
+[The 0.0.9 release](https://github.com/ktheindifferent/RustV/releases/tag/v0.0.9) runs on Linux, macOS and Windows on x86-64 and ARM64. This checkout is **0.1.0-dev**. [Build the development SDK](#build-and-run) to use the latest libraries in the projects below, or see [what’s changed](CHANGELOG.md).
 
-<a href="docs/lantern.md#bank-a-pearl-through-the-reefs"><img src="docs/assets/tide-pool.png" width="32%" alt="Tide Pool, a game about bank shots through coral"></a>
-<a href="docs/lantern.md#edit-a-chart-in-tern-atlas"><img src="docs/assets/tern-atlas.png" width="32%" alt="Tern Atlas island map editor and tile palette"></a>
-<a href="docs/text-models.md#try-a-trained-model"><img src="docs/assets/flag-lab.png" width="32%" alt="Flag Lab displaying model predictions"></a>
+<p align="center">
+  <a href="docs/lantern.md#bank-a-pearl-through-the-reefs"><img src="docs/assets/tide-pool.png" width="30.8%" alt="Tide Pool, a game about bank shots through coral"></a>
+  <a href="docs/lantern.md#edit-a-chart-in-tern-atlas"><img src="docs/assets/tern-atlas.png" width="31.8%" alt="Tern Atlas island map editor and tile palette"></a>
+  <a href="docs/text-models.md#try-a-trained-model"><img src="docs/assets/flag-lab.png" width="33.4%" alt="Flag Lab displaying model predictions"></a>
+</p>
+
+## <img src="tools/ide/rustv-studio.svg" width="36" height="36" align="absmiddle" alt="">&nbsp;RustV Studio
+
+Run `rustv ide` with the [0.1.0-dev Linux developer kit](docs/studio.md#install-the-linux-desktop-libraries) to open [Studio](docs/studio.md), an IDE written in RustV. Design a form, play a game or [test a web app](docs/studio.md#work-on-a-web-app) alongside its code.
+
+Press **F8** in Preview to [review a run](docs/studio.md#review-a-run). Studio captures the app before you start typing and keeps the screenshot with your note. Choose which notes and screenshots to [share with an assistant](docs/studio.md#work-with-an-assistant).
 
 ## What can I build?
-
-On Linux, [RustV Studio](docs/studio.md) in **0.1.0-dev** puts the editor, visual form designer and live app preview in one window. Press **F8** to save a review note with a screenshot and share selected observations with an assistant.
 
 | Project | Start here | Explore the library |
 | --- | --- | --- |
@@ -31,7 +37,7 @@ The [core library](core/README.md) contains RustV implementations. The [SDK dire
 
 **Your application, your license.** The [RustV Runtime Exception](RUNTIME-EXCEPTION.md) in this development version lets you distribute independent applications under your own terms, including proprietary licenses. Keep the applicable notices and check the licenses of [separate components](CREDITS.md), including game engines. See [licensing your application](docs/toolchain.md#licensing-your-application).
 
-[Contributing](CONTRIBUTING.md) · [Contributor terms](CONTRIBUTORS.md) · [Credits](CREDITS.md) · [AI training opt-out](AI-TRAINING.md)
+[Contributing](CONTRIBUTING.md) · [Contributor terms](CONTRIBUTORS.md) · [Logos](docs/assets/logos/README.md) · [Credits](CREDITS.md) · [AI training opt-out](AI-TRAINING.md)
 
 ## Try RustV
 

@@ -1,11 +1,11 @@
-# RustV Studio
+# <img src="rustv-studio.svg" width="48" height="48" align="absmiddle" alt="">&nbsp;RustV Studio
 
 Studio is a RustV program. Run `make ide` on Linux and open
 `build/lantern-developer/rustv ide`. The [Studio guide](../../docs/studio.md)
 covers desktop libraries, review storage, assistant permissions and controls.
 
 - [main.rv](main.rv) owns the event loop. [views.rv](views.rv), [layout.rv](layout.rv) and [start.rv](start.rv) build the responsive workspace. [home.rv](home.rv) shows the current files and live project activity. [panels.rv](panels.rv) remembers split proportions and restores the panels around focus mode and screenshot drafts. [shortcuts.rv](shortcuts.rv) registers the bindings shown in F1.
-- [symbols.rv](symbols.rv) supplies scalable controls and file icons. [studio.css](studio.css) styles the workspace and [studio.xml](studio.xml) sets the matching source colors.
+- [symbols.rv](symbols.rv) supplies scalable controls and file icons. The project home button and window switcher share the [Studio logo](rustv-studio.svg). [studio.css](studio.css) styles the workspace and [studio.xml](studio.xml) sets the matching source colors.
 - [commands.rv](commands.rv) lists available actions. [palette.rv](palette.rv) ranks them, keeps jobs updating and rechecks an action before dispatch. The terminal list and actions share this picker.
 - [preferences.rv](preferences.rv) validates local preferences. [settings_fields.rv](settings_fields.rv) defines the seven categories and merges changed fields. [settings.rv](settings.rv), [settings_view.rv](settings_view.rv) and [settings_summary.rv](settings_summary.rv) share direct links to the controls, stage individual edits and manage live chat permissions.
 - [project.rv](project.rv) handles project discovery and checked writes. [new_source.rv](new_source.rv) supplies templates and [create_file.rv](create_file.rv) previews new files and editor copies. [editor.rv](editor.rv) owns open documents. [tabs.rv](tabs.rv) preserves their buffers across moves, [explorer.rv](explorer.rv) pages the folder tree and [navigation.rv](navigation.rv) supplies their pure state transitions. [search_panel.rv](search_panel.rv) manages background search. [external.rv](external.rv) detects outside changes. [merge_review.rv](merge_review.rv) previews and rechecks conflict choices before updating a tab.

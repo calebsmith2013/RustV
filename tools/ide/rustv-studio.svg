@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 136 136" width="128" height="128">
+  <title>RustV Studio</title>
+  <rect x="1" y="1" width="134" height="134" rx="31" fill="#181b23" stroke="#3d424e" stroke-width="2"/>
+  <g transform="translate(12 26)">
+    <path fill="#72e2c1" d="M90 12h22L76 84H54Z"/>
+    <path fill="#ff784e" fill-rule="evenodd" d="M0 0h42C56 0 66 9 66 24c0 10-5 17-14 20l24 40H53L31.4 48H28v22H10V16Z
+      M28 12v24l21-12Z"/>
+  </g>
+</svg>

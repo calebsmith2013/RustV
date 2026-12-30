@@ -1,5 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
-<path fill="#d74b23" d="M1 5h10l10 21 9-21h9L24 36h-7L1 5Z"/>
-<path fill="#ed9464" d="M15 5h11l-5 12L15 5Z"/>
-<path fill="#9a311b" d="m17 36 4-10 4.5-10.5-1.6 20.5H17Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <title>RustV</title>
+  <g transform="translate(4 18)">
+    <path fill="#ff873c" d="M90 12h22L76 84H54Z"/>
+    <path fill="#bc391e" d="M62 68l28-12-14 28Z"/>
+    <path fill="#ef5026" fill-rule="evenodd" d="M0 0h42C56 0 66 9 66 24c0 10-5 17-14 20l24 40H53L31.4 48H28v22H10V16Z
+      M28 16v16h12a8 8 0 0 0 0-16Z"/>
+  </g>
 </svg>

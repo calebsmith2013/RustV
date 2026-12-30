@@ -39,7 +39,7 @@ fn glyph(text parent, text id, text icon_name, text style="") {
 
 fn toolbar() {
     row("app","top",4,"topbar");
-    button("top","home","Rv","logo","", "Project home and recent projects   Alt+Home");
+    button("top","home","","logo","go-home","Project home and recent projects   Alt+Home");
     label("top","brand","Studio","brand");
     button("top","open","Open","quiet top-action","folder-open","Open a project folder   Ctrl+O");
     button("top","new","New","quiet top-action","list-add","New project   Ctrl+Shift+N");

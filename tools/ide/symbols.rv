@@ -124,15 +124,10 @@ fn symbol_image(text name, text lines) -> text {
         "<rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" mask=\"url(#shape)\"/></svg>"
 }
 
-// The window switcher also needs an opaque mark. Use paths for the
-// letters so the shape at small sizes is independent of installed fonts.
+// Keep the full-color application icon separate from the symbolic masks.
+// Embed the same artwork the README displays so the SDK can move freely.
 fn studio_mark() -> text {
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"128\" height=\"128\">"+
-        "<defs><linearGradient id=\"copper\" x2=\"0\" y2=\"1\"><stop stop-color=\"#ffb088\"/>"+
-        "<stop offset=\"1\" stop-color=\"#fc895f\"/></linearGradient></defs>"+
-        "<rect x=\"2\" y=\"2\" width=\"60\" height=\"60\" rx=\"15\" fill=\"url(#copper)\"/>"+
-        "<path fill=\"#311c15\" fill-rule=\"evenodd\" d=\"M10 47V17H23Q34 17 34 27Q34 33 29 35.5L35.5 47H26.5L21 37H18V47Z "+
-        "M18 23.5V30.5H22.5Q26 30.5 26 27Q26 23.5 22.5 23.5Z M35.5 26H43L46 39L49.3 26H56.5L49.6 47H42Z\"/></svg>"
+    embed_text("rustv-studio.svg")
 }
 
 fn install_symbols(path assets) -> result<unit> {
