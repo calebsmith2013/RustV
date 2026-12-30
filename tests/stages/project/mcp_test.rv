@@ -16,7 +16,7 @@ fn fixture_catalog() -> Catalog {
     let mut fields=map<text,list<text>>();
     put(fields,"demo.First",["int count"]);
     put(fields,"demo.last",["int value"]);
-    sdk_catalog("test",false,SdkIndex(entries,types,fields,["other"]))
+    sdk_catalog("test",false,SdkIndex(entries,types,fields,["other"],map<text,text>()))
 }
 
 // Construct a request, deliver a complete frame and require one reply.
@@ -96,6 +96,21 @@ fn test_mcp_enum_usage() -> result<unit> {
     test.equal(enum_example(name,"enum demo.Phase { Ready(int) }"),none::<text>());
     test.equal(enum_example(name,"enum other.Phase { Ready }"),none::<text>());
     test.expect(text_contains(lesson("basics")?.guide,"Type::Variant"),"Missing enum spelling");
+    ok(())
+}
+
+fn test_mcp_installed_sdk() -> result<unit> {
+    let mut sdk=fixture_catalog().sdk;
+    put(sdk.unavailable,"other","Missing package.");
+    put(sdk.unavailable,"demo.last","This operation needs the full SDK.");
+    let catalog=sdk_catalog("test",false,sdk);
+    let hits=api_batch(sdk,json.parse("[\"other.call\",\"demo.last\",\"demo.first\"]")?)?;
+    test.equal(json.decode_at::<text>(hits,"/matches/0/unavailable")?,"Missing package.");
+    test.equal(json.decode_at::<text>(hits,"/matches/1/unavailable")?,"This operation needs the full SDK.");
+    test.expect(is_none(json.pointer(hits,"/matches/2/unavailable")),"Allowed sibling must have no warning");
+    let ranked=search_api(catalog,"other",0,1)?;
+    test.equal(json.decode_at::<text>(ranked,"/matches/0/unavailable")?,"Missing package.");
+    test.expect(!text_contains(json.encode(find_calls(catalog,"other.",0,1)?),"unavailable"),"Keep legacy prefix entries");
     ok(())
 }
 

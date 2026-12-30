@@ -107,6 +107,9 @@ fn offer_signature(mut Studio s, Inquiry request, json.Value data) -> Studio {
     widget("call-box","call-line","paragraph",line,"call-code in-button",false);
     let stop=hint.start+text.byte_len(hint.active);
     if stop<=text.byte_len(line) { highlight_label("call-line",hint.start,stop); }
+    if let some(advice)=target_advice(hint.docs) {
+        label("call-box","call-warning",brief(advice,180),"small warm-text description",true);
+    }
     tip("call-line",text.trim(hint.signature+"\n"+hint.docs));
     anchor_menu("call-tip");
     s.server.help.parameter=true;
@@ -183,7 +186,9 @@ fn render_suggestions(CompletionMenu menu, Word word) {
     set_value("suggest-detail",brief(detail,200));
     // Short tips repeat the visible text and cover the menu keys.
     tip("suggest-detail",if text.char_count(detail)>46 { detail } else { "" });
-    set_value("suggest-doc",brief(current.summary,180));
+    let advice=target_advice(current.summary);
+    class("suggest-doc","warm-text",is_some(advice));
+    set_value("suggest-doc",brief(option_unwrap_or(advice,current.summary),180));
     show("suggest-doc",current.summary!="");
     tip("suggest-doc",if text.char_count(current.summary)>46 { current.summary } else { "" });
     set_value("suggest-count",f"{menu.selected+1} of {count}");

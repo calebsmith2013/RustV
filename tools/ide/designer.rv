@@ -15,7 +15,10 @@ fn design_source(text name) -> bool {
 
 fn design_folder(Project p) -> result<DesignSources> {
     let folder = fs.temporary()?;
-    let dir = fs.join(folder.path,"designer");
+    // LSP locations can point to unopened siblings. The compiler resolves
+    // their real paths even if the temporary directory is a symlink.
+    let root = fs.canonical(folder.path)?;
+    let dir = fs.join(root,"designer");
     fs.create_dirs(dir)?;
     fs.replace_text(fs.join(dir,"RustV.toml"),"[package]\nname = \"designer\"\nversion = \"0.1.0\"\n")?;
     let mut names = list<text>();
@@ -25,10 +28,10 @@ fn design_folder(Project p) -> result<DesignSources> {
         let file = read_document(p.root,name)?;
         total += text.byte_len(file.original);
         if list_len(names)>=256 || total>8388608 { return err("Designer sources exceed the editor limit."); }
-        fs.replace_text(fs.join(folder.path,name),file.original)?;
+        fs.replace_text(fs.join(root,name),file.original)?;
         push(names,name);
     }
-    ok(DesignSources(folder,Project(folder.path,p.title,"designer","designer/main.rv",names)))
+    ok(DesignSources(folder,Project(root,p.title,"designer","designer/main.rv",names)))
 }
 
 fn editor_member(Project p, option<DesignSources> design, text uri) -> option<text> {
@@ -40,7 +43,7 @@ fn editor_member(Project p, option<DesignSources> design, text uri) -> option<te
 
 fn analysis_uri(Project p, option<DesignSources> design, text name) -> result<text> {
     if let some(local) = design {
-        if list_contains(local.files.files,name) { return file_uri(fs.join(local.folder.path,name)); }
+        if list_contains(local.files.files,name) { return file_uri(fs.join(local.files.root,name)); }
     }
     file_uri(fs.join(p.root,name))
 }

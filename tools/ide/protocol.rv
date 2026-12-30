@@ -118,6 +118,14 @@ fn jint(json.Value value, text key) -> option<int> {
     json.int(json.pointer(value,key)?)
 }
 
+// The CLI puts an indented equals sign before a diagnostic hint.
+// In a wrapped popover it would look like part of the sentence.
+fn target_advice(text docs) -> option<text> {
+    let ok(parts)=text.split_once(docs,"\n  = ") else { return none(); };
+    if !text_contains(parts[0]," is unavailable in ") || text_contains(parts[0],"\n") { return none(); }
+    some(parts[0]+". "+text.first_segment(parts[1],"\n"))
+}
+
 fn completion_text(json.Value item, text key) -> option<text> { json.text(json.get(item,key)?) }
 
 fn completion_items(json.Value response, text typed, bool core=false) -> result<list<Completion>> {

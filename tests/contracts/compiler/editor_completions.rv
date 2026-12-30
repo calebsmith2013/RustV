@@ -157,15 +157,16 @@ fn test_editor_module_items() -> result<unit> {
         let name="web"+int_text(n);
         let candidates=[name,"webapp","http"];
         let items=|previous,caret| editor_module_items("WE",candidates,previous,false,false,"// title\r\nfn f()",10,0,caret,
-            |at| int_text(at),|key| key=="webapp");
+            |at| int_text(at),|key| if key=="webapp" { none() } else { some("Missing on this target") });
         let found=items("=",16);
         test.equal(list_len(found),1);
         test.equal(found[0].0,name);
+        test.expect(text_contains(found[0].1,"Missing on this target"),"Retain SDK advice on an auto-import");
         test.expect(text_contains(found[0].1,"use std "+name+";\\r\\n"),"Preserve source line endings");
         test.expect(text_contains(found[0].1,"\"range\":10"),"Preserve leading comment");
         test.equal(list_len(items("let",16)),0);
         test.equal(list_len(items("=",10)),0);
-        test.equal(list_len(editor_module_items("",candidates,"=",true,false,"",0,0,5,|position| "",|key| false)),0);
+        test.equal(list_len(editor_module_items("",candidates,"=",true,false,"",0,0,5,|position| "",|key| some(""))),0);
         ok(())
     })
 }

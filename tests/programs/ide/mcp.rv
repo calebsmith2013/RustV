@@ -84,6 +84,21 @@ fn test_mcp_transport_and_scope() -> result<unit> {
     ok(())
 }
 
+fn test_mcp_sdk_warnings() -> result<unit> {
+    let query=McpQuery("rustv_api","demo.short",0);
+    let raw="{\"name\":\"demo.short\",\"signature\":\"demo.short()\",\"importLine\":\"use std demo;\",\"fields\":[],\"unavailable\":";
+    let record=json.parse(raw+"\"Requires a full SDK.\\n  = Check the installed kit.\"}")?;
+    let item=mcp_api_item(record,query.input,true)?;
+    test.expect(item.unavailable,"Flag the search result before selection");
+    test.expect(mcp_toggle([],query,item)?[0].unavailable,"Carry the warning into the snapshot list");
+    test.equal(item.body,"// Requires a full SDK.\n//   = Check the installed kit.\n\nuse std demo;\n\ndemo.short()");
+    test.equal(mcp_reference(query,item).body,item.body);
+    for invalid in ["null","4","\"\"","\"\\u0000\"","\"bad\\rvalue\""] {
+        test.expect(is_err(mcp_api_item(json.parse(raw+invalid+"}")?,query.input,true)),"Malformed SDK warning");
+    }
+    ok(())
+}
+
 fn test_mcp_enum_examples() -> result<unit> {
     let query=McpQuery("rustv_api","demo.Phase",0);
     let record="{\"name\":\"demo.Phase\",\"signature\":\"enum demo.Phase { A }\",\"importLine\":\"use std demo;\",\"fields\":[]";
@@ -186,8 +201,8 @@ fn test_codex_sdk_permission() -> result<unit> {
 fn test_mcp_selection() -> result<unit> {
     let api=McpQuery("rustv_api","http.Request",0);
     let guide=McpQuery("rustv_syntax","web",0);
-    let a=McpItem("http.Request","request","use std http;\n\ntext path");
-    let b=McpItem("web","Web requests","webapp.query(raw)?");
+    let a=McpItem("http.Request","request","use std http;\n\ntext path",false);
+    let b=McpItem("web","Web requests","webapp.query(raw)?",false);
     let both=mcp_toggle(mcp_toggle([],api,a)?,guide,b)?;
     let refs=mcp_snapshots(both);
     test.equal(refs,[mcp_reference(api,a),mcp_reference(guide,b)]);
@@ -205,13 +220,13 @@ fn test_mcp_selection() -> result<unit> {
     test.equal(mcp_toggle(both,McpQuery("rustv_api","http.",24),a)?,[both[1]]);
     test.expect(is_err(mcp_toggle(both,McpQuery("project_environment","",0),a)),"No project names");
     let mut picks=list<McpPick>();
-    for i in 0..16 { picks=mcp_toggle(picks,api,McpItem("name"+int_text(i),"","signature"))?; }
+    for i in 0..16 { picks=mcp_toggle(picks,api,McpItem("name"+int_text(i),"","signature",false))?; }
     test.expect(is_err(mcp_toggle(picks,api,a)),"Reference limit");
-    test.equal(list_len(mcp_toggle(picks,api,McpItem("name6","",""))?),15);
-    let large=McpItem("bulk","",text.repeat("x",131073));
+    test.equal(list_len(mcp_toggle(picks,api,McpItem("name6","","",false))?),15);
+    let large=McpItem("bulk","",text.repeat("x",131073),false);
     test.expect(is_err(mcp_toggle([],api,large)),"Per-item limit");
     let mut full=list<McpPick>();
-    for i in 0..4 { full=mcp_toggle(full,api,McpItem(int_text(i),"",text.repeat("x",131072)))?; }
+    for i in 0..4 { full=mcp_toggle(full,api,McpItem(int_text(i),"",text.repeat("x",131072),false))?; }
     test.expect(is_err(mcp_toggle(full,api,a)),"Combined byte limit");
     ok(())
 }

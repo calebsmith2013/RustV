@@ -70,14 +70,14 @@ fn library_members(api: &Catalog, module: &str, types: bool, mut add: impl FnMut
     let path = format!("{module}.");
     if types {
         for (key, ty) in api.types.range(path.clone()..).take_while(|(k, _)| k.starts_with(&path)) {
-            if !ty.starts_with("trait ") { add(&key[path.len()..], 25, ty, ""); }
+            if !ty.starts_with("trait ") { add(&key[path.len()..], 25, ty, api.warning(key)); }
         }
     } else {
         for (key, item) in api.entries.range(path.clone()..).take_while(|(k, _)| k.starts_with(&path)) {
-            add(&key[path.len()..], 3, &item.signature, &item.summary);
+            add(&key[path.len()..], 3, &item.signature, api.summary(key, item));
         }
         for key in api.enums.range(path.clone()..).map(|(k, _)| k).take_while(|k| k.starts_with(&path)) {
-            add(&key[path.len()..], 13, &api.type_detail(key).unwrap(), "");
+            add(&key[path.len()..], 13, &api.type_detail(key).unwrap(), api.warning(key));
         }
     }
 }
@@ -267,7 +267,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     } else if matches!(zone, Zone::v_Standard) {
         for (name, _) in STANDARD_MODULES {
             if !matches(name) { continue; }
-            completion(&mut list, name, 9, "Standard module", "");
+            completion(&mut list, name, 9, "Standard module", api.warning(name));
         }
     } else if matches!(zone, Zone::v_Local) {
         for file in index.files.values().filter(|d| !d.namespace.is_empty()) {
@@ -279,7 +279,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         if let Some(key) = index.sdk_variant_owner(doc, i) {
             if let Some(choices) = api.enums.get(&key) {
                 for name in choices.iter().filter(|name| matches(name)) {
-                    completion_owner(&mut list, name, 20, &format!("{key}::{name}"), "", &key);
+                    completion_owner(&mut list, name, 20, &format!("{key}::{name}"), api.warning(&key), &key);
                 }
             }
         }
@@ -345,7 +345,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     let mut entries = api.entries.iter().filter(|(name, _)| !name.contains('.'));
                     return scanner::rv_editor_core_result(
                         alias.to_owned(), prefix, range,
-                        || entries.next().map(|(name, item)| (name.clone(), item.signature.clone(), item.summary.clone())),
+                        || entries.next().map(|(name, item)| (name.clone(), item.signature.clone(), api.summary(name, item).clone())),
                         |name| doc.binding_at(&name, end).is_some() || doc.imports.contains_key(&name)
                             || index.files.values().any(|file| {
                                 (file.namespace == doc.namespace || file.namespace.is_empty())
@@ -386,7 +386,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             #[cfg(rv_scanner)]
             if let Some((owner, fields)) = fields {
                 for (field, ty) in fields.iter().filter(|(field, _)| matches(field)) {
-                    completion_owner(&mut list, field, 5, &format!("{ty} {field}"), "", owner);
+                    completion_owner(&mut list, field, 5, &format!("{ty} {field}"), api.warning(owner), owner);
                 }
             }
             #[cfg(not(rv_scanner))]
@@ -422,7 +422,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             completion(&mut list, name, 9, "Imported module", "");
         }
         for (key, item) in api.entries.iter().filter(|(k, _)| !k.contains('.') && matches(k)) {
-            completion(&mut list, key, 3, &item.signature, &item.summary);
+            completion(&mut list, key, 3, &item.signature, api.summary(key, item));
         }
         let Zone::v_Scope(annotation) = zone else { unreachable!() };
         #[cfg(rv_scanner)]
@@ -480,7 +480,10 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 !doc.namespace.is_empty(), doc.word(2) == ";", doc.text.clone(),
                 doc.offset(0) as u64, doc.end(2) as u64, length,
                 |pos| doc.lines.range(&doc.text, pos as usize, pos as usize),
-                |name| list.contains_key(&name) || doc.imports.values().any(|(_, module)| module == &name),
+                |name| {
+                    let visible = list.contains_key(&name) || doc.imports.values().any(|(_, module)| module == &name);
+                    (!visible).then(|| api.warning(&name).to_owned())
+                },
             );
             list.extend(extra.into_vec());
         }
@@ -856,7 +859,7 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
         let Some(item) = api.entries.get(&name) else {
             return "null".into();
         };
-        (&item.signature, &item.params, &item.summary)
+        (&item.signature, &item.params, api.summary(&name, item))
     } else {
         return "null".into();
     };
@@ -1262,10 +1265,15 @@ pub(super) fn request(
                 let slot = ty.is_some() && item.is_some() && i >= 2 && library_type_slot(doc, i - 2);
                 scanner::rv_editor_hover_api(
                     ty, slot,
-                    item.map(|e| (e.signature.clone(), e.summary.clone(), e.browser)),
+                    item.map(|e| (e.signature.clone(), api.summary(&name, e).clone(), e.browser)),
                     || api.fields.get(&name).map(|fields| scanner::RvList::new(fields.iter()
                         .map(|(label, ty)| (label.clone(), ty.clone())).collect())),
-                    || super::super::capabilities::describe(&name),
+                    || if item.is_none() || slot {
+                        let warning = api.warning(&name);
+                        (!warning.is_empty()).then(|| warning.to_owned())
+                    } else {
+                        super::super::capabilities::describe(&name)
+                    },
                 )
             } else {
                 None
@@ -1311,9 +1319,10 @@ pub(super) fn request(
                         text.push_str("\n\n");
                         text.push_str(&targets);
                     }
-                    if !item.summary.is_empty() {
+                    let summary = api.summary(&name, item);
+                    if !summary.is_empty() {
                         text.push_str("\n\n");
-                        text.push_str(&item.summary);
+                        text.push_str(summary);
                     }
                     if let Some(supported) = item.browser {
                         text.push_str(if supported {

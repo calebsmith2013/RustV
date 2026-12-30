@@ -2,11 +2,13 @@
 //! Signatures and fields travel with the native compiler. A matching
 //! manual can add descriptions without changing the types being checked.
 use super::{sdk, Result, Value};
-use std::collections::BTreeMap;
+use super::super::capabilities::Target;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Entry {
     pub signature: String,
-    pub summary: String,
+    summary: String,
+    checked_summary: std::cell::OnceCell<Option<String>>,
     pub params: Vec<String>,
     pub output: String,
     pub needs_await: bool,
@@ -20,15 +22,66 @@ pub(super) struct Catalog {
     pub traits: Vec<(&'static str, &'static str)>,
     pub enums: BTreeMap<String, Vec<&'static str>>,
     pub fields: BTreeMap<String, BTreeMap<String, String>>,
+    target: Option<Target>,
+    unavailable: BTreeMap<String, String>,
 }
 
 impl Catalog {
+    pub fn modules(&self) -> BTreeSet<&str> {
+        self.entries.keys().chain(self.types.keys()).chain(self.fields.keys())
+            .filter_map(|key| key.split_once('.').map(|(group, _)| group))
+            .chain(super::STANDARD_MODULES.iter().map(|&(group, _)| group)).collect()
+    }
+
+    // One snapshot per server, shared by SDK lookup and language features.
+    // A missing module covers every member. Supported modules can still
+    // have individual operations that need an optional provider.
+    pub fn restrictions(&self, target: Target, include_calls: bool) -> BTreeMap<String, String> {
+        let mut notes = BTreeMap::new();
+        for group in self.modules() {
+            let kind = if super::super::semantic_types::sdk_package(group) { "sdk" }
+                else if matches!(group, "lantern" | "engine" | "native") { "module" }
+                else { "std" };
+            if let Some(note) = target.check(kind, group) { notes.insert(group.to_owned(), note); }
+        }
+        let mut check = |name: &String| {
+            if warning(&notes, name).is_none() {
+                if let Some(note) = target.check("call", name) { notes.insert(name.clone(), note); }
+            }
+        };
+        self.types.keys().chain(self.fields.keys()).for_each(&mut check);
+        if include_calls { self.entries.keys().for_each(check); }
+        notes
+    }
+
+    // An interactive session rarely needs all four thousand operations.
+    // Check a call once when the editor requests its documentation.
+    pub fn summary<'a>(&self, key: &str, item: &'a Entry) -> &'a String {
+        let Some(target) = self.target else { return &item.summary; };
+        item.checked_summary.get_or_init(|| {
+            let mut note = warning(&self.unavailable, key).cloned().or_else(|| target.check("call", key))?;
+            if !item.summary.is_empty() {
+                note.push_str("\n\n");
+                note.push_str(&item.summary);
+            }
+            Some(note)
+        }).as_ref().unwrap_or(&item.summary)
+    }
+
+    pub fn warning(&self, name: &str) -> &str {
+        warning(&self.unavailable, name).map_or("", String::as_str)
+    }
+
     pub fn type_detail(&self, name: &str) -> Option<String> {
         if let Some(values) = self.enums.get(name) {
             return Some(format!("enum {name} {{ {} }}", values.join(", ")));
         }
         self.types.get(name).cloned()
     }
+}
+
+fn warning<'a>(notes: &'a BTreeMap<String, String>, name: &str) -> Option<&'a String> {
+    notes.get(name).or_else(|| notes.get(name.split_once('.')?.0))
 }
 
 pub(super) fn builtins() -> Catalog {
@@ -92,6 +145,7 @@ pub(super) fn builtins() -> Catalog {
                 params,
                 output: output.to_owned(),
                 summary: String::new(),
+                checked_summary: Default::default(),
                 browser: None,
             },
         );
@@ -124,7 +178,7 @@ fn describe(api: &mut Catalog, data: &Value) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn load() -> Catalog {
+pub(super) fn load(target: Option<Target>) -> Catalog {
     let mut api = builtins();
     if let Ok(manual) = sdk::manual() {
         let version = manual.field("version").and_then(Value::text);
@@ -136,6 +190,10 @@ pub(super) fn load() -> Catalog {
                 }
             }
         }
+    }
+    if let Some(target) = target {
+        api.target = Some(target);
+        api.unavailable = api.restrictions(target, false);
     }
     api
 }

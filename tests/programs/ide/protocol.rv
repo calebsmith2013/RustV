@@ -33,6 +33,13 @@ fn test_language_coordinates() -> result<unit> {
     ok(())
 }
 
+fn test_target_advice() {
+    let message="std demo is unavailable in the standalone SDK\n  = Use the full SDK.";
+    test.equal(target_advice(message+"\n\nManual description."),some("std demo is unavailable in the standalone SDK. Use the full SDK."));
+    test.equal(target_advice("An ordinary example\n  = value"),none::<text>());
+    test.equal(target_advice("An example\nvalue is unavailable in an expression\n  = x"),none::<text>());
+}
+
 fn test_completion_with_import() -> result<unit> {
     let data = json.parse("[{\"label\":\"trim\",\"detail\":\"text.trim\",\"additionalTextEdits\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"use std text;\\n\"}]},{\"label\":\"other\"}]")?;
     let source = "text.trail";

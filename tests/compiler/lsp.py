@@ -347,7 +347,7 @@ def check_receivers(complete):
     assert not at(wrapped + "fn f(http.Request other, Wrapper obj){ obj.other.@ }")
 
 
-def exercise(folder, *, manual=None, description=""):
+def exercise(folder, *, manual=None, description="", target=None):
     main = folder / "main.rv"
     day = folder / "day.rv"
     night = folder / "night.rv"
@@ -383,7 +383,8 @@ fn bonus() -> int { return 2; }
     env = os.environ.copy()
     if manual is not None:
         env["RUSTV_DOCS"] = str(manual)
-    proc = subprocess.Popen([driver, "lsp", "--stdio"], cwd=folder, env=env, stdin=subprocess.PIPE,
+    options = ["--for", target] if target else []
+    proc = subprocess.Popen([driver, "lsp", "--stdio", *options], cwd=folder, env=env, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def reader():
@@ -470,6 +471,37 @@ fn bonus() -> int { return 2; }
         hint = feature("signatureHelp", ",day.score", 1)
         assert hint["activeParameter"] == 1 and hint["signatures"][0]["parameters"] == [
             {"label": "list<T> items"}, {"label": "fn(T) -> U transform"}], hint
+        if target:
+            # A fixed target is reproducible even with no SDK files beside the compiler.
+            assert "unavailable" not in hover
+            def choices(word, pos):
+                return {item["label"]: item for item in feature("completion", word, pos)}
+
+            src = "fn main() { let value = bigdecimal.Rounding::HalfEven; }\n"
+            edit(2, src)
+            warning = "std bigdecimal is unavailable in the playground"
+            module = choices("bigdecimal", 3)["bigdecimal"]
+            assert warning in module["documentation"] and module["additionalTextEdits"], module
+            enum = choices("Rounding", 3)["Rounding"]
+            assert warning in enum["documentation"] and enum["additionalTextEdits"], enum
+            src = ("use std bigdecimal as b;\nuse std http as h;\n"
+                   "fn label(h.Request r) -> text { r.path }\n"
+                   "fn main() { let value = b.Rounding::HalfEven; let title = h.html_reply(200, \"\"); }\n")
+            edit(3, src)
+            assert warning in choices("bigdecimal", 4)["bigdecimal"]["documentation"]
+            variant = choices("HalfEven", 4)["HalfEven"]
+            assert warning in variant["documentation"] and variant["data"]["rustvSdkOwner"] == "bigdecimal.Rounding"
+            assert warning in feature("hover", "Rounding", 3)["contents"]["value"]
+            for word in ("Request", "path", "html_reply"):
+                entry = choices(word, 1)[word]
+                assert "std http is unavailable" in entry["documentation"], entry
+            assert "std http is unavailable" in feature("hover", "html_reply", 4)["contents"]["value"]
+            src = "struct Order(text path);\nfn label(Order r) -> text { r.path }\nfn main() {}\n"
+            edit(4, src)
+            local = choices("r.path", 3)["path"]
+            assert "unavailable" not in local.get("documentation", ""), local
+            shutdown()
+            return
         if manual is not None:
             assert hover == signature + "\n\nTargets include full, portable, sync, web, playground" + description, hover
             sample = """use std iter as it;
@@ -1644,6 +1676,7 @@ fn local(int site) { site.query(code); }
 with tempfile.TemporaryDirectory(prefix="RustV catalog ") as tmp:
     folder = Path(tmp).resolve()
     manual = folder / "manual"
+    exercise(folder, target="playground")
     exercise(folder, manual=manual)
     data = manual / "compiled/manual.js"
     data.parent.mkdir(parents=True)

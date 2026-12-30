@@ -48,7 +48,9 @@ fn stop_server(Service server) {
 fn init_service(path driver, Project p) -> result<Service> {
     let uri = json.encode_record(file_uri(p.root)?)?;
     let params = "{\"capabilities\":{},\"rootUri\":"+uri+"}";
-    let id = start_job(driver,["lsp","--stdio"],p.root,[],"rpc",lsp_message("initialize",params,1))?;
+    // The preview and Run command both build with this SDK. Keep live
+    // diagnostics and isolated edit checks on that same target.
+    let id = start_job(driver,["lsp","--stdio","--for","installed"],p.root,[],"rpc",lsp_message("initialize",params,1))?;
     ok(Service(id,false,false,false,false,CATALOG_QUERY,0,[],[],empty_problems(),no_query(),none(),no_suggestions()))
 }
 
@@ -104,7 +106,7 @@ fn sync_overlays(mut Service lsp, Workspace w, int now, bool flush) -> result<Se
             if let some(design) = lsp.design {
                 if list_contains(design.files.files,doc.name) {
                     if let ok(saved) = read_document(w.project.root,doc.name) {
-                        fs.replace_text(fs.join(design.folder.path,doc.name),saved.original)?;
+                        fs.replace_text(fs.join(design.files.root,doc.name),saved.original)?;
                     }
                 }
             }

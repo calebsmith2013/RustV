@@ -7,7 +7,7 @@
 | `rustv env` | [Save and line commands](env.rv), [full-screen fields](screen.rv) and [key decoding](keys.rv) |
 | `rustv mcp` | [Read-only tools and resources](mcp.rv) and [JSON-RPC session](rpc.rv) |
 
-The `rustv_api` tool returns an optional `example` for fieldless SDK enums in `names` and `query` results. It shows a complete RustV `match` over the declared choices. The original `prefix` results keep their name and signature format.
+The `rustv_api` tool returns an optional `example` for fieldless SDK enums in `names` and `query` results. It shows a complete RustV `match` over the declared choices. The optional `unavailable` field contains the installed compiler’s advice when a module or operation needs another SDK or component. The original `prefix` results keep their name and signature format.
 
 [Linux Studio kits](../../mk/ide.mk) also ship a prebuilt copy of the MCP program. The launcher selects the matching helper beside the compiler or builds from embedded sources. Each launch gets a new catalog and project selection.
 

@@ -98,9 +98,9 @@ fn mcp_info(text message, bool failed=false) {
 
 fn mcp_review_item(McpPick pick) -> McpItem {
     if pick.tool=="rustv_syntax" {
-        return McpItem(mcp_guide_title(pick.name),"Guide",pick.snapshot.body);
+        return McpItem(mcp_guide_title(pick.name),"Guide",pick.snapshot.body,false);
     }
-    McpItem(pick.name,"API",pick.snapshot.body)
+    McpItem(pick.name,"API",pick.snapshot.body,pick.unavailable)
 }
 
 fn mcp_selected(McpPanel panel) -> option<McpItem> {
@@ -206,8 +206,10 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
         let name=if guide { groups[i].1 } else { page.items[i].title };
         let detail=if guide { groups[i].2 } else { page.items[i].detail };
         set_value(id+"-name",name);
-        set_value(id+"-caption",detail);
-        show(id+"-caption",!api);
+        let blocked=!guide && page.items[i].unavailable;
+        set_value(id+"-caption",if blocked { "Unavailable in this SDK" } else { detail });
+        class(id+"-caption","warm-text",blocked);
+        show(id+"-caption",!api || blocked);
         let marked=review || is_some(mcp_picked(panel.picks,query.tool,if guide { groups[i].0 } else { name }));
         icon(id+"-face",if marked { "object-select-symbolic" } else if guide { "user-bookmarks-symbolic" }
             else if api { "text-editor-symbolic" } else { "preferences-system-symbolic" });
@@ -232,7 +234,10 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
             else { "Select this snapshot and keep searching   Ctrl+Space" });
         set_value("mcp-item",title);
         tip("mcp-item",title);
-        set_value("mcp-description",if review { entry.detail+"   ·   Selected snapshot" }
+        class("mcp-description","warm-text",entry.unavailable);
+        set_value("mcp-description",if entry.unavailable {
+                if review { "Unavailable in this SDK   ·   Selected snapshot" } else { "Unavailable in this SDK" }
+            } else if review { entry.detail+"   ·   Selected snapshot" }
             else if guide { entry.detail }
             else if api && text_contains(entry.body,"// Public fields") { "Installed SDK   ·   Record fields" }
             else if api { "Installed SDK signature" } else { "Name and status only" });

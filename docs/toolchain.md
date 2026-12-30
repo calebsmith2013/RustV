@@ -279,7 +279,7 @@ Choose one search mode per `rustv_api` call.
 | `{"query":"webapp query"}` | Find calls and types containing all one to six terms, ignoring ASCII case. Exact spelling ranks first. The default page has eight rows. |
 | `{"prefix":"webapp."}` | List calls starting with this case-sensitive prefix. The default page has 32 rows. |
 
-Both `names` and `query` return a signature, an `importLine` and a list of public `fields` for each match. For an SDK enum such as `webapp.Status`, the signature lists its fieldless variants in declaration order. An optional `example` shows how to match them using `webapp.Status::Found { … }`. Use the alias in place of `webapp` when the module has an alias. An empty import means the name is already available. Use `prefix` for the original name and signature format. The settings tool also accepts `prefix` with 32 rows by default.
+Both `names` and `query` return a signature, an `importLine` and a list of public `fields` for each match. For an SDK enum such as `webapp.Status`, the signature lists its fieldless variants in declaration order. An optional `example` shows how to match them using `webapp.Status::Found { … }`. Use the alias in place of `webapp` when the module has an alias. When a module or operation is unavailable in the installed SDK, `unavailable` carries the compiler’s explanation. An omitted warning means the compiler found no target restriction for that name. An empty import means the name needs no import. Use `prefix` for the original name and signature format. The settings tool also accepts `prefix` with 32 rows by default.
 
 For paged results, set `limit` between 1 and 64 and use `nextOffset` as the next `offset` until it is null. Clients can also read `rustv://language/quickstart` and, with a project, the first 64 names from `rustv://project/environment`.
 
@@ -713,6 +713,8 @@ The Linux developer kit includes [RustV Studio](studio.md). Run `rustv ide` from
 Enable inlay hints in your editor to display [inferred types](#inspect-inferred-types) beside bindings. Hover over a local variable to see its type where available. Hints use the current text of all open project files. While the checker finds an error, the editor suppresses hints for that snapshot.
 
 Start `rustv lsp --stdio` from an editor that supports the Language Server Protocol. Associate `.rv` files with the `rustv` language. The compiler reads local file URIs and UTF-16 positions. Open a project containing `main.rv`, `lib.rv` or `RustV.toml` to navigate between files. Standalone files work too.
+
+Use `rustv lsp --stdio --for installed` to check for unsupported imports and calls before building with this SDK. Target restrictions appear in completion documentation and hover help, as well as in live diagnostics and `rustv/checkEdit` results. The server keeps the original signatures and import edits so you can inspect code written for another target. Without `--for`, the language server checks the source independently of the installed components.
 
 Keep the SDK together when configuring the editor. The self-hosted compiler reads `RustV.toml` directly. Rename uses the compiler backend to check the edited project. If project symbols are missing or a rename fails, run `rustv doctor --quick` with the same executable your editor uses.
 

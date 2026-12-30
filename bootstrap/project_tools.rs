@@ -125,7 +125,7 @@ pub(super) fn run(server: bool, options: &[OsString]) -> Result<()> {
     // project scope for every process, including --no-project sessions.
     if server {
         let catalog = work.0.join("standard.json");
-        fs::write(&catalog, lsp::mcp_catalog()).map_err(|e| e.to_string())?;
+        fs::write(&catalog, lsp::mcp_catalog()?).map_err(|e| e.to_string())?;
         args = vec![
             catalog.into_os_string(),
             include_str!("../VERSION").trim().into(),

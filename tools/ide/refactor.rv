@@ -226,7 +226,7 @@ fn plan_tab(Studio s, text uri, list<Replacement> edits) -> result<PlannedTab> {
         if w.docs[i].original!=file.original { return err("Review changes on disk in "+name+" first."); }
         before=value("doc:"+name);
     } else if let some(design)=s.server.design {
-        if list_contains(design.files.files,name) && read_document(design.folder.path,name)?.original!=file.original {
+        if list_contains(design.files.files,name) && read_document(design.files.root,name)?.original!=file.original {
             return err("Restart the language server to reload the designer sources.");
         }
     }

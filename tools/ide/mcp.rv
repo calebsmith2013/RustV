@@ -12,8 +12,8 @@ const MCP_LIMIT=262144;
 
 eq struct McpQuery(text tool, text input, int offset);
 struct McpFeatures(bool ranked, bool exact, list<text> topics);
-struct McpItem(text title, text detail, text body);
-eq struct McpPick(text tool, text name, Reference snapshot);
+struct McpItem(text title, text detail, text body, bool unavailable);
+eq struct McpPick(text tool, text name, Reference snapshot, bool unavailable);
 struct McpPage(list<McpItem> items, int total, option<int> more);
 json struct McpSearch(text prefix, int offset, int limit);
 json struct McpLookup(text query, int offset, int limit);
@@ -322,7 +322,7 @@ fn mcp_highlight(text name, text query) -> (int,int) {
 fn mcp_api_item(json.Value record, text name, bool ranked) -> result<McpItem> {
     let bad="Malformed SDK entry.";
     let signature=option_ok_or(jtext(record,"/signature"),bad)?;
-    if !ranked { return ok(McpItem(name,signature,signature)); }
+    if !ranked { return ok(McpItem(name,signature,signature,false)); }
     let line=option_ok_or(jtext(record,"/importLine"),bad)?;
     let group=text.first_segment(name,".");
     let mut body="";
@@ -347,7 +347,16 @@ fn mcp_api_item(json.Value record, text name, bool ranked) -> result<McpItem> {
             body+="\n\n// Match a variant\n"+code;
         }
     }
-    ok(McpItem(name,signature,body))
+    if let some(unavailable)=json.get(record,"unavailable") {
+        let why=option_ok_or(json.text(unavailable),bad)?;
+        if text.trim(why)=="" || text.byte_len(why)>2048 || text_contains(why,"\0") || text_contains(why,"\r") {
+            return err(bad);
+        }
+        let message=if is_some(target_advice(why)) { text_replace(why,"\n  = ","\n") } else { why };
+        let warning="// "+text_replace(message,"\n","\n// ")+"\n\n";
+        return ok(McpItem(name,signature,warning+body,true));
+    }
+    ok(McpItem(name,signature,body,false))
 }
 
 // Every requested name must appear exactly once, in its own ordered
@@ -385,7 +394,7 @@ fn mcp_page(json.Value result, McpQuery query, bool ranked=false) -> result<McpP
         if jtext(data,"/topic")!=some(query.input) { return err(bad); }
         let guide=option_ok_or(jtext(data,"/guide"),bad)?;
         let example=option_ok_or(jtext(data,"/example"),bad)?;
-        return ok(McpPage([McpItem(query.input,guide,example)],1,none()));
+        return ok(McpPage([McpItem(query.input,guide,example,false)],1,none()));
     }
     let environment=query.tool=="project_environment";
     let total=option_ok_or(jint(data,"/total"),bad)?;
@@ -409,7 +418,7 @@ fn mcp_page(json.Value result, McpQuery query, bool ranked=false) -> result<McpP
             if !dotenv.valid_name(name) || !list_contains(["set","missing","empty"],state) { return err(bad); }
             let declared=option_ok_or(mcp_flag(record,"/inExample"),bad)?;
             let example=if declared { "Listed in .env.example" } else { "Absent from .env.example" };
-            push(items,McpItem(name,state+"   ·   "+example,name+"   ·   "+state+"\n"+example));
+            push(items,McpItem(name,state+"   ·   "+example,name+"   ·   "+state+"\n"+example,false));
         } else {
             push(items,mcp_api_item(record,name,mcp_ranked(query,ranked))?);
         }
@@ -466,7 +475,7 @@ fn mcp_toggle(mut list<McpPick> items, McpQuery query, McpItem item) -> result<l
     if size>131072 { return err("This reference exceeds the 128 KiB limit."); }
     for other in items { size+=text.byte_len(other.snapshot.body); }
     if size>524288 { return err("The selection exceeds 512 KiB. Remove a reference."); }
-    push(items,McpPick(query.tool,item.title,reference));
+    push(items,McpPick(query.tool,item.title,reference,item.unavailable));
     ok(items)
 }
 

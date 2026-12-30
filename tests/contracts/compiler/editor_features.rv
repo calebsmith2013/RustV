@@ -47,6 +47,8 @@ fn test_editor_api_hover() -> result<unit> {
         let entry = some((name,"use",some(true)));
         test.equal(editor_hover_api(none(),false,none(),|| none::<list<(text,text)>>(),|| none::<text>()),none::<text>());
         test.equal(editor_hover_api(some(name),false,none(),|| none::<list<(text,text)>>(),|| none::<text>()),some(name));
+        test.equal(editor_hover_api(some(name),false,none(),|| none::<list<(text,text)>>(),|| some("Unavailable")),
+            some(name+"\n\nUnavailable"));
         test.equal(editor_hover_api(some(name),true,entry,|| some([("a","text"),("b","int")]),|| none::<text>()),
             some(name+"\n\ntext a\nint b"));
         test.equal(editor_hover_api(some("record"),false,entry,|| none::<list<(text,text)>>(),|| some("linux")),

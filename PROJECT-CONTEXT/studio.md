@@ -61,7 +61,10 @@ both the editor and terminal on a desktop keyboard.
   the entire workspace edit and opens any missing tabs before applying
   spans. Recheck all affected buffers and disk versions at Apply. The
   designer uses a separate temporary package for analysis because its
-  sources are compiled independently from the generated app.
+  sources are compiled independently from the generated app. Keep the
+  TempDir guard alive and use `DesignSources.files.root` for all I/O and
+  URIs. The compiler canonicalizes unopened siblings. Run the desktop
+  suite with `TMPDIR` set to a directory symlink to exercise F12.
 - In `linux/editor.rv`, refresh the syntax class next to the edit before
   signaling a typed character or single Backspace. Highlighting normally
   waits for idle and can lag behind a quote or comment. Insert and delete
@@ -130,6 +133,12 @@ both the editor and terminal on a desktop keyboard.
   index. Selection follows the exact message, code and range. Let
   `server.rv` coalesce redraws at the end of a message batch. See
   `tests/programs/ide/problems.rv`, `problem_panel_checks` and `edit_checks`.
+- `server.rv` starts `lsp --stdio --for installed` because Run builds
+  with the selected SDK even for a loopback web app. This also checks
+  proposed edits against the installed profile. `mcp_api_item` shows
+  the same optional SDK warning in ranked results and shared previews.
+  Run `make check-ide-desktop` with a command kit and a full kit to
+  exercise the `bigdecimal.Rounding` lookup and proposed import.
 - `lint_runner.rv` schedules `rustv lint --json` independently of the LSP.
   The CLI reads saved sources. Drop warnings as soon as inputs become
   dirty, cancel the job on project switches and compare stamps in a worker

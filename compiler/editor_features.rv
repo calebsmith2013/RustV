@@ -49,6 +49,7 @@ fn editor_hover_api(option<text> record, bool type_slot,
     if let some(ty) = record {
         if is_none(item) || type_slot {
             let mut value = ty;
+            if let some(note) = capabilities() { text_append(value,"\n\n"+note); }
             if let some(rows) = fields() {
                 text_append(value,"\n");
                 for (name,field) in rows { text_append(value,"\n"+field+" "+name); }

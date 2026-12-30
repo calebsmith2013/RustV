@@ -40,7 +40,7 @@ pub(super) fn console_signatures() -> String {
 
 // Pass only the embedded public catalog to the RustV MCP process. Use
 // the compiler's package registry so SDK imports stay in sync.
-pub(super) fn mcp_catalog() -> String {
+pub(super) fn mcp_catalog() -> Result<String> {
     let api = catalog::builtins();
     let types = api.types.keys()
         .map(|key| format!("{}:{}", quote(key), quote(&api.type_detail(key).unwrap())))
@@ -49,12 +49,15 @@ pub(super) fn mcp_catalog() -> String {
         let rows = members.iter().map(|(field, ty)| quote(&format!("{ty} {field}"))).collect::<Vec<_>>();
         format!("{}:[{}]", quote(key), rows.join(","))
     }).collect::<Vec<_>>();
-    let groups: std::collections::BTreeSet<_> = api.entries.keys().chain(api.types.keys())
-        .filter_map(|key| key.split_once('.').map(|(group, _)| group)).collect();
-    let packages = groups.into_iter().filter(|group| super::semantic_types::sdk_package(group))
+    // Supply public diagnostics, never kit paths or library manifests.
+    let packages = api.modules().into_iter().filter(|group| super::semantic_types::sdk_package(group))
         .map(quote).collect::<Vec<_>>();
-    format!(r#"{{"signatures":{},"types":{{{}}},"fields":{{{}}},"packages":[{}]}}"#,
-        signatures(&api), types.join(","), fields.join(","), packages.join(","))
+    let notes = api.restrictions(super::capabilities::Target::named("installed")?, true)
+        .into_iter().map(|(key, note)| format!("{}:{}", quote(&key), quote(&note)))
+        .collect::<Vec<_>>();
+    Ok(format!(r#"{{"signatures":{},"types":{{{}}},"fields":{{{}}},"packages":[{}],"unavailable":{{{}}}}}"#,
+        signatures(&api), types.join(","), fields.join(","), packages.join(","),
+        notes.join(",")))
 }
 
 pub(super) fn document(args: &[OsString]) -> Result<()> {
@@ -268,7 +271,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
                 features::actions(buffer, &params, checker.published(uri))
             }),
             Action::v_Feature(method) => {
-                let api = catalog.get_or_insert_with(catalog::load);
+                let api = catalog.get_or_insert_with(|| catalog::load(target));
                 feature(&method, &params, &open, api, &mut hints, &mut documents)
             }
         };
@@ -383,7 +386,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
             | "textDocument/completion"
             | "textDocument/signatureHelp"
             | "textDocument/formatting" => {
-                let api = catalog.get_or_insert_with(catalog::load);
+                let api = catalog.get_or_insert_with(|| catalog::load(target));
                 feature(method, params, &open, api, &mut hints, &mut documents)
             }
             _ => {

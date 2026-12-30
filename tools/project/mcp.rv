@@ -7,11 +7,11 @@ use std io;
 use std json;
 use std text;
 
-json struct SdkIndex(map<text,text> signatures, map<text,text> types, map<text,list<text>> fields, list<text> packages);
+json struct SdkIndex(map<text,text> signatures, map<text,text> types, map<text,list<text>> fields, list<text> packages, map<text,text> unavailable);
 struct SearchName(text name, text folded);
 struct Catalog(text version, bool project, list<text> calls, list<SearchName> names, SdkIndex sdk);
 ord struct CatalogMatch(int rank, text name);
-json sparse struct ApiItem(text name, text signature, text importLine, list<text> fields, option<text> example);
+json sparse struct ApiItem(text name, text signature, text importLine, list<text> fields, option<text> example, option<text> unavailable);
 json struct ApiPage(int total, int offset, option<int> nextOffset, list<ApiItem> matches);
 json struct ApiBatch(list<ApiItem> matches, list<text> missing);
 json struct ToolHints(bool readOnlyHint, bool destructiveHint, bool openWorldHint);
@@ -83,7 +83,7 @@ fn tool_list(bool project) -> result<json.Value> {
     let topics = json.parse("{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\",\"enum\":[\"basics\",\"errors\",\"projects\",\"environment\",\"testing\",\"web\",\"collections\"]}},\"additionalProperties\":false}")?;
     let mut definitions = [
         ToolDefinition("rustv_syntax", "Get a compact RustV guide and runnable example. Use web for query parsing and HTML, collections for lists and maps.", topics, hints),
-        ToolDefinition("rustv_api", "Read SDK signatures, imports, public fields and enum match examples. Prefer names for 1–8 exact names in one call. Use query for discovery, e.g. webapp query or trim (8 results). Use prefix for case-sensitive calls only (32). Follow nextOffset for more search results.", api, hints)
+        ToolDefinition("rustv_api", "Read SDK signatures, imports, public fields and enum match examples. Avoid entries marked unavailable on this SDK. Prefer names for 1–8 exact names in one call. Use query for discovery, e.g. webapp query or trim (8 results). Use prefix for case-sensitive calls only (32). Follow nextOffset for more search results.", api, hints)
     ];
     if project {
         push(definitions, ToolDefinition("project_environment",
@@ -178,7 +178,9 @@ fn api_item(SdkIndex sdk, text name) -> ApiItem {
     let signature=if let some(call)=map_get(sdk.signatures,name) { call }
         else { option_unwrap_or(map_get(sdk.types,name),name) };
     let fields=option_unwrap_or(map_get(sdk.fields,name),[]);
-    ApiItem(name,signature,api_import(name,sdk.packages),fields,enum_example(name,signature))
+    let issue=if let some(note)=map_get(sdk.unavailable,name) { some(note) }
+        else { map_get(sdk.unavailable,text.first_segment(name,".")) };
+    ApiItem(name,signature,api_import(name,sdk.packages),fields,enum_example(name,signature),issue)
 }
 
 // Exact lookups are ordered, bounded and independent of search ranking.

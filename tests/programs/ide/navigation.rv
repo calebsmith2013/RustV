@@ -144,6 +144,9 @@ fn test_designer_source_mapping() -> result<unit> {
     let design=design_folder(p)?;
     let name="designer/model.rv";
     let uri=analysis_uri(p,some(design),name)?;
+    let resolved=fs.canonical(fs.join(design.folder.path,name))?;
+    test.equal(uri,file_uri(resolved)?);
+    test.equal(editor_member(p,some(design),file_uri(resolved)?),some(name));
     test.expect(uri!=file_uri(fs.join(p.root,name))?,"private package");
     test.equal(editor_member(p,some(design),uri),some(name));
     test.equal(analysis_uri(p,some(design),"main.rv")?,file_uri(fs.join(p.root,"main.rv"))?);

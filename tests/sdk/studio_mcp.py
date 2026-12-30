@@ -61,7 +61,7 @@ def verify_worker(kit):
             dict(method="notifications/initialized"),
             dict(id=2, method="tools/list"),
             dict(id=3, method="tools/call", params=dict(name="rustv_api", arguments=dict(
-                names=["http.Request", "webapp.query"]))),
+                names=["http.Request", "webapp.query", "http.listen_tls", "bigdecimal.Rounding"]))),
         ]
         enums, examples = enum_batches()
         calls.extend(examples)
@@ -80,9 +80,28 @@ def verify_worker(kit):
             tools = [tool["name"] for tool in rows[1]["result"]["tools"]]
             assert ("project_environment" in tools) == scoped
             entries = rows[2]["result"]["structuredContent"]["matches"]
-            assert [hit["name"] for hit in entries] == ["http.Request", "webapp.query"]
+            assert [hit["name"] for hit in entries] == calls[3]["params"]["arguments"]["names"]
+            assert all("unavailable" not in hit for hit in entries)
             if not scoped:
                 check_examples(enums, rows[3:], moved, project, env)
+        # The same worker must reflect the current compiler's installed
+        # profile for both a missing module and a blocked member.
+        modules = moved / "standalone.modules"
+        modules.write_text("http\nwebapp\n")
+        response = run("--no-project")
+        assert not response.returncode, response.stderr
+        assert str(root) not in response.stdout
+        entries = json.loads(response.stdout.splitlines()[2])["result"]["structuredContent"]["matches"]
+        assert all("unavailable" not in hit for hit in entries[:2])
+        assert "http.listen_tls is unavailable" in entries[2]["unavailable"]
+        warning = entries[3]["unavailable"]
+        assert "std bigdecimal is unavailable" in warning
+        probe = project / "probe.rv"
+        probe.write_text("use std bigdecimal;\nfn main() {}\n")
+        result = subprocess.run([moved / "rustv1", "check", "--fast", "--for", "installed", probe],
+                                cwd=project, env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode and warning in result.stderr, result.stderr
+        modules.unlink()
         # There are no libraries or Rust compiler in the isolated copy.
         # Falling back to embedded sources must fail before serving data.
         receipt = moved / "rustv-mcp.sha256"

@@ -2157,10 +2157,19 @@ fn mcp_block_checks(mut Studio s, path tmp) -> result<Studio> {
     ok(s)
 }
 
+// The same assertions cover a command-only SDK and a full SDK. Choose a
+// real library present in the catalog that the command kit can omit.
+fn lacks_bigdecimal(path driver) -> result<bool> {
+    let modules=fs.join(option_unwrap_or(fs.parent(driver),path(".")),"standalone.modules");
+    if !fs.entry_exists(modules)? { return ok(false); }
+    ok(!list_contains(text.lines(fs.read_text_bounded(modules,65536)?),"bigdecimal"))
+}
+
 fn mcp_completion_owners(mut Studio s) -> result<Studio> {
     let id="doc:main.rv";
     for (prefix,kind,name,proof) in [
         ("use std webapp as site; fn main(){site.Status::noT","variant","webapp.Status","webapp.Status::MethodNotAllowed"),
+        ("use std bigdecimal as b; fn main(){b.Rounding::haLfe","variant","bigdecimal.Rounding","bigdecimal.Rounding::HalfEven"),
         ("use std multipart; fn file(multipart.Batch b){b.pieces[0].part.fil","field","multipart.Part","option<text> filename")
     ] {
         let source=prefix+"}";
@@ -2174,7 +2183,13 @@ fn mcp_completion_owners(mut Studio s) -> result<Studio> {
         if list_len(active.matches)!=1 || value("suggest-pick:0-kind")!=kind || !visible("lookup-sdk") {
             return err("Missing SDK suggestion or owner for "+name);
         }
+        let warning="std bigdecimal is unavailable";
+        let missing=name=="bigdecimal.Rounding" && lacks_bigdecimal(s.driver)?;
+        if text_contains(value("suggest-doc"),warning)!=missing { return err("Wrong SDK warning in the suggestion."); }
         s=wait_mcp(dispatch(s,"lookup-sdk","")?)?;
+        if text_contains(value("mcp-source"),warning)!=missing ||
+            (value("mcp-description")=="Unavailable in this SDK")!=missing ||
+            visible("mcp-pick:0-caption")!=missing { return err("Wrong SDK warning in MCP."); }
         if value("mcp-item")!=name || !text_contains(value("mcp-source"),proof) || value(id)!=source {
             return err("The highlighted "+kind+" did not open its SDK declaration.");
         }
@@ -2249,6 +2264,12 @@ fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {
     s=wait_mcp(dispatch(s,"filter:mcp-query","")?)?;
     if value("mcp-item")!="http.Request" || !text_contains(value("mcp-source"),"use std http;") ||
         !text_contains(value("mcp-source"),"text query") { return err("Missing SDK record import or fields."); }
+    set_value("mcp-query","bigdecimal.Rounding");
+    s=wait_mcp(dispatch(s,"filter:mcp-query","")?)?;
+    if value("mcp-item")!="bigdecimal.Rounding" || !text_contains(value("mcp-source"),"bigdecimal.Rounding::HalfEven") ||
+        text_contains(value("mcp-source"),"std bigdecimal is unavailable")!=lacks_bigdecimal(s.driver)? {
+        return err("MCP did not describe the installed SDK.");
+    }
     set_value("mcp-query","webapp QUER");
     s=wait_mcp(dispatch(s,"filter:mcp-query","")?)?;
     if value("mcp-item")!="webapp.query" || !text_contains(value("mcp-source"),"use std webapp;") {
@@ -2343,6 +2364,18 @@ fn proposal_check_tests(mut Studio s, path tmp) -> result<Studio> {
         s=pump(s,75)?;
         if time.monotonic_ms()>stop { return err("Missing edit check service."); }
     }
+    let missing=lacks_bigdecimal(s.driver)?;
+    let addition=Change("use local helper;","use std bigdecimal;\nuse local helper;");
+    s.chat.shared=[SharedFile("main.rv",original)];
+    s.chat.changes=[validate_edits(original,Proposal("Check an SDK import",[addition]))?];
+    s=dispatch(s,"inspect-edit","")?;
+    s=pump(s,120)?;
+    s=wait_edit_check(dispatch(s,"revision-check","")?,if missing { "errors" } else { "passed" })?;
+    if text_contains(value("revision-body"),"std bigdecimal is unavailable")!=missing || value("doc:main.rv")!=original {
+        return err("The edit check and installed SDK disagree.");
+    }
+    s=dispatch(s,"revision-close","")?;
+    print("ok  MCP and proposed imports agree with the installed SDK");
     let first=Change("10","12");
     let second=Change("helper.value()","helper.absent()");
     let edit=validate_edits(original,Proposal("Update the welcome", [first,second]))?;
