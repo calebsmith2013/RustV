@@ -31,13 +31,7 @@ impl Trace {
     // source ranges for the callback body and every expression after it.
     pub(super) fn resolve_inputs(&mut self, inputs: &super::semantic_types::Inputs) {
         for fragment in &mut self.pending {
-            let mut edits = Vec::new();
-            inputs.apply(&mut fragment.rendered, |at, shift| edits.push((at, shift)));
-            if edits.is_empty() { continue; }
-            let adjust = |pos: usize| {
-                let i = edits.partition_point(|&(end, _)| end <= pos);
-                if i > 0 { pos.saturating_add_signed(edits[i - 1].1) } else { pos }
-            };
+            let Some(adjust) = inputs.apply(&mut fragment.rendered) else { continue; };
             for span in &mut fragment.spans {
                 span.generated = adjust(span.generated.start)..adjust(span.generated.end);
             }

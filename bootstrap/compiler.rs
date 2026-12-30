@@ -1102,7 +1102,7 @@ fn compile_file(
     }
     let mut items = items;
     if !parser.closure_inputs.is_empty() {
-        parser.closure_inputs.apply(&mut items, |_, _| {});
+        let _ = parser.closure_inputs.apply(&mut items);
         if let Some(trace) = &mut parser.trace {
             trace.resolve_inputs(&parser.closure_inputs);
         }

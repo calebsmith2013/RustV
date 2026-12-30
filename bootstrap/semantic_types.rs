@@ -9,6 +9,10 @@ use super::scanner::{rv_TypeCatalog as Catalog, rv_TypeEntry as Entry, RvList};
 use super::obligations::{bounds, Rules};
 use std::collections::{HashMap, HashSet};
 
+#[cfg(rv_scanner)]
+#[path = "closure_bindings.rs"]
+mod closure_types;
+#[cfg(not(rv_scanner))]
 #[path = "closure_types.rs"]
 mod closure_types;
 pub(super) use closure_types::Inputs;

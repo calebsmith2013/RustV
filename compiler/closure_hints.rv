@@ -62,3 +62,67 @@ fn closure_inputs(list<int> arguments, bool synchronous, mut int budget, TypeCat
     }
     values
 }
+
+// Literal contents are escaped before lowering, so raw NUL markers cannot
+// collide with a source name, string or path. Argument order can change
+// after registration, and one input may appear in several trace fragments.
+struct ClosureRequest(int id, list<text> patterns, bool tupled, bool synchronous);
+
+fn register_closure(mut list<ClosureRequest> requests, ClosureRequest request) -> (list<ClosureRequest>,text) {
+    if list_len(request.patterns)==0 {
+        return (requests,if request.tupled { "()" } else { "" });
+    }
+    let marker = "\0rv_args"+int_text(list_len(requests))+"\0";
+    push(requests,request);
+    (requests,marker)
+}
+
+fn closure_results(list<ClosureRequest> requests, TypeCatalog catalog, fn(int) -> list<int> arguments,
+                   fn(int) -> option<ClosureShape> inspect, fn(int,int) -> int child,
+                   fn(text) -> bool exported) -> list<text> {
+    [for request in requests {
+        let hints = closure_inputs(arguments(request.id),request.synchronous,256,catalog,inspect,child,exported);
+        closure_signature(request.patterns,hints,request.tupled)
+    }]
+}
+
+// Record the original and replacement byte ends. Both are absolute, so
+// the mapping handles shrinking and growing substitutions without signed
+// arithmetic. An incomplete marker leaves the rest of the source intact.
+fn patch_closures(text source, list<text> resolved) -> (text,list<(int,int)>) {
+    let mut edits = list<(int,int)>();
+    let prefix = "\0rv_args";
+    let parts = text_split(source,prefix);
+    let mut code = parts[0];
+    let mut at = utf8.byte_len(code);
+    for i in 1..list_len(parts) {
+        let part = parts[i];
+        let some(end) = utf8.find(part,"\0") else { break; };
+        let some(index) = utf8.parse_u64(part[..end]) else { break; };
+        if index>=list_len(resolved) { break; }
+        text_append(code,resolved[index]);
+        at+=utf8.byte_len(prefix)+end+1;
+        push(edits,(at,utf8.byte_len(code)));
+        text_append(code,part[end+1..]);
+        at+=utf8.byte_len(part)-end-1;
+    }
+    text_append(code,source[at..]);
+    (code,edits)
+}
+
+// Edits describe the generated code before any substitutions. Use the
+// last replacement ending at or before the original span boundary.
+fn closure_position(list<(int,int)> edits, int pos) -> int {
+    let mut lo=0;
+    let mut hi=list_len(edits);
+    while lo<hi {
+        let mid=lo+(hi-lo)/2;
+        if edits[mid].0<=pos { lo=mid+1; }
+        else { hi=mid; }
+    }
+    if lo==0 { return pos; }
+    let (before,after)=edits[lo-1];
+    let tail=pos-before;
+    if 18446744073709551615-after<tail { return 18446744073709551615; }
+    after+tail
+}

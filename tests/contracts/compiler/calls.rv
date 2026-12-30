@@ -318,3 +318,47 @@ fn test_closure_inputs() -> result<unit> {
         ok(())
     })
 }
+
+fn test_closure_patches() -> result<unit> {
+    trials(|n| {
+        let label = "x"+int_text(n);
+        let requests = list<ClosureRequest>();
+        for grouped in [false,true] {
+            let (empty,words) = register_closure(requests,ClosureRequest(0,[],grouped,false));
+            test.equal(list_len(empty),0);
+            test.equal(words,if grouped { "()" } else { "" });
+        }
+        let (one,a) = register_closure(requests,ClosureRequest(8,[label],false,false));
+        let (two,b) = register_closure(one,ClosureRequest(9,["arg"],true,true));
+        test.equal((a,b),("\0rv_args0\0","\0rv_args1\0"));
+        let rows = closure_results(two,type_catalog(),|id| [id],|id| {
+            some(ClosureShape(id,if id==8 { "int" } else { "text" },0,none::<text>()))
+        },|id,i| 0,|name| false);
+        test.equal(rows,[label+": u64","(arg,): (String,)"]);
+        let code = "λ"+b+":"+a+a+"!";
+        let (rendered,edits) = patch_closures(code,rows);
+        test.equal(rendered,"λ"+rows[1]+":"+rows[0]+rows[0]+"!");
+        test.equal(list_len(edits),3);
+        test.equal(edits[0],(12,19));
+        test.equal(closure_position(edits,11),11);
+        test.equal(closure_position(edits,12),19);
+        test.equal(closure_position(edits,13),20);
+        test.equal(closure_position(edits,34),20+2*(text.byte_len(label)+5)+1);
+        for (old,next) in edits {
+            test.equal(closure_position(edits,old),next);
+            test.equal(closure_position(edits,old+1),next+1);
+        }
+        test.equal(closure_position([(1,3)],MAX_INT),MAX_INT);
+        let (short,shift) = patch_closures(a+"rest",["x"]);
+        test.equal((short,shift),("xrest",[(10,1)]));
+        for bad in ["\0rv_args","\0rv_argsq\0","\0rv_args2\0","\0rv_args18446744073709551616\0"] {
+            let (partial,seen) = patch_closures(a+bad,rows);
+            test.equal(partial,rows[0]+bad);
+            test.equal(list_len(seen),1);
+        }
+        let (literal,unchanged) = patch_closures("word",rows);
+        test.equal(literal,"word");
+        test.equal(list_len(unchanged),0);
+        ok(())
+    })
+}

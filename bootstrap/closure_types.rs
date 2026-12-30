@@ -3,7 +3,6 @@
 //! During parsing a closure may precede the only call that reveals its type.
 use super::super::inference::{root, Graph, Id};
 use super::{standard, Model};
-#[cfg(not(rv_scanner))]
 use {super::super::parser::tuple_code, std::fmt::Write};
 
 struct Pending {
@@ -53,33 +52,12 @@ impl Inputs {
             let Some(("fn", [args @ .., _])) = graph.parts(id) else {
                 unreachable!()
             };
-            #[cfg(rv_scanner)]
-            {
-                use super::super::scanner::{rv_closure_inputs, rv_closure_signature, rv_ClosureShape, RvList};
-                let inputs = rv_closure_inputs(
-                    RvList::new(args.to_vec()), synchronous, 256, model.catalog().clone(),
-                    |id| {
-                        let id = root(links, id);
-                        let (name, fields) = graph.parts(id)?;
-                        Some(rv_ClosureShape {
-                            p_root: id, p_name: name.into(), p_count: fields.len() as u64,
-                            p_parameter: graph.parameter_name(id).map(str::to_owned),
-                        })
-                    },
-                    |id, i| graph.parts(id).unwrap().1[i as usize],
-                    |name| standard::fields(&name).is_some(),
-                );
-                self.resolved.push(rv_closure_signature(RvList::new(patterns), inputs, tupled));
-            }
-            #[cfg(not(rv_scanner))]
-            {
-                let mut budget = 256;
-                let inputs = args
-                    .iter()
-                    .map(|&ty| model.input_hint(graph, links, ty, synchronous, &mut budget))
-                    .collect();
-                self.resolved.push(signature(patterns, inputs, tupled));
-            }
+            let mut budget = 256;
+            let inputs = args
+                .iter()
+                .map(|&ty| model.input_hint(graph, links, ty, synchronous, &mut budget))
+                .collect();
+            self.resolved.push(signature(patterns, inputs, tupled));
         }
     }
 
@@ -90,10 +68,9 @@ impl Inputs {
     // A callback can be nested or emitted in named argument order. Walk the
     // generated fragment once and report the cumulative byte shift after
     // each substitution for the source diagnostic table.
-    pub(crate) fn apply(&self, text: &mut String, mut offset: impl FnMut(usize, isize)) {
-        if self.is_empty() || !text.contains('\0') {
-            return;
-        }
+    pub(crate) fn apply(&self, text: &mut String) -> Option<impl Fn(usize) -> usize> {
+        if self.is_empty() || !text.contains('\0') { return None; }
+        let mut edits = Vec::new();
         let mut next = String::with_capacity(text.len());
         let mut tail = text.as_str();
         while let Some((prefix, rest)) = tail.split_once("\0rv_args") {
@@ -111,14 +88,18 @@ impl Inputs {
             next.push_str(value);
             tail = suffix;
             let at = text.len() - tail.len();
-            offset(at, next.len() as isize - at as isize);
+            edits.push((at, next.len() as isize - at as isize));
         }
         next.push_str(tail);
         *text = next;
+        if edits.is_empty() { return None; }
+        Some(move |pos: usize| {
+            let i = edits.partition_point(|&(end, _)| end <= pos);
+            if i > 0 { pos.saturating_add_signed(edits[i - 1].1) } else { pos }
+        })
     }
 }
 
-#[cfg(not(rv_scanner))]
 impl Model {
     fn input_hint(
         &self,
@@ -171,7 +152,6 @@ impl Model {
     }
 }
 
-#[cfg(not(rv_scanner))]
 fn signature(patterns: Vec<String>, inputs: Vec<String>, tupled: bool) -> String {
     if patterns.len() != inputs.len() {
         return if tupled { tuple_code(patterns) } else { patterns.join(",") };
@@ -196,7 +176,6 @@ fn signature(patterns: Vec<String>, inputs: Vec<String>, tupled: bool) -> String
         .join(",")
 }
 
-#[cfg(not(rv_scanner))]
 fn input(name: &str, known: String, mut fields: Vec<String>, synchronous: bool) -> String {
     let base = match name {
         "tuple" => return tuple_code(fields),
