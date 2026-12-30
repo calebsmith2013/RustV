@@ -21,7 +21,7 @@ fn editor_error(text id, int code, text message) -> text {
 
 eq enum EditorAction {
     Ignore, Exit(bool), Notify(text), Reject(int,text),
-    Initialize, Shutdown, Workspace, Actions, Feature(text)
+    Initialize, Shutdown, Workspace, Actions, CheckEdit, Feature(text)
 }
 
 // Notifications have no ID and generate no response. Exit is legal even
@@ -47,6 +47,7 @@ fn editor_command(text method, bool request, bool initialized, bool shutdown) ->
         "shutdown" { EditorAction::Shutdown }
         "workspace/symbol" { EditorAction::Workspace }
         "textDocument/codeAction" { EditorAction::Actions }
+        "rustv/checkEdit" { EditorAction::CheckEdit }
         "textDocument/prepareRename" | "textDocument/rename" | "textDocument/documentHighlight" |
         "textDocument/inlayHint" | "textDocument/hover" | "textDocument/definition" |
         "textDocument/references" | "textDocument/documentSymbol" | "textDocument/completion" |

@@ -284,8 +284,7 @@ impl Drop for Frontend {
     }
 }
 
-fn check(index: &mut Index, frontend: &mut Option<Frontend>, reports: &mut Reports,
-         target: Option<Target>) -> Result<()> {
+fn needs_full_check(index: &Index, target: Option<Target>) -> bool {
     // Standard packages travel in the same catalog as the editor. Keep
     // custom packages on the full check path and never start Cargo here.
     #[cfg(rv_scanner)]
@@ -304,7 +303,12 @@ fn check(index: &mut Index, frontend: &mut Option<Frontend>, reports: &mut Repor
                     || words[1] == "sdk" && !super::super::semantic_types::sdk_package(&words[2]))
         })
     });
-    if separate {
+    separate
+}
+
+fn check(index: &mut Index, frontend: &mut Option<Frontend>, reports: &mut Reports,
+         target: Option<Target>) -> Result<()> {
+    if needs_full_check(index, target) {
         // Errors can be in any other file in the same project.
         for doc in index.files.values_mut() { doc.scan(); }
         collect(
@@ -629,5 +633,125 @@ impl Drop for Checker {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+// Edit reviews run on demand, independently of the live diagnostics
+// worker. The worker owns a single request and one bounded queue slot.
+// It never updates published diagnostics, hints or open documents.
+struct EditCheck {
+    id: String,
+    path: PathBuf,
+    proposed: String,
+    open: Buffers,
+}
+
+#[derive(Default)]
+pub(super) struct EditChecks {
+    worker: Option<(std::sync::mpsc::SyncSender<EditCheck>, std::thread::JoinHandle<()>)>,
+}
+
+impl EditChecks {
+    pub(super) fn submit(&mut self, id: &str, params: &json::Value, open: &Buffers,
+                         target: Option<Target>) -> Result<()> {
+        let (doc, uri, path) = super::file(params)?;
+        let version = doc.field("version")?.uint()?;
+        let proposed = params.field("text")?.text()?;
+        let Some(buffer) = open.get(&path).filter(|b| b.uri == uri) else {
+            return Err("open the RustV document before checking an edit".into());
+        };
+        if buffer.version != version {
+            return Err("the document changed before the edit check".into());
+        }
+        if open.values().map(|b| b.text.len()).sum::<usize>() > LIMIT {
+            return Err("editor project exceeds 64 MiB".into());
+        }
+        if self.worker.is_none() {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<EditCheck>(1);
+            let join = std::thread::Builder::new().name("rustv-edit-check".into()).spawn(move || {
+                for task in rx {
+                    let result = task.run(target);
+                    #[cfg(rv_scanner)]
+                    let sent = protocol::send(&scanner::rv_editor_reply(task.id, result));
+                    #[cfg(not(rv_scanner))]
+                    let sent = match result {
+                        Ok(value) => super::answer(&task.id, &format!(r#""result":{value}"#)),
+                        Err(e) => super::error(&task.id, -32602, &e),
+                    };
+                    if sent.is_err() { break; }
+                }
+            }).map_err(|e| e.to_string())?;
+            self.worker = Some((tx, join));
+        }
+        self.worker.as_ref().unwrap().0.try_send(EditCheck {
+            id: id.to_owned(), path, proposed: proposed.to_owned(), open: open.clone(),
+        }).map_err(|_| "an edit check is still pending, try again shortly".into())
+    }
+
+    pub(super) fn stop(&mut self) {
+        if let Some((tx, worker)) = self.worker.take() {
+            drop(tx);
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for EditChecks {
+    fn drop(&mut self) { self.stop(); }
+}
+
+impl EditCheck {
+    fn run(&self, target: Option<Target>) -> Result<String> {
+        // Discover packages and read disk once. A dependency cannot
+        // change between the two checks. Only the selected overlay differs.
+        let mut index = Index::for_check(&self.path, &self.open, &mut BTreeMap::new(), false);
+        if !index.owned.contains(&self.path) || !index.paths.contains(&self.path) {
+            return Err("the edit is outside a complete project snapshot".into());
+        }
+        let original = &self.open[&self.path];
+        let version = original.version;
+        let files = index.paths.len();
+        let mut frontend = Frontend::start(target)?;
+        let before = preview_report(&index, &mut frontend)?;
+        let proposal = super::index::Document::check_imports(original.uri.clone(), self.proposed.clone());
+        index.files.insert(self.path.clone(), proposal);
+        let after = preview_report(&index, &mut frontend)?;
+        Ok(format!(r#"{{"version":{version},"files":{files},"before":{before},"after":{after}}}"#))
+    }
+}
+
+fn preview_report(index: &Index, frontend: &mut Frontend) -> Result<String> {
+    // Preview is strictly a frontend operation, even for a proposal
+    // that tries to introduce a new native package.
+    if needs_full_check(index, None) {
+        return Err("use the project check for custom native packages".into());
+    }
+    let result = match frontend.request(&encode(index)?) {
+        Ok(value) => value,
+        Err(e) => {
+            let _ = frontend.child.kill();
+            return Err(e);
+        }
+    };
+    let mut reports = Reports::new();
+    collect_source(index, &result, &mut reports)?;
+    let total: usize = reports.values().map(|(_, errors)| errors.len()).sum();
+    if total == 0 && !result.field("errors")?.text()?.is_empty() {
+        return Err("the compiler reported an error without a source location".into());
+    }
+    let mut rows = reports.iter().flat_map(|(uri, (_, errors))| errors.iter().map(move |e| (uri, e)));
+    #[cfg(rv_scanner)]
+    return Ok(scanner::rv_editor_edit_report(total as u64,
+        || rows.next().map(|(uri, error)| (uri.clone(), error.clone()))));
+    #[cfg(not(rv_scanner))]
+    {
+        let mut items = String::new();
+        for (uri, error) in rows.by_ref().take(64) {
+            let comma = if items.is_empty() { "" } else { "," };
+            let row = format!(r#"{comma}{{"uri":{},"diagnostic":{error}}}"#, protocol::quote(uri));
+            if items.len() + row.len() > 256 * 1024 { break; }
+            items.push_str(&row);
+        }
+        Ok(format!(r#"{{"total":{total},"items":[{items}]}}"#))
     }
 }

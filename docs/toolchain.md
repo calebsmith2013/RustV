@@ -716,6 +716,14 @@ Keep the SDK together when configuring the editor. The self-hosted compiler read
 
 Type a dot after a module name, a record or one of its fields to see available members. Type `::` after an enum name, including an explicit type such as `Status::<int>`, to list its variants. Completion ignores ASCII case. A list of `http.Request` values offers request fields after `requests[0].` or `list_get(requests, 0)?.`. Choosing `webapp` after `webap` in an expression or `trim` after `text.` can add the missing import for you. Choose `parse_int` after `int.pa` to replace the entire expression. At the start of an argument, completion suggests unused parameter names from the function or method and inserts the colon.
 
+Clients that detect `capabilities.experimental.rustvCheckEdit` can call `rustv/checkEdit` before applying a change. Send the open document’s URI and version and the full proposed text. For example, the request parameters for version 3 of a file are
+
+```json
+{"textDocument":{"uri":"file:///work/app/main.rv","version":3},"text":"fn main() { print(\"Hello\"); }\n"}
+```
+
+The response includes `version`, the number of `files` checked and reports named `before` and `after`. Each report has a `total` and up to 64 `items` containing `uri` and a standard LSP `diagnostic`. The server limits each list to 256 KiB. Use `total` to detect omitted errors. The compiler frontend checks the same project snapshot twice with one changed buffer. The request never publishes diagnostics, writes files or runs the program. It requires a current open version and a complete project snapshot. Custom native packages need the normal project check.
+
 In an annotation, typing a dot after a library name suggests [types](language.md#library-types) with their bounds and default arguments. Hover over a record type to inspect its fields. Hover over a call to see its signature. The compiler includes parameter names, return types and record fields for standard modules, Lantern and SDK packages. Completions and signature help work without a manual. A matching offline manual adds descriptions and playground support information for calls with the same signature. Set `RUSTV_DOCS` to the directory containing its `index.html` to select a manual.
 
 Use **Go to Definition**, **Find All References** and the outline to explore functions, methods, variables, record fields and local modules. For a field, references include labels in record literals and accesses through nested records. The server checks unsaved buffers together, reports source errors and offers quick fixes for suggested spellings and missing standard imports. When a block ends with a discarded value of the expected type, the editor can remove just the trailing semicolon. **Format Document** returns the same edits as `rustv fmt`.

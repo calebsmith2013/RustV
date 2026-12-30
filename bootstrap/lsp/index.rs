@@ -120,7 +120,7 @@ impl Document {
 
     // Standard diagnostics already have byte ranges. Scan only changed
     // sources which might require a separate package check.
-    fn check_imports(uri: String, text: String) -> Self {
+    pub(super) fn check_imports(uri: String, text: String) -> Self {
         let mut doc = Self::source(uri, text);
         #[cfg(rv_scanner)]
         let candidate = scanner::rv_editor_package_candidate(doc.text.clone());

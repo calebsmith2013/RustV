@@ -87,3 +87,52 @@ fn review_locations(text current, Revision revision) -> list<int> {
     }
     lines
 }
+
+// A check belongs to one version of the open document and a proposed
+// replacement. The language server leaves the real overlay untouched.
+json struct CheckDocument(text uri, int version);
+json struct CheckEdit(CheckDocument textDocument, text text);
+struct EditReport(text summary, text details, bool failed);
+
+fn edit_check_message(text uri, int version, text proposed, int id) -> result<text> {
+    let params=json.encode_record(CheckEdit(CheckDocument(uri,version),proposed))?;
+    let frame=lsp_message("rustv/checkEdit",params,id);
+    if text.byte_len(frame)>16777216 { return err("The proposed file is too large for a language server request."); }
+    ok(frame)
+}
+
+fn checked_problems(Project p, option<DesignSources> design, json.Value data) -> result<(int,text)> {
+    let bad="Invalid edit check report.";
+    let count=option_ok_or(jint(data,"/total"),bad)?;
+    let rows=json.array(option_ok_or(json.get(data,"items"),bad)?)?;
+    if list_len(rows)>count || list_len(rows)>64 { return err(bad); }
+    let mut issues=list<Diagnostic>();
+    for row in rows {
+        let uri=option_ok_or(jtext(row,"/uri"),bad)?;
+        let name=option_unwrap_or(editor_member(p,design,uri),"Outside project");
+        let item=option_ok_or(json.get(row,"diagnostic"),bad)?;
+        let issue=option_ok_or(read_problem(p,design,name,item),bad)?;
+        push(issues,issue);
+    }
+    let mut detail=issue_context(issues,true)+"\n";
+    if count>list_len(rows) { text_append(detail,f"{count-list_len(rows)} more errors omitted.\n\n"); }
+    if count==0 { detail="No compiler errors.\n\n"; }
+    ok((count,detail))
+}
+
+fn edit_report(Project p, option<DesignSources> design, json.Value packet, int version) -> result<EditReport> {
+    if let some(message)=jtext(packet,"/error/message") { return err(message); }
+    let bad="Invalid edit check report.";
+    let data=option_ok_or(json.get(packet,"result"),bad)?;
+    if jint(data,"/version")!=some(version) { return err("The check belongs to a different version. Check again."); }
+    let files=option_ok_or(jint(data,"/files"),bad)?;
+    if files==0 { return err(bad); }
+    let (current,original)=checked_problems(p,design,option_ok_or(json.get(data,"before"),bad)?)?;
+    let (proposed,result_text)=checked_problems(p,design,option_ok_or(json.get(data,"after"),bad)?)?;
+    let size=int_text(files)+if files==1 { " file" } else { " files" };
+    let summary=if proposed==0 { if current==0 { "Check passed" } else { f"{current} → 0 errors" } }
+        else { f"{current} → {proposed} "+if proposed==1 { "error" } else { "errors" } };
+    let body="RustV compiler   ·   "+size+"   ·   Open tabs included\n\n"+
+        f"PROPOSED   ·   {proposed}\n"+result_text+f"CURRENT   ·   {current}\n"+original;
+    ok(EditReport(summary+"   ·   "+size,body,proposed!=0))
+}

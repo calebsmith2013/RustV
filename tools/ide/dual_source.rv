@@ -13,8 +13,9 @@ fn review_pair(Studio s) -> result<PairInput> {
         let v=unbox(slot);
         if v.blocked!="" { return err(v.blocked); }
         if list_len(v.selected)==0 { return err("Choose a change first."); }
-        let patch=selected_edits(v.version,s.chat.changes[0],v.selected)?;
-        return ok(PairInput(v.file,language(v.file),"Current tab","Proposed result",v.version,patch.updated,0));
+        let version=unbox(v.version);
+        let patch=selected_edits(version,s.chat.changes[0],v.selected)?;
+        return ok(PairInput(v.file,language(v.file),"Current tab","Proposed result",version,patch.updated,0));
     }
     if let some(slot)=s.files {
         let v=unbox(slot);

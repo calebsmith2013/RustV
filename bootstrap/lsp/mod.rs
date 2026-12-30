@@ -87,7 +87,7 @@ const CAPABILITIES: &str = r#"{"capabilities":{
     "codeActionProvider":{"codeActionKinds":["quickfix"]},
     "documentSymbolProvider":true,"documentFormattingProvider":true,
     "completionProvider":{"triggerCharacters":[".",":"]},
-    "experimental":{"rustvCaseInsensitiveCompletion":true},
+    "experimental":{"rustvCaseInsensitiveCompletion":true,"rustvCheckEdit":true},
     "signatureHelpProvider":{"triggerCharacters":["(",","]}
 }}"#;
 
@@ -217,6 +217,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
     let mut hints = hints::Hints::default();
     let mut documents = BTreeMap::new();
     let checker = check::Checker::start(target)?;
+    let mut previews = check::EditChecks::default();
     while let Some(data) = protocol::read(&mut input)? {
         let request = json::parse(&data).ok();
         let params = request.as_ref().and_then(|req| req.field("params").ok()).cloned().unwrap_or(json::Null);
@@ -251,9 +252,14 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
             }
             Action::v_Shutdown => {
                 shutdown = true;
+                previews.stop();
                 checker.stop();
                 Ok("null".into())
             }
+            Action::v_CheckEdit => match previews.submit(&id, &params, &open, target) {
+                Ok(()) => continue,
+                Err(e) => Err(e),
+            },
             Action::v_Workspace => search::symbols(&params, &roots, &open),
             Action::v_Actions => file(&params).and_then(|(_, uri, path)| {
                 let Some(buffer) = open.get(&path).filter(|b| b.uri == uri) else {
@@ -282,6 +288,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
     let mut hints = hints::Hints::default();
     let mut documents = BTreeMap::new();
     let checker = check::Checker::start(target)?;
+    let mut previews = check::EditChecks::default();
     while let Some(data) = protocol::read(&mut input)? {
         let Ok(request) = json::parse(&data) else {
             error("null", -32700, "Parse error")?;
@@ -349,9 +356,14 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
             }
             "shutdown" => {
                 shutdown = true;
+                previews.stop();
                 checker.stop();
                 Ok("null".into())
             }
+            "rustv/checkEdit" => match previews.submit(&id, params, &open, target) {
+                Ok(()) => continue,
+                Err(e) => Err(e),
+            },
             "workspace/symbol" => search::symbols(params, &roots, &open),
             "textDocument/codeAction" => file(params).and_then(|(_, uri, path)| {
                 let Some(buffer) = open.get(&path).filter(|b| b.uri == uri) else {

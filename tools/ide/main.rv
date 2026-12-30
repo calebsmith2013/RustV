@@ -577,6 +577,7 @@ fn update_studio(mut Studio s, int now) -> Studio {
     if is_some(s.prompts.job) { s=prompt_events(s); }
     if is_some(s.models.loading) { s = model_events(s); }
     if s.server.job!=0 { s = service_events(s,now); }
+    if is_some(s.editing) { s=revision_check_events(s,now); }
     if s.lint.due!=0 && now>=s.lint.due { s=lint_events(s,now); }
     if is_some(s.mcp) { s=mcp_events(s,now); }
     if is_some(s.idle_sdk) { s=expire_sdk(s,now); }

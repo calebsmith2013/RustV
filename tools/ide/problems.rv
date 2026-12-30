@@ -32,14 +32,14 @@ fn problem_details(Diagnostic issue) -> text {
     body
 }
 
-fn issue_context(list<Diagnostic> reports) -> text {
+fn issue_context(list<Diagnostic> reports, bool preview=false) -> text {
     let mut out="";
     for i,report in reports {
         let row=problem_details(report)+"\n";
         let budget=if i+1==list_len(reports) { 32768 } else { 32704 };
         if text.byte_len(out)+text.byte_len(row)>budget {
             if out=="" { text_append(out,text.take_chars(row,8000)); }
-            text_append(out,"… More detail available in Studio Problems.\n");
+            text_append(out,if preview { "… Check details truncated.\n" } else { "… More detail available in Studio Problems.\n" });
             break;
         }
         text_append(out,row);

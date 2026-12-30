@@ -433,6 +433,15 @@ both the editor and terminal on a desktop keyboard.
   validation before publishing success or releasing a queue. An explicit
   empty edit with a summary is a reply. Invalid edits must keep queued
   drafts and stay out of history. See `edit_outcome_checks`.
+  `edit_check.rv` issues `rustv/checkEdit` on request in Review edit.
+  Keep its request ID separate from `Service.query`. Invalidate on
+  selection changes, stale open versions or server restarts. A repair
+  draft attaches the selected substitutions and comparison as snapshots,
+  pins the target and clears remembered approval. Keep it unsent and
+  preserve the original proposal. Keep the source and report boxed during
+  polling and use bounded `issue_context` text for each side of the
+  comparison. Test `test_edit_check_report` and
+  `proposal_check_tests` with `make check-ide-desktop`.
   Agent mode can write to
   disk. When static assets could exhaust a file or byte limit, use
   `snapshot_order` from `project.rv` to put the active file and entry

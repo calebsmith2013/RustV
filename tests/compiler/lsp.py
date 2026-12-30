@@ -349,6 +349,7 @@ fn bonus() -> int { return 2; }
         assert caps["positionEncoding"] == "utf-16" and caps["documentFormattingProvider"]
         assert caps["inlayHintProvider"] is True
         assert caps["experimental"]["rustvCaseInsensitiveCompletion"] is True
+        assert caps["experimental"]["rustvCheckEdit"] is True
         assert caps["renameProvider"]["prepareProvider"] and caps["workspaceSymbolProvider"]
         send("initialized", {})
         # Even before opening a document the initialized project is searchable.
@@ -475,6 +476,36 @@ fn main() { let ch: task.Channel = loop {}; }
             return
         result = diagnostics(1)
         assert not result, result
+        # A proposal is a private alternate buffer, including other live
+        # files. It must neither publish errors nor overwrite the overlay.
+        def check_edit(text, version=1, error=None, target=uri):
+            return ask("rustv/checkEdit", dict(textDocument=dict(uri=target, version=version), text=text), error=error)
+
+        check_edit(src, version=0, error=-32602)
+        check_edit(src, target=day.as_uri(), error=-32602)
+        check_edit("use rust external; " + src, error=-32602)
+        failure = src.replace("day.score(total)", "day.score(absent)")
+        preview = check_edit(failure)
+        assert preview["version"] == 1 and preview["files"] == 3, preview
+        assert preview["before"] == {"total": 0, "items": []}, preview
+        problem = preview["after"]["items"][0]
+        assert problem["uri"] == uri and "absent" in problem["diagnostic"]["message"], problem
+        assert problem["diagnostic"]["range"]["start"] == position(failure, "absent"), problem
+        assert check_edit(src)["after"]["total"] == 0
+        assert main.read_text(encoding="utf-8") == src
+        assert not [r for r in pending if r.get("params", {}).get("diagnostics")], pending
+        send("textDocument/didOpen", dict(textDocument=dict(uri=day.as_uri(), version=1, languageId="rustv",
+                                                            text=module.replace("bonus();", "missing();"))))
+        assert diagnostics(1, day.as_uri())
+        assert not diagnostics(1)
+        problem = check_edit(src)
+        assert problem["before"] == problem["after"] and problem["before"]["total"] > 0, problem
+        assert problem["before"]["items"][0]["uri"] == day.as_uri()
+        assert check_edit(module, target=day.as_uri())["after"]["total"] == 0
+        send("textDocument/didClose", dict(textDocument=dict(uri=day.as_uri())))
+        assert not diagnostics(None, day.as_uri())
+        assert not diagnostics(1)
+        assert not check_edit(src)["before"]["total"]
         found = feature("definition", "day.score", 5)
         assert found["uri"] == day.as_uri() and found["range"]["start"] == position(module, "score"), found
         assert feature("definition", "night.score", 7)["uri"] == night.as_uri()

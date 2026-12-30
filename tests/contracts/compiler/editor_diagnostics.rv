@@ -75,6 +75,24 @@ fn test_editor_cli_reports() -> result<unit> {
     })
 }
 
+fn test_editor_edit_reports() -> result<unit> {
+    trials(|n| {
+        let uri="file:///a\"b/雪"+int_text(n)+".rv";
+        let row="{\"uri\":"+editor_quote(uri)+",\"diagnostic\":{}}";
+        let size=n%68;
+        let mut rows=[for _ in 0..size { (uri,"{}") }];
+        let expected=text_join([for i in 0..size if i<64 { row }],",");
+        test.equal(editor_edit_report(size,|| list_pop(rows)),
+            "{\"total\":"+int_text(size)+",\"items\":["+expected+"]}");
+        if size==0 {
+            let mut large=[(uri,"\""+utf8.repeat("雪",88000)+"\""),(uri,"{}")];
+            test.equal(editor_edit_report(2,|| list_pop(large)),
+                "{\"total\":2,\"items\":["+row+"]}");
+        }
+        ok(())
+    })
+}
+
 fn test_editor_separate() -> result<unit> {
     trials(|n| {
         let package = "pkg"+int_text(n);

@@ -121,3 +121,17 @@ fn editor_publish(text uri, option<int> version, list<text> errors) -> text {
     "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":"+
         editor_quote(uri)+suffix+",\"diagnostics\":["+text_join(errors,",")+"]}}"
 }
+
+// Edit checks are separate from published diagnostics. Keep the full
+// count when limiting the rows or the encoded byte size of an attachment.
+fn editor_edit_report(int total, mut fn() -> option<(text,text)> next) -> text {
+    let mut items="";
+    for i in 0..64 {
+        let some((uri,diagnostic))=next() else { break; };
+        let item=if i==0 { "" } else { "," };
+        let row=item+"{\"uri\":"+editor_quote(uri)+",\"diagnostic\":"+diagnostic+"}";
+        if utf8.byte_len(items)+utf8.byte_len(row)>256*1024 { break; }
+        text_append(items,row);
+    }
+    "{\"total\":"+int_text(total)+",\"items\":["+items+"]}"
+}

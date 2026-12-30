@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std json;
 use std test;
+use std text;
 
 fn test_proposal_boundaries() -> result<unit> {
     let original = "// 🌌\nfn hello() {\n    print(\"Hi\");\n}\n";
@@ -51,5 +52,32 @@ fn test_no_change_replies() -> result<unit> {
         json.encode_record(Proposal("Wrong text",[Change("x","y")]))?] {
         test.expect(is_err(edit_reply("a",invalid)),"No silent fallback for bad edits");
     }
+    ok(())
+}
+
+fn test_edit_check_report() -> result<unit> {
+    let project=Project(path("/p"),"Example",".","main.rv",["main.rv"]);
+    let uri="file:///p/main.rv";
+    let packet=edit_check_message(uri,13,"print(\"🌱\")",17)?;
+    test.expect(text_contains(packet,"rustv/checkEdit") && text_contains(packet,"\"id\":17") &&
+        text_contains(packet,"\"version\":13"),"Not a versioned check");
+    let span=json.encode_record(Span(Point(1,5),Point(1,8)))?;
+    let row="{\"uri\":\""+uri+"\",\"diagnostic\":{\"message\":\"Missing name\",\"range\":"+span+"}}";
+    let current="{\"total\":0,\"items\":[]}";
+    let after="{\"total\":3,\"items\":["+row+"]}";
+    let reply="{\"result\":{\"files\":1,\"version\":13,\"before\":"+current+",\"after\":"+after+"}}";
+    let report=edit_report(project,none(),json.parse(reply)?,13)?;
+    test.expect(report.failed && text_contains(report.details,"main.rv:2:6") &&
+        text_contains(report.details,"2 more errors omitted"),"Missing location or omitted diagnostic count");
+    let large=text_replace(reply,"Missing name",text.repeat("雪",20000));
+    let bounded=edit_report(project,none(),json.parse(large)?,13)?;
+    test.expect(text.byte_len(bounded.details)<34000 && text_contains(bounded.details,"Check details truncated") &&
+        !text_contains(bounded.details,"Studio Problems"),"Large edit checks must fit a draft without referring to live diagnostics");
+    let clean=edit_report(project,none(),json.parse(text_replace(reply,after,current))?,13)?;
+    test.expect(!clean.failed && text_contains(clean.summary,"Check passed"),"Expected a clean check");
+    test.expect(is_err(edit_report(project,none(),json.parse(reply)?,14)),"Old check");
+    test.expect(is_err(edit_report(project,none(),json.parse(text_replace(reply,after,"{}"))?,13)),"Missing counts");
+    test.expect(is_err(edit_report(project,none(),json.parse(text_replace(reply,"\"total\":3","\"total\":0"))?,13)),"Extra item");
+    test.expect(is_err(edit_report(project,none(),json.parse("{\"error\":{\"message\":\"busy\"}}")?,13)),"Busy server");
     ok(())
 }

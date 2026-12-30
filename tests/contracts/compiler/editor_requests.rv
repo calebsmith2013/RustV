@@ -50,6 +50,7 @@ fn test_editor_commands() -> result<unit> {
         test.equal(command("shutdown"),EditorAction::Shutdown);
         test.equal(command("workspace/symbol"),EditorAction::Workspace);
         test.equal(command("textDocument/codeAction"),EditorAction::Actions);
+        test.equal(command("rustv/checkEdit"),EditorAction::CheckEdit);
         for name in ["didOpen","didChange","didSave","didClose"] {
             let verb = "textDocument/"+name;
             test.equal(editor_command(verb,false,true,false),EditorAction::Notify(verb));

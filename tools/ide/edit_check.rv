@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check only selected changes. Use a separate request ID so normal LSP
+// activity cannot replace a pending review or display its diagnostics.
+use std json;
+use std text;
+use std time;
+
+struct RevisionCheck(text state, int request, int job, int version, int deadline,
+    list<(text,int)> files, box<EditReport> report);
+
+fn empty_revision_check() -> RevisionCheck { RevisionCheck("",0,0,0,0,[],box(EditReport("","",false))) }
+
+fn failed_revision_check(text reason) -> RevisionCheck {
+    RevisionCheck("unavailable",0,0,0,0,[],box(EditReport("Check unavailable",reason,true)))
+}
+
+fn draw_check_controls(EditReview review) {
+    let active=language(review.file)=="rustv";
+    let state=review.check.state;
+    let waiting=state=="checking";
+    let selected=review.page=="check";
+    show("revision-check",active);
+    class("revision-check","active",selected);
+    let failed=state=="errors";
+    set_value("revision-check",if waiting { "Checking…" } else { "Check" });
+    icon("revision-check",if waiting { "view-refresh-symbolic" }
+        else if failed || state=="unavailable" { "dialog-warning-symbolic" } else { "object-select-symbolic" });
+    class("revision-apply","primary",!failed);
+    class("revision-apply","outline",failed);
+    class("revision-repair","primary",failed);
+    if failed { set_value("revision-apply","Apply anyway"); }
+    class("revision-check","accent",state=="passed");
+    class("revision-check","error",state=="errors" || state=="unavailable");
+    enable("revision-check",false);
+    show("revision-recheck",selected && !waiting);
+    show("revision-repair",selected && state=="errors");
+}
+
+fn revision_versions(Service server) -> list<(text,int)> {
+    [for file in server.files { (file.name,if file.due==0 { file.version } else { 0 }) }]
+}
+
+fn revision_current(Service server, RevisionCheck check) -> bool {
+    server.ready && server.job==check.job && revision_versions(server)==check.files
+}
+
+fn start_revision_check(Studio s, EditReview review) -> result<(Service,RevisionCheck)> {
+    if !s.server.ready || s.server.job==0 { return err("Wait for the language server and check again."); }
+    if !s.server.check_edit { return err("This SDK does not support checking proposed edits."); }
+    let source=unbox(review.version);
+    if revision_text(s.editor,review.file)?!=source { return err("The tab changed. Reopen the edit to check it."); }
+    let proposed=selected_edits(source,s.chat.changes[0],review.selected)?;
+    let now=time.monotonic_ms();
+    let mut server=sync_overlays(s.server,s.editor,now,true)?;
+    let at=option_ok_or(track_index(server,review.file),"Reopen the RustV tab and try again.")?;
+    let version=server.files[at].version;
+    let uri=analysis_uri(s.editor.project,server.design,review.file)?;
+    server.version+=1;
+    let packet=edit_check_message(uri,version,proposed.updated,server.version)?;
+    job_write(server.job,packet,false)?;
+    let report=EditReport("Checking selection…","Comparing the current project with the selected changes…",false);
+    let check=RevisionCheck("checking",server.version,server.job,version,now+30000,revision_versions(server),box(report));
+    ok((server,check))
+}
+
+fn show_revision_check(mut Studio s, EditReview review) -> Studio {
+    s.editing=some(box(review));
+    draw_revision(review,s.chat.changes[0]);
+    s
+}
+
+fn check_revision(mut Studio s, mut EditReview review, bool refresh) -> Studio {
+    let state=review.check.state;
+    if state!="checking" && (refresh || state=="" || state=="unavailable" || review.page=="check") {
+        match start_revision_check(s,review) {
+            ok((server,check)) { s.server=server; review.check=check; }
+            err(why) { review.check=failed_revision_check(why); }
+        }
+    }
+    review.page="check";
+    show_revision_check(s,review)
+}
+
+fn revision_checked(Studio s, mut EditReview review, json.Value packet) -> Studio {
+    if !revision_current(s.server,review.check) {
+        review.check=failed_revision_check("Open tabs changed. Check this selection again.");
+    } else {
+        match edit_report(s.editor.project,s.server.design,packet,review.check.version) {
+            ok(report) {
+                review.check.state=if report.failed { "errors" } else { "passed" };
+                review.check.request=0;
+                review.check.report=box(report);
+            }
+            err(why) { review.check=failed_revision_check(why); }
+        }
+    }
+    show_revision_check(s,review)
+}
+
+fn revision_check_events(Studio s, int now) -> Studio {
+    let some(slot)=s.editing else { return s; };
+    let mut review=unbox(slot);
+    let check=review.check;
+    if check.job==0 { return s; }
+    if !revision_current(s.server,check) {
+        review.check=failed_revision_check("The language server or open tabs changed. Check this selection again.");
+    } else if check.request!=0 && now>=check.deadline {
+        review.check=failed_revision_check("The compiler did not respond within 30 seconds. Try checking again.");
+    } else { return s; }
+    show_revision_check(s,review)
+}
+
+// The target remains the current editor buffer. The failed selection
+// and report are snapshots. Never grant tool access or send a message.
+fn repair_draft(mut Studio s, EditReview review) -> result<Studio> {
+    if review.check.state!="errors" || !revision_current(s.server,review.check) {
+        return err("Check the current selection first.");
+    }
+    let source=unbox(review.version);
+    if revision_text(s.editor,review.file)?!=source { return err("The tab changed. Reopen this edit."); }
+    if s.chat.job!=0 || s.chat.mode!="Edit" { return err("Return to Edit when the chat is idle to draft a fix."); }
+    let selected=selected_edits(source,s.chat.changes[0],review.selected)?;
+    let edits=json.encode_record(Proposal(selected.summary,selected.edits))?;
+    let mut draft=add_reference(s.chat,Reference("code","Unapplied replacements   ·   "+review.file,edits))?;
+    draft=add_reference(draft,Reference("diagnostic","Compiler check   ·   "+review.file,unbox(review.check.report).details))?;
+    let _=resolve_references(s.editor,draft.refs,review.file)?;
+    draft.pinned=review.file;
+    draft.grant=[];
+    let note="Revise the selected replacements to address the compiler errors. The changes are still unapplied. "+
+        "Match every replacement against the current editor buffer and include the complete corrected edit. "+
+        "Leave unrelated pre-existing errors alone. If the fix needs another file, explain why in the summary.";
+    let prompt=value("request");
+    s=close_revision(s);
+    s.chat=draft;
+    s.editor=open_side(s.editor,"assistant");
+    if !text.ends_with(text.trim(prompt),note) {
+        set_value("request",if text.trim(prompt)=="" { note } else { prompt+"\n\n"+note });
+    }
+    render_references(s);
+    focus("request");
+    status("Added the selected replacements and compiler report to your draft");
+    ok(s)
+}

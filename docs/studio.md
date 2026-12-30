@@ -372,6 +372,15 @@ The example shows the Codex CLI with local test responses. **Live changes** open
 
 If an Edit reply explains why it needs more information or why the code is already correct, Studio shows the explanation as **No changes proposed**. An invalid replacement shows **No edit applied** and leaves any queued follow-up in the draft for review.
 
+### Check an assistant edit
+
+1. Open **Review edit** for a RustV file. Select the replacements you want to keep.
+2. Choose **Check** or press **Ctrl+Enter**. The language server compares the current project with that selection. **Proposed** and **Current** show compiler errors, including errors in other unsaved RustV tabs. Neither check changes your files or the live **Problems** list.
+3. Return to **Diff** or **Result** to inspect the changes. Changing the selection clears the report. Check again after an external file change. The check uses the compiler frontend. Use the regular project check for custom native packages and run your tests separately.
+4. If the proposed version has errors, **Draft fix** attaches the proposal summary, selected replacements and compiler report to this chat. Long reports show the full error count and mark any omitted details. Studio pins the original tab, keeps any text you typed and leaves the message unsent. Review the context before sending. The proposed changes are still available until you apply them, discard them or confirm a new request.
+
+You can choose **Apply anyway** to make corrections in the editor. Checking is optional and does not change the **Auto apply** setting.
+
 ### Write and reuse prompts
 
 The message field grows as you type. **Ctrl+Alt+M** expands it further. Press **Esc** in the message to restore its size. While a reply is running you can still see progress and choose **Stop**.

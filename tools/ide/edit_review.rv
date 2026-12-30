@@ -4,7 +4,8 @@
 use std forms;
 use std text;
 
-struct EditReview(text file, text version, list<int> lines, list<int> selected, text page, text blocked);
+// Keep the full source snapshot shared when polling a pending check.
+struct EditReview(text file, box<text> version, list<int> lines, list<int> selected, text page, text blocked, RevisionCheck check);
 
 fn revision_text(Workspace w, text name) -> result<text> {
     let index=option_ok_or(document_index(w,name),"Reopen "+name+" to review this edit.")?;
@@ -130,32 +131,35 @@ fn draw_revision(EditReview current, Revision edit) {
     enable("revision-none",count>0);
     enable("revision-apply",false);
     enable("dual-open",false);
+    draw_check_controls(current);
     for item in ["changes","result","current"] { class("revision-"+item,"active",current.page==item); }
     if current.blocked!="" {
         revision_message(current.blocked,true);
         set_diff("revision-body",text_join(edit.comparisons,"\n\n"));
         return;
     }
-    if current.page=="current" { set_value("revision-body",current.version); }
+    let version=unbox(current.version);
+    if current.page=="current" { set_value("revision-body",version); }
     if count==0 {
         revision_message(if available>0 { "Choose a change to preview and apply." }
             else { "No unique matches remain in the tab." },available==0);
-        if current.page=="result" { set_value("revision-body",current.version); }
+        if current.page=="result" { set_value("revision-body",version); }
         if current.page=="changes" {
             set_diff("revision-body","Original proposal   ·   No changes selected\n\n"+text_join(edit.comparisons,"\n\n"));
         }
         return;
     }
-    match selected_edits(current.version,edit,current.selected) {
+    match selected_edits(version,edit,current.selected) {
         err(why) {
             revision_message(why,true);
             if current.page!="current" { set_value("revision-body","Choose non-overlapping changes in file order."); }
         }
         ok(prepared) {
             enable("dual-open",true);
+            enable("revision-check",true);
             if current.page=="result" { set_value("revision-body",prepared.updated); }
             if current.page=="changes" {
-                set_diff("revision-body",change_preview(DiskChange(current.file,"Modified",current.version,prepared.updated)));
+                set_diff("revision-body",change_preview(DiskChange(current.file,"Modified",version,prepared.updated)));
             }
             if current.file==FORM_FILE {
                 if let err(why)=forms.decode_design(prepared.updated) {
@@ -163,7 +167,11 @@ fn draw_revision(EditReview current, Revision edit) {
                     return;
                 }
             }
-            revision_message("One undo   ·   Save separately with Ctrl+S",false);
+            if current.check.state!="" {
+                let report=unbox(current.check.report);
+                if current.page=="check" { set_value("revision-body",report.details); }
+                revision_message(report.summary,report.failed);
+            } else { revision_message("One undo   ·   Save separately with Ctrl+S",false); }
             enable("revision-apply",true);
         }
     }
@@ -183,7 +191,7 @@ fn open_revision(mut Studio s) -> Studio {
     let moved=version!=source.original;
     let mut initial=list<int>();
     if !moved && blocked=="" { for i,_ in lines { push(initial,i); } }
-    let review=EditReview(source.name,version,lines,initial,"changes",blocked);
+    let review=EditReview(source.name,box(version),lines,initial,"changes",blocked,empty_revision_check());
     sheet("revision-sheet","Review changes to "+source.name,996,670,"revision-close");
     review_panel("revision");
     column("revision-panel","revision-header",6,"request-header");
@@ -213,6 +221,12 @@ fn open_revision(mut Studio s) -> Studio {
         button("revision-tabs","revision-"+page,name,"section compact");
         enable("revision-"+page,page=="changes" || blocked=="");
     }
+    button("revision-tabs","revision-check","Check","section compact","object-select",
+        "Check selected RustV changes without applying them   Ctrl+Enter");
+    button("revision-tabs","revision-recheck","","quiet icon small-icon","view-refresh","Check again   Ctrl+Enter");
+    button("revision-tabs","revision-repair","Draft fix","outline compact","chat-message-new",
+        "Attach the selected edits and compiler report to an unsent draft");
+    sheet_keys("revision-sheet",[("<Control>Return","revision-check")]);
     sheet_find("revision-sheet","revision-title","revision-right");
     widget("revision-right","revision-body","output","","terminal",true);
     row("revision-panel","revision-actions",8,"request-actions");
@@ -230,7 +244,7 @@ fn open_revision(mut Studio s) -> Studio {
 fn confirm_revision(Studio s, EditReview current) -> result<Studio> {
     if current.blocked!="" { return err(current.blocked); }
     let contents=revision_text(s.editor,current.file)?;
-    if contents!=current.version { return err("The tab changed again. Reopen the edit to review it."); }
+    if contents!=unbox(current.version) { return err("The tab changed again. Reopen the edit to review it."); }
     let prepared=selected_edits(contents,s.chat.changes[0],current.selected)?;
     check_layout_revision(s,current.file,prepared.updated)?;
     ok(insert_revision(s,prepared,true))
@@ -254,6 +268,16 @@ fn revision_action(mut Studio s, text action) -> Studio {
             }
         }
     }
+    if action=="revision-repair" {
+        match repair_draft(s,pending) {
+            ok(next) { return next; }
+            err(why) { revision_message(why,true); return s; }
+        }
+    }
+    if action=="revision-check" || action=="revision-recheck" {
+        if language(pending.file)!="rustv" || pending.blocked!="" || list_len(pending.selected)==0 { return s; }
+        return check_revision(s,pending,action=="revision-recheck");
+    }
     let mut review=pending;
     if let some(raw)=text.strip_prefix(action,"revision-item:") {
         let target="revision-toggle:"+raw;
@@ -273,6 +297,8 @@ fn revision_action(mut Studio s, text action) -> Studio {
         }
         if review.selected==selected { return s; }
         review.selected=selected;
+        review.check=empty_revision_check();
+        if review.page=="check" { review.page="changes"; }
     }
     s.editing=some(box(review));
     draw_revision(review,s.chat.changes[0]);

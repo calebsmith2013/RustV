@@ -707,6 +707,7 @@ fn studio_main() -> result<unit> {
     let driver = compiler_path()?;
     let mut s = initialize_studio(driver,tmp.path)?;
     present();
+    s=proposal_check_tests(s,tmp.path)?;
     s=lint_checks(s,tmp.path)?;
     s=mcp_checks(s,tmp.path)?;
     edit_outcome_checks(s)?;
@@ -2192,6 +2193,102 @@ fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {
     s=sdk_chat_checks(s)?;
     print("ok  RustV MCP completion lookup, reconnect, paging, stale results, guides, opt-in setting names and unsent chat context");
     mcp_draft_checks(s)
+}
+
+fn wait_edit_check(mut Studio s, text state) -> result<Studio> {
+    let stop=time.monotonic_ms()+35000;
+    loop {
+        s=pump(s,45)?;
+        let review=unbox(option_ok_or(s.editing,"Lost proposal during compiler check.")?);
+        if review.check.state==state { return ok(s); }
+        if review.check.state!="checking" || time.monotonic_ms()>stop {
+            return err("Expected "+state+", got check state "+review.check.state+"   "+brief(unbox(review.check.report).details,360));
+        }
+    }
+}
+
+fn proposal_check_tests(mut Studio s, path tmp) -> result<Studio> {
+    let folder=fs.join(tmp,"Edit smoke");
+    fs.create_dirs(folder)?;
+    let original="use local helper;\nfn main(){print(int_text(10 + helper.value()));}\n";
+    let module="module helper;\npub fn value() -> int { 7 }\n";
+    fs.replace_text(fs.join(folder,"RustV.toml"),"[package]\nname = \"edit-preview\"\n")?;
+    fs.replace_text(fs.join(folder,"main.rv"),original)?;
+    fs.replace_text(fs.join(folder,"helper.rv"),module)?;
+    s=load_studio(s,project(folder)?)?;
+    s.editor=open_document(s.editor,"helper.rv")?;
+    s.editor=activate_file(s.editor,"main.rv");
+    s=dispatch(s,"focus-chat","")?;
+    s=dispatch(s,"mode-edit","")?;
+    let stop=time.monotonic_ms()+35000;
+    while !s.server.ready || list_len(s.server.files)<2 {
+        s=pump(s,75)?;
+        if time.monotonic_ms()>stop { return err("Missing edit check service."); }
+    }
+    let first=Change("10","12");
+    let second=Change("helper.value()","helper.absent()");
+    let edit=validate_edits(original,Proposal("Update the welcome", [first,second]))?;
+    s.chat.shared=[SharedFile("main.rv",original)];
+    s.chat.changes=[edit];
+    let draft="Keep the greeting.";
+    set_value("request",draft);
+    s=dispatch(s,"inspect-edit","")?;
+    s=pump(s,130)?;
+    if !visible("revision-check") { return err("No compiler check in a RustV review."); }
+    s=dispatch(s,"revision-check","")?;
+    let waiting=unbox(option_ok_or(s.editing,"No edit check.")?).check.request;
+    if waiting==0 { return err("No edit check request. "+value("revision-body")); }
+    s=dispatch(s,"revision-none","")?;
+    s=pump(s,250)?;
+    if unbox(option_ok_or(s.editing,"Missing review.")?).check.state!="" || visible("revision-repair") {
+        return err("Unselecting the proposal retained a late check.");
+    }
+    set_value("revision-toggle:0","1");
+    s=pump(s,120)?;
+    s=wait_edit_check(dispatch(s,"revision-check","")?,"passed")?;
+    if !text_contains(value("revision-caption"),"Check passed") || !text_contains(value("revision-body"),"2 files") ||
+        visible("revision-repair") { return err("The unselected change affected the compiler result."); }
+    // A second open tab changes the input without changing the target.
+    set_value("doc:helper.rv",text_replace(module,"7","unresolved_helper"));
+    s=pump(s,110)?;
+    if unbox(option_ok_or(s.editing,"Lost check.")?).check.state!="unavailable" { return err("A changed overlay retained a passing check."); }
+    s=wait_edit_check(dispatch(s,"revision-recheck","")?,"errors")?;
+    if !text_contains(value("revision-body"),"unresolved_helper") || !text_contains(value("revision-body"),"helper.rv") {
+        return err("The edit check missed another unsaved tab.");
+    }
+    set_value("doc:helper.rv",module);
+    s=dispatch(s,"revision-all","")?;
+    s=pump(s,270)?;
+    s=wait_edit_check(dispatch(s,"revision-check","")?,"errors")?;
+    if !visible("revision-repair") || value("revision-apply")!="Apply anyway" || !text_contains(value("revision-body"),"absent") ||
+        text_contains(value("revision-body"),"unresolved_helper") || value("doc:main.rv")!=original {
+        return err("An edit check applied a change or returned stale diagnostics.");
+    }
+    for item in s.server.diagnostics {
+        if text_contains(item.name,"absent") { return err("A proposal polluted live diagnostics."); }
+    }
+    let checked=unbox(option_ok_or(s.editing,"Missing failed check.")?);
+    let mut changed=s;
+    changed.server=schedule(s.server,"changed","doc:helper.rv");
+    if is_ok(repair_draft(changed,checked)) { return err("Draft fix accepted a stale check."); }
+    s.chat.grant=["earlier"];
+    s=dispatch(s,"revision-repair","")?;
+    if list_len(s.chat.grant)!=0 || list_len(s.chat.refs)!=2 || !text_contains(s.chat.refs[0].body,"Update the welcome") {
+        return err("Draft fix kept approval or lost the original edit summary.");
+    }
+    if is_some(s.editing) || list_len(s.chat.refs)!=2 || s.chat.job!=0 || includes_sdk(s.chat.refs) ||
+        !text_contains(s.chat.refs[0].body,"helper.absent()") || !text_contains(s.chat.refs[1].body,"absent") ||
+        !text.starts_with(value("request"),draft) || !text_contains(value("request"),"unapplied") ||
+        s.chat.pinned!="main.rv" || value("doc:main.rv")!=original || list_len(s.chat.changes)!=1 ||
+        fs.read_text_bounded(fs.join(folder,"main.rv"),4096)?!=original {
+        return err("Draft fix changed the proposal, source or an existing request.");
+    }
+    s=dispatch(s,"preview-agent","")?;
+    if is_none(s.pending) || !text_contains(value("request-body"),"Unapplied replacements") ||
+        !text_contains(value("request-body"),"Compiler check") { return err("Incomplete fix context."); }
+    s=dispatch(s,"cancel-request","")?;
+    print("ok  isolated edit checks, selected substitutions, stale replies, unsaved sibling and unsent fix draft");
+    ok(s)
 }
 
 // Deterministic public responses exercise the real finish path without a CLI.
