@@ -9,6 +9,9 @@ Exercise `editor_arguments` through the receiver callbacks with a complete
 `editor_types` and `editor_fragments` check library fields, project aliases
 and method calls respectively. Run Test Lab's `--verify-checks compiler`
 on the measured report to check each reference in its own input trials.
+Also run `--verify-compiler`. It checks lines and outcomes during trials.
+Assertions outside `trials` contribute only to the whole-test totals.
+Use `test_editor_match_arms` for changes to enum-pattern diagnostics.
 
 ## Include the review checklist and provider notice
 

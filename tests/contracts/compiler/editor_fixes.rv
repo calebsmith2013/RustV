@@ -27,6 +27,24 @@ fn test_editor_match_arms() -> result<unit> {
             else { return err("Dotted arm needs a path diagnostic."); };
         test.expect(text_contains(why,"C::"+field) && !text_contains(why,"trailing comma"),"Only change the selector.");
         let arg=int_text(n%1000);
+        // Keep the bounded walk, diagnostic and offset checks inside
+        // the same trial as the generated enum and variant spellings.
+        let qualified=["pkg",".","C",":",":",field,"=",">",arg,","];
+        test.equal(pattern_variant_spelling(0,|i| type_token(qualified,i)),
+                   some(("pkg.C::"+field,3,6,true)));
+        let PatternHead::Failure(arrow)=parse_pattern_head(qualified,0,0,false,false,false).form
+            else { return err("Arrow arm needs a path diagnostic."); };
+        test.expect(text_contains(arrow,"pkg.C::"+field) && text_contains(arrow,"trailing comma"),
+                    "Include the qualified selector and the arrow correction.");
+        let plain=["C",".",field,"("];
+        test.equal(pattern_variant_spelling(0,|i| type_token(plain,i)),none::<(text,int,int,bool)>());
+        let at=n%37;
+        test.equal(editor_arm_end(at,|i| if i==at+128 { "}" } else { field }),none::<int>());
+        test.equal(editor_arm_end(at,|i| if i==at+127 { "}" } else { field }),some(at+127));
+        let diagnostic="invalid enum pattern starting at `"+field+"`";
+        test.equal(editor_variant_fix(source,0,diagnostic,word,|i| i,|i| i+1),none::<(text,int,int,text)>());
+        let stale="C.A="+arg+",C.B=>2}";
+        test.equal(editor_variant_fix(stale,0,message,word,|i| i,|i| i+1),none::<(text,int,int,text)>());
         let expr=["call","(",arg,",","(",arg,")",")",","];
         test.equal(editor_arm_end(0,|i| type_token(expr,i)),some(8));
         for token in ["0",")","=","",","] {
