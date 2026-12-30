@@ -141,6 +141,25 @@ def exercise(app, work):
     assert hidden not in git(copied, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").splitlines()
 
     if sys.platform.startswith("linux"):
+        # Gitlinks remain empty even when their commits are unavailable.
+        modules = work / "nonrecursive"
+        git(work, "init", "-q", "-b", "main", str(modules))
+        git(modules, "update-index", "--add", "--cacheinfo", "160000," + "ac" * 20 + ",child")
+        git(modules, "update-index", "--add", "--cacheinfo", "160000," + "bd" * 20 + ",other/nested")
+        (modules / ".gitmodules").write_text('[submodule "alias"]\npath = child\nurl = ../absent\n')
+        git(modules, "add", ".gitmodules")
+        git(modules, "commit", "-qm", "child repositories")
+        for i, source in enumerate((modules, modules.as_uri())):
+            target = work / f"nonrecursive-{i}"
+            subprocess.check_call([app, "clone", source, target], cwd=work, env=env, timeout=30)
+            for child in ("child", "other/nested"):
+                assert (target / child).is_dir() and not list((target / child).iterdir())
+            assert git(target, "ls-files", "--stage") == git(modules, "ls-files", "--stage")
+            assert git(target, "write-tree") == git(modules, "rev-parse", "HEAD^{tree}")
+            assert not git(target, "status", "--porcelain")
+            assert not (target / ".git/modules").exists()
+            git(target, "fsck", "--no-dangling")
+
         # A direct HEAD can identify a branch by tip or require an
         # additional object outside the reach of every branch and tag.
         detached = work / "unnamed head"

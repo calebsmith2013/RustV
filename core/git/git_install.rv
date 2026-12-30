@@ -440,7 +440,11 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
 // On disk each stat field occupies four bytes, even on a 64-bit host.
 // Use the tree mode for the entry and the kernel's actual size.
 fn _install_entry(_InstallFile item, list<int> stat) -> result<bytes> {
-    if list_len(stat)!=9 || stat[8]!=buf.len(item.data) { return err("Git checkout size changed"); }
+    // A gitlink has no blob. Its directory size depends on the filesystem.
+    let gitlink = item.mode==0o160000;
+    if list_len(stat)!=9 || (gitlink && item.data!=b"") || (!gitlink && stat[8]!=buf.len(item.data)) {
+        return err("Git checkout size changed");
+    }
     let mut parts = list<bytes>();
     for i in 0..9 {
         if i==6 { push(parts,encoding.uint_be(item.mode,4)?); }

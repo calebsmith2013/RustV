@@ -254,6 +254,12 @@ fn clone_file(&Path root, Arc<[u8]> name, int mode, Arc<[u8]> data) -> result<ru
     use std::os::unix::fs::OpenOptionsExt;
     let path = root.join(stored_git_name(&name).ok_or("invalid Git checkout name")?);
     std::fs::create_dir_all(path.parent().ok_or("missing Git checkout directory")?).map_err(|e| e.to_string())?;
+    if mode == 0o160000 {
+        std::fs::create_dir(&path).map_err(|e| e.to_string())?;
+        let info = path.symlink_metadata().map_err(|e| e.to_string())?;
+        if !info.is_dir() { return err("Git submodule directory changed during clone".into()); }
+        return ok(checkout_stat(&info));
+    }
     if mode == 0o120000 {
         let target = stored_git_name(&data).ok_or("invalid Git symbolic link")?;
         std::os::unix::fs::symlink(target, &path).map_err(|e| e.to_string())?;

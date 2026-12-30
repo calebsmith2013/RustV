@@ -9394,6 +9394,55 @@ fn test_git_clone_cross_device() -> result<unit> {
     })
 }
 
+fn test_git_clone_submodules() -> result<unit> {
+    trials(|n| {
+        let key = encoding.bytes("lib/child-"+int_text(n));
+        let id = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let oid = encoding.hex(id);
+        let cfg = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
+        let child = _StatusEntry(key,oid,0o160000);
+        let modules = _StatusEntry(b".gitmodules",text.repeat("32",20),0o100644);
+        let config = b"[submodule \"lib.x\"]\npath = lib/child\nurl = ../absent\nbranch = .\n";
+        test.equal(_clone_modules(config),true);
+        for rule in [b"update = checkout",b"ignore = dirty",b"shallow = true",b"fetchRecurseSubmodules = on-demand"] {
+            test.equal(_clone_modules(bytes.concat(config,rule)),true);
+        }
+        for bad in [b"\0",b"[broken",b"update = bad",b"ignore = wrong",b"fetchRecurseSubmodules = 3x",
+                    b"[include]\npath = other",b"[submodule]\nurl = x",b"url",b"other = a"] {
+            test.equal(_clone_modules(bytes.concat(config,bad)),false);
+        }
+        let some(plan) = _clone_checkout([child],cfg,[],|_,_| none()) else { return err("read child"); };
+        test.equal(plan.added[0].mode,0o160000);
+        test.equal(plan.added[0].oid,id);
+        test.equal(plan.added[0].data,b"");
+        let size = n%8192;
+        let stat = [1,2,3,4,5,6,7,8,size];
+        let image = _install_index(plan,|name,mode,data| {
+            if name!=key || mode!=0o160000 || data!=b"" { return err("expected directory"); }
+            ok(stat)
+        },|_| oid)?;
+        let some(files) = _status_index(some(image),|_| oid) else { return err("gitlink index"); };
+        test.equal(files[0].path,key);
+        test.equal(files[0].oid,oid);
+        test.equal(files[0].mode,0o160000);
+        test.equal(files[0].stat[36..40],encoding.uint_be(size,4)?);
+        test.equal(_install_entry(_InstallFile(key,id,0o160000,b"file"),stat),err("Git checkout size changed"));
+        let some(both) = _clone_checkout([modules,child],cfg,[],|name,room| {
+            if name==modules.oid { some(config) } else { none() }
+        }) else { return err("submodule config"); };
+        test.equal(both.added[0].data,config);
+        test.expect(is_none(_clone_checkout([modules,child],cfg,[],|_,_| some(b"[broken"))),"bad config");
+        for bad in [b".gitmodules",b".gitattributes",b"lib/.gitattributes",b".git",b"lib/../other"] {
+            test.expect(is_none(_clone_checkout([_StatusEntry(bad,oid,0o160000)],cfg,[],|_,_| none())),"reserved file");
+        }
+        let nested = _StatusEntry(bytes.concat(key,b"/child"),oid,0o100644);
+        for rows in [[child,nested],[nested,child]] {
+            test.expect(is_none(_clone_checkout(rows,cfg,[],|_,_| some(b"next"))),"checkout within gitlink");
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

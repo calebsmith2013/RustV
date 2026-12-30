@@ -293,6 +293,29 @@ fn _clone_objects(fn(text) -> option<list<(text,bool)>> entries) -> option<list<
     some(groups)
 }
 
+// A nonrecursive clone never resolves a module URL. Check the syntax
+// before creating the directory and defer nonstandard module settings.
+fn _clone_modules(bytes data) -> bool {
+    if buf.len(data)>2097152 || buf.contains(data,0) { return false; }
+    let mut valid = true;
+    let parsed = _config_each(path(".gitmodules"),|_| ok(some(data)),
+        |_,_,_| err("external module file"),|_,_| true,|key,raw| {
+            let some(name) = buf.strip_prefix(key,b"submodule.") else { valid=false; return; };
+            let some(dot) = buf.rfind(name,b".") else { valid=false; return; };
+            if dot==0 { valid=false; return; }
+            let some(value) = raw else { valid=false; return; };
+            let field = name[dot+1..];
+            if field==b"path" || field==b"url" || field==b"branch" { return; }
+            if field==b"ignore" && is_some(_link_ignore(raw)) { return; }
+            if field==b"shallow" && is_some(_config_boolean(raw)) { return; }
+            if field==b"update" && (value==b"checkout" || value==b"rebase" ||
+               value==b"merge" || value==b"none") { return; }
+            if field==b"fetchrecursesubmodules" && (value==b"on-demand" || is_some(_config_boolean(raw))) { return; }
+            valid=false;
+        });
+    is_ok(parsed) && valid
+}
+
 // Collect attributes from the committed tree. Pending edits in the
 // source have no bearing on a fresh checkout. Limit aggregate content,
 // including expanded identities, before creating any files.
@@ -301,6 +324,7 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
     if list_len(entries)>131072 { return none(); }
     let policy = _install_policy(config)?;
     let mut links = list<bytes>();
+    let mut gitlinks = false;
     let mut names = set<bytes>();
     let mut files = list<_StatusFile>();
     let mut raw = list<bytes>();
@@ -308,8 +332,17 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
     let mut room = 16777216;
     for entry in entries {
         let key = entry.path;
-        if (entry.mode!=0o100644 && entry.mode!=0o100755 && entry.mode!=0o120000) || buf.len(key)>4095 ||
-           !_status_path(key) || !set_insert(names,key) { return none(); }
+        if !_install_path(key) || !set_insert(names,key) { return none(); }
+        if entry.mode==0o160000 {
+            // The referenced commit belongs to the child repository.
+            // Reserve this leaf without reading any object for it.
+            if _install_rule_file(key) || _index_match(key,b".gitmodules",true) { return none(); }
+            gitlinks=true;
+            push(links,key);
+            push(raw,b"");
+            continue;
+        }
+        if entry.mode!=0o100644 && entry.mode!=0o100755 && entry.mode!=0o120000 { return none(); }
         let data = load(entry.oid,room)?;
         if buf.len(data)>room { return none(); }
         room-=buf.len(data);
@@ -324,8 +357,8 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
         }
         push(raw,data);
     }
-    // Check all names before creating the first directory. A link is
-    // always a leaf, even when its tree was visited before a sibling.
+    // Neither a symbolic link nor an uninitialized submodule can
+    // contain another entry from the parent repository.
     if list_len(links)>0 {
         let paths = set_values(names);
         for key in links {
@@ -338,8 +371,9 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
         let item = entries[i];
         let ok(oid) = _ref_oid(item.oid) else { return none(); };
         let limit = room+buf.len(raw[i]);
-        let body = if item.mode==0o120000 { raw[i] }
+        let body = if item.mode==0o120000 || item.mode==0o160000 { raw[i] }
             else { _install_body(raw[i],item.oid,limit,_path_attributes(table,item.path),policy)? };
+        if gitlinks && item.path==b".gitmodules" && !_clone_modules(body) { return none(); }
         if buf.len(body)>buf.len(raw[i]) { room=limit-buf.len(body); }
         push(added,_InstallFile(item.path,oid,item.mode,body));
     }
