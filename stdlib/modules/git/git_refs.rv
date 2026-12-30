@@ -216,6 +216,19 @@ impl Repository {
     pub(super) fn checkout(&self, Oid target) -> result<(), Error> {
         #[cfg(unix)]
         if let some(outcome) = self.tracked_checkout(target) { return outcome; }
+        // The provider can remove an entire directory for a deleted
+        // gitlink. Check its HEAD baseline even with a missing index.
+        let odb = self.odb();
+        let (_, root) = self.head_snapshot(&odb).map_err(Error::new)?;
+        let baseline = checkout_files(&odb, root)
+            .ok_or_else(|| Error::new("cannot inspect Git checkout baseline".into()))?;
+        if !rustv::rv__install_preserves_modules(baseline, || {
+            let (tip, tree) = odb.revision(target, true).ok()?;
+            if tip != target { return none(); }
+            checkout_files(&odb, tree)
+        }) {
+            return err(Error::new("cannot safely replace a Git submodule directory".into()));
+        }
         let repo = self.engine()?;
         unsafe {
             let commit = owned(ffi::git_object_free, |out| {
@@ -620,7 +633,6 @@ impl Drop for CheckoutAddition {
 }
 
 // Use the same bounded object readers for updates and new clones.
-#[cfg(unix)]
 fn checkout_files(&Database<'_> odb, Arc<[u8]> tree) -> option<rustv::RvList<rustv::rv__StatusEntry>> {
     rustv::rv__checkout_tree_entries(tree, |oid| {
         let tree = odb.read_object(Oid::from_bytes(&oid).ok()?).ok()?;

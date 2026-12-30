@@ -9516,6 +9516,51 @@ fn test_git_install_submodule_ids() -> result<unit> {
     })
 }
 
+fn test_git_retire_submodules() -> result<unit> {
+    trials(|n| {
+        let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let target = hex"1234567890123456789012345678901234567890";
+        let id = encoding.hex(oid);
+        let name = b"deps/pkg";
+        let module = _InstallFile(name,oid,0o160000,b"");
+        let stat = [1,2,3,4,5,6,7,8,n];
+        let version = 2+n%3;
+        let raw = _install_index(_InstallPlan(version,true,map<bytes,bytes>(),[module]),|_,_,_| ok(stat),|_| id)?;
+        let some(files) = _status_index(some(raw),|_| id) else { return err("module index"); };
+        let some(attrs) = _attribute_table([],[],[],b"",false,|_| none()) else { return err("attributes"); };
+        let plain = _InstallPolicy(false,false,true);
+        let update = _StatusEntry(name,encoding.hex(target),0o160000);
+        let old = _StatusEntry(name,id,0o160000);
+        let other = _StatusEntry(b"other",id,0o100644);
+        let sibling = _StatusEntry(b"deps/pkg2",id,0o160000);
+        test.equal(_install_preserves_modules([other],|| none()),true);
+        test.equal(_install_preserves_modules([old,other],|| some([update,other])),true);
+        test.equal(_install_preserves_modules([old],|| none()),false);
+        test.equal(_install_preserves_modules([old,sibling],|| some([update])),false);
+        test.equal(_install_preserves_modules([old],|| some([_StatusEntry(name,id,0o100644)])),false);
+        let mut names = set<bytes>();
+        set_insert(names,b"deps/pk");
+        set_insert(names,b"deps/pkg-other");
+        set_insert(names,b"deps/pkg2");
+        test.equal(_install_detach(name,names,set_values(names)),true);
+        test.equal(_install_detach(b"pkg",names,set_values(names)),true);
+        set_insert(names,b"deps/pkg/x");
+        test.equal(_install_detach(name,names,set_values(names)),false);
+        test.equal(_install_detach(b"deps/pkg/x/y/z",names,set_values(names)),false);
+        let some((plan,prior,moves)) = _install_plan(some(raw),files,[],attrs,true,plain,|_,_| none())
+            else { return err("retire gitlink"); };
+        test.equal((list_len(prior),moves.replacements,list_len(moves.create),list_len(moves.prune)),(0,0,0,0));
+        let image = _install_update(plan,some(raw),|_,_,_| err("unexpected worktree edit"),|_| id)?;
+        let some(next) = _status_index(some(image),|_| id) else { return err("removed module index"); };
+        test.equal(list_len(next),0);
+        for conflict in [name,b"deps",b"deps/pkg/child"] {
+            let entries = [_StatusEntry(conflict,id,0o100644)];
+            test.equal(is_none(_install_plan(some(raw),files,entries,attrs,true,plain,|_,_| some(b""))),true);
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

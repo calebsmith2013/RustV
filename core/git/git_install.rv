@@ -349,6 +349,35 @@ fn _install_gitlink(_StatusEntry item, option<(text,int)> previous) -> option<_I
     some(_InstallFile(item.path,oid,0o160000,b""))
 }
 
+// A recursive checkout can delete an entire submodule directory, even
+// when the status check accepted its local files. Do not hand it a tree
+// that would remove a gitlink or replace one with a different kind.
+fn _install_preserves_modules(list<_StatusEntry> baseline,
+                              fn() -> option<list<_StatusEntry>> incoming) -> bool {
+    let mut paths = set<bytes>();
+    for item in baseline {
+        if item.mode==0o160000 { set_insert(paths,item.path); }
+    }
+    if set_len(paths)==0 { return true; }
+    let some(entries) = incoming() else { return false; };
+    for item in entries {
+        if item.mode==0o160000 { set_remove(paths,item.path); }
+    }
+    set_len(paths)==0
+}
+
+// The child directory belongs to its owner. A removed gitlink can be
+// dropped from the index only when no incoming path needs its location.
+fn _install_detach(bytes key, set<bytes> names, list<bytes> paths) -> bool {
+    if _install_prefix(buf.concat(key,b"/"),paths) { return false; }
+    let mut prefix = key;
+    while let some(slash) = buf.rfind(prefix,b"/") {
+        prefix=prefix[..slash];
+        if set_contains(names,prefix) { return false; }
+    }
+    true
+}
+
 // Prepare new files and the exact worktree images to check before
 // replacing or deleting files and links. Bound memory and handles even
 // when all blobs are empty. Keep case-folding checkouts with the provider.
@@ -427,6 +456,11 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
     for key in map_keys(original) {
         if !_install_path(key) { return none(); }
         let (id,mode) = map_get(original,key)?;
+        if mode==0o160000 {
+            if !_install_detach(key,names,paths) { return none(); }
+            let _ = map_take(retained,key)?;
+            continue;
+        }
         let (old,left) = _install_image(key,id,mode,room,attrs,policy,load)?;
         let _ = map_take(retained,key)?;
         room=left;

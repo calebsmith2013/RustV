@@ -2027,6 +2027,52 @@ def exercise(app, work):
                 assert not list(nested.iterdir())
             git(directory, "fsck", "--no-dangling")
 
+    # A clean uninitialized submodule can hold untracked user data.
+    # Dropping the gitlink must never recursively remove that directory.
+    def check_retirement():
+        retire = work / "retire-module"
+        git(work, "init", "-q", "-b", "main", retire)
+        (retire / ".gitmodules").write_bytes(b'[submodule "lib"]\npath = deps/lib\nurl = ./unused\n')
+        git(retire, "add", ".gitmodules")
+        git(retire, "update-index", "--add", "--cacheinfo", "160000," + "ab" * 20 + ",deps/lib")
+        git(retire, "commit", "-qm", "add module")
+        original = git(retire, "rev-parse", "HEAD")
+        for case in ("drop", "replace", "many"):
+            upstream = work / ("upstream-" + case)
+            git(work, "clone", "-q", retire, upstream)
+            directory = work / ("retire-" + case)
+            git(work, "clone", "-q", upstream, directory)
+            nested = directory / "deps/lib"
+            nested.mkdir(parents=True, exist_ok=True)
+            (nested / "local").write_bytes(b"preserve")
+            (upstream / "deps/lib").rmdir()
+            git(upstream, "update-index", "--force-remove", "deps/lib")
+            git(upstream, "rm", "-q", ".gitmodules")
+            if case == "replace":
+                (upstream / "deps").mkdir(exist_ok=True)
+                (upstream / "deps/lib").write_bytes(b"replace")
+                git(upstream, "add", "deps/lib")
+            if case == "many":
+                for i in range(129):
+                    (upstream / str(i)).write_bytes(b"new")
+                git(upstream, "add", ".")
+            git(upstream, "commit", "-qm", "drop module")
+            result = subprocess.run([app, "update", str(upstream)], cwd=directory, env=env,
+                                    capture_output=True, timeout=30)
+            assert (nested / "local").read_bytes() == b"preserve"
+            if case == "drop" and sys.platform.startswith("linux"):
+                assert result.returncode == 0 and result.stdout.strip() == b"pulled", result
+                assert not git(directory, "ls-files", "deps/lib", ".gitmodules")
+                assert git(directory, "rev-parse", "HEAD") == git(upstream, "rev-parse", "HEAD")
+            else:
+                assert result.returncode == 0 and b"error cannot safely replace a Git submodule" in result.stdout, result
+                assert git(directory, "rev-parse", "HEAD") == original
+                assert git(directory, "rev-parse", ":deps/lib") == "ab" * 20
+                assert not (directory / "0").exists()
+            assert not (directory / ".git/index.lock").exists()
+
+    check_retirement()
+
     # Start without an index, then add several children under new and
     # existing folders. No checkout file may be created before index.lock.
     first = work / "initial-tree"
