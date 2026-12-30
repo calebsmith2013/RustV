@@ -230,6 +230,13 @@ Keep the constructor constant for static input.
 The [certificate adapter](../stdlib/certificate_checks/README.md) supplies
 `rustls-webpki` locally. That also removes the optional `ring` branch from
 the workspace lock. The SDK still needs `rustls` and native libraries.
+`core/net/session_flow.rv` accepts an input only in the expected phase.
+The callback authenticates the original message, updates its transcript
+and prepares any response before the phase can advance. Never allow
+trailing bytes after a message which changes the incoming key. Keep the
+compatibility CCS budget independent of the TLS 1.2 key switch and forbid
+interleaving records while a handshake fragment is pending.
+
 Use `core/net/session_wire.rv` for complete, size-bounded fields. Parse
 only the body of a complete message with `session_credentials.rv`. Feed
 the transcript the original bytes, including the four-byte header.

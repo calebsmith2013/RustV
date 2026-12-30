@@ -257,6 +257,10 @@ the separately pinned upstream derive and JSON implementation.
 
 ## Check TLS certificates
 
+Run `python3 tools/contracts.py stdlib.session_flow --stage 2` for
+full, resumed and mutual authentication, missing or rejected proofs,
+dummy and real key switches, alerts, fragmentation and update limits.
+
 Run `python3 tools/contracts.py stdlib.session_wire --stage 2` for
 message lengths, repeated extensions, OCSP, certificate lists, requests
 and signed key exchanges. Check both protocol versions with truncated

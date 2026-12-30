@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Respect record boundaries independently of handshake message boundaries.
+use std bytes;
+
+copy enum _Record { Plain, Protected, Dummy, Skip }
+copy enum _Notice { Close, Warning, Stop }
+copy struct _Limits(int empty, int ccs, int warnings, int renegotiate, int updates, int early);
+
+// Apply a small independent budget to each kind of non-progress input.
+// Early data is never accepted. A stale offer can carry at most one
+// normal fragment's worth of ciphertext before the handshake keys.
+fn _hs_limits(bool early) -> _Limits {
+    _Limits(0,2,4,1,32,if early { 16384 } else { 0 })
+}
+
+// Before opening a record, identify plaintext compatibility records
+// and check the legacy record version. The first ClientHello may use
+// a legacy version for compatibility. A retried one must use 0x0303.
+fn _hs_outer(_Phase phase, bool modern, bool protected, bool partial,
+             int kind, int version, int size) -> result<_Record,int> {
+    if version!=0x0303 && !(phase==_Phase::Offer && kind==22 && version==0x0301) {
+        return err(70);
+    }
+    if kind<20 || kind>23 || size>18432 { return err(50); }
+    if kind==20 && (modern || phase==_Phase::Answer) {
+        if partial || _hs_active(phase) || phase==_Phase::Offer { return err(10); }
+        if size!=1 { return err(50); }
+        return ok(_Record::Dummy);
+    }
+    if protected {
+        if modern && kind!=23 { return err(10); }
+        return ok(_Record::Protected);
+    }
+    if size>16384 {
+        if phase==_Phase::OfferAgain && kind==23 { return ok(_Record::Skip); }
+        return err(22);
+    }
+    if phase==_Phase::OfferAgain && kind==23 { return ok(_Record::Skip); }
+    if kind==23 || size==0 { return err(10); }
+    ok(_Record::Plain)
+}
+
+// Dummy CCS must be a single byte with value one. It never switches
+// traffic keys. A real TLS 1.2 switch can only precede Finished.
+fn _hs_change(_Phase phase, bool dummy, bytes data, mut _Limits limits)
+        -> result<(_Phase,_Limits),int> {
+    if data!=hex"01" { return err(10); }
+    if dummy {
+        if limits.ccs==0 { return err(10); }
+        limits.ccs-=1;
+        return ok((phase,limits));
+    }
+    match phase {
+        _Phase::SwitchServer { ok((_Phase::ServerFinished,limits)) }
+        _Phase::SwitchClient { ok((_Phase::ClientFinished,limits)) }
+        _ { err(10) }
+    }
+}
+
+// A rejected early record consumes budget even if it carries no data.
+// Never skip a fragment while a handshake message is incomplete.
+fn _hs_discard(mut _Limits limits, int size, bool partial) -> result<_Limits,int> {
+    if partial || size==0 || size>limits.early { return err(20); }
+    limits.early-=size;
+    ok(limits)
+}
+
+// Never expose application bytes before Finished or between pieces of
+// a handshake message. Only application records may have empty bodies.
+fn _hs_content(_Phase phase, int kind, int size, bool partial, mut _Limits limits)
+        -> result<_Limits,int> {
+    if size>16384 { return err(22); }
+    if kind<20 || kind>23 || (partial && kind!=22) { return err(10); }
+    if kind==23 && !_hs_active(phase) { return err(10); }
+    if size==0 {
+        if kind!=23 || limits.empty>=32 { return err(10); }
+        limits.empty+=1;
+    } else {
+        limits.empty=0;
+        if kind==23 { limits.updates=32; }
+    }
+    ok(limits)
+}
+
+// Fatal peer alerts end the session without an alert loop. A warning
+// is not an authenticated end-of-stream until the handshake completed.
+fn _hs_notice(_Phase phase, bool modern, bytes data, mut _Limits limits)
+        -> result<(_Notice,_Limits),int> {
+    if bytes.len(data)!=2 { return err(50); }
+    let level=data[0];
+    let code=data[1];
+    if level==2 { return ok((_Notice::Stop,limits)); }
+    if level!=1 { return err(47); }
+    if code==0 {
+        if !_hs_active(phase) { return err(10); }
+        return ok((_Notice::Close,limits));
+    }
+    if modern && code!=90 { return ok((_Notice::Stop,limits)); }
+    if limits.warnings==0 { return err(10); }
+    limits.warnings-=1;
+    ok((_Notice::Warning,limits))
+}
+
+// Reject renegotiation once with no_renegotiation and close on repeats.
+fn _hs_refuse(mut _Limits limits) -> result<_Limits,int> {
+    if limits.renegotiate==0 { return err(10); }
+    limits.renegotiate-=1;
+    ok(limits)
+}
+
+// KeyUpdate is a one-byte request under the old traffic key. The
+// response always has request_update=0 and precedes application output.
+fn _hs_update(bytes data, mut _Limits limits) -> result<(bool,_Limits),int> {
+    if bytes.len(data)!=1 { return err(50); }
+    if data[0]>1 { return err(47); }
+    if limits.updates==0 { return err(10); }
+    limits.updates-=1;
+    ok((data[0]==1,limits))
+}

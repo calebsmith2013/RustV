@@ -245,6 +245,7 @@ for suite_name, required in {
                                   "core/net/distrusted_spki.bin", *contracts.contract_adapters.CERT_POLICY,
                                   *contracts.contract_adapters.CERT_DATA,
                                   *contracts.contract_adapters.SOURCES["stdlib.certificate_checks"].values()},
+    "stdlib.session_flow": {"core/net/session_flow.rv", "core/net/session_limits.rv"},
     "stdlib.session_wire": {"core/net/session_wire.rv", "core/net/session_credentials.rv",
                             "core/net/session_hello.rv", "core/net/session_extensions.rv",
                             "core/net/session_tickets.rv", "core/net/session_retry.rv"},
@@ -2836,6 +2837,9 @@ impl<T: Writer> Writer for Buffer<T> {
     material = {path + "/" + name for path in outputs["tls_material.rs"]
                 for name in contract_coverage.definitions(frozen / path)}
     assert material and material <= set(adapters["sources"]["missing"])
+    flow = {f"core/net/{stem}.rv/{name}" for stem in ("session_flow", "session_limits")
+            for name in contract_coverage.definitions(frozen / f"core/net/{stem}.rv")}
+    assert flow and flow <= set(adapters["sources"]["missing"])
     wire = {f"core/net/{stem}.rv/{name}" for stem in ("session_wire", "session_credentials", "session_hello", "session_extensions",
                             "session_tickets", "session_retry")
             for name in contract_coverage.definitions(frozen / f"core/net/{stem}.rv")}
@@ -2861,7 +2865,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert pki_helpers and pki_helpers <= set(adapters["sources"]["missing"])
     assert set(adapters["library"]["untouched"]) == (
         archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers | pki_helpers | integer_helpers |
-        match_helpers | buffer_helpers | entry_helpers | identifier_helpers | pin_helpers | record_helpers | traits | shared | material | certs | wire)
+        match_helpers | buffer_helpers | entry_helpers | identifier_helpers | pin_helpers | record_helpers | traits | shared | material | certs | wire | flow)
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.

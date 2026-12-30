@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A phase names the next input, never a pending output. Keep the
+// transcript, traffic keys and proof checks in the receiving callback.
+// Only a successful callback can move the session to the next phase.
+copy enum _Phase {
+    Offer, OfferAgain, Answer, AnswerAgain,
+    Encrypted, RequestOrChain, ServerChain, ServerProof, ClientChain, ClientProof,
+    LegacyChain, LegacyStatus, ServerKey, RequestOrDone, ServerDone,
+    LegacyClientChain, ClientKey, LegacyProof, Ticket, SwitchServer, SwitchClient,
+    ServerFinished, ClientFinished, FromServer, FromClient,
+}
+
+copy struct _Flow(bool modern, bool retry, bool resumed, bool mutual, bool ticket, bool status);
+
+// The record reader can release application data only in these phases.
+fn _hs_active(_Phase phase) -> bool {
+    phase==_Phase::FromClient || phase==_Phase::FromServer
+}
+
+// Use the wire handshake type. The two ChangeCipherSpec states accept
+// no handshake input. Renegotiation requests are handled as warnings.
+fn _hs_expected(_Phase phase, int kind, bool modern) -> bool {
+    match phase {
+        _Phase::Offer | _Phase::OfferAgain { kind==1 }
+        _Phase::Answer | _Phase::AnswerAgain { kind==2 }
+        _Phase::Encrypted { kind==8 }
+        _Phase::RequestOrChain { kind==11 || kind==13 }
+        _Phase::ServerChain | _Phase::ClientChain |
+        _Phase::LegacyChain | _Phase::LegacyClientChain { kind==11 }
+        _Phase::ServerProof | _Phase::ClientProof | _Phase::LegacyProof { kind==15 }
+        _Phase::ServerFinished | _Phase::ClientFinished { kind==20 }
+        _Phase::LegacyStatus { kind==22 }
+        _Phase::ServerKey { kind==12 }
+        _Phase::RequestOrDone { kind==13 || kind==14 }
+        _Phase::ServerDone { kind==14 }
+        _Phase::ClientKey { kind==16 }
+        _Phase::Ticket { kind==4 }
+        _Phase::FromServer { if modern { kind==4 || kind==24 } else { kind==0 } }
+        _Phase::FromClient { if modern { kind==24 } else { kind==1 } }
+        _Phase::SwitchServer | _Phase::SwitchClient { false }
+    }
+}
+
+// Validate the transition before invoking a verifier or key exchange.
+// No trailing handshake bytes may cross a potential change of keys.
+fn _hs_advance(_Phase phase, int kind, bool modern, bool aligned,
+               mut fn(_Phase) -> result<_Flow,int> accept) -> result<_Phase,int> {
+    if !_hs_expected(phase,kind,modern) { return err(10); }
+    if !aligned && (kind==1 || kind==20 || kind==24) { return err(10); }
+    let flow=accept(phase)?;
+    // A TLS 1.2 ServerHello may share a record with the certificate.
+    if kind==2 && flow.modern && !aligned { return err(10); }
+    match phase {
+        _Phase::Offer | _Phase::OfferAgain {
+            if flow.retry {
+                if phase==_Phase::OfferAgain || !flow.modern { return err(47); }
+                return ok(_Phase::OfferAgain);
+            }
+            if flow.modern {
+                if flow.mutual && !flow.resumed { return ok(_Phase::ClientChain); }
+                return ok(_Phase::ClientFinished);
+            }
+            if flow.resumed { return ok(_Phase::SwitchClient); }
+            if flow.mutual { return ok(_Phase::LegacyClientChain); }
+            ok(_Phase::ClientKey)
+        }
+        _Phase::Answer | _Phase::AnswerAgain {
+            if flow.retry {
+                if phase==_Phase::AnswerAgain || !flow.modern { return err(47); }
+                return ok(_Phase::AnswerAgain);
+            }
+            if flow.modern { return ok(_Phase::Encrypted); }
+            if !flow.resumed { return ok(_Phase::LegacyChain); }
+            if flow.ticket { return ok(_Phase::Ticket); }
+            ok(_Phase::SwitchServer)
+        }
+        _Phase::Encrypted { ok(if flow.resumed { _Phase::ServerFinished } else { _Phase::RequestOrChain }) }
+        _Phase::RequestOrChain { ok(if kind==13 { _Phase::ServerChain } else { _Phase::ServerProof }) }
+        _Phase::ServerChain { ok(_Phase::ServerProof) }
+        _Phase::ServerProof { ok(_Phase::ServerFinished) }
+        _Phase::ClientChain { ok(_Phase::ClientProof) }
+        _Phase::ClientProof { ok(_Phase::ClientFinished) }
+        _Phase::LegacyChain { ok(if flow.status { _Phase::LegacyStatus } else { _Phase::ServerKey }) }
+        _Phase::LegacyStatus { ok(_Phase::ServerKey) }
+        _Phase::ServerKey { ok(_Phase::RequestOrDone) }
+        _Phase::RequestOrDone | _Phase::ServerDone {
+            if kind==13 { return ok(_Phase::ServerDone); }
+            if flow.ticket { return ok(_Phase::Ticket); }
+            ok(_Phase::SwitchServer)
+        }
+        _Phase::LegacyClientChain { ok(_Phase::ClientKey) }
+        _Phase::ClientKey { ok(if flow.mutual { _Phase::LegacyProof } else { _Phase::SwitchClient }) }
+        _Phase::LegacyProof { ok(_Phase::SwitchClient) }
+        _Phase::Ticket { ok(_Phase::SwitchServer) }
+        _Phase::ServerFinished { ok(_Phase::FromServer) }
+        _Phase::ClientFinished { ok(_Phase::FromClient) }
+        _Phase::FromClient | _Phase::FromServer { ok(phase) }
+        _Phase::SwitchServer | _Phase::SwitchClient { err(10) }
+    }
+}

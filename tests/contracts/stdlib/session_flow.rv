@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Exercise acceptance in both directions. A zero between messages in
+// these examples denotes a legacy key switch, not a handshake type.
+fn walk_session(_Phase start, list<int> messages, _Flow flow) -> result<_Phase,int> {
+    let mut phase=start;
+    for kind in messages {
+        if kind==0 {
+            let (next,_)=_hs_change(phase,false,hex"01",_hs_limits(false))?;
+            phase=next;
+        } else {
+            phase=_hs_advance(phase,kind,flow.modern,true,|_| ok(flow))?;
+        }
+    }
+    ok(phase)
+}
+
+fn test_session_transitions() -> result<unit> {
+    trials(|n| {
+        let from_client=_Phase::FromClient;
+        let from_server=_Phase::FromServer;
+        let offer=_Phase::Offer;
+        let answer=_Phase::Answer;
+        let full=_Flow(true,false,false,true,false,false);
+        let plain=_Flow(true,false,false,false,false,false);
+        let short=_Flow(true,false,true,false,false,false);
+        let retry=_Flow(true,true,false,false,false,false);
+        test.equal(walk_session(offer,[1,11,15,20],full),ok(from_client));
+        test.equal(walk_session(answer,[2,8,13,11,15,20,4],full),ok(from_server));
+        test.equal(walk_session(offer,[1,20],plain),ok(from_client));
+        test.equal(walk_session(answer,[2,8,11,15,20],plain),ok(from_server));
+        test.equal(walk_session(answer,[2,8,20,4,24],short),ok(from_server));
+        test.equal(walk_session(offer,[1,20,24],short),ok(from_client));
+        test.equal(walk_session(offer,[1],retry),ok(_Phase::OfferAgain));
+        test.equal(walk_session(answer,[2],retry),ok(_Phase::AnswerAgain));
+        test.equal(walk_session(offer,[1,1],retry),err(47));
+        test.equal(walk_session(answer,[2,2],retry),err(47));
+        let message=n%256;
+        test.equal(_hs_expected(_Phase::ServerProof,message,true),message==15);
+        if message!=20 {
+            test.equal(walk_session(offer,[1,message],plain),err(10));
+        }
+        // Never skip the signature or Finished in a full exchange.
+        test.equal(walk_session(answer,[2,8,20],plain),err(10));
+        test.equal(walk_session(offer,[1,11,20],full),err(10));
+        test.equal(walk_session(answer,[2,8,11,20],full),err(10));
+        test.equal(_hs_advance(_Phase::ServerProof,15,true,true,|_| err(51)),err(51));
+        test.equal(_hs_advance(_Phase::ClientFinished,20,true,true,|_| err(51)),err(51));
+        for (phase,kind) in [(answer,2),(offer,1),(from_client,24),(_Phase::ServerFinished,20)] {
+            test.equal(_hs_advance(phase,kind,true,false,|_| ok(full)),err(10));
+        }
+        ok(())
+    })
+}
+
+fn test_session_legacy() -> result<unit> {
+    trials(|n| {
+        let full=_Flow(false,false,false,true,true,true);
+        let plain=_Flow(false,false,false,false,false,false);
+        let short=_Flow(false,false,true,false,n%2==0,false);
+        let client=_Phase::Offer;
+        let server=_Phase::Answer;
+        test.equal(walk_session(client,[1,11,16,15,0,20],full),ok(_Phase::FromClient));
+        test.equal(walk_session(server,[2,11,22,12,13,14,4,0,20],full),ok(_Phase::FromServer));
+        test.equal(walk_session(client,[1,16,0,20],plain),ok(_Phase::FromClient));
+        test.equal(walk_session(server,[2,11,12,14,0,20],plain),ok(_Phase::FromServer));
+        test.equal(walk_session(client,[1,0,20],short),ok(_Phase::FromClient));
+        let messages=if short.ticket { [2,4,0,20] } else { [2,0,20] };
+        test.equal(walk_session(server,messages,short),ok(_Phase::FromServer));
+        test.equal(walk_session(client,[1,11,16,0,20],full),err(10));
+        test.equal(walk_session(client,[1,16,20],plain),err(10));
+        test.equal(walk_session(server,[2,11,12,14,20],plain),err(10));
+        test.equal(_hs_advance(server,2,false,false,|_| ok(plain)),ok(_Phase::LegacyChain));
+        ok(())
+    })
+}
+
+fn test_session_records() -> result<unit> {
+    trials(|n| {
+        let active=_Phase::FromServer;
+        let waiting=_Phase::ClientFinished;
+        let start=_Phase::Offer;
+        let limits=_hs_limits(false);
+        let kind=n%255;
+        test.equal(_hs_active(waiting),false);
+        test.equal(_hs_active(active),true);
+        test.equal(_hs_outer(start,false,false,false,22,0x0301,94),ok(_Record::Plain));
+        test.equal(_hs_outer(active,true,true,false,23,0x0301,94),err(70));
+        test.equal(_hs_outer(active,true,true,false,23,0x0303,94),ok(_Record::Protected));
+        test.equal(_hs_outer(active,true,true,false,22,0x0303,94),err(10));
+        test.equal(_hs_outer(waiting,true,true,false,20,0x0303,1),ok(_Record::Dummy));
+        test.equal(_hs_outer(active,true,true,false,20,0x0303,1),err(10));
+        test.equal(_hs_outer(waiting,true,true,true,20,0x0303,1),err(10));
+        test.equal(_hs_outer(_Phase::OfferAgain,true,false,false,23,0x0303,64),ok(_Record::Skip));
+        test.equal(_hs_outer(start,false,false,false,23,0x0303,12),err(10));
+        test.equal(_hs_outer(start,false,false,false,22,0x0303,16385),err(22));
+        test.equal(_hs_content(waiting,23,n%16385,false,limits),err(10));
+        test.equal(_hs_content(active,23,n%16385,true,limits),err(10));
+        test.equal(_hs_content(active,kind,16385,false,limits),err(22));
+        test.equal(_hs_content(active,22,0,false,limits),err(10));
+        test.equal(_hs_change(start,false,hex"01",limits),err(10));
+        test.equal(_hs_change(waiting,true,hex"02",limits),err(10));
+        let one=_Limits(0,1,4,1,32,0);
+        let zero=_Limits(0,0,4,1,32,0);
+        test.equal(_hs_change(waiting,true,hex"01",limits),ok((waiting,one)));
+        test.equal(_hs_change(waiting,true,hex"01",one),ok((waiting,zero)));
+        test.equal(_hs_change(waiting,true,hex"01",zero),err(10));
+        let amount=n%16384+1;
+        test.equal(_hs_discard(_hs_limits(true),amount,false),ok(_Limits(0,2,4,1,32,16384-amount)));
+        test.equal(_hs_discard(_hs_limits(true),amount,true),err(20));
+        test.equal(_hs_discard(limits,amount,false),err(20));
+        ok(())
+    })
+}
+
+fn test_session_limits() -> result<unit> {
+    trials(|n| {
+        let active=_Phase::FromClient;
+        let base=_hs_limits(false);
+        let exhausted=_Limits(32,0,0,0,0,0);
+        let payload=if n%2==0 { hex"00" } else { hex"01" };
+        test.equal(_hs_content(active,23,0,false,exhausted),err(10));
+        test.equal(_hs_content(active,23,0,false,base),ok(_Limits(1,2,4,1,32,0)));
+        test.equal(_hs_content(active,23,n%16384+1,false,exhausted),ok(_Limits(0,0,0,0,32,0)));
+        test.equal(_hs_notice(active,true,hex"0100",base),ok((_Notice::Close,base)));
+        test.equal(_hs_notice(_Phase::ServerProof,true,hex"0100",base),err(10));
+        test.equal(_hs_notice(active,true,hex"0228",base),ok((_Notice::Stop,base)));
+        test.equal(_hs_notice(active,true,hex"0128",base),ok((_Notice::Stop,base)));
+        test.equal(_hs_notice(active,true,hex"015a",base),ok((_Notice::Warning,_Limits(0,2,3,1,32,0))));
+        test.equal(_hs_notice(active,false,hex"015a",exhausted),err(10));
+        test.equal(_hs_notice(active,false,payload,base),err(50));
+        test.equal(_hs_notice(active,false,hex"0328",base),err(47));
+        test.equal(_hs_update(payload,base),ok((n%2!=0,_Limits(0,2,4,1,31,0))));
+        test.equal(_hs_update(payload,exhausted),err(10));
+        test.equal(_hs_update(hex"02",base),err(47));
+        test.equal(_hs_update(hex"0000",base),err(50));
+        test.equal(_hs_refuse(exhausted),err(10));
+        test.equal(_hs_refuse(base),ok(_Limits(0,2,4,0,32,0)));
+        ok(())
+    })
+}
