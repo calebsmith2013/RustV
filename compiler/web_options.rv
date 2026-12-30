@@ -125,3 +125,47 @@ fn web_attachments(int count, fn(int) -> text name, fn(int) -> int size,
     text_append(out,"]");
     ok(some(out))
 }
+
+// Verify the offline compiler's WebAssembly prefix and Base64 envelope
+// without decoding the multi-megabyte payload or parsing it as JSON.
+fn web_compiler(text value) -> bool {
+    let size=utf8.byte_len(value);
+    if size%4!=0 || !utf8.starts_with(value,"AGFzbQEAAA") { return false; }
+    let mut end=size;
+    while text_byte_at(value,end-1)==61 {
+        end-=1;
+        if size-end>2 { return false; }
+    }
+    for i in 10..end {
+        let b=text_byte_at(value,i);
+        if (b>=65 && b<=90) || (b>=97 && b<=122) || (b>=48 && b<=57) || b==43 || b==47 {
+            continue;
+        }
+        return false;
+    }
+    true
+}
+
+// Reject mismatched offline manuals before loading the compiler. A
+// normal web export already owns the program and can defer encoding it
+// until the player is known to contain each insertion point exactly once.
+fn web_page(text player, bool console, bool playground, text options,
+            fn() -> result<text> program) -> result<text> {
+    if console && !text_contains(player,"id=\"console-app\"") {
+        if playground { return err("--console needs a matching offline manual. Update the SDK or run make docs."); }
+        return err("--console needs an up-to-date web target. Update the SDK or run make compiler-lantern-web.");
+    }
+    let payload=if playground { program()? } else { "" };
+    if (playground && !web_compiler(payload)) ||
+       list_len(text_split(player,"@@PROGRAM@@"))!=2 ||
+       list_len(text_split(player,"@@OPTIONS@@"))!=2 {
+        if playground { return err("incomplete playground compiler or player"); }
+        return err("incomplete web player template");
+    }
+    if playground {
+        let configured=text_replace(player,"@@OPTIONS@@",options);
+        return ok(text_replace(configured,"@@PROGRAM@@",payload));
+    }
+    let built=text_replace(player,"@@PROGRAM@@",program()?);
+    ok(text_replace(built,"@@OPTIONS@@",options))
+}

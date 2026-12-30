@@ -435,15 +435,24 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     } else {
         let page = fs::read_to_string(target.join("player.html"))
             .map_err(|e| format!("cannot load web player: {e}"))?;
-        if extras.console && !page.contains("id=\"console-app\"") {
-            return Err("--console needs an up-to-date web target. Update the SDK or run make compiler-lantern-web.".into());
-        }
-        if page.matches("@@PROGRAM@@").count() != 1 || page.matches("@@OPTIONS@@").count() != 1 {
-            return Err("incomplete web player template".into());
-        }
-        let page = page
-            .replace("@@PROGRAM@@", &encode(&wasm))
-            .replace("@@OPTIONS@@", &format!("{{{}}}", extras.fields(false).join(",")));
+        #[cfg(rv_scanner)]
+        let page = scanner::rv_web_page(
+            page, extras.console, false,
+            format!("{{{}}}", extras.fields(false).join(",")),
+            || Ok(encode(&wasm)),
+        )?;
+        #[cfg(not(rv_scanner))]
+        let page = {
+            if extras.console && !page.contains("id=\"console-app\"") {
+                return Err("--console needs an up-to-date web target. Update the SDK or run make compiler-lantern-web.".into());
+            }
+            if page.matches("@@PROGRAM@@").count() != 1 || page.matches("@@OPTIONS@@").count() != 1 {
+                return Err("incomplete web player template".into());
+            }
+            page
+                .replace("@@PROGRAM@@", &encode(&wasm))
+                .replace("@@OPTIONS@@", &format!("{{{}}}", extras.fields(false).join(",")))
+        };
         result.write_all(page.as_bytes())
     }
     .map_err(|e| e.to_string())?;

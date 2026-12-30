@@ -268,25 +268,32 @@ impl Page {
     // Load the large runtime only after the program has passed type checking.
     pub(crate) fn publish(self) -> Result<()> {
         let player = assignment(&self.compiled, "player.js", "RUSTV_PLAYER")?;
-        if self.console && !player.contains("id=\"console-app\"") {
-            return Err("--console needs a matching offline manual. Update the SDK or run make docs.".into());
-        }
-        let compiler = assignment(&self.compiled, "compiler.js", "RUSTV_COMPILER")?;
-        let unpadded = compiler.trim_end_matches('=');
-        if !compiler.starts_with("AGFzbQEAAA")
-            || compiler.len() % 4 != 0
-            || compiler.len() - unpadded.len() > 2
-            || !unpadded
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
-            || player.matches("@@PROGRAM@@").count() != 1
-            || player.matches("@@OPTIONS@@").count() != 1
-        {
-            return Err("incomplete playground compiler or player".into());
-        }
-        let html = player
-            .replace("@@OPTIONS@@", &self.options)
-            .replace("@@PROGRAM@@", &compiler);
+        #[cfg(rv_scanner)]
+        let html = scanner::rv_web_page(player, self.console, true, self.options, || {
+            assignment(&self.compiled, "compiler.js", "RUSTV_COMPILER")
+        })?;
+        #[cfg(not(rv_scanner))]
+        let html = {
+            if self.console && !player.contains("id=\"console-app\"") {
+                return Err("--console needs a matching offline manual. Update the SDK or run make docs.".into());
+            }
+            let compiler = assignment(&self.compiled, "compiler.js", "RUSTV_COMPILER")?;
+            let unpadded = compiler.trim_end_matches('=');
+            if !compiler.starts_with("AGFzbQEAAA")
+                || compiler.len() % 4 != 0
+                || compiler.len() - unpadded.len() > 2
+                || !unpadded
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+                || player.matches("@@PROGRAM@@").count() != 1
+                || player.matches("@@OPTIONS@@").count() != 1
+            {
+                return Err("incomplete playground compiler or player".into());
+            }
+            player
+                .replace("@@OPTIONS@@", &self.options)
+                .replace("@@PROGRAM@@", &compiler)
+        };
         let parent = self
             .output
             .parent()

@@ -87,3 +87,34 @@ fn test_web_attachments() -> result<unit> {
         ok(())
     })
 }
+
+// The seed loader checks the script envelope before substitution.
+fn test_web_page() -> result<unit> {
+    trials(|n| {
+        for ok_value in ["AGFzbQEAAA==","AGFzbQEAAA0=","AGFzbQEAAA+/","AGFzbQEAAAzZ09+/"] {
+            test.equal(web_compiler(ok_value),true);
+        }
+        for bad in ["","AGFzbQEAAA","agFzbQEAAA==","AGFzbQEAAA=A","AGFzbQEAAA===AAA",
+                    "AGFzbQEAAAAB====","AGFzbQEAAA--","AGFzbQEAAA雪===","AGFzbQEAAA\"<"] {
+            test.equal(web_compiler(bad),false);
+        }
+        let page="id=\"console-app\"🎨@@OPTIONS@@\n@@PROGRAM@@";
+        let options=int_text(n);
+        let data=|| ok("AGFzbQEAAA==");
+        let missing=|| err::<text>("absent");
+        let ready=ok("id=\"console-app\"🎨"+options+"\nAGFzbQEAAA==");
+        for mode in [false,true] {
+            test.equal(web_page(page,true,mode,options,data),ready);
+            test.equal(web_page(page,false,mode,options,missing),err("absent"));
+            let bad=if mode { "incomplete playground compiler or player" } else { "incomplete web player template" };
+            for shape in ["@@PROGRAM@@","@@OPTIONS@@",page+"@@PROGRAM@@","@@OPTIONS@@"+page] {
+                test.equal(web_page(shape,false,mode,options,data),err(bad));
+            }
+        }
+        test.equal(web_page("",false,false,"",missing),err("incomplete web player template"));
+        test.equal(web_page(page,true,true,"",|| ok("AGFzbQEAAA<>")),err("incomplete playground compiler or player"));
+        test.equal(web_page("",true,true,"",missing),err("--console needs a matching offline manual. Update the SDK or run make docs."));
+        test.equal(web_page("",true,false,"",missing),err("--console needs an up-to-date web target. Update the SDK or run make compiler-lantern-web."));
+        ok(())
+    })
+}
