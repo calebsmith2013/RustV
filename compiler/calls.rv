@@ -51,32 +51,46 @@ fn call_body(list<text> tokens, int first, bool scalar, fn(int) -> option<int> l
 }
 
 fn direct_calls(list<CallBody> bodies) -> list<(int, bool)> {
-    let mut costs = [for body in bodies { (0, false) }];
-    for level in 0..4 {
-        let mut next = list<(int, bool)>();
-        for body in bodies {
-            if body.size == 0 || body.size > 256 {
-                push(next, (0, false));
-                continue;
-            }
+    let mut costs = [(0, false);list_len(bodies)];
+    let mut pending = list<int>();
+    for i in 0..list_len(bodies) {
+        let size = bodies[i].size;
+        if size == 0 || size > 256 { continue; }
+        if list_len(bodies[i].callees) == 0 {
+            costs[i] = (size, bodies[i].scalar);
+        } else {
+            push(pending, i);
+        }
+    }
+
+    // A proved subtree keeps its cost. Delay publishing each level until
+    // all callers have seen the same child costs, regardless of file order.
+    for level in 1..4 {
+        if list_len(pending) == 0 { break; }
+        let mut ready = list<(int,int,bool)>();
+        let mut waiting = list<int>();
+        for i in pending {
+            let body = bodies[i];
             let mut cost = body.size;
             let mut scalar = body.scalar;
             for callee in body.callees {
-                if callee >= list_len(costs) {
-                    cost = 0;
-                    break;
-                }
+                if callee >= list_len(costs) { cost = 0; break; }
                 let (child, immediate) = costs[callee];
-                scalar = scalar && immediate;
-                if child == 0 || child > 256 - cost {
+                if child == 0 {
+                    push(waiting, i);
                     cost = 0;
                     break;
                 }
+                if child > 256 - cost { cost = 0; break; }
                 cost += child;
+                scalar = scalar && immediate;
             }
-            push(next, (cost, cost != 0 && scalar));
+            if cost != 0 { push(ready, (i, cost, scalar)); }
         }
-        costs = next;
+        // No new proofs means no pending call can advance.
+        if list_len(ready) == 0 { break; }
+        for (i, cost, scalar) in ready { costs[i] = (cost, scalar); }
+        pending = waiting;
     }
     costs
 }

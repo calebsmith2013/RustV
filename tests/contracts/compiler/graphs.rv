@@ -212,3 +212,41 @@ fn test_compiler_await_files() -> result<unit> {
         ok(())
     })
 }
+
+// A small depth-first oracle expands each use independently. This gives
+// chains, cycles and repeated uses a reference independent of the work list.
+fn _expanded_call(list<CallBody> graph, int index, int depth) -> (int,bool) {
+    if depth==0 || index>=list_len(graph) { return (0,false); }
+    let node = graph[index];
+    if node.size==0 || node.size>256 { return (0,false); }
+    let mut size = node.size;
+    let mut flat = node.scalar;
+    for i in node.callees {
+        let (cost,scalar) = _expanded_call(graph,i,depth-1);
+        if cost==0 || cost+size>256 { return (0,false); }
+        size += cost;
+        flat = flat && scalar;
+    }
+    (size,flat)
+}
+
+fn test_compiler_dependency_depth() -> result<unit> {
+    trials(|n| {
+        let count = 4 + n%23;
+        let mut graph = list<CallBody>();
+        for i in 0..count {
+            let slot = i*7;
+            let size = match draw(n,slot)%8 {
+                0 { 0 }
+                1 { MAX_INT }
+                _ { 1+draw(n,slot+1)%100 }
+            };
+            let count_edges = draw(n,slot+2)%4;
+            let edges = [for j in 0..count_edges { draw(n,slot+3+j)%(count+1) }];
+            push(graph,CallBody(size,edges,draw(n,slot+6)%2==0));
+        }
+        let expected = [for i in 0..count { _expanded_call(graph,i,4) }];
+        test.equal(direct_calls(graph),expected);
+        ok(())
+    })
+}

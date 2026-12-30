@@ -617,6 +617,7 @@ Limits	compiler.bounds	test_inherited_bit_limits	compiler.inherited_bounds	Propa
 Limits	compiler.bounds	test_associated_type_limits	compiler.check_associated compiler.projection_type compiler.required_method	Preserve declaration positions at the last item, on duplicate and missing names and beyond the final token
 Limits	compiler.bounds	test_parameter_tail_limits	compiler.parse_bounds compiler.bound_proof compiler.parameter_problem compiler.bound_rule	Check truncated bound lists and reject conflicting float requirements in either order without consuming the next item
 Integrity	compiler.graphs	test_compiler_await_files	compiler.plan_awaits	Keep direct and scalar calls independent of declaration and file order across imports and stale sources
+Limits	compiler.graphs	test_compiler_dependency_depth	compiler.direct_calls	Compare deferred call costs against independent four-level expansions of mixed graphs
 Limits	compiler.graphs	test_compiler_stale_call_edges	compiler.call_body compiler.direct_calls	Preserve a stale callee in the scan and prevent expansion through an invalid graph edge
 Limits	compiler.graphs	test_compiler_call_budget	compiler.direct_calls	Check both the cost of a leaf and the combined cost of expanding a call at the size limit
 Limits	compiler.graphs	test_compiler_stale_dependencies	compiler.dependent_bodies	Reconsider every body if a changed node or a reachable dependency is out of range
