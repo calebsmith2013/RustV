@@ -24,25 +24,38 @@ impl Plan {
         let record = launch::option(args, "--record-time")?.map(PathBuf::from);
         let replay = launch::option(args, "--replay-time")?.map(PathBuf::from);
         let repeat = launch::option(args, "--repeat")?;
-        if record.is_some() && replay.is_some() {
-            return Err("choose either --record-time or --replay-time".into());
-        }
-        if repeat.is_some() && replay.is_none() {
-            return Err("--repeat needs --replay-time".into());
-        }
-        let repeat = match repeat {
-            Some(value) => value
-                .to_str()
-                .and_then(|s| s.parse().ok())
-                .filter(|n| (1..=10000).contains(n))
-                .ok_or("choose 1 to 10000 replays")?,
-            None => 1,
+        #[cfg(rv_scanner)]
+        let (repeat, enabled) = {
+            let (count, active, flag) = super::scanner::rv_clock_options(
+                record.is_some(), replay.is_some(), repeat.map(|s| s.into_string().unwrap_or_default()),
+                args.len() as u64, |i| args[i as usize] == "--virtual-time",
+            )?;
+            if let Some(i) = flag { args.remove(i as usize); }
+            (count as u32, active)
         };
-        let mut enabled = record.is_some() || replay.is_some();
-        if let Some(index) = args.iter().position(|arg| arg == "--virtual-time") {
-            args.remove(index);
-            enabled = true;
-        }
+        #[cfg(not(rv_scanner))]
+        let (repeat, enabled) = {
+            if record.is_some() && replay.is_some() {
+                return Err("choose either --record-time or --replay-time".into());
+            }
+            if repeat.is_some() && replay.is_none() {
+                return Err("--repeat needs --replay-time".into());
+            }
+            let repeat = match repeat {
+                Some(value) => value
+                    .to_str()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|n| (1..=10000).contains(n))
+                    .ok_or("choose 1 to 10000 replays")?,
+                None => 1,
+            };
+            let mut enabled = record.is_some() || replay.is_some();
+            if let Some(index) = args.iter().position(|arg| arg == "--virtual-time") {
+                args.remove(index);
+                enabled = true;
+            }
+            (repeat, enabled)
+        };
         Ok(Self {
             enabled,
             record,
@@ -78,6 +91,14 @@ fn load(path: &Path) -> Result<BTreeMap<String, String>> {
     File::open(path)
         .and_then(|f| f.take(LIMIT + 1).read_to_string(&mut text))
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    #[cfg(rv_scanner)]
+    { super::scanner::rv_clock_cases(text, HEADER.into(), LIMIT, 1024 * 1024).map(|m| m.into_map()) }
+    #[cfg(not(rv_scanner))]
+    decode(&text)
+}
+
+#[cfg(not(rv_scanner))]
+fn decode(text: &str) -> Result<BTreeMap<String, String>> {
     let mut lines = text.lines();
     if text.len() as u64 > LIMIT || lines.next() != Some(HEADER) {
         return Err("expected a rustv-time-v1 trace up to 16 MiB".into());
@@ -132,36 +153,64 @@ impl Session {
         if self.record.is_some() {
             command.env("RUSTV_TIME_OUTPUT", &path);
         }
-        for round in 1..=self.repeat {
+        let repeat = self.repeat;
+        let mut invoke = || -> Result<ExitStatus> {
             let status = command
                 .status()
                 .map_err(|e| format!("cannot run {name}: {e}"))?;
             if let Some(output) = &mut self.record {
                 let trace =
                     fs::read(&path).map_err(|e| format!("missing time trace for {name}: {e}"))?;
-                let line = format!("case {name}\n");
                 let size = output.metadata().map_err(|e| e.to_string())?.len();
-                if size + (line.len() + trace.len()) as u64 > LIMIT {
-                    return Err("time trace exceeds 16 MiB".into());
-                }
+                #[cfg(rv_scanner)]
+                let line = super::scanner::rv_clock_record(name.into(), size, trace.len() as u64, LIMIT)?;
+                #[cfg(not(rv_scanner))]
+                let line = {
+                    let row = format!("case {name}\n");
+                    if size > LIMIT || (row.len() + trace.len()) as u64 > LIMIT - size {
+                        return Err("time trace exceeds 16 MiB".into());
+                    }
+                    row
+                };
                 output
                     .write_all(line.as_bytes())
                     .and_then(|_| output.write_all(&trace))
                     .map_err(|e| format!("cannot save time trace: {e}"))?;
             }
-            if !status.success() {
-                if self.repeat > 1 {
-                    eprintln!("{name} failed on replay {round}");
-                }
-                return Ok(status);
+            Ok(status)
+        };
+        #[cfg(rv_scanner)]
+        {
+            let mut last = None;
+            let message = super::scanner::rv_clock_rounds(name.into(), u64::from(repeat), || {
+                let status = invoke()?;
+                last = Some(status);
+                Ok(status.success())
+            })?;
+            let status = last.ok_or("no time replay was run")?;
+            if let Some(row) = message {
+                if status.success() { println!("{row}"); } else { eprintln!("{row}"); }
             }
-            if round == self.repeat {
-                if self.repeat > 1 {
-                    println!("replayed {name} {round} times");
-                }
-                return Ok(status);
-            }
+            Ok(status)
         }
-        unreachable!()
+        #[cfg(not(rv_scanner))]
+        {
+            for round in 1..=repeat {
+                let status = invoke()?;
+                if !status.success() {
+                    if repeat > 1 {
+                        eprintln!("{name} failed on replay {round}");
+                    }
+                    return Ok(status);
+                }
+                if round == repeat {
+                    if repeat > 1 {
+                        println!("replayed {name} {round} times");
+                    }
+                    return Ok(status);
+                }
+            }
+            unreachable!()
+        }
     }
 }

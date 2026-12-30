@@ -41,6 +41,20 @@ for driver in drivers:
         assert output.count(f" {count} times") == 4 and "4 passed" in output
         run("--record-time", trace, source, fail="cannot create")
         assert trace.read_text() == text
+        broken = work / "broken.trace"
+        header = "rustv-time-v1\n"
+        for data, error in [("", "expected a rustv-time-v1 trace"),
+                            ("other\n", "expected a rustv-time-v1 trace"),
+                            (header + "0 event first\n", "missing time trace case"),
+                            (header + "case \n", "empty or duplicate case"),
+                            (header + "case a\ncase b\ncase a", "empty or duplicate case"),
+                            (header + "case a\n" + "x" * 1048576, "trace exceeds 1 MiB")]:
+            broken.write_bytes(data.encode())
+            run("--replay-time", broken, source, fail=error)
+        broken.write_bytes(text.rstrip("\n").replace("\n", "\r\n").encode())
+        assert "4 passed" in run("--replay-time", broken, "--repeat", "+1", source)
+        run("--replay-time", broken, "--repeat", "10001", source, fail="choose 1 to 10000")
+        run("--replay-time", broken, "--record-time", trace, source, fail="choose either")
         changed = work / "changed.rv"
         changed.write_text(source.read_text().replace("deliver(29999,", "deliver(90000,"))
         # The recorded step drives the actual scheduler even after a source edit.

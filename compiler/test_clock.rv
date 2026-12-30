@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The test driver owns the files and runs a fresh process per replay.
+// This module owns the clock switches and the per-case trace format.
+use std text as utf8;
+
+fn clock_options(bool record, bool replay, option<text> count, int args,
+                 fn(int) -> bool virtual_flag) -> result<(int,bool,option<int>)> {
+    if record && replay { return err("choose either --record-time or --replay-time"); }
+    let mut repeat=1;
+    if let some(value)=count {
+        if !replay { return err("--repeat needs --replay-time"); }
+        repeat=option_unwrap_or(utf8.parse_u64(value),0);
+        if repeat==0 || repeat>10000 { return err("choose 1 to 10000 replays"); }
+    }
+    for i in 0..args {
+        if virtual_flag(i) { return ok((repeat,true,some(i))); }
+    }
+    ok((repeat,record || replay,none()))
+}
+
+// Read LF and CRLF. Each event gets exactly one LF in the case file,
+// including an unterminated final row. Count bytes after normalization.
+fn clock_cases(text source, text header, int limit, int case_limit) -> result<map<text,text>> {
+    let invalid="expected a rustv-time-v1 trace up to 16 MiB";
+    if utf8.byte_len(source)>limit { return err(invalid); }
+    let mut version=false;
+    let mut name="";
+    let mut events="";
+    let mut cases=map<text,text>();
+    for row in utf8.iter_lines(source) {
+        if !version {
+            if row!=header { return err(invalid); }
+            version=true;
+        } else if let some(label)=utf8.strip_prefix(row,"case ") {
+            if name!="" { put(cases,name,events); }
+            if label=="" || map_contains(cases,label) {
+                return err("empty or duplicate case in time trace");
+            }
+            name=label;
+            events="";
+        } else {
+            if name=="" { return err("missing time trace case"); }
+            let size=utf8.byte_len(events);
+            if size>=case_limit || utf8.byte_len(row)>=case_limit-size {
+                return err("time trace exceeds 1 MiB for this case");
+            }
+            text_append(events,row);
+            text_append(events,"\n");
+        }
+    }
+    if !version { return err(invalid); }
+    if name!="" { put(cases,name,events); }
+    ok(cases)
+}
+
+// Check each term separately. The existing file can grow between writes.
+fn clock_record(text name, int used, int bytes_written, int limit) -> result<text> {
+    let row="case "+name+"\n";
+    if used>limit || bytes_written>limit-used || utf8.byte_len(row)>limit-used-bytes_written {
+        return err("time trace exceeds 16 MiB");
+    }
+    ok(row)
+}
+
+// Stop at the first failure. The host retains the actual exit status so
+// platform-specific failures keep their original diagnostics.
+fn clock_rounds(text name, int repeat, mut fn() -> result<bool> run) -> result<option<text>> {
+    if repeat==1 {
+        run()?;
+        return ok(none());
+    }
+    for index in 0..repeat {
+        if !run()? { return ok(some(name+" failed on replay "+int_text(index+1))); }
+    }
+    ok(some("replayed "+name+" "+int_text(repeat)+" times"))
+}

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_clock_options() -> result<unit> {
+    trials(|n| {
+        let repeat=n%10000+1;
+        let off=|| none::<int>();
+        test.equal(clock_options(false,false,none(),0,|i| true),ok((1,false,off())));
+        test.equal(clock_options(true,false,none(),2,|i| false),ok((1,true,off())));
+        test.equal(clock_options(false,false,none(),5,|i| i>=2),ok((1,true,some(2))));
+        test.equal(clock_options(false,true,some("+"+int_text(repeat)),1,|i| false),ok((repeat,true,off())));
+        test.equal(clock_options(false,true,some("10000"),1,|i| true),ok((10000,true,some(0))));
+        test.equal(clock_options(true,true,none(),0,|i| false),err("choose either --record-time or --replay-time"));
+        test.equal(clock_options(true,false,some("2"),0,|i| false),err("--repeat needs --replay-time"));
+        for raw in ["0","10001","18446744073709551616","-1","bad"] {
+            test.equal(clock_options(false,true,some(raw),0,|i| false),err("choose 1 to 10000 replays"));
+        }
+        ok(())
+    })
+}
+
+fn test_clock_file() -> result<unit> {
+    trials(|n| {
+        let version="rustv-time-v1";
+        let invalid="expected a rustv-time-v1 trace up to 16 MiB";
+        let row="0 event λ"+int_text(n);
+        let size=text.byte_len(row)+1;
+        let body=version+"\r\ncase test_a\r\n"+row+"\r\ncase test_b\n\n"+row;
+        let limit=text.byte_len(body);
+        let data=clock_cases(body,version,limit,size+1)?;
+        test.equal(map_get(data,"test_a"),some(row+"\n"));
+        test.equal(map_get(data,"test_b"),some("\n"+row+"\n"));
+        test.equal(clock_cases(version,version,limit,0),ok(map<text,text>()));
+        test.equal(clock_cases(body,version,limit-1,size+1),err(invalid));
+        test.equal(clock_cases("",version,limit,0),err(invalid));
+        test.equal(clock_cases("bad",version,limit,0),err(invalid));
+        test.equal(clock_cases(version+"\n0 event",version,limit,10),err("missing time trace case"));
+        for tail in ["case ","case a\ncase b\ncase a"] {
+            test.equal(clock_cases(version+"\n"+tail,version,limit,0),err("empty or duplicate case in time trace"));
+        }
+        let large="time trace exceeds 1 MiB for this case";
+        test.equal(clock_cases(body,version,limit,size),err(large));
+        test.equal(clock_cases(body,version,limit,0),err(large));
+        let entry="case λ\n";
+        let used=text.byte_len(entry);
+        test.equal(clock_record("λ",size,1,size+used+1),ok(entry));
+        for (current,length) in [(size,1),(MAX_INT,0),(1,MAX_INT)] {
+            test.equal(clock_record("λ",current,length,size+used),err("time trace exceeds 16 MiB"));
+        }
+        ok(())
+    })
+}
+
+fn test_clock_rounds() -> result<unit> {
+    trials(|n| {
+        let count=2+n%11;
+        let mut runs=0;
+        test.equal(clock_rounds("a",1,|| { runs+=1; ok(false) }),ok(none::<text>()));
+        test.equal(runs,1);
+        test.equal(clock_rounds("b",count,|| { runs+=1; ok(true) }),
+                   ok(some("replayed b "+int_text(count)+" times")));
+        test.equal(runs,count+1);
+        let stop=1+n%count;
+        runs=0;
+        test.equal(clock_rounds("c",count,|| { runs+=1; ok(runs<stop) }),
+                   ok(some("c failed on replay "+int_text(stop))));
+        test.equal(runs,stop);
+        for rounds in [1,count] {
+            test.equal(clock_rounds("d",rounds,|| err("driver")),err("driver"));
+        }
+        ok(())
+    })
+}

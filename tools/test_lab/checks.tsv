@@ -650,6 +650,9 @@ Limits	compiler.declarations	test_embedded_text_dependencies	compiler.needs_text
 Integrity	compiler.test_cases	test_discover_cases	compiler.case_word compiler.discover_cases	Discover only top-level tests and benchmarks, keep namespaced symbols and report the first duplicate location
 Integrity	compiler.test_cases	test_case_harness	compiler.case_arm compiler.case_harness	Emit case dispatch, failure status, virtual time, per-test hits and benchmark samples from the same case list
 Limits	compiler.test_cases	test_case_options	compiler.case_options compiler.case_iterations	Validate test and benchmark switches, iteration bounds, coverage, virtual time and workspace selection in command order
+Limits	compiler.test_clock	test_clock_options	compiler.clock_options	Check repeat limits and require exactly one recording or replay file for traced tests
+Integrity	compiler.test_clock	test_clock_file	compiler.clock_cases compiler.clock_record	Read LF and CRLF traces, enforce byte ceilings and reject duplicate or missing cases
+Limits	compiler.test_clock	test_clock_rounds	compiler.clock_rounds	Stop at the first failing replay or process error and report the correct round
 Limits	compiler.source_sites	test_compiler_source_positions	compiler.source_positions	Keep Unicode scalar columns in evaluation order for nested calls and repeated token offsets.
 Integrity	compiler.source_sites	test_compiler_source_tables	compiler.source_table	Preserve file quoting and empty table behavior for frames, explicit errors and assertions.
 Integrity	compiler.source_sites	test_compiler_error_sites	compiler.error_target compiler.error_call compiler.error_value compiler.error_reference	Keep the original error site for direct calls and callbacks through both synchronous and async entries
