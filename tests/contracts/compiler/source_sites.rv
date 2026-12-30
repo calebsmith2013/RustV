@@ -160,3 +160,43 @@ fn test_compiler_error_sites() -> result<unit> {
         ok(())
     })
 }
+
+fn test_probe_inputs() -> result<unit> {
+    trials(|n| {
+        let name = "_Module"+int_text(n);
+        for root in ["core/","core/text/","stdlib/sdl/src/"] {
+            test.expect(source_probe_input(root+name+".rv"),"selected source");
+        }
+        for path in ["","a.rv","core/a","core/file.rs","core/../library.rv","core//module.rv",
+                     "core/file.name.rv","core/a-b.rv","core/aé.rv","core/.rv","/core/a.rv",
+                     "stdlib/sdl/src/sub/a.rv","stdlib/sdl/host/test.rv","stdlib/sys/src/test.rv",
+                     "tests/sdl/src/a.rv","stdlib/sdl/src/.rv"] {
+            test.expect(!source_probe_input(path),"exclude "+path);
+        }
+        ok(())
+    })
+}
+
+fn test_probe_tables() -> result<unit> {
+    trials(|n| {
+        let file = "core/a"+int_text(n)+".rv";
+        let table = source_probe_module("before",file,[(8,1),(7,5),(7,5)],|i| {
+            if i==0 { return none(); }
+            some(("if",i-1))
+        },|s| "\""+s+"\"");
+        test.expect(text_contains(table,"before\n#[inline(never)]"),"append");
+        test.expect(text_contains(table,"[AtomicU8; 3] = [const { AtomicU8::new(0) }; 3];"),"size");
+        test.expect(text_contains(table,"[\""+file+":8\", \""+file+":7:5:if:0\", \""+file+":7:5:if:1\"]"),"all labels");
+        let empty = source_probe_module("",file,[],|i| none(),|s| s);
+        test.expect(text_contains(empty,"static SDK_SITES: [&str; 0] = [];"),"empty table");
+        let plain = source_probe_harness(91,false,|i| ("unused",99),|s| s);
+        test.expect(text_contains(plain,"__RUSTV_PROBES: usize = 91;"),"program count");
+        test.expect(text_contains(plain,"Option<fn() -> bool> = None;"),"no trials");
+        test.expect(text_contains(plain,"] = &[];"),"no paths");
+        let locations = [(file,8),("",0),("a\nb",2),("a\rb",5)];
+        let measured = source_probe_harness(4,true,|i| locations[i],|s| "\""+s+"\"");
+        test.expect(text_contains(measured,"Some(::rustv_std::prelude::contract_probes::active)"),"trial phase");
+        test.expect(text_contains(measured,"&[(\""+file+"\", 8), (\"\", 0), (\"\", 0), (\"\", 0)];"),"locations");
+        ok(())
+    })
+}

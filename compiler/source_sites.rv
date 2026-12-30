@@ -131,3 +131,73 @@ fn error_reference(int index, int arity, bool synchronous) -> text {
     let body = error_value(index,arguments,synchronous);
     text_join(["|",arguments,"| ",body],"")
 }
+
+// Instrument only core modules and top-level SDL library sources selected
+// by the contract runner. Reject path traversal and generated file names.
+fn source_probe_input(text path) -> bool {
+    let suffix = text_split(path,".");
+    if list_len(suffix)!=2 || suffix[1]!="rv" { return false; }
+    let parts = text_split(suffix[0],"/");
+    let size = list_len(parts);
+    if size<2 { return false; }
+    let start = if parts[0]=="core" { 1 }
+                else if size==4 && parts[0]=="stdlib" && parts[1]=="sdl" && parts[2]=="src" { 3 }
+                else { return false; };
+    for i in start..size {
+        let part = parts[i];
+        if part=="" { return false; }
+        let mut pos = 0;
+        while true {
+            let c = text_byte_at(part,pos);
+            if c==256 { break; }
+            if c!=95 && !(c>=65 && c<=90) && !(c>=97 && c<=122) && !(c>=48 && c<=57) {
+                return false;
+            }
+            pos+=1;
+        }
+    }
+    true
+}
+
+// A branch has one entry for every possible outcome, even when the
+// application never reaches the decision. Preserve the parser's indices.
+fn source_probe_module(mut text items, text file, list<(int,int)> sites,
+                       fn(int) -> option<(text,int)> outcome, fn(text) -> text quote) -> text {
+    let count = int_text(list_len(sites));
+    text_append(items,"\n#[inline(never)]\nfn __rustv_hit(id: usize) {\n");
+    text_append(items,"    use ::std::sync::atomic::AtomicU8;\n");
+    text_append(items,"    static SEEN: [AtomicU8; "+count+"] = [const { AtomicU8::new(0) }; "+count+"];\n");
+    text_append(items,"    static SDK_SITES: [&str; "+count+"] = [");
+    for i,site in sites {
+        if i!=0 { text_append(items,", "); }
+        let mut key = file+":"+int_text(site.0);
+        if let some((kind,arm)) = outcome(i) {
+            key+=":"+int_text(site.1)+":"+kind+":"+int_text(arm);
+        }
+        text_append(items,quote(key));
+    }
+    text_append(items,"];\n    ::rustv_std::prelude::contract_probes::site(&SEEN[id], SDK_SITES[id]);\n}\n");
+    items
+}
+
+// Ordinary user programs never access the private trial phase marker.
+// Preserve empty locations for branch probes and unusable source paths.
+fn source_probe_harness(int count, bool trials, fn(int) -> (text,int) location, fn(text) -> text quote) -> text {
+    let mut code = "const __RUSTV_PROBES: usize = "+int_text(count)+";\n";
+    let hook = if trials { "Some(::rustv_std::prelude::contract_probes::active)" } else { "None" };
+    code+="const __RUSTV_TRIAL: Option<fn() -> bool> = "+hook+";\n";
+    code+="const __RUSTV_INPUT_LINES: &[(&str, usize)] = &[";
+    if trials {
+        for i in 0..count {
+            if i!=0 { text_append(code,", "); }
+            let (file,line) = location(i);
+            if text_contains(file,"\n") || text_contains(file,"\r") {
+                text_append(code,"(\"\", 0)");
+            } else {
+                text_append(code,"("+quote(file)+", "+int_text(line)+")");
+            }
+        }
+    }
+    text_append(code,"];\n");
+    code
+}

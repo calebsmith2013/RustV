@@ -4,6 +4,7 @@
 use super::{check_output, launch, parser::Probe, workspace, Result};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+#[cfg(not(rv_scanner))]
 use std::fmt::Write;
 use std::fs;
 use std::io::Read;
@@ -63,19 +64,38 @@ pub(super) fn begin(coverage: Option<&Coverage>, file: &Path) -> Option<(usize, 
         return c.files.contains_key(file).then(|| (c.count, Vec::new()));
     }
     let path = file.to_str()?;
-    let file = path.strip_suffix(".rv")?;
-    let stem = file.strip_prefix("core/").or_else(|| {
-        file.strip_prefix("stdlib/sdl/src/").filter(|name| !name.contains('/'))
-    })?;
-    if !stem.split('/').all(|part| {
-        !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    }) {
+    #[cfg(rv_scanner)]
+    if !super::scanner::rv_source_probe_input(path.into()) {
         return None;
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        let file = path.strip_suffix(".rv")?;
+        let stem = file.strip_prefix("core/").or_else(|| {
+            file.strip_prefix("stdlib/sdl/src/").filter(|name| !name.contains('/'))
+        })?;
+        if !stem.split('/').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        }) {
+            return None;
+        }
     }
     let inputs = std::env::var("RUSTV_CONTRACT_SDK").ok()?;
     inputs.split_ascii_whitespace().any(|name| name == path).then(|| (0, Vec::new()))
 }
 
+// Resolve all locations with the same Unicode column rules as assertions.
+// Probes at the end of a source have no following token.
+#[cfg(rv_scanner)]
+fn probe_sites(source: &str, starts: &[usize], probes: &[Probe]) -> super::scanner::RvList<(u64, u64)> {
+    super::scanner::rv_source_positions(
+        probes.len() as u64,
+        |i| starts.get(probes[i as usize].pos).copied().unwrap_or(source.len()) as u64,
+        |i| u64::from(source.as_bytes()[i as usize]),
+    )
+}
+
+#[cfg(not(rv_scanner))]
 fn location(source: &str, starts: &[usize], breaks: &[usize], probe: &Probe) -> (usize, usize) {
     let offset = starts.get(probe.pos).copied().unwrap_or(source.len());
     let line = 1 + breaks.partition_point(|&i| i < offset);
@@ -86,6 +106,22 @@ fn location(source: &str, starts: &[usize], breaks: &[usize], probe: &Probe) -> 
     (line, source[start..offset].chars().count() + 1)
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn sdk_module(
+    file: &Path,
+    source: &str,
+    starts: &[usize],
+    positions: Vec<Probe>,
+    items: String,
+) -> String {
+    super::scanner::rv_source_probe_module(
+        items, file.display().to_string(), probe_sites(source, starts, &positions),
+        |i| positions[i as usize].branch.map(|(kind, arm)| (kind.into(), arm as u64)),
+        |value| format!("{value:?}"),
+    )
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn sdk_module(
     file: &Path,
     source: &str,
@@ -186,9 +222,14 @@ impl Coverage {
         positions: Vec<Probe>,
     ) {
         let entry = self.files.get_mut(file).unwrap();
+        #[cfg(rv_scanner)]
+        let locations = probe_sites(source, starts, &positions).into_vec().into_iter()
+            .map(|(line, column)| (line as usize, column as usize));
+        #[cfg(not(rv_scanner))]
         let breaks: Vec<_> = source.match_indices('\n').map(|(i, _)| i).collect();
-        for probe in &positions {
-            let (line, column) = location(source, starts, &breaks, probe);
+        #[cfg(not(rv_scanner))]
+        let locations = positions.iter().map(|probe| location(source, starts, &breaks, probe));
+        for (probe, (line, column)) in positions.iter().zip(locations) {
             let Probe { pos, branch } = *probe;
             if let Some((kind, arm)) = branch {
                 let decision = entry.decisions.entry(pos).or_insert_with(|| Decision {
@@ -206,14 +247,17 @@ impl Coverage {
     }
 
     pub(super) fn runtime(&self, code: &mut String) {
-        writeln!(code, "const __RUSTV_PROBES: usize = {};", self.count).unwrap();
-        // Only the measured contract SDK exposes the phase marker.
-        let trial = if self.trials {
-            "Some(::rustv_std::prelude::contract_probes::active)"
-        } else {
-            "None"
-        };
-        writeln!(code, "const __RUSTV_TRIAL: Option<fn() -> bool> = {trial};").unwrap();
+        #[cfg(not(rv_scanner))]
+        {
+            writeln!(code, "const __RUSTV_PROBES: usize = {};", self.count).unwrap();
+            // Only the measured contract SDK exposes the phase marker.
+            let trial = if self.trials {
+                "Some(::rustv_std::prelude::contract_probes::active)"
+            } else {
+                "None"
+            };
+            writeln!(code, "const __RUSTV_TRIAL: Option<fn() -> bool> = {trial};").unwrap();
+        }
         // A per-case bitmap records that a line ran during trials, but
         // loses which input was active. Only the contract runner asks
         // for live locations. Branch probes have no source line entry.
@@ -222,6 +266,7 @@ impl Coverage {
             locations.resize(self.count, ("", 0));
             for (file, source) in &self.files {
                 let Some(name) = file.to_str() else { continue };
+                #[cfg(not(rv_scanner))]
                 if name.contains(['\r', '\n']) {
                     continue;
                 }
@@ -232,6 +277,16 @@ impl Coverage {
                 }
             }
         }
+        #[cfg(rv_scanner)]
+        code.push_str(&super::scanner::rv_source_probe_harness(
+            self.count as u64, self.trials,
+            |i| {
+                let (name, line) = locations[i as usize];
+                (name.to_owned(), line as u64)
+            },
+            |value| format!("{value:?}"),
+        ));
+        #[cfg(not(rv_scanner))]
         writeln!(
             code,
             "const __RUSTV_INPUT_LINES: &[(&str, usize)] = &{locations:?};"

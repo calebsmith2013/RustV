@@ -123,6 +123,13 @@ guards the script insertion point and does not authenticate the SDK. With `RUSTV
 
 ## Test coverage reports
 
+`compiler/source_sites.rv` builds SDK probe tables and the per-process
+location table. `source_positions` maps parser indices to Unicode scalar
+columns for ordinary and SDK probes in the same order. Keep the fallback
+for end-of-file positions in `bootstrap/test_coverage.rs`. Compare
+`RUSTV_CONTRACT_SDK=core/bytes/utf8_text.rv build/rustv2 emit-module core/bytes/utf8_text.rv -o build/measured.rs`
+with the same command using `build/rustv0`.
+
 `compiler/test_reports.rv` validates a complete bitmap before counting
 any hits. `report_probe` returns the new count, cumulative trial flag and
 current test mark. Only the current mark belongs in a per-test trace.

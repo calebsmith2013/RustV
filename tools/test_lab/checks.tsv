@@ -661,6 +661,8 @@ Limits	compiler.test_clock	test_clock_options	compiler.clock_options	Check repea
 Integrity	compiler.test_clock	test_clock_file	compiler.clock_cases compiler.clock_record	Read LF and CRLF traces, enforce byte ceilings and reject duplicate or missing cases
 Limits	compiler.test_clock	test_clock_rounds	compiler.clock_rounds	Stop at the first failing replay or process error and report the correct round
 Limits	compiler.source_sites	test_compiler_source_positions	compiler.source_positions	Keep Unicode scalar columns in evaluation order for nested calls and repeated token offsets.
+Limits	compiler.source_sites	test_probe_inputs	compiler.source_probe_input	Select only core and top-level SDL sources in a measured SDK build
+Integrity	compiler.source_sites	test_probe_tables	compiler.source_probe_module compiler.source_probe_harness	Preserve probe order, Unicode positions and unreached branch labels in measured modules and ordinary harnesses
 Integrity	compiler.source_sites	test_compiler_source_tables	compiler.source_table	Preserve file quoting and empty table behavior for frames, explicit errors and assertions.
 Integrity	compiler.source_sites	test_compiler_error_sites	compiler.error_target compiler.error_call compiler.error_value compiler.error_reference	Keep the original error site for direct calls and callbacks through both synchronous and async entries
 Integrity	compiler.source_sites	test_compiler_assertion_sites	compiler.assertion_target compiler.assertion_expression	Attach a location only to calls of the resolved assertion functions.
