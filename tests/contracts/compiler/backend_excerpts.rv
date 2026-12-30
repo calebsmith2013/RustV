@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_backend_offset() -> result<unit> {
+    trials(|n| {
+        let pad = text.repeat(" ",n%29);
+        let base = text.byte_len(pad);
+        let row = pad+"item_ item2 itema item;item";
+        let positions = [base,base+6,base+12,base+18,base+22,base+23];
+        test.equal(backend_offset("p_item",6,|i| positions[i],|i| text_byte_at(row,i)),some(base+18));
+        test.equal(backend_offset("rv_item",6,|i| positions[i],|i| text_byte_at(row,i)),some(base+18));
+        test.equal(backend_offset("p_item",3,|i| positions[i],|i| text_byte_at(row,i)),some(base));
+        test.equal(backend_offset("p_item",2,|i| positions[i+4],|i| text_byte_at(row,i)),some(base+23));
+        test.equal(backend_offset(";",5,|i| positions[i],|i| text_byte_at(row,i)),some(base+22));
+        test.equal(backend_offset(";",6,|i| positions[i],|i| text_byte_at(row,i)),none());
+        test.equal(backend_offset(";",0,|_| 1,|_| 59),none());
+        for word in ["rv_","p_","other","rv_it","p_nope"] {
+            test.equal(backend_offset(word,6,|i| positions[i],|i| text_byte_at(row,i)),some(base));
+        }
+        ok(())
+    })
+}
+
+fn test_backend_window() -> result<unit> {
+    trials(|n| {
+        let extra = n%11;
+        let pad = text.repeat("🌱",extra);
+        let left = text.repeat("雪",78);
+        let right = text.repeat("🌱",100);
+        let row = pad+left+right+pad;
+        let at = extra*4+234;
+        test.equal(backend_window(at,|i| text_byte_at(row,i)),(extra*4,at+400));
+        test.equal(backend_excerpt(at,|i| text_byte_at(row,i),|a,b| row[a..b]),
+                   "  | "+left+"▶"+right);
+        test.equal(backend_window(0,|i| 256),(0,0));
+        let line = "skip\n"+pad+"x\ry\n";
+        let pos = 5+extra*4;
+        test.equal(backend_window(pos,|i| text_byte_at(line,i)),(5,pos+1));
+        test.equal(backend_window(5,|i| text_byte_at(line,i)),(5,pos+1));
+        test.equal(backend_window(pos+2,|i| text_byte_at(line,i)),(5,pos+3));
+        ok(())
+    })
+}
+
+fn test_backend_visible() -> result<unit> {
+    trials(|n| {
+        let pad = text.repeat(" ",n%8);
+        let row = "a\t"+pad+"e\u{301}\r\n";
+        test.equal(backend_visible("\0\u{1f}\u{7f}\u{80}\u{9f}\u{a0}"),("�����\u{a0}","      ",true));
+        test.equal(backend_visible(" \t~"),(" \t~"," \t ",false));
+        test.equal(backend_excerpt(2,|i| text_byte_at(row,i),|a,b| row[a..b]),
+                   "  | a\t"+pad+"e\u{301}\n  |  \t^");
+        test.equal(backend_excerpt(5+n%8,|i| text_byte_at(row,i),|a,b| row[a..b]),
+                   "  | a\t"+pad+"e\u{301}▶");
+        test.equal(backend_excerpt(0,|i| 256,|a,b| ""),"  | \n  | ^");
+        test.equal(backend_excerpt(1,|i| text_byte_at("\0x",i),|a,b| "\0x"[a..b]),"  | �▶x");
+        ok(())
+    })
+}

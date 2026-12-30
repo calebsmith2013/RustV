@@ -274,7 +274,7 @@
 
 ### Changed
 
-- The compiler renders backend type names, numeric conversions and error propagation suggestions in RustV. Nested result types are formatted without recursive descent.
+- The compiler renders backend type names, numeric conversions and error propagation suggestions in RustV. Nested result types are formatted without recursive descent. RustV selects the original source token and marks bounded excerpts around Unicode text. Repeated errors reuse per-file line and column checkpoints.
 - [Source builds](docs/toolchain.md#build-the-native-tls-provider) use a RustV build recipe and adapter for the existing AWS-LC provider. The standard library drops seven external package versions. Install CMake 3.15 or newer, plus Ninja for MSVC and clang-cl for Arm64 MSVC. The `crypto`, `hash` and `vault` modules now call the provider directly through the RustV adapter. TLS still uses `aws-lc-rs`. The public APIs and existing vault files remain compatible.
 - Run `python3 tools/stdlib_progress.py --service-clients` to see RustV entry points, native adapters and the combined dependency totals for the SDK and optional clients. Add `--json` for exact versions.
 - On Linux and BSD, the full and portable [HTTPS clients](docs/api/http.md) now use RustV to select system or private CA files and directories. The SDK keeps Rustls for TLS and removes `rustls-platform-verifier` and its separate certificate discovery dependencies from the offline build. macOS and Windows clients now use Security.framework and Crypt32 directly to verify the server name, certificate chain and stapled status.

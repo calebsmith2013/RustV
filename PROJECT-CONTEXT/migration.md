@@ -1401,6 +1401,13 @@ the generated prefixes are removed. Compare the independent formatter
 in `bootstrap/diagnostics.rs` with `python3 tests/compiler/diagnostics.py`
 and `python3 tools/contracts.py compiler.backend_labels`.
 
+`compiler/backend_excerpts.rv` selects source tokens and bounded Unicode
+windows. `bootstrap/diagnostics.rs` holds per-file position checkpoints
+across backend errors. Reuse `diagnostic_position` for text and structured
+diagnostics. The reader returns 256 at EOF and slices only at original
+scalar boundaries. Run `python3 tools/contracts.py compiler.backend_excerpts`
+and `python3 tests/stages/source_diagnostics.py`.
+
 The bundled Linux driver also uses `compiler/driver_receipts.rv` for
 reuse exclusions, asset deferral and the versioned input order. Only
 the bundled build uses these rules. The adapter in `bootstrap/build_reuse.rs`

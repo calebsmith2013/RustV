@@ -26,7 +26,7 @@ struct SourceMap {
 }
 
 #[cfg(rv_scanner)]
-fn source_bytes(text: &str) -> impl Fn(u64) -> u64 + '_ {
+pub(super) fn source_bytes(text: &str) -> impl Fn(u64) -> u64 + '_ {
     move |i| text.as_bytes().get(i as usize).map_or(256, |&b| b as u64)
 }
 

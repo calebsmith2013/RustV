@@ -140,6 +140,7 @@ struct File {
     starts: Vec<usize>,
     unit: Fragment,
     offset: OnceLock<Option<usize>>,
+    excerpts: Excerpts,
 }
 
 #[derive(Default)]
@@ -169,6 +170,7 @@ impl Sources {
                 starts,
                 unit,
                 offset: OnceLock::new(),
+                excerpts: Excerpts::default(),
             });
         }
     }
@@ -501,26 +503,35 @@ impl Sources {
 impl File {
     fn excerpt(&self, span: &Span, word: &str) -> Option<(String, String)> {
         let starts = self.starts.get(span.tokens.clone())?;
-        let mut offset = *starts.first()?;
-        if word == ";" {
-            // Only suggest edits to a real source terminator. Generated
-            // statements can have extra semicolons inside them.
-            offset = *starts.last()?;
-            self.source.get(offset..)?.strip_prefix(';')?;
-        }
-        // A field or function diagnostic can be narrower than its expression.
-        // Point to the actual source identifier, including after a dot.
-        let name = word.strip_prefix("p_").or_else(|| word.strip_prefix("rv_"));
-        if let Some(name) = name.filter(|n| !n.is_empty()) {
-            if let Some(found) = starts.iter().find(|&&at| {
-                self.source[at..].strip_prefix(name).is_some_and(|rest| {
-                    !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-                })
-            }) {
-                offset = *found;
+        #[cfg(rv_scanner)]
+        let offset = super::scanner::rv_backend_offset(
+            word.into(), starts.len() as u64, |i| starts[i as usize] as u64,
+            super::source_diagnostics::source_bytes(&self.source),
+        )? as usize;
+        #[cfg(not(rv_scanner))]
+        let offset = {
+            let mut offset = *starts.first()?;
+            if word == ";" {
+                // Only suggest edits to a real source terminator. Generated
+                // statements can have extra semicolons inside them.
+                offset = *starts.last()?;
+                self.source.get(offset..)?.strip_prefix(';')?;
             }
-        }
-        excerpt(&self.path, &self.source, offset)
+            // A field or function diagnostic can be narrower than its expression.
+            // Point to the actual source identifier, including after a dot.
+            let name = word.strip_prefix("p_").or_else(|| word.strip_prefix("rv_"));
+            if let Some(name) = name.filter(|n| !n.is_empty()) {
+                if let Some(found) = starts.iter().find(|&&at| {
+                    self.source[at..].strip_prefix(name).is_some_and(|rest| {
+                        !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                    })
+                }) {
+                    offset = *found;
+                }
+            }
+            offset
+        };
+        self.excerpts.at(&self.path, &self.source, offset)
     }
 }
 
@@ -559,27 +570,30 @@ pub(super) fn conflicts<S: AsRef<str>>(
     errors: &mut Vec<String>, path: &Path, source: &str, issues: Vec<super::inference::Issue>,
     sources: &[(&Path, S)],
 ) {
+    let context = Excerpts::default();
+    let excerpt = |offset| context.at(path, source, offset);
+    let mut definitions = std::collections::BTreeMap::<usize, Excerpts>::new();
     let mut issues = issues.into_iter().peekable();
     while let Some(issue) = issues.next() {
         if errors.len() >= 64 { return; }
         let call = issue.call;
         let mut output = if let Some((pos, definition)) = call.filter(|_| issues.peek().is_some_and(|other| other.call == call)) {
-            let Some((at, line)) = excerpt(path, source, pos) else { continue };
+            let Some((at, line)) = excerpt(pos) else { continue };
             let mut out = format!("{at}: error[E0308]: arguments to this {} are incorrect\n{line}", definition.kind);
             let mut current = Some(issue);
             while let Some(item) = current {
-                if let Some((place, _)) = excerpt(path, source, item.offset) {
+                if let Some((place, _)) = excerpt(item.offset) {
                     out.push_str(&format!("\n  = {place}: {}", item.title));
                 }
                 current = issues.next_if(|other| other.call == call);
             }
             out
         } else {
-            let Some((at, line)) = excerpt(path, source, issue.offset) else { continue };
+            let Some((at, line)) = excerpt(issue.offset) else { continue };
             let mut out = format!("{at}: error[{}]: {}\n{line}", issue.code, issue.title);
             suggest(&mut out, &issue);
             if let Some(super::inference::Hint::RemoveSemicolon(pos)) = issue.hint {
-                if let Some((at, _)) = excerpt(path, source, pos) {
+                if let Some((at, _)) = excerpt(pos) {
                     out.push_str(&format!("\n  = {at}: {REMOVE_SEMICOLON}"));
                 }
             }
@@ -587,7 +601,8 @@ pub(super) fn conflicts<S: AsRef<str>>(
         };
         if let Some((_, definition)) = call {
             let (file, text) = &sources[definition.file];
-            if let Some((at, _)) = excerpt(file, text.as_ref(), definition.offset) {
+            let sites = definitions.entry(definition.file).or_default();
+            if let Some((at, _)) = sites.at(file, text.as_ref(), definition.offset) {
                 output.push_str(&format!("\n  = {} defined at {at}", definition.kind));
             }
         }
@@ -595,33 +610,60 @@ pub(super) fn conflicts<S: AsRef<str>>(
     }
 }
 
-fn excerpt(path: &Path, source: &str, offset: usize) -> Option<(String, String)> {
-    let prefix = source.get(..offset)?;
-    let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
-    let before = prefix.rsplit('\n').next()?;
-    let col = 1 + before.chars().count();
-    let after = source[offset..].split(['\n', '\r']).next()?;
-    let skip = (col - 1).saturating_sub(78);
-    let visible = |c: char| {
-        if c != '\t' && c.is_control() {
-            '�'
-        } else {
-            c
-        }
-    };
-    let left: String = before.chars().skip(skip).map(visible).collect();
-    let right: String = after.chars().take(100).map(visible).collect();
-    let display = format!("{}:{line}:{col}", path.display());
-    // A Unicode scalar is not necessarily one terminal column. Mark
-    // the expression inline if there could be wide or combining text.
-    if !left.is_ascii() {
-        return Some((display, format!("  | {left}▶{right}")));
+// Only files with a diagnostic acquire position checkpoints. Parallel
+// backend targets share one original source and one checkpoint list.
+#[derive(Default)]
+struct Excerpts {
+    #[cfg(rv_scanner)]
+    points: std::sync::Mutex<Option<super::scanner::RvList<(u64, u64)>>>,
+}
+
+impl Excerpts {
+    #[cfg(rv_scanner)]
+    fn at(&self, path: &Path, source: &str, offset: usize) -> Option<(String, String)> {
+        use super::source_diagnostics::source_bytes;
+        source.get(..offset)?;
+        let mut saved = self.points.lock().unwrap_or_else(|e| e.into_inner());
+        let (points, line, col) = super::scanner::rv_diagnostic_position(
+            saved.take(), offset as u64, source_bytes(source),
+        );
+        *saved = Some(points);
+        drop(saved);
+        let excerpt = super::scanner::rv_backend_excerpt(
+            offset as u64, source_bytes(source), |a, b| source[a as usize..b as usize].to_owned(),
+        );
+        Some((format!("{}:{line}:{col}", path.display()), excerpt))
     }
-    let indent: String = left
-        .chars()
-        .map(|c| if c == '\t' { '\t' } else { ' ' })
-        .collect();
-    Some((display, format!("  | {left}{right}\n  | {indent}^")))
+
+    #[cfg(not(rv_scanner))]
+    fn at(&self, path: &Path, source: &str, offset: usize) -> Option<(String, String)> {
+        let prefix = source.get(..offset)?;
+        let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
+        let before = prefix.rsplit('\n').next()?;
+        let col = 1 + before.chars().count();
+        let after = source[offset..].split(['\n', '\r']).next()?;
+        let skip = (col - 1).saturating_sub(78);
+        let visible = |c: char| {
+            if c != '\t' && c.is_control() {
+                '�'
+            } else {
+                c
+            }
+        };
+        let left: String = before.chars().skip(skip).map(visible).collect();
+        let right: String = after.chars().take(100).map(visible).collect();
+        let display = format!("{}:{line}:{col}", path.display());
+        // A Unicode scalar is not necessarily one terminal column. Mark
+        // the expression inline if there could be wide or combining text.
+        if !left.is_ascii() {
+            return Some((display, format!("  | {left}▶{right}")));
+        }
+        let indent: String = left
+            .chars()
+            .map(|c| if c == '\t' { '\t' } else { ' ' })
+            .collect();
+        Some((display, format!("  | {left}{right}\n  | {indent}^")))
+    }
 }
 
 fn field<'a>(obj: &'a json::Value, key: &str) -> Option<&'a str> {

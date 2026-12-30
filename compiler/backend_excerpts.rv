@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Only suggest an edit at a real terminator. Otherwise point to the
+// first complete occurrence of a generated identifier in the token span.
+fn backend_offset(text word, int count, fn(int) -> int token,
+                  fn(int) -> int read) -> option<int> {
+    if count==0 { return none(); }
+    if word==";" {
+        let last = token(count-1);
+        if read(last)!=59 { return none(); }
+        return some(last);
+    }
+    let name = if let some(field) = utf8.strip_prefix(word,"p_") { field }
+               else { option_unwrap_or(utf8.strip_prefix(word,"rv_"),"") };
+    if name!="" {
+        let width = utf8.byte_len(name);
+        for i in 0..count {
+            let at = token(i);
+            let mut matched = 0;
+            while matched<width && read(at+matched)==text_byte_at(name,matched) { matched+=1; }
+            if matched==width && !word_byte(read(at+width)) { return some(at); }
+        }
+    }
+    some(token(0))
+}
+
+// Collect at most 78 preceding and 100 following Unicode scalars.
+// The caller supplies a valid byte boundary and reads 256 at EOF.
+fn backend_window(int offset, fn(int) -> int read) -> (int,int) {
+    let mut start = offset;
+    let mut left = 0;
+    while start>0 && left<78 {
+        let b = read(start-1);
+        if b==10 { break; }
+        start-=1;
+        if (b&0xc0)!=0x80 { left+=1; }
+    }
+    let mut end = offset;
+    let mut right = 0;
+    while right<100 {
+        let b = read(end);
+        if b==256 || b==10 || b==13 { break; }
+        end+=1;
+        while (read(end)&0xc0)==0x80 { end+=1; }
+        right+=1;
+    }
+    (start,end)
+}
+
+// Keep tabs in the caret line. Use an inline marker after any wide,
+// combining or replaced character so terminal column widths do not matter.
+fn backend_visible(text part) -> (text,text,bool) {
+    let mut visible = "";
+    let mut indent = "";
+    let mut inline_marker = false;
+    for point in utf8.iter_codepoints(part) {
+        if point==9 {
+            visible+="\t";
+            indent+="\t";
+            continue;
+        }
+        indent+=" ";
+        if point<32 || point>=127 { inline_marker=true; }
+        if point<32 || (point>=127 && point<160) { visible+="�"; }
+        else { text_push_codepoint(visible,point); }
+    }
+    (visible,indent,inline_marker)
+}
+
+// Copy just the visible slices. The full file stays in the source map.
+fn backend_excerpt(int offset, fn(int) -> int read, fn(int,int) -> text slice) -> text {
+    let (start,end) = backend_window(offset,read);
+    let (left,indent,inline_marker) = backend_visible(slice(start,offset));
+    let right = backend_visible(slice(offset,end)).0;
+    if inline_marker { return "  | "+left+"▶"+right; }
+    "  | "+left+right+"\n  | "+indent+"^"
+}
