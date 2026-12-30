@@ -423,23 +423,27 @@ fn _span(text value, int first, int last) -> text {
     value[first..last]
 }
 
-// Trim whitespace on the requested ends while preserving byte boundaries.
+// Visit only the requested edges. In particular, trimming the end of
+// an already clean line should never decode its whole contents.
 fn _trim(text value, bool left, bool right) -> text {
-    let mut leading = left;
     let mut first = 0;
-    let mut last = 0;
-    let mut pos = 0;
-    for c in raw.iter_codepoints(value) {
-        pos += _width(c);
-        if raw.is_whitespace(c) {
-            if leading { first = pos; }
-        } else {
-            if !right { break; }
-            leading = false;
-            last = pos;
+    let mut last = raw.byte_len(value);
+    if left {
+        while first < last {
+            let some((point, next)) = _read_point(last, first, |i| text_byte_at(value,i)) else { break; };
+            if !raw.is_whitespace(point) { break; }
+            first = next;
         }
     }
-    if !right { last = raw.byte_len(value); }
+    if right {
+        while last > first {
+            let mut at = last-1;
+            while (text_byte_at(value,at) & 0xc0) == 0x80 { at -= 1; }
+            let some((point, _)) = _read_point(last, at, |i| text_byte_at(value,i)) else { break; };
+            if !raw.is_whitespace(point) { break; }
+            last = at;
+        }
+    }
     _span(value, first, last)
 }
 

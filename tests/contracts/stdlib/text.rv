@@ -714,6 +714,15 @@ fn test_text_whitespace_boundaries() -> result<unit> {
         test.equal(t.trim_start(padded), keep + right);
         test.equal(t.trim_end(padded), left + keep);
         test.equal(t.trim(padded), keep);
+        test.equal(t.trim(left+right),"");
+        test.equal(t.trim_start(left),"");
+        test.equal(t.trim_end(right),"");
+        for edge in ["A","é","雪","🌱","\u{200b}","\u{feff}","\u{0}"] {
+            let middle = edge+right+left+edge;
+            test.equal(t.trim_start(middle+right),middle+right);
+            test.equal(t.trim_end(left+middle),left+middle);
+            test.equal(t.trim(left+middle+right),middle);
+        }
         test.equal(t.nonspace_count(padded), 2 + measure_text(int_text(n),t.byte_len));
         ok(())
     })
