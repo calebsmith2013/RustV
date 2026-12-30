@@ -83,6 +83,7 @@ JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/js
              "json/json_access", "json/json_compact", "json/json_binding", "json/json_groups")
 JSON_DECIMAL = ("text/decimal_parse", "text/decimal_shortest", "csv/csv_float")
 RECORD_API = "stdlib/record_api/lib.rv"
+MACRO_BRIDGE = ("core/runtime/macro_tokens.rv", "stdlib/runtime/macro_input.rv")
 SHARED_KERNELS = ("runtime/shared_dispatch", "runtime/shared_signals", "runtime/shared_stream",
                   "runtime/ready_tasks", "runtime/timer_queue", "runtime/pin_fields",
                   "runtime/async_entry", "bytes/buffer_window")
@@ -443,6 +444,8 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
+        if name in (SHARED, RECORD_MACROS, PIN_PROJECTIONS, JSON_HOST):
+            paths.update(MACRO_BRIDGE)
         if name == SHARED:
             paths.update(f"core/{stem}.rv" for stem in SHARED_KERNELS)
             for _, adapter in SHARED_LIBS:
@@ -512,6 +515,7 @@ def files(name):
         kernels = {f"core/{stem}.rv" for stem in (*JSON_SCAN, *JSON_DECIMAL, *JSON_ENCODER)}
         if name == JSON_SERDE:
             kernels.update(SOURCES[JSON_HOST].values())
+            kernels.update(MACRO_BRIDGE)
             kernels.add(RECORD_API)
             kernels.update(trait_sources())
             for adapter, (_, parts) in RECORD_FORMATS.items():
@@ -710,6 +714,10 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/buffer_window.rv", "-o", "buffer_window.rs")
     build_records = name in (JSON_SERDE, JSON_HOST) and not dependency(sdk, "serde_json")
+    if name in (SHARED, RECORD_MACROS, PIN_PROJECTIONS) or build_records:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", "--inline", root / MACRO_BRIDGE[0], "-o", "macro_tokens.rs")
+        (work / "runtime_macro_input.rs").write_text(lower(MACRO_BRIDGE[1]), encoding="utf-8")
     if name == RECORD_MACROS or build_records:
         (work / "serde.rs").write_text(lower(RECORD_API), encoding="utf-8")
         for target, path in SOURCES[RECORD_TRAITS].items():

@@ -84,6 +84,15 @@ the native bridge.
 
 ## Async I/O buffers
 
+`core/runtime/macro_tokens.rv` reads both record and projection inputs
+with an explicit group stack. Keep `stdlib/runtime/macro_input.rv` limited
+to compiler token handles, rendering and Unicode character predicates.
+Read attributes before stringifying types or bodies so a delimiter or an
+escaped quote in a literal cannot become a field separator. Run
+`python3 tools/contracts.py stdlib.macro_tokens stdlib.pin_projections stdlib.record_macros --stage 2`
+for the reader and live expansions. Include the bridge in the shared
+runtime and fallback JSON builds as well as both macro crates.
+
 `core/runtime/pin_fields.rv` generates projections for named fields.
 The pinned types determine the owner's `Unpin` implementation. A trait
 overlap check excludes ordinary destructors, and a custom pinned drop

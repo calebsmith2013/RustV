@@ -294,6 +294,9 @@ def source_inputs():
             if name == "unicode-ident":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/identifier/lib.rv"]
+            if name == "macro_tokens":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/runtime/macro_tokens.rv"]
             if name == "pin_fields":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/runtime/pin_fields.rv"]

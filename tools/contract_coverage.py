@@ -92,6 +92,7 @@ STANDALONE_OUTPUTS = {"host_git_system.rs", "rustv_git.rs", "git_build.rs", "rus
                       "pkg_bytes.rs", "buffer_window.rs",
                       "tokio-macros.rs", "async_entry.rs",
                       "unicode-ident.rs", "identifier_ranges.rs",
+                      "runtime_macro_input.rs", "macro_tokens.rs",
                       "pin-project-lite.rs", "pin_fields.rs",
                       "shared_dispatch.rs", "shared_signals.rs", "shared_stream.rs", "tokio.rs",
                       "shared_runtime.rs", "shared_engine.rs", "shared_task.rs", "shared_time.rs",

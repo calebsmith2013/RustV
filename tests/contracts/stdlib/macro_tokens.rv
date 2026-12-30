@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn macro_name(text word) -> _MacroToken { _MacroToken("name",word,0) }
+fn macro_group(text kind,int id) -> _MacroToken { _MacroToken(kind,"",id) }
+fn macro_punct(text word) -> _MacroToken { _MacroToken("punct",word,0) }
+fn macro_string(text value) -> _MacroToken { _MacroToken("literal",value,0) }
+
+fn macro_letter(text c,bool first) -> bool {
+    let code = text_byte_at(c,0);
+    (code>=97 && code<=122) || (!first && code>=48 && code<=57) || c=="β"
+}
+
+fn test_macro_words() -> result<unit> {
+    trials(|n| {
+        let name = "Header"+int_text(n);
+        let path = _MacroToken("joint",":",0);
+        let arrow = _MacroToken("joint","-",0);
+        let opaque = macro_group("[",4);
+        let stream = [
+            [macro_name("pub"),macro_group("(",1),macro_name("struct"),macro_name(name),macro_group("{",2)],
+            [macro_name("crate")],
+            [macro_group("group",3),macro_group("(",5),arrow,macro_punct(">"),opaque],
+            [macro_name("item"),macro_punct(":"),macro_name("a"),path,macro_punct(":"),macro_name("b")],
+            [macro_name("u8")],
+            [macro_punct("'"),macro_name("x"),macro_punct(":"),macro_punct(":"),macro_name("c")]
+        ];
+        let labels = ["","(crate)","","","[u8]","('x : : c)"];
+        test.equal(_macro_spelling(opaque,|i| labels[i]),"[u8]");
+        test.equal(_macro_spelling(arrow,|i| labels[i]),"-");
+        let record = _macro_tokens(false,|i| stream[i],|i| labels[i],|c,first| macro_letter(c,first))?;
+        test.equal(record,["struct",name,"{","item",":","a","::","b","(","'x",":",":","c",")","->","[u8]","}"]);
+        let pinned = _macro_tokens(true,|i| stream[i],|i| labels[i],|c,first| macro_letter(c,first))?;
+        test.equal(pinned,["@vis","pub(crate)","struct",name,"{","item",":","a","::","b","('x : : c)","->","[u8]","}"]);
+        for bad in [[macro_punct("#")],[macro_punct("#"),macro_name("bad")],
+                    [macro_punct("'")],[macro_punct("'"),opaque],[macro_punct("#"),macro_group("(",1)]] {
+            test.expect(is_err(_macro_tokens(true,|i| bad,|i| "",|c,first| true)),"reject malformed boundary");
+        }
+        ok(())
+    })
+}
+
+fn test_macro_options() -> result<unit> {
+    trials(|n| {
+        let eq = macro_punct("=");
+        let comma = macro_punct(",");
+        let key = "::r#mod::_β"+int_text(n);
+        let raw = "r#\"a,b\"#";
+        let attr = [macro_name("serde"),macro_group("(",2)];
+        let opts = [macro_name("default"),eq,macro_string("\""+key+"\""),comma,
+                    macro_name("rename"),eq,macro_string(raw),comma,macro_name("skip"),comma];
+        let tags = ["@","default",key,"@","rename",raw,"@","skip","true"];
+        let groups = [[macro_punct("#"),macro_group("[",1)],attr,opts];
+        test.expect(_macro_path(key,|c,first| macro_letter(c,first)),"path");
+        for bad in ["","::","::r#","a::::b","f()","9bad","x::","a.b","a::0"] {
+            test.expect(!_macro_path(bad,|c,first| macro_letter(c,first)),"bad path");
+        }
+        test.equal(_macro_value("alias",macro_string(raw),|c,first| true)?,raw);
+        test.equal(_macro_value("rename_all",macro_string("\"camelCase\""),|c,first| true)?,"camelCase");
+        test.equal(_macro_serde(attr,|i| opts,|c,first| macro_letter(c,first))?,tags);
+        test.equal(_macro_tokens(false,|i| groups[i],|i| "",|c,first| macro_letter(c,first))?,tags);
+        test.equal(list_len(_macro_serde([macro_name("doc")],|i| opts,|c,first| true)?),0);
+        for bad in [[macro_name("serde")],[macro_name("serde"),eq],
+                    [macro_name("serde"),macro_group("{",1)],[macro_name("serde"),macro_group("(",1),comma]] {
+            test.expect(is_err(_macro_serde(bad,|i| opts,|c,first| true)),"serde delimiter");
+        }
+        for bad in [[eq],[macro_name("skip"),eq],[macro_name("skip"),macro_name("borrow")],
+                    [macro_name("skip"),eq,macro_string("\"x\"")],[macro_name("alias"),eq,comma],
+                    [macro_name("alias"),eq,macro_string("3")],[macro_name("default"),eq,macro_string(raw)],
+                    [macro_name("default"),eq,macro_string("\"x!\"")],[macro_name("rename")]] {
+            test.expect(is_err(_macro_serde(attr,|i| bad,|c,first| macro_letter(c,first))),"serde option");
+        }
+        ok(())
+    })
+}
+
+fn test_macro_pin() -> result<unit> {
+    trials(|n| {
+        let view = "View"+int_text(n);
+        let attr = [macro_punct("#"),macro_group("[",1)];
+        let opts = macro_group("(",4);
+        let groups = [attr,[macro_group("group",2)],[macro_name("pin")],
+                      [macro_name("project"),opts],[macro_punct("!"),macro_name("Unpin")],
+                      [macro_name("repr"),macro_group("(",6)],[macro_name("C")],
+                      [macro_name("cfg_attr"),macro_group("(",8)],
+                      [macro_name("docsrs"),macro_punct(","),macro_name("doc"),opts],
+                      [macro_name("doc")]];
+        test.equal(_macro_tokens(true,|i| groups[i],|i| "",|c,first| true)?,["@pin"]);
+        test.equal(_macro_pin(3,|i| groups[i],|i| "")?,["@fixed"]);
+        for index in [5,7,9] {
+            test.equal(_macro_pin(index,|i| groups[i],|i| int_text(i))?,["@note","#"+int_text(index)]);
+        }
+        for (key,tag) in [("project","@mut"),("project_ref","@shared"),("project_replace","@replace")] {
+            let args = [macro_name(key),macro_punct("="),macro_name(view)];
+            test.equal(_macro_pin(0,|i| args,|i| "")?,[tag,view]);
+        }
+        for bad in [[macro_punct("!")],[macro_name("project"),macro_punct("="),opts],
+                    [macro_name("repr"),opts],[macro_name("cfg_attr"),opts],[macro_name("pin"),opts]] {
+            test.expect(is_err(_macro_pin(0,|i| if i==0 { bad } else { [macro_name("packed")] },|i| "")),"unsafe attribute");
+        }
+        ok(())
+    })
+}
+
+fn test_macro_drop() -> result<unit> {
+    trials(|n| {
+        let owner = "Guard"+int_text(n);
+        let tail = [macro_name("PinnedDrop"),macro_name("for"),macro_name(owner),macro_group("{",1)];
+        let words = ["struct",owner];
+        let body = [macro_name("fn"),macro_name("drop"),macro_group("(",2),macro_group("{",3)];
+        let params = [macro_name("this"),macro_punct(":"),macro_name("Pin"),macro_punct("<"),
+                      macro_punct("&"),macro_name("mut"),macro_name("Self"),macro_punct(">")];
+        let groups = [[macro_name("struct"),macro_name(owner),macro_name("impl"),tail[0],tail[1],tail[2],tail[3]],
+                       body,params];
+        test.equal(_macro_drop(tail,words,|i| groups[i],|i| "{}")?,["@drop","this","{}"]);
+        test.equal(_macro_tokens(true,|i| groups[i],|i| "{}",|c,first| true)?,
+                   ["struct",owner,"@drop","this","{}"]);
+        test.expect(is_err(_macro_drop(tail,["enum","Other"],|i| groups[i],|i| "")),"wrong owner");
+        test.expect(is_err(_macro_drop(tail,["invalid"],|i| groups[i],|i| "")),"missing owner");
+        test.expect(is_err(_macro_drop(tail,words,|i| params,|i| "")),"bad body");
+        for bad in [[macro_punct("&")],[macro_name("this")]] {
+            test.expect(is_err(_macro_drop(tail,words,|i| if i==1 { body } else { bad },|i| "")),"bad receiver");
+        }
+        ok(())
+    })
+}

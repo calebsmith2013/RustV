@@ -204,6 +204,9 @@ build/async_entry.rs: core/runtime/async_entry.rv build/rustv0 $(GENERATOR_RULES
 build/identifier_ranges.rs: core/unicode/identifier_ranges.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
+build/macro_tokens.rs: core/runtime/macro_tokens.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
+
 build/pin_fields.rs: core/runtime/pin_fields.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
@@ -843,6 +846,7 @@ SDK_INPUTS += core/unicode/unicode_identifiers.bin
 SDK_SUPPORT += build/aws_lc_build.rs build/aws_lc_errors.rs build/input_cursor.rs
 SDK_SUPPORT += $(SHARED_KERNELS)
 SDK_SUPPORT += build/record_signatures.rs build/record_limits.rs
+SDK_SUPPORT += build/macro_tokens.rs
 SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/pin_fields.rs build/record_derive.rs build/identifier_ranges.rs build/async_entry.rs build/buffer_window.rs build/float_digits.rs build/json_host_scan.rs
 SDK_SUPPORT += build/pki_names.rs build/pki_pem.rs
 SDK_INPUTS += build/sqlite3.c

@@ -6,103 +6,14 @@ mod records {
     include!(concat!(env!("RUSTV_CORE_DIR"),"/record_derive.rs"));
 }
 
-use proc_macro::{Delimiter,Group,TokenStream,TokenTree};
-
-// Only paths and finite case rules are interpolated outside string
-// literals. Keep wire names verbatim, including Rust string escapes.
-fn option_value(&str key, TokenTree token) -> result<text,text> {
-    let TokenTree::Literal(value) = token else { return err("expected a string value".into()); };
-    let raw = value.to_string();
-    if key=="rename" || key=="alias" {
-        if raw.starts_with("\"") || raw.starts_with('r') { return ok(raw); }
-        return err("expected a string name".into());
-    }
-    let Some(inner) = raw.strip_prefix("\"").and_then(|s| s.strip_suffix("\"")) else {
-        return err(format!("expected string value for serde {key}"));
-    };
-    if matches!(key,"rename_all"|"rename_all_fields"|"borrow") { return ok(inner.into()); }
-    if !matches!(key,"default"|"crate"|"skip_serializing_if") {
-        return err(format!("unsupported serde attribute {key}"));
-    }
-    let path = inner.strip_prefix("::").unwrap_or(inner);
-    if !path.split("::").all(|part| {
-        let mut chars = part.strip_prefix("r#").unwrap_or(part).chars();
-        chars.next().is_some_and(|ch| ch=='_' || ch.is_alphabetic()) &&
-            chars.all(|c| c=='_' || c.is_alphanumeric())
-    }) { return err(format!("expected a path for serde {key}")); }
-    ok(inner.into())
+use proc_macro::TokenStream;
+mod bridge {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/runtime_macro_input.rs"));
 }
 
-// Host token trees retain literal and group boundaries. Each serde
-// option is passed as one tagged key/value pair to the RustV reader.
-fn options(Group attr, &mut Vec<text> out) -> result<(),text> {
-    let mut args = attr.stream().into_iter();
-    if args.next().is_none_or(|name| name.to_string()!="serde") { return ok(()); }
-    let Some(TokenTree::Group(list)) = args.next() else { return err("expected serde options".into()); };
-    if list.delimiter()!=Delimiter::Parenthesis || args.next().is_some() {
-        return err("expected serde(...)".into());
-    }
-    let mut items = list.stream().into_iter().peekable();
-    while let some(token) = items.next() {
-        let TokenTree::Ident(id) = token else { return err("expected serde attribute name".into()); };
-        let key = id.to_string();
-        let value = if items.peek().is_some_and(|v| v.to_string()=="=") {
-            items.next();
-            option_value(&key,items.next().ok_or("missing serde option value")?)?
-        } else if matches!(key.as_str(),"skip"|"skip_serializing"|"skip_deserializing"|
-                "default"|"borrow"|"deny_unknown_fields"|"transparent") {
-            "true".into()
-        } else { return err(format!("unsupported or incomplete serde attribute {key}")); };
-        out.extend(["@".into(),key,value]);
-        if items.next().is_some_and(|comma| comma.to_string()!=",") {
-            return err("expected comma after serde attribute".into());
-        }
-    }
-    ok(())
-}
-
-// Rust macro variables can arrive in invisible groups. Preserve the
-// grouping of array types and split record, tuple and variant delimiters.
-fn tokens(TokenStream input, &mut Vec<text> out) -> result<(),text> {
-    let mut stream = input.into_iter().peekable();
-    while let some(token) = stream.next() {
-        match token {
-            TokenTree::Punct(c) if c.as_char()=='#' => {
-                let Some(TokenTree::Group(attr)) = stream.next() else { return err("expected attribute".into()); };
-                options(attr,out)?;
-            }
-            TokenTree::Ident(id) if id.to_string()=="pub" => {
-                if matches!(stream.peek(),Some(TokenTree::Group(g)) if g.delimiter()==Delimiter::Parenthesis) {
-                    stream.next();
-                }
-            }
-            TokenTree::Group(group) if group.delimiter()==Delimiter::None => tokens(group.stream(),out)?,
-            TokenTree::Group(group) if group.delimiter()!=Delimiter::Bracket => {
-                let braces = group.delimiter()==Delimiter::Brace;
-                out.push(if braces { "{" } else { "(" }.to_string());
-                tokens(group.stream(),out)?;
-                out.push(if braces { "}" } else { ")" }.to_string());
-            }
-            TokenTree::Punct(p) if p.as_char()=='\'' => {
-                let Some(TokenTree::Ident(id)) = stream.next() else { return err("expected lifetime".into()); };
-                out.push(format!("'{id}"));
-            }
-            TokenTree::Punct(p) if p.spacing()==proc_macro::Spacing::Joint &&
-                    stream.peek().is_some_and(|next| matches!((p.as_char(),next.to_string().as_str()),
-                        (':',":")|('-',">"))) => {
-                out.push(format!("{}{}",p,stream.next().unwrap()));
-            }
-            other => out.push(other.to_string()),
-        }
-    }
-    ok(())
-}
-
-// Keep the original serde crate responsible for the format traits.
-// The macro emits an ordinary implementation against its public API.
+// Both derive directions use the same declaration and wire-name reader.
 fn expand(TokenStream input, bool writing) -> TokenStream {
-    let mut words = Vec::new();
-    let code = tokens(input,&mut words).and_then(|_| {
+    let code = bridge::collect_words(input,false).and_then(|words| {
         records::rv__record_derive(records::RvList::from_vec(words),writing)
     });
     match code {
