@@ -99,3 +99,61 @@ fn case_harness(mut text code, option<int> iterations, option<text> coverage,
     text_append(code,"ExitCode::SUCCESS\n}))\n}\n");
     code
 }
+
+// Keep source and project paths as indices into the original native
+// arguments. A present but unparseable iteration count is not a default.
+eq struct SuiteOptions(list<int> paths, bool listing, bool history, bool bench,
+                       bool measure, bool by_test, option<int> iterations);
+
+fn case_iterations(option<text> value, bool bench, bool direct) -> result<option<int>> {
+    if let some(raw)=value {
+        if !bench { return err("--iterations needs --bench"); }
+        if let some(n)=utf8.parse_u64(raw) {
+            if n>=1 && n<=10000000 { return ok(some(n)); }
+        }
+        return err("choose 1 to 10000000 iterations");
+    }
+    if bench && !direct { return ok(some(100)); }
+    ok(none())
+}
+
+// A help request stops argument processing before any project is read.
+// Keep command-specific errors ahead of count and path validation.
+fn case_options(list<text> args, text usage, bool direct, bool configured,
+                bool filtered, bool clock, bool traced, bool report, option<text> count)
+                -> result<option<SuiteOptions>> {
+    let mut paths=list<int>();
+    let mut listing=false;
+    let mut history=false;
+    let mut bench=direct;
+    let mut measure=false;
+    let mut by_test=false;
+    let mut workspace=false;
+    for i,flag in args {
+        if flag=="--locked" { push(paths,i); }
+        else if !direct && (flag=="--workspace" || flag=="--package") {
+            if flag=="--workspace" { workspace=true; }
+            push(paths,i);
+        }
+        else if flag=="--list" && !listing { listing=true; }
+        else if flag=="--history" && direct && !history { history=true; }
+        else if flag=="--coverage" && !measure { measure=true; }
+        else if flag=="--coverage-by-test" && !by_test { by_test=true; }
+        else if flag=="--bench" && !bench { bench=true; }
+        else if flag=="--help" || flag=="-h" { return ok(none()); }
+        else if text_byte_at(flag,0)==45 { return err(usage); }
+        else { push(paths,i); }
+    }
+    if clock && (bench || listing) { return err("virtual time requires running tests"); }
+    if traced && workspace { return err("choose a single project to record or replay time"); }
+    measure=measure || by_test || report;
+    if measure && (listing || bench) {
+        return err("coverage cannot be combined with --list or --bench");
+    }
+    if direct && (history || listing) &&
+            (is_some(count) || configured || (history && (listing || filtered))) {
+        return err("use --history or --list separately from benchmark measurements");
+    }
+    let iterations=case_iterations(count,bench,direct)?;
+    ok(some(SuiteOptions(paths,listing,history,bench,measure,by_test,iterations)))
+}

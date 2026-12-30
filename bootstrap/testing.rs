@@ -241,7 +241,6 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
         .then(|| benchmark::Options::parse(&mut args))
         .transpose()?;
     let time = test_time::Plan::parse(&mut args)?;
-    let mut history = false;
     let filter = launch::option(&mut args, "--filter")?
         .map(OsString::into_string)
         .transpose()
@@ -250,53 +249,76 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     let lcov = launch::option(&mut args, "--lcov")?;
     let minimum = launch::option(&mut args, "--min-coverage")?;
     let branch_minimum = launch::option(&mut args, "--min-branch-coverage")?;
-    let (mut list, mut bench, mut measure) = (false, direct, false);
-    let mut by_test = false;
-    let mut paths = vec![];
-    for arg in args {
-        match arg.to_str() {
-            Some("--locked") => paths.push(arg),
-            Some("--workspace" | "--package") if !direct => paths.push(arg),
-            Some("--list") if !list => list = true,
-            Some("--history") if direct && !history => history = true,
-            Some("--coverage") if !measure => measure = true,
-            Some("--coverage-by-test") if !by_test => by_test = true,
-            Some("--bench") if !bench => bench = true,
-            Some("--help" | "-h") => {
-                println!("{usage}");
-                return Ok(());
+    #[cfg(rv_scanner)]
+    let (paths, list, history, bench, measure, by_test, iterations) = {
+        let flags = args.iter().map(|arg| arg.to_str().unwrap_or("").to_owned()).collect();
+        let Some(plan) = super::scanner::rv_case_options(
+            super::scanner::RvList::new(flags), usage.into(), direct,
+            options.as_ref().is_some_and(|o| o.configured()), filter.is_some(),
+            time.enabled, time.traced(),
+            lcov.is_some() || minimum.is_some() || branch_minimum.is_some(),
+            count.map(|arg| arg.into_string().unwrap_or_default()),
+        )? else {
+            println!("{usage}");
+            return Ok(());
+        };
+        let paths: Vec<_> = plan.p_paths.into_vec().into_iter()
+            .map(|i| args[i as usize].clone()).collect();
+        (paths, plan.p_listing, plan.p_history, plan.p_bench, plan.p_measure,
+         plan.p_by_test, plan.p_iterations)
+    };
+    #[cfg(not(rv_scanner))]
+    let (paths, list, history, bench, measure, by_test, iterations) = {
+        let mut history = false;
+        let (mut list, mut bench, mut measure) = (false, direct, false);
+        let mut by_test = false;
+        let mut paths = vec![];
+        for arg in args {
+            match arg.to_str() {
+                Some("--locked") => paths.push(arg),
+                Some("--workspace" | "--package") if !direct => paths.push(arg),
+                Some("--list") if !list => list = true,
+                Some("--history") if direct && !history => history = true,
+                Some("--coverage") if !measure => measure = true,
+                Some("--coverage-by-test") if !by_test => by_test = true,
+                Some("--bench") if !bench => bench = true,
+                Some("--help" | "-h") => {
+                    println!("{usage}");
+                    return Ok(());
+                }
+                Some(s) if s.starts_with('-') => return Err(usage.into()),
+                _ => paths.push(arg),
             }
-            Some(s) if s.starts_with('-') => return Err(usage.into()),
-            _ => paths.push(arg),
         }
-    }
-    if time.enabled && (bench || list) {
-        return Err("virtual time requires running tests".into());
-    }
-    if time.traced() && workspace::Group::requested(&paths) {
-        return Err("choose a single project to record or replay time".into());
-    }
-    measure |= by_test || lcov.is_some() || minimum.is_some() || branch_minimum.is_some();
-    if measure && (list || bench) {
-        return Err("coverage cannot be combined with --list or --bench".into());
-    }
-    if direct
-        && (history || list)
-        && (count.is_some()
-            || options.as_ref().is_some_and(|o| o.configured())
-            || history && (list || filter.is_some()))
-    {
-        return Err("use --history or --list separately from benchmark measurements".into());
-    }
-    let iterations = match count {
-        Some(arg) if bench => Some(
-            arg.to_str()
-                .and_then(|s| s.parse::<u64>().ok())
-                .filter(|n| (1..=10_000_000).contains(n))
-                .ok_or("choose 1 to 10000000 iterations")?,
-        ),
-        Some(_) => return Err("--iterations needs --bench".into()),
-        None => (bench && !direct).then_some(100),
+        if time.enabled && (bench || list) {
+            return Err("virtual time requires running tests".into());
+        }
+        if time.traced() && workspace::Group::requested(&paths) {
+            return Err("choose a single project to record or replay time".into());
+        }
+        measure |= by_test || lcov.is_some() || minimum.is_some() || branch_minimum.is_some();
+        if measure && (list || bench) {
+            return Err("coverage cannot be combined with --list or --bench".into());
+        }
+        if direct
+            && (history || list)
+            && (count.is_some()
+                || options.as_ref().is_some_and(|o| o.configured())
+                || history && (list || filter.is_some()))
+        {
+            return Err("use --history or --list separately from benchmark measurements".into());
+        }
+        let iterations = match count {
+            Some(arg) if bench => Some(
+                arg.to_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .filter(|n| (1..=10_000_000).contains(n))
+                    .ok_or("choose 1 to 10000000 iterations")?,
+            ),
+            Some(_) => return Err("--iterations needs --bench".into()),
+            None => (bench && !direct).then_some(100),
+        };
+        (paths, list, history, bench, measure, by_test, iterations)
     };
     let request = Request {
         time,

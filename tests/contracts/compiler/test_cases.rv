@@ -80,3 +80,55 @@ fn test_case_harness() -> result<unit> {
         ok(())
     })
 }
+
+fn test_case_options() -> result<unit> {
+    trials(|n| {
+        let limit=n%10000000+1;
+        let number=some("+"+int_text(limit));
+        test.equal(case_iterations(number,true,true),ok(some(limit)));
+        test.equal(case_iterations(some("10000000"),true,false),ok(some(10000000)));
+        test.equal(case_iterations(none(),true,false),ok(some(100)));
+        test.equal(case_iterations(none(),true,true),ok(none::<int>()));
+        test.equal(case_iterations(none(),false,false),ok(none::<int>()));
+        test.equal(case_iterations(number,false,false),err("--iterations needs --bench"));
+        for bad in ["","0","-1"," 1","10000001","18446744073709551616"] {
+            test.equal(case_iterations(some(bad),true,true),err("choose 1 to 10000000 iterations"));
+        }
+        let parse=|args,direct| case_options(args,"usage",direct,false,false,false,false,false,none());
+        let files=["--locked","--coverage-by-test","--workspace","--package","app","--coverage",""];
+        test.equal(parse(files,false),ok(some(SuiteOptions([0,2,3,4,6],false,false,false,true,true,none()))));
+        test.equal(parse(["--bench"],false),ok(some(SuiteOptions([],false,false,true,false,false,some(100)))));
+        test.equal(parse(["--history"],true),ok(some(SuiteOptions([],false,true,true,false,false,none()))));
+        test.equal(parse(["--list"],true),ok(some(SuiteOptions([],true,false,true,false,false,none()))));
+        for flag in ["--help","-h"] {
+            test.equal(parse([flag,"--bad"],false),ok(none::<SuiteOptions>()));
+        }
+        for flag in ["--coverage","--coverage-by-test","--bench","--list"] {
+            test.equal(parse([flag,flag],false),err("usage"));
+        }
+        for flag in ["--workspace","--package","--bench","--bad"] {
+            test.equal(parse([flag],true),err("usage"));
+        }
+        test.equal(parse(["--history"],false),err("usage"));
+        test.equal(parse(["--history","--history"],true),err("usage"));
+        let live="virtual time requires running tests";
+        test.equal(case_options(["--list"],"",false,false,false,true,false,false,none()),err(live));
+        test.equal(case_options(["--bench"],"",false,false,false,true,false,false,number),err(live));
+        test.equal(case_options(["--workspace"],"",false,false,false,true,true,false,none()),
+                   err("choose a single project to record or replay time"));
+        let coverage="coverage cannot be combined with --list or --bench";
+        test.equal(parse(["--list","--coverage"],false),err(coverage));
+        test.equal(parse(["--coverage-by-test"],true),err(coverage));
+        test.equal(case_options([],"",true,false,false,false,false,true,none()),err(coverage));
+        let separate="use --history or --list separately from benchmark measurements";
+        test.equal(parse(["--history","--list"],true),err(separate));
+        test.equal(case_options(["--history"],"",true,false,true,false,false,false,none()),err(separate));
+        test.equal(case_options(["--list"],"",true,true,false,false,false,false,none()),err(separate));
+        test.equal(case_options(["--list"],"",true,false,false,false,false,false,number),err(separate));
+        test.equal(case_options([],"",false,false,false,true,true,true,none()),
+                   ok(some(SuiteOptions([],false,false,false,true,false,none()))));
+        test.equal(case_options([],"",false,false,false,false,false,false,number),
+                   err("--iterations needs --bench"));
+        ok(())
+    })
+}
