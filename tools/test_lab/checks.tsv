@@ -2820,3 +2820,6 @@ Integrity	compiler.editor_completions	test_editor_completion_edits	compiler.edit
 Integrity	compiler.editor_completions	test_editor_bound_roots	compiler.editor_bound_roots	Resolve local trait roots separately from active source spellings
 Integrity	compiler.editor_completions	test_editor_trait_aliases	compiler.editor_bound_aliases compiler.editor_project_trait	Prefer explicit standard aliases and respect project trait visibility
 Integrity	compiler.editor_completions	test_editor_trait_choices	compiler.editor_bound_choices	Exclude active, inherited and conflicting suggestions across namespaces
+Integrity	compiler.editor_declarations	test_editor_header_span	compiler.editor_declaration_kind compiler.editor_declaration_start compiler.editor_declaration_end compiler.editor_header_mark compiler.editor_header_spans	Keep header ranges around generic arguments and defaults on partial input
+Integrity	compiler.editor_declarations	test_editor_header_roles	compiler.editor_private_field compiler.editor_parameter_roles	Separate method receivers, ordinary arguments and field visibility
+Integrity	compiler.editor_declarations	test_editor_declaration	compiler.editor_declaration	Plan definition ranges, visibility and resume positions for editor declarations

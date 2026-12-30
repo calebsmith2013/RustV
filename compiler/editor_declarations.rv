@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Classify each parameter before looking up display text. An implicit
+// receiver is visible in the body but has no slot at a call site.
+eq enum EditorParameter {
+    Receiver(int), Argument(int,int,int), Field(int,int,int,bool), Unnamed(int,int)
+}
+
+eq struct EditorDeclaration(int kind, int start, int end, bool exported, int limit,
+                            int next, option<int> restricted, list<EditorParameter> params);
+
+// The editor uses the symbol kinds defined by the language server protocol.
+fn editor_declaration_kind(text keyword, bool method) -> int {
+    match keyword {
+        "fn" { if method { 6 } else { 12 } }
+        "struct" { 23 }
+        "enum" { 10 }
+        "trait" { 11 }
+        "type" { 26 }
+        _ { 14 }
+    }
+}
+
+// Include modifiers in the declaration span and place its comment
+// before the first modifier, even in a partly typed declaration.
+fn editor_declaration_start(list<text> words, mut int start) -> int {
+    while start>0 {
+        match words[start-1] {
+            "pub" | "copy" | "eq" | "ord" | "hash" | "json" | "csv" | "sparse" | "strict" | "host" {
+                start-=1;
+            }
+            _ { break; }
+        }
+    }
+    start
+}
+
+// A declaration runs up to its body opener or terminating semicolon.
+fn editor_declaration_end(list<text> words, mut int start) -> int {
+    while start<list_len(words) {
+        let token = words[start];
+        if token=="{" || token==";" { return start; }
+        start+=1;
+    }
+    list_len(words)
+}
+
+// A multibyte token such as an operator or a type name is not punctuation.
+fn editor_header_mark(text token) -> int {
+    if utf8.byte_len(token)==1 { return text_byte_at(token,0); }
+    0
+}
+
+// Ignore brackets in the generic header. A default argument may include
+// an inner brace or semicolon before the true end of the signature.
+fn editor_header_spans(list<text> words, list<int> closing, int start, mut int end)
+        -> (int,int,list<(int,int,int)>) {
+    let mark = |i| editor_header_mark(words[i]);
+    let mut open = generic_close(start,end,mark);
+    while open<end && words[open]!="(" { open+=1; }
+    if open>=end { return (end,end,[]); }
+    let mut close = closing[open];
+    if close<list_len(words) && close>end { end=editor_declaration_end(words,close+1); }
+    if close>end { close=end; }
+    let spans = parameter_spans(open,close,mark,|pos| scan_default(pos,close,|i| words[i]));
+    (end,open,spans)
+}
+
+// The word private may itself be the first segment of a type.
+fn editor_private_field(list<text> words, int start, int name) -> bool {
+    if words[start]!="private" || start+1>=name { return false; }
+    match words[start+1] {
+        "<" | "." | ":" { false }
+        _ { true }
+    }
+}
+
+// A private field hides the constructor signature while the remaining
+// fields can still be offered to callers in the same module.
+fn editor_parameter_roles(list<text> words, int kind, int open, list<(int,int,int)> spans)
+        -> (option<int>,list<EditorParameter>) {
+    let mut params = list<EditorParameter>();
+    let mut first = true;
+    let mut restricted = none::<int>();
+    for (start,name,end) in spans {
+        if kind==6 && first && words[name]=="self" {
+            push(params,EditorParameter::Receiver(name));
+            continue;
+        }
+        first=false;
+        if name==start {
+            push(params,EditorParameter::Unnamed(start,end));
+        } else if kind==23 {
+            let hidden = editor_private_field(words,start,name);
+            if hidden { restricted=some(open); }
+            push(params,EditorParameter::Field(start,name,end,hidden));
+        } else {
+            push(params,EditorParameter::Argument(start,name,end));
+        }
+    }
+    (restricted,params)
+}
+
+// Use token indices throughout. The host owns source ranges and looks
+// up method owners and variant spans from the shared symbol inventory.
+fn editor_declaration(list<text> words, list<int> closing, int at, bool method, bool global)
+        -> EditorDeclaration {
+    let kind = editor_declaration_kind(words[at],method);
+    let start = editor_declaration_start(words,at);
+    let exported = global || words[start]=="pub";
+    let stop = editor_declaration_end(words,at+2);
+    let (end,restricted,params) = if kind==6 || kind==12 || kind==23 {
+        let (end,open,spans) = editor_header_spans(words,closing,at+2,stop);
+        let (private_at,roles) = editor_parameter_roles(words,kind,open,spans);
+        (end,private_at,roles)
+    } else { (stop,none::<int>(),list<EditorParameter>()) };
+    let limit = if end<list_len(words) && words[end]==";" { end }
+                else { option_unwrap_or(list_get(closing,end),list_len(words)) };
+    let next = if kind==10 && end<list_len(words) && words[end]=="{" { limit+1 } else { end };
+    EditorDeclaration(kind,start,end,exported,limit,next,restricted,params)
+}

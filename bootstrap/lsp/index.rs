@@ -504,11 +504,80 @@ impl Document {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn declaration(
+        &mut self,
+        i: usize,
+        header: scanner::rv_EditorDeclaration,
+        owner: Option<String>,
+        variants: Option<&[super::super::symbols::Variant]>,
+    ) {
+        use scanner::rv_EditorParameter as Role;
+        let name = self.word(i + 1).to_owned();
+        let start = header.p_start as usize;
+        let end = header.p_end as usize;
+        let limit = header.p_limit as usize;
+        let public = header.p_exported;
+        let mut params = Vec::new();
+        for role in header.p_params.into_vec() {
+            match role {
+                Role::v_Receiver(pos) => {
+                    if let Some(owner) = &owner {
+                        self.binding(pos as usize, limit, format!("{owner} self"));
+                    }
+                }
+                Role::v_Argument(first, pos, last) => {
+                    let detail = self.text_span(first as usize, last as usize);
+                    self.binding(pos as usize, limit, detail.clone());
+                    params.push(detail);
+                }
+                Role::v_Field(first, pos, last, hidden) => {
+                    let field = super::super::signatures::Parameter {
+                        start: first as usize,
+                        name: pos as usize,
+                        end: last as usize,
+                    };
+                    self.field(&name, &field, end, public && !hidden);
+                    params.push(self.text_span(field.start, field.end));
+                }
+                Role::v_Unnamed(first, last) => params.push(self.text_span(first as usize, last as usize)),
+            }
+        }
+        if header.p_next as usize != end {
+            if let Some(spans) = variants {
+                self.variants(&name, spans, limit, public);
+            }
+        }
+        let key = if let Some(owner) = owner {
+            Key::v_Method(self.namespace.clone(), owner, name.clone())
+        } else {
+            Key::v_Item(self.namespace.clone(), name.clone())
+        };
+        let detail = if let Some(open) = header.p_restricted {
+            params.clear();
+            format!("{} (private constructor)", self.text_span(start, open as usize))
+        } else {
+            self.text_span(start, end)
+        };
+        self.definitions.push(Definition {
+            key,
+            name,
+            index: i + 1,
+            kind: header.p_kind as u8,
+            detail,
+            docs: self.comment(start),
+            public,
+            limit: end,
+            params,
+        });
+    }
+
     fn collect(&mut self) {
         let count = self.names.len();
         #[cfg(rv_scanner)]
-        let closing = scanner::rv_editor_closing(count as u64, |i| self.word(i as usize).to_owned())
-            .as_slice().iter().map(|&i| i as usize).collect::<Vec<_>>();
+        let ends = scanner::rv_editor_closing(count as u64, |i| self.word(i as usize).to_owned());
+        #[cfg(rv_scanner)]
+        let closing = ends.as_slice().iter().map(|&i| i as usize).collect::<Vec<_>>();
         #[cfg(not(rv_scanner))]
         let closing = {
             let mut closing = vec![count; count];
@@ -584,6 +653,21 @@ impl Document {
                         params: vec![],
                     });
                 }
+                #[cfg(rv_scanner)]
+                "fn" | "struct" | "enum" | "const" | "type" | "trait"
+                    if (blocks.is_empty() || methods.contains_key(&i)) && identifier(self.word(i + 1)) =>
+                {
+                    let method = methods.contains_key(&i);
+                    let global = self.namespace.is_empty();
+                    let header = scanner::with_words(&mut self.names, |words| {
+                        scanner::rv_editor_declaration(words, ends.clone(), i as u64, method, global)
+                    });
+                    let next = header.p_next as usize;
+                    self.declaration(i, header, methods.remove(&i), variants.get(&i).map(Vec::as_slice));
+                    i = next;
+                    continue;
+                }
+                #[cfg(not(rv_scanner))]
                 "fn" | "struct" | "enum" | "const" | "type" | "trait"
                     if (blocks.is_empty() || methods.contains_key(&i)) && identifier(self.word(i + 1)) =>
                 {
