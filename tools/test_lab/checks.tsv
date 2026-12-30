@@ -2829,3 +2829,6 @@ Integrity	compiler.editor_index	test_editor_index_sites	compiler.editor_callback
 Integrity	compiler.editor_index	test_editor_index	compiler.editor_index	Collect ordered definition and visibility steps across complete and unfinished documents
 Integrity	compiler.driver_commands	test_driver_entry	compiler.driver_entry	Separate embedded image and JSON diagnostic entry points from nested commands
 Integrity	compiler.driver_commands	test_driver_command	compiler.driver_command	Select native and portable operations with inventory and host precedence
+Integrity	compiler.driver_build	test_driver_mode	compiler.driver_mode	Recognize standalone engine and version queries and post-export checks
+Integrity	compiler.driver_build	test_driver_cache	compiler.driver_cache	Honor explicit check directories and validate forced builds without inherited writes
+Integrity	compiler.driver_build	test_driver_host	compiler.driver_host	Preserve native and linked host validation order and lazy target checks

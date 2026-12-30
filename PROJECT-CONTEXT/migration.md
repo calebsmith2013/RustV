@@ -1342,6 +1342,14 @@ arguments. The independent seed lives in `bootstrap/driver_seed.rs`.
 Check `python3 tools/contracts.py compiler.driver_commands --stage 2`,
 `tests/stages/capabilities.py` and `tests/stages/source_diagnostics.py`.
 
+`compiler/driver_build.rv` selects the post-export mode, incremental
+directory and native host layout. Read the explicit directory even for
+forced builds to diagnose missing, repeated or invalid operands. Check
+mode ignores inherited directories. Keep the target lookup lazy and
+diagnose malformed standalone host options first. Compare
+`tests/stages/incremental.py`, `tests/stages/launch_plan.py` and
+`tests/contracts/compiler/driver_build.rv` against the independent seed.
+
 `compiler/check_plan.rv` orders `check` options for plain and JSON
 diagnostics. A plain check takes `--lib` before `--for`. A JSON check
 takes the target first and requires either `--fast` or a target.

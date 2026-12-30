@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_driver_mode() -> result<unit> {
+    trials(|n| {
+        test.equal(driver_mode("--version",1),DriverMode::Version);
+        test.equal(driver_mode("--lantern",1),DriverMode::Lantern);
+        test.equal(driver_mode("--sdl",1),DriverMode::Sdl);
+        test.equal(driver_mode("--sdl",2),DriverMode::Other);
+        test.equal(driver_mode("check",n),DriverMode::Check);
+        test.equal(driver_mode("build",n),DriverMode::Build);
+        test.equal(driver_mode("emit-module",1),DriverMode::Other);
+        test.equal(driver_mode("",0),DriverMode::Other);
+        ok(())
+    })
+}
+
+fn test_driver_cache() -> result<unit> {
+    trials(|n| {
+        let check = DriverMode::Check;
+        let build = DriverMode::Build;
+        let skip = "unexpected flag read "+int_text(n);
+        let disabled = ok::<DriverCache>(DriverCache::Off);
+        let active = ok::<DriverCache>(DriverCache::Explicit);
+        let configured = ok::<DriverCache>(DriverCache::Configured);
+        test.equal(driver_cache(check,false,false,false,|| ok(none())),disabled);
+        test.equal(driver_cache(check,true,false,true,|| ok(some(true))),active);
+        test.equal(driver_cache(check,false,true,false,|| err(skip)),disabled);
+        test.equal(driver_cache(build,false,false,false,|| ok(some(true))),active);
+        test.equal(driver_cache(build,false,false,true,|| ok(some(true))),disabled);
+        test.equal(driver_cache(build,false,false,true,|| ok(some(false))),
+            err::<DriverCache>("expected a directory after --incremental-dir"));
+        test.equal(driver_cache(build,false,false,true,|| err(skip)),err::<DriverCache>(skip));
+        test.equal(driver_cache(build,false,false,false,|| ok(none())),configured);
+        test.equal(driver_cache(build,true,false,false,|| err(skip)),configured);
+        test.equal(driver_cache(DriverMode::Other,false,false,true,|| err(skip)),disabled);
+        ok(())
+    })
+}
+
+fn test_driver_host() -> result<unit> {
+    trials(|n| {
+        let build = DriverMode::Build;
+        let plain = "--native-host";
+        let game = "--lantern-host";
+        let sdl = "--sdl-host";
+        let skip = ok::<DriverHost>(DriverHost::Default);
+        test.equal(driver_host(DriverMode::Check,plain,n,false,true,false,true,|| false),skip);
+        test.equal(driver_host(build,"source.rv",n,false,false,false,false,|| true),skip);
+        test.equal(driver_host(build,plain,5,false,true,false,false,|| false),
+            ok::<DriverHost>(DriverHost::Standalone(false,false)));
+        test.equal(driver_host(build,game,6,true,true,false,false,|| true),
+            ok::<DriverHost>(DriverHost::Standalone(true,true)));
+        test.equal(driver_host(build,sdl,5,false,true,false,false,|| true),
+            ok::<DriverHost>(DriverHost::Standalone(true,false)));
+        test.equal(driver_host(build,sdl,5,false,true,false,true,|| false),
+            err::<DriverHost>("native game hosts require the installed host target"));
+        test.equal(driver_host(build,game,7,true,true,false,true,|| true),
+            err::<DriverHost>("native hosts require an explicit build"));
+        test.equal(driver_host(build,plain,4,false,false,false,false,|| false),
+            err::<DriverHost>("expected --native-host FILE.rv|DIRECTORY [--test] -o OUTPUT"));
+        test.equal(driver_host(build,game,4,false,false,false,false,|| true),
+            err::<DriverHost>("expected --lantern-host HOST.rv|DIRECTORY|HOST.rs SOURCE.rv ... -o OUTPUT"));
+        test.equal(driver_host(build,game,7,true,true,false,false,|| true),
+            ok::<DriverHost>(DriverHost::Linked(true)));
+        test.equal(driver_host(build,game,6,false,true,false,false,|| true),
+            ok::<DriverHost>(DriverHost::Linked(false)));
+        test.equal(driver_host(build,game,6,true,true,true,true,|| false),
+            ok::<DriverHost>(DriverHost::Linked(true)));
+        test.equal(driver_host(build,plain,5,false,true,true,true,|| false),skip);
+        ok(())
+    })
+}

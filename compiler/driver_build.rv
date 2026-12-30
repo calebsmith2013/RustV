@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+eq enum DriverMode { Version, Sdl, Lantern, Check, Build, Other }
+eq enum DriverCache { Off, Explicit, Configured }
+eq enum DriverHost { Default, Standalone(bool,bool), Linked(bool) }
+
+// A version or engine query occupies the entire command line.
+// The web exporter reaches this step after selecting a source check.
+fn driver_mode(text name, int count) -> DriverMode {
+    if count==1 {
+        match name {
+            "--version" { return DriverMode::Version; }
+            "--sdl" { return DriverMode::Sdl; }
+            "--lantern" { return DriverMode::Lantern; }
+            _ {}
+        }
+    }
+    if name=="check" { return DriverMode::Check; }
+    if name=="build" { return DriverMode::Build; }
+    DriverMode::Other
+}
+
+// Only a directory requested by the check itself can enable writes.
+// The portable build parser already consumed its directory option.
+// Read the flag before honoring a forced rebuild so errors still surface.
+fn driver_cache(DriverMode mode, bool portable, bool browser, bool force,
+                mut fn() -> result<option<bool>> directory) -> result<DriverCache> {
+    let check = mode==DriverMode::Check;
+    let mut supplied = false;
+    if !browser && (check || (!portable && mode==DriverMode::Build)) {
+        if let some(valid) = directory()? {
+            if !valid { return err("expected a directory after --incremental-dir"); }
+            supplied=true;
+        }
+    }
+    if !check && force { return ok(DriverCache::Off); }
+    if supplied { return ok(DriverCache::Explicit); }
+    if check { return ok(DriverCache::Off); }
+    ok(DriverCache::Configured)
+}
+
+// A standalone native source is complete on its own. A Lantern host
+// can also be followed by portable sources, with a test flag in between.
+// Validate the layout before resolving the installed target or the host.
+fn driver_host(DriverMode mode, text flag, int count, bool tests, bool output,
+               bool browser, bool buffered, mut fn() -> bool local) -> result<DriverHost> {
+    if mode!=DriverMode::Build { return ok(DriverHost::Default); }
+    if flag!="--native-host" && flag!="--lantern-host" && flag!="--sdl-host" {
+        return ok(DriverHost::Default);
+    }
+    if !browser {
+        let engine = standalone_host(flag,count,tests,output)?;
+        if flag!="--native-host" && !local() {
+            return err("native game hosts require the installed host target");
+        }
+        if buffered { return err("native hosts require an explicit build"); }
+        if let some(game) = engine { return ok(DriverHost::Standalone(game,tests)); }
+    }
+    if flag!="--lantern-host" { return ok(DriverHost::Default); }
+    if count<6 {
+        return err("expected --lantern-host HOST.rv|DIRECTORY|HOST.rs SOURCE.rv ... -o OUTPUT");
+    }
+    ok(DriverHost::Linked(tests))
+}

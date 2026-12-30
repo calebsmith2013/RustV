@@ -1281,8 +1281,20 @@ fn write_info(message: impl std::fmt::Display) -> Result<()> {
     }
 }
 
-#[cfg(all(not(target_arch = "wasm32"), not(rv_scanner)))]
+#[cfg(not(rv_scanner))]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod driver_seed;
+#[cfg(not(rv_scanner))]
+use driver_seed::{
+    cache as driver_cache, host as driver_host, mode as driver_mode,
+    Cache as DriverCache, Host as DriverHost, Mode as DriverMode,
+};
+#[cfg(rv_scanner)]
+use scanner::{
+    rv_driver_cache as driver_cache, rv_driver_host as driver_host, rv_driver_mode as driver_mode,
+    rv_DriverCache as DriverCache, rv_DriverHost as DriverHost, rv_DriverMode as DriverMode,
+};
+
 #[cfg(all(not(target_arch = "wasm32"), not(rv_scanner)))]
 use driver_seed::{entry as driver_entry, select as driver_command, Action, Entry};
 #[cfg(all(not(target_arch = "wasm32"), rv_scanner))]
@@ -1469,10 +1481,12 @@ fn compile_command(
         }
         Action::v_Compile => None,
     };
-    if args.len() == 1 && args[0] == "--version" {
+    let name = args.first().and_then(|arg| arg.to_str()).unwrap_or_default();
+    let mode = driver_mode(name.into(), args.len() as u64);
+    if mode == DriverMode::v_Version {
         return write_info(format_args!("rustv {}", include_str!("../VERSION").trim()));
     }
-    if args.len() == 1 && args[0] == "--sdl" {
+    if mode == DriverMode::v_Sdl {
         let exe = driver_path()?;
         let path = lantern_target(exe.parent().ok_or("missing compiler directory")?, "lantern-engine");
         if path.join("librustv_visual.rlib").is_file() {
@@ -1482,7 +1496,7 @@ fn compile_command(
         }
         return write_info("No native SDL");
     }
-    if args.len() == 1 && args[0] == "--lantern" {
+    if mode == DriverMode::v_Lantern {
         #[cfg(portable_sdk)]
         if targets::headless()? {
             return write_info("No Lantern (headless SDK)");
@@ -1495,40 +1509,37 @@ fn compile_command(
         }
         return write_info("Lantern core");
     }
-    let checking = args.first().is_some_and(|arg| arg == "check");
-    // A metadata-only check should leave the tree alone even in a shell
-    // configured for incremental builds. Only a check flag opts into writes.
+    let checking = mode == DriverMode::v_Check;
+    let application = checking || mode == DriverMode::v_Build;
     #[cfg(not(target_arch = "wasm32"))]
-    let explicit_cache =
-        if checking || (!cfg!(portable_sdk) && args.first().is_some_and(|s| s == "build")) {
-            let directory = launch::option(&mut args, "--incremental-dir")?;
-            if directory
-                .as_ref()
-                .is_some_and(|s| s.is_empty() || s.as_encoded_bytes().starts_with(b"--"))
-            {
-                return Err("expected a directory after --incremental-dir".into());
-            }
-            directory.map(std::path::PathBuf::from)
-        } else {
-            None
-        };
+    let mut explicit_cache = None;
     #[cfg(target_arch = "wasm32")]
     let explicit_cache: Option<std::path::PathBuf> = None;
-    #[cfg(not(portable_sdk))]
-    let build_cache = explicit_cache.clone().or_else(|| {
-        env::var_os("RUSTV_INCREMENTAL_DIR")
+    let cache = driver_cache(
+        mode.clone(), cfg!(portable_sdk), cfg!(target_arch = "wasm32"),
+        env::var_os("RUSTV_FORCE_REBUILD").is_some(),
+        #[cfg(not(target_arch = "wasm32"))]
+        || {
+            explicit_cache = launch::option(&mut args, "--incremental-dir")?.map(std::path::PathBuf::from);
+            Ok(explicit_cache.as_ref().map(|p| {
+                let bytes = p.as_os_str().as_encoded_bytes();
+                !bytes.is_empty() && !bytes.starts_with(b"--")
+            }))
+        },
+        #[cfg(target_arch = "wasm32")]
+        || Ok(None),
+    )?;
+    let cache_path = match cache {
+        DriverCache::v_Off => None,
+        DriverCache::v_Explicit => explicit_cache,
+        #[cfg(portable_sdk)]
+        DriverCache::v_Configured => options.incremental.clone(),
+        #[cfg(not(portable_sdk))]
+        DriverCache::v_Configured => env::var_os("RUSTV_INCREMENTAL_DIR")
             .filter(|path| !path.is_empty())
-            .map(std::path::PathBuf::from)
-    });
-    #[cfg(portable_sdk)]
-    let build_cache = &options.incremental;
-    let cache_dir = if checking {
-        explicit_cache.as_deref()
-    } else if env::var_os("RUSTV_FORCE_REBUILD").is_some() {
-        None
-    } else {
-        build_cache.as_deref()
+            .map(std::path::PathBuf::from),
     };
+    let cache_dir = cache_path.as_deref();
     #[cfg(not(target_arch = "wasm32"))]
     let mut project = None;
     #[cfg(not(target_arch = "wasm32"))]
@@ -1562,54 +1573,38 @@ fn compile_command(
         module_only = false;
         None
     };
-    let application = checking || args.first().is_some_and(|arg| arg == "build");
     let (optimize, sdk_only) = emit_options::take_build(&mut args, buffers.is_some());
-    #[cfg(not(target_arch = "wasm32"))]
-    if args.first().is_some_and(|a| a == "build")
-        && args.get(1).is_some_and(|a| a == "--native-host" || a == "--lantern-host" || a == "--sdl-host")
-    {
-        let mode = args[1].to_str().unwrap_or_default();
-        let tests = args.get(3).is_some_and(|a| a == "--test");
-        let output = args[args.len() - 2] == "-o";
-        #[cfg(rv_scanner)]
-        let engine = scanner::rv_standalone_host(mode.into(), args.len() as u64, tests, output)?;
-        #[cfg(not(rv_scanner))]
-        let engine = if args.len() == 5 + usize::from(tests) && output {
-            Some(mode != "--native-host")
-        } else if mode == "--lantern-host" {
-            None
-        } else {
-            return Err(format!("expected {mode} FILE.rv|DIRECTORY [--test] -o OUTPUT"));
-        };
+    let flag = args.get(1)
+        .filter(|arg| arg.as_encoded_bytes().starts_with(b"--"))
+        .and_then(|arg| arg.to_str()).unwrap_or_default();
+    let plan = driver_host(
+        mode, flag.into(), args.len() as u64,
+        args.get(3).is_some_and(|arg| arg == "--test"),
+        args.iter().rev().nth(1).is_some_and(|arg| arg == "-o"),
+        cfg!(target_arch = "wasm32"), buffers.is_some(),
         #[cfg(portable_sdk)]
-        if mode != "--native-host" && !options.local_engine() {
-            return Err("native game hosts require the installed host target".into());
-        }
-        if buffers.is_some() {
-            return Err("native hosts require an explicit build".into());
-        }
-        if let Some(engine) = engine {
+        || options.local_engine(),
+        #[cfg(not(portable_sdk))]
+        || true,
+    )?;
+    let (host, host_tests) = match plan {
+        DriverHost::v_Default => (None, false),
+        #[cfg(not(target_arch = "wasm32"))]
+        DriverHost::v_Standalone(engine, tests) => {
             return game_host::standalone(
                 Path::new(&args[2]), Path::new(args.last().unwrap()), optimize, tests, engine,
                 #[cfg(portable_sdk)] &options,
             );
         }
-    }
-    let host = if args.first().is_some_and(|arg| arg == "build")
-        && args.get(1).is_some_and(|arg| arg == "--lantern-host")
-    {
-        if args.len() < 6 {
-            return Err("expected --lantern-host HOST.rv|DIRECTORY|HOST.rs SOURCE.rv ... -o OUTPUT".into());
+        #[cfg(target_arch = "wasm32")]
+        DriverHost::v_Standalone(_, _) => return Err("native hosts require an explicit build".into()),
+        DriverHost::v_Linked(tests) => {
+            args.remove(1);
+            let path = std::path::PathBuf::from(args.remove(1));
+            if tests { args.remove(1); }
+            (Some(path), tests)
         }
-        args.remove(1);
-        Some(std::path::PathBuf::from(args.remove(1)))
-    } else {
-        None
     };
-    let host_tests = host.is_some() && args.get(1).is_some_and(|arg| arg == "--test");
-    if host_tests {
-        args.remove(1);
-    }
     #[cfg(not(target_arch = "wasm32"))]
     if application && !checking {
         project = workspace::build(&mut args)?;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Independent command selection until the seed can compile driver_commands.rv.
+//! Independent command selection until the seed can compile driver_commands.rv and driver_build.rv.
 #![allow(non_camel_case_types)]
 
 pub(super) enum Entry { v_Image, v_Diagnostics, v_Command }
@@ -64,4 +64,68 @@ pub(super) fn select(
         "--modules" => Action::v_Modules,
         _ => Action::v_Compile,
     }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) enum Mode { v_Version, v_Sdl, v_Lantern, v_Check, v_Build, v_Other }
+pub(super) enum Cache { v_Off, v_Explicit, v_Configured }
+pub(super) enum Host { v_Default, v_Standalone(bool, bool), v_Linked(bool) }
+
+pub(super) fn mode(name: String, count: u64) -> Mode {
+    match name.as_str() {
+        "--version" if count == 1 => Mode::v_Version,
+        "--sdl" if count == 1 => Mode::v_Sdl,
+        "--lantern" if count == 1 => Mode::v_Lantern,
+        "check" => Mode::v_Check,
+        "build" => Mode::v_Build,
+        _ => Mode::v_Other,
+    }
+}
+
+pub(super) fn cache(
+    mode: Mode, portable: bool, browser: bool, force: bool,
+    directory: impl FnOnce() -> super::Result<Option<bool>>,
+) -> super::Result<Cache> {
+    let value = if !browser && (mode == Mode::v_Check || !portable && mode == Mode::v_Build) {
+        directory()?
+    } else {
+        None
+    };
+    match value {
+        Some(false) => Err("expected a directory after --incremental-dir".into()),
+        _ if force && mode != Mode::v_Check => Ok(Cache::v_Off),
+        Some(true) => Ok(Cache::v_Explicit),
+        None if mode == Mode::v_Check => Ok(Cache::v_Off),
+        None => Ok(Cache::v_Configured),
+    }
+}
+
+pub(super) fn host(
+    mode: Mode, flag: String, count: u64, tests: bool, output: bool,
+    browser: bool, buffered: bool, local: impl FnOnce() -> bool,
+) -> super::Result<Host> {
+    if mode != Mode::v_Build || !matches!(flag.as_str(), "--native-host" | "--lantern-host" | "--sdl-host") {
+        return Ok(Host::v_Default);
+    }
+    if !browser {
+        let engine = if count == 5 + u64::from(tests) && output {
+            Some(flag != "--native-host")
+        } else if flag == "--lantern-host" {
+            None
+        } else {
+            return Err(format!("expected {flag} FILE.rv|DIRECTORY [--test] -o OUTPUT"));
+        };
+        if flag != "--native-host" && !local() {
+            return Err("native game hosts require the installed host target".into());
+        }
+        if buffered {
+            return Err("native hosts require an explicit build".into());
+        }
+        if let Some(engine) = engine { return Ok(Host::v_Standalone(engine, tests)); }
+    }
+    if flag != "--lantern-host" { return Ok(Host::v_Default); }
+    if count < 6 {
+        return Err("expected --lantern-host HOST.rv|DIRECTORY|HOST.rs SOURCE.rv ... -o OUTPUT".into());
+    }
+    Ok(Host::v_Linked(tests))
 }
