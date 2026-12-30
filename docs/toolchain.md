@@ -811,6 +811,24 @@ rename a field. The [file format](api/forms.md#design-a-reusable-form)
 stores labels, defaults and rules. Keep credentials out of defaults and
 source files. Use [project settings](api/dotenv.md) for private values.
 
+## Licensing your application
+
+You choose the license for an independent application, including a
+proprietary license. The [RustV Runtime Exception](../RUNTIME-EXCEPTION.md)
+covers original RustV code included by generation, static or dynamic
+linking, and packaging. You can ship an executable with the unmodified
+covered runtime without publishing your application source.
+
+Keep the GPL, runtime exception and applicable notices in your distribution.
+For a firmware image, the accompanying documentation can carry them.
+If you change and distribute the runtime itself, the GPL source obligations
+for that runtime still apply. Check that your version carries the exception.
+
+Review the [component credits](../CREDITS.md) and the actual notices for
+your target. Separately licensed engines, libraries, fonts and data can
+impose their own requirements. In particular, check LanternEngine's
+license before shipping a game that includes it.
+
 ## Application builds
 
 Use [`rustv bundle`](application-bundles.md) to deliver an executable with assets, libraries and notices for the current host.

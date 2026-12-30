@@ -415,6 +415,10 @@ assert "connect-src 'none'" in player and "RustV · Playground" in player
 assert all("private" not in key.split("/") for key in manual["sources"])
 with zipfile.ZipFile(BUILD / "rustv-docs.zip") as archive:
     assert archive.testzip() is None and "index.html" in archive.namelist()
+    assert archive.read("LICENSE.txt") == (ROOT / "LICENSE").read_bytes()
+    for name in ("RUNTIME-EXCEPTION.md", "CREDITS.md"):
+        assert archive.read(name) == (ROOT / name).read_bytes()
+        assert manual["sources"][name] == (ROOT / name).read_text()
     manifest = json.loads(archive.read("compiled/playground.json"))
     assert manifest["version"] == (ROOT / "VERSION").read_text().strip()
     assert manifest["calls"] == sorted(name for name, item in api.items() if "." in name and item["browser"])

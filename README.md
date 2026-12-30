@@ -27,7 +27,11 @@ On Linux, [RustV Studio](docs/studio.md) in **0.1.0-dev** puts the editor, visua
 
 Use [`rustv env`](docs/toolchain.md#configure-project-settings) for local settings. The [built-in MCP server](docs/toolchain.md#connect-a-local-assistant) can look up syntax, APIs and missing configuration names while keeping secret values out of its replies. [Test Lab](docs/contract-tests.md#use-test-lab) shows which functions ran, what safety checks cover them and how to replay a failure.
 
-The [core library](core/README.md) contains RustV implementations. The [SDK directory](stdlib/README.md) connects those modules to runtimes, system libraries and the separate [LanternEngine](https://github.com/ktheindifferent/LanternEngine) and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) projects. The migration still has native code and dependencies. RustV’s compiler and original SDK code are [GPL-3.0-only](LICENSE). Bundled components retain their own licenses.
+The [core library](core/README.md) contains RustV implementations. The [SDK directory](stdlib/README.md) connects those modules to runtimes, system libraries and the separate [LanternEngine](https://github.com/ktheindifferent/LanternEngine) and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) projects. The migration still has native code and dependencies. RustV’s compiler and original SDK code are [GPL-3.0-only](LICENSE).
+
+**Your application, your license.** The [RustV Runtime Exception](RUNTIME-EXCEPTION.md) in this development version lets you distribute independent applications under your own terms, including proprietary licenses. Keep the applicable notices and check the licenses of [separate components](CREDITS.md), including game engines. See [licensing your application](docs/toolchain.md#licensing-your-application).
+
+[Contributing](CONTRIBUTING.md) · [Contributor terms](CONTRIBUTORS.md) · [Credits](CREDITS.md)
 
 ## Try RustV
 

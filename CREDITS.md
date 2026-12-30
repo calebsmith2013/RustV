@@ -1,0 +1,49 @@
+# RustV credits
+
+Thank you to the RustV contributors and the developers of the libraries,
+tools and data used to build and check RustV. The commit history records
+individual changes. This guide distinguishes code and data we distribute
+from projects used to check compatibility.
+
+## Compatibility work
+
+A project listed here can be a reference for one build and a dependency
+of another. Check the lockfile and notices for the build you distribute.
+
+| RustV work | Upstream projects |
+| --- | --- |
+| JSON records and native visitors | [Serde](https://serde.rs/), [serde_json](https://github.com/serde-rs/json) |
+| Decimal text and delimiter search | [itoa](https://github.com/dtolnay/itoa), [zmij](https://github.com/dtolnay/zmij), [memchr](https://github.com/BurntSushi/memchr) |
+| Initialization, temporary files and paths | [once_cell](https://github.com/matklad/once_cell), [tempfile](https://github.com/Stebalien/tempfile) |
+| TLS and certificate interfaces | [rustls](https://github.com/rustls/rustls), [rustls-pki-types](https://github.com/rustls/pki-types), [rustls-platform-verifier](https://github.com/rustls/rustls-platform-verifier), [untrusted](https://github.com/briansmith/untrusted) |
+| Secret handling and comparison interfaces | [zeroize](https://crates.io/crates/zeroize), [subtle](https://github.com/dalek-cryptography/subtle) |
+| Database and repository interfaces | [rusqlite](https://github.com/rusqlite/rusqlite), [git2-rs](https://github.com/rust-lang/git2-rs) |
+| Optional service clients | [bcrypt](https://crates.io/crates/bcrypt), [jsonwebtoken](https://crates.io/crates/jsonwebtoken), [lettre](https://crates.io/crates/lettre), [ldap3](https://crates.io/crates/ldap3), [saml-rs](https://crates.io/crates/saml-rs) |
+
+## Code, data and tools
+
+- RustV uses the Rust compiler, its libraries and LLVM. Some cross-target
+  kits use Zig. Their distributions include separate license files.
+- The SDK uses [Tokio](https://tokio.rs/) in its shared runtime and
+  [rustls](https://github.com/rustls/rustls) for TLS. The native engine
+  sources and notices identify [AWS-LC](https://github.com/aws/aws-lc),
+  [SQLite](https://sqlite.org/), [libgit2](https://libgit2.org/),
+  [libssh2](https://libssh2.org/) and [zlib](https://zlib.net/).
+  Some targets and optional services use [OpenSSL](https://openssl.org/).
+- The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
+  and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their
+  own terms. Credit also goes to [SDL](https://libsdl.org/) and the
+  authors of the included fonts, rasterizers and sample assets.
+- The source tree includes notices for the color work based on pastel
+  and DeltaE, coefficients from Arm Optimized Routines, Tree-sitter,
+  Unicode data, certificate roots and the IANA time-zone database.
+
+## Finding the notices
+
+In a checkout, see the LICENSE files in the relevant core module and
+the NOTICE files in the SDK's native driver directories. The source
+mirror and the workspace lockfiles identify the dependency revisions.
+Release packages and application bundles carry component notices for
+their targets. Keep the applicable copyright, license and modification
+notices when redistributing material. This guide supplements those
+notices and grants no rights in third-party material.

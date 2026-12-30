@@ -160,6 +160,8 @@ class Manual:
     def local(path):
         path = path.resolve(strict=True)
         name = path.relative_to(ROOT)
+        if name.as_posix() in {"RUNTIME-EXCEPTION.md", "CREDITS.md"}:
+            return path
         if name.parts[0] not in {"bootstrap", "tools", "native", "stdlib", "compiler", "docs",
                                  "examples", "core", "tests", "playground", "web"}:
             raise ValueError(f"unexpected source link {path}")
@@ -605,6 +607,8 @@ def main():
         shutil.copytree(DOCS / "assets", output / "assets")
         (output / ".nojekyll").touch()
         shutil.copy2(ROOT / "LICENSE", output / "LICENSE.txt")
+        for name in ("RUNTIME-EXCEPTION.md", "CREDITS.md"):
+            shutil.copy2(ROOT / name, output / name)
         # A failed gallery render or broken link must leave the working copy
         # and download usable. Publish only after all the outputs are built.
         archive = Path(shutil.make_archive(str(folder / "rustv-docs"), "zip", output))

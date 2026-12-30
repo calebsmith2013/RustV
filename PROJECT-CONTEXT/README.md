@@ -5,6 +5,7 @@ Read the files relevant to your change and keep them current as part of that cha
 | Topic | When to read it |
 | --- | --- |
 | [Development status](development.md) | Release boundaries, priorities and outstanding work |
+| [Licensing](licensing.md) | Runtime exception, contributor terms, credits and distribution checks |
 | [Repository layout](structure.md) | Starting points by task, build recipes, library source paths and test suites |
 | [Architecture](architecture.md) | Compiler stages, native and browser behavior, standard library and Lantern |
 | [RustV migration](migration.md) | Compiler bootstrap, remaining dependencies and RustV replacements |

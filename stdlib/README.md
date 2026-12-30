@@ -7,6 +7,10 @@ The [API index](../docs/api/README.md) links each import to its sources
 and tests. The [migration notes](../PROJECT-CONTEXT/migration.md) explain
 how to measure the remaining native code and dependencies.
 
+[The RustV Runtime Exception](../RUNTIME-EXCEPTION.md) applies to original
+RustV runtime code, including code generated for applications. Keep the
+[GPL](../LICENSE) and applicable [component notices](../CREDITS.md).
+
 ## Follow an import
 
 1. Look up the name in [the API reference](../docs/api/). For example, [`std http`](../docs/api/http.md) starts in [http.rv](../core/http/http.rv) with [protocol helpers](../core/http/).

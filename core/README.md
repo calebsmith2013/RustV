@@ -24,6 +24,10 @@ platform adapters and packages. A helper can serve several modules.
 
 Large image codecs have their own folders under [raster/](raster/). Keep embedded tables next to the source that reads them. Source paths are independent of RustV import names.
 
+[The RustV Runtime Exception](../RUNTIME-EXCEPTION.md) applies to original
+RustV runtime code, including code generated for applications. Keep the
+[GPL](../LICENSE) and applicable [component notices](../CREDITS.md).
+
 ## Find the rest of a feature
 
 For `tensor`, see [the reference](../docs/api/tensor.md), [the shared module list](../stdlib/modules/shared_modules.rv) and [the contracts](../tests/contracts/stdlib/tensor.rv). For integration tests, use the [test index](../tests/README.md). For build rules and how to expose a new call, see [repository layout](../PROJECT-CONTEXT/structure.md) and [standard library development](../PROJECT-CONTEXT/library.md).
