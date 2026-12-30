@@ -199,3 +199,49 @@ fn test_editor_module_items() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_qualified_module() -> result<unit> {
+    trials(|n| {
+        let calls=EditorMemberKind::Call;
+        let enums=EditorMemberKind::Enum;
+        let traits=EditorMemberKind::Trait;
+        let types=EditorMemberKind::Type;
+        test.equal(editor_member_groups(true,false,false),[traits]);
+        test.equal(editor_member_groups(false,true,false),[traits,types]);
+        test.equal(editor_member_groups(false,false,true),[types]);
+        test.equal(editor_member_groups(false,false,false),[calls,enums]);
+        let name="Hit"+int_text(n);
+        let mut seen=list<(text,text)>();
+        let mut left=4;
+        let mut right=1;
+        editor_qualified_module("mod","hI",false,false,false,none(),|group| {
+            if group==calls {
+                if left==0 { return none(); }
+                left-=1;
+                return some(if left==0 { name } else { "Other" });
+            }
+            if right==0 { return none(); }
+            right-=1;
+            some(name)
+        },|group,key| (key,"help"),|label,json| { push(seen,(label,json)); });
+        test.equal(seen,[(name,editor_completion(name,3,"mod."+name,"help")),
+                         (name,editor_completion(name,13,"mod."+name,"help"))]);
+        let mut results=list<text>();
+        let mut a=1;
+        let mut b=2;
+        editor_qualified_module("mod","",false,true,false,some(("{}","use std mod;\n")),|group| {
+            if group==traits {
+                if a==0 { return none(); }
+                a-=1;
+                return some("Read");
+            }
+            if b==0 { return none(); }
+            b-=1;
+            some(if b==1 { "Read" } else { name })
+        },|group,key| if key=="mod.Read" { ("trait mod.Read","") } else { (key,"type") },
+        |label,json| { push(results,json); });
+        test.equal(results,[editor_import_completion("Read",8,"trait mod.Read","","mod","{}","use std mod;\n"),
+                            editor_import_completion(name,25,"mod."+name,"type","mod","{}","use std mod;\n")]);
+        ok(())
+    })
+}

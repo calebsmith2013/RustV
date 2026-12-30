@@ -2890,6 +2890,7 @@ Integrity	compiler.editor_calls	test_editor_field_callee	compiler.editor_field_c
 Integrity	compiler.editor_calls	test_editor_field_output	compiler.editor_field_output	Check async calls and option or result propagation before field completion
 Integrity	compiler.editor_calls	test_editor_field_receiver	compiler.editor_field_receiver	Resolve library fields on declared and inferred receivers without bypassing local names
 Integrity	compiler.editor_completions	test_editor_code_at	compiler.editor_code_at	Skip comment and literal text while keeping interpolated expressions available to completion.
+Integrity	compiler.editor_completions	test_editor_qualified_module	compiler.editor_member_groups compiler.editor_qualified_module	Select SDK traits, types, calls and enums for the current completion context and reuse import edits
 Integrity	compiler.editor_completions	test_editor_module_items	compiler.editor_module_items	Offer unimported modules without overlapping the typed word or shadowing an existing symbol.
 Integrity	compiler.editor_completions	test_editor_core_result	compiler.editor_core_owner compiler.editor_core_result	Complete bare core type expressions with an explicit replacement range and shadow checks.
 Integrity	compiler.editor_completions	test_editor_completion_context	compiler.editor_completion_word compiler.editor_completion_zone compiler.editor_completion_context	Classify declarations, imports, paths and bounds at the typed prefix

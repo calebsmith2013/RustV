@@ -121,6 +121,12 @@ def check_receivers(complete):
     assert set(at("use std webapp; fn f(){ webapp.Q@ }")) == {"query"}
     web = "use std webapp as site; "
     assert at(web + "fn f(){site.Sta@}")["Status"]["kind"] == 13
+    annotation = at(web + "fn f(site.StA@ value){}")["Status"]
+    assert annotation["kind"] == 25 and "additionalTextEdits" not in annotation, annotation
+    missing = at("fn f(webapp.StA@ value){}")["Status"]
+    assert missing["kind"] == 25 and "use std webapp;" in missing["additionalTextEdits"][0]["newText"], missing
+    assert at(web + "impl site.StA@")["Status"]["kind"] == 25
+    assert not at(web + "trait Show: site.StA@")
     assert set(at(web + "fn f(){site.Status::nO@}")) == {"NotFound"}
     source = web + 'fn f(){ print("🌙"); site.Status.nOt@ }'
     item = at(source)["NotFound"]

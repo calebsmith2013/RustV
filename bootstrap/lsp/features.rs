@@ -66,6 +66,40 @@ fn library_type_slot(doc: &Document, module: usize) -> bool {
         || context.iter().any(|s| s == "let") && context.iter().any(|s| s == ":")
 }
 
+#[cfg(rv_scanner)]
+fn qualified_module(
+    list: &mut BTreeMap<String, String>, api: &Catalog, module: &str, prefix: &str,
+    bound: bool, implementation: bool, annotation: bool, insertion: Option<(String, String)>,
+) {
+    use scanner::rv_EditorMemberKind as Group;
+    let path = format!("{module}.");
+    let mut traits = api.traits.iter().filter(|(group, _)| *group == module);
+    let mut types = api.types.range(path.clone()..);
+    let mut entries = api.entries.range(path.clone()..);
+    let mut enums = api.enums.range(path.clone()..);
+    let local = |key: &String| key.strip_prefix(&path).map(str::to_owned);
+    scanner::rv_editor_qualified_module(
+        module.to_owned(), prefix.to_owned(), bound, implementation, annotation, insertion,
+        |group| match group {
+            Group::v_Trait => traits.next().map(|(_, name)| (*name).to_owned()),
+            Group::v_Type => types.next().and_then(|(key, _)| local(key)),
+            Group::v_Call => entries.next().and_then(|(key, _)| local(key)),
+            Group::v_Enum => enums.next().and_then(|(key, _)| local(key)),
+        },
+        |group, key| match group {
+            Group::v_Trait => (api.types[&key].clone(), String::new()),
+            Group::v_Type => (api.types[&key].clone(), api.warning(&key).to_owned()),
+            Group::v_Call => {
+                let item = &api.entries[&key];
+                (item.signature.clone(), api.summary(&key, item).clone())
+            }
+            Group::v_Enum => (api.type_detail(&key).unwrap(), api.warning(&key).to_owned()),
+        },
+        |name, item| { list.insert(name, item); },
+    );
+}
+
+#[cfg(not(rv_scanner))]
 fn library_members(api: &Catalog, module: &str, types: bool, mut add: impl FnMut(&str, u8, &str, &str)) {
     let path = format!("{module}.");
     if types {
@@ -346,6 +380,12 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 }
             } else {
                 let position = doc.starts.partition_point(|&n| n < before.len()).saturating_sub(2);
+                #[cfg(rv_scanner)]
+                qualified_module(
+                    &mut list, api, module, &prefix, bound, implementation,
+                    !bound && !implementation && library_type_slot(doc, position), None,
+                );
+                #[cfg(not(rv_scanner))]
                 if bound || implementation {
                     for &(group, name) in &api.traits {
                         if group == module {
@@ -353,6 +393,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                         }
                     }
                 }
+                #[cfg(not(rv_scanner))]
                 if !bound {
                     library_members(api, module, library_type_slot(doc, position) || implementation, |name, kind, detail, docs| {
                         if matches(name) { completion(&mut list, name, kind, detail, docs); }
@@ -398,16 +439,15 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     let range = doc
                         .lines
                         .range(&doc.text, import.span.start, import.span.end);
+                    #[cfg(rv_scanner)]
+                    qualified_module(
+                        &mut list, api, alias, &prefix, false, false,
+                        library_type_slot(doc, end), Some((range, import.text)),
+                    );
+                    #[cfg(not(rv_scanner))]
                     library_members(api, alias, library_type_slot(doc, end), |name, kind, signature, docs| {
                         if !matches(name) { return; }
-                        #[cfg(rv_scanner)]
-                        list.insert(name.to_owned(), scanner::rv_editor_import_completion(
-                            name.to_owned(), kind as u64, signature.to_owned(), docs.to_owned(),
-                            alias.to_owned(), range.clone(), import.text.clone(),
-                        ));
-                        #[cfg(not(rv_scanner))]
                         let detail = format!("{signature} (import std {alias})");
-                        #[cfg(not(rv_scanner))]
                         list.insert(name.to_owned(), format!(
                             r#"{{"label":{},"kind":{kind},"detail":{},"documentation":{},"additionalTextEdits":[{{"range":{range},"newText":{}}}]}}"#,
                             quote(name), quote(&detail), quote(docs), quote(&import.text)

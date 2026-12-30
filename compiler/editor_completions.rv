@@ -310,3 +310,42 @@ fn editor_bound_choices(text namespace, list<text> active, list<(text,bool,text)
     }
     items
 }
+
+eq enum EditorMemberKind { Trait, Type, Call, Enum }
+
+// The same name can refer to a constructor, an enum or a type. A bound
+// names a trait. An implementation can start with either a trait or a type.
+// Keep calls ahead of enums so the owner wins when both share a name.
+fn editor_member_groups(bool bound, bool implementation, bool annotation) -> list<EditorMemberKind> {
+    if bound { return [EditorMemberKind::Trait]; }
+    if implementation { return [EditorMemberKind::Trait,EditorMemberKind::Type]; }
+    if annotation { return [EditorMemberKind::Type]; }
+    [EditorMemberKind::Call,EditorMemberKind::Enum]
+}
+
+// Look up details only for matching labels. The host provides sorted
+// cursors over a single module and stores the completed items by name.
+fn editor_qualified_module(text module, text prefix, bool bound, bool implementation, bool annotation,
+                           option<(text,text)> insertion, mut fn(EditorMemberKind) -> option<text> next,
+                           fn(EditorMemberKind,text) -> (text,text) describe, mut fn(text,text) -> unit add) {
+    for group in editor_member_groups(bound,implementation,annotation) {
+        let kind = match group {
+            EditorMemberKind::Trait { 8 }
+            EditorMemberKind::Type { 25 }
+            EditorMemberKind::Call { 3 }
+            EditorMemberKind::Enum { 13 }
+        };
+        loop {
+            let some(name) = next(group) else { break; };
+            if !editor_completion_matches(name,prefix) { continue; }
+            let (signature,docs) = describe(group,module+"."+name);
+            if group==EditorMemberKind::Type && utf8.starts_with(signature,"trait ") { continue; }
+            let item = if let some((range,edit)) = insertion {
+                editor_import_completion(name,kind,signature,docs,module,range,edit)
+            } else {
+                editor_completion(name,kind,signature,docs)
+            };
+            add(name,item);
+        }
+    }
+}
