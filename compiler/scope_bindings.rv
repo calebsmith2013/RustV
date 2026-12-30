@@ -79,3 +79,54 @@ fn move_callback(list<text> tokens, int body, int at, text name, bool shared,
                  bool synchronous, bool nested, bool repeated) -> bool {
     !shared && !synchronous && !nested && !repeated && callback_once(tokens,body,at,name)
 }
+
+// A pattern can acquire a type before the name is in scope. A host
+// binding can be in scope with no known type. Keep these independent.
+eq struct ScopeLocal(option<ScopeBinding> binding, option<int> ty, int declared);
+copy enum LocalEdit { Define(ScopeBinding,int,int), Bind(ScopeBinding), Mark(int), Infer(int) }
+
+// Redefinition replaces the entire slot. Binding a pattern keeps the
+// first type seen for that name, even across alternative patterns.
+fn edit_local(mut map<text,ScopeLocal> table, text name, LocalEdit edit)
+    -> (map<text,ScopeLocal>,option<ScopeBinding>,int) {
+    match edit {
+        LocalEdit::Define(kind,ty,at) {
+            let known = if ty==0 { none() } else { some(ty) };
+            let old = map_set(table,name,ScopeLocal(some(kind),known,at));
+            if let some(previous) = old { return (table,previous.binding,ty); }
+            return (table,none(),ty);
+        }
+        LocalEdit::Infer(ty) {
+            let mut slot = option_unwrap_or(map_get(table,name),ScopeLocal(none(),none(),0));
+            let old = slot.binding;
+            if let some(existing) = slot.ty { return (table,old,existing); }
+            slot.ty = some(ty);
+            put(table,name,slot);
+            (table,old,ty)
+        }
+        LocalEdit::Mark(at) {
+            let slot = option_unwrap_or(map_get(table,name),ScopeLocal(none(),none(),0));
+            put(table,name,ScopeLocal(slot.binding,slot.ty,at));
+            (table,slot.binding,option_unwrap_or(slot.ty,0))
+        }
+        LocalEdit::Bind(kind) {
+            let slot = option_unwrap_or(map_get(table,name),ScopeLocal(none(),none(),0));
+            put(table,name,ScopeLocal(some(kind),slot.ty,0));
+            (table,slot.binding,option_unwrap_or(slot.ty,0))
+        }
+    }
+}
+
+fn capture_locals(map<text,ScopeLocal> locals, bool action, bool writable) -> map<text,ScopeLocal> {
+    if writable && !action { return locals; }
+    let mut table = locals;
+    for name in map_keys(locals) {
+        let slot = option_unwrap_or(map_get(locals,name),ScopeLocal(none(),none(),0));
+        let some(binding) = slot.binding else { continue; };
+        let captured = capture_binding(binding,action,writable);
+        if binding!=captured {
+            put(table,name,ScopeLocal(some(captured),slot.ty,slot.declared));
+        }
+    }
+    table
+}

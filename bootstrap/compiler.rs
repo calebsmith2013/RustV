@@ -72,6 +72,10 @@ mod ir;
 mod integers;
 mod clauses;
 mod generics;
+#[cfg(not(rv_scanner))]
+mod locals;
+#[cfg(rv_scanner)]
+#[path = "local_table.rs"]
 mod locals;
 mod source_sites;
 mod calls;

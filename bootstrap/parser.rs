@@ -3337,8 +3337,7 @@ impl Parser {
     // Only the name form needs the current scope, import and callback tables.
     fn primary_name(&mut self, token: &str, scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
         use syntax::{rv_NameAction as Action, rv_NameQuery as Query};
-        let local = scope.bindings.lookup(token);
-        let binding = local.and_then(|entry| entry.binding);
+        let (binding, local_ty, declared) = scope.bindings.read(token);
         let start = self.words.pos - 1;
         let callback = matches!(binding, Some(Binding::v_Callback(..) | Binding::v_FrozenCallback));
         let action = syntax::name_action(self.words.all.clone(), start, binding.is_some(), callback, |query| {
@@ -3357,7 +3356,7 @@ impl Parser {
             Action::v_Failure(message) => return Err(message),
             Action::v_Receiver => {
                 self.associated_call(scope, start, &scope.receivers["Self"], "Self".into(),
-                    local.and_then(|entry| entry.ty).unwrap_or_default())?
+                    local_ty)?
             }
             Action::v_Associated => self.associated_call(scope, start, token, format!("rv_{token}"), 0)?,
             Action::v_Generic => self.explicit_call(token.to_owned(), scope)?,
@@ -3371,7 +3370,7 @@ impl Parser {
             Action::v_Read(limit, extra) => {
                 scope.record(token, start);
                 let mut place = scope.place_with_capacity(token, extra as usize);
-                let mut ty = local.and_then(|entry| entry.ty).unwrap_or_default();
+                let mut ty = local_ty;
                 while self.words.pos < limit as usize {
                     self.discard()?;
                     ty = self.append_field(&mut place, ty)?;
@@ -3380,7 +3379,7 @@ impl Parser {
                     self.declarations.typing.graph.remember(start, self.words.pos, ty);
                 }
                 let site = syntax::rv_BindingRead {
-                    p_declared: local.map_or(0, |entry| entry.declared as u64),
+                    p_declared: declared,
                     p_block: scope.return_block as u64,
                     p_limit: scope.return_end as u64,
                     p_transfer: scope.transfer.map(|pos| pos as u64),
@@ -3933,8 +3932,8 @@ impl Parser {
                     && self.standard.contains(self.aliases.get(&name).map_or(name.as_str(), String::as_str)),
                 |name| scope.bindings.contains_key(&name),
                 |name| scope.bindings.lookup(&name).and_then(|local| {
-                    matches!(local.binding, Some(Binding::v_Immutable | Binding::v_Mutable))
-                        .then_some(local.declared as u64)
+                    matches!(local.p_binding, Some(Binding::v_Immutable | Binding::v_Mutable))
+                        .then_some(local.p_declared)
                 }),
             );
             scope.return_block = limit as usize;
@@ -4119,12 +4118,12 @@ impl Parser {
             syntax::shared_tokens(words.clone()), first as u64, self.trace.is_some(), scope.counter_guard.is_some(),
             |pos| {
                 let slot = scope.bindings.lookup(&words[pos as usize])?;
-                let writable = match slot.binding {
+                let writable = match slot.p_binding {
                     Some(Binding::v_Mutable) => true,
                     Some(Binding::v_Immutable) => false,
                     _ => return None,
                 };
-                Some((writable, slot.ty.unwrap_or(0)))
+                Some((writable, slot.p_ty.unwrap_or(0)))
             },
             |to, from| {
                 scope.access(&words[first], first, true);

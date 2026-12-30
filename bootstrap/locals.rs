@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Rust bootstrap only. See compiler/scope_bindings.rv for later stages.
 //! Lexical environments for blocks, closures and pattern bindings.
 //! A pattern's type can be known before its name enters the scope.
 //! Likewise a local from the host can have no RustV type yet.
@@ -38,6 +39,11 @@ impl Locals {
                 .map(|(_, v)| v),
             Table::Large(map) => map.get(name),
         }
+    }
+
+    pub fn read(&self, name: &str) -> (Option<Binding>, Id, u64) {
+        let Some(slot) = self.lookup(name) else { return (None, 0, 0) };
+        (slot.binding, slot.ty.unwrap_or_default(), slot.declared as u64)
     }
 
     pub fn ty(&self, name: &str) -> Option<&Id> {

@@ -72,3 +72,66 @@ fn test_compiler_scope_bindings() -> result<unit> {
         ok(())
     })
 }
+
+fn test_edit_local() -> result<unit> {
+    trials(|sample| {
+        let n = sample%1000000;
+        let key = "x"+int_text(n);
+        let a = ScopeBinding::Immutable;
+        let b = ScopeBinding::Mutable;
+        let empty = map<text,ScopeLocal>();
+        let (pending,old,id) = edit_local(empty,key,LocalEdit::Infer(n));
+        test.expect(old==none() && id==n,"pending type");
+        test.equal(map_get(pending,key),some(ScopeLocal(none(),some(n),0)));
+        let (again,prior,same) = edit_local(pending,key,LocalEdit::Infer(n+1));
+        test.expect(prior==none() && same==n && again==pending,"first type wins");
+        let (bound,missing,actual) = edit_local(again,key,LocalEdit::Bind(a));
+        test.expect(missing==none() && actual==n,"bind pending name");
+        let (marked,original,kept) = edit_local(bound,key,LocalEdit::Mark(n+3));
+        test.expect(original==some(a) && kept==n,"mark declaration");
+        test.equal(map_get(marked,key),some(ScopeLocal(some(a),some(n),n+3)));
+        let (other,shadowed,saved) = edit_local(marked,key,LocalEdit::Bind(b));
+        test.expect(shadowed==some(a) && saved==n,"shadow pattern");
+        test.equal(map_get(other,key),some(ScopeLocal(some(b),some(n),0)));
+        let (host,before,unknown) = edit_local(other,key,LocalEdit::Define(a,0,n));
+        test.expect(before==some(b) && unknown==0,"replace by host binding");
+        test.equal(map_get(host,key),some(ScopeLocal(some(a),none(),n)));
+        let (typed,previous,fresh) = edit_local(host,key,LocalEdit::Infer(n+1));
+        test.expect(previous==some(a) && fresh==n+1,"infer host type");
+        test.equal(map_get(typed,key),some(ScopeLocal(some(a),some(n+1),n)));
+        test.equal(map_len(empty),0);
+        test.equal(map_get(pending,key),some(ScopeLocal(none(),some(n),0)));
+        ok(())
+    })
+}
+
+fn test_capture_locals() -> result<unit> {
+    trials(|sample| {
+        let n = sample%1000000;
+        let slots = [ScopeBinding::Immutable,ScopeBinding::Mutable,ScopeBinding::Callback(n,true),
+                     ScopeBinding::Callback(n,false),ScopeBinding::LocalList(n),ScopeBinding::Lent(true)];
+        let mut outer = map<text,ScopeLocal>();
+        let count = 1+n%28;
+        for i in 0..count {
+            let kind = slots[i%list_len(slots)];
+            let (updated,prior,id) = edit_local(outer,int_text(i),LocalEdit::Define(kind,n+1,i));
+            test.expect(prior==none() && id==n+1,"new local");
+            outer = updated;
+        }
+        put(outer,"pending",ScopeLocal(none(),some(n),n));
+        for action in [false,true] {
+            for writable in [false,true] {
+                let inner = capture_locals(outer,action,writable);
+                test.equal(map_len(inner),count+1);
+                test.equal(map_get(inner,"pending"),some(ScopeLocal(none(),some(n),n)));
+                for i in 0..count {
+                    let kind = slots[i%list_len(slots)];
+                    let expected = capture_binding(kind,action,writable);
+                    test.equal(map_get(inner,int_text(i)),some(ScopeLocal(some(expected),some(n+1),i)));
+                    test.equal(map_get(outer,int_text(i)),some(ScopeLocal(some(kind),some(n+1),i)));
+                }
+            }
+        }
+        ok(())
+    })
+}

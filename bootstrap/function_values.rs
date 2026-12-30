@@ -470,11 +470,7 @@ impl Scope {
         self.uses = Some(uses.clone());
         let action = matches!(mode, ClosureMode::Action { .. });
         self.action |= action;
-        if action || !writable {
-            for binding in self.bindings.values_mut() {
-                *binding = syntax::rv_capture_binding(*binding, action, writable);
-            }
-        }
+        self.bindings.capture(action, writable);
         uses
     }
 
