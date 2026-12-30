@@ -19,6 +19,9 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 [`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`tls_material.rv`](tls_material.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
+[Handshake framing](session_wire.rv) and [certificate messages](session_credentials.rv)
+check the declared lengths before exposing a message to verification.
+
 [Handshake authentication](cert_handshake.rv) selects compatible keys
 and constructs the signed input for each peer role.
 

@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std bytes;
+
+// Keep the alert number with a failed round trip.
+fn wire_value<T>(result<T,int> value) -> result<T> {
+    match value {
+        ok(data) { ok(data) }
+        err(alert) { err("unexpected TLS alert "+int_text(alert)) }
+    }
+}
+
+fn test_session_numbers() -> result<unit> {
+    trials(|n| {
+        for width in 1..5 {
+            let limit=1<<(width*8);
+            let value=n%limit;
+            let code=wire_value(_hs_number(value,width))?;
+            test.equal(bytes.len(code),width);
+            test.equal(_hs_read(code,0,width),ok(value));
+            test.equal(_hs_read(code,1,width),err(50));
+            test.equal(_hs_read(code,0xffffffffffffffff,width),err(50));
+            test.equal(_hs_number(limit,width),err(80));
+            let data=wire_value(_hs_vector(code,width))?;
+            test.equal(_hs_take(data,0,width,width),ok((code,width*2)));
+            test.equal(_hs_tail(data,0,width,width),ok(code));
+            test.equal(_hs_tail(data,0,width,width+1),err(50));
+            test.equal(_hs_tail(bytes.concat(data,code),0,width,0),err(50));
+            test.equal(_hs_tail(data[0..width],0,width,0),err(50));
+        }
+        for width in [0,5,n|8] {
+            test.equal(_hs_number(0,width),err(80));
+            test.equal(_hs_read(hex"0000000000",0,width),err(50));
+        }
+        let pairs=[n%65536,0x11ec,29];
+        let vector=wire_value(_hs_numbers(pairs,2))?;
+        test.equal(_hs_codes(vector[2..8]),ok(pairs));
+        test.equal(_hs_codes(vector[1..8]),err(50));
+        test.equal(_hs_codes(b""),err(50));
+        test.equal(_hs_numbers([65536],2),err(80));
+        ok(())
+    })
+}
+
+fn test_session_layout() -> result<unit> {
+    trials(|n| {
+        let kind=n&255;
+        let msg=wire_value(_hs_message(kind,hex"030400"))?;
+        test.equal(_hs_header(msg[0..n%4]),ok(none()));
+        test.equal(_hs_header(msg[0..4]),ok(some((kind,3))));
+        test.equal(_hs_header(hex"0b00ffff"),ok(some((11,65535))));
+        test.equal(_hs_header(hex"0b010000"),err(50));
+        test.equal(_hs_message(256,b""),err(80));
+        let code=n%65535;
+        let fields=[_Extension(code,msg),_Extension(65535,b"")];
+        let packed=wire_value(_hs_pack(fields))?;
+        let body=packed[2..bytes.len(packed)];
+        test.equal(_hs_extensions(body),ok(fields));
+        test.equal(_hs_find(fields,65535),some(b""));
+        test.equal(_hs_find(fields,code),some(msg));
+        test.equal(_hs_find(fields,(code+1)%65535),none::<bytes>());
+        test.equal(_hs_extensions(bytes.concat(body,body)),err(47));
+        test.equal(_hs_extensions(body[0..10]),err(50));
+        test.equal(_hs_pack([fields[1],fields[1]]),err(80));
+        ok(())
+    })
+}
+
+// A zero-length certificate list is permitted for an unauthenticated
+// client. Never interpret it as an empty certificate inside a chain.
+fn test_session_certificates() -> result<unit> {
+    trials(|n| {
+        let first=wire_value(_hs_number(n&65535,2))?;
+        for modern in [true,false] {
+            for chain in [[first,b"issuer"],[first],list<bytes>()] {
+                let encoded=wire_value(_hs_chain(modern,chain))?;
+                test.equal(_hs_credentials(modern,false,encoded),ok(_Credentials(chain,b"")));
+                let cut=n%bytes.len(encoded);
+                if let ok(_) = _hs_credentials(modern,false,encoded[0..cut]) { return err("short certificate"); }
+            }
+            test.equal(_hs_chain(modern,[b""]),err(80));
+            let schemes=[0x0804,0x0807,n&65535];
+            for names in [list<bytes>(),[b"name",first]] {
+                let request=wire_value(_hs_ask(modern,schemes,names))?;
+                test.equal(_hs_request(modern,request),ok(schemes));
+                let cut=n%bytes.len(request);
+                if let ok(_) = _hs_request(modern,request[0..cut]) { return err("short request"); }
+            }
+            test.equal(_hs_ask(modern,[],[first]),err(80));
+            test.equal(_hs_ask(modern,schemes,[b""]),err(80));
+        }
+        test.equal(_hs_credentials(false,false,hex"000003000000"),err(50));
+        test.equal(_hs_credentials(true,false,hex"01000000"),err(47));
+        test.equal(_hs_request(true,hex"000000"),err(109));
+        test.equal(_hs_request(true,hex"010000"),err(47));
+        test.equal(_hs_authorities(hex"0000"),err(50));
+        let cert=hex"0000000f000001410009000500050100000142";
+        test.equal(_hs_credentials(true,true,cert),ok(_Credentials([b"A"],b"B")));
+        test.equal(_hs_credentials(true,false,cert),err(110));
+        test.equal(_hs_ocsp(hex"01000000"),err(50));
+        test.equal(_hs_ocsp(hex"0200000142"),err(50));
+        ok(())
+    })
+}
+
+fn test_session_exchanges() -> result<unit> {
+    trials(|n| {
+        let group=n&65535;
+        let point=wire_value(_hs_number(n&0xffffffff,4))?;
+        let params=wire_value(_hs_params(group,point))?;
+        let scheme=(n>>16)&65535;
+        let sig=wire_value(_hs_signed(scheme,point))?;
+        let data=bytes.concat(params,sig);
+        test.equal(_hs_signature(sig,0),ok((scheme,point)));
+        test.equal(_hs_exchange(data),ok((group,point,params,scheme,point)));
+        test.equal(_hs_exchange(bytes.concat(data,hex"00")),err(50));
+        test.equal(_hs_exchange(hex"010000"),err(47));
+        test.equal(_hs_params(group,b""),err(80));
+        test.equal(_hs_signed(scheme,b""),err(80));
+        let cut=n%bytes.len(data);
+        if let ok(_) = _hs_exchange(data[0..cut]) { return err("short exchange"); }
+        ok(())
+    })
+}

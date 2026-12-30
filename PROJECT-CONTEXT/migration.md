@@ -230,6 +230,13 @@ Keep the constructor constant for static input.
 The [certificate adapter](../stdlib/certificate_checks/README.md) supplies
 `rustls-webpki` locally. That also removes the optional `ring` branch from
 the workspace lock. The SDK still needs `rustls` and native libraries.
+Use `core/net/session_wire.rv` for complete, size-bounded fields. Parse
+only the body of a complete message with `session_credentials.rv`. Feed
+the transcript the original bytes, including the four-byte header.
+Keep incomplete headers and bodies between socket reads. A handshake
+message cannot cross a change of traffic keys. An empty client chain
+still needs a decision from the server's authentication policy.
+
 `core/net/cert_handshake.rv` defines the signature policy. Check that a
 local key matches the certificate before publishing an identity. Pass
 the TLS 1.2 suite family for server signatures and zero for client

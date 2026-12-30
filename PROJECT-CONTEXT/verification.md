@@ -257,6 +257,11 @@ the separately pinned upstream derive and JSON implementation.
 
 ## Check TLS certificates
 
+Run `python3 tools/contracts.py stdlib.session_wire --stage 2` for
+message lengths, repeated extensions, OCSP, certificate lists, requests
+and signed key exchanges. Check both protocol versions with truncated
+vectors and verify the original parameter bytes before key agreement.
+
 Run `python3 tools/contracts.py stdlib.cert_policy stdlib.certificate_checks --stage 2 --sdk-coverage`.
 The first suite measures RustV policy functions. The second compiles the
 borrowed interface with unsafe code forbidden and uses real AWS-LC signatures.

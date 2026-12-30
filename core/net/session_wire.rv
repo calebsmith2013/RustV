@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// TLS presentation language, RFC 8446 sections 3 and 4. Use the original
+// handshake bytes for the transcript, even when ignoring an extension.
+// Errors are TLS AlertDescription codes. In particular 50 is a decode
+// error on peer input and 80 is an internal encoding failure.
+use std bytes;
+
+eq struct _Extension(int kind, bytes data);
+
+// Limit the width before shifting. Never truncate an outgoing length.
+fn _hs_number(int value, int width) -> result<bytes,int> {
+    if width==0 || width>4 || value>=(1<<(width*8)) { return err(80); }
+    let mut out=list<int>();
+    for i in 0..width { push(out,(value>>((width-1-i)*8))&255); }
+    let some(data)=bytes.from_octets(out) else { return err(80); };
+    ok(data)
+}
+
+// Check the entire field before indexing its first byte.
+fn _hs_read(bytes data, int pos, int width) -> result<int,int> {
+    let size=bytes.len(data);
+    if width==0 || width>4 || pos>size || width>size-pos { return err(50); }
+    let mut value=0;
+    for i in 0..width { value=(value<<8)|data[pos+i]; }
+    ok(value)
+}
+
+// A vector is length-prefixed in bytes, including for multi-byte items.
+fn _hs_vector(bytes payload, int width) -> result<bytes,int> {
+    let prefix=_hs_number(bytes.len(payload),width)?;
+    ok(bytes.concat(prefix,payload))
+}
+
+// Return the next offset as well as the bounded vector. Nested parsing
+// sees only this vector and cannot borrow bytes from the next field.
+fn _hs_take(bytes data, int pos, int width, int minimum) -> result<(bytes,int),int> {
+    let size=_hs_read(data,pos,width)?;
+    let start=pos+width;
+    if size<minimum || size>bytes.len(data)-start { return err(50); }
+    let end=start+size;
+    ok((data[start..end],end))
+}
+
+// A last vector must account for every remaining byte.
+fn _hs_tail(bytes data, int pos, int width, int minimum) -> result<bytes,int> {
+    let (value,end)=_hs_take(data,pos,width,minimum)?;
+    if end!=bytes.len(data) { return err(50); }
+    ok(value)
+}
+
+// Advertise 16-bit cipher suites, versions, named groups or schemes.
+fn _hs_numbers(list<int> codes, int width) -> result<bytes,int> {
+    let mut out=list<int>();
+    for code in codes {
+        if code>65535 { return err(80); }
+        push(out,code>>8);
+        push(out,code&255);
+    }
+    let some(data)=bytes.from_octets(out) else { return err(80); };
+    _hs_vector(data,width)
+}
+
+// Keep unknown codes in the peer's order. Negotiation selects only
+// recognized entries, so an unknown value cannot stand in for a default.
+fn _hs_codes(bytes data) -> result<list<int>,int> {
+    let size=bytes.len(data);
+    if size==0 || size%2!=0 { return err(50); }
+    let mut codes=list<int>();
+    for i in 0..size/2 { push(codes,_hs_read(data,2*i,2)?); }
+    ok(codes)
+}
+
+// Bound incomplete input by the advertised length. Keep the SDK's
+// existing 64 KiB handshake limit even though the wire length is 24 bits.
+fn _hs_message(int kind, bytes payload) -> result<bytes,int> {
+    if bytes.len(payload)>65535 { return err(80); }
+    ok(bytes.concat(_hs_number(kind,1)?,_hs_vector(payload,3)?))
+}
+
+// A record may contain many messages or only part of a header. Return
+// the declared body length as soon as the four header bytes are present.
+fn _hs_header(bytes header) -> result<option<(int,int)>,int> {
+    if bytes.len(header)<4 { return ok(none()); }
+    let size=_hs_read(header,1,3)?;
+    if size>65535 { return err(50); }
+    ok(some((header[0],size)))
+}
+
+// All TLS extensions start with a type and a two-byte vector. Reject
+// duplicates even for unknown and GREASE types. Use a set to bound work
+// when a peer sends thousands of empty extensions.
+fn _hs_extensions(bytes data) -> result<list<_Extension>,int> {
+    let mut seen=set<int>();
+    let mut found=list<_Extension>();
+    let mut pos=0;
+    while pos<bytes.len(data) {
+        let kind=_hs_read(data,pos,2)?;
+        let (payload,end)=_hs_take(data,pos+2,2,0)?;
+        if !set_insert(seen,kind) { return err(47); }
+        push(found,_Extension(kind,payload));
+        pos=end;
+    }
+    ok(found)
+}
+
+// Preserve extension order, particularly for pre_shared_key.
+fn _hs_pack(list<_Extension> fields) -> result<bytes,int> {
+    let mut seen=set<int>();
+    let mut parts=list<bytes>();
+    for field in fields {
+        if !set_insert(seen,field.kind) { return err(80); }
+        push(parts,_hs_number(field.kind,2)?);
+        push(parts,_hs_vector(field.data,2)?);
+    }
+    _hs_vector(bytes.join(parts,b""),2)
+}
+
+// A present empty extension and an absent one are different.
+fn _hs_find(list<_Extension> fields, int kind) -> option<bytes> {
+    for field in fields {
+        if field.kind==kind { return some(field.data); }
+    }
+    none()
+}
+
+// DigitallySigned structures have a mandatory nonempty signature.
+fn _hs_signature(bytes data, int pos) -> result<(int,bytes),int> {
+    let scheme=_hs_read(data,pos,2)?;
+    ok((scheme,_hs_tail(data,pos+2,2,1)?))
+}
+
+// CertificateVerify and ServerKeyExchange share this suffix.
+fn _hs_signed(int scheme, bytes signature) -> result<bytes,int> {
+    if bytes.len(signature)==0 { return err(80); }
+    ok(bytes.concat(_hs_number(scheme,2)?,_hs_vector(signature,2)?))
+}
