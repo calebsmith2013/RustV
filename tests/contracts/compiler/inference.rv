@@ -412,3 +412,223 @@ fn test_linked_type() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_term_identity() -> result<unit> {
+    trials(|n| {
+        let special=["?","bytes","text","list","array","set","map","map_key_view",
+                     "map_value_view","iter.Iter","tuple","option","result","fn"];
+        let kinds=[TypeKind::Variable,TypeKind::Bytes,TypeKind::Text,TypeKind::List,
+                   TypeKind::Array,TypeKind::Set,TypeKind::Map,TypeKind::Keys,TypeKind::Values,
+                   TypeKind::Iterator(0),TypeKind::Tuple,TypeKind::Option,TypeKind::Result,
+                   TypeKind::Function];
+        for i,name in special { test.equal(term_kind(name,n),kinds[i]); }
+        for i,view in type_views() {
+            test.equal(term_kind(view.0,n),TypeKind::Iterator(i+1));
+        }
+        let owner="package"+int_text(n)+".Type";
+        for name in ["int","_","bytes.Unknown",owner] { test.equal(term_kind(name,n),TypeKind::Named(n)); }
+        let empty=term_table();
+        test.equal((list_len(empty.nodes),empty.labels[0].symbol,empty.symbols[0].name),(1,0,"_"));
+        let (one,a)=append_term(empty,owner,TermClass::Atom,0,|i| i);
+        let (two,b)=append_term(one,owner,TermClass::Record,0,|i| i);
+        let (three,c)=append_term(two,"?",TermClass::Fresh,0,|i| i);
+        let (four,d)=append_term(three,"?",TermClass::Fresh,0,|i| i);
+        let (table,e)=append_term(four,owner,TermClass::Fresh,0,|i| i);
+        test.equal((a,b,c,d,e),(1,1,2,3,4));
+        test.equal((table.labels[b].record,table.labels[c].record),(false,false));
+        test.equal(table.nodes[c].kind,TypeKind::Variable);
+        test.equal(table.nodes[c].kind,table.nodes[d].kind);
+        test.equal((table.labels[e].symbol,table.labels[a].symbol),(1,1));
+        test.equal(list_len(table.symbols),3);
+        let result=infer_types(table.nodes,table.arguments,[TypeEdge(a,c,Projection::Direct)]);
+        test.equal(type_root(result.links,c),a);
+        test.equal(type_root(result.links,d),d);
+        test.equal(list_len(result.conflicts),0);
+        ok(())
+    })
+}
+
+fn test_compiler_term_ranges() -> result<unit> {
+    trials(|n| {
+        let count=1+n%17;
+        let (first,v)=append_term(term_table(),"?",TermClass::Fresh,0,|i| 0);
+        let (second,t)=append_term(first,"text",TermClass::Atom,0,|i| 0);
+        let args=[for i in 0..count { if i%2==0 { t } else { v } }];
+        let (third,id)=append_term(second,"tuple",TermClass::Fresh,count,|i| args[i]);
+        let snapshot=third;
+        let edge=TypeEdge(v,id,Projection::Tuple(0));
+        let solved=infer_types(third.nodes,third.arguments,[edge]);
+        let (more,r)=append_term(third,"Container",TermClass::Record,count,|i| args[count-1-i]);
+        let (table,x)=append_term(more,"Container",TermClass::Record,0,|i| 0);
+        test.equal((list_len(snapshot.nodes),snapshot.arguments),(4,args));
+        test.equal((table.nodes[id].start,table.nodes[id].arity),(0,count));
+        test.equal((table.nodes[r].start,table.nodes[r].arity),(count,count));
+        test.equal((table.nodes[x].start,table.nodes[x].arity),(2*count,0));
+        test.equal((table.labels[id].record,table.labels[r].record,table.labels[x].record),(false,true,false));
+        test.equal(table.nodes[r].kind,table.nodes[x].kind);
+        test.equal(list_len(table.arguments),count*2);
+        for i in 0..count {
+            test.equal(projected_type(table.nodes[id],table.arguments,Projection::Tuple(i)),args[i]);
+            test.equal(table.arguments[count+i],args[count-1-i]);
+        }
+        for i in [count,MAX_INT] {
+            test.equal(projected_type(table.nodes[id],table.arguments,Projection::Tuple(i)),0);
+        }
+        let replay=infer_types(table.nodes,table.arguments,[edge]);
+        test.equal((type_root(replay.links,v),type_root(solved.links,v)),(t,t));
+        ok(())
+    })
+}
+
+fn test_compiler_constraint_sites() -> result<unit> {
+    trials(|n| {
+        let pos=1+n%2048;
+        let unknown=7+n%31;
+        let (one,a)=edit_constraints(constraint_table(),pos,ConstraintEdit::Reserve(unknown));
+        let (two,b)=edit_constraints(one,pos+1,ConstraintEdit::Expect(2,unknown));
+        let selected=constraint_slot(pos,3,unknown,|id| map_get(two.reserved,id),
+                                     |index| two.edges[index].expected);
+        test.equal(selected,ConstraintSlot::Fill(0));
+        let (three,c)=edit_constraints(two,pos,ConstraintEdit::Unit(3,unknown,1));
+        let snapshot=three;
+        let (four,d)=edit_constraints(three,pos,ConstraintEdit::Expect(2,unknown));
+        test.equal((a,b,c,d),(some(0),some(1),some(0),some(2)));
+        test.equal(snapshot.sites,[pos,pos+1]);
+        test.equal(four.sites,[pos,pos+1,pos]);
+        test.equal(four.edges,[TypeEdge(3,unknown,Projection::Direct),
+                   TypeEdge(2,unknown,Projection::Direct),TypeEdge(2,unknown,Projection::Direct)]);
+        test.equal(map_get(four.reserved,unknown),some((pos,0)));
+        test.equal(map_get(four.discarded,0),some(1));
+        test.equal(map_get(four.discarded,1),none::<int>());
+        for i in [0,2,unknown] {
+            let (next,edge)=edit_constraints(four,pos,ConstraintEdit::Unit(i,i,3));
+            test.equal((next.sites,edge,map_len(next.discarded)),(four.sites,none::<int>(),1));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_constraint_replay() -> result<unit> {
+    trials(|n| {
+        let slot=n%5;
+        let site=draw(n,1);
+        let (one,i)=edit_constraints(constraint_table(),site,ConstraintEdit::Defer(1));
+        let access=Projection::Input(slot);
+        let (pending,j)=edit_constraints(one,n,ConstraintEdit::Project(2,1,access));
+        let (read,k)=edit_constraints(pending,MAX_INT,ConstraintEdit::Resolve(0,3));
+        let (done,h)=edit_constraints(read,0,ConstraintEdit::Resolve(1,4));
+        test.equal((i,j,k,h),(some(0),some(1),some(0),some(1)));
+        test.equal(pending.edges,[TypeEdge(1,0,Projection::Direct),TypeEdge(2,1,access)]);
+        test.equal(done.edges,[TypeEdge(1,3,Projection::Direct),TypeEdge(2,4,Projection::Direct)]);
+        test.equal((done.sites,map_len(done.discarded)),([site,n],0));
+        for bad in [2,MAX_INT] {
+            let (saved,index)=edit_constraints(done,site,ConstraintEdit::Resolve(bad,1));
+            test.equal((saved.sites,saved.edges,index),(done.sites,done.edges,none::<int>()));
+        }
+        let vars=TypeTerm(TypeKind::Variable,0,0);
+        let terms=[TypeTerm(TypeKind::Named(0),0,0),vars,vars,TypeTerm(TypeKind::Function,0,6),
+                   TypeTerm(TypeKind::Text,0,0)];
+        // An opaque output prevents binding the function. The callback
+        // parameter must remain pending until the result is known.
+        let open=infer_types(terms,[4,4,4,4,4,0],read.edges);
+        test.equal((type_root(open.links,1),open.waiting),(1,[1]));
+        let args=[4,4,4,4,4,4];
+        test.equal(infer_types(terms,args,pending.edges).waiting,[1]);
+        let first=infer_types(terms,args,read.edges);
+        let last=infer_types(terms,args,done.edges);
+        test.equal((first.links,last.waiting,first.waiting),(last.links,[],[]));
+        test.equal(type_root(last.links,2),4);
+        ok(())
+    })
+}
+
+fn test_compiler_type_demands() -> result<unit> {
+    trials(|n| {
+        let variable=TypeTerm(TypeKind::Variable,0,0);
+        let types=[TypeTerm(TypeKind::Named(0),0,0),variable,variable,
+                   TypeTerm(TypeKind::Text,0,0),TypeTerm(TypeKind::Function,0,4),
+                   TypeTerm(TypeKind::Option,4,1),TypeTerm(TypeKind::Function,5,1)];
+        let args=[1,0,3,2,1,2];
+        let pos=3+n%50;
+        let empty=type_needs();
+        let (initial,a)=demand_type(empty,types,args,1,TypeDemand::Binding(pos+3,5),|id| false);
+        let (next,b)=demand_type(initial,types,args,0,TypeDemand::Binding(pos+3,3),|id| true);
+        let (bound,c)=demand_type(next,types,args,0,TypeDemand::Binding(pos+3,0),|id| false);
+        test.equal((a,b,c,bound.bindings),(0,0,0,[(1,pos+3,5)]));
+        let (with_inputs,_)=demand_type(bound,types,args,pos,TypeDemand::Inputs(4),|id| false);
+        let (requests,_)=demand_type(with_inputs,types,args,pos,TypeDemand::Inputs(6),|id| false);
+        test.equal(list_len(requests.requests),1);
+        test.equal((requests.requests[0].slot,requests.requests[0].pos),(1,pos));
+        let (nested,_)=demand_type(requests,types,args,pos+1,TypeDemand::Value(5),|id| false);
+        let (both,_)=demand_type(nested,types,args,pos+2,TypeDemand::Argument(2,n,true),|id| false);
+        let direct=need_shape(type_needs(),types,args,pos,5,TypeOrigin::Value(5));
+        test.equal((list_len(direct.requests),direct.requests[0].slot),(1,1));
+        let (open,_)=demand_type(both,types,args,pos+1,TypeDemand::Slot(1,5),|id| false);
+        for id in [3,0] {
+            let (same,_)=demand_type(open,types,args,pos,TypeDemand::Slot(id,5),|i| false);
+            test.equal(list_len(same.requests),4);
+        }
+        let links=[0,1,2,3,4,5,6];
+        let messages=missing_types(open,types,args,|id| type_root(links,id),9,|i| "name"+int_text(i),|i| "T");
+        test.equal(messages,[(pos,inference_message(TypeOrigin::Value(4),some("name1"),|i| "T")),
+            (pos+2,inference_message(TypeOrigin::Argument(n,true),none(),|i| "T"))]);
+        let solved=missing_types(open,types,args,|id| type_root([0,3,0,3,4,5,6],id),8,|i| "",|i| "");
+        test.equal(list_len(solved),0);
+        ok(())
+    })
+}
+
+fn test_compiler_option_demand() -> result<unit> {
+    trials(|n| {
+        let pos=3+n%49;
+        let types=[TypeTerm(TypeKind::Named(0),0,0),TypeTerm(TypeKind::Variable,0,0),
+                   TypeTerm(TypeKind::Option,0,1)];
+        let args=[1];
+        let (pending,_)=demand_type(type_needs(),types,args,pos,TypeDemand::Empty(1,2),|i| false);
+        let (unchanged,_)=demand_type(pending,types,args,pos-2,TypeDemand::Group(2),|i| false);
+        let (wrapped,_)=demand_type(unchanged,types,args,pos-1,TypeDemand::Group(2),|i| false);
+        let (still,_)=demand_type(wrapped,types,args,pos,TypeDemand::Group(1),|i| false);
+        let (same,first)=demand_type(still,types,args,pos,TypeDemand::Take(2),|i| false);
+        let (clear,second)=demand_type(same,types,args,pos-1,TypeDemand::Take(2),|i| false);
+        let (done,third)=demand_type(clear,types,args,pos-1,TypeDemand::Take(2),|i| false);
+        test.equal((first,second,third,map_len(done.literals)),(0,2,0,0));
+        test.equal(map_get(same.literals,2),some((pos,pos-1,1)));
+        let notes=missing_types(same,types,args,|id| id,1,|i| "",|i| "option<_>");
+        test.equal(notes,[(pos,inference_message(TypeOrigin::Value(2),none(),|i| "option<_>"))]);
+        test.equal(list_len(missing_types(done,types,args,|id| id,1,|i| "",|i| "")),0);
+        let (at_zero,_)=demand_type(type_needs(),types,args,0,TypeDemand::Empty(1,2),|i| false);
+        let (at_limit,_)=demand_type(at_zero,types,args,MAX_INT,TypeDemand::Group(2),|i| false);
+        test.equal(map_get(at_limit.literals,2),some((0,0,1)));
+        ok(())
+    })
+}
+
+fn test_compiler_term_index() -> result<unit> {
+    trials(|n| {
+        let common=["?","int","bool","text","unit","bytes","list","option","result","fn",
+                    "tuple","i64","f32","f64","path","json.Value"];
+        let mut table=term_table();
+        for i in 0..list_len(common) {
+            let name=common[(i+n%16)%16];
+            let slot=(i+n%16)%16+1;
+            test.expect(slot>0 && slot<list_len(table.common),"direct slot outside table");
+            test.equal(table.common[slot],0);
+            let (one,a)=append_term(table,name,TermClass::Fresh,0,|j| 0);
+            let (two,b)=append_term(one,name,TermClass::Fresh,0,|j| 0);
+            table=two;
+            let key=table.common[slot];
+            test.equal((table.labels[a].symbol,table.labels[b].symbol),(key,key));
+            test.equal((table.symbols[key].name,table.symbols[key].scalar),(name,copy_scalar(name)));
+            test.expect(a!=b,"shared fresh slot");
+        }
+        let initial=table.common;
+        for name in ["_","i8","Other"+int_text(n),"Int","json.Value2","option_"] {
+            let (one,a)=append_term(table,name,TermClass::Atom,0,|i| 0);
+            let (two,b)=append_term(one,name,TermClass::Atom,0,|i| 0);
+            table=two;
+            test.equal((a,table.common),(b,initial));
+            test.equal(table.symbols[table.labels[b].symbol].name,name);
+        }
+        ok(())
+    })
+}

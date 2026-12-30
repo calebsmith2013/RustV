@@ -6,8 +6,14 @@ use super::interpolation::Field;
 use super::ir::{Argument, Call, Checked, Instruction};
 #[cfg(not(rv_scanner))]
 use super::ir::{Op, Rule};
-use std::borrow::Cow;
-use std::sync::Arc;
+#[cfg(rv_scanner)]
+use super::scanner::{self, rv_TermClass as TermClass, rv_ConstraintEdit as Edit};
+#[cfg(rv_scanner)]
+pub(super) use super::scanner::rv_Projection as Projection;
+#[cfg(rv_scanner)]
+use super::scanner::rv_TypeDemand as Demand;
+#[cfg(not(rv_scanner))]
+use std::{borrow::Cow, sync::Arc};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) type LocalTypes = BTreeMap<usize, String>;
@@ -65,12 +71,49 @@ pub(super) fn iterable(name: &str) -> bool {
 
 // Keep type arguments together. Replaying inference after resolving a field
 // shares the table for the duration of a solve, with no per-term reference counts.
+// The parser lends a single graph to each RustV update. Leave the table
+// unallocated until the first term, just like the independent bootstrap.
+#[cfg(rv_scanner)]
+#[derive(Default)]
+pub(super) struct Terms(pub Option<scanner::rv_TermTable>);
+
+#[cfg(rv_scanner)]
+impl Terms {
+    fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |t| t.p_nodes.as_slice().len())
+    }
+
+    fn add(&mut self, name: &str, args: &[Id], class: scanner::rv_TermClass) -> Id {
+        let table = self.0.take().unwrap_or_else(scanner::rv_term_table);
+        let (table, id) = scanner::rv_append_term(
+            table, name.to_owned(), class, args.len() as u64, |i| args[i as usize],
+        );
+        self.0 = Some(table);
+        id
+    }
+
+    pub fn at(&self, id: Id) -> Term<'_> {
+        let table = self.0.as_ref().expect("allocated inference term");
+        let node = table.p_nodes.as_slice()[id as usize];
+        let label = table.p_labels.as_slice()[id as usize];
+        let start = node.p_start as usize;
+        Term {
+            name: &table.p_symbols.as_slice()[label.p_symbol as usize].p_name,
+            args: &table.p_arguments.as_slice()[start..start + node.p_arity as usize],
+            kind: node.p_kind,
+            record: label.p_record,
+        }
+    }
+}
+
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 pub(super) struct Terms {
     nodes: Vec<Node>,
     pub arguments: Arc<Vec<Id>>,
 }
 
+#[cfg(not(rv_scanner))]
 struct Node {
     name: Cow<'static, str>,
     end: usize,
@@ -78,9 +121,14 @@ struct Node {
 
 pub(super) struct Term<'a> {
     pub name: &'a str,
+    #[cfg(rv_scanner)]
+    pub kind: scanner::rv_TypeKind,
+    #[cfg(rv_scanner)]
+    record: bool,
     pub args: &'a [Id],
 }
 
+#[cfg(not(rv_scanner))]
 impl Terms {
     fn len(&self) -> usize {
         self.nodes.len()
@@ -95,17 +143,9 @@ impl Terms {
         Term { name: &node.name, args: &self.arguments[start..node.end] }
     }
 
-    #[cfg(rv_scanner)]
-    pub fn ranges(&self) -> impl ExactSizeIterator<Item = (&str, std::ops::Range<usize>)> {
-        let mut start = 0;
-        self.nodes.iter().map(move |node| {
-            let range = start..node.end;
-            start = node.end;
-            (node.name.as_ref(), range)
-        })
-    }
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Clone, Copy)]
 pub(super) enum Projection {
     Direct,
@@ -122,7 +162,8 @@ pub(super) enum Projection {
 impl Projection {
     #[cfg(rv_scanner)]
     fn select(self, source: &Term) -> Id {
-        super::scanner::select_type(self, source)
+        scanner::rv_select_projection(source.kind, source.args.len() as u64, self,
+                                      |index| source.args[index as usize])
     }
 
     #[cfg(not(rv_scanner))]
@@ -156,7 +197,8 @@ impl Projection {
     }
 }
 
-pub(super) struct Edge {
+#[cfg(not(rv_scanner))]
+struct Edge {
     pub expected: Id,
     pub actual: Id,
     pub access: Projection,
@@ -197,7 +239,22 @@ fn type_root_bounds() {
 }
 
 #[cfg(rv_scanner)]
-use super::scanner::solve_types;
+fn solve_types(terms: &Terms, constraints: &Option<scanner::rv_ConstraintTable>) -> Solution {
+    let Some(table) = &terms.0 else {
+        return Solution { links: Vec::new(), waiting: Vec::new(), conflicts: Vec::new() };
+    };
+    let edges = constraints.as_ref().map_or_else(
+        || scanner::RvList::new(Vec::new()), |c| c.p_edges.clone(),
+    );
+    let result = scanner::rv_infer_types(table.p_nodes.clone(), table.p_arguments.clone(), edges);
+    Solution {
+        links: result.p_links.into_vec(),
+        waiting: result.p_waiting.into_vec(),
+        conflicts: result.p_conflicts.into_vec().into_iter().map(|c| {
+            (c.p_edge as usize, c.p_expected, c.p_actual)
+        }).collect(),
+    }
+}
 
 #[cfg(not(rv_scanner))]
 fn solve_types(terms: &Terms, edges: &[Edge]) -> Solution {
@@ -393,12 +450,14 @@ impl Requirement {
     }
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Clone, Copy)]
 enum Need {
     Value(Id),
     Argument { index: usize, reference: bool },
 }
 
+#[cfg(not(rv_scanner))]
 struct EmptyOption {
     pos: usize,
     outer: usize,
@@ -417,16 +476,24 @@ pub(super) struct Graph {
     // when later uses may have supplied missing generic arguments.
     pub(super) locals: Option<BTreeMap<usize, Id>>,
     pub discarded: Option<Vec<(usize, Id)>>,
+    #[cfg(rv_scanner)]
+    inferred: Option<scanner::rv_TypeNeeds>,
+    #[cfg(not(rv_scanner))]
     inferred: Option<Vec<(usize, Id, Need)>>,
+    #[cfg(not(rv_scanner))]
     empty_options: HashMap<Id, EmptyOption>,
     terms: Terms,
     parameters: HashMap<Id, super::obligations::Parameter>,
+    #[cfg(not(rv_scanner))]
     scalars: [Id; 10],
+    #[cfg(not(rv_scanner))]
     atoms: HashMap<String, Id>,
     pub(super) expanded: HashMap<(String, Vec<Id>), Id>,
     pub(super) expansion_limit: Option<String>,
+    #[cfg(not(rv_scanner))]
     records: HashSet<Id>,
     map_pairs: HashSet<Id>,
+    #[cfg(not(rv_scanner))]
     initializers: HashMap<Id, (usize, usize)>,
     deferred_fields: Vec<(usize, Id, Read)>,
     pub arguments: HashMap<(Id, String), Vec<Id>>,
@@ -434,9 +501,15 @@ pub(super) struct Graph {
     pub associated: HashMap<(Id, String), Id>,
     pub projection_site: usize,
     // Edges preserve source order, independently of reordered named arguments.
+    #[cfg(rv_scanner)]
+    edges: Option<scanner::rv_ConstraintTable>,
+    #[cfg(not(rv_scanner))]
     edges: Vec<Edge>,
+    #[cfg(not(rv_scanner))]
     positions: Vec<usize>,
+    #[cfg(not(rv_scanner))]
     implicit_units: HashMap<usize, Id>,
+    #[cfg(not(rv_scanner))]
     bindings: Vec<(usize, usize, Id)>,
     calls: HashMap<usize, (usize, Definition)>,
     // Expression starts already have dense, per-file token indices.
@@ -492,18 +565,26 @@ impl Graph {
 
     pub fn binding(&mut self, token: usize, end: usize, id: Id) {
         self.local(token, id);
+        #[cfg(rv_scanner)]
+        self.demand(token, Demand::v_Binding(end as u64, id));
+        #[cfg(not(rv_scanner))]
         if self.inferred.is_some() && id != UNKNOWN && !self.is_copy_scalar(id) {
             self.bindings.push((token, end, id));
         }
     }
 
     pub fn require_types(&mut self) {
-        self.inferred = Some(Vec::new());
+        #[cfg(rv_scanner)]
+        let requests = scanner::rv_type_needs();
+        #[cfg(not(rv_scanner))]
+        let requests = Vec::new();
+        self.inferred = Some(requests);
     }
 
     // Only demand type information at sites that need it to create a
     // value. Flow variables for a diverging arm and incomplete host types
     // can legitimately stay open after solving the surrounding program.
+    #[cfg(not(rv_scanner))]
     fn need(&mut self, pos: usize, slot: Id, cause: Need) {
         if let Some(requests) = &mut self.inferred {
             if slot != UNKNOWN && self.terms.at(slot).name == "?" {
@@ -513,56 +594,25 @@ impl Graph {
     }
 
     #[cfg(rv_scanner)]
-    fn need_shape(&mut self, pos: usize, value: Id, cause: Need) {
-        let Some(requests) = &mut self.inferred else { return };
-        let terms = &self.terms;
-        super::scanner::rv_required_variables(
-            value,
-            |id| {
-                let node = terms.at(id);
-                (node.name == "?", node.args.len() as u64)
-            },
-            |id, index| terms.at(id).args[index as usize],
-            |slot| requests.push((pos, slot, cause)),
+    fn demand(&mut self, pos: usize, action: Demand) -> Id {
+        let Some(table) = &self.terms.0 else { return UNKNOWN };
+        let Some(pending) = self.inferred.take() else { return UNKNOWN };
+        let (needs, literal) = scanner::rv_demand_type(
+            pending, table.p_nodes.clone(), table.p_arguments.clone(), pos as u64, action,
+            |id| self.is_copy_scalar(id),
         );
-    }
-
-    #[cfg(rv_scanner)]
-    fn binding_for(&self, links: &[Id], pos: usize, slot: Id) -> Option<usize> {
-        super::scanner::rv_inference_binding(
-            pos as u64, slot, self.bindings.len() as u64,
-            |index| {
-                let (name, end, output) = self.bindings[index as usize];
-                (name as u64, end as u64, output)
-            },
-            |id| root(links, id),
-            |id| self.terms.at(id).args.len() as u64,
-            |id, index| self.terms.at(id).args[index as usize],
-        ).map(|name| name as usize)
+        self.inferred = Some(needs);
+        literal
     }
 
     #[cfg(rv_scanner)]
     fn check_holes(&mut self, links: &[Id], words: &[String]) {
-        use super::scanner::{rv_inference_holes, rv_TypeOrigin as Origin, rv_TypeRequest};
-        let Some(mut requests) = self.inferred.take() else { return };
-        for (value, literal) in std::mem::take(&mut self.empty_options) {
-            requests.push((literal.pos, literal.slot, Need::Value(value)));
-        }
-        let notes = rv_inference_holes(
-            requests.len() as u64, 64usize.saturating_sub(self.notes.len()) as u64,
-            |index| {
-                let (pos, slot, cause) = requests[index as usize];
-                let origin = match cause {
-                    Need::Value(id) => Origin::v_Value(id),
-                    Need::Argument { index, reference } => Origin::v_Argument(index as u64, reference),
-                };
-                rv_TypeRequest { p_pos: pos as u64, p_slot: slot, p_origin: origin }
-            },
-            |slot| {
-                let id = root(links, slot);
-                (self.terms.at(id).name == "?").then_some(id)
-            },
-            |pos, slot| self.binding_for(links, pos as usize, slot).map(|i| words[i].clone()),
+        let Some(table) = &self.terms.0 else { return };
+        let Some(needs) = self.inferred.take() else { return };
+        if needs.p_requests.as_slice().is_empty() && needs.p_literals.as_map().is_empty() { return; }
+        let notes = scanner::rv_missing_types(
+            needs, table.p_nodes.clone(), table.p_arguments.clone(), |id| root(links, id),
+            64usize.saturating_sub(self.notes.len()) as u64, |i| words[i as usize].clone(),
             |id| self.describe(links, id),
         );
         for (pos, message) in notes.into_vec() {
@@ -592,10 +642,16 @@ impl Graph {
     }
 
     pub fn generic_argument(&mut self, pos: usize, index: usize, slot: Id, reference: bool) {
+        #[cfg(rv_scanner)]
+        self.demand(pos, Demand::v_Argument(slot, index as u64, reference));
+        #[cfg(not(rv_scanner))]
         self.need_shape(pos, slot, Need::Argument { index, reference });
     }
 
     pub fn incomplete_value(&mut self, pos: usize, value: Id) {
+        #[cfg(rv_scanner)]
+        self.demand(pos, Demand::v_Value(value));
+        #[cfg(not(rv_scanner))]
         self.need_shape(pos, value, Need::Value(value));
     }
 
@@ -612,6 +668,9 @@ impl Graph {
     // Parentheses leave a literal intact. Reading a local initialized
     // from the same literal uses its type ID at a different token.
     pub fn group(&mut self, pos: usize, value: Id) {
+        #[cfg(rv_scanner)]
+        self.demand(pos, Demand::v_Group(value));
+        #[cfg(not(rv_scanner))]
         if let Some(literal) = self.empty_options.get_mut(&value) {
             if literal.outer == pos + 1 { literal.outer = pos; }
         }
@@ -695,9 +754,13 @@ impl Graph {
     }
 
     pub fn term(&mut self, name: &'static str, args: impl AsRef<[Id]>) -> Id {
+        #[cfg(rv_scanner)]
+        return self.terms.add(name, args.as_ref(), TermClass::v_Fresh);
+        #[cfg(not(rv_scanner))]
         self.add_term(Cow::Borrowed(name), args.as_ref())
     }
 
+    #[cfg(not(rv_scanner))]
     fn add_term(&mut self, name: Cow<'static, str>, args: &[Id]) -> Id {
         if self.terms.nodes.is_empty() {
             self.terms.nodes.push(Node { name: "_".into(), end: 0 });
@@ -714,6 +777,12 @@ impl Graph {
         self.bit_casts.push((pos, source, target));
     }
 
+    #[cfg(rv_scanner)]
+    pub fn atom(&mut self, name: &str) -> Id {
+        self.terms.add(name, &[], TermClass::v_Atom)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn atom(&mut self, name: &str) -> Id {
         let slot = match name {
             "bool" => 0,
@@ -743,8 +812,9 @@ impl Graph {
 
     #[cfg(rv_scanner)]
     pub fn is_copy_scalar(&self, id: Id) -> bool {
-        self.terms.nodes.get(id as usize).is_some_and(|term| {
-            super::scanner::rv_copy_scalar(term.name.to_string())
+        let Some(table) = &self.terms.0 else { return false };
+        table.p_labels.as_slice().get(id as usize).is_some_and(|label| {
+            table.p_symbols.as_slice()[label.p_symbol as usize].p_scalar
         })
     }
 
@@ -758,6 +828,9 @@ impl Graph {
     pub fn parameter(&mut self, name: &str, bounds: Vec<String>) -> Id {
         // A separate nominal identity prevents one declaration's T from
         // acquiring constraints from an unrelated declaration or record.
+        #[cfg(rv_scanner)]
+        let id = self.terms.add(&format!("$param{}", self.parameters.len()), &[], TermClass::v_Fresh);
+        #[cfg(not(rv_scanner))]
         let id = self.add_term(Cow::Owned(format!("$param{}", self.parameters.len())), &[]);
         self.parameters.insert(id, super::obligations::Parameter { name: name.into(), bounds });
         id
@@ -777,9 +850,10 @@ impl Graph {
 
     #[cfg(rv_scanner)]
     pub fn callable_parts(&self, id: Id) -> (super::scanner::rv_TypeKind, super::scanner::RvList<Id>) {
-        use super::scanner::{known_kind, rv_TypeKind, RvList};
-        let (name, parts) = self.parts(id).unwrap_or_default();
-        (known_kind(name).unwrap_or(rv_TypeKind::v_Named(0)), RvList::new(parts.to_vec()))
+        use scanner::{rv_TypeKind, RvList};
+        if id == UNKNOWN { return (rv_TypeKind::v_Named(0), RvList::new(Vec::new())); }
+        let ty = self.terms.at(id);
+        (ty.kind, RvList::new(ty.args.to_vec()))
     }
 
     pub fn parts(&self, id: Id) -> Option<(&str, &[Id])> {
@@ -796,6 +870,12 @@ impl Graph {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn record(&mut self, name: &str, args: &[Id]) -> Id {
+        self.terms.add(name, args, TermClass::v_Record)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn record(&mut self, name: &str, args: &[Id]) -> Id {
         if args.is_empty() {
             return self.atom(name);
@@ -809,7 +889,11 @@ impl Graph {
     // reach the innermost argument of Cell(Cell(value)) before binding
     // either type parameter. A later read must keep its original type.
     pub fn constructor(&mut self, pos: usize, output: Id) {
-        if self.records.contains(&output) {
+        #[cfg(rv_scanner)]
+        let record = output != UNKNOWN && self.terms.at(output).record;
+        #[cfg(not(rv_scanner))]
+        let record = self.records.contains(&output);
+        if record {
             self.reserve(pos, output);
         }
     }
@@ -825,8 +909,12 @@ impl Graph {
     // Apply the contextual type of a closure before checking its body.
     // Otherwise, a wrong return value could decide a parameter's type.
     pub fn closure(&mut self, pos: usize, parts: Vec<Id>) -> Id {
+        #[cfg(not(rv_scanner))]
         let arity = parts.len().saturating_sub(1);
         let id = self.term("fn", parts);
+        #[cfg(rv_scanner)]
+        self.demand(pos, Demand::v_Inputs(id));
+        #[cfg(not(rv_scanner))]
         for index in 0..arity {
             self.need(pos, self.terms.at(id).args[index], Need::Value(id));
         }
@@ -834,6 +922,25 @@ impl Graph {
         id
     }
 
+    #[cfg(rv_scanner)]
+    fn apply(&mut self, pos: usize, edit: Edit) -> Option<usize> {
+        let table = self.edges.take().unwrap_or_else(scanner::rv_constraint_table);
+        let (table, edge) = scanner::rv_edit_constraints(table, pos as u64, edit);
+        self.edges = Some(table);
+        edge.map(|i| i as usize)
+    }
+
+    #[cfg(rv_scanner)]
+    fn constraints(&self) -> &scanner::rv_ConstraintTable {
+        self.edges.as_ref().expect("allocated inference constraints")
+    }
+
+    #[cfg(rv_scanner)]
+    fn reserve(&mut self, pos: usize, output: Id) {
+        self.apply(pos, Edit::v_Reserve(output));
+    }
+
+    #[cfg(not(rv_scanner))]
     fn reserve(&mut self, pos: usize, output: Id) {
         self.initializers.insert(output, (pos, self.edges.len()));
         self.edges.push(Edge {
@@ -844,28 +951,16 @@ impl Graph {
         self.positions.push(pos);
     }
 
+    #[cfg(rv_scanner)]
     fn constrain(&mut self, pos: usize, expected: Id, actual: Id) -> Option<usize> {
-        #[cfg(rv_scanner)]
-        {
-            use super::scanner::{rv_constraint_slot, rv_ConstraintSlot::*};
-            match rv_constraint_slot(
-                pos as u64, expected, actual,
-                |id| self.initializers.get(&id).map(|&(at, edge)| (at as u64, edge as u64)),
-                |edge| self.edges[edge as usize].expected,
-            ) {
-                v_Ignore => return None,
-                v_Fill(edge) => {
-                    self.edges[edge as usize].expected = expected;
-                    return Some(edge as usize);
-                }
-                v_Append => {}
-            }
-        }
-        #[cfg(not(rv_scanner))]
+        self.apply(pos, Edit::v_Expect(expected, actual))
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn constrain(&mut self, pos: usize, expected: Id, actual: Id) -> Option<usize> {
         if expected == actual || expected == UNKNOWN || actual == UNKNOWN {
             return None;
         }
-        #[cfg(not(rv_scanner))]
         if let Some((start, edge)) = self.initializers.get(&actual) {
             if pos == *start && self.edges[*edge].expected == UNKNOWN {
                 self.edges[*edge].expected = expected;
@@ -888,6 +983,9 @@ impl Graph {
 
     pub fn implicit_unit(&mut self, pos: usize, expected: Id, discarded: Id) {
         let unit = self.atom("unit");
+        #[cfg(rv_scanner)]
+        self.apply(pos, Edit::v_Unit(expected, unit, discarded));
+        #[cfg(not(rv_scanner))]
         if let Some(edge) = self.constrain(pos, expected, unit) {
             self.implicit_units.insert(edge, discarded);
         }
@@ -948,12 +1046,17 @@ impl Graph {
         // The receiver can be the inferred item of an earlier subscript.
         // Preserve source order so the next constraint sees its actual type.
         let target = self.fresh();
-        self.edges.push(Edge {
-            expected: target,
-            actual: id,
-            access,
-        });
-        self.positions.push(pos);
+        #[cfg(rv_scanner)]
+        self.apply(pos, Edit::v_Project(target, id, access));
+        #[cfg(not(rv_scanner))]
+        {
+            self.edges.push(Edge {
+                expected: target,
+                actual: id,
+                access,
+            });
+            self.positions.push(pos);
+        }
         target
     }
 
@@ -1062,13 +1165,21 @@ impl Graph {
 
     pub fn defer_read(&mut self, pos: usize, receiver: Id, read: Read) -> Id {
         let result = self.fresh();
-        self.deferred_fields.push((self.edges.len(), receiver, read));
-        self.edges.push(Edge {
-            expected: result,
-            actual: UNKNOWN,
-            access: Projection::Direct,
-        });
-        self.positions.push(pos);
+        #[cfg(rv_scanner)]
+        {
+            let edge = self.apply(pos, Edit::v_Defer(result)).expect("deferred read");
+            self.deferred_fields.push((edge, receiver, read));
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            self.deferred_fields.push((self.edges.len(), receiver, read));
+            self.edges.push(Edge {
+                expected: result,
+                actual: UNKNOWN,
+                access: Projection::Direct,
+            });
+            self.positions.push(pos);
+        }
         result
     }
 
@@ -1155,38 +1266,28 @@ impl Graph {
                 self.requirements.push((pos as usize, id, Requirement::Payload { exit, local }));
                 id
             }
-            v_Failure(pos, id) => self.project(pos as usize, id, Projection::Error),
-            v_Payload(pos, id) => self.project(pos as usize, id, Projection::Payload),
+            v_Failure(pos, id) => self.project(pos as usize, id, Projection::v_Error),
+            v_Payload(pos, id) => self.project(pos as usize, id, Projection::v_Payload),
             v_StringType => self.atom("text"),
             v_IterValue(pos, id, integer, text) => {
-                self.project(pos as usize, id, Projection::IterValue(integer, text))
+                self.project(pos as usize, id, Projection::v_IterValue(integer, text))
             }
-            v_IterIndex(pos, id, integer) => self.project(pos as usize, id, Projection::IterIndex(integer)),
-            v_Element(pos, id, integer) => self.project(pos as usize, id, Projection::Item(integer)),
-            v_TupleField(pos, id, index) => self.project(pos as usize, id, Projection::Tuple(index as usize)),
+            v_IterIndex(pos, id, integer) => self.project(pos as usize, id, Projection::v_IterIndex(integer)),
+            v_Element(pos, id, integer) => self.project(pos as usize, id, Projection::v_Item(integer)),
+            v_TupleField(pos, id, index) => self.project(pos as usize, id, Projection::v_Tuple(index)),
             v_ArrayIndex(pos, id, index) => {
                 self.requirements.push((pos as usize, id, Requirement::ArrayIndex(index)));
                 id
             }
             v_MarkEmpty(at, slot, value) => {
-                if self.inferred.is_some() {
-                    let pos = at as usize;
-                    self.empty_options.insert(value, EmptyOption { pos, outer: pos, slot });
-                }
+                self.demand(at as usize, Demand::v_Empty(slot, value));
                 value
             }
             v_Infer(pos, slot, value) => {
-                self.need(pos as usize, slot, Need::Value(value));
+                self.demand(pos as usize, Demand::v_Slot(slot, value));
                 value
             }
-            v_TakeEmpty(token, id) => {
-                if self.empty_options.get(&id).is_some_and(|lit| lit.outer == token as usize) {
-                    self.empty_options.remove(&id);
-                    id
-                } else {
-                    UNKNOWN
-                }
-            }
+            v_TakeEmpty(token, id) => self.demand(token as usize, Demand::v_Take(id)),
             v_Boolean => self.atom("bool"),
             v_Count => self.atom("int"),
             v_Expect(pos, expected, actual) => {
@@ -1652,25 +1753,24 @@ impl Graph {
                     rv_type_root, |step| match step {
                         Action::v_Receiver(edge, field) => match field {
                             Some(i) => fields[i as usize].1,
-                            None => self.edges[edge as usize].actual,
+                            None => self.constraints().p_edges.as_slice()[edge as usize].p_actual,
                         },
                         Action::v_Variable(id) => (self.terms.at(id).name == "?") as u64,
                         Action::v_Select(edge, field, source) => {
-                            let position = self.positions[edge as usize];
+                            let position = self.constraints().p_sites.as_slice()[edge as usize] as usize;
                             self.projection_site = position;
                             match field {
                                 Some(i) => resolve(self, position, source, &fields[i as usize].2),
-                                None => self.edges[edge as usize].access.select(&self.terms.at(source)),
+                                None => self.constraints().p_edges.as_slice()[edge as usize]
+                                    .p_access.select(&self.terms.at(source)),
                             }
                         }
                         Action::v_Retire(edge, value) => {
-                            let read = &mut self.edges[edge as usize];
-                            read.actual = value;
-                            read.access = Projection::Direct;
+                            self.apply(0, Edit::v_Resolve(edge, value));
                             UNKNOWN
                         }
                         Action::v_Size => self.terms.len() as u64,
-                        Action::v_Target(edge) => self.edges[edge as usize].expected,
+                        Action::v_Target(edge) => self.constraints().p_edges.as_slice()[edge as usize].p_expected,
                     },
                 );
                 solution.links = links.into_vec();
@@ -1705,10 +1805,19 @@ impl Graph {
         resolve: impl Fn(&mut Graph, usize, Id, &Read) -> Id,
         on_solved: impl FnOnce(&Graph, &[Id]),
     ) -> Vec<Issue> {
-        if self.edges.is_empty() && self.requirements.is_empty() && self.bit_casts.is_empty()
+        #[cfg(rv_scanner)]
+        let unconstrained = self.edges.as_ref().is_none_or(|table| table.p_edges.as_slice().is_empty());
+        #[cfg(not(rv_scanner))]
+        let unconstrained = self.edges.is_empty();
+        #[cfg(rv_scanner)]
+        let complete = self.inferred.as_ref().is_none_or(|needs| {
+            needs.p_requests.as_slice().is_empty() && needs.p_literals.as_map().is_empty()
+        });
+        #[cfg(not(rv_scanner))]
+        let complete = self.inferred.as_ref().is_none_or(Vec::is_empty) && self.empty_options.is_empty();
+        if unconstrained && complete && self.requirements.is_empty() && self.bit_casts.is_empty()
             && self.notes.is_empty() && self.bounds.is_empty()
             && self.expansion_limit.is_none() && self.discarded.as_ref().is_none_or(Vec::is_empty)
-            && self.inferred.as_ref().is_none_or(Vec::is_empty) && self.empty_options.is_empty()
             && self.locals.as_ref().is_none_or(|locals| locals.values().all(|&id| id == UNKNOWN)) {
             return vec![];
         }
@@ -1754,10 +1863,20 @@ impl Graph {
         let mut issues: Vec<_> = conflicts
             .into_iter()
             .filter_map(|(edge, left, right)| {
-                let offset = *starts.get(self.positions[edge])?;
-                let constraint = &self.edges[edge];
-                let a = root(&links, constraint.expected);
-                let b = root(&links, constraint.actual);
+                #[cfg(rv_scanner)]
+                let (pos, a, b, direct) = {
+                    let table = self.constraints();
+                    let row = table.p_edges.as_slice()[edge];
+                    (table.p_sites.as_slice()[edge] as usize, root(&links, row.p_expected),
+                     root(&links, row.p_actual), matches!(row.p_access, Projection::v_Direct))
+                };
+                #[cfg(not(rv_scanner))]
+                let (pos, a, b, direct) = {
+                    let row = &self.edges[edge];
+                    (self.positions[edge], root(&links, row.expected), root(&links, row.actual),
+                     matches!(row.access, Projection::Direct))
+                };
+                let offset = *starts.get(pos)?;
                 let call = self
                     .calls
                     .get(&edge)
@@ -1767,16 +1886,16 @@ impl Graph {
                     use super::scanner::{rv_conflict_report, rv_ConflictEdit as Edit, rv_ConflictSite};
                     let site = rv_ConflictSite {
                         p_roots: (a, b), p_parts: (left, right),
-                        p_direct: matches!(constraint.access, Projection::Direct),
+                        p_direct: direct,
                         p_pair: self.map_pairs.contains(&left),
-                        p_discarded: self.implicit_units.get(&edge).copied(),
-                        p_semicolon: self.positions[edge].checked_sub(1)
+                        p_discarded: self.constraints().p_discarded.as_map().get(&(edge as u64)).copied(),
+                        p_semicolon: pos.checked_sub(1)
                             .filter(|&pos| words[pos] == ";").map(|pos| starts[pos] as u64),
                         p_payload: self.terms.at(right).args.first().copied(),
                     };
                     let (title, edit) = rv_conflict_report(
                         site, self.terms.at(left).name.into(), self.terms.at(right).name.into(),
-                        |id| self.records.contains(&id),
+                        |id| self.terms.at(id).record,
                         |id| self.render(Some(&links), id),
                         |id| self.outline(Some(&links), id),
                         |x, y| self.same_type(&links, x, y),
@@ -1792,7 +1911,7 @@ impl Graph {
                 let (title, hint) = {
                     let recursive = self.terms.at(left).name == "?" || self.terms.at(right).name == "?";
                     let result = self.terms.at(right).name == "result";
-                    let outer = if matches!(constraint.access, Projection::Direct)
+                    let outer = if direct
                         && (self.records.contains(&a) && self.records.contains(&b) || result && b != right)
                     {
                         (a, b)
@@ -1802,7 +1921,7 @@ impl Graph {
                     let (expected, found) = self.mismatch_names(&links, outer, (left, right));
                     let discarded = self.implicit_units.get(&edge);
                     let hint = if let Some(&id) = discarded {
-                        self.positions[edge].checked_sub(1)
+                        pos.checked_sub(1)
                             .filter(|&pos| words[pos] == ";" && id != UNKNOWN && self.same_type(&links, a, id))
                             .map(|pos| Hint::RemoveSemicolon(starts[pos]))
                     } else if result && (a, b) == (left, right)
@@ -2036,7 +2155,9 @@ impl Graph {
                 |id| self.parameters.contains_key(&id),
                 |id| self.describe(&links, id),
                 || calls.next().map(|(&edge, &(site, _))| {
-                    (edge as u64, site as u64, self.edges[edge].expected, self.positions[edge] as u64)
+                    let table = self.constraints();
+                    (edge as u64, site as u64, table.p_edges.as_slice()[edge].p_expected,
+                     table.p_sites.as_slice()[edge])
                 }),
             );
             for (i, pos, title) in reports.into_vec() {

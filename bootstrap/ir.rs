@@ -348,6 +348,9 @@ impl Method {
         };
         match input {
             MethodInput::v_Known(id) => id,
+            #[cfg(rv_scanner)]
+            MethodInput::v_Project(id, n) => graph.project(pos, id, super::inference::Projection::v_Input(n)),
+            #[cfg(not(rv_scanner))]
             MethodInput::v_Project(id, n) => graph.project(pos, id, super::inference::Projection::Input(n as usize)),
             MethodInput::v_Opaque => 0,
         }

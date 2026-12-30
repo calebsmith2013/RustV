@@ -10,13 +10,179 @@ copy enum TypeKind {
 // every term. Empty terms can share a start position.
 copy struct TypeTerm(TypeKind kind, int start, int arity);
 struct TypePair(int expected, int actual);
-enum Projection {
+copy enum Projection {
     Direct, Item(int), IterIndex(int), IterValue(int, int),
     Tuple(int), Payload, Error, Input(int), Output
 }
-struct TypeEdge(int expected, int actual, Projection access);
+copy struct TypeEdge(int expected, int actual, Projection access);
 struct TypeConflict(int edge, int expected, int actual);
 struct InferredTypes(list<int> links, list<TypeConflict> conflicts, list<int> waiting);
+
+// One spelling can occur at many unrelated call sites. Intern the kind
+// once, but share a term ID only for a leaf requested as an atom. Keep
+// nominal parameters and fresh variables distinct even with no children.
+eq enum TermClass { Fresh, Atom, Record }
+struct TermSymbol(text name, TypeKind kind, bool scalar);
+copy struct TermLabel(int symbol, bool record);
+struct TermTable(list<TypeTerm> nodes, list<int> arguments, list<TermLabel> labels,
+                 list<TermSymbol> symbols, list<int> atoms, map<text,int> index, list<int> common);
+
+fn term_table() -> TermTable {
+    let mut index=map<text,int>();
+    put(index,"_",0);
+    TermTable([TypeTerm(TypeKind::Named(0),0,0)],[],[TermLabel(0,false)],
+              [TermSymbol("_",TypeKind::Named(0),false)],[0],index,
+              [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0])
+}
+
+// Iterator identities are stable across files. Other named types need
+// only be distinct within this graph, including user-defined records.
+fn term_kind(text name, int symbol) -> TypeKind {
+    match name {
+        "?" { return TypeKind::Variable; }
+        "bytes" { return TypeKind::Bytes; }
+        "text" { return TypeKind::Text; }
+        "list" { return TypeKind::List; }
+        "array" { return TypeKind::Array; }
+        "set" { return TypeKind::Set; }
+        "map" { return TypeKind::Map; }
+        "map_key_view" { return TypeKind::Keys; }
+        "map_value_view" { return TypeKind::Values; }
+        "iter.Iter" { return TypeKind::Iterator(0); }
+        "tuple" { return TypeKind::Tuple; }
+        "option" { return TypeKind::Option; }
+        "result" { return TypeKind::Result; }
+        "fn" { return TypeKind::Function; }
+        _ {}
+    }
+    if text_contains(name,".") {
+        let views=type_views();
+        for i in 0..list_len(views) {
+            if views[i].0==name { return TypeKind::Iterator(i+1); }
+        }
+    }
+    TypeKind::Named(symbol)
+}
+
+// The solver borrows these same nodes and argument ranges on each
+// replay. A single owner appends between solves. The offset of a leaf
+// is the current tail and never borrows a following node's arguments.
+fn append_term(mut TermTable table, text name, TermClass mode, int count,
+               fn(int) -> int argument) -> (TermTable,int) {
+    // Match here to borrow the spelling. Slot zero falls back to the
+    // general index. Cache only symbols, never fresh inference IDs.
+    let slot=match name {
+        "?" { 1 }
+        "int" { 2 }
+        "bool" { 3 }
+        "text" { 4 }
+        "unit" { 5 }
+        "bytes" { 6 }
+        "list" { 7 }
+        "option" { 8 }
+        "result" { 9 }
+        "fn" { 10 }
+        "tuple" { 11 }
+        "i64" { 12 }
+        "f32" { 13 }
+        "f64" { 14 }
+        "path" { 15 }
+        "json.Value" { 16 }
+        _ { 0 }
+    };
+    let mut symbol=table.common[slot];
+    if slot==0 { symbol=option_unwrap_or(map_get(table.index,name),0); }
+    if symbol==0 && (slot!=0 || name!="_") {
+        symbol=list_len(table.symbols);
+        if slot==0 { put(table.index,name,symbol); }
+        else { table.common[slot]=symbol; }
+        push(table.symbols,TermSymbol(name,term_kind(name,symbol),copy_scalar(name)));
+        push(table.atoms,0);
+    }
+    let atom=count==0 && mode!=TermClass::Fresh;
+    if atom {
+        let previous=table.atoms[symbol];
+        if previous!=0 { return (table,previous); }
+    }
+    let id=list_len(table.nodes);
+    let start=list_len(table.arguments);
+    let kind=table.symbols[symbol].kind;
+    for i in 0..count { push(table.arguments,argument(i)); }
+    push(table.labels,TermLabel(symbol,mode==TermClass::Record && count>0));
+    push(table.nodes,TypeTerm(kind,start,count));
+    if atom { table.atoms[symbol]=id; }
+    (table,id)
+}
+
+// Preserve the source order of constraints, including holes reserved
+// before a branch or constructor's contents have been checked.
+struct ConstraintTable(list<TypeEdge> edges, list<int> sites,
+                       map<int,(int,int)> reserved, map<int,int> discarded);
+enum ConstraintEdit {
+    Reserve(int), Expect(int,int), Unit(int,int,int),
+    Project(int,int,Projection), Defer(int), Resolve(int,int)
+}
+
+fn constraint_table() -> ConstraintTable {
+    ConstraintTable([],[],map<int,(int,int)>(),map<int,int>())
+}
+
+// Expected and actual are solver IDs. Project and Defer must retain a
+// position even while the receiver is unknown. Resolve fixes that edge
+// in place, leaving its diagnostic site and all later positions intact.
+fn edit_constraints(mut ConstraintTable table, int pos, ConstraintEdit edit)
+        -> (ConstraintTable,option<int>) {
+    let mut slot=list_len(table.edges);
+    let mut expected=0;
+    let mut actual=0;
+    let mut access=Projection::Direct;
+    let mut implicit=none::<int>();
+    let mut check=false;
+    match edit {
+        ConstraintEdit::Reserve(id) {
+            put(table.reserved,id,(pos,slot));
+            actual=id;
+        }
+        ConstraintEdit::Expect(left,right) {
+            expected=left;
+            actual=right;
+            check=true;
+        }
+        ConstraintEdit::Unit(left,right,value) {
+            expected=left;
+            actual=right;
+            implicit=some(value);
+            check=true;
+        }
+        ConstraintEdit::Project(target,source,read) {
+            expected=target;
+            actual=source;
+            access=read;
+        }
+        ConstraintEdit::Defer(target) { expected=target; }
+        ConstraintEdit::Resolve(edge,value) {
+            if edge>=slot { return (table,none()); }
+            expected=table.edges[edge].expected;
+            table.edges[edge]=TypeEdge(expected,value,Projection::Direct);
+            return (table,some(edge));
+        }
+    }
+    if check {
+        match constraint_slot(pos,expected,actual,|id| map_get(table.reserved,id),
+                              |edge| table.edges[edge].expected) {
+            ConstraintSlot::Ignore { return (table,none()); }
+            ConstraintSlot::Fill(edge) { slot=edge; }
+            ConstraintSlot::Append {}
+        }
+    }
+    if let some(value)=implicit { put(table.discarded,slot,value); }
+    let edge=TypeEdge(expected,actual,access);
+    if slot==list_len(table.edges) {
+        push(table.edges,edge);
+        push(table.sites,pos);
+    } else { table.edges[slot]=edge; }
+    (table,some(slot))
+}
 
 // Borrow the links from either the compiler graph or this pass's
 // RustV list. Invalid edges and cycles produce the opaque ID.
@@ -257,6 +423,100 @@ fn inference_binding(int pos, int slot, int size, fn(int) -> (int,int,int) bindi
 
 enum TypeOrigin { Value(int), Argument(int,bool) }
 struct TypeRequest(int pos, int slot, TypeOrigin origin);
+
+// Demand a type only at a site that must construct or call a value.
+// A diverging arm or an opaque host value can otherwise stay open.
+struct TypeNeeds(list<TypeRequest> requests, list<(int,int,int)> bindings,
+                 map<int,(int,int,int)> literals);
+enum TypeDemand {
+    Binding(int,int), Argument(int,int,bool), Value(int),
+    Slot(int,int), Inputs(int), Empty(int,int), Group(int), Take(int)
+}
+
+fn type_needs() -> TypeNeeds {
+    TypeNeeds([],[],map<int,(int,int,int)>())
+}
+
+fn need_shape(mut TypeNeeds needs, list<TypeTerm> nodes, list<int> arguments,
+              int pos, int value, TypeOrigin origin) -> TypeNeeds {
+    required_variables(value,|id| (nodes[id].kind==TypeKind::Variable,nodes[id].arity),
+        |id,index| arguments[nodes[id].start+index],
+        |slot| { push(needs.requests,TypeRequest(pos,slot,origin)); });
+    needs
+}
+
+// An empty option remembers the literal's own site and its outermost
+// parenthesis. Comparing the literal can resolve it, while comparing a
+// later reference to the same value must not consume the original site.
+fn demand_type(mut TypeNeeds needs, list<TypeTerm> nodes, list<int> arguments,
+               int pos, TypeDemand action, fn(int) -> bool scalar) -> (TypeNeeds,int) {
+    match action {
+        TypeDemand::Binding(end,value) {
+            if value!=0 && !scalar(value) { push(needs.bindings,(pos,end,value)); }
+        }
+        TypeDemand::Argument(value,index,reference) {
+            let origin=TypeOrigin::Argument(index,reference);
+            needs=need_shape(needs,nodes,arguments,pos,value,origin);
+        }
+        TypeDemand::Value(value) {
+            needs=need_shape(needs,nodes,arguments,pos,value,TypeOrigin::Value(value));
+        }
+        TypeDemand::Slot(slot,value) {
+            if slot!=0 && nodes[slot].kind==TypeKind::Variable {
+                push(needs.requests,TypeRequest(pos,slot,TypeOrigin::Value(value)));
+            }
+        }
+        TypeDemand::Inputs(value) {
+            let term=nodes[value];
+            if term.arity>1 {
+                for i in 0..term.arity-1 {
+                    let slot=arguments[term.start+i];
+                    if slot!=0 && nodes[slot].kind==TypeKind::Variable {
+                        push(needs.requests,TypeRequest(pos,slot,TypeOrigin::Value(value)));
+                    }
+                }
+            }
+        }
+        TypeDemand::Empty(slot,value) { put(needs.literals,value,(pos,pos,slot)); }
+        TypeDemand::Group(value) {
+            if let some(item)=map_get(needs.literals,value) {
+                let (at,outer,slot)=item;
+                if outer>0 && pos==outer-1 { put(needs.literals,value,(at,pos,slot)); }
+            }
+        }
+        TypeDemand::Take(value) {
+            if let some(item)=map_get(needs.literals,value) {
+                if item.1==pos {
+                    let _=map_take(needs.literals,value);
+                    return (needs,value);
+                }
+            }
+        }
+    }
+    (needs,0)
+}
+
+// Collect the remaining literals after the final constraint. The
+// binding must still contain the unresolved ID in the solved graph.
+fn missing_types(mut TypeNeeds needs, list<TypeTerm> nodes, list<int> arguments,
+                 fn(int) -> int root, int limit, fn(int) -> text word,
+                 fn(int) -> text describe) -> list<(int,text)> {
+    for value,item in needs.literals {
+        push(needs.requests,TypeRequest(item.0,item.2,TypeOrigin::Value(value)));
+    }
+    inference_holes(list_len(needs.requests),limit,|i| needs.requests[i],
+        |slot| {
+            let id=root(slot);
+            if id==0 || nodes[id].kind!=TypeKind::Variable { return none::<int>(); }
+            some(id)
+        },
+        |pos,slot| {
+            let name=inference_binding(pos,slot,list_len(needs.bindings),|i| needs.bindings[i],
+                root,|id| nodes[id].arity,
+                |id,index| arguments[nodes[id].start+index])?;
+            some(word(name))
+        },describe)
+}
 
 fn inference_message(TypeOrigin origin, option<text> binding, fn(int) -> text describe) -> text {
     let mut give = "";

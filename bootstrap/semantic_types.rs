@@ -1445,7 +1445,7 @@ impl Types {
     pub fn callable(&mut self, pos: usize, id: Id) -> Interface {
         let (kind, parts) = self.graph.callable_parts(id);
         let (inputs, output, pending) = super::scanner::rv_callable_slots(
-            kind, id, parts, |source| self.graph.project(pos, source, Projection::Output),
+            kind, id, parts, |source| self.graph.project(pos, source, Projection::v_Output),
         );
         Interface { inputs: inputs.into_vec(), output, pending, ..Interface::default() }
     }
@@ -1472,7 +1472,7 @@ impl Types {
         super::scanner::rv_callable_parameter(
             signature.pending, index as u64, signature.inputs.len() as u64,
             |i| signature.inputs[i as usize],
-            |source, i| self.graph.project(pos, source, Projection::Input(i as usize)),
+            |source, i| self.graph.project(pos, source, Projection::v_Input(i)),
         )
     }
 
