@@ -1,0 +1,148 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Build only from the verified SDK input tree. Target features, platform
+// source selection and link order are owned by core/git/git_build.rv.
+#[allow(dead_code, unused_imports, unused_variables, unused_parens, nonstandard_style)]
+mod recipe {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/git_build.rs"));
+}
+include!(concat!(env!("RUSTV_CORE_DIR"), "/native_archive.rs"));
+
+// Cargo supports either target-qualified or global OpenSSL settings.
+fn crypto_setting(&str name) -> option<OsString> {
+    let target = env::var("TARGET").ok()?.replace('-', "_").to_ascii_uppercase();
+    for key in [format!("{target}_{name}"),name.to_owned()] {
+        println!("cargo:rerun-if-env-changed={key}");
+        if let some(value) = env::var_os(key).filter(|v| !v.is_empty()) { return some(value); }
+    }
+    none()
+}
+
+// Prefer the caller's SDK root. For native Unix builds, query pkg-config
+// for one directory at a time so a space inside a prefix is preserved.
+fn crypto_path(&str variable) -> option<PathBuf> {
+    if env::var_os("HOST") != env::var_os("TARGET") { return none(); }
+    let query = env::var_os("PKG_CONFIG").unwrap_or_else(|| "pkg-config".into());
+    let output = Command::new(query).arg(format!("--variable={variable}")).arg("openssl").output().ok()?;
+    if !output.status.success() { return none(); }
+    let path = String::from_utf8(output.stdout).ok()?;
+    let directory = PathBuf::from(path.trim());
+    directory.is_absolute().then_some(directory)
+}
+
+// SSH uses OpenSSL on both Unix hosts. Respect separately installed
+// headers and libraries, including Homebrew's keg-only installation.
+fn crypto(&mut ArchiveTools tools) {
+    for key in ["PKG_CONFIG","PKG_CONFIG_PATH","PKG_CONFIG_LIBDIR","PKG_CONFIG_SYSROOT_DIR"] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
+    let root = crypto_setting("OPENSSL_DIR").map(PathBuf::from).or_else(|| {
+        if tools.system != "macos" { return none(); }
+        let arm = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == ok("aarch64");
+        let prefix = if arm { "/opt/homebrew" } else { "/usr/local" };
+        let path = Path::new(prefix).join("opt/openssl@3");
+        path.join("include/openssl/ssl.h").is_file().then_some(path)
+    });
+    let include = crypto_setting("OPENSSL_INCLUDE_DIR").map(PathBuf::from)
+        .or_else(|| root.as_ref().map(|base| base.join("include"))).or_else(|| crypto_path("includedir"));
+    let library = crypto_setting("OPENSSL_LIB_DIR").map(PathBuf::from)
+        .or_else(|| root.as_ref().map(|base| {
+            if base.join("lib64").is_dir() { base.join("lib64") } else { base.join("lib") }
+        })).or_else(|| crypto_path("libdir"));
+    if let some(path) = include { tools.compiler.arg("-I").arg(path); }
+    if let some(path) = library { println!("cargo:rustc-link-search=native={}", path.display()); }
+}
+
+// Never allow a directory read error to silently omit a source file.
+fn sources(&Path root, &str group, &str system) -> io::Result<Vec<String>> {
+    let mut groups = std::collections::BTreeMap::new();
+    for dir in recipe::rv__git_build_directories(group.into(),system=="windows").as_slice() {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(root.join(dir))? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() { continue; }
+            let name = entry.file_name().into_string().map_err(|_| io::Error::other("invalid source filename"))?;
+            if name.ends_with(".c") { names.push(name); }
+        }
+        if names.is_empty() { return err(io::Error::other(format!("missing Git engine sources in {dir}"))); }
+        names.sort();
+        groups.insert(dir.clone(), recipe::RvList::from_vec(names));
+    }
+    ok(recipe::rv__git_build_sources(group.into(), system.into(), |dir| groups[&dir].clone()).as_slice().to_vec())
+}
+
+// A command per object avoids clobbering same-named sources in different
+// directories. Keep the MSVC environment local to the build tools.
+fn compile(&ArchiveTools tools, &Path root, &str group, bool debug,
+           &[(String,String)] jobs) -> io::Result<()> {
+    let flags = recipe::rv__git_build_options(group.into(), tools.system.clone(), tools.msvc, tools.static_crt, debug);
+    let includes = recipe::rv__git_build_includes(group.into());
+    let include = if tools.msvc { "/I" } else { "-I" };
+    for (name,object) in jobs {
+        let mut cc = Command::new(tools.compiler.get_program());
+        for (k,v) in tools.compiler.get_envs() {
+            if let some(value) = v { cc.env(k,value); }
+        }
+        cc.current_dir(&tools.out).args(flags.as_slice()).arg(include).arg(&tools.out);
+        for dir in includes.as_slice() { cc.arg(include).arg(root.join(dir)); }
+        cc.args(tools.compiler.get_args()).args(&tools.overrides);
+        if tools.msvc { cc.arg(format!("/Fo{object}")); }
+        else { cc.arg("-o").arg(object); }
+        run(cc.arg(root.join(name))).map_err(|e| io::Error::other(format!("{name}: {e}")))?;
+    }
+    ok(())
+}
+
+// Keep one static archive in the engine rlib. Installed SDK users need
+// neither Cargo nor the original source and object directories.
+fn main() -> io::Result<()> {
+    let mut tools = archive_tools()?;
+    let base = Path::new(env!("RUSTV_CORE_DIR"));
+    let revision = include_str!(concat!(std::env!("RUSTV_CORE_DIR"), "/git_engine.id")).trim();
+    if revision.len()!=64 || !revision.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return err(io::Error::other("invalid Git engine source ID"));
+    }
+    let root = base.join("git-engine").join(revision);
+    println!("cargo:rerun-if-changed={}", root.display());
+    let debug = env::var("PROFILE").as_deref() == ok("debug");
+    let wide = env::var("CARGO_CFG_TARGET_POINTER_WIDTH").as_deref() == ok("64");
+    if tools.system!="windows" { crypto(&mut tools); }
+    let flags = recipe::rv__git_build_features(tools.system.clone(),wide);
+    let mut header = String::from("#ifndef INCLUDE_features_h\n#define INCLUDE_features_h\n");
+    for key in flags.as_slice() { header.push_str(&format!("#define {key} 1\n")); }
+    header.push_str("#endif\n");
+    fs::write(tools.out.join("git2_features.h"),header)?;
+    let mut files = Vec::new();
+    let mut batches = Vec::new();
+    for group in ["git","ssh","zlib"] {
+        let start = files.len();
+        files.extend(sources(&root,group,&tools.system)?);
+        batches.push((group,start,files.len()));
+    }
+    let (library,objects,args) = recipe::rv__git_build_outputs(files.len() as int,tools.msvc);
+    let jobs: Vec<_> = files.into_iter().zip(objects.as_slice().iter().cloned()).collect();
+    let workers = env::var("NUM_JOBS").ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(1).clamp(1,4);
+    for (group,start,end) in batches {
+        let batch = &jobs[start..end];
+        std::thread::scope(|scope| -> io::Result<()> {
+            let mut threads = Vec::new();
+            for chunk in batch.chunks(batch.len().div_ceil(workers)) {
+                let options = &tools;
+                let engine = &root;
+                threads.push(scope.spawn(move || compile(options,engine,group,debug,chunk)));
+            }
+            for thread in threads {
+                thread.join().map_err(|_| io::Error::other("Git engine build worker failed"))??;
+            }
+            ok(())
+        })?;
+    }
+    clear_archive(&tools.out.join(&library))?;
+    run(tools.archive.args(args.as_slice()))?;
+    println!("cargo:rustc-link-search=native={}", tools.out.display());
+    println!("cargo:rustc-link-lib=static=rustv_git");
+    for lib in recipe::rv__git_build_links(tools.system).as_slice() {
+        println!("cargo:rustc-link-lib={lib}");
+    }
+    ok(())
+}

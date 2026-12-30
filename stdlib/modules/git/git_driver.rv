@@ -51,10 +51,7 @@ pub(super) fn lossy(&[u8] data) -> text {
 // Every entry point that can create the first engine object must check
 // the selected library before passing a versioned option record.
 fn initialize() -> result<(),Error> {
-    #[cfg(rustv_system_git)]
     if !ffi::ready() { return err(Error::new("a threaded libgit2 1.9 is required".into())); }
-    #[cfg(not(rustv_system_git))]
-    libgit2_sys::init();
     ok(())
 }
 

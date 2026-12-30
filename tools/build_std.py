@@ -50,7 +50,7 @@ build = root / "build"
 sdk = build / "serde-sdk" if options.serde_records else build / "direct-sdk" if options.direct_records else build
 deps = sdk / "stdlib-deps"
 deps.mkdir(parents=True, exist_ok=True)
-libgit2_source, source_files = prepare(root, build)
+_, source_files = prepare(root, build)
 bindings = vendor_sdk.bindings(build)
 source_files.extend(vendor_sdk.bundled(build))
 engine = build / "sources/sqlite3.c.xz"
@@ -64,8 +64,6 @@ command = [
     "--offline",
     "--config",
     str(build / "vendor.toml"),
-    "--config",
-    "paths=" + json.dumps([str(libgit2_source)]),
     "--manifest-path",
     str(root / "stdlib/Cargo.toml"),
     "--target-dir",
@@ -87,14 +85,11 @@ env = {
     "RUSTV_GITBOX_METADATA_RS": str(build / "gitbox_metadata.rs"),
     "RUSTV_GITBOX_RECEIPTS_RS": str(build / "gitbox_receipts.rs"),
     "RUSTV_GITBOX_TRAINING_TEXT_RS": str(build / "gitbox_training_text.rs"),
-    "RUSTV_LIBGIT2_WORKTREE_MODES": "1",
 }
-# The SDK's selector is implemented by its vendored libgit2.
-env.pop("LIBGIT2_NO_VENDOR", None)
 # The release SDK carries the complete offline source mirror and notices.
 # Both additional local kits reference the same shared build directory.
 artifacts = [str(path.relative_to(build)) for path in source_files] if sdk == build else []
-saw_libgit2 = False
+saw_git = False
 compiled = set()
 host = sdk_packages.HostLibraries(direct)
 binding_paths = {path: name for name, path in bindings.items()}
@@ -105,13 +100,13 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
         manifest = Path(event["manifest_path"]).resolve()
         if manifest.parent in binding_paths and "lib" in event["target"]["kind"]:
             compiled.add(binding_paths[manifest.parent])
-        if manifest.parent != libgit2_source and manifest.parent.parent != build / "registry":
+        if manifest.parent.parent != build / "registry":
             if not (manifest.is_relative_to(root / "stdlib") or manifest == root / "native/Cargo.toml"):
                 raise RuntimeError(f"unexpected SDK dependency source: {manifest}")
-        if event["target"]["name"] == "libgit2_sys":
-            if Path(event["target"]["src_path"]).resolve() != libgit2_source / "lib.rs":
-                raise RuntimeError("Cargo compiled libgit2-sys outside the patched SDK source")
-            saw_libgit2 = True
+        if event["target"]["name"] == "rustv_git":
+            if manifest != root / "stdlib/git_driver/Cargo.toml":
+                raise RuntimeError("Cargo compiled an unexpected Git driver")
+            saw_git = True
         for file in map(Path, event["filenames"]):
             target = event["target"]["name"]
             if target in sdk_packages.WORKSPACE and file.suffix == ".rlib":
@@ -130,8 +125,8 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
                     or dest.stat().st_mtime_ns != file.stat().st_mtime_ns
                 ):
                     install_library(file, dest)
-if not saw_libgit2:
-    raise RuntimeError("Cargo did not report the patched libgit2-sys artifact")
+if not saw_git:
+    raise RuntimeError("Cargo did not report the SDK Git driver")
 if missing := bindings.keys() - compiled:
     raise RuntimeError(f"missing SDK crate artifacts: {sorted(missing)}")
 for name in ["rustv_std", "rustv_modules", "rustv_audio", "rustv_parquet"]:

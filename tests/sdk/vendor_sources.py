@@ -18,6 +18,7 @@ import build_portable_sdk
 from package_portable_release import HOSTS
 import sdk_packages
 import sqlite_source
+import prepare_libgit2
 import stdlib_progress
 import syntax_tables
 
@@ -56,6 +57,40 @@ with tempfile.TemporaryDirectory() as td:
     assert len(browser[0]) == 1 and browser[0] == browser[1] == browser[2], browser
     assert vendor_sdk.graphics_pins(vendor_sdk.GRAPHICS) == vendor_sdk.GRAPHICS.read_bytes()
     # The engine is an independent, pinned input to native builds.
+    git, bundled = prepare_libgit2.prepare(ROOT, build)
+    assert prepare_libgit2.fingerprint(git) == prepare_libgit2.TREE
+    assert (build / "git_engine.id").read_text().strip() == git.name
+    assert not list(git.rglob("*.rs"))
+    assert {p.name for p in bundled} == {*prepare_libgit2.SOURCES, *prepare_libgit2.PATCHES,
+                                         "NOTICE.txt", "libgit2-COPYING", "libssh2-COPYING", "zlib-LICENSE", "SHA256SUMS"}
+    for line in (build / "sources/git-engine/SHA256SUMS").read_text().splitlines():
+        expected, name = line.split("  ")
+        assert vendor_sdk.sha256(build / "sources/git-engine" / name) == expected
+    stamp = (git / "libgit2/include/git2.h").stat().st_mtime_ns
+    assert prepare_libgit2.prepare(ROOT, build, bundle=False) == (git, [])
+    assert (git / "libgit2/include/git2.h").stat().st_mtime_ns == stamp
+    for file in ("libgit2/src/libgit2/checkout.c", "libgit2/src/libgit2/transports/ssh_libssh2.c",
+                 "libssh2/src/agent.c", "zlib/inflate.c"):
+        old = (git / file).read_bytes()
+        (git / file).write_bytes(old + b"changed")
+        with rejected("modified Git engine"):
+            prepare_libgit2.prepare(ROOT, build)
+        (git / file).write_bytes(old)
+    with tempfile.TemporaryDirectory(dir=build) as temp:
+        tree = Path(temp)
+        for file in prepare_libgit2.inputs(ROOT):
+            original = file.relative_to(ROOT)
+            target = tree / original
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(file.read_bytes())
+        for name in prepare_libgit2.SOURCES:
+            archive = tree / "stdlib/git_driver" / name
+            data = archive.read_bytes()
+            archive.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+            with rejected("modified Git engine archive"):
+                prepare_libgit2.prepare(tree, build)
+            archive.write_bytes(data)
+
     engine = build / "sqlite3.c"
     sqlite_source.prepare(build)
     assert vendor_sdk.sha256(engine) == sqlite_source.SOURCE
@@ -150,6 +185,7 @@ with tempfile.TemporaryDirectory() as td:
     assert {"toml", "toml_edit", "toml_parser", "toml_writer"}.isdisjoint(
         p["name"] for p in vendor_sdk.packages(ROOT / "playground"))
     archives = set(vendor_sdk.registry())
+    assert {"libgit2-sys", "libssh2-sys", "libz-sys", "openssl-sys", "vcpkg"}.isdisjoint(resolved)
     assert {"libsqlite3-sys", "rusqlite", "fallible-iterator", "fallible-streaming-iterator", "hashlink"}.isdisjoint(
         item["name"] for item in vendor_sdk.packages(ROOT / "stdlib"))
     assert not any(p.name.startswith(tuple(name + "-" for name in toml)) for p in archives)

@@ -396,6 +396,10 @@ assert outputs["sqlite_build.rs"] == ["core/system/native_tools.rv", "core/datab
 assert outputs["native_archive.rs"] == ["tools/native_archive.rv"]
 assert outputs["host_git_system.rs"] == ["stdlib/modules/git/git_system.rv"]
 assert "host_git_system.rs" in contract_coverage.STANDALONE_OUTPUTS
+assert outputs["rustv_git.rs"] == ["stdlib/git_driver/lib.rv"]
+assert outputs["rustv_git_build.rs"] == ["tools/git_build.rv"]
+assert outputs["git_build.rs"] == ["core/system/native_tools.rv", "core/git/git_build.rv"]
+assert {"git_build.rs", "rustv_git.rs", "rustv_git_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert {"native_archive.rs", "rustv_sqlite_build.rs", "sqlite_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["http_component.rs"] == ["stdlib/http_component.rv"]
 assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]
@@ -2160,6 +2164,8 @@ fn test_fixed() -> bool { "trials(" != "" }
     generator = [Path("bootstrap/native_builder.rs"),
                  Path("bootstrap/native_build.rs"), Path("tools/sqlite_build.rv"), Path("tools/native_archive.rv"),
                  Path("stdlib/sqlite_driver/sqlite3.c.xz"),
+                 Path("tools/git_build.rv"),
+                 *(p.relative_to(ROOT) for p in contract_coverage.prepare_libgit2.inputs(ROOT)),
                  *(p.relative_to(ROOT) for p in sorted((ROOT / "tools/native").glob("*.rv")))]
     assert Path("tools/native/lower.rv") in generator
     for path in generator:
@@ -2598,7 +2604,10 @@ impl<T: Writer> Writer for Buffer<T> {
     board_helpers = {"core/arduino/avr_settings.rv/" + name
                      for name in contract_coverage.definitions(frozen / "core/arduino/avr_settings.rv")}
     assert archive_helpers and len(board_helpers) == 9
-    assert set(adapters["library"]["untouched"]) == archive_helpers | board_helpers | recipe
+    git_helpers = {"core/git/git_build.rv/" + name
+                   for name in contract_coverage.definitions(frozen / "core/git/git_build.rv")}
+    assert git_helpers and git_helpers <= set(adapters["sources"]["missing"])
+    assert set(adapters["library"]["untouched"]) == archive_helpers | board_helpers | recipe | git_helpers
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.

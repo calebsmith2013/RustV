@@ -4201,7 +4201,7 @@ registration alone still leaves them missing from execution counts.
 and uses the local HTTPS fixture. Only its child sees `SSL_CERT_FILE`.
 `tests/contracts/git_system_device.rv` includes the lowered `ready` body in
 separate modules to isolate its cached results, including failures. The
-optional linked check needs the Linux libgit2 1.9 shared library.
+optional linked check needs the Linux libgit2 1.9 shared library. Run `python3 tools/contracts.py stdlib.git_build --stage 2 --sdk-coverage` to measure the offline build recipe and `python3 tests/sdk/vendor_sources.py` to check its archive and patched source pins. Run `python3 tests/sdk/git_layout.py` against the actual prepared headers.
 The SQLite fixture measures the standalone SQL text copy token even when
 there is no system library. Lower the real command SDK driver for the linked
 test, overwrite the parameter before stepping and check empty strings and

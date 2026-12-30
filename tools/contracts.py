@@ -19,6 +19,7 @@ import tempfile
 import time
 
 import contract_coverage
+import prepare_libgit2
 import contract_sites
 import contract_kernels
 import contract_adapters
@@ -52,6 +53,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.watch_queue": ("fs",),
     "stdlib.fs_stream": ("fs",),
     "stdlib.net_tls": ("net",),
+    "stdlib.git_build": ("git",),
     contract_adapters.GIT_EXPORTS: ("git",),
     contract_adapters.FILE_WORKERS: ("encoding",),
     contract_adapters.TEXTURE: ("raster",),
@@ -177,6 +179,7 @@ TARGET_SOURCES = {
     "stdlib.library_archive": ("library_archive",),
     # The engine recipe runs before the SDK exists. Its direct trials
     # exercise the same source as the native build adapter.
+    "stdlib.git_build": ("git_build",),
     "stdlib.sqlite": ("native_tools", "sqlite_build"),
 }
 # Link pure sources for helpers which normally run behind platform
@@ -414,6 +417,8 @@ def snapshot_files(root):
     yield root / "bootstrap/native_build.rs"
     yield root / "tools/sqlite_build.rv"
     yield root / "tools/native_archive.rv"
+    yield root / "tools/git_build.rv"
+    yield from prepare_libgit2.inputs(root)
     yield root / "stdlib/sqlite_driver/sqlite3.c.xz"
     yield from (root / "tests/contracts").rglob("*.rv")
     for name in contract_winhttp.ANDROID_JAVA:

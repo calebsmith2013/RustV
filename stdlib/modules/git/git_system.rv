@@ -4,12 +4,11 @@ use rust native;
 // Only the driver owns handles. Borrowed names, entries and errors never
 // outlive the producing call or handle. This ABI uses 20-byte git_oid.
 use std::ffi::{c_char, c_int, c_uint, c_void};
-#[cfg(rustv_system_git)]
 use std::sync::OnceLock;
 
+// The bundled engine initializes the linked SSH and TLS backends.
 // One process-wide reference keeps the engine alive until the last worker
 // exits. Reject a different layout or a build lacking thread support.
-#[cfg(rustv_system_git)]
 pub fn ready() -> bool {
     static READY: OnceLock<bool> = OnceLock::new();
     *READY.get_or_init(|| unsafe {
@@ -20,7 +19,6 @@ pub fn ready() -> bool {
     })
 }
 
-#[cfg(rustv_system_git)]
 const THREADS: c_int = 1;
 pub type git_object_t = c_int;
 
@@ -280,13 +278,10 @@ unsafe extern "C" {
     // Borrow the current thread's latest engine diagnostic.
     pub fn git_error_last() -> *const git_error;
     // Read the capabilities of the linked library.
-    #[cfg(rustv_system_git)]
     pub fn git_libgit2_features() -> c_int;
     // Acquire the driver's process-wide engine reference.
-    #[cfg(rustv_system_git)]
     pub fn git_libgit2_init() -> c_int;
     // Read the version before passing any layout-dependent argument.
-    #[cfg(rustv_system_git)]
     pub fn git_libgit2_version(*mut c_int major, *mut c_int minor, *mut c_int rev) -> c_int;
     // Release the owned object handle.
     pub fn git_object_free(*mut git_object object);

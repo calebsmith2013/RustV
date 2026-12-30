@@ -1,0 +1,9 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The full SDK carries the verified engine in this archive. Its private
+// declarations are also used by the Linux system provider.
+#[allow(non_camel_case_types)]
+mod engine {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_system.rs"));
+}
+pub use engine::*;

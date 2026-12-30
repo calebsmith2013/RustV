@@ -1,0 +1,15 @@
+[package]
+name = "rustv_git"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+build = "../../bootstrap/native_build.rs"
+links = "rustv_git"
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_system_git)'] }

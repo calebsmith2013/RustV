@@ -256,7 +256,7 @@ fn checkout_options(bool public_https) -> ffi::git_checkout_options {
     options.version = ffi::GIT_CHECKOUT_OPTIONS_VERSION;
     options.checkout_strategy = ffi::GIT_CHECKOUT_SAFE as u32;
     let (directory, file) = rustv::rv__checkout_modes(public_https,
-        is_some(option_env!("RUSTV_LIBGIT2_WORKTREE_MODES")));
+        !cfg!(rustv_system_git));
     options.dir_mode = directory as u32;
     options.file_mode = file as u32;
     options

@@ -169,9 +169,9 @@ def check_record_artifacts(records, dependencies):
                 raise ValueError(f"unexpected Serde artifact in direct SDK: {name}")
 
 
-def collect_cargo(cmd, env, stage, patched=None, host=None):
+def collect_cargo(cmd, env, stage, host=None):
     libraries = set(LIBRARIES) | {"gitbox_storage"}
-    saw_patch = False
+    saw_git = False
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, env=env) as child:
         for line in child.stdout:
             record = json.loads(line)
@@ -181,10 +181,10 @@ def collect_cargo(cmd, env, stage, patched=None, host=None):
             if host is not None:
                 host.collect(record)
             name = target["name"]
-            if name == "libgit2_sys" and patched is not None:
-                if Path(target["src_path"]).resolve() != patched / "lib.rs":
-                    raise ValueError("Cargo used an unpatched libgit2")
-                saw_patch = True
+            if name == "rustv_git":
+                if Path(record["manifest_path"]).resolve() != ROOT / "stdlib/git_driver/Cargo.toml":
+                    raise ValueError("Cargo used an unexpected Git driver")
+                saw_git = True
             for artifact in map(Path, record["filenames"]):
                 if artifact.suffix == ".rlib" and name in libraries:
                     libdir = stage / "packages" if name == "gitbox_storage" else stage
@@ -195,8 +195,8 @@ def collect_cargo(cmd, env, stage, patched=None, host=None):
                     copy(artifact, stage / "stdlib-deps" / installed)
         if child.wait():
             raise subprocess.CalledProcessError(child.returncode, cmd)
-    if patched and not saw_patch:
-        raise ValueError("Cargo did not report the patched SDK libgit2")
+    if host is not None and not saw_git:
+        raise ValueError("Cargo did not report the SDK Git driver")
     if host is not None:
         (stage / "packages/host-libraries.txt").write_text(host.manifest(), encoding="utf-8")
 
@@ -208,6 +208,9 @@ def generate_native(work, translate, profile, prepare_importer):
         build_portable_sdk.generate_runtime(translate, prepare_importer)
         return
     build_portable_sdk.generate_library(work, translate, prepare_importer=prepare_importer)
+    translate("rustv_git", [ROOT / "stdlib/git_driver/lib.rv"], "project", "lower")
+    translate("rustv_git_build", [ROOT / "tools/git_build.rv"], "project", "lower")
+    translate("git_build", [core_source("native_tools"), core_source("git_build")], "emit-sync", "--inline")
     translate("audio", [core_source("audio"), core_source("audio_device")], "emit-sync")
     for package in ("audio", "audio_device"):
         translate("rustv_" + package, [ROOT / "stdlib" / package / "lib.rv"], "project", "lower")
@@ -248,8 +251,7 @@ def native_build(stage, work, target, profile, compiler, version, records="direc
     seed = work / ("rustv0" + exe)
     common = [compiler, "--edition=2021"]
     subprocess.run([*common, ROOT / "bootstrap/compiler.rs", "-o", seed], check=True)
-    env = {**os.environ, "RUSTC": str(compiler), "RUSTV_LIBGIT2_WORKTREE_MODES": "1"}
-    env.pop("LIBGIT2_NO_VENDOR", None)
+    env = {**os.environ, "RUSTC": str(compiler)}
 
     def prepare_importer():
         subprocess.run(["cargo", "build", "--locked", "--release", "--manifest-path",
@@ -263,19 +265,18 @@ def native_build(stage, work, target, profile, compiler, version, records="direc
                     "-o", stage / ("rustv1" + exe)], check=True, env=env)
     cargo = ["cargo", "build", "--locked", "--manifest-path", ROOT / "stdlib/Cargo.toml",
              "--target-dir", work / "cargo", "--message-format=json-render-diagnostics"]
-    patched = None
     host = None
     if profile == "gitbox":
-        patched, sources = prepare(ROOT, work)
+        _, sources = prepare(ROOT, work)
         for source in sources:
             copy(source, stage / source.relative_to(work))
-        cargo.extend(["--workspace", "--config", "paths=" + json.dumps([str(patched)])])
+        cargo.append("--workspace")
         host = HostLibraries(records == "direct")
         if host.direct:
             cargo.extend(DIRECT_FEATURES)
     else:
         cargo.extend(["-p", "rustv_std"])
-    collect_cargo(cargo, env, stage, patched, host)
+    collect_cargo(cargo, env, stage, host)
     if profile == "gitbox":
         subprocess.run([*common, "-Aunused", "-Anonstandard_style", "--crate-type=rlib",
                         "--crate-name", "rustv_lantern", "--extern", f"rustv_std={stage / 'librustv_std.rlib'}",

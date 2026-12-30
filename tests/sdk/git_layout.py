@@ -33,10 +33,13 @@ def main():
     args = parser.parse_args()
     include = args.include
     if include is None:
-        headers = list((ROOT / "build/registry").glob("libgit2-sys-*/libgit2/include/git2.h"))
-        if len(headers) != 1:
+        pin = ROOT / "build/git_engine.id"
+        if not pin.is_file():
             parser.error("build the full SDK or select a header directory with --include")
-        include = headers[0].parent
+        key = pin.read_text(encoding="ascii").strip()
+        if not re.fullmatch("[a-f0-9]{64}", key):
+            parser.error("invalid Git engine source ID")
+        include = ROOT / "build/git-engine" / key / "libgit2/include"
     if not (include / "git2.h").is_file():
         parser.error(f"missing {include / 'git2.h'}")
     source = (ROOT / "stdlib/modules/git/git_system.rv").read_text(encoding="utf-8")

@@ -1,7 +1,7 @@
 [workspace]
 # These SDK sources are independent repositories with their own lockfiles.
 exclude = ["lantern", "rustv-sdl"]
-members = ["modules", "audio", "audio_device", "host_url", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
+members = ["modules", "audio", "audio_device", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
 resolver = "2"
 
 [package]

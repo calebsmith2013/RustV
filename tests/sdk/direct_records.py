@@ -20,6 +20,12 @@ for entry in FILES:
 assert not list((SDK / "stdlib-deps").glob("*serde*"))
 assert not any(entry.startswith("stdlib-deps/") and "tokio" in entry for entry in FILES)
 assert any("libgitbox_storage.rlib" in entry for entry in FILES)
+assert any(Path(entry).name == "librustv_git.rlib" for entry in FILES)
+assert not any(Path(entry).name.startswith(("liblibgit2_sys", "liblibssh2_sys", "liblibz_sys", "libopenssl_sys"))
+               for entry in FILES)
+for file in ("libgit2.tar.xz", "libssh2.tar.xz", "zlib.tar.xz", "libgit2-worktree-mode.patch",
+             "libgit2-known-hosts.patch", "libgit2-COPYING", "libssh2-COPYING", "zlib-LICENSE", "NOTICE.txt", "SHA256SUMS"):
+    assert (ROOT / "build/sources/git-engine" / file).is_file(), file
 assert any(Path(entry).name == "librustv_sqlite.rlib" for entry in FILES)
 assert not any("liblibsqlite3_sys-" in entry for entry in FILES)
 assert not any("librusqlite-" in entry for entry in FILES)

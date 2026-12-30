@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_git_build_sources() -> result<unit> {
+    trials(|n| {
+        let file = "file"+int_text(n)+".c";
+        let files = |dir| [file,"pcre2_fuzzsupport.c"];
+        test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
+        test.equal(_git_build_directories("zlib",true),["zlib"]);
+        test.equal(_git_build_sources("zlib","windows",files),["zlib/"+file]);
+        test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
+        for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
+                                      ("windows","win32","win32")] {
+            let sources = _git_build_sources("git",os,files);
+            test.equal(list_len(sources),14);
+            test.equal(sources[0],"libgit2/src/libgit2/"+file);
+            test.equal(sources[7],"libgit2/src/util/"+folder+"/"+file);
+            test.equal(sources[10],"libgit2/src/util/hash/collisiondetect.c");
+            test.equal(sources[13],"libgit2/src/util/hash/"+provider+".c");
+        }
+        test.equal(_git_build_includes("zlib"),["zlib"]);
+        test.equal(_git_build_includes("ssh"),["libssh2/include","libssh2/src","zlib"]);
+        test.equal(list_contains(_git_build_includes("git"),"libgit2/deps/llhttp"),true);
+        ok(())
+    })
+}
+
+fn test_git_build_platforms() -> result<unit> {
+    trials(|n| {
+        for (os,tls,digest) in [("linux","GIT_OPENSSL","GIT_SHA256_OPENSSL"),
+                ("macos","GIT_SECURE_TRANSPORT","GIT_SHA256_COMMON_CRYPTO"),
+                ("windows","GIT_WINHTTP","GIT_SHA256_WIN32")] {
+            let wide = n%2==0;
+            let flags = _git_build_features(os,wide);
+            for feature in ["GIT_THREADS","GIT_HTTPS","GIT_SSH_LIBSSH2","GIT_SHA1_COLLISIONDETECT",
+                            "GIT_USE_NSEC",tls,digest] {
+                test.equal(list_contains(flags,feature),true);
+            }
+            test.equal(list_contains(flags,"GIT_ARCH_64"),wide);
+            test.equal(list_contains(flags,"GIT_ARCH_32"),!wide);
+            test.equal(list_contains(flags,"GIT_EXPERIMENTAL_SHA256"),false);
+            test.equal(list_contains(flags,"GIT_IO_WSAPOLL"),os=="windows");
+            test.equal(list_contains(flags,"GIT_IO_POLL"),os!="windows");
+            test.equal(list_contains(flags,"GIT_USE_ICONV"),os=="macos");
+            test.equal(list_contains(flags,"GIT_USE_STAT_MTIMESPEC"),os=="macos");
+        }
+        test.equal(list_contains(_git_build_features("android",true),"GIT_USE_NSEC"),false);
+        test.equal(_git_build_links("linux"),["ssl","crypto"]);
+        test.equal(list_contains(_git_build_links("macos"),"framework=Security"),true);
+        test.equal(list_contains(_git_build_links("windows"),"winhttp"),true);
+        test.equal(list_contains(_git_build_links("windows"),"ssl"),false);
+        ok(())
+    })
+}
+
+fn test_git_build_options() -> result<unit> {
+    trials(|n| {
+        let debug = n%2==0;
+        let flags = _git_build_defines("linux",false);
+        for flag in ["PCRE2_STATIC","SUPPORT_UNICODE=1","HEAP_LIMIT=20000000","PCRE2_CODE_UNIT_WIDTH=8",
+                     "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\""] {
+            test.equal(list_contains(flags,flag),true);
+        }
+        for platform in ["solaris","illumos"] {
+            test.equal(list_contains(_git_build_defines(platform,false),"__EXTENSIONS__"),true);
+        }
+        let ssh = _git_build_ssh(false,debug);
+        test.equal(list_contains(ssh,"LIBSSH2_OPENSSL"),true);
+        test.equal(list_contains(ssh,"LIBSSH2DEBUG"),debug);
+        test.equal(list_contains(ssh,"LIBSSH2_HAVE_ZLIB"),true);
+        test.equal(list_contains(_git_build_ssh(true,false),"LIBSSH2_WINCNG"),true);
+        let linux = _git_build_options("git","linux",false,false,false);
+        test.equal(list_contains(linux,"-fPIC"),true);
+        test.equal(list_contains(linux,"-DPCRE2_STATIC"),true);
+        let win = _git_build_options("git","windows",true,true,false);
+        test.equal(list_contains(win,"/MT"),true);
+        test.equal(list_contains(win,"/D_CRT_SECURE_NO_WARNINGS"),true);
+        let gnu = _git_build_options("git","windows",false,false,false);
+        test.equal(list_contains(gnu,"-D__USE_MINGW_ANSI_STDIO=1"),true);
+        test.equal(list_contains(gnu,"-fPIC"),false);
+        let msvc = _git_build_options("ssh","windows",true,false,debug);
+        test.equal(list_contains(msvc,"/MD"),true);
+        test.equal(list_contains(msvc,"/DLIBSSH2_WINCNG"),true);
+        let z = _git_build_options("zlib","linux",false,false,false);
+        test.equal(list_contains(z,"-D_LARGEFILE64_SOURCE"),true);
+        let zip = _git_build_options("zlib","windows",true,false,false);
+        test.equal(list_contains(zip,"/DSTDC"),true);
+        test.equal(list_contains(zip,"/D_LARGEFILE64_SOURCE"),false);
+        let count = n%33;
+        let (library,objects,args) = _git_build_outputs(count,debug);
+        test.equal(list_len(objects),count);
+        test.equal(list_len(args),count+2);
+        test.equal(args[0],if debug { "/nologo" } else { "crs" });
+        test.equal(args[1],if debug { "/OUT:"+library } else { library });
+        for i in 0..count {
+            test.equal(objects[i],"g"+int_text(i)+if debug { ".obj" } else { ".o" });
+            test.equal(args[i+2],objects[i]);
+        }
+        ok(())
+    })
+}

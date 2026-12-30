@@ -2,6 +2,7 @@
 tools/patches/*.patch -text -whitespace
 stdlib/vendor/*.crate binary
 stdlib/sqlite_driver/*.xz binary
+stdlib/git_driver/*.tar.xz binary
 # This upstream license is byte-for-byte part of the RustV-SDL source pin.
 stdlib/sdl/LICENSE.txt -text -whitespace
 # Verify the same projected Rust bytes on Windows and Unix.

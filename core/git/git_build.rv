@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build the pinned Git, SSH and compression sources for the target SDK.
+// Keep all feature selection here, including cross builds from another OS.
+
+// Select platform files explicitly. The named directories contain only
+// library sources except for the PCRE2 fuzz harness filtered below.
+fn _git_build_directories(text group, bool windows) -> list<text> {
+    if group=="zlib" { return ["zlib"]; }
+    if group=="ssh" { return ["libssh2/src"]; }
+    ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
+     "libgit2/src/libgit2/streams","libgit2/deps/llhttp","libgit2/deps/xdiff",
+     "libgit2/deps/pcre2",if windows { "libgit2/src/util/win32" } else { "libgit2/src/util/unix" }]
+}
+
+// A source is a pair of relative paths. The host reads each requested
+// directory in raw name order and supplies just regular C files.
+fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
+    let mut selected = list<text>();
+    for directory in _git_build_directories(group,system=="windows") {
+        for file in files(directory) {
+            if file!="pcre2_fuzzsupport.c" { push(selected,directory+"/"+file); }
+        }
+    }
+    if group=="git" {
+        let util = "libgit2/src/util/";
+        push(selected,util+"allocators/failalloc.c");
+        push(selected,util+"allocators/stdalloc.c");
+        push(selected,util+"hash/collisiondetect.c");
+        push(selected,util+"hash/sha1dc/sha1.c");
+        push(selected,util+"hash/sha1dc/ubc_check.c");
+        let platform = if system=="windows" { "win32" } else if system=="macos" { "common_crypto" } else { "openssl" };
+        push(selected,util+"hash/"+platform+".c");
+    }
+    selected
+}
+
+// Include directories are relative to the verified engine sources.
+// Generated headers take precedence over every packaged directory.
+fn _git_build_includes(text group) -> list<text> {
+    if group=="zlib" { return ["zlib"]; }
+    if group=="ssh" { return ["libssh2/include","libssh2/src","zlib"]; }
+    ["libgit2/include","libgit2/src/libgit2","libgit2/src/util",
+     "libgit2/deps/llhttp","libgit2/deps/xdiff","libgit2/deps/pcre2","libssh2/include","zlib"]
+}
+
+// libgit2 tests these names in git2_features.h. Keep the standard
+// 20-byte object layout and the engine's collision detection provider.
+fn _git_build_features(text system, bool wide) -> list<text> {
+    let windows = system=="windows";
+    let apple = system=="macos";
+    let mut flags = ["GIT_THREADS","GIT_TRACE","GIT_HTTPPARSER_BUILTIN",
+        "GIT_SSH","GIT_SSH_LIBSSH2","GIT_SSH_LIBSSH2_MEMORY_CREDENTIALS","GIT_HTTPS",
+        "GIT_SHA1_COLLISIONDETECT",if wide { "GIT_ARCH_64" } else { "GIT_ARCH_32" },
+        if apple { "GIT_USE_STAT_MTIMESPEC" } else { "GIT_USE_STAT_MTIM" }];
+    if system!="android" { push(flags,"GIT_USE_NSEC"); }
+    if windows { push(flags,"GIT_IO_WSAPOLL"); }
+    else {
+        push(flags,"GIT_IO_POLL");
+        push(flags,"GIT_IO_SELECT");
+    }
+    if windows {
+        push(flags,"GIT_WINHTTP");
+        push(flags,"GIT_SHA256_WIN32");
+    } else if apple {
+        push(flags,"GIT_SECURE_TRANSPORT");
+        push(flags,"GIT_SHA256_COMMON_CRYPTO");
+        push(flags,"GIT_USE_ICONV");
+    } else {
+        push(flags,"GIT_OPENSSL");
+        push(flags,"GIT_SHA256_OPENSSL");
+    }
+    flags
+}
+
+// Compile the same PCRE2 dialect and bounded match settings on every SDK.
+fn _git_build_defines(text system, bool msvc) -> list<text> {
+    let mut flags = ["GIT_REGEX_BUILTIN=1","PCRE2_STATIC","PCRE2_EXPORT=","PCRE2_EXP_DECL=",
+        "PCRE2_EXP_DEFN=","PCRE2_CODE_UNIT_WIDTH=8","SUPPORT_PCRE2_8=1","SUPPORT_UNICODE=1",
+        "LINK_SIZE=2","HEAP_LIMIT=20000000","MATCH_LIMIT=10000000","MATCH_LIMIT_DEPTH=MATCH_LIMIT",
+        "MAX_VARLOOKBEHIND=255","NEWLINE_DEFAULT=2","PARENS_NEST_LIMIT=250","MAX_NAME_SIZE=128",
+        "MAX_NAME_COUNT=10000","SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\"",
+        "SHA1DC_CUSTOM_INCLUDE_UBC_CHECK_C=\"common.h\""];
+    if system=="windows" {
+        push(flags,"STRSAFE_NO_DEPRECATE");
+        push(flags,"WIN32");
+        push(flags,"_WIN32_WINNT=0x0600");
+        if msvc {
+            push(flags,"_CRT_SECURE_NO_DEPRECATE");
+            push(flags,"_CRT_SECURE_NO_WARNINGS");
+        } else { push(flags,"__USE_MINGW_ANSI_STDIO=1"); }
+    }
+    if system=="solaris" || system=="illumos" {
+        push(flags,"_POSIX_C_SOURCE=200112L");
+        push(flags,"__EXTENSIONS__");
+    }
+    flags
+}
+
+// The SSH transport uses the platform provider and the same zlib API as
+// the repository engine. Include the agent and in-memory credential paths.
+fn _git_build_ssh(bool windows, bool debug) -> list<text> {
+    let mut flags = ["HAVE_LONGLONG","LIBSSH2_DH_GEX_NEW","LIBSSH2_HAVE_ZLIB"];
+    if debug { push(flags,"LIBSSH2DEBUG"); }
+    if windows {
+        push(flags,"LIBSSH2_WIN32");
+        push(flags,"LIBSSH2_WINCNG");
+    } else {
+        for name in ["HAVE_SNPRINTF","HAVE_UNISTD_H","HAVE_INTTYPES_H","HAVE_STDLIB_H","HAVE_SYS_SELECT_H",
+                "HAVE_SYS_SOCKET_H","HAVE_SYS_IOCTL_H","HAVE_SYS_TIME_H","HAVE_SYS_UN_H","HAVE_O_NONBLOCK",
+                "LIBSSH2_OPENSSL","HAVE_LIBCRYPT32","HAVE_EVP_AES_128_CTR","HAVE_POLL","HAVE_GETTIMEOFDAY"] {
+            push(flags,name);
+        }
+    }
+    flags
+}
+
+// Do not export symbols from the embedded providers on Unix. Honor the
+// target's C runtime choice even when the SDK is built by a different host.
+fn _git_build_options(text group, text system, bool msvc, bool static_crt, bool debug) -> list<text> {
+    let windows = system=="windows";
+    let mut args = if msvc {
+        ["/nologo","/c","/O2","/w",if static_crt { "/MT" } else { "/MD" }]
+    } else { ["-c","-O2","-w","-ffunction-sections","-fdata-sections"] };
+    if !windows {
+        push(args,"-fPIC");
+        push(args,"-fvisibility=hidden");
+    }
+    let defines = if group=="git" { _git_build_defines(system,msvc) }
+        else if group=="ssh" { _git_build_ssh(windows,debug) }
+        else if windows { ["STDC"] } else { ["STDC","_LARGEFILE64_SOURCE"] };
+    let prefix = if msvc { "/D" } else { "-D" };
+    for name in defines { push(args,prefix+name); }
+    args
+}
+
+// Use distinct, short object names even when two directories contain a
+// file with the same name. Archive members and command lines stay portable.
+fn _git_build_outputs(int count, bool msvc) -> (text,list<text>,list<text>) {
+    let library = if msvc { "rustv_git.lib" } else { "librustv_git.a" };
+    let mut args = if msvc { ["/nologo","/OUT:"+library] } else { ["crs",library] };
+    let mut objects = list<text>();
+    let suffix = if msvc { ".obj" } else { ".o" };
+    for i in 0..count {
+        let name = "g"+int_text(i)+suffix;
+        push(objects,name);
+        push(args,name);
+    }
+    (library,objects,args)
+}
+
+// SSH uses OpenSSL on macOS while Git HTTPS uses Secure Transport.
+fn _git_build_links(text system) -> list<text> {
+    if system=="windows" {
+        return ["winhttp","rpcrt4","ole32","crypt32","secur32","advapi32","bcrypt","user32","ntdll","ws2_32"];
+    }
+    if system=="macos" {
+        return ["ssl","crypto","iconv","framework=Security","framework=CoreFoundation"];
+    }
+    ["ssl","crypto"]
+}

@@ -198,6 +198,12 @@ def source_inputs():
         callbacks = {"host_canvas", "host_engine"}
 
         def record(name, sources, *options):
+            if name == "git_build":
+                assert sources == [ROOT / "core/system/native_tools.rv", ROOT / "core/git/git_build.rv"]
+                assert options == ("emit-sync", "--inline")
+            if name in ("rustv_git_build", "rustv_git"):
+                assert options == ("project", "lower")
+                assert sources == [ROOT / ("tools/git_build.rv" if name == "rustv_git_build" else "stdlib/git_driver/lib.rv")]
             if name == "sqlite_build":
                 assert sources == [ROOT / "core/system/native_tools.rv", ROOT / "core/database/sqlite_build.rv"]
                 assert options == ("emit-sync", "--inline")
@@ -262,6 +268,7 @@ def source_inputs():
         generated.clear()
         package_native_sdk.generate_native(work, record, "gitbox", prepare_importer)
         assert (work / "sqlite3.c").is_file()
+        assert {"rustv_git", "git_build", "rustv_git_build"} <= generated
         required = native | {Path(output).stem for output in support.split()}
         storage = ROOT / "ports/gitbox/storage"
         assert not list(storage.rglob("*.rs"))

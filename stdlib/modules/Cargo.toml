@@ -38,7 +38,7 @@ full = [
     # Expose RawValue to existing native Rust hosts. Storage no longer uses it.
     "serde_json?/raw_value",
     "graphics",
-    "dep:libgit2-sys", "dep:rustv_zstd",
+    "dep:rustv_git", "dep:rustv_zstd",
 ]
 
 [dependencies]
@@ -54,4 +54,4 @@ rustls = { version = "=0.23.49", default-features = false, features = ["std", "p
 serde = { version = "1", optional = true, features = ["derive"] }
 # Only native Rust hosts exchange serde_json::Value. The SDK codec is RustV.
 serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
-libgit2-sys = { version = "=0.18.8", default-features = false, features = ["vendored", "https", "ssh"], optional = true }
+rustv_git = { path = "../git_driver", optional = true }

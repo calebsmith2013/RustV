@@ -134,10 +134,7 @@ pub mod document {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_document.rs"));
 }
 #[cfg(feature = "full")]
-#[allow(non_camel_case_types)]
-mod git_system {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_system.rs"));
-}
+use rustv_git as git_system;
 #[cfg(feature = "full")]
 pub mod git {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git.rs"));
