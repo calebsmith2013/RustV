@@ -53,12 +53,33 @@ impl Inputs {
             let Some(("fn", [args @ .., _])) = graph.parts(id) else {
                 unreachable!()
             };
-            let mut budget = 256;
-            let inputs = args
-                .iter()
-                .map(|&ty| model.input_hint(graph, links, ty, synchronous, &mut budget))
-                .collect();
-            self.resolved.push(signature(patterns, inputs, tupled));
+            #[cfg(rv_scanner)]
+            {
+                use super::super::scanner::{rv_closure_inputs, rv_closure_signature, rv_ClosureShape, RvList};
+                let inputs = rv_closure_inputs(
+                    RvList::new(args.to_vec()), synchronous, 256, model.catalog().clone(),
+                    |id| {
+                        let id = root(links, id);
+                        let (name, fields) = graph.parts(id)?;
+                        Some(rv_ClosureShape {
+                            p_root: id, p_name: name.into(), p_count: fields.len() as u64,
+                            p_parameter: graph.parameter_name(id).map(str::to_owned),
+                        })
+                    },
+                    |id, i| graph.parts(id).unwrap().1[i as usize],
+                    |name| standard::fields(&name).is_some(),
+                );
+                self.resolved.push(rv_closure_signature(RvList::new(patterns), inputs, tupled));
+            }
+            #[cfg(not(rv_scanner))]
+            {
+                let mut budget = 256;
+                let inputs = args
+                    .iter()
+                    .map(|&ty| model.input_hint(graph, links, ty, synchronous, &mut budget))
+                    .collect();
+                self.resolved.push(signature(patterns, inputs, tupled));
+            }
         }
     }
 
@@ -97,14 +118,8 @@ impl Inputs {
     }
 }
 
+#[cfg(not(rv_scanner))]
 impl Model {
-    fn input_declared(&self, name: &str) -> bool {
-        #[cfg(rv_scanner)]
-        { super::super::scanner::rv_catalog_declared(self.catalog().clone(), name.into()) }
-        #[cfg(not(rv_scanner))]
-        { self.records.contains_key(name) || self.enums.contains(name) }
-    }
-
     fn input_hint(
         &self,
         graph: &Graph,
@@ -134,7 +149,7 @@ impl Model {
             } else {
                 format!("rv_{param}")
             }
-        } else if self.input_declared(name) {
+        } else if self.records.contains_key(name) || self.enums.contains(name) {
             format!("rv_{name}")
         } else if name.parse::<u32>().is_ok() {
             return name.to_owned();
@@ -155,9 +170,6 @@ impl Model {
         input(name, known, parts, synchronous)
     }
 }
-
-#[cfg(rv_scanner)]
-use super::super::scanner::{closure_input as input, closure_signature as signature};
 
 #[cfg(not(rv_scanner))]
 fn signature(patterns: Vec<String>, inputs: Vec<String>, tupled: bool) -> String {

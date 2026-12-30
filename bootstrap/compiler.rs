@@ -2361,14 +2361,6 @@ mod scanner {
         answer
     }
 
-    pub(super) fn closure_input(name: &str, known: String, fields: Vec<String>, synchronous: bool) -> String {
-        rv_closure_input(name.to_owned(), known, RvList::new(fields), synchronous)
-    }
-
-    pub(super) fn closure_signature(patterns: Vec<String>, inputs: Vec<String>, tupled: bool) -> String {
-        rv_closure_signature(RvList::new(patterns), RvList::new(inputs), tupled)
-    }
-
     pub(super) fn reference_slots(slots: &[super::signatures::CallbackSlot]) -> RvList<(u64, u64, bool)> {
         RvList::new(slots.iter().map(|s| (s.position as u64, s.arity as u64, s.writable)).collect())
     }

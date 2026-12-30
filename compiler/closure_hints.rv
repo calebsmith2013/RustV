@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A solved term can have many uses. Request its fields only after the
+// arity fits the remaining budget for this entire closure signature.
+use std text as utf8;
+struct ClosureShape(int root, text name, int count, option<text> parameter);
+eq enum ClosurePath { Finished(text), Apply(text) }
+enum ClosureVisit { Visit(int), Finish(text,text,int) }
+
+// Parameters shadow local types. An unresolved associated type has no
+// printable backend path yet. Keep the structure around that hole.
+fn closure_owner(text name, option<text> parameter, TypeCatalog catalog,
+                 fn(text) -> bool exported) -> ClosurePath {
+    if let some(label) = parameter {
+        if label=="Self" { return ClosurePath::Apply(label); }
+        if text_contains(label,"::") { return ClosurePath::Finished("_"); }
+        return ClosurePath::Apply("rv_"+label);
+    }
+    if catalog_declared(catalog,name) { return ClosurePath::Apply("rv_"+name); }
+    if shape_length(name) { return ClosurePath::Finished(name); }
+    if !exported(name) { return ClosurePath::Apply(""); }
+    let ok(parts) = utf8.split_once(name,".") else { return ClosurePath::Finished("_"); };
+    match parts[0] {
+        "parquet" { ClosurePath::Apply("rustv_parquet::"+parts[1]) }
+        "lantern" { ClosurePath::Apply("lantern::rv_"+parts[1]) }
+        _ { ClosurePath::Apply("rustv_modules::"+parts[0]+"::"+parts[1]) }
+    }
+}
+
+fn closure_inputs(list<int> arguments, bool synchronous, mut int budget, TypeCatalog catalog,
+                  fn(int) -> option<ClosureShape> inspect, fn(int,int) -> int child,
+                  fn(text) -> bool exported) -> list<text> {
+    let mut values = list<text>();
+    let mut work = list<ClosureVisit>();
+    for argument in arguments {
+        push(work,ClosureVisit::Visit(argument));
+        while let some(task) = list_pop(work) {
+            match task {
+                ClosureVisit::Visit(id) {
+                    if budget==0 { push(values,"_"); continue; }
+                    budget-=1;
+                    let some(node) = inspect(id) else { push(values,"_"); continue; };
+                    if node.name=="?" || node.count>budget { push(values,"_"); continue; }
+                    match closure_owner(node.name,node.parameter,catalog,exported) {
+                        ClosurePath::Finished(code) { push(values,code); }
+                        ClosurePath::Apply(owner) {
+                            push(work,ClosureVisit::Finish(node.name,owner,list_len(values)));
+                            let mut i=node.count;
+                            while i>0 {
+                                i-=1;
+                                push(work,ClosureVisit::Visit(child(node.root,i)));
+                            }
+                        }
+                    }
+                }
+                ClosureVisit::Finish(name,owner,first) {
+                    let code = closure_input(name,owner,values[first..],synchronous);
+                    list_truncate(values,first);
+                    push(values,code);
+                }
+            }
+        }
+    }
+    values
+}

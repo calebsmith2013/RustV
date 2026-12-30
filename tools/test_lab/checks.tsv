@@ -531,6 +531,7 @@ Integrity	compiler.calls	test_compiler_arguments	compiler.argument_steps compile
 Input	compiler.calls	test_compiler_callbacks	compiler.callback_once compiler.callback_value compiler.closure_signature	Reject incomplete or repeated callback uses and end positions and format only the requested parameters
 Input	compiler.calls	test_compiler_method_dispatch	compiler.select_method compiler.check_method compiler.method_expression compiler.method_input compiler.method_receiver	Reject wrong arity and out-of-range slots and keep unresolved receivers separate from known parameter types
 Limits	compiler.calls	test_compiler_invocations	compiler.fits_integer compiler.plan_call	Distinguish signed and unsigned sources and allow widening only into a suitable larger type
+Limits	compiler.calls	test_closure_inputs	compiler.closure_inputs compiler.closure_owner	Render solved closure hints in parameter order, retaining holes and sharing the expansion limit across all arguments
 Integrity	compiler.calls	test_compiler_callbacks_and_fallbacks	compiler.closure_input compiler.closure_signature	Keep element types and argument order in closure input types and annotations
 Input	compiler.calls	test_compiler_callback_sources	compiler.callback_value compiler.closure_input compiler.reference_arguments	Distinguish stored closures and call results and preserve the declared arity when lowering references
 Input	compiler.types	test_compiler_identifier_spelling	compiler.identifier_spelling	Reject a leading digit, trailing whitespace or a path separator without excluding a numeric suffix
