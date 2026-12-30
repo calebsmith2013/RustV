@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compiler tokens arrive with parenthesized and bracketed types intact.
+// Attributes and the optional drop body are isolated by the token bridge.
+struct _PinField(text notes, text access, text name, text type_name, bool pinned);
+struct _PinShape(text name, text notes, bool braces, list<_PinField> fields);
+struct _PinParameters(text declaration, text arguments, text bounds, int end);
+struct _PinType(text marks, text access, text name, _PinParameters params, bool variants,
+    list<_PinShape> rows, text mutable_name, text shared_name, text replace_name,
+    bool fixed, text drop_arg, text drop_body);
+
+// Empty text marks the end. A token supplied by the compiler is nonempty.
+fn _pin_word(list<text> words, int at) -> text {
+    if at >= list_len(words) { return ""; }
+    words[at]
+}
+
+// Keep bound and type arguments together. A comma in Result<A,B>
+// must not terminate either a generic parameter or a field.
+fn _pin_part(list<text> words, int start, text stop) -> result<(text,int)> {
+    let mut depth = 0;
+    let mut at = start;
+    let mut parts = list<text>();
+    while at < list_len(words) {
+        let word = words[at];
+        if depth==0 && (word==stop || word==",") { break; }
+        if word=="{" || word=="}" || word=="!" || word=="Self" || word=="#" {
+            return err("unsupported pin projection type");
+        }
+        if word=="<" { depth+=1; }
+        if word==">" {
+            if depth==0 { return err("unexpected > in pin projection type"); }
+            depth-=1;
+        }
+        push(parts,word);
+        at+=1;
+    }
+    if at==start || depth!=0 { return err("missing or incomplete pin projection type"); }
+    ok((text_join(parts," "),at))
+}
+
+// Preserve the declaration's constraints separately from its list of
+// arguments. Lifetime and type parameters may both have bounds.
+fn _pin_parameters(list<text> words, int start) -> result<_PinParameters> {
+    let mut at = start;
+    let mut declarations = list<text>();
+    let mut arguments = list<text>();
+    if _pin_word(words,at)=="<" {
+        at+=1;
+        while _pin_word(words,at)!=">" {
+            let (part,end) = _pin_part(words,at,">")?;
+            let key = words[at];
+            if key=="const" || (end>at+1 && words[at+1]!=":") {
+                return err("expected a lifetime or type parameter");
+            }
+            push(declarations,part);
+            push(arguments,key);
+            at = end;
+            if _pin_word(words,at)=="," { at+=1; }
+        }
+        at+=1;
+    }
+    let mut bounds = list<text>();
+    if _pin_word(words,at)=="where" {
+        at+=1;
+        while _pin_word(words,at)!="{" {
+            let (part,end) = _pin_part(words,at,"{")?;
+            push(bounds,part);
+            at = end;
+            if _pin_word(words,at)=="," { at+=1; }
+        }
+    }
+    if _pin_word(words,at)!="{" { return err("expected named projection fields"); }
+    ok(_PinParameters(text_join(declarations,","),text_join(arguments,","),text_join(bounds,","),at))
+}
+
+// A field can carry documentation, a visibility and exactly one pin mark.
+fn _pin_fields(list<text> words, int start) -> result<(list<_PinField>,int)> {
+    let mut at = start;
+    let mut fields = list<_PinField>();
+    while _pin_word(words,at)!="}" {
+        let mut notes = "";
+        let mut pinned = false;
+        while _pin_word(words,at)=="@pin" || _pin_word(words,at)=="@note" {
+            if words[at]=="@pin" {
+                if pinned { return err("duplicate pin attribute"); }
+                pinned = true;
+            } else {
+                at+=1;
+                notes = notes+_pin_word(words,at);
+            }
+            at+=1;
+        }
+        let mut access = "";
+        if _pin_word(words,at)=="@vis" {
+            access = _pin_word(words,at+1);
+            at+=2;
+        }
+        if _pin_word(words,at+1)!=":" { return err("expected field name and type"); }
+        let name = words[at];
+        let (type_name,end) = _pin_part(words,at+2,"}")?;
+        push(fields,_PinField(notes,access,name,type_name,pinned));
+        at = end;
+        if _pin_word(words,at)=="," { at+=1; }
+    }
+    ok((fields,at+1))
+}
+
+// Each named variant is projected independently. Unit variants keep
+// their original spelling, including the absence of braces.
+fn _pin_shapes(list<text> words, int start, bool variants) -> result<(list<_PinShape>,int)> {
+    if !variants {
+        let (fields,end) = _pin_fields(words,start)?;
+        return ok(([_PinShape("","",true,fields)],end));
+    }
+    let mut rows = list<_PinShape>();
+    let mut at = start;
+    while _pin_word(words,at)!="}" {
+        let mut notes = "";
+        while _pin_word(words,at)=="@note" {
+            notes = notes+_pin_word(words,at+1);
+            at+=2;
+        }
+        let name = _pin_word(words,at);
+        if name=="" || name=="," { return err("missing projection variant"); }
+        at+=1;
+        if _pin_word(words,at)=="{" {
+            let (fields,end) = _pin_fields(words,at+1)?;
+            push(rows,_PinShape(name,notes,true,fields));
+            at = end;
+        } else {
+            push(rows,_PinShape(name,notes,false,[]));
+        }
+        if _pin_word(words,at)=="," { at+=1; }
+        else if _pin_word(words,at)!="}" { return err("expected a comma after projection variant"); }
+    }
+    ok((rows,at+1))
+}
+
+// Distinguish named projections from the private struct projections.
+// Replacing a value with a custom destructor could bypass pinned drop.
+fn _pin_layout(list<text> words) -> result<_PinType> {
+    let mut marks = "";
+    let mut access = "";
+    let mut mutable_name = "";
+    let mut shared_name = "";
+    let mut replace_name = "";
+    let mut fixed = false;
+    let mut at = 0;
+    let mut seen = set<text>();
+    while at < list_len(words) {
+        let tag = words[at];
+        if tag=="struct" || tag=="enum" { break; }
+        if tag!="@note" && !set_insert(seen,tag) { return err("duplicate projection option"); }
+        at+=1;
+        if tag=="@fixed" { fixed = true; continue; }
+        let arg = _pin_word(words,at);
+        if tag=="@note" { marks = marks+arg; }
+        else if tag=="@mut" { mutable_name = arg; }
+        else if tag=="@shared" { shared_name = arg; }
+        else if tag=="@replace" { replace_name = arg; }
+        else if tag=="@vis" { access = arg; }
+        else { return err("expected a struct or enum for pin projection"); }
+        at+=1;
+    }
+    let variants = _pin_word(words,at)=="enum";
+    let name = _pin_word(words,at+1);
+    if name=="" { return err("missing projection type name"); }
+    let params = _pin_parameters(words,at+2)?;
+    let (rows,end) = _pin_shapes(words,params.end+1,variants)?;
+    let mut drop_arg = "";
+    let mut drop_body = "";
+    if end!=list_len(words) {
+        if end+3!=list_len(words) || words[end]!="@drop" { return err("expected a pinned drop implementation"); }
+        if replace_name!="" { return err("replacement cannot bypass pinned drop"); }
+        drop_arg = words[end+1];
+        drop_body = words[end+2];
+    }
+    ok(_PinType(marks,access,name,params,variants,rows,mutable_name,shared_name,replace_name,fixed,drop_arg,drop_body))
+}
+
+// Add a borrow lifetime only to projections that borrow fields.
+fn _pin_generics(text arguments, bool borrowed) -> text {
+    if arguments=="" {
+        if borrowed { return "<'__rustv_pin>"; }
+        return "";
+    }
+    if borrowed { return "<'__rustv_pin,"+arguments+">"; }
+    "<"+arguments+">"
+}
+
+// Add the outlives constraint to a view, leaving the owner's bounds alone.
+fn _pin_where(text bounds, text extra) -> text {
+    if bounds=="" && extra=="" { return ""; }
+    if extra=="" { return " where "+bounds; }
+    if bounds=="" { return " where "+extra; }
+    " where "+bounds+","+extra
+}
+
+// Modes are the owner (0), exclusive view (1), shared view (2) and
+// replacement result (3). Replacements never take ownership of pinned data.
+fn _pin_type(_PinField field, int mode) -> text {
+    if mode==0 { return field.type_name; }
+    if mode==3 {
+        if field.pinned { return "::core::marker::PhantomData<"+field.type_name+">"; }
+        return field.type_name;
+    }
+    let access = if mode==1 { "mut " } else { "" };
+    let part = "&'__rustv_pin "+access+field.type_name;
+    if field.pinned { return "::core::pin::Pin<"+part+">"; }
+    part
+}
+
+// Use a crate-visible view for a public declaration. Access to each
+// projected field follows the original field's visibility.
+fn _pin_access(text access) -> text {
+    if access=="pub" { return "pub(crate)"; }
+    access
+}
+
+// Generate each view with the original generic constraints and layout.
+// Doc comments belong to the original item, not to synthetic fields.
+fn _pin_declaration(_PinType item, text name, int mode) -> text {
+    let owner = item.name+_pin_generics(item.params.arguments,false);
+    let borrowed = mode==1 || mode==2;
+    let extra = if borrowed { owner+": '__rustv_pin" } else { "" };
+    let header = if mode==0 { item.marks+" "+item.access } else { _pin_access(item.access) };
+    let kind = if item.variants { " enum " } else { " struct " };
+    let mut rows = list<text>();
+    for row in item.rows {
+        let variant = if mode==0 { row.notes+row.name } else { row.name };
+        if !row.braces { push(rows,variant); continue; }
+        let mut fields = list<text>();
+        for field in row.fields {
+            let notes = if mode==0 { field.notes } else { "" };
+            push(fields,notes+" "+field.access+" "+field.name+": "+_pin_type(field,mode));
+        }
+        let body = text_join(fields,",");
+        if item.variants { push(rows,variant+"{"+body+"}"); }
+        else { push(rows,body); }
+    }
+    let prefix = if mode==0 { "" } else { "#[allow(dead_code,missing_docs)] " };
+    prefix+header+kind+name+_pin_generics(item.params.declaration,borrowed)+
+        _pin_where(item.params.bounds,extra)+" {"+text_join(rows,",")+"}"
+}
+
+// Bind by reference through the match on the owner. Use generated names
+// so a field called replacement or slot cannot shadow another binding.
+fn _pin_branch(_PinShape row, text name, int mode) -> text {
+    let suffix = if row.name=="" { "" } else { "::"+row.name };
+    let mut left = "Self"+suffix;
+    let mut right = name+suffix;
+    let mut patterns = list<text>();
+    let mut values = list<text>();
+    let mut drops = list<text>();
+    for i in 0..list_len(row.fields) {
+        let field = row.fields[i];
+        let key = "__rustv_part"+int_text(i);
+        push(patterns,field.name+": "+key);
+        let mut value = key;
+        if mode==3 {
+            if field.pinned {
+                // All guards are formed before any destructor can run.
+                push(drops,"__RustvDrop("+key+" as *mut _)");
+                value = "::core::marker::PhantomData";
+            } else {
+                value = "unsafe { ::core::ptr::read("+key+") }";
+            }
+        } else if field.pinned {
+            // A sub-borrow cannot outlive the exclusive or shared pin.
+            value = "unsafe { ::core::pin::Pin::new_unchecked("+key+") }";
+        }
+        push(values,field.name+": "+value);
+    }
+    if row.braces {
+        left = left+"{"+text_join(patterns,",")+"}";
+        right = right+"{"+text_join(values,",")+"}";
+    }
+    if list_len(drops)>0 {
+        // Bind the result first. If dropping a pinned value unwinds,
+        // the remaining tuple elements and the owned result still drop.
+        right = "{let __result = "+right+"; ::core::mem::drop(("+
+            text_join(drops,",")+",)); __result}";
+    }
+    left+" => "+right
+}
+
+// Protect replacement even if one of the old value's destructors panics.
+// Only the unpinned fields are read out. No user code can run between
+// those reads and construction of all field guards.
+fn _pin_guards() -> text {
+    "struct __RustvDrop<T: ?Sized>(*mut T);"+
+    "impl<T: ?Sized> ::core::ops::Drop for __RustvDrop<T> {"+
+    " fn drop(&mut self) { unsafe { ::core::ptr::drop_in_place(self.0); } } }"+
+    "struct __RustvInstall<T>(*mut T, ::core::mem::ManuallyDrop<T>);"+
+    "impl<T> ::core::ops::Drop for __RustvInstall<T> {"+
+    " fn drop(&mut self) { unsafe { ::core::ptr::write(self.0,"+
+    " ::core::mem::ManuallyDrop::take(&mut self.1)); } } }"
+}
+
+// Generate a projection method without giving callers an unrestricted
+// mutable reference to the owner. The replacement guard owns the new value.
+fn _pin_method(_PinType item, text name, int mode) -> text {
+    let mut arms = list<text>();
+    for row in item.rows { push(arms,_pin_branch(row,name,mode)); }
+    let mut method = "project<'__rustv_pin>";
+    let mut receiver = "self: ::core::pin::Pin<&'__rustv_pin mut Self>";
+    let mut source = "unsafe { ::core::pin::Pin::get_unchecked_mut(self) }";
+    let mut before = "";
+    if mode==2 {
+        method = "project_ref<'__rustv_pin>";
+        receiver = "self: ::core::pin::Pin<&'__rustv_pin Self>";
+        source = "::core::pin::Pin::get_ref(self)";
+    }
+    if mode==3 {
+        method = "project_replace";
+        receiver = "self: ::core::pin::Pin<&mut Self>, replacement: Self";
+        before = _pin_guards()+
+            "let slot: *mut Self = unsafe { ::core::pin::Pin::get_unchecked_mut(self) };"+
+            "let _install = __RustvInstall(slot,::core::mem::ManuallyDrop::new(replacement));";
+        source = "unsafe { &mut *slot }";
+    }
+    let target = name+_pin_generics(item.params.arguments,mode!=3);
+    "#[allow(dead_code,missing_docs)] #[inline] "+_pin_access(item.access)+
+        " fn "+method+"("+receiver+") -> "+target+" {"+before+
+        "match "+source+" {"+text_join(arms,",")+"}}"
+}
+
+// The witness is Unpin exactly when all structurally pinned fields are.
+// Its lifetime keeps concrete non-Unpin fields from making a where-clause
+// ill-formed before the trait implementation is selected.
+fn _pin_mobility(_PinType item, text owner) -> text {
+    let mut fields = list<text>();
+    push(fields,"__owner: ::core::marker::PhantomData<(&'__rustv_pin (),fn(*const "+owner+"))>");
+    if item.fixed { push(fields,"__fixed: ::core::marker::PhantomPinned"); }
+    for row in item.rows {
+        for field in row.fields {
+            if field.pinned {
+                let key = "__pin"+int_text(list_len(fields));
+                push(fields,key+": ::core::marker::PhantomData<"+field.type_name+">");
+            }
+        }
+    }
+    let generic = _pin_generics(item.params.declaration,true);
+    let witness = "__RustvFields"+_pin_generics(item.params.arguments,true);
+    let bound = witness+": ::core::marker::Unpin";
+    "struct __RustvFields"+generic+_pin_where(item.params.bounds,"")+"{"+text_join(fields,",")+"}"+
+        "impl"+generic+" ::core::marker::Unpin for "+owner+_pin_where(item.params.bounds,bound)+"{}"
+}
+
+// Coherence rejects a user-supplied Drop implementation. A declared
+// pinned destructor runs in its own safe function. Its code cannot borrow
+// the outer drop method's unpinned receiver.
+fn _pin_destructor(_PinType item, text owner) -> text {
+    let generic = _pin_generics(item.params.declaration,false);
+    let bounds = _pin_where(item.params.bounds,"");
+    if item.drop_arg=="" {
+        return "trait __RustvNoDrop {} #[allow(drop_bounds)]"+
+            "impl<T: ?Sized + ::core::ops::Drop> __RustvNoDrop for T {}"+
+            "impl"+generic+" __RustvNoDrop for "+owner+bounds+"{}";
+    }
+    "impl"+generic+" ::core::ops::Drop for "+owner+bounds+
+        " {fn drop(&mut self) { fn __pinned"+generic+"("+item.drop_arg+
+        ": ::core::pin::Pin<&mut "+owner+">)"+bounds+item.drop_body+
+        "__pinned(unsafe { ::core::pin::Pin::new_unchecked(self) }); }}"
+}
+
+// Named views share the caller's scope. Hidden views and trait guards
+// live in an anonymous constant to isolate independent invocations.
+fn _pin_project(list<text> words) -> result<text> {
+    let item = _pin_layout(words)?;
+    let owner = item.name+_pin_generics(item.params.arguments,false);
+    let mut outside = _pin_declaration(item,item.name,0);
+    let mut inside = _pin_mobility(item,owner)+_pin_destructor(item,owner);
+    let mut methods = "";
+    let names = [item.mutable_name,item.shared_name,item.replace_name];
+    for mode in 1..4 {
+        let mut name = names[mode-1];
+        if name=="" {
+            if mode==3 || item.variants { continue; }
+            name = "__RustvView"+int_text(mode);
+            inside = inside+_pin_declaration(item,name,mode);
+        } else {
+            outside = outside+_pin_declaration(item,name,mode);
+        }
+        methods = methods+_pin_method(item,name,mode);
+    }
+    let body = "impl"+_pin_generics(item.params.declaration,false)+" "+owner+
+        _pin_where(item.params.bounds,"")+"{"+methods+"}";
+    ok(outside+" const _: () = {"+inside+body+"};")
+}

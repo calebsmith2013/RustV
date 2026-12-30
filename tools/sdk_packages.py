@@ -195,6 +195,7 @@ PACKAGE_SUPPORT = {
     "pkg_bytes": "stdlib/async_bytes/lib.rv",
     "tokio-macros": "stdlib/async_macros/lib.rv",
     "unicode-ident": "stdlib/identifier/lib.rv",
+    "pin-project-lite": "stdlib/pin_projections/lib.rv",
     "untrusted": "stdlib/byte_input/lib.rv",
     "aws-lc-sys": "stdlib/aws_lc_driver/lib.rv",
     "aws-lc-sys_build": "tools/aws_lc_build.rv",

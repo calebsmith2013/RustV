@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_pin_fields() -> result<unit> {
+    trials(|n| {
+        let id = "value"+int_text(n);
+        let raw = ["@note","#[derive(Debug)]","@vis","pub","struct","Group",
+            "<","'a",",","T",":","?","Sized",",","U",">","where","U",":","'a",",","{",
+            "@note","#[doc=\"pair\"]","@pin","@vis","pub(crate)",id,":",
+            "Result","<","Box","<","T",">",",","U",">",",",
+            "tail",":","&","'a","mut","U","}"];
+        let item = _pin_layout(raw)?;
+        test.equal(item.params.declaration,"'a,T : ? Sized,U");
+        test.equal(item.params.arguments,"'a,T,U");
+        test.equal(item.params.bounds,"U : 'a");
+        test.equal(item.rows[0].fields[0].name,id);
+        let pinned = item.rows[0].fields[0];
+        test.equal(_pin_type(pinned,0),"Result < Box < T > , U >");
+        test.equal(_pin_type(pinned,1),"::core::pin::Pin<&'__rustv_pin mut "+pinned.type_name+">");
+        test.equal(_pin_type(pinned,2),"::core::pin::Pin<&'__rustv_pin "+pinned.type_name+">");
+        test.equal(_pin_type(pinned,3),"::core::marker::PhantomData<"+pinned.type_name+">");
+        let output = _pin_project(raw)?;
+        test.expect(text_contains(output,"impl<'a,T : ? Sized,U> Group<'a,T,U> where U : 'a"),"generics");
+        test.expect(text_contains(output,"pub(crate) fn project_ref"),"shared");
+        test.expect(text_contains(output,"__RustvNoDrop"),"drop guard");
+        test.expect(!text_contains(output,"project_replace"),"no replacement");
+        let no_bounds = _pin_project(["struct","Cell","{","value",":","T","}"])?;
+        test.expect(text_contains(no_bounds,"Cell: '__rustv_pin"),"borrow");
+        let fixed = _pin_project(["@fixed","struct","Cell","{","@pin","value",":","T","}",
+            "@drop","this","{drop(this)}"])?;
+        test.expect(text_contains(fixed,"__fixed: ::core::marker::PhantomPinned"),"immovable");
+        test.expect(text_contains(fixed,"__pinned(this:"),"custom drop");
+        let views = _pin_project(["@mut","View","@shared","Ref","@replace","Taken",
+            "enum","Step","<","T",">","{","@note","#[doc=\"start\"]","First","{",
+            "@pin","work",":","T",",",id,":","usize","}",",","Done",",","}"])?;
+        test.expect(text_contains(views,"enum Taken<T>"),"owned");
+        test.expect(text_contains(views,"__RustvDrop(__rustv_part0"),"drop pinned");
+        test.expect(text_contains(views,"::core::ptr::read(__rustv_part1)"),"move ordinary");
+        test.expect(text_contains(views,"Self::Done => Taken::Done"),"unit");
+        test.expect(text_contains(views,"__RustvInstall"),"overwrite");
+        let hidden = _pin_project(["enum","Empty","{","Done","}"])?;
+        test.expect(!text_contains(hidden," fn project"),"unnamed enum");
+        ok(())
+    })
+}
+
+fn test_bad_projection() -> result<unit> {
+    trials(|n| {
+        let id = "T"+int_text(n);
+        for bad in [
+            ["struct"],["option"],["@fixed","@fixed"],["struct",id,"("],
+            ["struct",id,"<"],["struct",id,"<","const","K",">","{","}"],
+            ["struct",id,"<","T","=","u8",">","{","}"],
+            ["struct",id,"where","F",":","T"],
+            ["struct",id,"{","@pin","@pin","x",":","T","}"],
+            ["struct",id,"{","a","}"],["struct",id,"{","a",":","}"],
+            ["struct",id,"{","a",":","T",">","}"],
+            ["struct",id,"{","a",":","Self","}"],
+            ["struct",id,"{","a",":","Vec","<","T","}"],
+            ["struct",id,"{","}","tail"],
+            ["enum",id,"{",","],["enum",id,"{","A","B","}"],
+            ["enum",id,"{","A","{","x","}","}"],
+            ["@replace","View","struct",id,"{","}","@drop","this","{}"]
+        ] {
+            test.expect(is_err(_pin_project(bad)),"reject "+text_join(bad," "));
+        }
+        ok(())
+    })
+}

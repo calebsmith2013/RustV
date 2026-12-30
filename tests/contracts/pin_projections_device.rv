@@ -1,0 +1,39 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{process::Command,sync::OnceLock};
+
+// Compile every negative probe separately so a different diagnostic
+// cannot hide a missed pinning constraint. Forward coverage from rustc.
+fn view_probe(&str reject, &str expected) {
+    let mut command = Command::new("rustc");
+    let app = format!("projection_checks{}",std::env::consts::EXE_SUFFIX);
+    command.args(["--edition=2021","--test","--extern",env!("RUSTV_ATTRIBUTES"),
+        "projection_expansion.rs","-o",&app]);
+    if !reject.is_empty() { command.args(["--cfg",reject,"--emit=metadata"]); }
+    let result = command.output().unwrap();
+    let log = String::from_utf8_lossy(&result.stderr);
+    eprint!("{log}");
+    if reject.is_empty() {
+        assert!(result.status.success());
+        let program = std::env::current_dir().unwrap().join(app);
+        assert!(Command::new(program).status().unwrap().success());
+    } else {
+        assert!(!result.status.success() && log.contains(expected),"missing rejection {reject}");
+    }
+}
+
+// Include a real panic in a pinned field's destructor to exercise the
+// overwrite guard, alongside separate checks for ordinary field moves.
+pub async fn rv_project_fields() -> result<(),text> {
+    static CHECK: OnceLock<()> = OnceLock::new();
+    CHECK.get_or_init(|| {
+        view_probe("","");
+        view_probe("reject_packed","unsupported pin projection attribute repr");
+        view_probe("reject_move","E0277");
+        view_probe("reject_fixed","E0277");
+        view_probe("reject_manual","E0119");
+        view_probe("reject_drop","E0119");
+        view_probe("reject_replace","replacement cannot bypass pinned drop");
+    });
+    ok(())
+}

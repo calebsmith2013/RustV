@@ -891,6 +891,11 @@ The native token readers in the data and web builds use
 This covers identifier recognition in Rust dependencies. RustV source
 continues to follow the RustV grammar.
 
+The [pin projection generator](../stdlib/pin_projections/README.md)
+covers named structures and enum variants used by the SDK. Native
+projects using tuple fields, const parameters or custom attribute
+macros should use their own macro dependency.
+
 ### JSON in native Serde hosts
 
 `make serde-sdk` and portable kits built with `--data-libs` supply a [local `serde_json` adapter](../stdlib/json_host/README.md). RustV programs can continue to use [`json`](api/json.md) with the default kit. Native callers can read from strings, slices and readers, write compact or indented JSON to strings, vectors and writers, and convert to and from `Value`. The adapter supports `json!`, `RawValue` and iterating over consecutive values in a string or slice.

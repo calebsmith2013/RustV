@@ -218,6 +218,9 @@ with tempfile.TemporaryDirectory() as td:
     assert "unicode-ident" not in resolved
     assert not any(p["name"] == "unicode-ident" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
     assert any(p["name"] == "unicode-ident" for p in vendor_sdk.packages(ROOT / "tools/rust-import/Cargo.lock"))
+    assert "pin-project-lite" not in resolved
+    assert not any(p["name"] == "pin-project-lite" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
+    assert any(p["name"] == "pin-project-lite" for p in vendor_sdk.packages(vendor_sdk.GRAPHICS))
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)

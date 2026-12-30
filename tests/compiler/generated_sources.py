@@ -252,6 +252,12 @@ def source_inputs():
             if name == "unicode-ident":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/identifier/lib.rv"]
+            if name == "pin_fields":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/runtime/pin_fields.rv"]
+            if name == "pin-project-lite":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/pin_projections/lib.rv"]
             if name == "input_cursor":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/bytes/input_cursor.rv"]

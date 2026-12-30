@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn project_fields() -> result<unit>;
+
+fn test_pin_projections() -> result<unit> {
+    trials(|n| {
+        test.equal(project_fields(),ok(()));
+        ok(())
+    })
+}

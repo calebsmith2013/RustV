@@ -1,0 +1,132 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+extern crate proc_macro;
+#[allow(unused, nonstandard_style)]
+mod fields {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/pin_fields.rs"));
+}
+
+use proc_macro::{Delimiter,Group,TokenStream,TokenTree};
+
+// Only attributes that preserve field layout and visibility can flow
+// into the declaration. In particular, packed fields cannot be projected.
+fn pin_attribute(Group group, &mut Vec<text> words) -> result<(),text> {
+    // A macro_rules meta variable is wrapped in an invisible delimiter.
+    let mut args = group.stream().into_iter().collect::<Vec<_>>();
+    while let [TokenTree::Group(outer)] = args.as_slice() {
+        if outer.delimiter()!=Delimiter::None { break; }
+        args = outer.stream().into_iter().collect();
+    }
+    let some(TokenTree::Ident(id)) = args.first() else { return err("expected a pin attribute".into()); };
+    let name = id.to_string();
+    let detail = args.get(1).map(ToString::to_string).unwrap_or_default();
+    let compact = detail.split_whitespace().collect::<String>();
+    match name.as_str() {
+        "pin" if args.len()==1 => words.push("@pin".into()),
+        "project" if args.len()==2 && compact=="(!Unpin)" => words.push("@fixed".into()),
+        "project" | "project_ref" | "project_replace" if args.len()==3 && detail=="=" => {
+            let TokenTree::Ident(view) = &args[2] else { return err("expected a projection name".into()); };
+            let tag = if name=="project" { "@mut" } else if name=="project_ref" { "@shared" } else { "@replace" };
+            words.extend([tag.into(),view.to_string()]);
+        }
+        _ => {
+            let doc_cfg = if let Some(TokenTree::Group(options)) = args.get(1) {
+                let values = options.stream().into_iter().collect::<Vec<_>>();
+                values.len()==4 && values[0].to_string()=="docsrs" && values[1].to_string()=="," &&
+                    values[2].to_string()=="doc" && matches!(values[3],TokenTree::Group(_))
+            } else { false };
+            if !matches!(name.as_str(),"derive"|"doc"|"must_use"|"allow"|"deprecated") &&
+                !(name=="repr" && args.len()==2 && compact=="(C)") &&
+                !(name=="cfg_attr" && args.len()==2 && doc_cfg) {
+                return err(format!("unsupported pin projection attribute {name}"));
+            }
+            words.extend(["@note".into(),format!("#{group}")]);
+        }
+    }
+    ok(())
+}
+
+// Keep the user's destructor in a safe, isolated function. Its signature
+// is generated from the actual owner's parameters and generic bounds.
+fn pinned_drop(Vec<TokenTree> tail, &mut Vec<text> words) -> result<(),text> {
+    let bad = || "expected impl PinnedDrop with fn drop(this: Pin<&mut Self>)".to_owned();
+    let some(TokenTree::Group(body)) = tail.last() else { return err(bad()); };
+    let owner = words.windows(2).find(|x| x[0]=="struct" || x[0]=="enum").ok_or_else(bad)?;
+    let clause = tail.windows(3).any(|x| x[0].to_string()=="PinnedDrop" &&
+        x[1].to_string()=="for" && x[2].to_string()==owner[1]);
+    if !clause || body.delimiter()!=Delimiter::Brace { return err(bad()); }
+    let parts = body.stream().into_iter().collect::<Vec<_>>();
+    let [a,b,TokenTree::Group(args),TokenTree::Group(code)] = parts.as_slice() else { return err(bad()); };
+    let params = args.stream().into_iter().collect::<Vec<_>>();
+    let some(TokenTree::Ident(name)) = params.first() else { return err(bad()); };
+    let ty = params[1..].iter().map(ToString::to_string).collect::<String>();
+    if a.to_string()!="fn" || b.to_string()!="drop" || ty!=":Pin<&mutSelf>" ||
+        args.delimiter()!=Delimiter::Parenthesis || code.delimiter()!=Delimiter::Brace {
+        return err(bad());
+    }
+    words.extend(["@drop".into(),name.to_string(),code.to_string()]);
+    ok(())
+}
+
+// Parentheses and arrays form one type token. Preserve lifetimes and
+// paths when punctuation is joined by rustc. Braces delimit fields.
+fn pin_tokens(TokenStream input, &mut Vec<text> words) -> result<(),text> {
+    let mut stream = input.into_iter().peekable();
+    while let some(token) = stream.next() {
+        match token {
+            TokenTree::Group(group) if group.delimiter()==Delimiter::None => {
+                pin_tokens(group.stream(),words)?;
+            }
+            TokenTree::Group(group) if group.delimiter()==Delimiter::Brace => {
+                words.push("{".into());
+                pin_tokens(group.stream(),words)?;
+                words.push("}".into());
+            }
+            TokenTree::Punct(p) if p.as_char()=='#' => {
+                let some(TokenTree::Group(group)) = stream.next() else { return err("expected attribute".into()); };
+                if group.delimiter()!=Delimiter::Bracket { return err("expected bracketed attribute".into()); }
+                pin_attribute(group,words)?;
+            }
+            TokenTree::Punct(p) if p.as_char()=='-' && p.spacing()==proc_macro::Spacing::Joint &&
+                stream.peek().is_some_and(|next| next.to_string()==">") => {
+                stream.next();
+                words.push("->".into());
+            }
+            TokenTree::Punct(p) if p.as_char()==':' && p.spacing()==proc_macro::Spacing::Joint &&
+                stream.peek().is_some_and(|next| next.to_string()==":") => {
+                stream.next();
+                words.push("::".into());
+            }
+            TokenTree::Punct(p) if p.as_char()=='\'' => {
+                let some(TokenTree::Ident(id)) = stream.next() else { return err("expected lifetime".into()); };
+                words.push(format!("'{id}"));
+            }
+            TokenTree::Ident(id) if id.to_string()=="pub" => {
+                let mut access = id.to_string();
+                if matches!(stream.peek(),Some(TokenTree::Group(g)) if g.delimiter()==Delimiter::Parenthesis) {
+                    access.push_str(&stream.next().unwrap().to_string());
+                }
+                words.extend(["@vis".into(),access]);
+            }
+            TokenTree::Ident(id) if id.to_string()=="impl" => return pinned_drop(stream.collect(),words),
+            other => words.push(other.to_string()),
+        }
+    }
+    ok(())
+}
+
+// Parse the host token trees once. All shape, projection, ownership and
+// replacement decisions are made in the RustV field generator.
+#[proc_macro]
+pub fn pin_project(TokenStream input) -> TokenStream {
+    let mut words = Vec::new();
+    let code = pin_tokens(input,&mut words).and_then(|_| {
+        fields::rv__pin_project(fields::RvList::from_vec(words))
+    });
+    match code {
+        Ok(value) => value.parse().unwrap_or_else(|_| {
+            "compile_error!(\"invalid pin projection\");".parse().unwrap()
+        }),
+        Err(message) => format!("compile_error!({message:?});").parse().unwrap(),
+    }
+}

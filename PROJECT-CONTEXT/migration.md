@@ -67,6 +67,16 @@ lookup can run without allocation. The language grammar is unchanged.
 
 ## Async I/O buffers
 
+`core/runtime/pin_fields.rv` generates projections for named fields.
+The pinned types determine the owner's `Unpin` implementation. A trait
+overlap check excludes ordinary destructors, and a custom pinned drop
+body gets only a pinned receiver. Replacement installs its new owner
+on normal return and unwind. Only ordinary fields are read out. A tuple
+of guards drops every pinned field in place. Check [the pinning rules](https://doc.rust-lang.org/std/pin/index.html#projections-and-structural-pinning)
+when changing this code. The macro crate itself builds for the host.
+Keep the upstream `pin-project-lite` archive for the independent
+`stdlib/vendor/graphics.lock` until its consumer also switches.
+
 The optional Tokio macro crate now uses `core/runtime/async_entry.rv` and
 a native compiler token bridge. Preserve the caller's body as a token
 group. Parsing a stringified function would discard spans and macro

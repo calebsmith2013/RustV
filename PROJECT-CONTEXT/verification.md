@@ -248,6 +248,11 @@ for packing, invalid scalar and native adapter cases.
 
 ## Check asynchronous buffers
 
+Run `python3 tools/contracts.py stdlib.pin_fields stdlib.pin_projections --stage 2 --sdk-coverage`
+for the declaration parser and projections. The device runs the actual
+compiler plugin, tests destructor unwind and rejects packed fields,
+unsafe moves, unpin overrides, ordinary drop and pinned drop replacement.
+
 Run `python3 tools/contracts.py stdlib.async_entry stdlib.async_macros --stage 2 --sdk-coverage`
 to check the builder and branch mask, then load the procedural macro
 through the host compiler. The device captures compiler stderr for both

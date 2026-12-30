@@ -47,6 +47,7 @@ SYSTEM_GIT = "stdlib.git_system"
 SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
+PIN_PROJECTIONS = "stdlib.pin_projections"
 IDENTIFIER = "stdlib.identifier"
 ASYNC_MACROS = "stdlib.async_macros"
 ASYNC_BYTES = "stdlib.async_bytes"
@@ -118,6 +119,7 @@ DEVICES = {
     PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
+    PIN_PROJECTIONS: "pin_projections_device",
     IDENTIFIER: "identifier_device",
     ASYNC_MACROS: "async_macros_device",
     ASYNC_BYTES: "async_bytes_device",
@@ -173,6 +175,7 @@ HOST = {
     SYSTEM_SQLITE: "tests/contracts/sqlite_system_fixture.rv",
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
+    PIN_PROJECTIONS: "tests/contracts/pin_projections_fixture.rv",
     IDENTIFIER: "tests/contracts/identifier_fixture.rv",
     ASYNC_MACROS: "tests/contracts/async_macros_fixture.rv",
     ASYNC_BYTES: "tests/contracts/async_bytes_fixture.rv",
@@ -291,6 +294,7 @@ SOURCES = {
     SYSTEM_SQLITE: {"sqlite_system.rs": "stdlib/sqlite_driver/system.rv"},
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
+    PIN_PROJECTIONS: {"pin-project-lite.rs": "stdlib/pin_projections/lib.rv"},
     IDENTIFIER: {"unicode-ident.rs": "stdlib/identifier/lib.rv"},
     ASYNC_MACROS: {"tokio-macros.rs": "stdlib/async_macros/lib.rv"},
     ASYNC_BYTES: {"pkg_bytes.rs": "stdlib/async_bytes/lib.rv"},
@@ -382,6 +386,8 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
+        if name == PIN_PROJECTIONS:
+            paths.update(("core/runtime/pin_fields.rv","tests/contracts/projection_expansion.rv"))
         if name == IDENTIFIER:
             paths.add("core/unicode/unicode_identifiers.bin")
         if name == ASYNC_MACROS:
@@ -599,6 +605,9 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == BYTE_INPUT:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/input_cursor.rv", "-o", "input_cursor.rs")
+    if name == PIN_PROJECTIONS:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", "--inline", root / "core/runtime/pin_fields.rv", "-o", "pin_fields.rs")
     if name == IDENTIFIER:
         child["CARGO_MANIFEST_DIR"] = str(root / "stdlib/identifier")
     if name == ASYNC_MACROS:
@@ -857,7 +866,7 @@ def build(work, root, driver, suite, timeout, env, measured):
             symbols = (["column"] if name == COLUMNS else
                        contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
-            if name == ASYNC_MACROS:
+            if name in (ASYNC_MACROS, PIN_PROJECTIONS):
                 # Each expansion runs in the compiler's process, separate
                 # from rustv_std. Its stderr is forwarded by the test device.
                 def macro_probe(key):
@@ -1008,14 +1017,14 @@ def build(work, root, driver, suite, timeout, env, measured):
         if file == "sdl_host_stream.rs":
             code += "\n" + lower(STREAM)
         (output / file).write_text(code, encoding="utf-8")
-    if name == ASYNC_MACROS:
+    if name in (ASYNC_MACROS, PIN_PROJECTIONS):
         # The procedural macro bridge runs inside rustc. Compile the actual
         # shared library here and exercise it from the test process so its
         # probes run during a trial, including the rejected declarations.
-        reference = lower("tests/contracts/async_expansion.rv")
-        (work / "async_expansion.rs").write_text(reference, encoding="utf-8")
+        reference = "async_expansion" if name == ASYNC_MACROS else "projection_expansion"
+        (work / f"{reference}.rs").write_text(lower(f"tests/contracts/{reference}.rv"), encoding="utf-8")
         attr = ["rustc", "--edition=2021", "--crate-type=proc-macro",
-                "--crate-name=rustv_attributes", "-Funsafe-code", "tokio-macros.rs"]
+                "--crate-name=rustv_attributes", "-Funsafe-code", *SOURCES[name]]
         library = run(*attr, "--print=file-names").decode().strip()
         run(*attr, "-o", work / library)
         child["RUSTV_ATTRIBUTES"] = f"rustv_attributes={work / library}"
