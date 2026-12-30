@@ -486,50 +486,82 @@ fn install(
         Err(e) => return Err(format!("cannot create a local vendor directory: {e}")),
     };
     let dest = vendor.join(&folder);
-    let mut moved = false;
-    let result = (|| -> Result<()> {
-        if dest.symlink_metadata().is_ok() {
-            if !identical(&dest, &payload)? {
-                return Err(format!(
-                    "{} already exists with different contents",
-                    dest.display()
-                ));
-            }
-        } else {
-            fs::rename(&payload, &dest).map_err(error)?;
-            moved = true;
-        }
-        let next = Project::with_manifest(&root, Some(&candidate))?;
-        let lock = lockfile::Prepared::stage(&next)?;
-        if manifest(&path)? != original {
-            return Err("project manifest changed during import".into());
-        }
-        if original.is_some() {
-            fs::rename(&candidate, &path).map_err(error)?;
-        } else {
-            fs::hard_link(&candidate, &path).map_err(error)?;
-        }
-        if let Err(e) = lock.publish() {
-            if manifest(&path)?.as_deref() == Some(updated.as_bytes()) {
-                if original.is_some() {
-                    fs::rename(&backup, &path).map_err(error)?;
-                } else {
-                    fs::remove_file(&path).map_err(error)?;
+    #[cfg(rv_scanner)]
+    {
+        use super::scanner::rv_LibraryEdit as Edit;
+        let mut lock = None;
+        super::scanner::rv_library_install(
+            dest.display().to_string(), dest.symlink_metadata().is_ok(),
+            original.is_some(), created,
+            |step| {
+                match step {
+                    Edit::v_Compare => return identical(&dest, &payload),
+                    Edit::v_Install => fs::rename(&payload, &dest).map_err(error)?,
+                    Edit::v_Stage => {
+                        let next = Project::with_manifest(&root, Some(&candidate))?;
+                        lock = Some(lockfile::Prepared::stage(&next)?);
+                    }
+                    Edit::v_Original => return Ok(manifest(&path)? == original),
+                    Edit::v_Replace => fs::rename(&candidate, &path).map_err(error)?,
+                    Edit::v_Create => fs::hard_link(&candidate, &path).map_err(error)?,
+                    Edit::v_Publish => lock.take().ok_or("missing staged dependency lock")?.publish()?,
+                    Edit::v_Updated => return Ok(manifest(&path)?.as_deref() == Some(updated.as_bytes())),
+                    Edit::v_Restore => fs::rename(&backup, &path).map_err(error)?,
+                    Edit::v_Remove => fs::remove_file(&path).map_err(error)?,
+                    Edit::v_Undo => fs::rename(&dest, &payload).map_err(error)?,
+                    Edit::v_Cleanup => fs::remove_dir(&vendor).map_err(error)?,
                 }
-            }
-            return Err(e);
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        if moved && manifest(&path)? == original {
-            fs::rename(&dest, &payload).map_err(error)?;
-        }
-        if created {
-            let _ = fs::remove_dir(&vendor);
-        }
+                Ok(true)
+            },
+        )?;
     }
-    result?;
+    #[cfg(not(rv_scanner))]
+    {
+        let mut moved = false;
+        let result = (|| -> Result<()> {
+            if dest.symlink_metadata().is_ok() {
+                if !identical(&dest, &payload)? {
+                    return Err(format!(
+                        "{} already exists with different contents",
+                        dest.display()
+                    ));
+                }
+            } else {
+                fs::rename(&payload, &dest).map_err(error)?;
+                moved = true;
+            }
+            let next = Project::with_manifest(&root, Some(&candidate))?;
+            let lock = lockfile::Prepared::stage(&next)?;
+            if manifest(&path)? != original {
+                return Err("project manifest changed during import".into());
+            }
+            if original.is_some() {
+                fs::rename(&candidate, &path).map_err(error)?;
+            } else {
+                fs::hard_link(&candidate, &path).map_err(error)?;
+            }
+            if let Err(e) = lock.publish() {
+                if manifest(&path)?.as_deref() == Some(updated.as_bytes()) {
+                    if original.is_some() {
+                        fs::rename(&backup, &path).map_err(error)?;
+                    } else {
+                        fs::remove_file(&path).map_err(error)?;
+                    }
+                }
+                return Err(e);
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            if moved && manifest(&path)? == original {
+                fs::rename(&dest, &payload).map_err(error)?;
+            }
+            if created {
+                let _ = fs::remove_dir(&vendor);
+            }
+        }
+        result?;
+    }
     println!(
         "Imported {name} {version} as {} into {}\nSHA256 {digest}",
         key.to_string_lossy(),

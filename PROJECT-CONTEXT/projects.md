@@ -367,6 +367,11 @@ with the project.
 canonical dependency, ordered by dependency route. `compiler/library_plan.rv`
 checks versions, recognizes license names, assigns folders, writes the manifest
 text and checks the selected files against the checksum inventory.
+`library_install` and `_library_publish` order the package move, staged lock,
+manifest checks and rollback. Re-read the manifest before restoring it or
+retiring a new package. A concurrent edit must survive lock publication
+failure. Keep the filesystem operations in `bootstrap/library.rs` and test
+faults at each step in `test_library_install`.
 `library_reusable` walks the verified tree, checking each installed parent
 before its children. Keep the entry counts, regular file checks and byte
 comparison. `bootstrap/work.rs` shares the same bounded comparison with

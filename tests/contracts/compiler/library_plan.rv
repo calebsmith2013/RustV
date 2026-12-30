@@ -199,3 +199,77 @@ fn test_library_directory_order() -> result<unit> {
         ok(())
     })
 }
+
+// Record the complete call order. Exercise both manifest forms, existing
+// packages, lock failures, concurrent edits and an occupied vendor root.
+fn test_library_install() -> result<unit> {
+    trials(|n| {
+        let reused=n%2==0;
+        let prior=n/2%2==0;
+        let created=!reused && n/4%2==0;
+        let first=if reused { LibraryEdit::Compare } else { LibraryEdit::Install };
+        let write=if prior { LibraryEdit::Replace } else { LibraryEdit::Create };
+        let restore=if prior { LibraryEdit::Restore } else { LibraryEdit::Remove };
+        let normal=[first,LibraryEdit::Stage,LibraryEdit::Original,write,LibraryEdit::Publish];
+        let mut success=list<LibraryEdit>();
+        library_install("pkg",reused,prior,created,|step| { push(success,step); ok(true) })?;
+        test.equal(success,normal);
+        for changed in [false,true] {
+            let mut failed=list<LibraryEdit>();
+            let result=library_install("pkg",reused,prior,created,|step| {
+                push(failed,step);
+                if step==LibraryEdit::Publish { return err("lock"); }
+                if step==LibraryEdit::Cleanup { return err("now occupied"); }
+                if step==LibraryEdit::Updated || (step==LibraryEdit::Original && list_len(failed)>5) {
+                    return ok(!changed);
+                }
+                ok(true)
+            });
+            test.equal(result,err("lock"));
+            let mut expected=normal;
+            push(expected,LibraryEdit::Updated);
+            if !changed { push(expected,restore); }
+            if !reused {
+                push(expected,LibraryEdit::Original);
+                if !changed { push(expected,LibraryEdit::Undo); }
+            }
+            if created { push(expected,LibraryEdit::Cleanup); }
+            test.equal(failed,expected);
+        }
+        // An edit after publication prevents even the first rollback step.
+        let mut active=list<LibraryEdit>();
+        let intervened=_library_publish(prior,|step| {
+            push(active,step);
+            if step==LibraryEdit::Publish { return err("changed lock"); }
+            ok(step!=LibraryEdit::Updated)
+        });
+        test.equal(intervened,err("changed lock"));
+        test.equal(active,[LibraryEdit::Stage,LibraryEdit::Original,write,LibraryEdit::Publish,LibraryEdit::Updated]);
+        let mut conflict=list<LibraryEdit>();
+        let duplicate=library_install("pkg",true,prior,false,|step| { push(conflict,step); ok(false) });
+        test.equal(duplicate,err("pkg already exists with different contents"));
+        test.equal(conflict,[LibraryEdit::Compare]);
+        let mut stale=list<LibraryEdit>();
+        let lost=library_install("pkg",false,prior,false,|step| {
+            push(stale,step);
+            ok(step!=LibraryEdit::Original)
+        });
+        test.equal(lost,err("project manifest changed during import"));
+        test.equal(stale,[LibraryEdit::Install,LibraryEdit::Stage,LibraryEdit::Original,LibraryEdit::Original]);
+        for failure in [LibraryEdit::Install,LibraryEdit::Stage,LibraryEdit::Original,write,LibraryEdit::Updated,
+                        restore,LibraryEdit::Undo] {
+            let mut history=list<LibraryEdit>();
+            let failed=library_install("pkg",false,prior,true,|step| {
+                push(history,step);
+                if step==failure { return err("failed"); }
+                if step==LibraryEdit::Publish { return err("lock"); }
+                ok(true)
+            });
+            test.equal(failed,err("failed"));
+            if failure==LibraryEdit::Install {
+                test.equal(history,[LibraryEdit::Install,LibraryEdit::Cleanup]);
+            }
+        }
+        ok(())
+    })
+}

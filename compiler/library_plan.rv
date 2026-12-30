@@ -109,3 +109,50 @@ fn library_reusable(fn(text) -> result<list<(text,bool)>> children,
     }
     ok(true)
 }
+
+// Inspection steps return the result of a comparison. Other steps either
+// finish or report an error. Keep paths and staged lock handles on the host.
+eq enum LibraryEdit {
+    Compare, Install, Stage, Original, Replace, Create, Publish,
+    Updated, Restore, Remove, Undo, Cleanup
+}
+
+// Do not roll back a manifest that someone has edited since publication.
+// The old contents are a backup when replacing an existing manifest and
+// absence when a new project first acquired one.
+fn _library_publish(bool original, mut fn(LibraryEdit) -> result<bool> edit) -> result<unit> {
+    edit(LibraryEdit::Stage)?;
+    if !edit(LibraryEdit::Original)? { return err("project manifest changed during import"); }
+    edit(if original { LibraryEdit::Replace } else { LibraryEdit::Create })?;
+    if let err(reason) = edit(LibraryEdit::Publish) {
+        if edit(LibraryEdit::Updated)? {
+            edit(if original { LibraryEdit::Restore } else { LibraryEdit::Remove })?;
+        }
+        return err(reason);
+    }
+    ok(())
+}
+
+// A failed import may remove only the package it installed and only
+// while the project is back at the original manifest. Never remove an
+// existing vendor directory or discard another writer's package.
+fn library_install(text path, bool exists, bool original, bool created,
+                   mut fn(LibraryEdit) -> result<bool> edit) -> result<unit> {
+    let start = if exists { edit(LibraryEdit::Compare) } else { edit(LibraryEdit::Install) };
+    let mut moved = false;
+    let result = match start {
+        err(reason) { err(reason) }
+        ok(same) {
+            if exists && !same { err(path+" already exists with different contents") }
+            else {
+                moved = !exists;
+                _library_publish(original,|step| edit(step))
+            }
+        }
+    };
+    if is_err(result) {
+        if moved && edit(LibraryEdit::Original)? { edit(LibraryEdit::Undo)?; }
+        if created { let _ = edit(LibraryEdit::Cleanup); }
+    }
+    result
+}
