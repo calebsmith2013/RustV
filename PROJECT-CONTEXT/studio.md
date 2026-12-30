@@ -71,6 +71,9 @@ both the editor and terminal on a desktop keyboard.
   signals precede `changed`. Arm the request there so `schedule` dirties
   the overlay before `service_events` can send it. `completions.rv` starts
   requests immediately for members, calls and two-character prefixes.
+  Keep the LSP order in `filter_menu`, moving the exact label to the
+  top when the prefix grows. Test `trim_end` followed by `TrIM` in
+  `completion_context_checks` so this agrees with a fresh request.
   Keep one trigger through initialization. A hover on the first open
   file warms the server’s SDK catalog outside the interactive query slot.
   `waiting_for_help` requests a short poll interval in `rv_next_event`.

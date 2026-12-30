@@ -2830,6 +2830,7 @@ Integrity	compiler.editor_completions	test_editor_core_result	compiler.editor_co
 Integrity	compiler.editor_completions	test_editor_completion_context	compiler.editor_completion_word compiler.editor_completion_zone compiler.editor_completion_context	Classify declarations, imports, paths and bounds at the typed prefix
 Integrity	compiler.editor_completions	test_editor_completion_words	compiler.editor_scope_words	Keep constructor signatures in expressions and suggest types in annotations
 Integrity	compiler.editor_completions	test_editor_completion_edits	compiler.editor_import_completion compiler.editor_completion_matches compiler.editor_completion_result compiler.editor_variant_completion	Escape auto-import edits and preserve sorted matching completion entries
+Integrity	compiler.editor_completions	test_editor_recent_members	compiler.editor_recent_members compiler.editor_completion_result	Prioritize exact and recent names for one binding, deduplicate them and leave all remaining candidates in order.
 Integrity	compiler.editor_completions	test_editor_bound_roots	compiler.editor_bound_roots	Resolve local trait roots separately from active source spellings
 Integrity	compiler.editor_completions	test_editor_trait_aliases	compiler.editor_bound_aliases compiler.editor_project_trait	Prefer explicit standard aliases and respect project trait visibility
 Integrity	compiler.editor_completions	test_editor_trait_choices	compiler.editor_bound_choices	Exclude active, inherited and conflicting suggestions across namespaces

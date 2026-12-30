@@ -188,7 +188,7 @@ fn complete_variants(
         _ => return None,
     }
     let mut entries = list.into_iter();
-    Some(scanner::rv_editor_completion_result(prefix.to_owned(), || entries.next()))
+    Some(scanner::rv_editor_completion_result(prefix.to_owned(), scanner::RvList::new(vec![]), || entries.next()))
 }
 
 fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
@@ -215,6 +215,8 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         || scanner::rv_editor_completion_matches(name.to_owned(), prefix.clone());
     #[cfg(not(rv_scanner))]
     let matches = |_: &str| true;
+    #[cfg(rv_scanner)]
+    let mut recent = scanner::RvList::new(vec![]);
     if let Zone::v_Bounds(owner, bounds) = zone {
         #[cfg(rv_scanner)]
         {
@@ -456,6 +458,20 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 }
             }
         }
+        #[cfg(rv_scanner)]
+        if let Some(at) = owner.filter(|_| !bound && !implementation && !alias.is_empty() && list.len() > 1) {
+            // Only same-named locals can shadow this receiver. Locate
+            // them once, rather than walking every definition per dot.
+            let bindings: Vec<_> = doc.definitions.iter().rev()
+                .filter(|d| d.kind == 13 && d.name == alias).collect();
+            let binding = |i| bindings.iter().find(|d| doc.visible(d, i)).map(|d| d.index);
+            let current = binding(at);
+            recent = scanner::rv_editor_recent_members(
+                at as u64, alias.to_owned(), prefix.clone(),
+                |i| doc.word(i as usize) == ".", |i| doc.word(i as usize).to_owned(),
+                |i| binding(i as usize) == current, scanner::RvList::new(list.keys().cloned().collect()),
+            );
+        }
     } else {
         for name in doc.imports.keys().filter(|name| matches(name)) {
             completion(&mut list, name, 9, "Imported module", "");
@@ -530,7 +546,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     #[cfg(rv_scanner)]
     {
         let mut choices = list.into_iter();
-        scanner::rv_editor_completion_result(prefix, || choices.next())
+        scanner::rv_editor_completion_result(prefix, recent, || choices.next())
     }
     #[cfg(not(rv_scanner))]
     array(

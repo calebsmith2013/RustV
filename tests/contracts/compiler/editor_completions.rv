@@ -64,10 +64,31 @@ fn test_editor_completion_edits() -> result<unit> {
         test.equal(editor_completion_matches("Aλ","aλ"),true);
         test.equal(editor_completion_matches("AΛ","aλ"),false);
         let mut choices = [("too","2"),(name,entry),("a","0")];
-        test.equal(editor_completion_result("to",|| list_pop(choices)),"["+entry+",2]");
+        test.equal(editor_completion_result("to",[],|| list_pop(choices)),"["+entry+",2]");
         let mut mixed=[("Too","2"),(name,entry),("ato","3")];
-        test.equal(editor_completion_result("tO",|| list_pop(mixed)),"["+entry+",2]");
-        test.equal(editor_completion_result("",|| none::<(text,text)>()),"[]");
+        test.equal(editor_completion_result("tO",[],|| list_pop(mixed)),"["+entry+",2]");
+        test.equal(editor_completion_result("",[],|| none::<(text,text)>()),"[]");
+        ok(())
+    })
+}
+
+fn test_editor_recent_members() -> result<unit> {
+    trials(|n| {
+        let owner="m"+int_text(n);
+        let words=[owner,".","beta",owner,".","alpha",owner,".","beta",".",owner,".","delta",
+            owner,".","hidden",owner,".","missing",owner,".","big",owner,"."];
+        let at=list_len(words)-2;
+        let recent=|prefix| editor_recent_members(at,owner,prefix,|i| words[i]==".",|i| words[i],
+            |i| i!=13,["alpha","beta","big","delta","hidden"]);
+        test.equal(recent(""),["big","beta","alpha"]);
+        test.equal(recent("B"),["big","beta"]);
+        test.equal(recent("beta"),["beta"]);
+        test.equal(recent("hidden"),["hidden"]);
+        test.equal(recent("HiDdEn"),["hidden"]);
+        test.equal(recent("wrong"),list<text>());
+        let mut items=[("big","{\"n\":3}"),("beta","{\"n\":2}"),("alpha","{\"n\":1}")];
+        test.equal(editor_completion_result("",["big","beta"],|| list_pop(items)),
+            "[{\"sortText\":\"00\",\"n\":3},{\"sortText\":\"01\",\"n\":2},{\"n\":1}]");
         ok(())
     })
 }

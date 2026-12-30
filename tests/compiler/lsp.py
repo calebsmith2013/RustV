@@ -16,6 +16,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("driver", nargs="?", type=Path, default=root / "build/rustv")
 parser.add_argument("--catalog", action="store_true", help="compare all completions with the source exports")
 parser.add_argument("--web", action="store_true", help="replay member and enum lookups in the web examples")
+parser.add_argument("--typing", action="store_true", help="remove each web member and retype its prefix, reporting menu ranks")
 cli = parser.parse_args()
 driver = cli.driver.resolve()
 
@@ -40,7 +41,7 @@ def web_members():
             if name := match[1]:
                 before = source[:match.start(1)]
                 pos = dict(line=before.count("\n"), character=len(before.rsplit("\n", 1)[-1].encode("utf-16-le")) // 2)
-                hits.append((name, pos))
+                hits.append((name, pos, match.start(1)))
         yield path.name, source, hits
 
 
@@ -640,13 +641,35 @@ fn main() { let ch: task.Channel = loop {}; }
                     for file, sample, hits in web_members():
                         version += 1
                         edit(version, sample)
-                        for name, pos in hits:
+                        for name, pos, _ in hits:
                             items = ask("textDocument/completion", dict(textDocument=doc, position=pos))
                             if not any(item["label"] == name for item in items):
                                 failures.append(f"{file}:{pos['line'] + 1}:{pos['character'] + 1} {name}")
                         total += len(hits)
                     assert total and not failures, (len(failures), failures[:20])
                     print(f"Verified {total} member and enum lookups in the RustV web examples")
+                if cli.typing:
+                    # Remove the expected member before each request. The
+                    # current word and later code must not train the ranker.
+                    failures = []
+                    ranks = {"selector": [], "prefix": []}
+                    for file, sample, hits in web_members():
+                        for name, pos, start in hits:
+                            for stage, count in (("selector", 0), ("prefix", min(2, len(name) - 1))):
+                                version += 1
+                                edit(version, sample[:start + count] + sample[start + len(name):])
+                                caret = dict(pos, character=pos["character"] + count)
+                                items = ask("textDocument/completion", dict(textDocument=doc, position=caret))
+                                labels = [row["label"] for row in items]
+                                if name in labels:
+                                    ranks[stage].append(labels.index(name) + 1)
+                                else:
+                                    failures.append((file, pos, stage, name))
+                    for stage, positions in ranks.items():
+                        assert positions, stage
+                        print(f"Web {stage}, {len(positions)} choices, {positions.count(1)} first, "
+                              f"{sum(p <= 7 for p in positions)} in first seven")
+                    assert not failures, (len(failures), failures[:20])
             shutdown()
             return
         result = diagnostics(1)
@@ -1742,7 +1765,52 @@ fn local(int site) { site.query(code); }
         action, = feature("codeAction", context=dict(diagnostics=errors))
         assert action["edit"]["changes"][uri] == [dict(newText="::", range=dict(
             start=position(part, ".Found"), end=position(part, ".Found", 1)))], action
-        edit(135, 'fn main() { let n =')
+        # Repeated members of a bare receiver rank first. Preserve the
+        # original list and payload, ignoring a shadow, fields, strings,
+        # comments and later uses. A fully typed name still wins.
+        def members(version, earlier, prefix="", head=""):
+            code = ('use std text as t;\n' + head + 'fn main() {\n' + earlier + '\n  t.' + prefix +
+                    '/*caret*/(" x "); t.trim_start(" y ");\n}\n')
+            edit(version, code)
+            return ask("textDocument/completion", dict(textDocument=doc, position=position(code, "/*caret*/")))
+
+        original = members(135, "")
+        assert original and all("sortText" not in c for c in original)
+        prior = ('t.trim_end("1"); t.strip_prefix("2",""); t.trim_end("3");\n'
+                 'print("t.trim_start"); // t.trim_start\nlocal.t.trim_start();')
+        recent = members(136, prior)
+        assert [c["label"] for c in recent[:2]] == ["trim_end", "strip_prefix"], recent[:3]
+        assert [c.get("sortText") for c in recent[:3]] == ["00", "01", None], recent[:3]
+        assert sorted(recent, key=lambda c: c.get("sortText", c["label"])) == recent
+        assert {c["label"]: {k: v for k, v in c.items() if k != "sortText"} for c in recent} == {
+            c["label"]: c for c in original}
+        assert len(original) == len(recent)
+        assert members(137, prior, "TR")[0]["label"] == "trim_end"
+        assert members(138, prior, "trim")[0]["label"] == "trim"
+        shadow = 'struct Wrap(int trim_start);\nfn other(Wrap t) -> int { t.trim_start }\n'
+        assert members(139, "", head=shadow) == original
+        assert members(140, 't.trim_end("x");\n' + 'print("x");\n' * 240) == original
+        assert members(141, "") == original
+        assert members(142, prior, "TrIM")[0]["label"] == "trim"
+        # Edit checks own their request snapshot, while a following
+        # completion and SDK selection must resolve the newer text.
+        base = ('use std text as t;\nfn main(){ let total=3; print(int_text(total)); '
+                'print(t.trim_end("🌕 ")); print(t.trim("hi")); }')
+        edit(143, base)
+        assert diagnostics(143) == []
+        send("rustv/checkEdit", dict(textDocument=dict(uri=uri, version=143), includeFix=True,
+                                     text=base.replace("int_text(total)", "int_text(totla)")), id="review-143")
+        live = base.replace("trim_end", "trim_start")
+        edit(144, live)
+        current = ask("textDocument/completion", dict(textDocument=doc, position=position(live, 'trim("hi")')))
+        assert current[0]["label"] == "trim_start", current[:2]
+        selected = sdk_names(position(live, "t.trim_start"), position(live, '("🌕'))
+        assert selected == dict(names=["text.trim_start"], more=False), selected
+        held = wait(lambda r: r.get("id") == "review-143")["result"]
+        assert held["version"] == 143 and held["before"]["total"] == 0 and held["after"]["total"] == 1, held
+        assert held["fix"]["edit"]["newText"] == "total", held
+        assert diagnostics(144) == []
+        edit(145, 'fn main() { let n =')
         shutdown()
     finally:
         if proc.poll() is None:

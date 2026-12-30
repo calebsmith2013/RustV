@@ -228,8 +228,15 @@ fn filter_menu(mut Service server, CompletionMenu previous, Word word) -> Servic
     let mut menu=previous;
     menu.offset=word.start+text.char_count(word.prefix);
     menu.matches=[];
+    let mut exact=false;
     for i,item in menu.items {
-        if is_some(completion_match(item.label,prefix,menu.request.receiver)) { push(menu.matches,i); }
+        // An exact spelling overtakes recent longer members even when
+        // the prefix grew after the server returned its original list.
+        if prefix!="" && (item.label==word.prefix || (!exact && text.byte_len(item.label)==text.byte_len(prefix) &&
+            text.ascii_lower(item.label)==prefix)) {
+            list_insert(menu.matches,0,i);
+            exact=true;
+        } else if is_some(completion_match(item.label,prefix,menu.request.receiver)) { push(menu.matches,i); }
     }
     if list_len(menu.matches)==0 { return no_matches(server,menu.request,word); }
     if menu.request.receiver=="" && menu.request.command=="members" && list_len(menu.matches)==1 {

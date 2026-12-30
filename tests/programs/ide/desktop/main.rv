@@ -1767,6 +1767,25 @@ fn completion_context_checks(mut Studio s) -> result<Studio> {
         s=wait_suggestions(s)?;
         s=dispatch(s,"suggest-close","")?;
     }
+    let used="use std text;\nfn main() { print(text.trim_end(\" x \")); print(text";
+    let last=text.char_count(used);
+    let ending="(\" value \")); }\n";
+    set_value(id,used+ending);
+    select_range(id,last,last);
+    s=pump(s,120)?;
+    replace_range(id,last,last,".");
+    s=wait_suggestions(s)?;
+    let ranked=option_ok_or(s.server.help.menu,"No ranked menu.")?;
+    if ranked.items[ranked.matches[0]].label!="trim_end" { return err("Missing recent text member."); }
+    replace_range(id,last+1,last+1,"TrIM");
+    s=pump(s,100)?;
+    let exact=option_ok_or(s.server.help.menu,"Missing exact prefix.")?;
+    if exact.items[exact.matches[0]].label!="trim" || list_len(exact.matches)<2 {
+        return err("An earlier longer name hid the exact match.");
+    }
+    s=dispatch(s,"suggest-apply","")?;
+    if value(id)!=used+".trim"+ending { return err("Applied the wrong ranked suggestion."); }
+    print("ok  previous member ranks first until the exact name is typed");
     // The query column is UTF-16 within the line. The edit still uses
     // character offsets within the full buffer, including the suffix.
     let lead="use std text;\nfn main() {\n";

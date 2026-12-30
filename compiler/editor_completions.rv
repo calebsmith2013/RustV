@@ -189,12 +189,52 @@ fn editor_completion_matches(text name, text prefix) -> bool {
     true
 }
 
-// Consume the sorted, shadow-resolved choices once in label order.
-fn editor_completion_result(text prefix, mut fn() -> option<(text,text)> next) -> text {
+// Promote at most one page of recent uses of this receiver. Use the
+// lexer and the current binding. Do not learn from comments, a chained
+// field of the same name, another local or text beyond the caret.
+fn editor_recent_members(int owner, text receiver, text prefix, fn(int) -> bool dot,
+                         fn(int) -> text word, fn(int) -> bool same, list<text> candidates) -> list<text> {
+    let mut names=list<text>();
+    if receiver=="" || word(owner)!=receiver || !dot(owner+1) { return names; }
+    let mut allowed=set<text>();
+    let mut exact="";
+    for name in candidates {
+        if !editor_completion_matches(name,prefix) { continue; }
+        set_insert(allowed,name);
+        if utf8.byte_len(name)==utf8.byte_len(prefix) && (exact=="" || name==prefix) { exact=name; }
+    }
+    if exact!="" { push(names,exact); }
+    let mut i=owner;
+    while i>=3 && owner-i<1024 && list_len(names)<7 {
+        i-=1;
+        if !dot(i-1) || word(i-2)!=receiver || (i>2 && dot(i-3)) { continue; }
+        let member=word(i);
+        if set_contains(allowed,member) && !list_contains(names,member) && same(i-2) { push(names,member); }
+    }
+    names
+}
+
+// Keep all other items in label order. Clients that sort their own
+// menu use sortText, while Studio reads the order of the array.
+fn editor_completion_result(text prefix, list<text> recent, mut fn() -> option<(text,text)> next) -> text {
     let mut rows = list<text>();
+    let mut promoted=map<text,text>();
     while let some(pair) = next() {
         let (name,item) = pair;
-        if editor_completion_matches(name,prefix) { push(rows,item); }
+        if !editor_completion_matches(name,prefix) { continue; }
+        if list_contains(recent,name) && utf8.starts_with(item,"{") {
+            put(promoted,name,item);
+        } else { push(rows,item); }
+    }
+    if list_len(recent)>0 {
+        let mut first=list<text>();
+        for i,name in recent {
+            if let some(item)=map_get(promoted,name) {
+                push(first,"{\"sortText\":\"0"+int_text(i)+"\","+item[1..]);
+            }
+        }
+        for item in rows { push(first,item); }
+        return "["+text_join(first,",")+"]";
     }
     "["+text_join(rows,",")+"]"
 }
