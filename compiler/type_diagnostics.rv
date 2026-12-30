@@ -131,3 +131,67 @@ fn conflict_report(ConflictSite site, text left, text right, fn(int) -> bool rec
                                left=="sdk.Future",right=="sdk.Future",site.pair,is_some(site.discarded));
     (title,conflict_edit(site,is_result,same))
 }
+
+eq struct ProblemCall(int start, int file, int definition, text kind);
+struct TypeProblem(int offset, text code, text title, option<ProblemCall> call, ConflictEdit edit);
+
+fn problem_hint(TypeProblem issue) -> text {
+    let propagate=if let ConflictEdit::Propagate = issue.edit { true } else { false };
+    backend_hint(issue.code=="E0308",issue.title,propagate)
+}
+
+// The JSON protocol reports each bad argument independently. An edit to
+// the user's expression takes priority over a declaration reference.
+fn problem_entry(TypeProblem issue, text remove, fn(int) -> text source,
+                 fn(int,int) -> text declaration) -> (text,text,text) {
+    let mut related="";
+    if let ConflictEdit::Remove(pos)=issue.edit {
+        related=diagnostic_note(source(pos),editor_quote(remove));
+    } else if let some(call)=issue.call {
+        related=diagnostic_note(declaration(call.file,call.definition),editor_quote(call.kind+" defined here"));
+    }
+    (source(issue.offset),issue.title+problem_hint(issue),related)
+}
+
+// In the terminal, show the source line and declaration once per call.
+// Compare the whole call, since distinct declarations can share an offset.
+// The diagnostic limit counts complete groups, including a final group
+// with more than one bad argument.
+fn problem_messages(list<TypeProblem> issues, int limit, text remove,
+                    fn(int) -> option<(text,text)> excerpt,
+                    mut fn(int,int) -> option<text> declaration) -> list<text> {
+    let mut outputs=list<text>();
+    let mut i=0;
+    while i<list_len(issues) && list_len(outputs)<limit {
+        let item=issues[i];
+        i+=1;
+        let mut output="";
+        let shared=if i<list_len(issues) && item.call==issues[i].call { item.call } else { none() };
+        if let some(call)=shared {
+            let some((at,line))=excerpt(call.start) else { continue; };
+            output=at+": error[E0308]: arguments to this "+call.kind+" are incorrect\n"+line;
+            let mut j=i-1;
+            while j<list_len(issues) && issues[j].call==item.call {
+                let argument=issues[j];
+                if let some((place,_))=excerpt(argument.offset) {
+                    output+="\n  = "+place+": "+argument.title;
+                }
+                j+=1;
+            }
+            i=j;
+        } else {
+            let some((at,line))=excerpt(item.offset) else { continue; };
+            output=at+": error["+item.code+"]: "+item.title+"\n"+line+problem_hint(item);
+            if let ConflictEdit::Remove(pos)=item.edit {
+                if let some((place,_))=excerpt(pos) { output+="\n  = "+place+": "+remove; }
+            }
+        }
+        if let some(call)=item.call {
+            if let some(at)=declaration(call.file,call.definition) {
+                output+="\n  = "+call.kind+" defined at "+at;
+            }
+        }
+        push(outputs,output);
+    }
+    outputs
+}

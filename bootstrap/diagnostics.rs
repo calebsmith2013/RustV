@@ -610,13 +610,32 @@ fn numeric_hint(output: &mut String, title: &str) {
 
 pub(super) const REMOVE_SEMICOLON: &str = "remove this semicolon to return the value";
 
+#[cfg(rv_scanner)]
+pub(super) fn problem(issue: &super::inference::Issue) -> super::scanner::rv_TypeProblem {
+    use super::inference::Hint;
+    use super::scanner::{rv_ConflictEdit as Edit, rv_ProblemCall, rv_TypeProblem};
+    let call = issue.call.map(|(pos, def)| rv_ProblemCall {
+        p_start: pos as u64,
+        p_file: def.file as u64,
+        p_definition: def.offset as u64,
+        p_kind: def.kind.into(),
+    });
+    let edit = match issue.hint {
+        Some(Hint::RemoveSemicolon(at)) => Edit::v_Remove(at as u64),
+        Some(Hint::Propagate) => Edit::v_Propagate,
+        None => Edit::v_Keep,
+    };
+    rv_TypeProblem {
+        p_offset: issue.offset as u64,
+        p_code: issue.code.into(),
+        p_title: issue.title.clone(),
+        p_call: call,
+        p_edit: edit,
+    }
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn suggest(output: &mut String, issue: &super::inference::Issue) {
-    #[cfg(rv_scanner)]
-    output.push_str(&super::scanner::rv_backend_hint(
-        issue.code == "E0308", issue.title.clone(),
-        matches!(issue.hint, Some(super::inference::Hint::Propagate)),
-    ));
-    #[cfg(not(rv_scanner))]
     if issue.code == "E0308" {
         numeric_hint(output, &issue.title);
         if matches!(issue.hint, Some(super::inference::Hint::Propagate)) {
@@ -625,6 +644,28 @@ pub(super) fn suggest(output: &mut String, issue: &super::inference::Issue) {
     }
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn conflicts<S: AsRef<str>>(
+    errors: &mut Vec<String>, path: &Path, source: &str, issues: Vec<super::inference::Issue>,
+    sources: &[(&Path, S)],
+) {
+    if issues.is_empty() || errors.len() >= 64 { return; }
+    let context = Excerpts::default();
+    let mut definitions = std::collections::BTreeMap::<usize, Excerpts>::new();
+    let messages = super::scanner::rv_problem_messages(
+        RvList::new(issues.iter().map(problem).collect()),
+        (64 - errors.len()) as u64, REMOVE_SEMICOLON.into(),
+        |pos| context.at(path, source, pos as usize),
+        |i, pos| {
+            let (file, text) = &sources[i as usize];
+            definitions.entry(i as usize).or_default()
+                .at(file, text.as_ref(), pos as usize).map(|p| p.0)
+        },
+    );
+    errors.extend(messages.into_vec());
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn conflicts<S: AsRef<str>>(
     errors: &mut Vec<String>, path: &Path, source: &str, issues: Vec<super::inference::Issue>,
     sources: &[(&Path, S)],

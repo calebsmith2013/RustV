@@ -60,3 +60,53 @@ fn test_conflict_report() -> result<unit> {
         ok(())
     })
 }
+
+fn test_problem_messages() -> result<unit> {
+    trials(|input| {
+        let n=input%200+5;
+        let at=|i| "row"+int_text(n+i);
+        let show=|i| { if i==0 { return none(); } some((at(i),"expression")) };
+        let def=|file,i| { if file==0 { return none(); } some(at(file+i)) };
+        let call=some(ProblemCall(2,3,1,"function"));
+        let pair=|i| TypeProblem(i,"E0308","bad "+int_text(i),call,ConflictEdit::Keep);
+        let args=[pair(7),pair(8),pair(0)];
+        let header=at(2)+": error[E0308]: arguments to this function are incorrect\nexpression";
+        let expected=header+"\n  = "+at(7)+": bad 7\n  = "+at(8)+": bad 8\n  = function defined at "+at(4);
+        let other=TypeProblem(5,"E0382","moved",some(ProblemCall(2,0,1,"function")),ConflictEdit::Keep);
+        let last=at(5)+": error[E0382]: moved\nexpression";
+        let input_rows=[..args,other];
+        test.equal(problem_messages(input_rows,0,"",show,def),list<text>());
+        test.equal(problem_messages(input_rows,1,"",show,def),[expected]);
+        test.equal(problem_messages(input_rows,2,"",show,def),[expected,last]);
+        let absent=TypeProblem(9,"C","x",some(ProblemCall(0,0,7,"method")),ConflictEdit::Keep);
+        test.equal(problem_messages([absent,absent],2,"",show,def),[at(9)+": error[C]: x\nexpression"]);
+        let numeric=TypeProblem(9,"E0308","expected `text`, found `int`",none(),ConflictEdit::Remove(3));
+        let message=at(9)+": error[E0308]: "+numeric.title+"\nexpression\n  = use `int_text(value)` to format a number";
+        let hidden=TypeProblem(0,"C","none",none(),ConflictEdit::Keep);
+        let no_place=TypeProblem(9,"E0308",numeric.title,none(),ConflictEdit::Remove(0));
+        test.equal(problem_messages([hidden,numeric,no_place],3,"remove",show,def),
+                   [message+"\n  = "+at(3)+": remove",message]);
+        let propagate=TypeProblem(1,"E0308","mismatch",none(),ConflictEdit::Propagate);
+        let hint="\n  = add `?` to propagate the error if the caller permits it, or handle both outcomes with `match`";
+        test.equal(problem_hint(propagate),hint);
+        test.equal(problem_messages([propagate],2,"",show,def),[at(1)+": error[E0308]: mismatch\nexpression"+hint]);
+        ok(())
+    })
+}
+
+fn test_problem_entry() -> result<unit> {
+    trials(|n| {
+        let source=|i| int_text(i);
+        let file=|f,i| "["+int_text(f)+","+int_text(i)+"]";
+        let call=some(ProblemCall(1,2,n,"method"));
+        let item=TypeProblem(n,"E0308","bad type",call,ConflictEdit::Keep);
+        test.equal(problem_entry(item,"",source,file),(int_text(n),"bad type",
+                   "{\"location\":"+file(2,n)+",\"message\":\"method defined here\"}"));
+        let edit=TypeProblem(n,"E0308","bad type",call,ConflictEdit::Remove(42));
+        test.equal(problem_entry(edit,"remove \";\"",source,file),(int_text(n),"bad type",
+                   "{\"location\":42,\"message\":\"remove \\\";\\\"\"}"));
+        let one=TypeProblem(1,"E001","mismatch",none(),ConflictEdit::Propagate);
+        test.equal(problem_entry(one,"",source,file),("1","mismatch",""));
+        ok(())
+    })
+}

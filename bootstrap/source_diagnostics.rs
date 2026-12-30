@@ -91,10 +91,8 @@ pub(super) fn token_end(text: &str, start: usize, next: usize, word: &str) -> us
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn related_note(site: String, label: String) -> String {
-    #[cfg(rv_scanner)]
-    return scanner::rv_diagnostic_note(site, label);
-    #[cfg(not(rv_scanner))]
     format!(r#"{{"location":{site},"message":{label}}}"#)
 }
 
@@ -177,6 +175,23 @@ impl Report {
         self.add(&self.location(path, source, offset), code, message, "");
     }
 
+    #[cfg(rv_scanner)]
+    pub fn conflict<S: AsRef<str>>(
+        &self, path: &Path, source: &str, issue: &super::inference::Issue, files: &[(&Path, S)],
+    ) {
+        if self.entries.borrow().len() >= 64 { return; }
+        let (at, message, related) = scanner::rv_problem_entry(
+            super::diagnostics::problem(issue), super::diagnostics::REMOVE_SEMICOLON.into(),
+            |pos| self.location(path, source, pos as usize),
+            |i, pos| {
+                let (file, text) = &files[i as usize];
+                self.location(file, text.as_ref(), pos as usize)
+            },
+        );
+        self.add(&at, Some(issue.code), &message, &related);
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn conflict<S: AsRef<str>>(
         &self,
         path: &Path,
