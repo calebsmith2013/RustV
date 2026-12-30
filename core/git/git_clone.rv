@@ -33,6 +33,7 @@ fn _clone_settings(list<path> files, bool network, fn(path) -> result<option<byt
                 if network && (buf.starts_with(key,b"http.") || buf.starts_with(key,b"https.") ||
                    buf.starts_with(key,b"credential.")) { direct=false; }
                 if key==b"init.defaultbranch" || key==b"user.name" || key==b"user.email" ||
+                   key==b"core.symlinks" ||
                    key==b"core.autocrlf" || key==b"core.eol" || key==b"core.safecrlf" {
                     put(entries,key,value);
                 } else if buf.starts_with(key,b"init.") || (buf.starts_with(key,b"core.") &&
@@ -305,7 +306,6 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
     // Check all names before creating the first directory. A link is
     // always a leaf, even when its tree was visited before a sibling.
     if list_len(links)>0 {
-        if !policy.symlinks { return none(); }
         let paths = set_values(names);
         for key in links {
             if _install_prefix(buf.concat(key,b"/"),paths) { return none(); }
@@ -322,5 +322,5 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
         if buf.len(body)>buf.len(raw[i]) { room=limit-buf.len(body); }
         push(added,_InstallFile(item.path,oid,item.mode,body));
     }
-    some(_InstallPlan(2,map<bytes,bytes>(),added))
+    some(_InstallPlan(2,policy.symlinks,map<bytes,bytes>(),added))
 }

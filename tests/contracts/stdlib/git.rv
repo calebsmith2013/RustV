@@ -7704,7 +7704,7 @@ fn test_git_install_plan() -> result<unit> {
         let id = encoding.hex(oid);
         let file = _InstallFile(b"z",oid,0o100644,b"");
         let stat = [1,2,3,4,5,6,7,n,0];
-        let base = _InstallPlan(2,map<bytes,bytes>(),[file]);
+        let base = _InstallPlan(2,true,map<bytes,bytes>(),[file]);
         let image = _install_index(base,|name,mode,body| ok(stat),|body| id)?;
         let some(files) = _status_index(some(image),|end| id) else { return err("base"); };
         let plain = _InstallPolicy(false,false,true);
@@ -7785,7 +7785,7 @@ fn test_git_install_compressed() -> result<unit> {
         let plain = _InstallPolicy(false,false,true);
         let some(attrs) = _attribute_table([],[],[],b"",false,|key| none()) else { return err("attributes"); };
         for version in [2,3,4] {
-            let base = _InstallPlan(version,map<bytes,bytes>(),[file(last),file(prev),file(b"z")]);
+            let base = _InstallPlan(version,true,map<bytes,bytes>(),[file(last),file(prev),file(b"z")]);
             let image = save(base)?;
             let some(files) = _status_index(some(image),|end| tag) else { return err("compressed index"); };
             let mut entries = [for row in files { _StatusEntry(row.path,row.oid,row.mode) }];
@@ -7798,11 +7798,11 @@ fn test_git_install_compressed() -> result<unit> {
             let some(after) = _status_index(some(updated),|end| tag) else { return err("changed prefix"); };
             test.equal([for row in after { row.path }],[start,prev,added,last,b"z"]);
             let some(kept) = _install_rows(updated,after) else { return err("reopen"); };
-            test.equal(save(_InstallPlan(version,kept,[]))?,updated);
+            test.equal(save(_InstallPlan(version,true,kept,[]))?,updated);
             for old in files { test.equal(map_get(plan.kept,old.path),map_get(kept,old.path)); }
         }
         for version in [1,5] {
-            let plan = _InstallPlan(version,map<bytes,bytes>(),[file(b"z")]);
+            let plan = _InstallPlan(version,true,map<bytes,bytes>(),[file(b"z")]);
             let mut wrote = false;
             let bad = _install_index(plan,|name,mode,data| { wrote=true; ok(stat) },|body| tag);
             test.expect(is_err(bad) && !wrote,"version checked before creation");
@@ -8331,16 +8331,16 @@ fn test_git_install_directories() -> result<unit> {
         put(kept,b"a/base",b"");
         put(kept,b"z",b"");
         let siblings = [file(b"x/first"),file(key),file(b"a/new/other"),file(b"x/y/more"),file(b"a/a")];
-        test.equal(_install_folders(_InstallPlan(4,kept,siblings)),some([b"a/new",b"a/new/sub",b"x",b"x/y"]));
-        test.equal(_install_folders(_InstallPlan(3,kept,[file(b"a/file"),file(leaf)])),some(list<bytes>()));
+        test.equal(_install_folders(_InstallPlan(4,true,kept,siblings)),some([b"a/new",b"a/new/sub",b"x",b"x/y"]));
+        test.equal(_install_folders(_InstallPlan(3,true,kept,[file(b"a/file"),file(leaf)])),some(list<bytes>()));
         for bad in [b".git/config",b"x/../y",b".GITATTRIBUTES",b"dir/.GitAttributes",b".GitAttributes/child",
                     b"a/./b",encoding.bytes(text.repeat("a",256)+"/x")] {
             test.expect(!_install_path(bad),"unsafe checkout path");
-            test.expect(is_none(_install_folders(_InstallPlan(2,kept,[file(bad)]))),"invalid child");
+            test.expect(is_none(_install_folders(_InstallPlan(2,true,kept,[file(bad)]))),"invalid child");
         }
-        test.expect(is_none(_install_folders(_InstallPlan(2,kept,[file(b"z/child")]))),"tracked file collision");
+        test.expect(is_none(_install_folders(_InstallPlan(2,true,kept,[file(b"z/child")]))),"tracked file collision");
         let deep = encoding.bytes(text.repeat("x/",129)+"file");
-        test.expect(is_none(_install_folders(_InstallPlan(2,kept,[file(deep)]))),"deep checkout");
+        test.expect(is_none(_install_folders(_InstallPlan(2,true,kept,[file(deep)]))),"deep checkout");
         let some(attrs) = _attribute_table([],[],[],b"",false,|_| none()) else { return err("attributes"); };
         let plain = _InstallPolicy(false,false,true);
         let target = [_StatusEntry(key,id,0o100644)];
@@ -8365,7 +8365,7 @@ fn test_git_checkout_edits() -> result<unit> {
         let path = encoding.bytes("tracked/"+int_text(n)+".txt");
         let file = _InstallFile(path,oid,0o100644,b"old");
         let stat = [1,2,3,4,5,6,7,n,3];
-        let index = _install_index(_InstallPlan(2,map<bytes,bytes>(),[file]),|_,_,_| ok(stat),|_| id)?;
+        let index = _install_index(_InstallPlan(2,true,map<bytes,bytes>(),[file]),|_,_,_| ok(stat),|_| id)?;
         let some(files) = _status_index(some(index),|_| id) else { return err("base"); };
         let policy = _InstallPolicy(false,false,true);
         let some(attrs) = _attribute_table([],[],[],b"*.txt text eol=crlf",false,|_| none()) else { return err("attributes"); };
@@ -8390,7 +8390,11 @@ fn test_git_checkout_edits() -> result<unit> {
         test.equal((edited[0].oid,edited[0].mode),(encoding.hex(fresh),0o100755));
         test.expect(is_none(_install_plan(some(index),files,target,attrs,true,policy,|_,_| none())),"missing original");
         test.expect(is_none(_install_image(path,id,0o100644,4,attrs,policy,|_,_| some(b"old\n"))),"expanded size");
-        test.expect(is_none(_install_image(path,id,0o120000,128,attrs,_InstallPolicy(false,false,false),|_,_| some(b"target"))),"disabled link");
+        let some((link,room)) = _install_image(path,id,0o120000,128,attrs,_InstallPolicy(false,false,false),
+            |_,_| some(b"target\n")) else { return err("emulated target"); };
+        test.equal(link.mode,0o120000);
+        test.equal(link.data,b"target\n");
+        test.equal(room,121);
         ok(())
     })
 }
@@ -8403,7 +8407,7 @@ fn test_git_checkout_delete() -> result<unit> {
         let old = |key| _InstallFile(key,oid,0o100644,b"old");
         let version = 2+n%3;
         let paths = [b"a/b/c",b"a/b/last",b"a/d/old",b"keep",b"z"];
-        let base = _InstallPlan(version,map<bytes,bytes>(),[for key in paths { old(key) }]);
+        let base = _InstallPlan(version,true,map<bytes,bytes>(),[for key in paths { old(key) }]);
         let index = _install_index(base,|_,_,_| ok(stat),|_| id)?;
         let some(files) = _status_index(some(index),|_| id) else { return err("base"); };
         let policy = _InstallPolicy(false,false,true);
@@ -8836,7 +8840,10 @@ fn test_git_clone_links() -> result<unit> {
         let mut config = map<bytes,option<bytes>>();
         put(config,b"core.symlinks",some(b"false"));
         let windows = _GitSettings(config,set<bytes>(),[]);
-        test.expect(is_none(_clone_checkout([link],windows,[],|_,_| some(b"next"))),"disabled links");
+        let some(plain) = _clone_checkout([link],windows,[],|_,_| some(b"next"))
+            else { return err("emulated link"); };
+        test.equal(plain.symlinks,false);
+        test.equal(plain.added[0].mode,0o120000);
         ok(())
     })
 }
@@ -8856,9 +8863,9 @@ fn test_git_checkout_links() -> result<unit> {
             else { return err("link attributes"); };
         test.equal(_install_payload(key,id,0o120000,target,128,attrs,policy),some(target));
         test.equal(_install_payload(key,id,0o120000,target,1,attrs,policy),none());
-        test.equal(_install_payload(key,id,0o120000,target,128,attrs,no_links),none());
+        test.equal(_install_payload(key,id,0o120000,target,128,attrs,no_links),some(target));
         test.equal(_install_payload(key,id,0o120000,b"bad\0",128,attrs,policy),none());
-        let base = _InstallPlan(version,map<bytes,bytes>(),[_InstallFile(key,oid,0o120000,target)]);
+        let base = _InstallPlan(version,true,map<bytes,bytes>(),[_InstallFile(key,oid,0o120000,target)]);
         let index = _install_index(base,|_,_,_| ok([1,2,3,4,5,6,7,n,bytes.len(target)]),|_| id)?;
         let some(files) = _status_index(some(index),|_| id) else { return err("link index"); };
         let read = |name,_| if name==id { some(target) } else { some(fresh) };
@@ -8871,7 +8878,11 @@ fn test_git_checkout_links() -> result<unit> {
             test.equal(prior[0].data,target);
             test.equal(plan.added[0].data,fresh);
             test.equal(plan.added[0].mode,item.mode);
-            test.expect(is_none(_install_plan(some(index),files,[item],attrs,true,no_links,read)),"disabled links");
+            let some((emulated,guards,_)) = _install_plan(some(index),files,[item],attrs,true,no_links,read)
+                else { return err("emulated link replacement"); };
+            test.equal(guards[0].mode,0o100644);
+            test.equal(emulated.added[0].mode,item.mode);
+            test.equal(emulated.symlinks,false);
         }
         let below = _StatusEntry(bytes.concat(key,b"/child"),id,0o100644);
         for entries in [[new_link,below],[below,new_link]] {
@@ -9004,7 +9015,7 @@ fn test_git_install_rules() -> result<unit> {
         let data = "0102030405060708090a0b0c0d0e0f1011121316";
         let stat = [1,2,3,4,5,6,7,n,bytes.len(prior)];
         let file = _InstallFile(key,oid,0o100644,prior);
-        let index = _install_index(_InstallPlan(2+n%3,map<bytes,bytes>(),[file]),|_,_,_| ok(stat),|_| id)?;
+        let index = _install_index(_InstallPlan(2+n%3,true,map<bytes,bytes>(),[file]),|_,_,_| ok(stat),|_| id)?;
         let some(files) = _status_index(some(index),|_| id) else { return err("index"); };
         let read = |token,room| {
             if token==id { return some(prior); }
@@ -9023,7 +9034,7 @@ fn test_git_install_rules() -> result<unit> {
         test.equal([for item in drop.added { item.data }],[b"line\n",b"line\n"]);
         let stable = _InstallFile(b"top.txt",oid,0o100644,b"abc");
         let other = _InstallFile(path,oid,0o100644,b"abc");
-        let packed = _install_index(_InstallPlan(4,map<bytes,bytes>(),[stable,other]),
+        let packed = _install_index(_InstallPlan(4,true,map<bytes,bytes>(),[stable,other]),
             |_,_,_| ok([1,2,3,4,5,6,7,n,3]),|_| id)?;
         let some(kept) = _status_index(some(packed),|_| id) else { return err("files"); };
         let some(rows) = _install_rows(packed,kept) else { return err("original rows"); };
@@ -9088,7 +9099,7 @@ fn test_git_file_tree() -> result<unit> {
         let deepest = bytes.concat(sub,b"/child");
         let old = [b"0",leaf,b"b",b"y"];
         let file = |key| _InstallFile(key,oid,0o100644,b"old");
-        let base = _InstallPlan(2+n%3,map<bytes,bytes>(),[for key in old { file(key) }]);
+        let base = _InstallPlan(2+n%3,true,map<bytes,bytes>(),[for key in old { file(key) }]);
         let image = _install_index(base,|_,_,_| ok([1,2,3,4,5,6,7,n,3]),|_| id)?;
         let some(files) = _status_index(some(image),|_| id) else { return err("base files"); };
         let some(attrs) = _attribute_table([],[],[],b"",false,|_| none()) else { return err("attributes"); };
@@ -9106,7 +9117,7 @@ fn test_git_file_tree() -> result<unit> {
         let mut expanded = set<bytes>();
         set_insert(expanded,b"b");
         test.equal(_install_missing([b"b",b"b/c",b"d",b"d/e"],expanded),[b"d"]);
-        test.equal(_install_directories(_InstallPlan(2,plan.kept,[file(b"y/child")]),expanded),none::<list<bytes>>());
+        test.equal(_install_directories(_InstallPlan(2,true,plan.kept,[file(b"y/child")]),expanded),none::<list<bytes>>());
         let index = _install_index(plan,|_,_,_| ok([1,2,3,4,5,6,7,n,3]),|_| id)?;
         let some(updated) = _status_index(some(index),|_| id) else { return err("result files"); };
         test.equal([for item in updated { item.path }],[deepest,b"a/sibling/f",b"b/d",b"c/d/e",b"y"]);
@@ -9123,7 +9134,7 @@ fn test_git_tree_file() -> result<unit> {
         let old = [b".folder-0",b".folder-2/name",b"old/path",leaf,b"z/a",b"z/b/c",b"z/b/d"];
         let file = |key| _InstallFile(key,oid,0o100644,b"old");
         let stat = [1,2,3,4,5,6,7,n,3];
-        let base = _InstallPlan(2+n%3,map<bytes,bytes>(),[for key in old { file(key) }]);
+        let base = _InstallPlan(2+n%3,true,map<bytes,bytes>(),[for key in old { file(key) }]);
         let image = _install_index(base,|_,_,_| ok(stat),|_| id)?;
         let some(files) = _status_index(some(image),|_| id) else { return err("base files"); };
         let some(attrs) = _attribute_table([],[],[],b"",false,|_| none()) else { return err("attributes"); };
@@ -9309,6 +9320,41 @@ fn test_git_unborn_http() -> result<unit> {
         }
         test.expect(is_none(read([empty,release])),"mixed empty and real refs");
         test.expect(is_none(read([row,pkt(encoding.bytes(sha+" refs/heads/"+branch))])),"duplicate first ref");
+        ok(())
+    })
+}
+
+fn test_git_install_emulated() -> result<unit> {
+    trials(|n| {
+        let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let id = encoding.hex(oid);
+        let key = encoding.bytes("dir/link-"+int_text(n));
+        let target = bytes.concat(b"raw\n$Id$",hex"ff");
+        let version = 2+n%3;
+        let stat = [1,2,3,4,5,6,7,n,bytes.len(target)];
+        let entry = _InstallFile(key,oid,0o120000,target);
+        let regular = _install_work_file(entry,false);
+        test.equal(regular.mode,0o100644);
+        test.equal(_install_work_file(entry,true).mode,0o120000);
+        test.equal(_install_work_file(regular,false).mode,regular.mode);
+        let plan = _InstallPlan(version,false,map<bytes,bytes>(),[entry]);
+        let index = _install_index(plan,|name,mode,data| {
+            if name!=key || mode!=0o100644 || data!=target { return err("incorrect emulation"); }
+            ok(stat)
+        },|_| id)?;
+        let some(files) = _status_index(some(index),|_| id) else { return err("emulated index"); };
+        test.equal(files[0].mode,0o120000);
+        test.equal(files[0].oid,id);
+        let some(attrs) = _attribute_table([],[],[],b"* text ident eol=crlf",false,|_| none())
+            else { return err("attributes"); };
+        let policy = _InstallPolicy(false,true,false);
+        let some((_,removed,_)) = _install_plan(some(index),files,[],attrs,true,policy,|_,_| some(target))
+            else { return err("delete emulated link"); };
+        test.equal(removed[0].mode,0o100644);
+        test.equal(removed[0].data,target);
+        let some(cfg) = _clone_settings([path("config")],true,|_| ok(some(b"[core]\nsymlinks=false\n")))
+            else { return err("clone settings"); };
+        test.equal(_install_policy(cfg),some(_InstallPolicy(false,false,false)));
         ok(())
     })
 }

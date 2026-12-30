@@ -7,7 +7,7 @@ use std encoding;
 struct _InstallFile(bytes name, bytes oid, int mode, bytes data);
 struct _InstallMoves(int replacements, list<bytes> create, list<bytes> missing,
                      list<bytes> backup, list<bytes> prune, list<_InstallDirectory> blocked);
-struct _InstallPlan(int version, map<bytes,bytes> kept, list<_InstallFile> added);
+struct _InstallPlan(int version, bool symlinks, map<bytes,bytes> kept, list<_InstallFile> added);
 
 // Keep the fixed portion of each checked entry. The previous name can
 // change when an entry is inserted, so compressed tails must be rebuilt.
@@ -310,11 +310,19 @@ fn _install_retire(list<bytes> obsolete, list<_InstallFile> prior, set<bytes> co
 fn _install_payload(bytes key, text id, int mode, bytes raw, int room,
                     _Attributes attrs, _InstallPolicy policy) -> option<bytes> {
     if mode==0o120000 {
-        if _install_rule_file(key) || !policy.symlinks || buf.len(raw)>room || !_install_link(key,raw) { return none(); }
+        if _install_rule_file(key) || buf.len(raw)>room || !_install_link(key,raw) { return none(); }
         return some(raw);
     }
     if key==b".gitattributes" && is_some(buf.find(raw,b"[attr]")) { return none(); }
     _install_body(raw,id,room,_path_attributes(attrs,key),policy)
+}
+
+// Git records a link in the index even when the worktree holds a
+// regular file containing the target. Only the filesystem operations
+// and their rollback guards use the emulated mode.
+fn _install_work_file(_InstallFile item, bool symlinks) -> _InstallFile {
+    if !symlinks && item.mode==0o120000 { return _InstallFile(item.name,item.oid,0o100644,item.data); }
+    item
 }
 
 // Check the original and incoming file under their respective rules.
@@ -378,7 +386,7 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         let (item,previous) = map_get(updates,key)?;
         if let some((id,mode)) = previous {
             let (old,left) = _install_image(key,id,mode,room,attrs,policy,load)?;
-            push(prior,old);
+            push(prior,_install_work_file(old,policy.symlinks));
             room=left;
         }
         let (file,remaining) = _install_image(key,item.oid,item.mode,room,active,policy,load)?;
@@ -402,14 +410,14 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         room=left;
         if _install_prefix(buf.concat(key,b"/"),paths) {
             set_insert(expanded,key);
-            push(prior,old);
-        } else { push(deleted,old); }
+            push(prior,_install_work_file(old,policy.symlinks));
+        } else { push(deleted,_install_work_file(old,policy.symlinks)); }
     }
     let replacements = list_len(prior);
     for item in deleted { push(prior,item); }
     // Use the complete old index to recognize existing ancestors, even
     // when the last tracked file in one of them is being replaced.
-    let create = _install_directories(_InstallPlan(version,kept,added),expanded)?;
+    let create = _install_directories(_InstallPlan(version,policy.symlinks,kept,added),expanded)?;
     let missing = _install_missing(create,expanded);
     if rules_changed { retained=_install_refresh(attrs,active,policy.automatic,files,retained)?; }
     // The inverse comparison identifies directories that lose their
@@ -422,11 +430,11 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         put(final_names,item.name,b"");
         if _install_prefix(buf.concat(item.name,b"/"),previous_paths) { set_insert(collapsed,item.name); }
     }
-    let obsolete = _install_directories(_InstallPlan(version,final_names,prior),collapsed)?;
+    let obsolete = _install_directories(_InstallPlan(version,policy.symlinks,final_names,prior),collapsed)?;
     let (prune,blocked) = _install_retire(obsolete,prior,collapsed);
-    let backup = _install_folders(_InstallPlan(2,map<bytes,bytes>(),prior))?;
+    let backup = _install_folders(_InstallPlan(2,policy.symlinks,map<bytes,bytes>(),prior))?;
     let moves = _InstallMoves(replacements,create,missing,backup,prune,blocked);
-    some((_InstallPlan(version,retained,added),prior,moves))
+    some((_InstallPlan(version,policy.symlinks,retained,added),prior,moves))
 }
 
 // On disk each stat field occupies four bytes, even on a 64-bit host.
@@ -473,7 +481,8 @@ fn _install_index(_InstallPlan plan, mut fn(bytes,int,bytes) -> result<list<int>
     if version<2 || version>4 { return err("invalid Git index version"); }
     let mut rows = plan.kept;
     for item in plan.added {
-        let stat = create(item.name,item.mode,item.data)?;
+        let work = _install_work_file(item,plan.symlinks);
+        let stat = create(work.name,work.mode,work.data)?;
         put(rows,item.name,_install_entry(item,stat)?);
     }
     let mut parts = [b"DIRC",encoding.uint_be(version,4)?,encoding.uint_be(map_len(rows),4)?];

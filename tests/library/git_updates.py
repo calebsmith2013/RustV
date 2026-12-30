@@ -1680,6 +1680,39 @@ def exercise(app, work):
     compare_distance(10, 2)
 
     if sys.platform.startswith("linux"):
+        # The index must retain a link even when checkout deliberately
+        # creates a plain file. No filter may rewrite its target bytes.
+        plain_src = work / "plain-link-source"
+        plain = work / "plain-link-clone"
+        git(work, "init", "-q", "-b", "main", str(plain_src))
+        (plain_src / ".gitattributes").write_bytes(b"latest ident text eol=crlf\n")
+        literal = b"../missing\n$Id$\xff"
+        os.symlink(literal, os.fsencode(plain_src / "latest"))
+        git(plain_src, "add", ".")
+        git(plain_src, "commit", "-qm", "link")
+        assert not defaults.exists()
+        defaults.write_text("[core]\n symlinks = false\n")
+        try:
+            subprocess.check_call([app, "clone", plain_src.as_uri(), plain], cwd=work, env=env, timeout=30)
+        finally:
+            defaults.unlink()
+        git(plain, "config", "core.symlinks", "false")
+        assert not (plain / "latest").is_symlink() and (plain / "latest").read_bytes() == literal
+        assert git(plain, "ls-files", "--stage", "latest").startswith("120000 ")
+        (plain_src / "latest").unlink()
+        (plain_src / "latest").symlink_to("../updated")
+        git(plain_src, "add", ".")
+        git(plain_src, "commit", "-qm", "move link")
+        (plain / "latest").write_bytes(b"local changes")
+        moved = subprocess.check_output([app, "update", plain_src.as_uri()], cwd=plain, env=env, timeout=30)
+        assert moved.strip() == b"dirty" and (plain / "latest").read_bytes() == b"local changes", moved
+        (plain / "latest").write_bytes(literal)
+        moved = subprocess.check_output([app, "update", plain_src.as_uri()], cwd=plain, env=env, timeout=30)
+        assert moved.strip() == b"pulled", moved
+        assert not (plain / "latest").is_symlink() and (plain / "latest").read_bytes() == b"../updated"
+        assert git(plain, "write-tree") == git(plain_src, "rev-parse", "HEAD^{tree}")
+        assert not git(plain, "status", "--porcelain")
+
         src, dst = work / "link-source", work / "link-checkout"
         git(work, "init", "-q", "-b", "main", str(src))
         commit(src, "middle")
