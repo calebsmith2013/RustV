@@ -1,13 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Search projects selected by the client. Never walk an entire directory tree.
+#[cfg(rv_scanner)]
+use super::super::scanner;
+#[cfg(not(rv_scanner))]
+use super::protocol::quote;
 use super::{
     index::{Document, Key},
-    protocol::{normalize, path, quote},
+    protocol::{normalize, path},
     workspace, Buffers, Result, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+#[cfg(rv_scanner)]
+pub(super) fn roots(params: &Value) -> BTreeSet<PathBuf> {
+    let mut roots = BTreeSet::new();
+    scanner::rv_editor_search_roots(params.clone(), |uri| {
+        let Ok(file) = path(&uri) else { return false };
+        roots.insert(file);
+        true
+    });
+    roots
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn roots(params: &Value) -> BTreeSet<PathBuf> {
     let mut roots = BTreeSet::new();
     if let Ok(folders) = params.field("workspaceFolders").and_then(Value::list) {
@@ -26,6 +42,9 @@ pub(super) fn roots(params: &Value) -> BTreeSet<PathBuf> {
 }
 
 pub(super) fn symbols(params: &Value, roots: &BTreeSet<PathBuf>, open: &Buffers) -> Result<String> {
+    #[cfg(rv_scanner)]
+    let query = scanner::rv_editor_search_query(params.clone())?;
+    #[cfg(not(rv_scanner))]
     let query = params
         .field("query")?
         .text()?
@@ -74,6 +93,45 @@ pub(super) fn symbols(params: &Value, roots: &BTreeSet<PathBuf>, open: &Buffers)
             }
         }
     }
+    #[cfg(rv_scanner)]
+    {
+        let ordered = docs.iter().collect::<Vec<_>>();
+        Ok(scanner::rv_editor_symbols(
+            query,
+            ordered.len() as u64,
+            |i| {
+                let (file, doc) = ordered[i as usize];
+                let ns = namespaces.get(file).unwrap_or(&doc.namespace);
+                (ns.clone(), doc.definitions.len() as u64)
+            },
+            |i, j| {
+                let def = &ordered[i as usize].1.definitions[j as usize];
+                let (module, parent) = match &def.key {
+                    Key::Binding(..) | Key::Api(..) => return None,
+                    Key::Module(..) => (true, String::new()),
+                    Key::Item(..) => (false, String::new()),
+                    Key::Method(_, ty, _) | Key::Field(_, ty, _) | Key::Variant(_, ty, _) => {
+                        (false, ty.clone())
+                    }
+                };
+                Some((def.name.clone(), def.kind as u64, module, parent))
+            },
+            |i, j| {
+                let doc = ordered[i as usize].1;
+                doc.location(doc.definitions[j as usize].index)
+            },
+        ))
+    }
+    #[cfg(not(rv_scanner))]
+    ranked(query, docs, namespaces)
+}
+
+#[cfg(not(rv_scanner))]
+fn ranked(
+    query: String,
+    docs: BTreeMap<PathBuf, Document>,
+    namespaces: BTreeMap<PathBuf, String>,
+) -> Result<String> {
     let mut hits = vec![];
     for (file, doc) in &docs {
         let ns = namespaces.get(file).unwrap_or(&doc.namespace);
@@ -114,6 +172,7 @@ pub(super) fn symbols(params: &Value, roots: &BTreeSet<PathBuf>, open: &Buffers)
     ))
 }
 
+#[cfg(not(rv_scanner))]
 fn qualified(owner: &str, name: &str) -> String {
     if owner.is_empty() {
         name.into()

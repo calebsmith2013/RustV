@@ -2,11 +2,15 @@
 //! Type hints are opt-in and share the standalone type reporter. Cache one
 //! exact project snapshot so that an edit to a second file invalidates hints
 //! even when the client did not bump the current document's version.
+#[cfg(rv_scanner)]
+use super::super::scanner;
+#[cfg(not(rv_scanner))]
+use super::protocol::quote;
 use super::{
     check,
     index::{Document, Index},
     json::{self, Value},
-    protocol::{self, quote, Position},
+    protocol::{self, Position},
     Result,
 };
 use std::collections::BTreeMap;
@@ -34,6 +38,25 @@ impl Hints {
             return Ok(());
         }
         let report = json::parse(&result.stdout)?;
+        #[cfg(rv_scanner)]
+        {
+            let rows = scanner::rv_editor_hint_bindings(
+                report,
+                usize::MAX as u64,
+                |path, start, end, name| {
+                    index.files.get(std::path::Path::new(&path))
+                        .and_then(|doc| doc.text.get(start as usize..end as usize))
+                        == Some(name.as_str())
+                },
+            )?;
+            for (path, start, end, ty) in rows.into_vec() {
+                self.types
+                    .entry(path.into())
+                    .or_default()
+                    .insert(start as usize, (end as usize, ty));
+            }
+        }
+        #[cfg(not(rv_scanner))]
         for row in report.field("bindings")?.list()? {
             let path = PathBuf::from(row.field("path")?.text()?);
             let start = row.field("start")?.uint()?;
@@ -58,6 +81,25 @@ impl Hints {
         Some(&self.types.get(&path)?.get(start)?.1)
     }
 
+    #[cfg(rv_scanner)]
+    pub fn inlay(&mut self, index: &Index, doc: &Document, params: &Value) -> Result<String> {
+        let range = scanner::rv_editor_hint_range(params.clone(), usize::MAX as u64, |line, col| {
+            let pos = Position { line: line as usize, character: col as usize };
+            doc.lines.offset(&doc.text, pos) as u64
+        })?;
+        let Some((start, end)) = range else { return Ok("[]".into()) };
+        self.refresh(index)?;
+        let path = protocol::path(&doc.uri)?;
+        let types = self.types.get(&path).into_iter()
+            .flat_map(|types| types.values())
+            .map(|(at, ty)| (*at as u64, ty.clone()))
+            .collect();
+        Ok(scanner::rv_editor_inlay(start, end, scanner::RvList::new(types), |at| {
+            doc.lines.at(&doc.text, at as usize).json()
+        }))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn inlay(&mut self, index: &Index, doc: &Document, params: &Value) -> Result<String> {
         let range = params.field("range")?;
         let offset = |key| -> Result<usize> {

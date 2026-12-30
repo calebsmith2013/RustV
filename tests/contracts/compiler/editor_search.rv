@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_search_inputs() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let query = "Alpha::BY_Ä"+int_text(n);
+        let params = decode("{\"query\":\"  "+query+"  \",\"workspaceFolders\":[null,{},"
+            +"{\"uri\":\"a\"},{\"uri\":3},{\"uri\":\"bad\"},{\"uri\":\"b\"}],\"rootUri\":\"c\"}")?;
+        let mut seen = "";
+        editor_search_roots(params,|uri| { text_append(seen,uri); uri!="bad" });
+        test.equal(seen,"abadb");
+        test.equal(editor_search_query(params),ok("alpha.by_Ä"+int_text(n)));
+        let fallback = decode("{\"workspaceFolders\":[{\"uri\":\"bad\"}],\"rootUri\":\"d\"}")?;
+        editor_search_roots(fallback,|uri| { text_append(seen,uri); false });
+        editor_search_roots(decode("{\"workspaceFolders\":true}")?,|uri| { text_append(seen,uri); true });
+        editor_search_roots(DriverValue::Null,|uri| { text_append(seen,uri); false });
+        test.equal(seen,"abadbbadd");
+        test.equal(editor_search_query(decode("{}")?),err("missing query"));
+        test.equal(editor_search_query(decode("{\"query\":7}")?),err("expected JSON string"));
+        ok(())
+    })
+}
+
+fn test_editor_workspace_symbols() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        test.equal(editor_qualified("","Panel"),"Panel");
+        test.equal(editor_symbol_owner("a.view",true,""),"a");
+        test.equal(editor_symbol_owner("view",true,""),"");
+        test.equal(editor_symbol_owner("a.view",false,"Panel"),"a.view.Panel");
+        test.equal(editor_symbol_owner("a.view",false,""),"a.view");
+        let namespace = |i| if i==0 { ("outer.n",4) } else { ("",1) };
+        let definition = |i,j| {
+            if i==1 { return some(("Another",5,false,"")); }
+            if j==0 { return none::<(text,int,bool,text)>(); }
+            if j==1 { return some(("n",2,true,"")); }
+            if j==2 { return some(("Name",6,false,"Panel")); }
+            some(("done",12,false,""))
+        };
+        let location = |i,j| int_text(i*10+j);
+        let first = "{\"name\":\"n\",\"kind\":2,\"containerName\":\"outer\",\"location\":1}";
+        let second = "{\"name\":\"Name\",\"kind\":6,\"containerName\":\"outer.n.Panel\",\"location\":2}";
+        let third = "{\"name\":\"Another\",\"kind\":5,\"containerName\":\"\",\"location\":10}";
+        let fourth = "{\"name\":\"done\",\"kind\":12,\"containerName\":\"outer.n\",\"location\":3}";
+        test.equal(editor_symbols("n",2,namespace,definition,location),"["+first+","+second+","+third+","+fourth+"]");
+        test.equal(editor_symbols("panel.na",2,namespace,definition,location),"["+second+"]");
+        test.equal(editor_symbols(suffix,2,namespace,definition,location),"[]");
+        test.equal(editor_symbols("",0,namespace,definition,location),"[]");
+        ok(())
+    })
+}
+
+fn test_editor_hint_bindings() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let path = "A"+int_text(n);
+        let read = |wire| editor_hint_bindings(decode(wire)?,12,
+            |p,start,end,name| p==path && start==1 && end==5 && name=="item");
+        let start = "{\"path\":"+editor_quote(path)+",\"start\":1";
+        let entry = start+",\"end\":5,\"name\":\"item\",\"type\":\"Point\"}";
+        let body = |row| "{\"bindings\":["+row+"]}";
+        test.equal(read(body(entry+","+text_replace(entry,"item","gone"))),ok([(path,1,5,"Point")]));
+        test.equal(read("{}"),err("missing bindings"));
+        test.equal(read("{\"bindings\":true}"),err("expected JSON array"));
+        for (wire,message) in [("{}","missing path"),("{\"path\":3}","expected JSON string"),
+            ("{\"path\":\"x\"}","missing start"),("{\"path\":\"x\",\"start\":13}","expected unsigned integer"),
+            (start+"}","missing end"),(start+",\"end\":false}","expected JSON number"),
+            (start+",\"end\":5}","missing name"),(start+",\"end\":5,\"name\":1}","expected JSON string"),
+            (start+",\"end\":5,\"name\":\"item\"}","missing type"),(text_replace(entry,"\"Point\"","0"),"expected JSON string")] {
+            test.equal(read(body(wire)),err(message));
+        }
+        ok(())
+    })
+}
+
+fn test_editor_inlay_ranges() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let span = |wire| editor_hint_range(decode(wire)?,8,|line,col| line*10+col);
+        let request = |a,b| "{\"range\":"+editor_range((0,a),(0,b))+"}";
+        test.equal(span(request(1,4)),ok(some((1,4))));
+        test.equal(span(request(4,1)),ok(none::<(int,int)>()));
+        test.equal(span("{}"),err("missing range"));
+        test.equal(span("{\"range\":{}}"),err("missing start"));
+        test.equal(span(request(9,1)),err("expected unsigned integer"));
+        test.equal(span("{\"range\":{\"start\":"+editor_point(1,1)+"}}"),err("missing end"));
+        test.equal(span(request(1,9)),err("expected unsigned integer"));
+        let ty = "T\""+int_text(n);
+        let hints = editor_inlay(1,4,[(0,"a"),(1,ty),(3,"X"),(4,"B")],|at| int_text(at));
+        test.equal(hints,"[{\"position\":1,\"label\":"+editor_quote(": "+ty)+",\"kind\":1},"+
+            "{\"position\":3,\"label\":\": X\",\"kind\":1}]");
+        ok(())
+    })
+}

@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Keep all usable folders. A malformed folder does not hide the
+// remaining entries or prevent fallback to the older single root.
+fn editor_search_roots(DriverValue params, mut fn(text) -> bool accept) -> unit {
+    let mut found = false;
+    if let ok(folders) = editor_field(params,"workspaceFolders") {
+        if let ok(items) = editor_array(folders) {
+            for item in items {
+                let ok(DriverValue::Text(uri)) = editor_field(item,"uri") else { continue; };
+                if accept(uri) { found=true; }
+            }
+        }
+    }
+    if !found {
+        if let ok(DriverValue::Text(root)) = editor_field(params,"rootUri") { accept(root); }
+    }
+}
+
+// The protocol accepts both source and display separators in a query.
+fn editor_search_query(DriverValue params) -> result<text> {
+    let query = editor_string(editor_field(params,"query")?)?;
+    ok(text_replace(utf8.ascii_lower(utf8.trim(query)),"::","."))
+}
+
+// Top-level items have no leading separator.
+fn editor_qualified(text owner, text name) -> text {
+    if owner=="" { return name; }
+    owner+"."+name
+}
+
+// A module belongs to its parent namespace. Methods, fields and variants
+// are nested one level further than the type that contains them.
+fn editor_symbol_owner(text namespace, bool is_module, text parent) -> text {
+    if is_module {
+        let some(pair) = utf8.rsplit_once(namespace,".") else { return ""; };
+        return pair.first;
+    }
+    if parent=="" { return namespace; }
+    editor_qualified(namespace,parent)
+}
+
+// Exclude local bindings and API aliases before constructing a location.
+// Rank matching prefixes before qualified substrings. Preserve the wire
+// spelling of the location as the last tie breaker across projects.
+fn editor_symbols(text query, int count, fn(int) -> (text,int) document,
+                  fn(int,int) -> option<(text,int,bool,text)> definition, fn(int,int) -> text location) -> text {
+    let mut hits = list<(bool,text,text)>();
+    for i in 0..count {
+        let (namespace,size) = document(i);
+        for j in 0..size {
+            let some((name,kind,is_module,parent)) = definition(i,j) else { continue; };
+            let owner = editor_symbol_owner(namespace,is_module,parent);
+            let full = utf8.ascii_lower(editor_qualified(owner,name));
+            if !text_contains(full,query) { continue; }
+            let row = "{\"name\":"+editor_quote(name)+",\"kind\":"+int_text(kind)+
+                ",\"containerName\":"+editor_quote(owner)+",\"location\":"+location(i,j)+"}";
+            push(hits,(!utf8.starts_with(utf8.ascii_lower(name),query),full,row));
+        }
+    }
+    list_sort(hits);
+    "["+text_join([for hit in hits { hit.2 }],",")+"]"
+}
+
+// A binding belongs to this snapshot only if its original spelling
+// still occupies the exact byte span reported by the type checker.
+fn editor_hint_bindings(DriverValue report, int maximum, fn(text,int,int,text) -> bool current)
+        -> result<list<(text,int,int,text)>> {
+    let mut types = list<(text,int,int,text)>();
+    let rows = editor_array(editor_field(report,"bindings")?)?;
+    for row in rows {
+        let path = editor_string(editor_field(row,"path")?)?;
+        let start = editor_number(editor_field(row,"start")?,maximum)?;
+        let end = editor_number(editor_field(row,"end")?,maximum)?;
+        let name = editor_string(editor_field(row,"name")?)?;
+        let ty = editor_string(editor_field(row,"type")?)?;
+        if current(path,start,end,name) { push(types,(path,start,end,ty)); }
+    }
+    ok(types)
+}
+
+// Validate both positions before refreshing a type snapshot.
+fn editor_hint_range(DriverValue params, int maximum, fn(int,int) -> int offset)
+        -> result<option<(int,int)>> {
+    let range = editor_field(params,"range")?;
+    let (line,column) = editor_location(editor_field(range,"start")?,maximum)?;
+    let start = offset(line,column);
+    let (last,finish) = editor_location(editor_field(range,"end")?,maximum)?;
+    let end = offset(last,finish);
+    if start>=end { return ok(none()); }
+    ok(some((start,end)))
+}
+
+// The requested span includes the first end position and excludes
+// the last. Preserve the order of the bindings in the source.
+fn editor_inlay(int start, int end, list<(int,text)> types, fn(int) -> text position) -> text {
+    let mut hints = list<text>();
+    for (at,ty) in types {
+        if start<=at && at<end {
+            let label = editor_quote(": "+ty);
+            push(hints,"{\"position\":"+position(at)+",\"label\":"+label+",\"kind\":1}");
+        }
+    }
+    "["+text_join(hints,",")+"]"
+}

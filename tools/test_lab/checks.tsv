@@ -2771,3 +2771,7 @@ Integrity	compiler.editor_bounds	test_editor_bound_fixes	compiler.editor_bound	O
 Integrity	compiler.editor_rename	test_editor_rename_family	compiler.editor_rename_name compiler.editor_rename_scope compiler.editor_rename_members compiler.editor_prepare_rename	Select renamable identifiers, method groups and bounded parameters without ambiguous members.
 Integrity	compiler.editor_rename	test_editor_rename_edits	compiler.editor_rename_document compiler.editor_workspace_edit	Build ordered UTF-8 edits with local aliases, ownership, range and overlap checks.
 Integrity	compiler.editor_rename	test_editor_rename_validation	compiler.editor_rename_bindings compiler.editor_rename_verify	Keep references bound to their original declarations and reject failed compiler checks.
+Integrity	compiler.editor_search	test_editor_search_inputs	compiler.editor_search_roots compiler.editor_search_query	Ignore unusable workspace folders and normalize scoped queries without altering non-ASCII spelling.
+Integrity	compiler.editor_search	test_editor_workspace_symbols	compiler.editor_qualified compiler.editor_symbol_owner compiler.editor_symbols	Rank prefix matches first and qualify modules, records, members and project items.
+Integrity	compiler.editor_search	test_editor_hint_bindings	compiler.editor_hint_bindings	Validate checker fields in order and discard stale bindings.
+Integrity	compiler.editor_search	test_editor_inlay_ranges	compiler.editor_hint_range compiler.editor_inlay	Validate both UTF-16 positions and format end-exclusive type hints in source order.
