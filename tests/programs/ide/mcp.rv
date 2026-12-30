@@ -155,3 +155,36 @@ fn test_codex_sdk_permission() -> result<unit> {
     }
     ok(())
 }
+
+fn test_mcp_selection() -> result<unit> {
+    let api=McpQuery("rustv_api","http.Request",0);
+    let guide=McpQuery("rustv_syntax","web",0);
+    let a=McpItem("http.Request","request","use std http;\n\ntext path");
+    let b=McpItem("web","Web requests","webapp.query(raw)?");
+    let both=mcp_toggle(mcp_toggle([],api,a)?,guide,b)?;
+    let refs=mcp_snapshots(both);
+    test.equal(refs,[mcp_reference(api,a),mcp_reference(guide,b)]);
+    test.expect(!includes_sdk(refs),"Only snapshots");
+    test.equal(mcp_label(refs[0]),"http.Request");
+    test.equal(mcp_label(refs[1]),"Web requests   ·   Guide");
+    test.equal(mcp_label(Reference("file",refs[0].name,"")),refs[0].name);
+    test.equal(mcp_label(sdk_tools()),sdk_tools().name);
+    test.equal(mcp_guide_title("future-guide"),"future-guide");
+    test.equal(mcp_excerpt([refs[0]]),a.body);
+    test.expect(text_contains(mcp_excerpt(refs),refs[0].body+"\n\n"+refs[1].name+"\n"+refs[1].body),"Ordered preview");
+    test.equal(mcp_picked(both,"rustv_api","http.Request"),some(0));
+    test.equal(mcp_picked(both,"rustv_api","http.request"),none::<int>());
+    test.equal(mcp_picked(both,"rustv_syntax","web"),some(1));
+    test.equal(mcp_toggle(both,McpQuery("rustv_api","http.",24),a)?,[both[1]]);
+    test.expect(is_err(mcp_toggle(both,McpQuery("project_environment","",0),a)),"No project names");
+    let mut picks=list<McpPick>();
+    for i in 0..16 { picks=mcp_toggle(picks,api,McpItem("name"+int_text(i),"","signature"))?; }
+    test.expect(is_err(mcp_toggle(picks,api,a)),"Reference limit");
+    test.equal(list_len(mcp_toggle(picks,api,McpItem("name6","",""))?),15);
+    let large=McpItem("bulk","",text.repeat("x",131073));
+    test.expect(is_err(mcp_toggle([],api,large)),"Per-item limit");
+    let mut full=list<McpPick>();
+    for i in 0..4 { full=mcp_toggle(full,api,McpItem(int_text(i),"",text.repeat("x",131072)))?; }
+    test.expect(is_err(mcp_toggle(full,api,a)),"Combined byte limit");
+    ok(())
+}

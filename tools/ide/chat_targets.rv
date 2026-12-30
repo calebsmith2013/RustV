@@ -114,9 +114,10 @@ fn choose_targets(mut Studio s, list<Reference> refs, int terminal=0, bool archi
     if reviewing(s) || is_some(s.book.draft) || list_len(refs)==0 { return s; }
     s=stop_mentions(s);
     let panel=ChatTargets(refs,[],terminal,archive,marker);
-    let names=text_join([for ref in refs { ref.name }],"    ·    ");
+    let names=text_join([for ref in refs { mcp_label(ref) }],"    ·    ");
     let chats=project_threads(s);
-    let preview=list_len(refs)==1 && (terminal!=0 || list_contains(["output","diagnostic","problems","mcp"],refs[0].kind));
+    let sdk=list_len(refs)>1 && list_len([for item in refs if item.kind=="mcp" { item }])==list_len(refs);
+    let preview=sdk || list_len(refs)==1 && (terminal!=0 || list_contains(["output","diagnostic","problems","mcp"],refs[0].kind));
     let extra=if preview { 115 } else { 0 };
     sheet("target-sheet","Attach to chats",644,302+extra+66*list_len(chats),"target-cancel");
     column("target-sheet","target-panel",0,"studio");
@@ -128,8 +129,9 @@ fn choose_targets(mut Studio s, list<Reference> refs, int terminal=0, bool archi
     if preview {
         widget("target-head","target-excerpt","output","","terminal",false);
         size("target-excerpt",-1i32,108i32);
-        set_value("target-excerpt",refs[0].body);
-        tip("target-excerpt","Only this text will be added to the selected drafts.");
+        set_value("target-excerpt",if sdk { mcp_excerpt(refs) } else { refs[0].body });
+        tip("target-excerpt",if sdk { "Review each selected SDK snapshot before adding it to the drafts." }
+            else { "Only this text will be added to the selected drafts." });
     }
     widget("target-panel","target-scroll","scroll","","thread-scroll",true);
     column("target-scroll","target-list",3,"pad");

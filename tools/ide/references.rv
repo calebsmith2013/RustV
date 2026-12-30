@@ -163,7 +163,7 @@ fn draft_choices(Studio s) -> (ContextItems,list<int>) {
             let mut items=choices.items;
             let mut rows=choices.rows;
             push(items,ref);
-            push(rows,(ref.name,detail));
+            push(rows,(mcp_label(ref),detail));
             choices.items=items;
             choices.rows=rows;
         }
@@ -359,7 +359,7 @@ fn reference_row(text parent, Reference ref, int index) {
         else if ref.kind=="quote" { "chat-message-new" } else { "edit-copy" };
     action_row(id,view,"compact","Inspect "+ref.kind+"   ·   "+ref.name,true,5);
     glyph(view+"#line",id+"#icon",face);
-    label(view+"#line",id+"#name",ref.name,"",true);
+    label(view+"#line",id+"#name",mcp_label(ref),"",true);
     button(id,f"remove-context:{index}","","icon small-icon","window-close","Remove "+ref.name);
 }
 

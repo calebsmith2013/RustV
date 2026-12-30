@@ -140,7 +140,11 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
         column("shared-scroll","shared-items",7);
         attached_item("message","Message","mail-message-new","Your request");
         if file!="" { attached_item("editor","Edit   ·   "+file,"document-edit","Current buffer"); }
-        for i,item in refs { attached_item("reference-"+int_text(i),item.name,"mail-attachment",item.kind); }
+        for i,item in refs {
+            let sdk=item.kind=="mcp" || item.kind=="sdk";
+            attached_item("reference-"+int_text(i),mcp_label(item),if sdk { "network-wired" } else { "mail-attachment" },
+                if item.kind=="mcp" { item.name } else { item.kind });
+        }
         if history {
             attached_item("history",if queue { "Current exchange" } else { "Recent chat" },"user-available",
                 if queue { "Question and pending answer" } else { "Up to three exchanges" });

@@ -8,10 +8,15 @@ use std time;
 struct IdleSdk(path driver, int job, text version, McpFeatures features, int sequence, int expires);
 
 struct McpPanel(int job, bool project, McpFeatures features, text version, int sequence, int pending, int deadline,
-    text buffer, McpQuery sent, McpQuery query, int due, option<McpPage> page, int selected, text problem, option<McpMarker> marker);
+    text buffer, McpQuery sent, McpQuery query, int due, option<McpPage> page, int selected, text problem, option<McpMarker> marker,
+    list<McpPick> picks, option<int> review);
 
 fn mcp_waiting(McpPanel panel) -> bool {
     panel.job!=0 && (panel.pending!=0 || panel.due!=0)
+}
+
+fn mcp_batch(McpPanel panel) -> bool {
+    !panel.project && panel.query.tool!="project_environment" && list_len(panel.picks)>0
 }
 
 fn mcp_gate(McpPanel panel) -> bool { panel.query.tool=="project_environment" && !panel.project }
@@ -33,7 +38,7 @@ fn expire_sdk(Studio s, int now) -> Studio {
 
 fn mcp_connect(path driver, Project p, McpQuery query, bool project=false, option<box<IdleSdk>> reuse=none()) -> McpPanel {
     let now=time.monotonic_ms();
-    let mut panel=McpPanel(0,project,McpFeatures(false,[]),"",1,1,now+20000,"",query,query,0,none(),0,"",none());
+    let mut panel=McpPanel(0,project,McpFeatures(false,[]),"",1,1,now+20000,"",query,query,0,none(),0,"",none(),[],none());
     if let some(slot)=reuse {
         let saved=unbox(slot);
         if !project && saved.driver==driver && now<saved.expires {
@@ -70,6 +75,7 @@ fn mcp_stop(McpPanel panel) {
 
 fn mcp_lookup(mut McpPanel panel, McpQuery query, int delay=0) -> McpPanel {
     panel.query=query;
+    panel.review=none();
     panel.page=none();
     panel.selected=0;
     panel.due=0;

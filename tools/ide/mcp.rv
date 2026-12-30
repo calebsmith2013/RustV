@@ -13,6 +13,7 @@ const MCP_LIMIT=262144;
 eq struct McpQuery(text tool, text input, int offset);
 struct McpFeatures(bool ranked, list<text> topics);
 struct McpItem(text title, text detail, text body);
+eq struct McpPick(text tool, text name, Reference snapshot);
 struct McpPage(list<McpItem> items, int total, option<int> more);
 json struct McpSearch(text prefix, int offset, int limit);
 json struct McpLookup(text query, int offset, int limit);
@@ -315,4 +316,59 @@ fn mcp_reference(McpQuery query, McpItem item) -> Reference {
     let category=if guide { "Guide" } else if query.tool=="rustv_api" { "API" } else { "Environment" };
     let snapshot=if guide { item.detail+"\n\n"+item.body } else { item.body };
     Reference("mcp","RustV MCP   ·   "+category+"   ·   "+item.title,snapshot)
+}
+
+fn mcp_guide_title(text topic) -> text {
+    for item in mcp_topics([topic]) { if item.0==topic { return item.1; } }
+    topic
+}
+
+// Put the distinguishing name first in narrow chips and the approval
+// list. Keep the full snapshot identity in the prompt and approval key.
+fn mcp_label(Reference item) -> text {
+    if item.kind!="mcp" { return item.name; }
+    if let some(name)=text.strip_prefix(item.name,"RustV MCP   ·   API   ·   ") { return name; }
+    if let some(topic)=text.strip_prefix(item.name,"RustV MCP   ·   Guide   ·   ") {
+        return mcp_guide_title(topic)+"   ·   Guide";
+    }
+    if let some(name)=text.strip_prefix(item.name,"RustV MCP   ·   Environment   ·   ") {
+        return name+"   ·   Setting";
+    }
+    item.name
+}
+
+// Only the explicit snapshots survive a change of search. A project
+// setting or tool permission cannot become part of an SDK selection.
+fn mcp_picked(list<McpPick> items, text tool, text name) -> option<int> {
+    for i,item in items {
+        if item.tool==tool && item.name==name { return some(i); }
+    }
+    none()
+}
+
+fn mcp_toggle(mut list<McpPick> items, McpQuery query, McpItem item) -> result<list<McpPick>> {
+    if !list_contains(["rustv_api","rustv_syntax"],query.tool) {
+        return err("Attach a setting name separately.");
+    }
+    if let some(i)=mcp_picked(items,query.tool,item.title) {
+        list_remove(items,i);
+        return ok(items);
+    }
+    if list_len(items)>=16 { return err("Select up to 16 references. Remove one to add another."); }
+    let reference=mcp_reference(query,item);
+    let mut size=text.byte_len(reference.body);
+    if size>131072 { return err("This reference exceeds the 128 KiB limit."); }
+    for other in items { size+=text.byte_len(other.snapshot.body); }
+    if size>524288 { return err("The selection exceeds 512 KiB. Remove a reference."); }
+    push(items,McpPick(query.tool,item.title,reference));
+    ok(items)
+}
+
+fn mcp_snapshots(list<McpPick> items) -> list<Reference> {
+    [for item in items { item.snapshot }]
+}
+
+fn mcp_excerpt(list<Reference> items) -> text {
+    if list_len(items)==1 { return items[0].body; }
+    text_join([for item in items { item.name+"\n"+item.body }],"\n\n")
 }

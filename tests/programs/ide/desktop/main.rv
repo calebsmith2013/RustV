@@ -2332,7 +2332,99 @@ fn mcp_draft_checks(mut Studio s) -> result<Studio> {
         return err("Sending an SDK reference to a different draft changed the original.");
     }
     print("ok  inline RustV MCP lookup, cancellation, Unicode, stale draft and new chat");
-    ok(s)
+    mcp_selection_checks(s)
+}
+
+// Search and selection are independent. Exercise a real SDK, a draft
+// that cannot accept the full selection and two destination chats.
+fn mcp_selection_checks(mut Studio s) -> result<Studio> {
+    let prior=s.chat.refs;
+    let saved=s.chats.saved[0];
+    let draft="Check 🍃 @http.Request today";
+    focus("request");
+    set_value("request",draft);
+    let end=text.char_count("Check 🍃 @http.Request");
+    select_range("request",end,end);
+    s=dispatch(s,"mention-start","8")?;
+    s=wait_mcp(dispatch(s,"mcp","")?)?;
+    if value("mcp-item")!="http.Request" { return err("Wrong first SDK record for a selection."); }
+    s=dispatch(s,"mcp-mark","")?;
+    if !visible("mcp-selection") || value("mcp-attach")!="Attach 1" { return err("Missing SDK selection count."); }
+    set_value("mcp-query","webapp.query");
+    s=dispatch(s,"mcp-mark","")?;
+    if value("mcp-info")!="Wait for the current lookup." { return err("A pending search changed the SDK selection."); }
+    s=wait_mcp(dispatch(s,"filter:mcp-query","")?)?;
+    s=dispatch(s,"mcp-mark","")?;
+    s=dispatch(s,"mcp-tool:rustv_syntax","")?;
+    s=wait_mcp(dispatch(s,"mcp-pick:5","")?)?;
+    s=dispatch(s,"mcp-mark","")?;
+    s=dispatch(s,"mcp-selection","")?;
+    s=pump(s,80)?;
+    if value("mcp-item")!="http.Request" || !text_contains(value("mcp-source"),"text query") ||
+        value("mcp-attach")!="Attach 3" || !visible("mcp-clear") || visible("mcp-search") {
+        return err("Could not review selected SDK records across tabs.");
+    }
+    s=dispatch(s,"mcp-down","")?;
+    if value("mcp-item")!="webapp.query" { return err("Missing second selected SDK call."); }
+    s=dispatch(s,"mcp-mark","")?;
+    if value("mcp-item")!="Web requests" || !text_contains(value("mcp-source"),"webapp.single") {
+        return err("Removing a selection lost the guide.");
+    }
+    let panel=unbox(option_ok_or(s.mcp,"Missing selected items.")?);
+    let refs=mcp_snapshots(panel.picks);
+    if list_len(refs)!=2 || s.chat.refs!=prior || includes_sdk(refs) || s.chat.job!=0 { return err("Selecting sent a request."); }
+    let mut full=s;
+    for i in list_len(prior)..15 { full.chat=add_reference(full.chat,Reference("selection",int_text(i),"sample"))?; }
+    full=dispatch(full,"mcp-attach","")?;
+    if list_len(full.chat.refs)!=15 || is_none(full.mcp) || value("request")!=draft ||
+        !text_contains(value("mcp-info"),"Remove a reference") { return err("Full draft partially accepted the batch."); }
+    s=dispatch(s,"mcp-attach","")?;
+    let mut expected=prior;
+    list_extend(expected,refs);
+    if s.chat.refs!=expected || value("request")!="Check 🍃  today" || is_some(s.mcp) || s.chat.job!=0 {
+        return err("SDK batch attachment lost the Unicode draft or added unselected items.");
+    }
+    s=dispatch(s,"preview-agent","")?;
+    if value("share-jump:reference-1-name")!="http.Request" ||
+        value("share-jump:reference-2-name")!="Web requests   ·   Guide" ||
+        !text_contains(value("request-body"),refs[1].name) {
+        return err("Preview shortened a shared SDK snapshot or hid its distinguishing name.");
+    }
+    s=dispatch(s,"cancel-request","")?;
+    s=wait_mcp(dispatch(s,"assistant-mcp","")?)?;
+    if visible("mcp-selection") { return err("Selected results leaked into an idle SDK connection."); }
+    for name in ["webapp.query","webapp.single"] {
+        set_value("mcp-query",name);
+        s=wait_mcp(dispatch(s,"mcp-query","")?)?;
+        s=dispatch(s,"mcp-mark","")?;
+    }
+    let batch=mcp_snapshots(unbox(option_ok_or(s.mcp,"Missing browser.")?).picks);
+    s=dispatch(s,"mcp-tool:project_environment","")?;
+    s=dispatch(s,"mcp-mark","")?;
+    if visible("mcp-selection") || value("mcp-attach")!="Attach" || !visible("mcp-gate") {
+        return err("Environment and SDK selections were combined.");
+    }
+    s=wait_mcp(dispatch(s,"mcp-tool:rustv_api","")?)?;
+    if value("mcp-attach")!="Attach 2" { return err("The environment gate lost selected SDK snapshots."); }
+    s=dispatch(s,"mcp-choose","")?;
+    if value("target-excerpt")!=mcp_excerpt(batch) { return err("Incomplete multi-chat selection preview."); }
+    s=dispatch(s,"target-pick:0","")?;
+    s=dispatch(s,f"target-pick:{saved.id}","")?;
+    s=dispatch(s,"target-apply","")?;
+    list_extend(expected,batch);
+    let mut other=saved.chat.refs;
+    list_extend(other,batch);
+    if is_some(s.chats.targets) || s.chat.refs!=expected || s.chats.saved[0].chat.refs!=other ||
+        s.chats.saved[0].draft!=saved.draft || s.chat.job!=0 || s.chats.saved[0].chat.job!=0 || includes_sdk(s.chat.refs) {
+        return err("SDK selections did not reach both drafts as snapshots.");
+    }
+    s=wait_mcp(dispatch(s,"assistant-mcp","")?)?;
+    s=dispatch(s,"mcp-mark","")?;
+    s=dispatch(s,"mcp-selection","")?;
+    s=dispatch(s,"mcp-clear","")?;
+    if visible("mcp-selection") || !visible("mcp-search") { return err("Clear all did not restore the search."); }
+    print("ok  selected SDK snapshots, review, stale search, atomic limits, marker and multi-chat delivery");
+    dispatch(s,"mcp-close","")
 }
 
 fn wait_lint(mut Studio s) -> result<Studio> {

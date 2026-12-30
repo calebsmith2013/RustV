@@ -70,23 +70,35 @@ fn mcp_refresh(Studio s, McpPanel panel, McpQuery query, bool project) -> Studio
     mcp_stop(panel);
     let mut next=mcp_connect(s.driver,s.editor.project,query,project);
     next.marker=panel.marker;
+    next.picks=panel.picks;
     show_mcp(s,next)
 }
 
-fn mcp_send(mut Studio s, McpPanel panel, text action) -> result<Studio> {
-    if panel.query.tool!="rustv_syntax" && text.trim(value("mcp-query"))!=panel.query.input {
+// A typed filter can be ahead of the last SDK reply. Only a reviewed
+// snapshot is independent of the current search.
+fn mcp_current(McpPanel panel) -> result<McpItem> {
+    if is_none(panel.review) && panel.query.tool!="rustv_syntax" && text.trim(value("mcp-query"))!=panel.query.input {
         return err("Wait for the current lookup.");
     }
-    let item=option_ok_or(mcp_selected(panel),"Choose a result first.")?;
+    option_ok_or(mcp_selected(panel),"Choose a result first.")
+}
+
+fn mcp_send(mut Studio s, McpPanel panel, text action) -> result<Studio> {
     if action=="mcp-copy" {
+        let item=mcp_current(panel)?;
         copy_text(item.body);
         mcp_info("Copied   ·   "+item.title);
         return ok(s);
     }
     if s.editor.project.target=="" { return err("Open a project before attaching to a chat."); }
-    let reference=mcp_reference(panel.query,item);
-    if action=="mcp-choose" { return ok(choose_targets(close_mcp(s),[reference],0,false,panel.marker)); }
-    let draft=add_to_draft(s,reference)?;
+    let batch=mcp_batch(panel);
+    let refs=if batch { mcp_snapshots(panel.picks) }
+        else { [mcp_reference(panel.query,mcp_current(panel)?)] };
+    if action=="mcp-choose" { return ok(choose_targets(close_mcp(s),refs,0,false,panel.marker)); }
+    // Commit once. A full draft or a missing live file must not leave
+    // some of the selected items attached or consume an @mention.
+    let mut draft=s.chat;
+    for ref in refs { draft=add_reference(draft,ref)?; }
     let _=resolve_references(s.editor,draft.refs,if draft.mode=="Edit" { edit_destination(s) } else { "" })?;
     s=close_mcp(s);
     s.chat=draft;
@@ -94,8 +106,33 @@ fn mcp_send(mut Studio s, McpPanel panel, text action) -> result<Studio> {
     s.editor=open_side(s.editor,"assistant");
     render_references(s);
     focus("request");
-    status("Attached "+item.title+" to the chat draft");
+    let label=if batch { f"{list_len(refs)} SDK "+if list_len(refs)==1 { "snapshot" } else { "snapshots" } }
+        else { text.last_segment(refs[0].name,"   ·   ") };
+    status("Attached "+label+" to the chat draft");
     ok(s)
+}
+
+fn mcp_mark(Studio s, mut McpPanel panel) -> result<Studio> {
+    if s.editor.project.target=="" || panel.project || mcp_gate(panel) { return ok(s); }
+    if let some(i)=panel.review {
+        list_remove(panel.picks,i);
+        let count=list_len(panel.picks);
+        panel.review=if count==0 { none() } else if i==count { some(i-1) } else { some(i) };
+    } else {
+        panel.picks=mcp_toggle(panel.picks,panel.query,mcp_current(panel)?)?;
+    }
+    ok(show_mcp(s,panel))
+}
+
+fn mcp_move(text action, int at, int count) -> option<int> {
+    if count==0 { return none(); }
+    if let some(index)=text.strip_prefix(action,"mcp-pick:") {
+        let ok(i)=parse_int(index) else { return none(); };
+        if i<count { return some(i); }
+    }
+    if action=="mcp-down" { return some((at+1)%count); }
+    if action=="mcp-up" { return some((at+count-1)%count); }
+    none()
 }
 
 fn mcp_action(mut Studio s, text action) -> Studio {
@@ -104,13 +141,40 @@ fn mcp_action(mut Studio s, text action) -> Studio {
     let query=panel.query;
     if action=="mcp-disconnect" { return release_sdk(close_mcp(s)); }
     if action=="mcp-close" || action=="escape" { return close_mcp(s); }
+    if action=="mcp-mark" {
+        match mcp_mark(s,panel) {
+            ok(next) { return next; }
+            err(why) { mcp_info(why,true); return s; }
+        }
+    }
+    if action=="mcp-selection" && mcp_batch(panel) {
+        panel.review=if is_some(panel.review) { none() } else { some(0) };
+        s=show_mcp(s,panel);
+        if is_some(panel.review) { focus("mcp-selection"); }
+        else if query.tool=="rustv_api" { focus("mcp-query"); }
+        return s;
+    }
+    if action=="mcp-clear" && is_some(panel.review) {
+        panel.picks=[];
+        panel.review=none();
+        s=show_mcp(s,panel);
+        if query.tool=="rustv_api" { focus("mcp-query"); }
+        else { focus("mcp-tool:rustv_syntax"); }
+        return s;
+    }
     if action=="mcp-codex" {
         if value("provider")!="Codex" || includes_sdk(s.chat.refs) || panel.project || mcp_gate(panel) || panel.job==0 ||
             panel.pending==1 || panel.pending==2 || s.editor.project.target=="" { return s; }
         match add_to_draft(s,sdk_tools()) {
             ok(draft) {
-                s=close_mcp(s);
                 s.chat=draft;
+                if mcp_batch(panel) {
+                    render_references(s);
+                    s=show_mcp(s,panel);
+                    mcp_info("SDK tools added to this chat   ·   Attach snapshots separately");
+                    return s;
+                }
+                s=close_mcp(s);
                 s.editor=open_side(s.editor,"assistant");
                 // A tool connection has no selected result. Keep a typed
                 // reference so the user can still name the exact API.
@@ -143,7 +207,13 @@ fn mcp_action(mut Studio s, text action) -> Studio {
     }
     let target=if action=="mcp-back" { "rustv_api" } else { option_unwrap_or(text.strip_prefix(action,"mcp-tool:"),"") };
     if list_contains(["rustv_api","rustv_syntax","project_environment"],target) {
-        if target==query.tool { return s; }
+        if target==query.tool {
+            if is_none(panel.review) { return s; }
+            panel.review=none();
+            s=show_mcp(s,panel);
+            if target=="rustv_api" { focus("mcp-query"); }
+            return s;
+        }
         let request=McpQuery(target,if target=="rustv_syntax" { "basics" } else { "" },0);
         set_value("mcp-query","");
         if panel.project {
@@ -156,6 +226,11 @@ fn mcp_action(mut Studio s, text action) -> Studio {
         return s;
     }
     if mcp_gate(panel) { return s; }
+    if let some(at)=panel.review {
+        let some(i)=mcp_move(action,at,list_len(panel.picks)) else { return s; };
+        panel.review=some(i);
+        return show_mcp(s,panel);
+    }
     if let some(prefix)=text.strip_prefix(action,"mcp-prefix:") {
         if query.tool!="rustv_api" { return s; }
         set_value("mcp-query",prefix);
@@ -183,14 +258,8 @@ fn mcp_action(mut Studio s, text action) -> Studio {
     let guides=mcp_topics(panel.features.topics);
     let count=if guide { list_len(guides) } else { list_len(page.items) };
     if count==0 { return s; }
-    let mut at=if guide { mcp_guide_index(query.input,guides) } else { panel.selected };
-    if let some(index)=text.strip_prefix(action,"mcp-pick:") {
-        let ok(i)=parse_int(index) else { return s; };
-        if i>=count { return s; }
-        at=i;
-    } else if action=="mcp-down" { at=(at+1)%count; }
-    else if action=="mcp-up" { at=(at+count-1)%count; }
-    else { return s; }
+    let current=if guide { mcp_guide_index(query.input,guides) } else { panel.selected };
+    let some(at)=mcp_move(action,current,count) else { return s; };
     if guide {
         panel=mcp_lookup(panel,McpQuery(query.tool,guides[at].0,0));
     } else { panel.selected=at; }

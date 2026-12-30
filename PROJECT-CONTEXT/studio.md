@@ -148,6 +148,11 @@ both the editor and terminal on a desktop keyboard.
   hand a snapshot to chat drafts without changing provider permissions.
   Preserve the inline `@name` until the original, unchanged draft receives
   a result. See `mentions.rv`, `chat_targets.rv` and `mcp_draft_checks`.
+  Keep the ordered API and guide snapshots in `McpPanel.picks`. The
+  selection survives searches, never enters `IdleSdk` and stays separate
+  from Environment and `@sdk`. In `mcp_send` validate the entire draft
+  before consuming its marker. `mcp_selection_checks` exercises an
+  overfull draft, distinct chat destinations and a Unicode marker.
   `make check-ide-desktop` covers protocol and redaction cases in
   `tests/programs/ide/mcp.rv` and real SDK lookups in `mcp_checks`.
 - `@sdk` is a Codex-only chat permission. `context.rv` requires the exact

@@ -428,6 +428,10 @@ Press **Ctrl+M** or click **MCP** in the bottom bar or Assistant. Studio opens t
 
 **Copy** copies the displayed signature, example or setting status. API results include the import and public fields when available. **Attach** (**Ctrl+L**) adds a snapshot to the current draft. **Choose chats…** lets you preview it for several drafts. Review setting names before sharing, since they can reveal services you use. Attaching a result leaves the draft unsent and gives the assistant no permission to run tools.
 
+To share several SDK examples at once, choose **Select** or press **Ctrl+Space** on each API or guide. Keep searching across pages or switch between API and Guides. For example, select `http.Request`, `webapp.query`, `webapp.single` and the **Web requests** guide.
+
+Open **Selected** with **Ctrl+4** to review the snapshots. Remove individual entries or choose **Clear all**. When there’s a selection, **Attach** and **Choose chats…** add only the selected items, even if the search highlights another result. Each one gets its own removable chip. The draft still has a limit of 16 references. Attach a setting name separately from **Environment**. Closing the browser discards the selection.
+
 **Use with Codex** adds a tools chip to the current chat. Preview the request before sending. Studio starts the SDK with `--no-project` for that Codex request and enables only `rustv_api` and `rustv_syntax`. The provider’s own file permissions still depend on its mode and configuration. Studio leaves your Codex configuration unchanged.
 
 Remove the chip with **×** to stop offering these tools on future requests. Switching providers also removes it. If Codex cannot start this SDK, check the connection with **Ctrl+M** or remove the chip and attach a signature instead. Activity shows SDK lookups, match counts, guide titles and cached input tokens when the CLI reports them.

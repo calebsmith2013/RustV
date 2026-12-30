@@ -21,7 +21,11 @@ fn mcp_controls() {
         ("project_environment","Environment","Compare setting names and status   Ctrl+3")] {
         button("mcp-tabs","mcp-tool:"+key,name,"compact section","",hint);
     }
+    button("mcp-tabs","mcp-selection","Selected","compact section","",
+        "Review selected SDK snapshots   Ctrl+4");
     label("mcp-tabs","mcp-capability","","caption",true);
+    button("mcp-tabs","mcp-clear","Clear all","compact quiet","",
+        "Remove all selected snapshots from this browser");
     button("mcp-tabs","mcp-codex","Use with Codex","compact outline","network-wired",
         "Add read-only SDK tools to this chat. Codex can look up signatures and guides when you send.");
     column("mcp-panel","mcp-content",9,"request-content",true);
@@ -60,8 +64,10 @@ fn mcp_controls() {
         label(id+"-labels",id+"-caption","","caption",true);
     }
     column("mcp-columns","mcp-preview",8,"context-preview",true);
-    label("mcp-preview","mcp-item","","title",true);
-    expand_child("mcp-item",false);
+    row("mcp-preview","mcp-preview-head",6);
+    label("mcp-preview-head","mcp-item","","title",true);
+    button("mcp-preview-head","mcp-mark","Select","compact outline keep","list-add",
+        "Select this snapshot and keep searching   Ctrl+Space");
     widget("mcp-preview","mcp-description","paragraph","","caption",false);
     // GTK requests height for the narrowest line before allocating the
     // split. Reserve a readable text width so a guide cannot grow the sheet.
@@ -76,7 +82,8 @@ fn mcp_controls() {
     button("mcp-footer","mcp-close","Close","compact quiet","","Close the browser   Esc");
     button("mcp-footer","mcp-attach","Attach","primary compact","mail-attachment","Add to this chat draft   Ctrl+L");
     sheet_keys("mcp-sheet",[("<Control>1","mcp-tool:rustv_api"),("<Control>2","mcp-tool:rustv_syntax"),
-        ("<Control>3","mcp-tool:project_environment"),("<Control>l","mcp-attach"),
+        ("<Control>3","mcp-tool:project_environment"),("<Control>4","mcp-selection"),
+        ("<Control>space","mcp-mark"),("<Control>l","mcp-attach"),
         ("<Control>Return","mcp-attach"),("<Control>r","mcp-reconnect"),("<Control>d","mcp-disconnect"),
         ("<Alt>Up","mcp-up"),("<Alt>Down","mcp-down")]);
 }
@@ -87,7 +94,18 @@ fn mcp_info(text message, bool failed=false) {
     class("mcp-info","error",failed);
 }
 
+fn mcp_review_item(McpPick pick) -> McpItem {
+    if pick.tool=="rustv_syntax" {
+        return McpItem(mcp_guide_title(pick.name),"Guide",pick.snapshot.body);
+    }
+    McpItem(pick.name,"API",pick.snapshot.body)
+}
+
 fn mcp_selected(McpPanel panel) -> option<McpItem> {
+    if let some(i)=panel.review {
+        if !mcp_batch(panel) { return none(); }
+        return some(mcp_review_item(list_get(panel.picks,i)?));
+    }
     if panel.problem!="" || mcp_waiting(panel) || mcp_gate(panel) { return none(); }
     let page=panel.page?;
     let at=if panel.query.tool=="rustv_syntax" { 0 } else { panel.selected };
@@ -102,8 +120,11 @@ fn mcp_guide_index(text topic, list<(text,text,text)> guides) -> int {
 
 fn mcp_draw(McpPanel panel, bool project, bool connected) {
     let query=panel.query;
-    let api=query.tool=="rustv_api";
-    let guide=query.tool=="rustv_syntax";
+    let review=is_some(panel.review);
+    let batch=mcp_batch(panel);
+    let selected=list_len(panel.picks);
+    let api=!review && query.tool=="rustv_api";
+    let guide=!review && query.tool=="rustv_syntax";
     let gate=mcp_gate(panel);
     let busy=mcp_waiting(panel);
     let ready=panel.job!=0 && panel.sequence>=2 && panel.pending!=2;
@@ -116,14 +137,18 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
         else { status });
     enable("mcp-disconnect",panel.job!=0);
     class("mcp-status","accent",ready);
-    set_value("mcp-capability","   "+query.tool+"   ·   Read only");
-    for key in ["rustv_api","rustv_syntax","project_environment"] { class("mcp-tool:"+key,"active",query.tool==key); }
+    set_value("mcp-capability",if review { "   SDK snapshots" } else { "   "+query.tool+"   ·   Read only" });
+    show("mcp-selection",batch);
+    set_value("mcp-selection",f"Selected   {selected}");
+    class("mcp-selection","active",review);
+    show("mcp-clear",review);
+    for key in ["rustv_api","rustv_syntax","project_environment"] { class("mcp-tool:"+key,"active",!review && query.tool==key); }
     show("mcp-codex",project && value("provider")=="Codex" && !gate && !panel.project);
     set_value("mcp-codex",if connected { "Added to chat" } else { "Use with Codex" });
     enable("mcp-codex",ready && !connected);
     show("mcp-gate",gate);
     show("mcp-columns",!gate);
-    show("mcp-search",!gate && !guide);
+    show("mcp-search",!review && !gate && !guide);
     enable("mcp-allow",project);
     for name in ["webapp.","http.","text."] {
         show("mcp-prefix:"+name,api);
@@ -132,8 +157,15 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
     let item=mcp_selected(panel);
     let active=is_some(item);
     enable("mcp-copy",active);
-    enable("mcp-attach",active && project);
-    enable("mcp-choose",active && project);
+    enable("mcp-attach",(active || batch) && project);
+    enable("mcp-choose",(active || batch) && project);
+    set_value("mcp-attach",if batch { f"Attach {selected}" } else { "Attach" });
+    tip("mcp-attach",if batch { "Add only the selected snapshots to this chat draft   Ctrl+L" }
+        else { "Add to this chat draft   Ctrl+L" });
+    tip("mcp-choose",if batch { "Add the selected snapshots to one or more chat drafts" }
+        else { "Attach to one or more drafts" });
+    show("mcp-preview-head",active);
+    show("mcp-mark",active && project && !gate && !panel.project);
     if !active {
         set_value("mcp-source","");
         set_value("mcp-item","");
@@ -147,14 +179,16 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
     tip("mcp-query",if ranked { "Search SDK names with up to six words. Try http.Request or webapp query." }
         else if api { "This SDK accepts case-sensitive call prefixes." } else { "Search setting names by prefix." });
     let groups=mcp_topics(panel.features.topics);
-    let page=option_unwrap_or(panel.page,McpPage([],0,none()));
+    let page=if review { McpPage([for pick in panel.picks { mcp_review_item(pick) }],selected,none()) }
+        else { option_unwrap_or(panel.page,McpPage([],0,none())) };
     let count=if guide { list_len(groups) } else { list_len(page.items) };
-    let at=if guide { mcp_guide_index(query.input,groups) } else { panel.selected };
+    let at=if guide { mcp_guide_index(query.input,groups) } else { option_unwrap_or(panel.review,panel.selected) };
+    let offset=if review { 0 } else { query.offset };
     let total=if guide { count } else { page.total };
     let summary=if count==0 { if busy { "Searching…" } else { "No results" } }
-        else { f"{query.offset+at+1} of {total}" };
+        else { f"{offset+at+1} of {total}" };
     set_value("mcp-count",summary);
-    enable("mcp-prior",!guide && query.offset>0 && !busy);
+    enable("mcp-prior",!guide && offset>0 && !busy);
     enable("mcp-next",!guide && is_some(page.more) && !busy);
     enable("mcp-up",count>1);
     enable("mcp-down",count>1);
@@ -167,11 +201,13 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
         set_value(id+"-name",name);
         set_value(id+"-caption",detail);
         show(id+"-caption",!api);
-        icon(id+"-face",if guide { "user-bookmarks-symbolic" } else if api { "text-editor-symbolic" }
-            else { "preferences-system-symbolic" });
+        let marked=review || is_some(mcp_picked(panel.picks,query.tool,if guide { groups[i].0 } else { name }));
+        icon(id+"-face",if marked { "object-select-symbolic" } else if guide { "user-bookmarks-symbolic" }
+            else if api { "text-editor-symbolic" } else { "preferences-system-symbolic" });
+        class(id+"-face","accent",marked);
         class(id,"chosen",at==i);
         let (first,last)=if ranked { mcp_highlight(name,query.input) }
-            else { (0,if !guide { text.byte_len(query.input) } else { 0 }) };
+            else { (0,if !guide && !review { text.byte_len(query.input) } else { 0 }) };
         highlight_label(id+"-name",first,last);
         tip(id,name+"\n"+detail);
     }
@@ -182,12 +218,18 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
     show("mcp-empty",!active);
     if let some(entry)=item {
         let title=if guide { groups[at].1 } else { entry.title };
+        let marked=review || is_some(mcp_picked(panel.picks,query.tool,entry.title));
+        set_value("mcp-mark",if marked { "Remove" } else { "Select" });
+        icon("mcp-mark",if marked { "list-remove-symbolic" } else { "list-add-symbolic" });
+        tip("mcp-mark",if marked { "Remove this snapshot from the selection   Ctrl+Space" }
+            else { "Select this snapshot and keep searching   Ctrl+Space" });
         set_value("mcp-item",title);
         tip("mcp-item",title);
-        set_value("mcp-description",if guide { entry.detail }
+        set_value("mcp-description",if review { entry.detail+"   ·   Selected snapshot" }
+            else if guide { entry.detail }
             else if api && text_contains(entry.body,"// Public fields") { "Installed SDK   ·   Record fields" }
             else if api { "Installed SDK signature" } else { "Name and status only" });
-        code_preview("mcp-source",if api || guide { "rustv" } else { "" },entry.body,guide);
+        code_preview("mcp-source",if api || guide || review { "rustv" } else { "" },entry.body,guide || review);
     } else {
         let empty=if panel.job==0 { "Use Reconnect to try again." }
             else if text.char_count(query.input)>128 { "Shorten the search to 128 characters." }
@@ -198,9 +240,11 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
             else { "No matching setting names" };
         set_value("mcp-empty",empty);
     }
-    if panel.problem!="" { mcp_info(panel.problem,true); }
+    if review { mcp_info("Only selected snapshots will be attached"); }
+    else if panel.problem!="" { mcp_info(panel.problem,true); }
     else if busy { mcp_info("Reading from the local SDK…"); }
     else if panel.project { mcp_info("No values   ·   Attach shares only the selected name and status"); }
+    else if batch { mcp_info("Review selected snapshots   ·   Ctrl+4"); }
     else if ranked && query.input=="" { mcp_info("Search by name or keywords   ·   Try http.Request or webapp query"); }
     else { mcp_info(if project { "Attach adds a snapshot to your draft   ·   Ctrl+L" } else { "Open a project to attach results." }); }
 }
