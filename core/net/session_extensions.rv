@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Host names, application protocols and group offers. An empty list in
+// the result always means the corresponding extension was absent.
+use std bytes;
+
+// Only host_name is defined. An empty name or a repeated name type
+// cannot be used to select a virtual host. Validate the DNS name itself
+// with the same name parser as certificate verification.
+fn _hs_name(list<_Extension> fields) -> result<bytes,int> {
+    let some(extension)=_hs_find(fields,0) else { return ok(b""); };
+    let names=_hs_tail(extension,0,2,4)?;
+    if names[0]!=0 { return err(47); }
+    _hs_tail(names,1,2,1)
+}
+
+// The caller omits the extension entirely for an IP address.
+fn _hs_sni(bytes name) -> result<_Extension,int> {
+    if bytes.len(name)==0 || bytes.len(name)>253 { return err(80); }
+    ok(_Extension(0,_hs_vector(bytes.concat(hex"00",_hs_vector(name,2)?),2)?))
+}
+
+// Protocol names are opaque byte sequences, not text.
+fn _hs_protocols(list<_Extension> fields) -> result<list<bytes>,int> {
+    let some(extension)=_hs_find(fields,16) else { return ok([]); };
+    let data=_hs_tail(extension,0,2,2)?;
+    let mut protocols=list<bytes>();
+    let mut pos=0;
+    while pos<bytes.len(data) {
+        let (protocol,end)=_hs_take(data,pos,1,1)?;
+        push(protocols,protocol);
+        pos=end;
+    }
+    ok(protocols)
+}
+
+// A server sends a single selected name using the same vector format.
+fn _hs_alpn(list<bytes> protocols) -> result<_Extension,int> {
+    if list_len(protocols)==0 { return err(80); }
+    let mut parts=list<bytes>();
+    let mut size=0;
+    for name in protocols {
+        if bytes.len(name)==0 || bytes.len(name)>255 { return err(80); }
+        size+=bytes.len(name)+1;
+        if size>65535 { return err(80); }
+        push(parts,_hs_vector(name,1)?);
+    }
+    ok(_Extension(16,_hs_vector(bytes.join(parts,b""),2)?))
+}
+
+// The server's preference order is authoritative. If either side
+// omitted ALPN the application can use its existing fallback.
+fn _hs_negotiate(list<bytes> server, list<bytes> client) -> result<bytes,int> {
+    if list_len(server)==0 || list_len(client)==0 { return ok(b""); }
+    for preferred in server {
+        for offered in client {
+            if offered==preferred { return ok(preferred); }
+        }
+    }
+    err(120)
+}
+
+// Never accept an unoffered protocol, even on a resumed connection.
+fn _hs_chosen(list<bytes> offered, list<_Extension> fields) -> result<bytes,int> {
+    let protocols=_hs_protocols(fields)?;
+    if list_len(protocols)==0 { return ok(b""); }
+    if list_len(protocols)!=1 { return err(50); }
+    for name in offered {
+        if name==protocols[0] { return ok(name); }
+    }
+    err(47)
+}
+
+// Read a vector of 16-bit codes from a named extension, without
+// conflating a missing field and a malformed empty vector.
+fn _hs_offered(list<_Extension> fields, int code) -> result<list<int>,int> {
+    let some(extension)=_hs_find(fields,code) else { return ok([]); };
+    _hs_codes(_hs_tail(extension,0,2,2)?)
+}
+
+// Uncompressed EC points are mandatory in the TLS 1.2 SDK profile.
+fn _hs_points(bytes data) -> result<unit,int> {
+    if !bytes.contains(_hs_tail(data,0,1,1)?,0) { return err(47); }
+    ok(())
+}
+
+// A KeyShareEntry is framed exactly like an extension. Require each
+// group's presence in supported_groups and reject empty public shares.
+fn _hs_shares(list<_Extension> fields, list<int> groups) -> result<list<_Extension>,int> {
+    let some(extension)=_hs_find(fields,51) else { return err(109); };
+    let mut advertised=set<int>();
+    for group in groups { set_insert(advertised,group); }
+    let shares=_hs_extensions(_hs_tail(extension,0,2,0)?)?;
+    for share in shares {
+        if bytes.len(share.data)==0 { return err(50); }
+        if !set_contains(advertised,share.kind) { return err(47); }
+    }
+    ok(shares)
+}
+
+// A single server share has no surrounding vector.
+fn _hs_share(bytes payload) -> result<_Extension,int> {
+    let group=_hs_read(payload,0,2)?;
+    ok(_Extension(group,_hs_tail(payload,2,2,1)?))
+}
+
+// The authenticated reply is still subject to offer checks. TLS 1.2
+// may reply to the renegotiation SCSV with an empty renegotiation_info.
+// No renegotiation or early data is enabled by this extension list.
+fn _hs_accepted(_ClientHello client, list<_Extension> fields, bool modern, bool resumed)
+        -> result<bytes,int> {
+    for field in fields {
+        let id=field.kind;
+        if is_none(_hs_find(client.fields,id)) &&
+           (modern || id!=0xff01 || !_hs_has(client.suites,0x00ff)) { return err(110); }
+        match id {
+            0 { if bytes.len(field.data)!=0 { return err(50); } }
+            5 | 23 | 35 {
+                if modern || (resumed && id==5) { return err(110); }
+                if bytes.len(field.data)!=0 { return err(50); }
+            }
+            10 {
+                if !modern { return err(110); }
+                _hs_codes(_hs_tail(field.data,0,2,2)?)?;
+            }
+            11 {
+                if modern { return err(110); }
+                _hs_points(field.data)?;
+            }
+            16 {}
+            0xff01 {
+                if modern || field.data!=hex"00" { return err(47); }
+            }
+            _ { return err(110); }
+        }
+    }
+    _hs_chosen(_hs_protocols(client.fields)?,fields)
+}

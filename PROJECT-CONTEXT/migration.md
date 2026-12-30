@@ -236,6 +236,10 @@ the transcript the original bytes, including the four-byte header.
 Keep incomplete headers and bodies between socket reads. A handshake
 message cannot cross a change of traffic keys. An empty client chain
 still needs a decision from the server's authentication policy.
+Check `session_hello.rv` against the client's original offer. TLS 1.3
+must echo its session ID and an earlier retry locks the selected suite.
+`session_extensions.rv` distinguishes missing values from malformed
+empty extensions. Parse server names with the DNS parser before use.
 
 `core/net/cert_handshake.rv` defines the signature policy. Check that a
 local key matches the certificate before publishing an identity. Pass

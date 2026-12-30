@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the envelope separate from version negotiation. The TLS 1.3
+// legacy version is deliberately indistinguishable from TLS 1.2.
+use std bytes;
+
+eq struct _ClientHello(int legacy, bytes random, bytes session, list<int> suites,
+                       bytes compression, list<_Extension> fields);
+eq struct _ServerHello(bytes random, bytes session, int suite, list<_Extension> fields);
+
+// The legacy session ID has a smaller bound than its length prefix.
+fn _hs_id(bytes data) -> result<(bytes,int),int> {
+    let (value,end)=_hs_take(data,34,1,0)?;
+    if bytes.len(value)>32 { return err(50); }
+    ok((value,end))
+}
+
+// TLS 1.2 permits omitting the extension vector altogether.
+fn _hs_optional(bytes data, int pos) -> result<list<_Extension>,int> {
+    if pos==bytes.len(data) { return ok([]); }
+    _hs_extensions(_hs_tail(data,pos,2,0)?)
+}
+
+// Parse a complete ClientHello body. No fixed-offset read precedes the
+// session ID length check, which also covers the random and version.
+fn _hs_client(bytes body) -> result<_ClientHello,int> {
+    let (id,after_id)=_hs_id(body)?;
+    let (codes,after_codes)=_hs_take(body,after_id,2,2)?;
+    let (compression,end)=_hs_take(body,after_codes,1,1)?;
+    let fields=_hs_optional(body,end)?;
+    ok(_ClientHello(_hs_read(body,0,2)?,body[2..34],id,_hs_codes(codes)?,compression,fields))
+}
+
+// Generate the entire handshake message for transmission and hashing.
+fn _hs_offer(_ClientHello hello) -> result<bytes,int> {
+    if bytes.len(hello.random)!=32 || bytes.len(hello.session)>32 ||
+       list_len(hello.suites)==0 || bytes.len(hello.compression)==0 { return err(80); }
+    _hs_message(1,bytes.join([_hs_number(hello.legacy,2)?,hello.random,
+                _hs_vector(hello.session,1)?,_hs_numbers(hello.suites,2)?,
+                _hs_vector(hello.compression,1)?,_hs_pack(hello.fields)?],b""))
+}
+
+// Both supported versions require null compression on the server side.
+fn _hs_server(bytes body) -> result<_ServerHello,int> {
+    let (id,pos)=_hs_id(body)?;
+    if _hs_read(body,0,2)?!=0x0303 { return err(70); }
+    let suite=_hs_read(body,pos,2)?;
+    if _hs_read(body,pos+2,1)?!=0 { return err(47); }
+    ok(_ServerHello(body[2..34],id,suite,_hs_optional(body,pos+3)?))
+}
+
+// Also encode HelloRetryRequest, which uses the same envelope.
+fn _hs_answer(_ServerHello hello) -> result<bytes,int> {
+    if bytes.len(hello.random)!=32 || bytes.len(hello.session)>32 { return err(80); }
+    _hs_message(2,bytes.join([hex"0303",hello.random,_hs_vector(hello.session,1)?,
+                _hs_number(hello.suite,2)?,hex"00",_hs_pack(hello.fields)?],b""))
+}
+
+// This fixed random distinguishes a retry from a real ServerHello.
+fn _hs_retry() -> bytes {
+    hex"cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
+}
+
+// A dual-version server has to mark a TLS 1.2 selection in its random.
+fn _hs_random(bytes random, bool downgrade) -> result<bytes,int> {
+    if bytes.len(random)!=32 { return err(80); }
+    if downgrade { return ok(bytes.concat(random[0..24],hex"444f574e47524401")); }
+    ok(random)
+}
+
+// The peer controls the list. Use linear membership only for a bounded
+// number of local choices, never for each member of another peer list.
+fn _hs_has(list<int> offered, int wanted) -> bool {
+    for item in offered {
+        if item==wanted { return true; }
+    }
+    false
+}
+
+// The supported_versions extension overrides the legacy version. Reject
+// an unnecessary fallback before choosing a cipher or generating a share.
+fn _hs_version(_ClientHello client, bool allow12, bool allow13) -> result<int,int> {
+    if !bytes.contains(client.compression,0) { return err(47); }
+    let mut old=client.legacy>=0x0303;
+    if let some(data)=_hs_find(client.fields,43) {
+        let versions=_hs_codes(_hs_tail(data,0,1,2)?)?;
+        if allow13 && _hs_has(versions,0x0304) {
+            if client.legacy!=0x0303 || client.compression!=hex"00" { return err(47); }
+            return ok(0x0304);
+        }
+        old=_hs_has(versions,0x0303);
+    }
+    if !allow12 || !old { return err(70); }
+    if allow13 && _hs_has(client.suites,0x5600) { return err(86); }
+    ok(0x0303)
+}
+
+// Authenticate the version selection against the actual client offer.
+// After a retry, both the cipher suite and TLS version are fixed.
+fn _hs_selected(_ClientHello client, _ServerHello server, option<int> retry) -> result<int,int> {
+    if !_hs_has(client.suites,server.suite) || server.suite==0x00ff || server.suite==0x5600 { return err(47); }
+    if let some(required)=retry {
+        if server.suite!=required || server.random==_hs_retry() { return err(47); }
+    }
+    let modern=is_some(_hs_find(server.fields,43));
+    if modern {
+        if _hs_find(server.fields,43)!=some(hex"0304") || server.session!=client.session { return err(47); }
+        return _hs_version(client,false,true);
+    }
+    if is_some(retry) || server.random==_hs_retry() { return err(47); }
+    if _hs_version(client,true,true)?==0x0304 {
+        if bytes.len(server.random)!=32 { return err(50); }
+        let end=server.random[24..32];
+        if end==hex"444f574e47524401" || end==hex"444f574e47524400" { return err(47); }
+    }
+    _hs_version(client,true,false)
+}

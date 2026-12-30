@@ -245,7 +245,8 @@ for suite_name, required in {
                                   "core/net/distrusted_spki.bin", *contracts.contract_adapters.CERT_POLICY,
                                   *contracts.contract_adapters.CERT_DATA,
                                   *contracts.contract_adapters.SOURCES["stdlib.certificate_checks"].values()},
-    "stdlib.session_wire": {"core/net/session_wire.rv", "core/net/session_credentials.rv"},
+    "stdlib.session_wire": {"core/net/session_wire.rv", "core/net/session_credentials.rv",
+                            "core/net/session_hello.rv", "core/net/session_extensions.rv"},
     "stdlib.cert_policy": {"core/net/distrusted_spki.bin", *contracts.contract_adapters.CERT_POLICY,
                            "tests/contracts/stdlib/certs/peer.der", "tests/contracts/stdlib/certs/issuer.der",
                            "tests/contracts/stdlib/certs/revoked.der"},
@@ -2834,7 +2835,7 @@ impl<T: Writer> Writer for Buffer<T> {
     material = {path + "/" + name for path in outputs["tls_material.rs"]
                 for name in contract_coverage.definitions(frozen / path)}
     assert material and material <= set(adapters["sources"]["missing"])
-    wire = {f"core/net/{stem}.rv/{name}" for stem in ("session_wire", "session_credentials")
+    wire = {f"core/net/{stem}.rv/{name}" for stem in ("session_wire", "session_credentials", "session_hello", "session_extensions")
             for name in contract_coverage.definitions(frozen / f"core/net/{stem}.rv")}
     assert wire and wire <= set(adapters["sources"]["missing"])
     certs = {path + "/" + name for path in contracts.contract_adapters.CERT_POLICY[1:]

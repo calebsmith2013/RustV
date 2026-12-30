@@ -261,6 +261,10 @@ Run `python3 tools/contracts.py stdlib.session_wire --stage 2` for
 message lengths, repeated extensions, OCSP, certificate lists, requests
 and signed key exchanges. Check both protocol versions with truncated
 vectors and verify the original parameter bytes before key agreement.
+The same suite checks hello parsing, retry and downgrade handling, ALPN
+and supported groups. For independent examples, compare the full
+[reference messages](https://www.rfc-editor.org/rfc/rfc8448.html). Use
+the complete ClientHello payload after the binder is appended.
 
 Run `python3 tools/contracts.py stdlib.cert_policy stdlib.certificate_checks --stage 2 --sdk-coverage`.
 The first suite measures RustV policy functions. The second compiles the

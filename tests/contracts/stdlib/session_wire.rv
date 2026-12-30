@@ -122,3 +122,103 @@ fn test_session_exchanges() -> result<unit> {
         ok(())
     })
 }
+
+// Compare both envelopes to their original bodies. A downgrade marker
+// must fail on a dual-version client and pass on a TLS 1.2-only offer.
+fn test_session_hello() -> result<unit> {
+    trials(|n| {
+        let random=hex"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        let session=wire_value(_hs_number(n&65535,2))?;
+        let versions=_Extension(43,hex"0403040303");
+        let selected=_Extension(43,hex"0304");
+        let client=_ClientHello(0x0303,random,session,[0x1301,0xc02f],hex"00",[versions]);
+        let old=_ClientHello(0x0303,random,session,[0xc02f],hex"00",[]);
+        let server=_ServerHello(random,session,0x1301,[selected]);
+        let retry=_ServerHello(_hs_retry(),session,0x1301,[selected]);
+        let legacy=_ServerHello(random,b"",0xc02f,[]);
+        let lower=_ServerHello(wire_value(_hs_random(random,true))?,b"",0xc02f,[]);
+        let sent=wire_value(_hs_offer(client))?;
+        let received=wire_value(_hs_answer(server))?;
+        test.equal(_hs_client(sent[4..bytes.len(sent)]),ok(client));
+        test.equal(_hs_server(received[4..bytes.len(received)]),ok(server));
+        test.equal(_hs_id(sent[4..bytes.len(sent)]),ok((session,37)));
+        test.equal(_hs_optional(sent,bytes.len(sent)),ok(list<_Extension>()));
+        test.equal(_hs_random(random,false),ok(random));
+        test.equal(_hs_random(session,true),err(80));
+        test.equal(_hs_version(client,true,true),ok(0x0304));
+        test.equal(_hs_version(client,true,false),ok(0x0303));
+        test.equal(_hs_version(old,false,true),err(70));
+        test.equal(_hs_selected(client,server,none()),ok(0x0304));
+        test.equal(_hs_selected(client,retry,none()),ok(0x0304));
+        test.equal(_hs_selected(client,server,some(0x1301)),ok(0x0304));
+        test.equal(_hs_selected(client,retry,some(0x1301)),err(47));
+        test.equal(_hs_selected(client,server,some(0x1302)),err(47));
+        test.equal(_hs_selected(client,legacy,some(0x1301)),err(47));
+        test.equal(_hs_selected(client,legacy,none()),ok(0x0303));
+        test.equal(_hs_selected(client,lower,none()),err(47));
+        test.equal(_hs_selected(old,lower,none()),ok(0x0303));
+        test.equal(_hs_selected(old,server,none()),err(47));
+        test.equal(_hs_selected(client,_ServerHello(random,b"",0x1301,[selected]),none()),err(47));
+        test.equal(_hs_version(_ClientHello(0x0303,random,session,[0x5600],hex"00",[]),true,true),err(86));
+        for compression in [b"",hex"01",hex"0001"] {
+            test.equal(_hs_version(_ClientHello(0x0303,random,b"",[0x1301],compression,[versions]),true,true),err(47));
+        }
+        let cut=n%35;
+        test.equal(_hs_client(sent[4..4+cut]),err(50));
+        test.equal(_hs_server(received[4..4+cut]),err(50));
+        test.equal(_hs_has(client.suites,0x1301),true);
+        ok(())
+    })
+}
+
+fn test_session_protocols() -> result<unit> {
+    trials(|n| {
+        let opaque=wire_value(_hs_number(n&65535,2))?;
+        let names=[b"http/1.1",opaque];
+        let alpn=wire_value(_hs_alpn(names))?;
+        let chosen=wire_value(_hs_alpn([opaque]))?;
+        let other=wire_value(_hs_alpn([b"h3x"]))?;
+        let sni=wire_value(_hs_sni(b"example.test"))?;
+        let client=_ClientHello(0x0303,b"",b"",[0x00ff],hex"00",
+                   [alpn,sni,_Extension(23,b""),_Extension(11,hex"0100")]);
+        test.equal(_hs_protocols(client.fields),ok(names));
+        test.equal(_hs_name(client.fields),ok(b"example.test"));
+        test.equal(_hs_name([_Extension(0,hex"000400000161")]),ok(b"a"));
+        test.equal(_hs_name([_Extension(0,hex"000401000161")]),err(47));
+        test.equal(_hs_name([]),ok(b""));
+        test.equal(_hs_sni(b""),err(80));
+        test.equal(_hs_negotiate([opaque,b"http/1.1"],names),ok(opaque));
+        test.equal(_hs_negotiate([b"h2x"],names),err(120));
+        test.equal(_hs_negotiate([],names),ok(b""));
+        test.equal(_hs_chosen(names,[alpn]),err(50));
+        test.equal(_hs_chosen(names,[other]),err(47));
+        test.equal(_hs_chosen(names,[chosen]),ok(opaque));
+        test.equal(_hs_accepted(client,[chosen,_Extension(0,b"")],true,false),ok(opaque));
+        test.equal(_hs_accepted(client,[_Extension(0xff01,hex"00")],false,false),ok(b""));
+        test.equal(_hs_accepted(client,[_Extension(0xff01,hex"00")],true,false),err(110));
+        test.equal(_hs_accepted(client,[_Extension(23,b"")],true,false),err(110));
+        test.equal(_hs_accepted(client,[_Extension(11,hex"0100")],false,false),ok(b""));
+        test.equal(_hs_points(hex"0101"),err(47));
+        test.equal(_hs_alpn([b""]),err(80));
+        test.equal(_hs_protocols([_Extension(16,hex"00020000")]),err(50));
+        ok(())
+    })
+}
+
+fn test_session_shares() -> result<unit> {
+    trials(|n| {
+        let value=wire_value(_hs_number(n&65535,2))?;
+        let public=_Extension(29,value);
+        let keys=wire_value(_hs_pack([public]))?;
+        let fields=[_Extension(51,keys),_Extension(10,hex"0004001d0017")];
+        test.equal(_hs_offered(fields,10),ok([29,23]));
+        test.equal(_hs_offered(fields,13),ok(list<int>()));
+        test.equal(_hs_share(keys[2..bytes.len(keys)]),ok(public));
+        test.equal(_hs_shares(fields,[29,23]),ok([public]));
+        test.equal(_hs_shares(fields,[23]),err(47));
+        test.equal(_hs_shares([],[]),err(109));
+        test.equal(_hs_shares([_Extension(51,hex"0004001d0000")],[29]),err(50));
+        test.equal(_hs_shares([_Extension(51,hex"0000")],[29]),ok(list<_Extension>()));
+        ok(())
+    })
+}
