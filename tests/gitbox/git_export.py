@@ -38,6 +38,20 @@ def check(driver, work):
     expect("not reachable")
     git("update-ref", "refs/remotes/origin/main", base)
     expect("eligible")
+    expect("eligible", "alternate", "source")
+    # A rewrite or a later URL can change which checkout is eligible.
+    # Verify both selected spellings without removing anything.
+    config = repo / ".git/config"
+    ordinary = config.read_bytes()
+    git("config", "url.redirect:.insteadOf", "source")
+    expect("origin differs")
+    expect("eligible", "redirect:")
+    config.write_bytes(ordinary)
+    git("config", "--add", "remote.origin.url", "replacement")
+    expect("origin differs")
+    expect("eligible", "replacement")
+    config.write_bytes(ordinary)
+    expect("eligible")
     # An ordinary status can suppress edits on either kind of index
     # entry. Check content before admitting a checkout for deletion.
     tracked = repo / ".gitignore"

@@ -8022,6 +8022,39 @@ fn test_git_install_parent() -> result<unit> {
     })
 }
 
+fn test_git_export_origin() -> result<unit> {
+    trials(|n| {
+        let global = path("global");
+        let file = path("repo/config");
+        let url = "source "+int_text(n);
+        let data = _clone_config(url,"main");
+        let read = |user,local| _export_origin([global],file,|key| {
+            if key==file { ok(some(local)) } else { ok(user) }
+        });
+        test.equal(read(none::<bytes>(),data),some(url));
+        test.equal(read(some(b"[user]\nname = Example\n"),data),some(url));
+        test.equal(read(none::<bytes>(),_clone_config(url+"#branch","")),some(url+"#branch"));
+        test.equal(_export_origin([],file,|_| err("denied")),none::<text>());
+        test.equal(_export_origin([],file,|_| ok(none())),none::<text>());
+        for bad in [b"[remote \"origin\"]\nurl = other\n",b"[url \"new\"]\ninsteadOf = source\n",
+                    b"[include]\npath = file\n",b"[includeIf \"onbranch:main\"]\npath = file\n",
+                    b"[fetch]\nprune = bad\n",b"[core]\nworktree = ..\n",b"[extensions]\nnoop = true\n",
+                    b"[section",b"[core]\nfoo = a\\nb\n",b"[user]\nname = a\0b\n"] {
+            test.equal(read(some(bad),data),none::<text>());
+            test.equal(read(none::<bytes>(),bytes.concat(data,bad)),none::<text>());
+        }
+        for suffix in [b"url\n",b"fetch = +refs/heads/*:refs/remotes/origin/*\n",b"pushurl = alternate\n"] {
+            test.equal(read(none::<bytes>(),bytes.join([data,b"[remote \"origin\"]\n",suffix],b"")),none::<text>());
+        }
+        for invalid in [b"",b"[remote \"origin\"]\n\turl = source\n",
+                        b"[remote \"origin\"]\nurl = source\nfetch = invalid\n",
+                        b"[remote \"origin\"]\nfetch = x\n",b"[remote \"origin\"]\nurl\nfetch = x\n"] {
+            test.equal(read(none::<bytes>(),invalid),none::<text>());
+        }
+        ok(())
+    })
+}
+
 fn test_git_origin_status() -> result<unit> {
     trials(|n| {
         let tail = "repo"+int_text(n);

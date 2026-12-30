@@ -307,6 +307,45 @@ fn _rewritten_origin(option<bytes> address, list<(bytes,option<bytes>)> rewrites
     some(url)
 }
 
+// Cleanup needs the exact fetch URL. Accept one ordinary origin block
+// from the local file, as emitted by a clone or git remote add. Check
+// every configuration level for includes, rewrites and competing remotes.
+// The address lives only for this inspection.
+fn _export_origin(list<path> defaults, path config, fn(path) -> result<option<bytes>> read) -> option<text> {
+    let mut address = none::<bytes>();
+    let mut fetch = false;
+    let mut direct = true;
+    let mut image = b"";
+    for i,file in [..defaults,config] {
+        let ok(data) = read(file) else { return none(); };
+        let some(raw) = data else { continue; };
+        if buf.contains(raw,0) || buf.contains(raw,92) { return none(); }
+        let local = i==list_len(defaults);
+        if local { image=raw; }
+        let parsed = _config_each(file,|_| ok(some(raw)),|_,_,_| err("export include"),
+            |_,_| false,|key,value| {
+                if local && key==b"remote.origin.url" {
+                    if is_some(address) || is_none(value) { direct=false; }
+                    address=value;
+                } else if local && key==b"remote.origin.fetch" {
+                    if fetch { direct=false; }
+                    fetch=true;
+                } else if buf.starts_with(key,b"remote.") || buf.starts_with(key,b"include.") ||
+                          buf.starts_with(key,b"includeif.") || buf.starts_with(key,b"extensions.") ||
+                          is_some(buf.find(key,b"url.")) || key==b"fetch.prune" || key==b"core.worktree" {
+                    direct=false;
+                }
+            });
+        if !direct || is_err(parsed) { return none(); }
+    }
+    if !fetch { return none(); }
+    let url = _rewritten_origin(address,[])?;
+    let canonical = _clone_config(url,"");
+    let start = buf.find(canonical,b"[remote \"origin\"]")?;
+    if is_none(buf.find(image,canonical[start..])) { return none(); }
+    some(url)
+}
+
 // A status probe exposes only the match. Do not copy the resolved
 // address into the settings snapshot.
 fn _origin_matches(option<bytes> address, list<(bytes,option<bytes>)> rewrites,

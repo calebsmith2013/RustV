@@ -137,9 +137,8 @@ pub fn verify_export(
 ) -> result<(), text> {
     use rustv::rv__ExportCheck as Check;
     let message = |e: Error| e.to_string();
-    let repo = open_repository(path).map_err(message)?;
-    let origin = repo.find_remote("origin").map_err(message)?;
-    let address = origin.url().map_err(message)?;
+    let repo = Repository::open(path, false).map_err(message)?;
+    let address = repo.export_origin().map_err(message)?;
     let inspect = |step| -> result<bool, Error> {
         match step {
             Check::v_Changed => ok(!repo.unchanged(true)?),
@@ -150,12 +149,15 @@ pub fn verify_export(
         }
     };
     rustv::rv__export_ready(
-        address.to_owned(), chosen.to_owned(), alternate.to_owned(), expected.map(str::to_owned),
+        address, chosen.to_owned(), alternate.to_owned(), expected.map(str::to_owned),
         || path.display().to_string(),
         |step| inspect(step).map_err(message),
         || {
             let head = repo.head().map_err(message)?;
             ok((head.is_branch(), head.target().map(|id| rustv::rv_commit(std::sync::Arc::from(id.as_bytes())))))
         },
-    )
+    )?;
+    #[cfg(unix)]
+    repo.check_identity()?;
+    ok(())
 }

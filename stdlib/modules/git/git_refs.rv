@@ -191,6 +191,20 @@ impl Repository {
         self.checked_configuration(false, some(expected.to_owned())).ok()?.1
     }
 
+    // Defer unusual origins to the transport. Only a retained, ordinary
+    // checkout has the directory identity needed to finish a direct scan.
+    pub(super) fn export_origin(&self) -> result<text, Error> {
+        #[cfg(unix)]
+        if self.original.is_some() && self.raw.get().is_none() && self.checkout.is_some() {
+            self.check_identity().map_err(Error::new)?;
+            let (_, files, _, _) = config_locations(false)?;
+            if let some(url) = rustv::rv__export_origin(files, self.path().join("config"), config_bytes) {
+                return ok(url);
+            }
+        }
+        self.find_remote("origin")?.url().map(str::to_owned)
+    }
+
     // Collect the URL only while comparing an explicitly requested origin.
     fn checked_configuration(&self, bool publishing, option<text> expected)
             -> result<(rustv::rv__GitSettings,option<bool>), Error> {
