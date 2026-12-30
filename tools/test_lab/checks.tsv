@@ -2945,6 +2945,7 @@ Limits	compiler.preview_files	test_preview_limits	compiler.preview_source_budget
 Integrity	compiler.preview_files	test_preview_reply	compiler.web_payload compiler.preview_error compiler.preview_reply	Keep binary data out of the HTML template and serialize sample, error and live test replies in wire order
 Integrity	compiler.web_options	test_web_settings	compiler.web_switches compiler.web_presentation compiler.web_fields	Check console and replay compatibility, raw output and editor field order
 Limits	compiler.web_options	test_web_values	compiler.web_arguments compiler.web_controls compiler.web_replay	Bound argument text, joining spaces, controls and replay bytes before encoding
+Limits	compiler.web_options	test_web_attachments	compiler.web_source_size compiler.web_file_key compiler.web_attachments	Bound the player inputs and reject aliased names and file or directory collisions before encoding
 Integrity	compiler.bundle_paths	test_bundle_names	compiler.bundle_device compiler.bundle_component compiler.bundle_path	Keep downloaded names portable across separators, controls, multibyte path limits and device aliases
 Integrity	compiler.bundle_paths	test_bundle_budget	compiler.bundle_capacity	Reserve the checksum entry and reject overflowing byte counts before adding
 Integrity	compiler.bundle_paths	test_bundle_runtime	compiler.bundle_automatic compiler.bundle_launcher	Select only runtime libraries and preserve Linux launcher argument forwarding

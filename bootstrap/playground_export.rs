@@ -2,6 +2,8 @@
 //! Reuse the offline manual's compiler and player. Read their JSON string
 //! assignments as data. Neither Node nor a running browser is needed.
 use super::super::{json, package_scope::Packages, PlaygroundCalls};
+#[cfg(rv_scanner)]
+use super::super::scanner;
 use super::{encode, Libraries, Result, WebInputs, Work};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -82,9 +84,14 @@ impl Playground {
                 return Err(format!("duplicate playground source {}", file.display()));
             }
             let size = fs::metadata(file).map_err(|e| e.to_string())?.len();
-            total += size;
-            if size > 32768 || total > 131072 {
-                return Err("the playground supports up to 32 KiB per file and 128 KiB of RustV source in total".into());
+            #[cfg(rv_scanner)]
+            { total = scanner::rv_web_source_size(total, size)?; }
+            #[cfg(not(rv_scanner))]
+            {
+                total += size;
+                if size > 32768 || total > 131072 {
+                    return Err("the playground supports up to 32 KiB per file and 128 KiB of RustV source in total".into());
+                }
             }
         }
         Ok(Self {
@@ -130,6 +137,11 @@ impl Playground {
         sources: &[(&Path, String)],
         libraries: &Libraries,
     ) -> Result<Page> {
+        #[cfg(rv_scanner)]
+        sources.iter().try_fold(0, |total, (_, source)| {
+            scanner::rv_web_source_size(total, source.len() as u64)
+        })?;
+        #[cfg(not(rv_scanner))]
         if sources.iter().any(|(_, s)| s.len() > 32768)
             || sources.iter().map(|(_, s)| s.len()).sum::<usize>() > 131072
         {
@@ -196,38 +208,51 @@ impl Playground {
             }
             attachments.push((format!("{dir}{name}"), data));
         }
-        if attachments.len() > 32 {
-            return Err("the playground supports up to 32 attached sources and assets".into());
+        #[cfg(rv_scanner)]
+        if let Some(files) = scanner::rv_web_attachments(
+            attachments.len() as u64,
+            |i| attachments[i as usize].0.clone(),
+            |i| attachments[i as usize].1.len() as u64,
+            |i| attachments[i as usize].1.into(),
+            |i| format!("{:?}", attachments[i as usize].0),
+        )? {
+            fields.push(files);
         }
-        let mut names = vec!["main.rv".to_string()];
-        let mut files = Vec::new();
-        let mut total = 0;
-        for (name, data) in attachments {
-            let key = name.to_lowercase();
-            if !portable(&name)
-                || names.iter().any(|other| {
-                    other == &key
-                        || other.starts_with(&format!("{key}/"))
-                        || key.starts_with(&format!("{other}/"))
-                })
-            {
-                return Err(format!(
-                    "choose a portable, distinct playground asset name for {name:?}"
+        #[cfg(not(rv_scanner))]
+        {
+            if attachments.len() > 32 {
+                return Err("the playground supports up to 32 attached sources and assets".into());
+            }
+            let mut names = vec!["main.rv".to_string()];
+            let mut files = Vec::new();
+            let mut total = 0;
+            for (name, data) in attachments {
+                let key = name.to_lowercase();
+                if !portable(&name)
+                    || names.iter().any(|other| {
+                        other == &key
+                            || other.starts_with(&format!("{key}/"))
+                            || key.starts_with(&format!("{other}/"))
+                    })
+                {
+                    return Err(format!(
+                        "choose a portable, distinct playground asset name for {name:?}"
+                    ));
+                }
+                names.push(key);
+                total += data.len();
+                if data.len() > 131072 || total > 1048576 {
+                    return Err("keep playground assets under 128 KiB each and 1 MiB in total".into());
+                }
+                files.push(format!(
+                    "[\"{}\",\"{}\"]",
+                    encode(name.as_bytes()),
+                    encode(data)
                 ));
             }
-            names.push(key);
-            total += data.len();
-            if data.len() > 131072 || total > 1048576 {
-                return Err("keep playground assets under 128 KiB each and 1 MiB in total".into());
+            if !files.is_empty() {
+                fields.push(format!("\"files\":[{}]", files.join(",")));
             }
-            files.push(format!(
-                "[\"{}\",\"{}\"]",
-                encode(name.as_bytes()),
-                encode(data)
-            ));
-        }
-        if !files.is_empty() {
-            fields.push(format!("\"files\":[{}]", files.join(",")));
         }
 
         Ok(Page {

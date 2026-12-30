@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std text as utf8;
+
 // Check the flag combinations before touching a project or replay file.
 // Values for -o, --replay and --controls have already been consumed.
 fn web_switches(int consoles, int playgrounds, bool raw, bool controls, bool replay, bool arguments)
@@ -69,4 +72,56 @@ fn web_fields(text args, bool console, bool playground, option<text> hint, optio
     else if playground { push(fields,"\"hint\":\"\""); }
     if let some(tape)=replay { push(fields,"\"replay\":\""+tape+"\""); }
     fields
+}
+
+// Metadata and the final in-memory sources can differ during an edit.
+// Apply the same limit to both snapshots, without adding an untrusted size.
+fn web_source_size(int used, int size) -> result<int> {
+    if size>32768 || used>131072-size {
+        return err("the playground supports up to 32 KiB per file and 128 KiB of RustV source in total");
+    }
+    ok(used+size)
+}
+
+// Test both ancestor directions. A file must never hide an earlier path
+// or turn the main source into a directory when the project is unpacked.
+fn web_file_key(text name, list<text> names) -> option<text> {
+    if !bundle_path(name) { return none(); }
+    let key=utf8.lower(name);
+    let prefix=key+"/";
+    for other in names {
+        if key==other || utf8.starts_with(other,prefix) || utf8.starts_with(key,other+"/") {
+            return none();
+        }
+    }
+    some(key)
+}
+
+// The exporter supplies sources in compile order followed by the assets
+// they actually use. Never sort the list or enumerate a host directory.
+fn web_attachments(int count, fn(int) -> text name, fn(int) -> int size,
+                   fn(int) -> bytes body, fn(int) -> text label) -> result<option<text>> {
+    if count==0 { return ok(none()); }
+    if count>32 { return err("the playground supports up to 32 attached sources and assets"); }
+    let mut names=["main.rv"];
+    let mut left=1048576;
+    let mut out="\"files\":[";
+    for i in 0..count {
+        let path=name(i);
+        let some(key)=web_file_key(path,names) else {
+            return err("choose a portable, distinct playground asset name for "+label(i));
+        };
+        push(names,key);
+        let length=size(i);
+        if length>131072 || length>left {
+            return err("keep playground assets under 128 KiB each and 1 MiB in total");
+        }
+        left-=length;
+        if i!=0 { text_append(out,","); }
+        text_append(out,"[\""+web_payload(encoding.bytes(path))+"\",\"");
+        text_append(out,web_payload(body(i)));
+        text_append(out,"\"]");
+    }
+    text_append(out,"]");
+    ok(some(out))
 }

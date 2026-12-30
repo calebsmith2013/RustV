@@ -55,3 +55,35 @@ fn test_web_values() -> result<unit> {
         ok(())
     })
 }
+
+fn test_web_attachments() -> result<unit> {
+    trials(|n| {
+        test.equal(web_source_size(98304,32768),ok(131072));
+        test.expect(is_err(web_source_size(0,32769)),"one large file");
+        test.expect(is_err(web_source_size(131072,1)),"total");
+        test.expect(is_err(web_source_size(0xffffffffffffffff,1)),"no wrap");
+        let names=["main.rv","items/α","items/b"];
+        for path in ["Main.rv","MAIN.RV/test","items","Items/B","items/Α","items/b/icon","icons/aux.txt","../x"] {
+            test.equal(web_file_key(path,names),none());
+        }
+        test.equal(web_file_key("Items/ab",names),some("items/ab"));
+        test.equal(web_file_key("Items/ΟΣ",names),some("items/ος"));
+        let path=|i| "part"+int_text(i);
+        let row=|i| b"";
+        let attach=|count,size| web_attachments(count,path,|_| size,row,path);
+        test.equal(attach(0,0),ok(none()));
+        test.expect(is_some(attach(32,32768)?),"exactly full");
+        test.expect(is_some(attach(8,131072)?),"largest individual file");
+        test.equal(attach(33,0),err("the playground supports up to 32 attached sources and assets"));
+        let limit="keep playground assets under 128 KiB each and 1 MiB in total";
+        test.equal(attach(9,131072),err(limit));
+        test.equal(attach(1,131073),err(limit));
+        let label="file "+int_text(n);
+        test.equal(web_attachments(1,|_| "main.rv",|_| 999999,row,|_| label),
+                   err("choose a portable, distinct playground asset name for "+label));
+        test.equal(web_attachments(2,|i| if i==0 { "z" } else { "a" },|_| 1,
+                                   |i| if i==0 { hex"00" } else { hex"ff" },path),
+                   ok(some("\"files\":[[\"eg==\",\"AA==\"],[\"YQ==\",\"/w==\"]]")));
+        ok(())
+    })
+}
