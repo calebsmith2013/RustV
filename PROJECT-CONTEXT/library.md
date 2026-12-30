@@ -1598,7 +1598,7 @@ reference. `stdlib/modules/net/tls_identity.rv` validates the chain format and
 leaf key before taking the write lock. Clone the configuration before I/O.
 `net.server_tls` accepts anonymous clients. `net.server_mtls` requires the
 configured client CA, which remains fixed on every `net.replace_tls`.
-The RustV policy uses the existing rustls provider for both verifiers. `net.tcp_server_tls` consumes the original
+The TLS session verifies proof of possession for both certificate roles. `net.tcp_server_tls` consumes the original
 revision of the transport even if negotiation fails. Keep handshakes
 inside the worker deadline in `core/http/http.rv` and the buffered server
 in `stdlib/modules/http/http_server.rv`. The two paths both use the
@@ -1622,7 +1622,7 @@ The [Linux service kit](../docs/toolchain.md#build-a-linux-service-sdk) also
 passed these checks. The SQL Server fixture passed on SQL Server 2022
 Developer 16.0.4335.5 over TDS 7.4. Use `build/service-sdk/rustv` in the live
 commands. The kit uses system OpenSSL 3. Test `stdlib.net_tls` against
-the full SDK's independent Rustls peer for both wire formats.
+the full SDK's RustV peer for both wire formats.
 Run `python3 tests/compiler/stdlib_sources.py` to check the RustV sources
 for the TCP upgrade, remote configuration and both drivers' TLS operations.
 `net.tcp_start_tls` claims the shared socket at revision one before I/O.
@@ -1635,7 +1635,7 @@ only after TLS succeeds. MySQL 8.4 returns error 1295 when preparing
 transaction flag. All application statements keep the prepared protocol.
 
 For TDS 7.4, keep PRELOGIN framing in `core/net/net_tds.rv`. The existing
-rustls adapter validates the name and issuer before `tds_login.rv` can send
+RustV session validates the name and issuer before `tds_login.rv` can send
 credentials. The driver requests one 4096-byte connection without redirection.
 Use the descriptor in the SQL Server ENVCHANGE tokens on both boundaries.
 SQL Server 2022 can return a successful BEGIN with DONE_INXACT clear.
@@ -1933,7 +1933,7 @@ An inline buffer enlarges every future that owns the pending read.
 
 `python3 tests/library/net.py` checks each example in `docs/api/net.md` by heading. With OpenSSL installed, two trusted loopback clients check the TLS server on either side of its identity reload. Keep this separate from the untrusted WebSocket fixture. `check_tls_client` builds the client certificate example and checks the argument hint and three 65,536-byte file limits. With OpenSSL it also configures a one-day test identity for `sql.example.org` without connecting to the host.
 
-`stdlib/modules/net/net.rv` owns native sockets. Cloned handles share a RustV `task.Slot` holding the live endpoint. The first successful close clears it and signals the cancellation token to wake outstanding waits. Writes on a byte stream close on failure or timeout, since partial writes cannot be rolled back. `core/net/websocket_upgrade.rv` handles the [RFC 6455 handshake](https://www.rfc-editor.org/rfc/rfc6455#section-4) and reuses the RustV SHA-1 and Base64 code. `core/net/websocket_frame.rv` validates the direction, opcode and lengths before reading the body, enforces a 4 MiB aggregate limit and decodes UTF-8 after reassembly. `core/net/websocket_io.rv` resumes queued writes before a new packet, including a cancelled pong. `net_websocket.rv` stores each write offset before suspending again. On upgrade, `_ws_headers` checks queued bytes before waiting on the transport. `handshake_end` scans from three bytes before the prior length and the reader drains only the completed header. A completed peer close is delivered even if the reply fails. `tests/library/websocket_peer.py` exchanges raw frames with both roles through `tests/library/net.py`. TLS clients use the SDK's rustls provider and WebPKI roots. The plain server example is for loopback. Run `python3 tests/library/net.py` for local transport, WebSocket and guide coverage.
+`stdlib/modules/net/net.rv` owns native sockets. Cloned handles share a RustV `task.Slot` holding the live endpoint. The first successful close clears it and signals the cancellation token to wake outstanding waits. Writes on a byte stream close on failure or timeout, since partial writes cannot be rolled back. `core/net/websocket_upgrade.rv` handles the [RFC 6455 handshake](https://www.rfc-editor.org/rfc/rfc6455#section-4) and reuses the RustV SHA-1 and Base64 code. `core/net/websocket_frame.rv` validates the direction, opcode and lengths before reading the body, enforces a 4 MiB aggregate limit and decodes UTF-8 after reassembly. `core/net/websocket_io.rv` resumes queued writes before a new packet, including a cancelled pong. `net_websocket.rv` stores each write offset before suspending again. On upgrade, `_ws_headers` checks queued bytes before waiting on the transport. `handshake_end` scans from three bytes before the prior length and the reader drains only the completed header. A completed peer close is delivered even if the reply fails. `tests/library/websocket_peer.py` exchanges raw frames with both roles through `tests/library/net.py`. TLS clients use the SDK's TLS provider and WebPKI roots. The plain server example is for loopback. Run `python3 tests/library/net.py` for local transport, WebSocket and guide coverage.
 
 `tests/contracts/stdlib/websocket.rv` calls the production upgrade,
 header and message functions directly. Keep the `native.View` and

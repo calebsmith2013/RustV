@@ -85,6 +85,7 @@ EXTRA_MODULE_SUITES = {
     contract_adapters.JSON_HOST: ("json",),
     contract_adapters.BYTE_INPUT: ("bytes",),
     contract_adapters.ONCE_VALUE: ("bytes",),
+    contract_adapters.SESSIONS: ("net",),
     contract_adapters.CERTIFICATES: ("net",),
     contract_adapters.TLS_PROVIDER: ("net",),
     contract_adapters.TLS_COMPARE: ("bytes",),
@@ -1462,14 +1463,16 @@ def eeprom_directory(suites, fallback):
 def local_tls(suites, parent, root, env):
     """Give only the selected test batch fresh, disposable loopback identities."""
     selected = {suite["name"] for suite in suites}
-    if not selected.intersection({"stdlib.net_tls", "stdlib.https", contract_adapters.PLATFORM, contract_adapters.PROVIDERS}):
+    if not selected.intersection({"stdlib.net_tls", "stdlib.https", contract_adapters.PLATFORM, contract_adapters.PROVIDERS,
+                                  contract_adapters.SESSIONS}):
         yield
         return
     import runpy
     import ssl
 
     create_identity = runpy.run_path(str(ROOT / "tests/sdk/http_component.py"))["tls_peer"]
-    if selected.intersection({"stdlib.https", contract_adapters.PLATFORM, contract_adapters.PROVIDERS}):
+    if selected.intersection({"stdlib.https", contract_adapters.PLATFORM, contract_adapters.PROVIDERS,
+                                  contract_adapters.SESSIONS}):
         server = parent / "https"
         server.mkdir(mode=0o700)
         for label in (("a", "b") if "stdlib.https" in selected else ("a",)):
@@ -1496,14 +1499,14 @@ def local_tls(suites, parent, root, env):
     # Use the SDK's already built TLS implementation. The peer links neither
     # the client transport nor the TDS parser under test.
     deps = (build / "sdk-deps.list").read_text(encoding="utf-8").splitlines()
-    library, = [build / line for line in deps if re.fullmatch(r"stdlib-deps/librustls-[\da-f]+\.rlib", line)]
+    library, = [build / line for line in deps if re.fullmatch(r"stdlib-deps/librustv_tls(?:-[\da-f]+)?\.rlib", line)]
     app = work / ("peer.exe" if os.name == "nt" else "peer")
     source = work / "peer.rs"
     with source.open("wb") as out:
         subprocess.run([build / "rustv-import", "--project", "lower", root / "tests/contracts/tls_peer.rv"],
                        stdout=out, check=True, timeout=60)
     subprocess.run(["rustc", "--edition=2021", "-Funsafe-code", source, "-L",
-                    f"dependency={library.parent}", "--extern", f"rustls={library}", "-o", app],
+                    f"dependency={library.parent}", "--extern", f"rustv_tls={library}", "-o", app],
                    stdout=sys.stderr, check=True, timeout=150)
     with subprocess.Popen([app], cwd=work, stdin=subprocess.PIPE, stdout=sys.stderr) as peer:
         try:
@@ -1833,6 +1836,7 @@ def source_coverage(root, suites, measurement):
                      *contract_adapters.SOURCES[contract_adapters.BYTE_MATCHES].values(),
                      *contract_adapters.SOURCES[contract_adapters.INTEGER_TEXT].values(),
                      *contract_adapters.SOURCES[contract_adapters.ONCE_VALUE].values(),
+                     *contract_adapters.SOURCES[contract_adapters.SESSIONS].values(),
                      *contract_adapters.SOURCES[contract_adapters.CERTIFICATES].values(),
                      *contract_adapters.SOURCES[contract_adapters.TLS_PROVIDER].values(),
                      *contract_adapters.SOURCES[contract_adapters.TLS_COMPARE].values(),

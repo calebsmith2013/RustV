@@ -183,19 +183,37 @@ the shared kernel. Diagnostics can still spell infinities and NaN.
 `stdlib/float_text/lib.rv` passes the original precision and bits through
 the optional `zmij` interface. The Gitbox export still pins the archive.
 
+## TLS sessions
+
+The [session adapter](../stdlib/tls_sessions/README.md) replaces the
+last registry package in the standard library. The initial 96 direct
+names and 542 external versions have both reached zero. Keep native
+dependencies separate from those totals. Check the service inventory
+and every filter in `tests/sdk/vendor_sources.py` after a graph change.
+
+`stdlib/tls_sessions/session_state.rv` owns per-connection state. Only
+a successfully verified Finished message opens the read side. Cache
+entries belong to one configuration and destination. A replacement
+identity gets a new cache. Bound client identities skip resumption.
+TLS 1.3 consumes each ticket once and requires fresh key exchange.
+The server stores session IDs locally and never accepts early data.
+Use the temporary peer in `tests/contracts/tls_peer.rv` to exercise the
+framed TLS 1.2 path. Read an application record before a following
+close alert even if both share a transport read. Otherwise a TDS
+response can be lost when the request writer finishes first.
+
 ## Native TLS provider
 
 `stdlib/once_value/lib.rv` supplies the hosted `once_cell` interfaces
-shared by Rustls and the optional Cargo web worker. Hosted Rustls already
-uses `OnceLock` directly. Its alternate provider path requests `OnceBox`,
-whose rejected box stays with the caller. The WebAssembly bindings
+for native hosts and the optional Cargo web worker. `OnceBox`
+leaves the rejected box with the caller. The WebAssembly bindings
 require a const `Lazy::new` without a factory bound, plus `force` and
 dereference. Take the factory before invoking it to prevent retries on
 panic or re-entry. Keep both lockfiles on the local package.
 The independent LanternEngine lock still requires the original `once_cell` archive in the graphics
 mirror. Remove it only when the engine pin stops referencing it.
 
-`stdlib/tls_compare/lib.rv` supplies Rustls with the byte-slice
+`stdlib/tls_compare/lib.rv` supplies native callers with the byte-slice
 `ConstantTimeEq` interface. The TLS caller provides public lengths.
 Only empty or differently sized slices bypass AWS-LC `CRYPTO_memcmp`.
 The hosted adapter implements the comparison and result conversions
@@ -208,7 +226,7 @@ a guard must wipe the old value first. The guarantee applies only to the
 current allocation. It cannot erase earlier copies or registers.
 
 `stdlib/pki_types` supplies the Rust-facing PKI data types used by
-`rustls` and `rustls-webpki`. `core/net/pki_names.rv` decides DNS
+`rustv_tls` and `rustls-webpki`. `core/net/pki_names.rv` decides DNS
 boundaries and classifies key container prefixes. The constant DNS
 constructor must keep the same decisions and cannot call the runtime
 reader. Share the RustV URL address parsers for IP identities.
@@ -229,7 +247,7 @@ Keep the constructor constant for static input.
 
 The [certificate adapter](../stdlib/certificate_checks/README.md) supplies
 `rustls-webpki` locally. That also removes the optional `ring` branch from
-the workspace lock. The SDK still needs `rustls` and native libraries.
+the workspace lock. The SDK still needs native libraries.
 `core/net/session_flow.rv` accepts an input only in the expected phase.
 The callback authenticates the original message, updates its transcript
 and prepares any response before the phase can advance. Never allow
@@ -262,7 +280,7 @@ and ticket index in `session_retry.rv` before deriving the traffic keys.
 local key matches the certificate before publishing an identity. Pass
 the TLS 1.2 suite family for server signatures and zero for client
 authentication and TLS 1.3. Check the peer's chosen scheme against the
-actual offer in the session as well. Rustls still drives live sessions.
+actual offer in the session as well.
 In `core/net/cert_*.rv` use checked offsets into the original signed bytes.
 Only application anchors can terminate a path. Share the path, signature
 and name comparison budgets across all branches. Keep DNS, IP and URI
@@ -275,7 +293,7 @@ each verifier update. See [verification](verification.md#check-tls-certificates)
 
 The `stdlib` workspace patches `aws-lc-sys` to `stdlib/aws_lc_driver`.
 The [local TLS adapter](../stdlib/tls_provider/README.md) also supplies
-`aws-lc-rs` for `rustls` and `rustls-webpki`. Keep their native provider,
+`aws-lc-rs` for `rustv_tls` and `rustls-webpki`. Keep their native provider,
 handle management and bindings visible in migration reports.
 `core/net/tls_material.rv` checks lengths before allocating output, including
 the HKDF bound, distinct directional ML-KEM shares and the RSA profile.
@@ -287,13 +305,13 @@ The RustV base-mode HPKE schedule in `core/net/hpke_schedule.rv` binds
 the original encapsulation and recipient encoding in that order. Keep
 the KEM and suite prefixes separate. `provider_hpke_schedule.rv` passes
 borrowed inputs and shared, wipeable handles to this generic code.
-The local schedule and upstream TLS package currently coexist for
-interoperability checks. Keep the reference tests when changing providers.
+Use the optional reference SDK test for interoperability checks
+when changing providers.
 The provider's `kx` API delegates the group list, version checks,
 component selection, lengths and ordering to `core/net/tls_groups.rv`.
 X25519MLKEM768 sends the KEM first. The two NIST hybrids use the
 opposite order. Group choice still needs the handshake's advertised
-list and retry checks. The current handshake uses Rustls.
+list and retry checks.
 The new `records` adapter keeps distinct, non-cloneable opening and
 sealing keys. `core/net/tls_frames.rv` sets record ceilings and builds
 associated data. A sender must reserve a final record to rekey or close.
@@ -324,7 +342,7 @@ readable. Keep the full buffer allocated across the in-place provider call.
 `stdlib/modules/hash/crypto_keys.rv` shares comparison, key lifetime and
 single-message signature operations with the service provider. Each
 backend creates its own handle and supplies the matching EVP functions.
-`stdlib/vendor/crates.txt` now checks that the SDK actually compiled the pinned `rustls` archive.
+`stdlib/vendor/crates.txt` is empty. Keep the mirror for separately locked targets and build tools.
 
 ## Bootstrap adapter generation
 
@@ -678,7 +696,7 @@ When moving an exported runtime call, update the shared media inventory in
   and Windows dependencies remain in independent workspace locks.
 - For HTTPS on Unix file stores, `core/net/trust_paths.rv` selects the bundle
   and directories, tracks file identities and deduplicates the DER records.
-  `stdlib/modules/net/tls_client.rv` supplies native paths and Rustls PEM
+  `stdlib/modules/net/tls_client.rv` supplies native paths and RustV PEM
   decoding. Never mix local overrides with default or embedded roots.
   Check
   `python3 tools/contracts.py stdlib.tls_io --stage 2` and the installed
@@ -687,12 +705,12 @@ When moving an exported runtime call, update the shared media inventory in
 
 - Apple HTTPS uses `core/http/trust_peer.rv` and `http_verifier.rv` to pass
   each ordered chain, name, time and stapled status to `http_apple.rv`.
-  Security.framework decides server trust and Rustls checks both handshake
+  Security.framework decides server trust and RustV checks both handshake
   signature versions. `python3 tools/contracts.py stdlib.platform_verifier`
   runs both versions over memory with a one-run identity. Scripted framework
   calls record their arguments, ownership and failure paths. The macOS SDK
   job checks rejection of the local issuer without changing a keychain.
-- Windows HTTPS uses the same peer evidence and Rustls handshake checks.
+- Windows HTTPS uses the same peer evidence and RustV handshake checks.
   `http_windows.rv` gives Crypt32 a memory store and requests server
   authentication, leaf revocation and the SSL policy with a server name.
   A successful API call must also set the policy error to zero. Drop the
@@ -703,11 +721,11 @@ When moving an exported runtime call, update the shared media inventory in
 - Android HTTPS keeps [chain policy](../core/http/trust_peer.rv) in RustV.
   [trust.rv](../stdlib/android/trust.rv) passes DER to the default
   X509TrustManager through a bounded JNI frame and Android's per-host
-  extension. Rustls checks names and signatures. The host registers its VM
+  extension. RustV checks names and signatures. The host registers its VM
   during JNI_OnLoad. Detach only workers attached by the adapter. Run
   `make check-android-http-contracts` for the JVM checks and test a real
   application's configuration on Android separately.
-- `core/net/tls_io.rv` orders handshake traffic, reads, writes, flushes and shutdown. A reader polls writes only for a best-effort fatal alert. A reader must leave the write waker alone on a split stream. `stdlib/modules/net/tls_client.rv` connects the socket to [rustls](https://docs.rs/rustls/latest/rustls/client/struct.ClientConnection.html). It keeps HTTPS platform trust separate from the bundled roots for WSS. Flush after each complete request or frame, including on a reused connection. Run `python3 tools/contracts.py stdlib.tls_io` and `python3 tests/library/tls_client.py`.
+- `core/net/tls_io.rv` orders handshake traffic, reads, writes, flushes and shutdown. A reader polls writes only for a best-effort fatal alert. A reader must leave the write waker alone on a split stream. `stdlib/modules/net/tls_client.rv` connects the socket to [RustV sessions](../stdlib/tls_sessions/README.md). It keeps HTTPS platform trust separate from the bundled roots for WSS. Flush after each complete request or frame, including on a reused connection. Run `python3 tools/contracts.py stdlib.tls_io` and `python3 tests/library/tls_client.py`.
 
 - `core/net/net_socket.rv` controls both WebSocket handshakes, outgoing writes and the shared lifetime on error or close. `core/net/websocket_upgrade.rv` handles headers and `core/net/websocket_frame.rv` chooses how to assemble fragments, reply to control frames and deliver messages. Keep partial headers and incomplete control replies on the socket when a receive times out. `tools/docs_api.py` reads the private codec’s `Decoded` fields as `net.Message` to match the read-only adapter alias. Verify the field list with `python3 tools/standard_signatures.py`. `outgoing` requests a fresh key only for clients. `apply_mask` operates on a single complete frame even in a coalesced read. `dispatch` takes the joined bytes only on the last fragment and validates a close before preparing its reply. The native adapter handles entropy, buffering, deadlines and socket I/O. Keep `python3 tests/library/net.py` passing for both roles.
 

@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Exercise the SDK adapter with the production rustls verifier and a
+// Exercise the SDK adapter with the production RustV verifier and a
 // test-only root. Interrupt and suspend both halves of a real TCP stream.
 #[allow(dead_code)]
 mod client {
@@ -15,7 +15,7 @@ mod net {
 }
 mod poll_pair;
 
-use rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
+use rustv_tls::{pki_types::ServerName, Config, RootCertStore};
 use std::{
     io,
     pin::Pin,
@@ -95,13 +95,7 @@ async fn run() {
     let mode = args[1].as_str();
     let mut roots = RootCertStore::empty();
     roots.add(std::fs::read(&args[2]).unwrap().into()).unwrap();
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let mut config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    config.alpn_protocols = list![b"http/1.1".to_vec()];
+    let config = Config::client(roots).with_protocols(list![b"http/1.1".to_vec()]).unwrap();
     let host = if mode == "wrong" {
         "other.example.test"
     } else {

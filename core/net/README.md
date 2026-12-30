@@ -19,6 +19,10 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 [`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`tls_material.rv`](tls_material.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
+The [live session](../../stdlib/tls_sessions/README.md) passes bounded
+messages to these policies. It keeps verifier and traffic key handles
+separate from the async socket.
+
 [Handshake phases](session_flow.rv) and [record limits](session_limits.rv)
 control which messages the session can process before authentication.
 

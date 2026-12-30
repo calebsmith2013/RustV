@@ -298,6 +298,13 @@ def source_inputs():
                 prefix = [ROOT / "core/system/native_tools.rv"] if name == "aws_lc_build" else []
                 assert sources == [*prefix, ROOT / f"core/system/{name}.rv"]
                 assert options == ("emit-sync", "--inline")
+            if name == "tls_session":
+                assert options == ("emit-sync", "--inline")
+                assert sources == sorted((ROOT / "core/net").glob("session_*.rv"))
+            if name == "rustv_tls" or name.startswith("session_"):
+                assert options == ("project", "lower")
+                stem = "lib" if name == "rustv_tls" else name
+                assert sources == [ROOT / f"stdlib/tls_sessions/{stem}.rv"]
             if name == "cert_policy":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/time/civil_calendar.rv", *sorted((ROOT / "core/net").glob("cert_*.rv"))]
@@ -393,6 +400,8 @@ def source_inputs():
                 "shared_runtime", "shared_task", "shared_budget", "shared_time", "shared_sync",
                 "shared_io", "shared_fs", "shared_select"} <= generated
         assert {"rustv_git", "git_build", "rustv_git_build"} <= generated
+        assert {"tls_session", "rustv_tls", "session_responder", "session_initiator"} <= generated
+        assert {p.stem for p in (ROOT / "stdlib/tls_sessions").glob("session_*.rv")} <= generated
         assert {"cert_policy", "rustls-webpki", "certificate_algorithms", "certificate_paths"} <= generated
         assert {p.stem for p in (ROOT / "stdlib/certificate_checks").glob("certificate_*.rv")} <= generated
         assert {"tls_material", "aws-lc-rs", "provider_digest", "provider_agreement", "provider_signature"} <= generated

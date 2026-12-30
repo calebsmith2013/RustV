@@ -14,7 +14,7 @@ requests. The portable component omits server functions such as
 local GET and HEAD requests. Check your installation with `rustv --modules`.
 
 The full SDK and optional client send HTTP/1.1 requests directly over TCP
-or Rustls. Both verify server identities against your platform's trusted
+or [RustV TLS](../../stdlib/tls_sessions/README.md). Both verify server identities against your platform's trusted
 certificates. The client asks Security.framework on macOS and Crypt32 on
 Windows to check server names and chains using system trust settings.
 A PEM environment variable cannot override those settings.

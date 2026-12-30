@@ -138,7 +138,7 @@ impl Frame {
             &[Arg { object: self.required(selected)? }])
     }
 
-    // Reject partial or non-DER decodes. The trust manager and Rustls
+    // Reject partial or non-DER decodes. The trust manager and RustV
     // must check exactly the same certificate bytes from this handshake.
     fn certificate(&self, Raw factory, Raw expected, &[u8] data) -> Answer<Raw> {
         let input = self.create(c"java/io/ByteArrayInputStream",c"([B)V",&[Arg { object: self.binary(data)? }])?;

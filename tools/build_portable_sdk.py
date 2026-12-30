@@ -332,6 +332,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope")
     translate("url_scope", [core_source(name) for name in urls], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
+    translate("tls_session", sorted((ROOT / "core/net").glob("session_*.rv")), "emit-sync", "--inline")
     translate("cert_policy", [core_source("civil_calendar"), *sorted((ROOT / "core/net").glob("cert_*.rv"))],
               "emit-sync", "--inline")
     translate("tls_material", [core_source("tls_material"), core_source("hpke_schedule"), core_source("tls_groups"), core_source("tls_frames"), core_source("tls_keys")], "emit-sync", "--inline")

@@ -1,10 +1,9 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Run both handshake versions over memory. Rustls signs and verifies
+// Run both handshake versions over memory. RustV signs and verifies
 // with the one-run key. Only the platform's ABI calls are scripted.
 #![allow(non_snake_case, non_upper_case_globals)]
-use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection,
-             client::danger::ServerCertVerifier,
+use rustv_tls::{Config, Session, PlatformVerifier,
              pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime}};
 use std::{sync::{Arc, OnceLock}, time::Duration};
 include!("plan.rs");
@@ -13,20 +12,15 @@ mod authority { include!("host_http_apple.rs"); }
 mod windows { include!("host_http_windows.rs"); }
 mod platform { include!("host_http_verifier.rs"); }
 
-fn exchange(&[u8] issuer, &[u8] cert, &[u8] key, &'static rustls::SupportedProtocolVersion version) {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let verifier = Arc::new(platform::Verifier(provider.clone()));
-    let client = ClientConfig::builder_with_provider(provider.clone())
-        .with_protocol_versions(&[version]).unwrap().dangerous()
-        .with_custom_certificate_verifier(verifier).with_no_client_auth();
-    let mut client = ClientConnection::new(Arc::new(client), ServerName::try_from("127.0.0.1").unwrap()).unwrap();
+fn exchange(&[u8] issuer, &[u8] cert, &[u8] key, u16 suite) {
+    let client = Config::platform(Arc::new(platform::Verifier)).with_algorithms(&[suite],&[29]).unwrap();
+    let mut client = Session::client(Arc::new(client),ServerName::try_from("127.0.0.1").unwrap()).unwrap();
     let chain = list![CertificateDer::from(cert.to_vec()), CertificateDer::from(issuer.to_vec())];
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.to_vec()));
     let response = b"one handshake";
-    let server = ServerConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[version]).unwrap().with_no_client_auth()
-        .with_single_cert_with_ocsp(chain, key, response.to_vec()).unwrap();
-    let mut server = ServerConnection::new(Arc::new(server)).unwrap();
+    let server = Config::server(chain,key,none()).unwrap().with_status(response.to_vec()).unwrap()
+        .with_algorithms(&[suite],&[29]).unwrap();
+    let mut server = Session::server(Arc::new(server)).unwrap();
     authority::start(0);
     for _ in 0..12 {
         let mut packet = Vec::new();
@@ -55,11 +49,11 @@ pub async fn rv_platform_probe(Arc<[u8]> issuer, Arc<[u8]> cert, Arc<[u8]> key,
                                int seconds, int failure) -> bool {
     static CHECKED: OnceLock<()> = OnceLock::new();
     CHECKED.get_or_init(|| {
-        for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
-            exchange(&issuer, &cert, &key, version);
+        for suite in [0xc02f,0x1301] {
+            exchange(&issuer, &cert, &key, suite);
         }
     });
-    let verifier = platform::Verifier(Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+    let verifier = platform::Verifier;
     let name = ServerName::try_from("server.test.").unwrap();
     let status: &[u8] = if failure == 0 && seconds % 2 == 0 { b"" } else { b"staple" };
     authority::start(failure as u8);

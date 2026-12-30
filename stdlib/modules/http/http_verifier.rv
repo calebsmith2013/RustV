@@ -1,51 +1,26 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Trust decisions belong to the operating system. Rustls verifies each
-// TLS handshake signature with the client's own provider.
+// Trust decisions belong to the operating system. The session verifies
+// the handshake signature and both Finished messages independently.
 use super::policy::{rv__trust_peer, RvList};
 use std::sync::Arc;
-use rustls::{
-    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-    crypto::{self, CryptoProvider},
-    pki_types::{CertificateDer, ServerName, UnixTime},
-    DigitallySignedStruct, Error, SignatureScheme,
-};
+use rustv_tls::{PlatformVerifier, pki_types::{CertificateDer, ServerName, UnixTime}};
 
-#[derive(Debug)]
-pub(super) struct Verifier(pub(super) Arc<CryptoProvider>);
+pub(super) struct Verifier;
 
-impl ServerCertVerifier for Verifier {
+impl PlatformVerifier for Verifier {
     // The platform checks the whole chain with the same hostname and time.
     fn verify_server_cert(&self, &CertificateDer<'_> end, &[CertificateDer<'_>] chain,
-                          &ServerName<'_> name, &[u8] status, UnixTime now)
-            -> result<ServerCertVerified, Error> {
+                          &ServerName<'_> name, &[u8] status, UnixTime now) -> result<(), text> {
         let evidence = rv__trust_peer(name.to_str().into_owned(), Arc::from(end.as_ref()),
             RvList::new(chain.iter().map(|cert| Arc::from(cert.as_ref())).collect()),
-            Arc::from(status), now.as_secs()).map_err(Error::General)?;
-        // The Android trust extension selects domain policy. Rustls
-        // must also match the leaf's SAN to the DNS name or IP address.
+            Arc::from(status), now.as_secs())?;
+        // Android selects a domain trust policy. Also require a matching
+        // subjectAltName for the exact DNS name or IP address.
         #[cfg(target_os = "android")]
-        rustls::client::verify_server_name(&rustls::server::ParsedCertificate::try_from(end)?,name)?;
-        super::authority::evaluate(&evidence).map_err(Error::General)?;
-        ok(ServerCertVerified::assertion())
-    }
-
-    // Use the provider's TLS 1.2 signature rules.
-    fn verify_tls12_signature(&self, &[u8] message, &CertificateDer<'_> certificate,
-                              &DigitallySignedStruct signature) -> result<HandshakeSignatureValid, Error> {
-        crypto::verify_tls12_signature(message, certificate, signature,
-                                       &self.0.signature_verification_algorithms)
-    }
-
-    // TLS 1.3 has its own signature scheme constraints.
-    fn verify_tls13_signature(&self, &[u8] message, &CertificateDer<'_> certificate,
-                              &DigitallySignedStruct signature) -> result<HandshakeSignatureValid, Error> {
-        crypto::verify_tls13_signature(message, certificate, signature,
-                                       &self.0.signature_verification_algorithms)
-    }
-
-    // Advertise exactly the schemes the signature checks can handle.
-    fn supported_verify_schemes(&self) -> list<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
+        rustv_tls::EndEntityCert::try_from(end)
+            .and_then(|cert| cert.verify_is_valid_for_subject_name(name))
+            .map_err(|_| "TLS server name mismatch")?;
+        super::authority::evaluate(&evidence)
     }
 }

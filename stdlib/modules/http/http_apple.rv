@@ -34,7 +34,7 @@ extern "C" {
     fn SecPolicyCreateSSL(u8 server, Ref name) -> Ref;
     // Build a new evaluation against the caller's system trust settings.
     fn SecTrustCreateWithCertificates(Ref chain, Ref policy, *mut Handle trust) -> i32;
-    // Evaluate at the verification time supplied by Rustls.
+    // Evaluate at the verification time supplied by RustV.
     fn SecTrustSetVerifyDate(Handle trust, Ref date) -> i32;
     // Supply the status response delivered by the peer.
     fn SecTrustSetOCSPResponse(Handle trust, Ref data) -> i32;

@@ -1,0 +1,166 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Ciphertext moves independently in each direction. Keep enough queue
+// space for a complete handshake flight and bound unread application data.
+const FRAGMENT:usize=16384;
+const CAPACITY:usize=512*1024;
+
+impl Session {
+    // Use a TLS 1.2 outer version except on the initial client offer.
+    fn queue(&mut self,u8 kind,&[u8] data) -> Checked<()> {
+        if data.len()>FRAGMENT || self.outgoing.len()+data.len()+32>CAPACITY { return Err(80); }
+        if let Some(key)=&mut self.sealer {
+            self.outgoing.extend(key.seal(kind,data).map_err(|_|80u64)?);
+        } else {
+            let minor=if !self.config.server && self.phase==Phase::v_Answer && !self.flow.p_retry
+                && kind==22 {1} else {3};
+            self.outgoing.extend([kind,3,minor]);
+            self.outgoing.extend((data.len() as u16).to_be_bytes());
+            self.outgoing.extend(data);
+        }
+        Ok(())
+    }
+
+    // Split handshake messages at record boundaries without changing
+    // their canonical transcript encoding.
+    fn send_handshake(&mut self,Bytes message,bool track) -> Checked<()> {
+        if track { self.track(&message)?; }
+        for part in message.chunks(FRAGMENT) { self.queue(22,part)?; }
+        Ok(())
+    }
+
+    // Ordinary authenticated handshake bodies share the same envelope.
+    fn send(&mut self,u64 kind,Bytes body) -> Checked<()> {
+        self.send_handshake(policy::rv__hs_message(kind,body)?,true)
+    }
+
+    // Send at most one compatibility marker before encrypted handshake data.
+    fn dummy(&mut self) -> Checked<()> {
+        if !self.sent_dummy && !self.session_id.is_empty() {
+            self.queue(20,&[1])?;
+            self.sent_dummy=true;
+        }
+        Ok(())
+    }
+
+    // Never reuse the traffic key after an alert or a failed open.
+    fn abort(&mut self,u64 code) -> Error {
+        if let Some(error)=self.failed { return error; }
+        if !self.closing { let _=self.queue(21,&[2,code as u8]); }
+        let error=Error::from(code);
+        self.failed=Some(error);
+        self.retire();
+        self.opener=None;
+        self.sealer=None;
+        self.sending=None;
+        self.receiving=None;
+        self.resumption=None;
+        self.plain.clear();
+        error
+    }
+
+    // Keep incomplete messages across record reads. An aligned message
+    // is the final message in this record, including partial headers.
+    fn fragments(&mut self,&[u8] data) -> Checked<()> {
+        let mut all=std::mem::take(&mut self.fragment);
+        all.extend_from_slice(data);
+        let mut rest=all.as_slice();
+        while rest.len()>=4 {
+            let (kind,len)=policy::rv__hs_header(Bytes::from(&rest[..4]))?.ok_or(50u64)?;
+            let end=len as usize+4;
+            if rest.len()<end { break; }
+            let message=&rest[..end];
+            let active=policy::rv__hs_active(self.phase);
+            self.phase=policy::rv__hs_advance(self.phase,kind,self.flow.p_modern,rest.len()==end,|phase|{
+                self.receive(phase,message)?;
+                Ok(self.flow)
+            })?;
+            if !active && policy::rv__hs_active(self.phase) { self.retire(); }
+            rest=&rest[end..];
+        }
+        self.fragment=rest.to_vec();
+        Ok(())
+    }
+
+    // A fatal peer alert ends both directions without an alert loop.
+    fn content(&mut self,u8 kind,&[u8] data) -> Checked<()> {
+        self.limits=policy::rv__hs_content(self.phase,kind.into(),data.len() as u64,
+                                          !self.fragment.is_empty(),self.limits)?;
+        match kind {
+            20=>{
+                (self.phase,self.limits)=policy::rv__hs_change(self.phase,false,data.into(),self.limits)?;
+                self.opener=Some(self.pending_recv.take().ok_or(10u64)?);
+            }
+            21=>{
+                let (action,limits)=policy::rv__hs_notice(self.phase,self.flow.p_modern,data.into(),self.limits)?;
+                self.limits=limits;
+                match action {
+                    Notice::v_Close=>{
+                        self.closed=true;
+                        if !self.flow.p_modern && !self.closing {
+                            self.queue(21,&[1,0])?;
+                            self.closing=true;
+                        }
+                    }
+                    Notice::v_Warning=>{},
+                    Notice::v_Stop=>{self.closing=true; return Err(data[1].into());}
+                }
+            }
+            22=>self.fragments(data)?,
+            23=>{
+                if self.plain.len()+data.len()>CAPACITY { return Err(80); }
+                self.plain.extend(data);
+            }
+            _=>return Err(10),
+        }
+        Ok(())
+    }
+
+    // Only a server rejecting offered early data has a discard budget.
+    // Before the first successful open, the handshake counter stays at
+    // zero. No other authentication failure can reset that counter.
+    fn protected(&mut self,&[u8] wire) -> Checked<()> {
+        let key=self.opener.as_mut().ok_or(80u64)?;
+        match key.open(wire) {
+            Ok((kind,body))=>{
+                self.limits.p_early=0;
+                self.content(kind,&body)
+            }
+            Err(_) => {
+                self.limits=policy::rv__hs_discard(self.limits,(wire.len()-5) as u64,!self.fragment.is_empty())?;
+                let secret=self.receiving.as_ref().ok_or(80u64)?;
+                self.opener=Some(self.selected()?.receiver(secret).map_err(|_|80u64)?);
+                Ok(())
+            }
+        }
+    }
+
+    // Process whole records only. Preserve the unfinished tail exactly.
+    fn process(&mut self) -> Checked<()> {
+        let mut input=std::mem::take(&mut self.incoming);
+        let mut used=0;
+        while input.len()-used>=5 && !self.closed {
+            let (kind,version,len)=records::header(&input[used..]).map_err(|_|50u64)?;
+            let partial=!self.fragment.is_empty();
+            let action=policy::rv__hs_outer(self.phase,self.flow.p_modern,self.opener.is_some(),partial,
+                                            kind.into(),version.into(),len as u64)?;
+            if input.len()-used<5+len { break; }
+            let wire=&input[used..used+5+len];
+            match action {
+                Record::v_Plain=>self.content(kind,&wire[5..])?,
+                Record::v_Protected=>self.protected(wire)?,
+                Record::v_Dummy=>{
+                    if !self.config.permits(MODERN) { return Err(10); }
+                    (self.phase,self.limits)=policy::rv__hs_change(self.phase,true,wire[5..].into(),self.limits)?;
+                }
+                Record::v_Skip=>{
+                    self.limits=policy::rv__hs_discard(self.limits,len as u64,partial)?;
+                }
+            }
+            used+=wire.len();
+        }
+        if self.closed { input.clear(); } else { input.drain(..used); }
+        self.incoming=input;
+        Ok(())
+    }
+}

@@ -212,7 +212,7 @@ impl<T: socket_io::AsyncRead + socket_io::AsyncWrite + Unpin + Send> rustv_std::
 #[cfg(rustv_service_sdk)]
 include!(concat!(env!("RUSTV_CORE_DIR"), "/openssl_identity.rs"));
 #[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
-use rustls::ClientConnection;
+use rustv_tls::Session as ClientConnection;
 #[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
 include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_identity.rs"));
 
@@ -253,6 +253,9 @@ pub(super) async fn rv_secure(
         };
         let name = ServerName::try_from(hostname).map_err(|_| "invalid TLS server name")?;
         if framed {
+            #[cfg(not(rustv_service_sdk))]
+            let session = ClientConnection::client(config, name).map_err(error)?;
+            #[cfg(rustv_service_sdk)]
             let session = ClientConnection::new(config, name).map_err(error)?;
             let mut transport = Negotiation { socket, session };
             await_rust(protocol::rv__framed_handshake(&mut transport))?;

@@ -100,10 +100,11 @@ class PackageList(unittest.TestCase):
         locked = tomllib.loads((ROOT / "stdlib/Cargo.lock").read_text())["package"]
         self.assertFalse({"reqwest", "hyper", "rustls-platform-verifier", "rustls-platform-verifier-android"}
                          & {p["name"] for p in locked})
-        self.assertEqual([p["version"] for p in locked if p["name"] == "rustls"],
-                         [manifest["dependencies"]["rustls"]["version"].removeprefix("=")])
+        self.assertFalse(any("source" in p for p in locked))
+        self.assertNotIn("rustls", {p["name"] for p in locked})
+        self.assertEqual(manifest["dependencies"]["rustv_tls"], {"path": "../tls_sessions"})
 
-    def test_windows_http_reuses_the_kit_runtime_and_rustls(self):
+    def test_windows_http_reuses_the_kit_runtime_and_rustv_tls(self):
         for arch in ("x86_64", "aarch64"):
             with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
@@ -118,7 +119,7 @@ class PackageList(unittest.TestCase):
                 artifacts = root / "portable-target" / host / "debug/deps"
                 artifacts.mkdir(parents=True)
                 events = []
-                for name in ("rustv_std", "rustv_modules", "tokio", "rustls"):
+                for name in ("rustv_std", "rustv_modules", "tokio", "rustv_tls"):
                     file = artifacts / f"lib{name}-one.rlib"
                     file.touch()
                     events.append(dict(reason="compiler-artifact", target=dict(name=name),
@@ -129,7 +130,7 @@ class PackageList(unittest.TestCase):
                 base = kit / "stdlib-deps"
                 self.assertNotIn("rustv_modules/portable-http", build.call_args.args)
                 self.assertTrue((base / "libtokio-one.rlib").is_file())
-                self.assertTrue((base / "librustls-one.rlib").is_file())
+                self.assertTrue((base / "librustv_tls-one.rlib").is_file())
                 self.assertFalse((base / "librustls_platform_verifier-one.rlib").exists())
                 (kit / "sdk.version").write_text("data-libs\n", encoding="utf-8")
                 with patch.object(build_http_component, "BUILD", root), \
@@ -149,14 +150,14 @@ class PackageList(unittest.TestCase):
             artifacts = root / "portable-target" / host / "debug/deps"
             artifacts.mkdir(parents=True)
             events = []
-            for name in ("rustls", "tokio"):
+            for name in ("rustv_tls", "tokio"):
                 file = artifacts / f"lib{name}-kit.rlib"
                 file.touch()
                 events.append(dict(reason="compiler-artifact", target=dict(name=name), filenames=[file]))
             with patch.object(build_http_component, "BUILD", root), \
                  patch.object(build_http_component, "cargo_events", return_value=events[:-1]) as build:
                 added = build_http_component.libraries(root, host, root)
-                self.assertEqual(set(added), {"rustls"})
+                self.assertEqual(set(added), {"rustv_tls"})
                 self.assertNotIn("rustv_modules/portable-data", build.call_args.args)
                 self.assertNotIn("rustv_modules/portable-http", build.call_args.args)
                 self.assertFalse(list((root / "deps").glob("libtokio-*.rlib")))
@@ -165,7 +166,7 @@ class PackageList(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unexpected Tokio"):
                     build_http_component.libraries(root, host, root / "second")
 
-    def test_unix_http_uses_the_existing_rustls(self):
+    def test_unix_http_uses_the_existing_rustv_tls(self):
         for host in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
                      "x86_64-apple-darwin", "aarch64-apple-darwin"):
             with self.subTest(host=host), tempfile.TemporaryDirectory() as directory:
@@ -177,13 +178,13 @@ class PackageList(unittest.TestCase):
                 (root / "stdlib-deps").mkdir()
                 artifacts = root / "portable-target" / host / "debug/deps"
                 artifacts.mkdir(parents=True)
-                path = artifacts / "librustls-base.rlib"
+                path = artifacts / "librustv_tls-base.rlib"
                 path.touch()
                 (root / "stdlib-deps" / path.name).touch()
-                event = dict(reason="compiler-artifact", target=dict(name="rustls"), filenames=[path])
+                event = dict(reason="compiler-artifact", target=dict(name="rustv_tls"), filenames=[path])
                 with patch.object(build_http_component, "BUILD", root), \
                      patch.object(build_http_component, "cargo_events", return_value=[event]):
-                    self.assertEqual(build_http_component.libraries(root, host, root), {"rustls": path})
+                    self.assertEqual(build_http_component.libraries(root, host, root), {"rustv_tls": path})
                     self.assertFalse(list((root / "deps").iterdir()))
 
     def test_http_keeps_base_features_and_rejects_a_second_runtime(self):

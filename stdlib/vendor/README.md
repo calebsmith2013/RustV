@@ -1,6 +1,6 @@
 # SDK source mirror
 
-Each `.crate` is an unmodified, gzip-compressed source tarball with the files that the upstream author distributed. Use `tar -tzf` to list its contents. The mirror covers the standard library, Rust importer, portable driver, browser playground and SDK compatibility tests. Their Cargo lockfiles select the complete set of registry packages, including transitive dependencies and platform-specific releases. `graphics.lock` lists the public registry inputs of the engine. Keep separate archives for distinct versions of the same crate.
+Each `.crate` is an unmodified, gzip-compressed source tarball with the files that the upstream author distributed. Use `tar -tzf` to list its contents. The mirror covers the Rust importer, portable driver, browser playground and SDK compatibility tests. Their Cargo lockfiles select the complete set of registry packages, including transitive dependencies and platform-specific releases. `graphics.lock` lists the public registry inputs of the engine. Keep separate archives for distinct versions of the same crate.
 
 `make compiler` and `make sdk-linux` use the local mirror and Cargo's locked, offline mode. They need a compatible Rust toolchain and native development files. They work with an empty Cargo home. An engine-enabled build also needs a [LanternEngine](https://github.com/ktheindifferent/LanternEngine) checkout containing the pinned revision. A project with `use rust` imports supplies its own manifest and manages its own dependencies.
 
@@ -8,7 +8,7 @@ Each `.crate` is an unmodified, gzip-compressed source tarball with the files th
 
 1. Check the tarball SHA-256 against the appropriate lockfile before opening it. Reject foreign roots, links, path traversal and duplicate entries.
 2. Install one directory per name and version in `build/registry` with Cargo's per-file checksums. Verify reused files against the archive. Reject modified, missing and additional files.
-3. Use `build/vendor.toml` for Cargo source replacement. Check that the selected standard bindings in `crates.txt` actually compiled from this tree.
+3. Use `build/vendor.toml` for Cargo source replacement. The standard library currently resolves all packages locally, so `crates.txt` is empty. The build checks any entries against the packages Cargo actually compiled.
 4. Package the original archives and `SHA256SUMS` in `sources/crates/`. RustV applications link precompiled libraries.
 
 The RustV build recipes for the [Git engine](../git_driver/NOTICE.txt) and

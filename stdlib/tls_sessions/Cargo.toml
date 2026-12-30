@@ -1,0 +1,18 @@
+[package]
+name = "rustv_tls"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[dependencies]
+aws-lc-rs = { path = "../tls_provider" }
+pki-types = { package = "rustls-pki-types", path = "../pki_types" }
+webpki = { package = "rustls-webpki", path = "../certificate_checks" }
+zeroize = { path = "../secret_memory" }
+
+[lints.rust]
+unsafe_code = "forbid"

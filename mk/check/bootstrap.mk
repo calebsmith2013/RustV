@@ -143,6 +143,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/local_listener.rs build/local_listener-stage2.rs
 	build/rustv2 emit-sync --inline $(TLS_IO_SOURCES) -o build/tls-io-stage2.rs
 	cmp build/tls_io.rs build/tls-io-stage2.rs
+	build/rustv2 emit-sync --inline $(TLS_SESSION) -o build/tls-session-stage2.rs
+	cmp build/tls_session.rs build/tls-session-stage2.rs
 	build/rustv2 emit-sync --inline $(CERT_POLICY) -o build/cert-policy-stage2.rs
 	cmp build/cert_policy.rs build/cert-policy-stage2.rs
 	build/rustv2 emit-sync --inline $(TLS_MATERIAL) -o build/tls_material-stage2.rs

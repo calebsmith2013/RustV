@@ -206,6 +206,9 @@ PACKAGE_SUPPORT = {
     "serde": "stdlib/record_api/lib.rv",
     "serde_derive": "stdlib/record_macros/lib.rv",
     "untrusted": "stdlib/byte_input/lib.rv",
+    "rustv_tls": "stdlib/tls_sessions/lib.rv",
+    **{path.stem: path.relative_to(ROOT).as_posix()
+       for path in sorted((ROOT / "stdlib/tls_sessions").glob("session_*.rv"))},
     "rustls-webpki": "stdlib/certificate_checks/lib.rv",
     **{path.stem: path.relative_to(ROOT).as_posix()
        for path in sorted((ROOT / "stdlib/certificate_checks").glob("certificate_*.rv"))},

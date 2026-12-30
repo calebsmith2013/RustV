@@ -14,7 +14,7 @@ use socket_io::{ReadHalf, WriteHalf};
 #[cfg(rustv_service_sdk)]
 use crate::tls_client::ServerName;
 #[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
-use rustls::pki_types::ServerName;
+use rustv_tls::pki_types::ServerName;
 
 mod codec {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/websocket.rs"));
@@ -265,8 +265,8 @@ pub type Message = protocol::rv_Decoded;
 
 // The full SDK retains its bundled Web PKI roots for verified TCP.
 #[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
-pub(super) fn tls(option<Arc<[u8]>> authority) -> result<Arc<rustls::ClientConfig>, text> {
-    ok(Arc::new(super::host::client_builder(authority)?.with_no_client_auth()))
+pub(super) fn tls(option<Arc<[u8]>> authority) -> result<Arc<rustv_tls::Config>, text> {
+    ok(Arc::new(super::host::client_builder(authority)?))
 }
 
 // Parse the target and initiate a client WebSocket handshake.

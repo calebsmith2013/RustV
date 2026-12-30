@@ -1,0 +1,151 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Each connection owns its nonces, transcript and pending fragments.
+// Share only configuration and the bounded authenticated session cache.
+pub struct Session {
+    config:Arc<Config>,
+    host:Option<ServerName<'static>>,
+    name:Bytes,
+    phase:Phase,
+    flow:Flow,
+    limits:Limits,
+    suite:Option<Suite>,
+    group:Option<Group>,
+    offer:Option<Offer>,
+    hello:Option<Hello>,
+    retry:Option<Retry>,
+    saved:Option<Saved>,
+    client_random:[u8;32],
+    server_random:[u8;32],
+    session_id:Bytes,
+    peer_share:Bytes,
+    peer:Arc<Chain>,
+    status:Bytes,
+    protocol:Bytes,
+    scheme:Option<u16>,
+    extended:bool,
+    issue:bool,
+    new_ticket:Option<(u64,Bytes)>,
+    transcript:Vec<u8>,
+    master:Option<Secret>,
+    resumption:Option<Secret>,
+    sending:Option<Secret>,
+    receiving:Option<Secret>,
+    pending_app:Option<Secret>,
+    pending_send:Option<Sealer>,
+    pending_recv:Option<Opener>,
+    sealer:Option<Sealer>,
+    opener:Option<Opener>,
+    incoming:Vec<u8>,
+    fragment:Vec<u8>,
+    outgoing:VecDeque<u8>,
+    plain:VecDeque<u8>,
+    closing:bool,
+    closed:bool,
+    failed:Option<Error>,
+    sent_dummy:bool,
+}
+
+impl Session {
+    // Each role starts with exactly one acceptable peer handshake.
+    fn new(Arc<Config> config) -> Self {
+        let phase=if config.server { Phase::v_Offer } else { Phase::v_Answer };
+        Self{
+            config,phase,host:None,name:Bytes::default(),
+            flow:Flow(false,false,false,false,false,false),limits:policy::rv__hs_limits(false),
+            suite:None,group:None,offer:None,hello:None,retry:None,saved:None,
+            client_random:[0;32],server_random:[0;32],session_id:Bytes::default(),
+            peer_share:Bytes::default(),peer:Arc::default(),status:Bytes::default(),
+            protocol:Bytes::default(),scheme:None,extended:false,issue:false,new_ticket:None,
+            transcript:vec![],master:None,resumption:None,sending:None,receiving:None,
+            pending_app:None,pending_send:None,pending_recv:None,sealer:None,opener:None,
+            incoming:vec![],fragment:vec![],outgoing:VecDeque::new(),plain:VecDeque::new(),
+            closing:false,closed:false,failed:None,sent_dummy:false,
+        }
+    }
+
+    // Cache IP destinations separately even though they have no SNI.
+    pub fn client(Arc<Config> config,ServerName<'static> host) -> Result<Self,Error> {
+        if config.server { return Err(Error(80)); }
+        let mut session=Self::new(config);
+        session.name=host.to_str().trim_end_matches('.').to_ascii_lowercase().into_bytes().into();
+        session.host=Some(host);
+        session.saved=session.config.lookup(&session.name,None);
+        session.start()?;
+        Ok(session)
+    }
+
+    // A server must have loaded an identity before accepting input.
+    pub fn server(Arc<Config> config) -> Result<Self,Error> {
+        if !config.server { return Err(Error(80)); }
+        Ok(Self::new(config))
+    }
+
+    // Access negotiated algorithms only after validating the selection.
+    fn selected(&self) -> Checked<Suite> { self.suite.ok_or(80) }
+
+    // A failed connection never transitions into the application phase.
+    pub fn is_handshaking(&self) -> bool {
+        self.failed.is_some() || !policy::rv__hs_active(self.phase)
+    }
+
+    // No peer identity is visible to consumers before Finished.
+    pub fn peer_certificates(&self) -> Option<&[CertificateDer<'static>]> {
+        if self.is_handshaking() || self.peer.is_empty() { return None; }
+        Some(self.peer.as_slice())
+    }
+
+    // Expose the server's authenticated choice, if ALPN was negotiated.
+    pub fn alpn_protocol(&self) -> Option<&[u8]> {
+        if self.is_handshaking() || self.protocol.is_empty() { return None; }
+        Some(&self.protocol)
+    }
+
+    // Report the final wire version and cipher, including on resumption.
+    pub fn negotiated(&self) -> Option<(u16,u16,bool)> {
+        if self.is_handshaking() { return None; }
+        let suite=self.suite?;
+        Some((suite.version(),suite.id(),self.flow.p_resumed))
+    }
+
+    // Keep only the comparatively short initial transcript. Neither
+    // application data nor post-handshake messages append to this buffer.
+    fn track(&mut self,&[u8] message) -> Checked<()> {
+        if self.transcript.len()+message.len()>1024*1024 { return Err(80); }
+        self.transcript.extend_from_slice(message);
+        Ok(())
+    }
+
+    // A PSK binder hashes a prefix before the suite has been selected.
+    fn prefix(&self,Suite suite,&[u8] extra) -> Vec<u8> {
+        let mut hash=suite.transcript();
+        hash.update(&self.transcript);
+        hash.update(extra);
+        hash.finish().as_ref().to_vec()
+    }
+
+    // Compute a snapshot without consuming any previously received bytes.
+    fn digest(&self) -> Checked<Vec<u8>> { Ok(self.prefix(self.selected()?,&[])) }
+
+    // A retry replaces the first ClientHello with its synthetic hash.
+    fn rehash(&mut self) -> Checked<()> {
+        self.transcript=policy::rv__hs_rehash(self.digest()?.into())?.to_vec();
+        Ok(())
+    }
+
+    // Dispose of handshake-only material on completion and failure.
+    fn retire(&mut self) {
+        self.transcript=Vec::new();
+        self.offer=None;
+        self.hello=None;
+        self.saved=None;
+        self.retry=None;
+        self.peer_share=Bytes::default();
+        self.status=Bytes::default();
+        self.master=None;
+        self.pending_app=None;
+        self.pending_send=None;
+        self.pending_recv=None;
+        if self.config.server { self.resumption=None; }
+    }
+}

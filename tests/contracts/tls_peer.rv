@@ -1,10 +1,10 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// A local Test Lab peer. rustls owns the complete TLS protocol. Only the
+// A local Test Lab peer. RustV owns the complete TLS protocol. Only the
 // optional TDS envelope and a bounded echo belong to the fixture.
-use rustls::{
+use rustv_tls::{
     pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
-    ServerConfig, ServerConnection, StreamOwned,
+    Config, Session,
 };
 use std::{
     io::{self, Read, Write},
@@ -45,7 +45,7 @@ fn transmit(&mut TcpStream socket, u8 kind, &[u8] data) -> io::Result<()> {
 }
 
 // TYPE 4 carries the server's PRELOGIN. TYPE 18 wraps only TLS handshake data.
-fn negotiate(&mut TcpStream socket, &mut ServerConnection tls) -> io::Result<()> {
+fn negotiate(&mut TcpStream socket, &mut Session tls) -> io::Result<()> {
     let offer = [0,0,11,0,6,1,0,17,0,1,255,16,0,0,0,0,0,1];
     if receive(socket)? != offer { return err(io::ErrorKind::InvalidData.into()); }
     transmit(socket, 4, &offer)?;
@@ -65,8 +65,33 @@ fn negotiate(&mut TcpStream socket, &mut ServerConnection tls) -> io::Result<()>
     ok(())
 }
 
+// Write all pending ciphertext before attempting the next socket read.
+fn drain(&mut TcpStream socket, &mut Session tls) -> io::Result<()> {
+    while tls.wants_write() {
+        if tls.write_tls(socket)? == 0 { return err(io::ErrorKind::WriteZero.into()); }
+    }
+    socket.flush()
+}
+
+// Drive handshake and record I/O on the fixture's blocking socket.
+fn take(&mut TcpStream socket, &mut Session tls, mut &mut [u8] target) -> io::Result<()> {
+    while !target.is_empty() {
+        drain(socket,tls)?;
+        match tls.read(target) {
+            ok(0) => return err(io::ErrorKind::UnexpectedEof.into()),
+            ok(n) => target = &mut target[n..],
+            err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if tls.read_tls(socket)? == 0 { return err(io::ErrorKind::UnexpectedEof.into()); }
+                tls.process_new_packets().map_err(io::Error::other)?;
+            }
+            err(error) => return err(error),
+        }
+    }
+    ok(())
+}
+
 // Return a single length-delimited record and finish with close_notify.
-fn serve(mut TcpStream socket, Arc<ServerConfig> direct, Arc<ServerConfig> framed) -> io::Result<()> {
+fn serve(mut TcpStream socket, Arc<Config> direct, Arc<Config> framed) -> io::Result<()> {
     let timeout = some(Duration::from_secs(10));
     socket.set_read_timeout(timeout)?;
     socket.set_write_timeout(timeout)?;
@@ -75,40 +100,38 @@ fn serve(mut TcpStream socket, Arc<ServerConfig> direct, Arc<ServerConfig> frame
     socket.peek(&mut first)?;
     let tds = first[0] == 18;
     let config = if tds { framed } else { direct };
-    let mut tls = ServerConnection::new(config).map_err(io::Error::other)?;
+    let mut tls = Session::server(config).map_err(io::Error::other)?;
     if tds { negotiate(&mut socket, &mut tls)?; }
-    let mut stream = StreamOwned::new(tls, socket);
     let mut header = [0; 4];
-    stream.read_exact(&mut header)?;
+    take(&mut socket,&mut tls,&mut header)?;
     let size = u32::from_be_bytes(header) as usize;
     if size > 65536 { return err(io::ErrorKind::InvalidData.into()); }
     let mut body = vec![0; size];
-    stream.read_exact(&mut body)?;
-    stream.write_all(&header)?;
-    stream.write_all(&body)?;
-    stream.conn.send_close_notify();
-    stream.flush()?;
-    let mut extra = [0; 1];
-    if stream.read(&mut extra)? != 0 { return err(io::ErrorKind::InvalidData.into()); }
+    take(&mut socket,&mut tls,&mut body)?;
+    tls.write_all(&header)?;
+    tls.write_all(&body)?;
+    tls.send_close_notify();
+    drain(&mut socket,&mut tls)?;
+    while !tls.peer_has_closed() {
+        if tls.read_tls(&mut socket)? == 0 { return err(io::ErrorKind::UnexpectedEof.into()); }
+        tls.process_new_packets().map_err(io::Error::other)?;
+    }
+    if tls.plaintext_bytes_to_read() != 0 { return err(io::ErrorKind::InvalidData.into()); }
     ok(())
 }
 
 // Use an ephemeral server certificate valid only for the IPv4 loopback address.
-fn settings(&'static rustls::SupportedProtocolVersion version) -> Arc<ServerConfig> {
+fn settings(u16 suite) -> Arc<Config> {
     let cert = CertificateDer::from_pem_file("server.pem").unwrap();
     let key = PrivateKeyDer::from_pem_file("server.key").unwrap();
-    let crypto = rustls::crypto::aws_lc_rs::default_provider();
-    let config = ServerConfig::builder_with_provider(Arc::new(crypto))
-        .with_protocol_versions(&[version]).unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![cert], key).unwrap();
+    let config = Config::server(vec![cert],key,none()).unwrap().with_algorithms(&[suite],&[29]).unwrap();
     Arc::new(config)
 }
 
 // A client can reject the certificate. Keep the next trial independent.
 fn main() {
-    let direct = settings(&rustls::version::TLS13);
-    let framed = settings(&rustls::version::TLS12);
+    let direct = settings(0x1301);
+    let framed = settings(0xc02f);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     std::fs::write("ready", listener.local_addr().unwrap().to_string()).unwrap();
     std::fs::rename("ready", "address").unwrap();

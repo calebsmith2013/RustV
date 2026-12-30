@@ -51,7 +51,7 @@ rustv_sqlite = { path = "../sqlite_driver", optional = true }
 rustv_std = { path = ".." }
 rustv_temp = { path = "../temporary" }
 tokio = { version = "1", features = ["time"], optional = true }
-rustls = { version = "=0.23.49", default-features = false, features = ["std", "prefer-post-quantum", "tls12"] }
+rustv_tls = { path = "../tls_sessions" }
 itoa = { path = "../integer_text", optional = true }
 serde = { path = "../record_api", optional = true, features = ["derive"] }
 # Native hosts exchange values through the local RustV JSON adapter.

@@ -1,7 +1,7 @@
 # TLS certificate checks
 
 The SDK builds [this adapter](lib.rv) for the hosted TLS profiles used by
-`rustls`. It publishes the `webpki` library name to the local workspace.
+[RustV TLS](../tls_sessions/README.md). It publishes the `webpki` library name to the local workspace.
 Native applications that need other features or providers from upstream
 `rustls-webpki` should supply their own dependency.
 

@@ -1,0 +1,156 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+impl Session {
+    // TLS 1.2 couples its signature family to the suite. Modern suites
+    // select a signer from the independent signature_algorithms offer.
+    fn choose(&mut self,&Hello hello,&Offers peer,u16 version) -> Checked<()> {
+        let key=&self.config.identity()?.key;
+        let offered:Vec<u16>=peer.p_signatures.as_slice().iter().map(|&id|id as u16).collect();
+        let mut eligible=vec![];
+        for suite in &self.config.suites {
+            if suite.version()==version && (version==MODERN || key.choose(version,suite.signature(),&offered).is_some()) {
+                eligible.push(suite.id().into());
+            }
+        }
+        let old=self.suite.map(|s|s.id().into());
+        let code=policy::rv__hs_cipher(hello.p_suites.clone(),RvList::new(eligible),old)?;
+        let suite=self.config.suite(code as u16)?;
+        self.scheme=key.choose(version,suite.signature(),&offered);
+        self.suite=Some(suite);
+        Ok(())
+    }
+
+    // Parse the entire offer before selecting a key exchange. After a
+    // retry, apply the original constraints before consulting the cache.
+    fn offered(&mut self,&[u8] message) -> Checked<()> {
+        let hello=policy::rv__hs_client(message[4..].into())?;
+        let version=policy::rv__hs_version(hello.clone(),self.config.permits(LEGACY),
+                                           self.config.permits(MODERN))? as u16;
+        let modern=version==MODERN;
+        let peer=policy::rv__hs_offers(hello.clone(),modern)?;
+        if let Some(retry)=self.retry.take() {
+            policy::rv__hs_repeat(self.hello.take().ok_or(80u64)?,hello.clone(),retry)?;
+            self.limits.p_early=0;
+        } else if peer.p_psks.p_early { self.limits.p_early=FRAGMENT as u64; }
+        self.flow.p_retry=false;
+        self.flow.p_modern=modern;
+        self.flow.p_mutual=matches!(self.config.trust,Trust::Roots(_));
+        self.client_random.copy_from_slice(&hello.p_random);
+        if !peer.p_name.is_empty() {
+            if peer.p_name.ends_with(b".") { return Err(47); }
+            pki_types::DnsName::try_from(peer.p_name.as_ref()).map_err(|_|47u64)?;
+            self.name=peer.p_name.to_ascii_lowercase().into();
+        }
+        self.protocol=policy::rv__hs_negotiate(self.config.protocols.clone(),peer.p_protocols.clone())?;
+        self.choose(&hello,&peer,version)?;
+        let groups=RvList::new(self.config.groups.iter().filter(|g|g.usable(version)).map(|g|g.id().into()).collect());
+        let (group,again)=policy::rv__hs_group(groups,peer.clone(),modern)?;
+        self.group=Some(self.config.group(group as u16,version)?);
+        self.session_id=hello.p_session.clone();
+        if !modern {
+            self.track(message)?;
+            return self.legacy_reply(peer);
+        }
+        if again {
+            self.track(message)?;
+            self.rehash()?;
+            self.flow.p_retry=true;
+            self.retry=Some(Retry(group,Bytes::default()));
+            self.hello=Some(hello);
+            let retry=policy::rv__hs_modern(policy::rv__hs_retry(),self.session_id.clone(),
+                self.selected()?.id().into(),group,Bytes::default(),None)?;
+            self.send_handshake(retry,true)?;
+            return self.dummy();
+        }
+        let index=self.select_psk(&peer,message)?;
+        self.track(message)?;
+        self.modern_reply(peer,index)
+    }
+
+    // The server issues only 32-byte identities. Verify one selected
+    // binder and never fall back to a different PSK after a failed proof.
+    fn select_psk(&mut self,&Offers peer,&[u8] message) -> Checked<Option<u64>> {
+        self.issue=peer.p_psks.p_dhe;
+        if !self.issue { return Ok(None); }
+        let suite=self.selected()?;
+        for (index,key) in peer.p_psks.p_keys.as_slice().iter().enumerate() {
+            if key.p_identity.len()!=32 { continue; }
+            let Some(saved)=self.config.lookup(&self.name,Some((MODERN,&key.p_identity))) else {continue;};
+            if saved.suite.hash_size()!=suite.hash_size() { continue; }
+            let prefix=policy::rv__hs_truncated(message.into(),peer.p_psks.p_omitted)?;
+            let binder=suite.binder(&saved.secret,&self.prefix(suite,&prefix)).map_err(|_|80u64)?;
+            binder.verify(&key.p_binder).map_err(|_|51u64)?;
+            self.peer=saved.peer.clone();
+            self.saved=Some(saved);
+            self.flow.p_resumed=true;
+            return Ok(Some(index as u64));
+        }
+        Ok(None)
+    }
+
+    // Only ServerHello and the optional compatibility marker are sent
+    // in clear. End the flight under the handshake traffic key.
+    fn modern_reply(&mut self,Offers peer,Option<u64> index) -> Checked<()> {
+        if index.is_none() && self.scheme.is_none() { return Err(40); }
+        let group=self.group.ok_or(80u64)?;
+        let share=extension(&peer.p_shares,group.id().into()).ok_or(47u64)?;
+        let reply=group.accept(&share).map_err(|_|47u64)?;
+        self.server_random=random()?;
+        let answer=policy::rv__hs_modern(self.server_random.into(),self.session_id.clone(),
+            self.selected()?.id().into(),group.id().into(),reply.public.into(),index)?;
+        self.send_handshake(answer,true)?;
+        self.dummy()?;
+        self.handshake_keys(reply.secret)?;
+        let fields=policy::rv__hs_acknowledge(!self.name.is_empty() && index.is_none(),self.protocol.clone())?;
+        self.send(8,policy::rv__hs_pack(fields)?)?;
+        if index.is_none() {
+            self.request_peer()?;
+            self.send_chain(peer.p_status)?;
+            self.send_proof()?;
+        }
+        self.send_finished()?;
+        self.server_finished()
+    }
+
+    // A legacy cache entry must match this server identity, client
+    // authentication policy, site, negotiated suite and EMS choice.
+    fn legacy_reply(&mut self,Offers peer) -> Checked<()> {
+        let suite=self.selected()?;
+        self.extended=peer.p_extended;
+        let cached=self.config.lookup(&self.name,Some((LEGACY,&self.session_id)));
+        if cached.as_ref().is_some_and(|entry|entry.extended && !self.extended) { return Err(40); }
+        let saved=cached.filter(|entry|entry.suite.id()==suite.id() && self.extended==entry.extended);
+        self.flow.p_resumed=saved.is_some();
+        if !self.flow.p_resumed { self.session_id=random::<32>()?.into(); }
+        let random=policy::rv__hs_random(random::<32>()?.into(),self.config.permits(MODERN))?;
+        self.server_random.copy_from_slice(&random);
+        let staple=peer.p_status && !self.config.identity()?.status.is_empty();
+        let answer=policy::rv__hs_legacy(random,self.session_id.clone(),suite.id().into(),peer,
+            self.protocol.clone(),self.flow.p_resumed,staple)?;
+        self.send_handshake(answer,true)?;
+        if let Some(entry)=saved {
+            self.peer=entry.peer;
+            self.legacy_keys(entry.secret)?;
+            return self.send_finished();
+        }
+        self.send_chain(staple)?;
+        let group=self.group.ok_or(80u64)?;
+        let key=group.start().map_err(|_|80u64)?;
+        let params=policy::rv__hs_params(group.id().into(),key.public().into())?;
+        let input=proof::parameters(&self.client_random,&self.server_random,&params).ok_or(80u64)?;
+        let mut body=params.to_vec();
+        body.extend_from_slice(&self.sign(suite.signature(),&input)?);
+        self.offer=Some(key);
+        self.send(12,body.into())?;
+        self.request_peer()?;
+        self.send(14,Bytes::default())
+    }
+
+    // Consume the one-use exchange only after framing the complete point.
+    fn client_key(&mut self,Bytes body) -> Checked<()> {
+        let share=policy::rv__hs_tail(body,0,1,1)?;
+        let key=self.offer.take().ok_or(80u64)?;
+        let id=self.group.ok_or(80u64)?.id();
+        self.exchange_keys(key.complete(id,&share).map_err(|_|47u64)?)
+    }
+}

@@ -241,6 +241,9 @@ for suite_name, required in {
                             "stdlib/integer_text/lib.rv", "core/json/integer_digits.rv"},
     "stdlib.once_value": {"tests/contracts/once_value_fixture.rv", "tests/contracts/once_value_device.rv",
                              "stdlib/once_value/lib.rv"},
+    "stdlib.tls_sessions": {"tests/contracts/session_fixture.rv", "tests/contracts/session_device.rv",
+                             *contracts.contract_adapters.SESSION_POLICY,
+                             *contracts.contract_adapters.SOURCES["stdlib.tls_sessions"].values()},
     "stdlib.certificate_checks": {"tests/contracts/certificate_fixture.rv", "tests/contracts/certificate_device.rv",
                                   "core/net/distrusted_spki.bin", *contracts.contract_adapters.CERT_POLICY,
                                   *contracts.contract_adapters.CERT_DATA,
@@ -527,6 +530,11 @@ assert outputs["itoa.rs"] == ["stdlib/integer_text/lib.rv"]
 assert {"integer_digits.rs", "itoa.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["once_cell.rs"] == ["stdlib/once_value/lib.rv"]
 assert "once_cell.rs" in contract_coverage.STANDALONE_OUTPUTS
+assert outputs["tls_session.rs"] == list(contracts.contract_adapters.SESSION_POLICY)
+assert "tls_session.rs" in contract_coverage.STANDALONE_OUTPUTS
+for target, source in contracts.contract_adapters.SOURCES["stdlib.tls_sessions"].items():
+    assert outputs[target] == [source]
+    assert target in contract_coverage.STANDALONE_OUTPUTS
 assert outputs["cert_policy.rs"] == list(contracts.contract_adapters.CERT_POLICY)
 assert "cert_policy.rs" in contract_coverage.STANDALONE_OUTPUTS
 for target, source in contracts.contract_adapters.SOURCES["stdlib.certificate_checks"].items():
@@ -2530,6 +2538,7 @@ impl<T: Writer> Writer for Buffer<T> {
     # Standalone provider files have their own probes. Registering a
     # probe must never count as executing the provider.
     for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.aws_lc", "stdlib.byte_input",
+                  "stdlib.tls_sessions",
                   "stdlib.certificate_checks",
                   "stdlib.tls_provider",
                   "stdlib.pki_types", "stdlib.secret_memory", "stdlib.tls_compare",

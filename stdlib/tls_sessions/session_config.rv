@@ -1,0 +1,152 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+#[derive(Default)]
+pub struct RootCertStore {
+    pub roots:Vec<TrustAnchor<'static>>,
+}
+impl RootCertStore {
+    // Roots are explicit. The peer never supplies trust anchors.
+    pub fn empty() -> Self { Self::default() }
+
+    // Copy a parsed anchor into the immutable trust configuration.
+    pub fn add(&mut self,CertificateDer<'_> cert) -> Result<(),Error> {
+        let anchor=webpki::anchor_from_trusted_cert(&cert).map_err(|_|Error(42))?;
+        self.roots.push(anchor.to_owned());
+        Ok(())
+    }
+
+    // System stores may contain unsupported or unrelated records.
+    pub fn add_parsable_certificates<'a>(&mut self,impl IntoIterator<Item=CertificateDer<'a>> input) {
+        for cert in input { let _=self.add(cert); }
+    }
+
+    // Refuse to create an untrusted fallback when a system store is empty.
+    pub fn is_empty(&self) -> bool { self.roots.is_empty() }
+}
+
+// This callback is only for the platform's independent chain and name
+// checks. It cannot bypass key possession or either Finished check.
+pub trait PlatformVerifier:Send+Sync {
+    // The host receives the original chain, status, name and decision time.
+    fn verify_server_cert(&self,&CertificateDer<'_> leaf,&[CertificateDer<'_>] chain,
+                          &ServerName<'_> name,&[u8] status,UnixTime now) -> Result<(),String>;
+}
+enum Trust {
+    Roots(RootCertStore),
+    Platform(Arc<dyn PlatformVerifier>),
+    NoClientAuth,
+}
+
+struct Local {
+    key:proof::Identity,
+    chain:RvList<Bytes>,
+    status:Bytes,
+}
+impl Local {
+    // Check the whole configured chain and key before making it visible.
+    fn load(Chain chain,PrivateKeyDer<'static> key) -> Result<Self,Error> {
+        let input=Zeroizing::new(key);
+        let cert=chain.first().ok_or(Error(42))?;
+        let key=proof::Identity::new(cert,&input).map_err(|_|Error(42))?;
+        for item in chain.iter().skip(1) {
+            EndEntityCert::try_from(item).map_err(|_|Error(42))?;
+        }
+        let chain=RvList::new(chain.iter().map(|c|Bytes::from(c.as_ref())).collect());
+        policy::rv__hs_chain(false,chain.clone())?;
+        Ok(Self{key,chain,status:Bytes::default()})
+    }
+}
+
+pub struct Config {
+    server:bool,
+    trust:Trust,
+    local:Option<Local>,
+    protocols:RvList<Bytes>,
+    suites:Vec<Suite>,
+    groups:Vec<Group>,
+    cache:Option<Mutex<VecDeque<Saved>>>,
+}
+
+impl Config {
+    // A cache belongs to exactly one role, trust policy and identity.
+    fn new(bool server,Trust trust,Option<Local> local) -> Self {
+        Self{server,trust,local,protocols:RvList::new(vec![]),suites:records::suites(),
+             groups:kx::groups(false),cache:Some(Mutex::new(VecDeque::new()))}
+    }
+
+    // Validate servers against the supplied certificates and reference name.
+    pub fn client(RootCertStore roots) -> Self {
+        Self::new(false,Trust::Roots(roots),None)
+    }
+
+    // Use a host verifier on systems with their own trust policy.
+    pub fn platform(Arc<dyn PlatformVerifier> verifier) -> Self {
+        Self::new(false,Trust::Platform(verifier),None)
+    }
+
+    // Supplying a client CA makes a verified client certificate mandatory.
+    pub fn server(Chain chain,PrivateKeyDer<'static> key,Option<RootCertStore> clients)
+            -> Result<Self,Error> {
+        if clients.as_ref().is_some_and(RootCertStore::is_empty) { return Err(Error(48)); }
+        let trust=clients.map_or(Trust::NoClientAuth,Trust::Roots);
+        Ok(Self::new(true,trust,Some(Local::load(chain,key)?)))
+    }
+
+    // Invalidate old session state if settings are changed after use.
+    fn reset(&mut self) {
+        if self.cache.is_some() { self.cache=Some(Mutex::new(VecDeque::new())); }
+    }
+
+    // A bound client identity requires a fresh handshake on every connection.
+    pub fn with_identity(mut self,Chain chain,PrivateKeyDer<'static> key) -> Result<Self,Error> {
+        if self.server { return Err(Error(80)); }
+        self.local=Some(Local::load(chain,key)?);
+        self.cache=None;
+        Ok(self)
+    }
+
+    // Configure the server's leaf response for peers that request OCSP.
+    pub fn with_status(mut self,Vec<u8> status) -> Result<Self,Error> {
+        if !self.server || status.len()>65535 { return Err(Error(80)); }
+        self.local.as_mut().ok_or(Error(80))?.status=status.into();
+        self.reset();
+        Ok(self)
+    }
+
+    // Reject oversized or empty names at configuration time.
+    pub fn with_protocols(mut self,Vec<Vec<u8>> names) -> Result<Self,Error> {
+        self.protocols=RvList::new(names.into_iter().map(Bytes::from).collect());
+        if !self.protocols.as_slice().is_empty() { policy::rv__hs_alpn(self.protocols.clone())?; }
+        self.reset();
+        Ok(self)
+    }
+
+    // Select an explicit nonempty ordered subset of supported algorithms.
+    pub fn with_algorithms(mut self,&[u16] suites,&[u16] groups) -> Result<Self,Error> {
+        let distinct=|ids:&[u16]|!ids.is_empty() && ids.iter().enumerate().all(|(i,v)|!ids[..i].contains(v));
+        if suites.len()>9 || groups.len()>8 || !distinct(suites) || !distinct(groups) { return Err(Error(80)); }
+        self.suites=suites.iter().map(|&id|Suite::new(id).ok_or(Error(80))).collect::<Result<_,_>>()?;
+        self.groups=groups.iter().map(|&id|Group::new(id).ok_or(Error(80))).collect::<Result<_,_>>()?;
+        if self.suites.iter().any(|s|!self.groups.iter().any(|g|g.usable(s.version()))) {
+            return Err(Error(80));
+        }
+        self.reset();
+        Ok(self)
+    }
+
+    // A negotiated suite must have been enabled by this endpoint.
+    fn suite(&self,u16 id) -> Checked<Suite> {
+        self.suites.iter().copied().find(|s|s.id()==id).ok_or(47)
+    }
+
+    // Check the version before importing or generating a public share.
+    fn group(&self,u16 id,u16 version) -> Checked<Group> {
+        self.groups.iter().copied().find(|g|g.id()==id && g.usable(version)).ok_or(47)
+    }
+
+    // A version is enabled only through the local suite list.
+    fn permits(&self,u16 version) -> bool { self.suites.iter().any(|s|s.version()==version) }
+
+    // Never borrow a peer key in place of a missing local signing key.
+    fn identity(&self) -> Checked<&Local> { self.local.as_ref().ok_or(80) }
+}

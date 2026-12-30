@@ -310,14 +310,22 @@ SDK's AWS-LC and zeroize libraries. Run `python3 tests/library/tls_provider.py`
 for TLS 1.2 and 1.3, full and resumed sessions, and the HPKE suites. Keep
 `python3 tests/library/tls_client.py` for independent OpenSSL peers.
 Both integration checks need the OpenSSL CLI to create local identities.
-The provider check also exchanges 257 messages in each direction per
-HPKE suite across the RustV and Rustls implementations. The trial adapter
-covers one-shot calls, input validation and authentication failures
-independently of the external TLS package.
-The same provider check pairs the local client and server with Rustls
-over all eight groups and each hybrid's separate ECDHE component.
-It also checks 257 records each way for the six suites whose 32-byte keys
-can be supplied through the public Rustls API. All nine suites have
+Run `python3 tools/contracts.py stdlib.session_wire stdlib.session_flow
+stdlib.tls_sessions stdlib.platform_verifier stdlib.net_tls --stage 2`.
+The session fixture freezes the live client and server adapters, links
+the SDK provider and verifier, then fragments each handshake in memory.
+Cover both versions, retry, key updates, resumption and invalid chains.
+The platform fixture supplies a separate OS trust callback for each run.
+The network test uses a temporary CA for TLS and SQL Server PRELOGIN.
+
+The default provider check includes 2,313 records with SHA-256 results
+calculated independently using Python cryptography. To compare against
+Rustls, run `python3 tests/library/tls_provider.py --reference-sdk PATH`
+with an earlier SDK build containing `sources/crates/rustls-0.23.49.crate`.
+Only this optional test uses the pinned upstream archive. It compares
+257 HPKE messages in each direction per suite, all eight exchange groups,
+hybrid components and 257 records per direction for the six suites
+accepting 32-byte keys through Rustls. All nine suites have
 independent fixed vectors in `tests/contracts/tls_provider_device.rv`.
 The same fixture verifies independently calculated Finished values and
 uses both traffic directions. `stdlib.tls_material` also runs the schedules

@@ -112,9 +112,9 @@ extensions from [PR #63](library.md#portable-modules-added-for-010) and
 the five optional [service clients](../stdlib/service_clients/README.md)
 from PR #64. The portable modules and all 12 client entry points use
 RustV. No client adds a Cargo dependency. LDAP certificate pinning and
-SAML signatures still use native OpenSSL adapters. After the
-[certificate verifier](../stdlib/certificate_checks/README.md) migration,
-`rustls` is the sole external Rust package in `stdlib/Cargo.lock`.
+SAML signatures still use native OpenSSL adapters. The [TLS session](../stdlib/tls_sessions/README.md) migration brings
+`stdlib/Cargo.lock` to zero external Rust packages. The SDK still uses
+host adapters and the AWS-LC, SQLite and Git engines.
 Keep the remaining native code and separately locked tools visible when
 reporting progress. Goal 24 moves the
 compiler to RustV while retaining the Rust bootstrap.

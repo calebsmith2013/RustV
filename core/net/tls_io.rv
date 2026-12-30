@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The socket and rustls connection keep their cursors across suspension.
+// The socket and TLS session keep their cursors across suspension.
 // A single poll never retains plaintext borrowed from the caller.
 eq enum _Request { Connect, Read, Write, Flush, Shutdown }
 eq enum _Step { Notify, Alert, Emit, Handshake, Receive, Take, Queue, Flush, Shutdown }
 eq enum _Event { Done, More, End, Pending, Failed, Rejected, Truncated, Yield }
 
-// rustls can queue a fatal alert when a record fails validation.
+// The session can queue a fatal alert when a record fails validation.
 // Offer it to the socket once without delaying the original error.
 fn _tls_input(mut fn(_Step) -> _Event perform) -> _Event {
     let input = perform(_Step::Receive);

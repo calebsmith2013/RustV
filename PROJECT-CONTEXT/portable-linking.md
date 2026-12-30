@@ -249,7 +249,7 @@ from the same sources. The separate rustc invocation needs `RUSTV_CORE_DIR`
 for [request checks, encoding, Link parsing and retry policy](migration.md#request-retries)
 in `http_policy.rs` and the request and response operations in `http_client.rs`.
 These use the kit's public URL, JSON and HTTP stream modules. The full
-and optional clients share Rustls. Linux reuses the kit's Rustls library
+and optional clients share `rustv_tls`. Linux reuses the kit's session library
 with the file store selected by `core/net/trust_paths.rv`. Apple builds
 link Security.framework and Windows builds link Crypt32. No native
 component uses a separate Rust certificate verifier. The legacy Cargo

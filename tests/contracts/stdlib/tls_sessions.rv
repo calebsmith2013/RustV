@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std env;
+use std fs;
+use std test;
+
+host fn session_trial(bytes issuer, bytes certificate, bytes key, int trial) -> result<unit>;
+
+fn test_tls_sessions() -> result<unit> {
+    let dir = option_ok_or(env.path("RUSTV_CONTRACT_HTTPS"),"missing TLS test identity")?;
+    let issuer = fs.read_regular_bounded(fs.join(dir,"a/authority.der"),8192)?;
+    let certificate = fs.read_regular_bounded(fs.join(dir,"a/server.der"),8192)?;
+    let key = fs.read_regular_bounded(fs.join(dir,"a/key.der"),8192)?;
+    trials(|n| {
+        test.equal(session_trial(issuer,certificate,key,draw(n,0)),ok(()));
+        ok(())
+    })
+}

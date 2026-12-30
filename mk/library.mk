@@ -389,6 +389,10 @@ build/serde_derive.rs: stdlib/record_macros/lib.rv
 PACKAGE_ADAPTERS += build/serde_derive.rs
 build/untrusted.rs: stdlib/byte_input/lib.rv
 PACKAGE_ADAPTERS += build/untrusted.rs
+build/rustv_tls.rs: stdlib/tls_sessions/lib.rv
+SESSION_ADAPTERS := $(patsubst stdlib/tls_sessions/%.rv,build/%.rs,$(wildcard stdlib/tls_sessions/session_*.rv))
+$(SESSION_ADAPTERS): build/%.rs: stdlib/tls_sessions/%.rv
+PACKAGE_ADAPTERS += build/rustv_tls.rs $(SESSION_ADAPTERS)
 build/rustls-webpki.rs: stdlib/certificate_checks/lib.rv
 CERT_ADAPTERS := $(patsubst stdlib/certificate_checks/%.rv,build/%.rs,$(wildcard stdlib/certificate_checks/certificate_*.rv))
 $(CERT_ADAPTERS): build/%.rs: stdlib/certificate_checks/%.rv
@@ -585,6 +589,10 @@ NATIVE_ADAPTERS += $(PACKAGE_ADAPTERS) $(PACKAGE_TESTS) build/socket_pair_tests.
 NATIVE_ADAPTERS += build/compression_host.rs build/gzip_memory.rs
 $(NATIVE_ADAPTERS): build/rustv-native $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-native $(filter %.rv,$^),,,stdout)
+
+TLS_SESSION := $(sort $(wildcard core/net/session_*.rv))
+build/tls_session.rs: $(TLS_SESSION) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(TLS_SESSION))
 
 CERT_POLICY := core/time/civil_calendar.rv $(sort $(wildcard core/net/cert_*.rv))
 build/cert_policy.rs: $(CERT_POLICY) core/net/distrusted_spki.bin build/rustv0 $(GENERATOR_RULES)
@@ -838,6 +846,7 @@ SDK_SUPPORT += build/record_signatures.rs build/record_limits.rs
 SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/pin_fields.rs build/record_derive.rs build/identifier_ranges.rs build/async_entry.rs build/buffer_window.rs build/float_digits.rs build/json_host_scan.rs
 SDK_SUPPORT += build/pki_names.rs build/pki_pem.rs
 SDK_INPUTS += build/sqlite3.c
+SDK_SUPPORT += build/tls_session.rs
 SDK_SUPPORT += build/cert_policy.rs
 SDK_SUPPORT += build/tls_material.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \

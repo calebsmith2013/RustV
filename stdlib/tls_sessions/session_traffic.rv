@@ -1,0 +1,137 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Install a fresh record counter only with a newly derived key. The
+// sending and receiving directions switch at separate record boundaries.
+impl Session {
+    // Install a TLS 1.3 traffic secret for the local role.
+    fn sender(&mut self,Secret secret) -> Checked<()> {
+        self.sealer=Some(self.selected()?.sender(&secret).map_err(|_|80u64)?);
+        self.sending=Some(secret);
+        Ok(())
+    }
+
+    // Install a TLS 1.3 traffic secret for the peer role.
+    fn receiver(&mut self,Secret secret) -> Checked<()> {
+        self.opener=Some(self.selected()?.receiver(&secret).map_err(|_|80u64)?);
+        self.receiving=Some(secret);
+        Ok(())
+    }
+
+    // Both handshake directions commit to the accepted ServerHello.
+    fn handshake_keys(&mut self,kx::Secret shared) -> Checked<()> {
+        let psk=self.saved.as_ref().map(|entry|&entry.secret);
+        let keys=self.selected()?.handshake(psk,shared.secret_bytes(),&self.digest()?).map_err(|_|80u64)?;
+        self.saved=None;
+        self.master=Some(keys.master);
+        let (send,receive)=if self.config.server {(keys.server,keys.client)} else {(keys.client,keys.server)};
+        self.sender(send)?;
+        self.receiver(receive)
+    }
+
+    // TLS 1.2 switches one direction at a time on ChangeCipherSpec.
+    fn legacy_keys(&mut self,Secret master) -> Checked<()> {
+        let (send,receive)=self.selected()?.records12(self.config.server,&master,
+            &self.client_random,&self.server_random).map_err(|_|80u64)?;
+        self.master=Some(master);
+        self.pending_send=Some(send);
+        self.pending_recv=Some(receive);
+        Ok(())
+    }
+
+    // The extended master secret covers ClientKeyExchange and excludes
+    // the later CertificateVerify, including when client auth is required.
+    fn exchange_keys(&mut self,kx::Secret shared) -> Checked<()> {
+        let hash=if self.extended {Some(self.digest()?)} else {None};
+        let master=self.selected()?.master12(shared.secret_bytes(),&self.client_random,
+            &self.server_random,hash.as_deref()).map_err(|_|80u64)?;
+        self.legacy_keys(master)
+    }
+
+    // The verify_data input excludes this Finished message.
+    fn finished(&self,bool outbound) -> Checked<Secret> {
+        let hash=self.digest()?;
+        let suite=self.selected()?;
+        if !self.flow.p_modern {
+            let master=self.master.as_ref().ok_or(80u64)?;
+            return suite.finished12(self.config.server==outbound,master,&hash).map_err(|_|80u64);
+        }
+        let key=if outbound { &self.sending } else { &self.receiving };
+        suite.finished(key.as_ref().ok_or(80u64)?,&hash).map_err(|_|80u64)
+    }
+
+    // Send the old-version switch before the first protected record.
+    fn send_finished(&mut self) -> Checked<()> {
+        if !self.flow.p_modern {
+            self.queue(20,&[1])?;
+            self.sealer=Some(self.pending_send.take().ok_or(80u64)?);
+        }
+        let proof=self.finished(true)?;
+        self.send(20,proof.secret_bytes().into())
+    }
+
+    // The server switches its sending key first. Retain the client's
+    // handshake key until its Finished has been sent or verified.
+    fn server_finished(&mut self) -> Checked<()> {
+        let master=self.master.as_ref().ok_or(80u64)?;
+        let (client,server)=self.selected()?.application(master,&self.digest()?).map_err(|_|80u64)?;
+        self.pending_app=Some(client);
+        if self.config.server { self.sender(server) } else { self.receiver(server) }
+    }
+
+    // Bind the ticket seed to both Finished messages. Only a client
+    // needs its copy after processing the server's ticket flight.
+    fn client_finished(&mut self) -> Checked<()> {
+        let master=self.master.as_ref().ok_or(80u64)?;
+        self.resumption=Some(self.selected()?.resumption(master,&self.digest()?).map_err(|_|80u64)?);
+        let client=self.pending_app.take().ok_or(80u64)?;
+        if self.config.server {
+            self.receiver(client)?;
+            self.send_tickets()
+        } else { self.sender(client) }
+    }
+
+    // Complete only after verifying the peer's proof against the exact
+    // transcript. TLS 1.2 resumption reverses the usual Finished order.
+    fn peer_finished(&mut self,&[u8] message) -> Checked<()> {
+        self.finished(false)?.verify(&message[4..]).map_err(|_|51u64)?;
+        self.track(message)?;
+        if !self.flow.p_modern {
+            if self.flow.p_resumed!=self.config.server { self.send_finished()?; }
+            return self.store_legacy();
+        }
+        if !self.config.server {
+            self.server_finished()?;
+            if self.flow.p_mutual {
+                self.send_chain(false)?;
+                self.send_proof()?;
+            }
+            self.send_finished()?;
+        }
+        self.client_finished()
+    }
+
+    // KeyUpdate itself must be sent with the old key.
+    fn send_update(&mut self,bool request) -> Checked<()> {
+        let current=self.sending.as_ref().ok_or(80u64)?;
+        let next=self.selected()?.update(current).map_err(|_|80u64)?;
+        self.send_handshake(policy::rv__hs_message(24,[u8::from(request)].into())?,false)?;
+        self.sender(next)
+    }
+
+    // Request a reciprocal key change only on an open TLS 1.3 connection.
+    pub fn refresh_traffic_keys(&mut self) -> Result<(),Error> {
+        if self.is_handshaking() || !self.flow.p_modern || self.closing || self.closed { return Err(Error(10)); }
+        self.send_update(true).map_err(|code|self.abort(code))
+    }
+
+    // Every response uses update_not_requested to prevent reply loops.
+    fn update(&mut self,Bytes body) -> Checked<()> {
+        let (reply,limits)=policy::rv__hs_update(body,self.limits)?;
+        self.limits=limits;
+        let key=self.receiving.as_ref().ok_or(80u64)?;
+        let next=self.selected()?.update(key).map_err(|_|80u64)?;
+        self.receiver(next)?;
+        if reply && !self.closing { self.send_update(false)?; }
+        Ok(())
+    }
+}

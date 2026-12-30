@@ -32,7 +32,7 @@ def libraries(kit, host, stage):
     selected = library_options(sdk_packages.RELEASE, target=host, data_libs=data)
     runtime = dependency(kit, "tokio").name if data else None
     extra = {}
-    required = {"rustls"}
+    required = {"rustv_tls"}
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
                               *selected, "--no-default-features",
                               "--target", host):

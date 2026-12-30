@@ -1,0 +1,113 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile the actual session endpoint with its installed provider, trust
+// and zeroization dependencies. The trial uses no process trust roots.
+include!("rustv_tls.rs");
+
+struct CheckStatus(Bytes);
+
+impl PlatformVerifier for CheckStatus {
+    // Exercise the platform route while checking the host and staple.
+    fn verify_server_cert(&self,&CertificateDer<'_> leaf,&[CertificateDer<'_>] chain,
+                          &ServerName<'_> host,&[u8] status,UnixTime now) -> Result<(),String> {
+        assert!(chain.is_empty() && now.as_secs()>0);
+        assert_eq!(host.to_str(),"127.0.0.1");
+        assert_eq!(status,b"response");
+        assert_eq!(leaf.as_ref(),self.0.as_ref());
+        Ok(())
+    }
+}
+
+// Fragment both the record and handshake headers at varying offsets.
+fn pass(&mut Session sender,&mut Session receiver,usize width) -> Result<(),Error> {
+    let mut packet=vec![];
+    while sender.wants_write() { assert!(sender.write_tls(&mut packet).unwrap()>0); }
+    for mut part in packet.chunks(width) {
+        while !part.is_empty() {
+            assert!(receiver.read_tls(&mut part).unwrap()>0);
+            receiver.process_new_packets()?;
+        }
+    }
+    Ok(())
+}
+
+// End only once the final ticket flight has also been delivered.
+fn exchange(&mut Session client,&mut Session server,usize width) -> Result<(),Error> {
+    for _ in 0..8 {
+        pass(client,server,width)?;
+        pass(server,client,width+1)?;
+        if !client.is_handshaking() && !server.is_handshaking() &&
+           !client.wants_write() && !server.wants_write() { return Ok(()); }
+    }
+    panic!("unfinished session")
+}
+
+// Use both certificate routes, force an extra key exchange, run twice
+// on one cache and verify that a fatal alert cannot be cleared by retry.
+pub async fn rv_session_trial(Arc<[u8]> issuer,Arc<[u8]> certificate,Arc<[u8]> key,int trial) -> result<(),text> {
+    let roots=||{
+        let mut store=RootCertStore::empty();
+        store.add_parsable_certificates([CertificateDer::from(issuer.as_ref()),CertificateDer::from(&[0][..])]);
+        assert_eq!(store.roots.len(),1);
+        store
+    };
+    let identity=|| (vec![CertificateDer::from(certificate.to_vec())],PrivateKeyDer::try_from(key.to_vec()).unwrap());
+    let host=|| ServerName::try_from("127.0.0.1").unwrap();
+    let protocols=|| vec![b"local".to_vec()];
+    let width=1+(trial%201) as usize;
+    let suite=[0x1301,0x1302,0x1303,0xc030,0xc02f,0xcca8][trial as usize%6];
+    let modern=suite<=0x1303;
+    let client=if trial&8==0 { Config::client(roots()) }
+        else { Config::platform(Arc::new(CheckStatus(certificate.clone()))) };
+    let client=Arc::new(client.with_algorithms(&[suite],&[29,23]).unwrap().with_protocols(protocols()).unwrap());
+    let (chain,key)=identity();
+    let server=Arc::new(Config::server(chain,key,None).unwrap().with_status(b"response".to_vec()).unwrap()
+        .with_protocols(protocols()).unwrap().with_algorithms(&[suite],&[23]).unwrap());
+    for round in 0..2 {
+        let mut c=Session::client(client.clone(),host()).unwrap();
+        let mut s=Session::server(server.clone()).unwrap();
+        assert!(c.peer_certificates().is_none() && c.alpn_protocol().is_none());
+        assert_eq!(c.read(&mut [0]).unwrap_err().kind(),io::ErrorKind::WouldBlock);
+        assert_eq!(c.write(b"x").unwrap_err().kind(),io::ErrorKind::WouldBlock);
+        exchange(&mut c,&mut s,width).unwrap();
+        let session=(if modern {MODERN} else {LEGACY},suite,round==1);
+        assert_eq!(c.negotiated(),Some(session));
+        assert_eq!(s.negotiated(),Some(session));
+        assert_eq!(c.alpn_protocol(),Some(&b"local"[..]));
+        assert_eq!(c.peer_certificates().unwrap()[0].as_ref(),certificate.as_ref());
+        assert_eq!(c.refresh_traffic_keys().is_ok(),modern);
+        let input=vec![trial as u8;1+trial as usize%521];
+        c.write_all(&input).unwrap();
+        c.flush().unwrap();
+        pass(&mut c,&mut s,width).unwrap();
+        assert_eq!(s.plaintext_bytes_to_read(),input.len());
+        let mut bytes=vec![0;input.len()];
+        s.read_exact(&mut bytes).unwrap();
+        assert!(bytes==input);
+        s.send_close_notify();
+        pass(&mut s,&mut c,width).unwrap();
+        assert!(c.peer_has_closed());
+        assert_eq!(c.read(&mut [0]).unwrap(),0);
+    }
+    // The generated leaf has serverAuth only. A server requiring a
+    // client certificate must reject that leaf before application I/O.
+    if trial%8==0 {
+        let (chain,key)=identity();
+        let local=Config::client(roots()).with_identity(chain,key).unwrap();
+        let (chain,key)=identity();
+        let remote=Config::server(chain,key,Some(roots())).unwrap().with_algorithms(&[suite],&[29]).unwrap();
+        let mut c=Session::client(Arc::new(local),host()).unwrap();
+        let mut s=Session::server(Arc::new(remote)).unwrap();
+        let error=exchange(&mut c,&mut s,width).unwrap_err();
+        assert!(error.to_string().contains("certificate"));
+        assert!(s.process_new_packets().is_err());
+        assert_eq!(s.write(b"x").unwrap_err().kind(),io::ErrorKind::BrokenPipe);
+    }
+    // An unprotected first application record is never a valid offer.
+    let mut s=Session::server(server).unwrap();
+    let mut bad=&[23,3,3,0,1,0][..];
+    s.read_tls(&mut bad).unwrap();
+    assert!(s.process_new_packets().is_err() && s.process_new_packets().is_err());
+    assert!(s.wants_write() && s.is_handshaking() && s.peer_certificates().is_none());
+    ok(())
+}

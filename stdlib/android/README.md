@@ -54,7 +54,7 @@ thread-local environment needs to outlive a request.
 The [platform extension](https://developer.android.com/reference/android/net/http/X509TrustManagerExtensions)
 checks the chain under the application's network security configuration.
 On API 36 and later, the SDK also supplies stapled OCSP data when present.
-Rustls checks the certificate name and the TLS handshake signatures.
+RustV checks the certificate name and the TLS handshake signatures.
 
 ## Files and tests
 

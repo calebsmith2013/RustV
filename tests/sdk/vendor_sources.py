@@ -50,6 +50,7 @@ with tempfile.TemporaryDirectory() as td:
     # may be reached through /var while Cargo reports /private/var.
     build = Path(td).resolve()
     listed = list(vendor_sdk.inventory())
+    assert not listed, listed
     # Native verification shares AWS-LC. All three browser builds must
     # retain the same comparison provider in the offline mirror.
     assert "constant_time_eq" not in {p["name"] for p in vendor_sdk.packages(ROOT / "stdlib")}
@@ -232,8 +233,8 @@ with tempfile.TemporaryDirectory() as td:
     assert any(p["name"] == "serde_derive" for p in vendor_sdk.packages(ROOT / "ports/gitbox/compat/Cargo.lock"))
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
-    assert "rustls" in resolved and resolved.isdisjoint(verifier)
-    assert resolved == {"rustls"}, resolved
+    assert not resolved, resolved
+    assert not list((ROOT / "stdlib/vendor").glob("rustls-[0-9]*.crate"))
     assert not list((ROOT / "stdlib/vendor").glob("rustls-webpki-*.crate"))
     assert not list((ROOT / "stdlib/vendor").glob("ring-*.crate"))
     assert hashlib.sha256((ROOT / "core/net/distrusted_spki.bin").read_bytes()).hexdigest() == (
@@ -383,12 +384,14 @@ with tempfile.TemporaryDirectory() as td:
         dependencies = stdlib_progress.inventory(graph)
         assert "tokio" not in dependencies["direct"]
         assert "tokio" not in dependencies["resolved"]
-        assert "rustls" in dependencies["direct"]
+        assert not dependencies["direct"], dependencies
+        tls, = (p for p in graph["packages"] if p["name"] == "rustv_tls")
+        assert Path(tls["manifest_path"]) == ROOT / "stdlib/tls_sessions/Cargo.toml"
         hosted, = (p for p in graph["packages"] if p["name"] == "tokio")
         assert Path(hosted["manifest_path"]) == ROOT / "stdlib/shared_runtime/Cargo.toml"
         assert "aws-lc-rs" not in dependencies["direct"]
         assert {"itoa", "serde", "serde_json"}.isdisjoint(dependencies["direct"])
-        assert set(dependencies["resolved"]) == {"rustls"}
+        assert not dependencies["resolved"], dependencies
         verifier_package, = (p for p in graph["packages"] if p["name"] == "rustls-webpki")
         assert Path(verifier_package["manifest_path"]) == ROOT / "stdlib/certificate_checks/Cargo.toml"
         assert "aws-lc-rs" not in dependencies["resolved"]
@@ -401,8 +404,10 @@ with tempfile.TemporaryDirectory() as td:
         assert not missing, (target, "missing SDK bindings", missing)
     checksums = files[-1].read_text().splitlines()
     assert checksums == [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in files[:-1]]
-    name, archive, digest = listed[0]
-    stage = bindings[name]
+    # The SDK has no registry bindings. Exercise the remaining offline
+    # mirror with an actual archive from a separately locked target.
+    archive, digest = next(iter(vendor_sdk.registry().items()))
+    stage = build / "registry" / archive.stem
     target = stage / "Cargo.toml"
     pristine = target.read_bytes()
     mtime = target.stat().st_mtime_ns
@@ -432,7 +437,7 @@ with tempfile.TemporaryDirectory() as td:
     assert target.stat().st_mtime_ns == mtime
 
     # Retire only generated outputs pinned by the old lock and file list.
-    # Simulate dropping the first binding from the dependency graph.
+    # Simulate dropping the first archive from the dependency graph.
     with patch.object(vendor_sdk, "RETIRED", build / "retired.sha256"):
         pin = hashlib.sha256(original).hexdigest()
         vendor_sdk.RETIRED.write_text(f"{digest}  {pin}  {archive.stem}\n")

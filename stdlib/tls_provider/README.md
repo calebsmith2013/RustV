@@ -1,7 +1,7 @@
 # TLS provider interface
 
 The SDK builds [this interface](lib.rv) for the functions used by
-`rustls` and `rustls-webpki`. The Cargo package name lets both
+[`rustv_tls`](../tls_sessions/README.md) and `rustls-webpki`. The Cargo package name lets both
 consumers use a single copy. It supports the SDK's TLS feature set.
 Native applications using other `aws-lc-rs` APIs should supply their
 own dependency.
@@ -58,6 +58,11 @@ python3 tests/library/tls_client.py
 ```
 
 The provider test uses the OpenSSL command line to create temporary
-certificate identities. It sends messages in both directions between
-the SDK and the Rustls HPKE implementation. The client test connects to a local TLS peer.
+certificate identities. It checks complete and resumed sessions for all
+compatible suite and group pairs, key changes and fixed ciphertext vectors.
+For cross-provider checks, add `--reference-sdk PATH` to `tls_provider.py`.
+Use the build directory of an earlier SDK containing the original
+Rustls 0.23.49 source archive. The test verifies the archive, compiles
+the reference in a temporary directory and runs the HPKE, record and
+key exchange comparisons. The client test connects to a local TLS peer.
 See [credits](../../CREDITS.md) for the reference projects and licenses.

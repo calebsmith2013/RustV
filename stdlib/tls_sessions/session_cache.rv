@@ -1,0 +1,108 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Session material remains in the configuration that authenticated it.
+// No cache entry serializes a secret, ticket key or verifier.
+#[derive(Clone)]
+struct Saved {
+    ticket:Ticket,
+    created:Instant,
+    name:Bytes,
+    suite:Suite,
+    secret:Secret,
+    peer:Arc<Chain>,
+    extended:bool,
+    external:bool,
+}
+
+impl Saved {
+    // Report elapsed milliseconds relative to the monotonic receipt time.
+    fn age(&self) -> Option<u64> {
+        let elapsed=u64::try_from(self.created.elapsed().as_millis()).ok()?;
+        policy::rv__hs_age(self.ticket.clone(),0,elapsed)
+    }
+}
+
+impl Config {
+    // Bound both the total collection and any one destination's tickets.
+    // Retain only one legacy session for a given origin on a client.
+    fn store(&self,Saved saved) {
+        let Some(cache)=&self.cache else { return; };
+        let Ok(mut cache)=cache.lock() else { return; };
+        // Reserve enough room for the next complete ClientHello. A
+        // peer-controlled oversized ticket cannot disable future dials.
+        if saved.ticket.p_identity.len()>16384 || saved.age().is_none() { return; }
+        cache.retain(|s|s.age().is_some());
+        let modern=saved.suite.version()==MODERN;
+        if !self.server {
+            let same=|s:&Saved|s.name==saved.name && (s.suite.version()==MODERN)==modern;
+            let limit=if modern {8} else {1};
+            if cache.iter().filter(|s|same(s)).count()>=limit {
+                if let Some(i)=cache.iter().position(same) { cache.remove(i); }
+            }
+        }
+        if cache.len()>=256 { cache.pop_front(); }
+        cache.push_back(saved);
+    }
+
+    // Consume TLS 1.3 tickets once. TLS 1.2 IDs can be reused until
+    // expiration. Each side looks up only its own role and exact name.
+    fn lookup(&self,&[u8] name,Option<(u16,&[u8])> identity) -> Option<Saved> {
+        let mut cache=self.cache.as_ref()?.lock().ok()?;
+        let index=cache.iter().rposition(|s|s.name.as_ref()==name &&
+            identity.is_none_or(|(version,id)|s.suite.version()==version && s.ticket.p_identity.as_ref()==id)
+            && s.age().is_some())?;
+        if cache[index].suite.version()==LEGACY { return Some(cache[index].clone()); }
+        cache.remove(index)
+    }
+}
+
+impl Session {
+    // Save only after Finished. The certificate chain came from this
+    // handshake or from a checked entry of the same trust configuration.
+    fn remember(&self,Ticket ticket,Secret secret,bool external) -> Checked<()> {
+        let suite=self.selected()?;
+        self.config.store(Saved{ticket,created:Instant::now(),name:self.name.clone(),suite,
+                               secret,peer:self.peer.clone(),extended:self.extended,external});
+        Ok(())
+    }
+
+    // Issue independent tickets and PSKs. A fresh opaque ID indexes
+    // server state. No ticket enables early application data.
+    fn send_tickets(&mut self) -> Checked<()> {
+        if !self.issue || self.config.cache.is_none() { return Ok(()); }
+        let suite=self.selected()?;
+        for _ in 0..2 {
+            let ticket=Ticket(86400,u32::from_be_bytes(random()?) as u64,random::<8>()?.into(),random::<32>()?.into());
+            let seed=self.resumption.as_ref().ok_or(80u64)?;
+            let psk=suite.ticket(seed,&ticket.p_nonce).map_err(|_|80u64)?;
+            self.send_handshake(policy::rv__hs_ticket(ticket.clone())?,false)?;
+            self.remember(ticket,psk,false)?;
+        }
+        Ok(())
+    }
+
+    // The authenticated post-handshake ticket binds to the resumption
+    // secret derived after the client's own Finished.
+    fn store_ticket(&mut self,Bytes body) -> Checked<()> {
+        let ticket=policy::rv__hs_new_ticket(body)?;
+        let seed=self.resumption.as_ref().ok_or(80u64)?;
+        let psk=self.selected()?.ticket(seed,&ticket.p_nonce).map_err(|_|80u64)?;
+        self.remember(ticket,psk,false)
+    }
+
+    // Legacy ticket updates are tentative until the server Finished
+    // authenticates them. Otherwise use the server's session ID.
+    fn store_legacy(&mut self) -> Checked<()> {
+        let (hint,id,external)=if let Some((hint,id))=self.new_ticket.take() {
+            (hint,id,true)
+        } else if !self.flow.p_resumed {
+            (0,self.session_id.clone(),false)
+        } else {
+            return Ok(());
+        };
+        if id.is_empty() { return Ok(()); }
+        let lifetime=if hint==0 {86400} else {hint.min(604800)};
+        let ticket=Ticket(lifetime,0,Bytes::default(),id);
+        self.remember(ticket,self.master.as_ref().ok_or(80u64)?.clone(),external)
+    }
+}

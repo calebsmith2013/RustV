@@ -1,0 +1,72 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Safe synchronous transport boundary for core/net/session_*.rv. Policy
+// decisions operate on bounded byte vectors and opaque key handles.
+pub use pki_types;
+use pki_types::{CertificateDer,PrivateKeyDer,ServerName,TrustAnchor,UnixTime};
+use std::{collections::VecDeque,fmt,io::{self,Read,Write},sync::{Arc,Mutex},time::Instant};
+use aws_lc_rs::{kx::{self,Group,Offer},rand::{SecureRandom,SystemRandom},
+                records::{self,Opener,Sealer,Suite},schedule::Secret};
+pub use webpki::EndEntityCert;
+use webpki::{KeyUsage,handshake as proof};
+use zeroize::Zeroizing;
+
+#[allow(unused,nonstandard_style)]
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/tls_session.rs"));
+}
+use policy::{RvList,rv__ClientHello as Hello,rv__Extension as Ext,rv__Flow as Flow,
+             rv__Limits as Limits,rv__Notice as Notice,rv__Offers as Offers,
+             rv__Phase as Phase,rv__Psk as Psk,rv__Record as Record,
+             rv__Retry as Retry,rv__ServerHello as Answer,rv__Ticket as Ticket};
+type Bytes=Arc<[u8]>;
+type Checked<T>=Result<T,u64>;
+type Chain=Vec<CertificateDer<'static>>;
+const MODERN:u16=0x0304;
+const LEGACY:u16=0x0303;
+
+// Do not copy untrusted messages, host diagnostics or key data into errors.
+#[derive(Debug,Clone,Copy)]
+pub struct Error(u8);
+impl fmt::Display for Error {
+    // Keep the standard alert number available to native callers.
+    fn fmt(&self,&mut fmt::Formatter<'_> f) -> fmt::Result {
+        match self.0 {
+            42..=46|48|116=>write!(f,"TLS certificate alert {}",self.0),
+            _=>write!(f,"TLS alert {}",self.0),
+        }
+    }
+}
+impl std::error::Error for Error {}
+impl From<u64> for Error {
+    // RustV represents the wire alert as an unsigned integer.
+    fn from(u64 code) -> Self { Self(code as u8) }
+}
+
+// New connection randoms and opaque session identities come from AWS-LC.
+fn random<const N:usize>() -> Checked<[u8;N]> {
+    let mut value=[0;N];
+    SystemRandom::new().fill(&mut value).map_err(|_|80u64)?;
+    Ok(value)
+}
+
+// Pass the provider's supported signature schemes to the policy.
+fn schemes() -> RvList<u64> {
+    RvList::new(proof::schemes().into_iter().map(u64::from).collect())
+}
+
+// Return the byte contents of an optional extension without changing it.
+fn extension(&RvList<Ext> fields,u64 kind) -> Option<Bytes> {
+    policy::rv__hs_find(fields.clone(),kind)
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"),"/session_config.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"),"/session_cache.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"),"/session_state.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"),"/session_records.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"),"/session_io.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"),"/session_authentication.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"),"/session_traffic.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"),"/session_initiator.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"),"/session_responder.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"),"/session_messages.rs"));

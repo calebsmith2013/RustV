@@ -101,6 +101,8 @@ STANDALONE_OUTPUTS = {"host_git_system.rs", "rustv_git.rs", "git_build.rs", "rus
                       "record_write_values.rs",
                       "serde.rs", "serde_derive.rs", "record_derive.rs",
                       "untrusted.rs", "input_cursor.rs", "zeroize.rs", "once_cell.rs", "subtle.rs",
+                      "tls_session.rs", *(stem + ".rs" for stem, path in docs_api.sdk_packages.PACKAGE_SUPPORT.items()
+                                          if path.startswith("stdlib/tls_sessions/")),
                       "cert_policy.rs", *(stem + ".rs" for stem, path in docs_api.sdk_packages.PACKAGE_SUPPORT.items()
                                           if path.startswith("stdlib/certificate_checks/")),
                       "tls_material.rs", *(stem + ".rs" for stem, path in docs_api.sdk_packages.PACKAGE_SUPPORT.items()
@@ -148,6 +150,7 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
                   "tools/sqlite_build.rv", "tools/native_archive.rv", "tools/git_build.rv",
                   "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/", "stdlib/byte_input/", "stdlib/record_macros/", "stdlib/record_api/",
+                  "stdlib/tls_sessions/",
                   "stdlib/certificate_checks/",
                   "stdlib/tls_provider/",
                   "stdlib/shared_runtime/",

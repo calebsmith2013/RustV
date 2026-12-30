@@ -52,7 +52,7 @@ extern "system" {
     fn CertFreeCertificateContext(Ref cert) -> i32;
     // Attach the stapled status response to the leaf only.
     fn CertSetCertificateContextProperty(Ref cert, u32 property, u32 flags, *const Blob data) -> i32;
-    // Build a server chain at the time Rustls supplied.
+    // Build a server chain at the time RustV supplied.
     fn CertGetCertificateChain(Handle engine, Ref cert, *mut FileTime time, Handle store,
                                *mut Parameters params, u32 flags, Handle reserved, *mut Ref output) -> i32;
     // Release the chain and any retained certificate references.

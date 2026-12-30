@@ -26,9 +26,9 @@ def build(app):
                "-L", f"dependency={directory}", "-L", f"dependency={directory / 'stdlib-deps'}",
                "--extern", f"rustv_std={directory / 'librustv_std.rlib'}",
                "--extern", f"rustv_modules={directory / 'librustv_modules.rlib'}", "-o", app]
-    tls, = [line for line in deps if line.startswith("stdlib-deps/librustls-")
-            and line.endswith(".rlib")]
-    command.extend(["--extern", f"rustls={directory / tls}"])
+    tls = "stdlib-deps/librustv_tls.rlib"
+    assert tls in deps
+    command.extend(["--extern", f"rustv_tls={directory / tls}"])
     subprocess.run(command, env=dict(os.environ, RUSTV_CORE_DIR=str(directory)),
                    check=True, timeout=150)
 

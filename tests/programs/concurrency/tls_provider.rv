@@ -1,90 +1,165 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Drive the same provider linked into the installed modules. No network,
-// process-wide default verifier or external trust store is involved.
-use rustls::{ClientConfig,ClientConnection,ServerConfig,ServerConnection,
-    HandshakeKind,NamedGroup,RootCertStore,SignatureAlgorithm,
-    crypto::aws_lc_rs::{self,ALL_CIPHER_SUITES,ALL_KX_GROUPS,Ticketer},
-    pki_types::PrivateKeyDer};
+// Test the installed session and provider. A separate reference SDK
+// can additionally supply the historical independent interoperability checks.
+use rustv_tls::{Config,Session,RootCertStore,pki_types::PrivateKeyDer};
 use std::{io::{Read,Write},sync::Arc};
+use aws_lc_rs::{kx,records};
+#[cfg(reference_tls)]
+use rustls::crypto::aws_lc_rs::{ALL_CIPHER_SUITES,ALL_KX_GROUPS};
 
-// Force the receiver to see partial records, including handshake headers.
-macro_rules! transfer {
-    ($sender:ident,$receiver:ident) => {{
-        let mut records = Vec::new();
-        while $sender.wants_write() {
-            assert!($sender.write_tls(&mut records).unwrap()>0);
+// Deliberately split the headers. Deliver neither application data
+// nor a partial handshake outside the receiving session.
+fn transfer(&mut Session sender,&mut Session receiver) -> Result<(),rustv_tls::Error> {
+    let mut packet=vec![];
+    while sender.wants_write() { assert!(sender.write_tls(&mut packet).unwrap()>0); }
+    for mut part in packet.chunks(131) {
+        while !part.is_empty() {
+            assert!(receiver.read_tls(&mut part).unwrap()>0);
+            receiver.process_new_packets()?;
         }
-        for mut part in records.chunks(131) {
-            while !part.is_empty() {
-                assert!($receiver.read_tls(&mut part).unwrap()>0);
-                $receiver.process_new_packets().unwrap();
-            }
-        }
-    }};
+    }
+    Ok(())
 }
 
-// Complete a new handshake, exchange multi-record data and then resume
-// the same session from a ticket with a fresh pair of connections.
-fn sessions(Arc<ClientConfig> client,Arc<ServerConfig> server,NamedGroup group) {
+// Include both post-handshake tickets in the exchange.
+fn handshake(&mut Session c,&mut Session s) -> Result<(),rustv_tls::Error> {
+    for _ in 0..8 {
+        transfer(c,s)?;
+        transfer(s,c)?;
+        if !c.is_handshaking() && !s.is_handshaking() && !c.wants_write() && !s.wants_write() {
+            return Ok(());
+        }
+    }
+    panic!("unfinished handshake")
+}
+
+// Force a new handshake followed by a resumed one with the exact
+// algorithms under test. Each direction must survive a key change.
+fn sessions(Arc<Config> client,Arc<Config> server,records::Suite suite) {
     for round in 0..2 {
-        let name = "127.0.0.1".try_into().unwrap();
-        let mut c = ClientConnection::new(client.clone(),name).unwrap();
-        let mut s = ServerConnection::new(server.clone()).unwrap();
-        for _ in 0..8 {
-            transfer!(c,s);
-            transfer!(s,c);
-            if !c.is_handshaking() && !s.is_handshaking() && !c.wants_write() && !s.wants_write() { break; }
-        }
-        assert!(!s.is_handshaking() && !c.is_handshaking());
-        if round==0 {
-            assert_eq!(s.negotiated_key_exchange_group().unwrap().name(),group);
-        } else {
-            assert_eq!(s.handshake_kind(),Some(HandshakeKind::Resumed));
-        }
-        let data = vec![round as u8;16385];
-        let mut received = vec![0;data.len()];
-        c.writer().write_all(&data).unwrap();
-        transfer!(c,s);
-        s.reader().read_exact(&mut received).unwrap();
+        let name="127.0.0.1".try_into().unwrap();
+        let mut c=Session::client(client.clone(),name).unwrap();
+        let mut s=Session::server(server.clone()).unwrap();
+        handshake(&mut c,&mut s).unwrap();
+        let expected=Some((suite.version(),suite.id(),round==1));
+        assert_eq!(c.negotiated(),expected);
+        assert_eq!(s.negotiated(),expected);
+        assert_eq!(c.refresh_traffic_keys().is_ok(),suite.version()==0x0304);
+        let data=vec![round as u8;16385];
+        let mut received=vec![0;data.len()];
+        c.write_all(&data).unwrap();
+        transfer(&mut c,&mut s).unwrap();
+        s.read_exact(&mut received).unwrap();
         assert!(received==data);
-        s.writer().write_all(b"done").unwrap();
-        transfer!(s,c);
-        c.reader().read_exact(&mut received[..4]).unwrap();
+        s.write_all(b"done").unwrap();
+        transfer(&mut s,&mut c).unwrap();
+        c.read_exact(&mut received[..4]).unwrap();
         assert_eq!(&received[..4],b"done");
     }
 }
 
-// Select each compatible suite and group explicitly so another provider
-// or a successful fallback cannot satisfy this check.
-fn handshakes(&[u8] ca,&[u8] cert,&[u8] key,SignatureAlgorithm kind) -> usize {
-    let mut count = 0;
-    for suite in ALL_CIPHER_SUITES {
-        if !suite.usable_for_signature_algorithm(kind) { continue; }
-        for group in ALL_KX_GROUPS {
-            if suite.tls13().is_none() &&
-                !matches!(group.name(),NamedGroup::X25519|NamedGroup::secp256r1|NamedGroup::secp384r1) {
-                continue;
-            }
-            let mut provider = aws_lc_rs::default_provider();
-            provider.cipher_suites = vec![*suite];
-            provider.kx_groups = vec![*group];
-            let provider = Arc::new(provider);
-            let mut roots = RootCertStore::empty();
+// Only the configured suite and group are eligible. A successful
+// fallback to other algorithms cannot satisfy the check.
+fn handshakes(&[u8] ca,&[u8] cert,&[u8] key,u8 kind) -> usize {
+    let mut count=0;
+    for suite in records::suites() {
+        if suite.signature()!=0 && suite.signature()!=kind { continue; }
+        for group in kx::groups(true) {
+            if !group.usable(suite.version()) { continue; }
+            let mut roots=RootCertStore::empty();
             roots.add(ca.to_vec().into()).unwrap();
-            let client = ClientConfig::builder_with_provider(provider.clone())
-                .with_protocol_versions(&[suite.version()]).unwrap()
-                .with_root_certificates(roots).with_no_client_auth();
-            let mut server = ServerConfig::builder_with_provider(provider)
-                .with_protocol_versions(&[suite.version()]).unwrap()
-                .with_no_client_auth().with_single_cert(vec![cert.to_vec().into()],
-                    PrivateKeyDer::try_from(key.to_vec()).unwrap()).unwrap();
-            server.ticketer = Ticketer::new().unwrap();
-            sessions(Arc::new(client),Arc::new(server),group.name());
+            let client=Config::client(roots).with_algorithms(&[suite.id()],&[group.id()]).unwrap();
+            let server=Config::server(vec![cert.to_vec().into()],PrivateKeyDer::try_from(key.to_vec()).unwrap(),None)
+                .unwrap().with_algorithms(&[suite.id()],&[group.id()]).unwrap();
+            sessions(Arc::new(client),Arc::new(server),suite);
             count+=2;
         }
     }
     count
+}
+
+// Changing the configuration may neither reuse a cached identity for a
+// different peer nor avoid authentication after a server replacement.
+fn changes(&[u8] ca) {
+    let roots=||{
+        let mut roots=RootCertStore::empty();
+        roots.add(ca.to_vec().into()).unwrap();
+        roots
+    };
+    let server=|name:&str|{
+        let cert=std::fs::read(format!("{name}.der")).unwrap();
+        let key=std::fs::read(format!("{name}-key.der")).unwrap();
+        Arc::new(Config::server(vec![cert.into()],PrivateKeyDer::try_from(key).unwrap(),None).unwrap())
+    };
+    let mut config=Arc::new(Config::client(roots()));
+    let mut serving=server("rsa");
+    let open=|client:&Arc<Config>,remote:&Arc<Config>,name:&'static str|{
+        let mut c=Session::client(client.clone(),name.try_into().unwrap()).unwrap();
+        let mut s=Session::server(remote.clone()).unwrap();
+        handshake(&mut c,&mut s).map(|_|c)
+    };
+    let ip="127.0.0.1";
+    assert!(!open(&config,&serving,ip).unwrap().negotiated().unwrap().2);
+    assert!(open(&config,&serving,ip).unwrap().negotiated().unwrap().2);
+    assert!(open(&config,&serving,"invalid.test").is_err());
+    serving=server("ec");
+    let replaced=open(&config,&serving,ip).unwrap();
+    assert!(!replaced.negotiated().unwrap().2);
+    assert!(replaced.peer_certificates().unwrap()[0].as_ref()==std::fs::read("ec.der").unwrap());
+    drop(replaced);
+    let unknown=Arc::new(Config::client(RootCertStore::empty()));
+    assert!(open(&unknown,&serving,ip).is_err());
+    config=Arc::new(Arc::try_unwrap(config).ok().unwrap().with_protocols(vec![b"h2".to_vec()]).unwrap());
+    assert!(!open(&config,&serving,ip).unwrap().negotiated().unwrap().2);
+    let mut c=Session::client(config.clone(),ip.try_into().unwrap()).unwrap();
+    let mut s=Session::server(serving).unwrap();
+    handshake(&mut c,&mut s).unwrap();
+    c.write_all(b"tamper").unwrap();
+    let mut packet=vec![];
+    while c.wants_write() { c.write_tls(&mut packet).unwrap(); }
+    *packet.last_mut().unwrap()^=1;
+    s.read_tls(&mut &packet[..]).unwrap();
+    assert!(s.process_new_packets().is_err() && s.process_new_packets().is_err());
+    assert!(s.read(&mut [0]).is_err() && s.write(b"x").is_err());
+    assert!(s.peer_certificates().is_none());
+}
+
+// Independent SHA-256 commitments computed using Python cryptography
+// AESGCM and ChaCha20Poly1305. The key is the suite's low byte repeated
+// and the IV is its high byte repeated. Use the sequence as explicit IV
+// for TLS 1.2 AES-GCM. All other suites XOR it into the last eight bytes.
+fn record_vectors() {
+    use aws_lc_rs::digest::{Context,SHA256};
+    for suite in records::suites() {
+        let expected=match suite.id() {
+            0x1302=>"22711f049c23f287abcb17fcd7dd9ca001b97ee631ac9feffd5a63947de3f5e4",
+            0x1301=>"13a735c63dbd23b2d5c5ae8266e422156833d4e8ed4760624e102f6c75951da1",
+            0x1303=>"61cfb0c481b31dba69027458f5ec8653c173d298ead8646e97eddb8845accf3e",
+            0xc02c=>"5e9108330de3efdf1093a1fbd1231d53d4c32390e926b47cfce3e5fe5acfe32d",
+            0xc02b=>"05b5d7cf223b9d9c4206601e8d879365806bdfafdf8d2624d542ed44476d708c",
+            0xcca9=>"61f0ea379a2275fbc2b1f99c6459c9e6936b1c4adc86369704c825d62c80017d",
+            0xc030=>"34219b4238c44157a9ba0226ea9622a597048a49a27df0fdad8c6862a9c9dab8",
+            0xc02f=>"1588607360123be37aa81e10bd6889eaab25e151a4478840c1a614531b414672",
+            0xcca8=>"7761b3bc2b0bd11992ffea681bbde87f22c1b3aacc5e363702c0a54893dcd83d",
+            _=>panic!("missing cipher vector"),
+        };
+        let key=vec![suite.id() as u8;suite.key_size()];
+        let fixed=vec![(suite.id()>>8) as u8;suite.iv_size()];
+        let mut seal=suite.sealer(&key,&fixed).unwrap();
+        let mut open=suite.opener(&key,&fixed).unwrap();
+        let mut hash=Context::new(&SHA256);
+        for i in 0..=256 {
+            let data=vec![i as u8;64*i];
+            let kind=if i%2==0 { 23 } else { 22 };
+            let frame=seal.seal(kind,&data).unwrap();
+            hash.update(&frame);
+            let (wire,plain)=open.open(&frame).unwrap();
+            assert!(wire==kind && plain==data);
+        }
+        let result:String=hash.finish().as_ref().iter().map(|b|format!("{b:02x}")).collect();
+        assert_eq!(result,expected);
+    }
 }
 
 // Reuse each HPKE context with new nonce positions.
@@ -105,10 +180,11 @@ fn hpke() {
 
 // Connect independently implemented senders and receivers in both
 // directions, binding each role to the same ordered IANA profile.
+#[cfg(reference_tls)]
 fn interoperate() {
     use ::aws_lc_rs::hpke as local;
     use rustls::crypto::hpke as reference;
-    let other=aws_lc_rs::hpke::ALL_SUPPORTED_SUITES;
+    let other=rustls::crypto::aws_lc_rs::hpke::ALL_SUPPORTED_SUITES;
     assert_eq!(local::ALL_SUPPORTED_SUITES.len(),other.len());
     for (local,peer) in local::ALL_SUPPORTED_SUITES.iter().zip(other) {
         assert_eq!(format!("{:?}",local.suite()),format!("{:?}",peer.suite()));
@@ -131,11 +207,12 @@ fn interoperate() {
 
 // Compare the negotiated wire ids and both directions of every exchange.
 // Never put a shared secret into an assertion's diagnostic output.
+#[cfg(reference_tls)]
 fn exchange_groups() {
     use ::aws_lc_rs::kx;
     let groups=kx::groups(true);
     assert_eq!(groups.len(),ALL_KX_GROUPS.len());
-    for (all,peers) in [(true,ALL_KX_GROUPS),(false,aws_lc_rs::DEFAULT_KX_GROUPS)] {
+    for (all,peers) in [(true,ALL_KX_GROUPS),(false,rustls::crypto::aws_lc_rs::DEFAULT_KX_GROUPS)] {
         let ids=kx::groups(all).iter().map(|g|g.id()).collect::<Vec<_>>();
         assert_eq!(ids,peers.iter().map(|g|u16::from(g.name())).collect::<Vec<_>>());
     }
@@ -168,6 +245,7 @@ fn exchange_groups() {
 
 // Compare public provider interfaces wherever Rustls accepts an imported
 // 32-byte key. The standalone provider tests also cover AES-128.
+#[cfg(reference_tls)]
 fn cross_records() {
     use ::aws_lc_rs::records;
     use rustls::{ContentType,ProtocolVersion,SupportedCipherSuite};
@@ -211,14 +289,20 @@ fn cross_records() {
 // The peer helper creates a local CA and independent RSA and ECDSA identities.
 fn main() {
     let ca = std::fs::read("ca.der").unwrap();
-    for (prefix,kind) in [("rsa",SignatureAlgorithm::RSA),("ec",SignatureAlgorithm::ECDSA)] {
+    for (prefix,kind) in [("rsa",1),("ec",3)] {
         let cert = std::fs::read(format!("{prefix}.der")).unwrap();
         let key = std::fs::read(format!("{prefix}-key.der")).unwrap();
         assert_eq!(handshakes(&ca,&cert,&key,kind),66);
     }
     hpke();
-    exchange_groups();
-    cross_records();
-    interoperate();
-    println!("132 TLS handshakes, 8 exchange groups, 12 HPKE suites, 3084 records and 6168 cross-provider messages passed");
+    changes(&ca);
+    record_vectors();
+    println!("132 TLS handshakes, 8 exchange groups, 12 HPKE suites and 2313 reference records passed");
+    #[cfg(reference_tls)]
+    {
+        exchange_groups();
+        cross_records();
+        interoperate();
+        println!("3084 records and 6168 HPKE messages exchanged with the reference provider");
+    }
 }

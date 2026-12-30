@@ -10,7 +10,7 @@ use crate::http_stream as codec;
 #[cfg(rustv_service_sdk)]
 use crate::tls_client::ServerName;
 #[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
-use rustls::pki_types::ServerName;
+use rustv_tls::pki_types::ServerName;
 use std::{
     collections::VecDeque,
     future::poll_fn,
@@ -57,29 +57,24 @@ mod platform {
 
 // Cache a provider and trust configuration private to this HTTP client.
 #[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
-fn connector() -> result<Arc<rustls::ClientConfig>, text> {
-    static CLIENT: OnceLock<result<Arc<rustls::ClientConfig>, text>> = OnceLock::new();
+fn connector() -> result<Arc<rustv_tls::Config>, text> {
+    static CLIENT: OnceLock<result<Arc<rustv_tls::Config>, text>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
             // Select the same platform trust policy on full and portable hosts.
-            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-            let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
-                .with_safe_default_protocol_versions().map_err(|e| e.to_string())?;
             #[cfg(all(unix,not(any(target_vendor = "apple",target_os = "android",target_arch = "wasm32"))))]
-            let trusted = builder.with_root_certificates(crate::tls_client::system_roots()?);
+            let trusted = rustv_tls::Config::client(crate::tls_client::system_roots()?);
             #[cfg(any(windows,target_vendor = "apple",target_os = "android"))]
-            let trusted = builder.dangerous()
-                .with_custom_certificate_verifier(Arc::new(platform::Verifier(provider)));
+            let trusted = rustv_tls::Config::platform(Arc::new(platform::Verifier));
             #[cfg(all(target_arch = "wasm32",not(any(windows,target_vendor = "apple",target_os = "android"))))]
-            let trusted = builder.with_root_certificates(crate::tls_client::web_roots()?);
+            let trusted = rustv_tls::Config::client(crate::tls_client::web_roots()?);
             #[cfg(not(any(unix,windows,target_vendor = "apple",target_os = "android",target_arch = "wasm32")))]
             let trusted = {
-                let roots: result<rustls::RootCertStore, text> =
+                let roots: result<rustv_tls::RootCertStore, text> =
                     err("HTTPS system trust is unavailable on this platform".into());
-                builder.with_root_certificates(roots?)
+                rustv_tls::Config::client(roots?)
             };
-            let mut config = trusted.with_no_client_auth();
-            config.alpn_protocols = list![b"http/1.1".to_vec()];
+            let config = trusted.with_protocols(list![b"http/1.1".to_vec()]).map_err(|e| e.to_string())?;
             ok(Arc::new(config))
         })
         .clone()

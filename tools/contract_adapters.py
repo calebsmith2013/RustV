@@ -58,6 +58,9 @@ FLOAT_TEXT = "stdlib.float_text"
 BYTE_MATCHES = "stdlib.byte_matches"
 INTEGER_TEXT = "stdlib.integer_text"
 ONCE_VALUE = "stdlib.once_value"
+SESSIONS = "stdlib.tls_sessions"
+SESSION_POLICY = tuple(sorted(p for p in contract_coverage.docs_api.sdk_packages.CORE_PATHS.values()
+                              if p.startswith("core/net/session_")))
 CERTIFICATES = "stdlib.certificate_checks"
 CERT_POLICY = ("core/time/civil_calendar.rv",
                *sorted(p for p in contract_coverage.docs_api.sdk_packages.CORE_PATHS.values()
@@ -149,6 +152,7 @@ DEVICES = {
     BYTE_MATCHES: "byte_matches_device",
     INTEGER_TEXT: "integer_text_device",
     ONCE_VALUE: "once_value_device",
+    SESSIONS: "session_device",
     CERTIFICATES: "certificate_device",
     TLS_PROVIDER: "tls_provider_device",
     TLS_COMPARE: "tls_compare_device",
@@ -210,6 +214,7 @@ HOST = {
     BYTE_MATCHES: "tests/contracts/byte_matches_fixture.rv",
     INTEGER_TEXT: "tests/contracts/integer_text_fixture.rv",
     ONCE_VALUE: "tests/contracts/once_value_fixture.rv",
+    SESSIONS: "tests/contracts/session_fixture.rv",
     CERTIFICATES: "tests/contracts/certificate_fixture.rv",
     TLS_PROVIDER: "tests/contracts/tls_provider_fixture.rv",
     TLS_COMPARE: "tests/contracts/tls_compare_fixture.rv",
@@ -337,6 +342,8 @@ SOURCES = {
     BYTE_MATCHES: {"memchr.rs": "stdlib/byte_matches/lib.rv"},
     INTEGER_TEXT: {"itoa.rs": "stdlib/integer_text/lib.rv"},
     ONCE_VALUE: {"once_cell.rs": "stdlib/once_value/lib.rv"},
+    SESSIONS: {stem + ".rs": path for stem, path in contract_coverage.docs_api.sdk_packages.PACKAGE_SUPPORT.items()
+               if path.startswith("stdlib/tls_sessions/")},
     CERTIFICATES: {stem + ".rs": path for stem, path in contract_coverage.docs_api.sdk_packages.PACKAGE_SUPPORT.items()
                    if path.startswith("stdlib/certificate_checks/")},
     TLS_PROVIDER: {stem + ".rs": path for stem, path in contract_coverage.docs_api.sdk_packages.PACKAGE_SUPPORT.items()
@@ -423,6 +430,8 @@ def files(name):
             paths.update((PROVIDER_IO, "core/net/trust_paths.rv"))
         if name == SYSTEM_SQLITE:
             paths.add(SQLITE_DRIVER)
+        if name == SESSIONS:
+            paths.update(SESSION_POLICY)
         if name == CERTIFICATES:
             paths.update((*CERT_POLICY, "core/net/distrusted_spki.bin", *CERT_DATA))
         if name == TLS_PROVIDER:
@@ -657,6 +666,9 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["RUSTV_CORE_DIR"] = str(work)
         (work / "socket_io.rs").write_text(lower(PROVIDER_IO), encoding="utf-8")
         run(driver, "emit-sync", "--inline", root / "core/net/trust_paths.rv", "-o", "trust_paths.rs")
+    if name == SESSIONS:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", "--inline", *(root / p for p in SESSION_POLICY), "-o", "tls_session.rs")
     if name == CERTIFICATES:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", *(root / p for p in CERT_POLICY), "-o", "cert_policy.rs")
@@ -1172,13 +1184,15 @@ def build(work, root, driver, suite, timeout, env, measured):
         if name == JSON_HOST:
             features.extend(("--cfg", 'feature="full"', *flags))
         if name == PLATFORM:
-            features.extend(("--extern", f"rustls={dependency(sdk, 'rustls')}"))
-        if name == CERTIFICATES:
+            features.extend(("--extern", f"rustv_tls={dependency(sdk, 'rustv_tls')}"))
+        if name in (CERTIFICATES, SESSIONS):
             features.extend(("-Funsafe-code", "--extern", f"aws_lc_rs={dependency(sdk, 'aws_lc_rs')}",
                              "--extern", f"pki_types={dependency(sdk, 'rustls_pki_types')}"))
+        if name == SESSIONS:
+            features.extend(("--extern", f"webpki={dependency(sdk, 'webpki')}"))
         if name in (AWS_LC, PKI, TLS_COMPARE, TLS_PROVIDER):
             features.extend(("--extern", f"aws_lc_sys={dependency(sdk, 'aws_lc_sys')}"))
-        if name in (PKI, TLS_PROVIDER):
+        if name in (PKI, TLS_PROVIDER, SESSIONS):
             features.extend(("--extern", f"zeroize={dependency(sdk, 'zeroize')}"))
         if name == SYSTEM_SQLITE:
             from ctypes.util import find_library

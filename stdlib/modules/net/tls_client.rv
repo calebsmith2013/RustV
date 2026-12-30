@@ -1,8 +1,8 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Shared async socket primitives for RustV TLS. rustls owns all
+// Shared async socket primitives for RustV TLS. rustv_tls owns all
 // protocol state, peer authentication, keys, records and byte buffers.
-use rustls::{pki_types::ServerName, ClientConfig, ClientConnection};
+use rustv_tls::{pki_types::ServerName, Config, Session};
 use std::{
     future::poll_fn,
     io::{self, IoSlice, Read, Write},
@@ -23,12 +23,12 @@ use policy::{rv__Event as Event, rv__Request as Request, rv__Step as Step};
 // Borrow the exact DER fields for the pinned TLS anchors. The RustV
 // loader validates the complete table before constructing a store.
 #[cfg(any(not(rustv_http_component),target_arch = "wasm32"))]
-pub(crate) fn web_roots() -> result<rustls::RootCertStore, text> {
-    use rustls::pki_types::{Der, TrustAnchor};
+pub(crate) fn web_roots() -> result<rustv_tls::RootCertStore, text> {
+    use rustv_tls::pki_types::{Der, TrustAnchor};
     static TABLE: std::sync::OnceLock<Arc<[u8]>> = std::sync::OnceLock::new();
     let table = TABLE.get_or_init(policy::rv__web_roots);
     let spans = policy::rv__root_spans(table.clone())?;
-    let mut store = rustls::RootCertStore::empty();
+    let mut store = rustv_tls::RootCertStore::empty();
     for span in spans.as_slice() {
         let subject = span.p_subject as usize;
         let key = span.p_key as usize;
@@ -44,12 +44,12 @@ pub(crate) fn web_roots() -> result<rustls::RootCertStore, text> {
     ok(store)
 }
 
-// Read only the paths selected by RustV. Rustls decodes PEM and validates
+// Read only the paths selected by RustV. RustV decodes PEM and validates
 // the anchors, peer chain, server name and handshake signatures.
 #[cfg(all(unix,not(any(target_vendor = "apple",target_os = "android",target_arch = "wasm32"))))]
 #[cfg(any(feature = "full",rustv_http_component))]
-pub(crate) fn system_roots() -> result<rustls::RootCertStore, text> {
-    use rustls::pki_types::{pem::PemObject, CertificateDer};
+pub(crate) fn system_roots() -> result<rustv_tls::RootCertStore, text> {
+    use rustv_tls::pki_types::{pem::PemObject, CertificateDer};
     use std::{env, fs, os::unix::fs::MetadataExt, path::PathBuf};
     use policy::RvList;
     let bundle = env::var_os("SSL_CERT_FILE").map(PathBuf::from);
@@ -64,7 +64,7 @@ pub(crate) fn system_roots() -> result<rustls::RootCertStore, text> {
             .map(|meta| (meta.dev(), meta.ino())),
         |path| RvList::new(CertificateDer::pem_file_iter(path).into_iter().flatten()
             .filter_map(|cert| cert.ok().map(|der| Arc::from(der.as_ref()))).collect()));
-    let mut store = rustls::RootCertStore::empty();
+    let mut store = rustv_tls::RootCertStore::empty();
     store.add_parsable_certificates(records.as_slice().iter()
         .map(|der| CertificateDer::from(der.as_ref())));
     if store.is_empty() {
@@ -74,7 +74,7 @@ pub(crate) fn system_roots() -> result<rustls::RootCertStore, text> {
 }
 
 // A Pending operation already registered its waker. Represent it as
-// WouldBlock only for the duration of the synchronous rustls call.
+// WouldBlock only for the duration of the synchronous TLS call.
 struct Socket<'a, 'b, T>(&'a mut T, &'a mut Context<'b>);
 
 // Keep a pending transport's registered waker and report WouldBlock to the TLS engine.
@@ -113,31 +113,31 @@ impl<T: AsyncWrite + Unpin> Write for Socket<'_, '_, T> {
 
 pub(crate) struct Stream<T> {
     T transport,
-    rustls::Connection session,
+    Session session,
     bool closing,
 }
 
-// Switch a framed handshake to ordinary record I/O only after rustls
+// Switch a framed handshake to ordinary record I/O only after RustV
 // verifies the peer and the last handshake bytes have been sent.
 #[cfg(not(rustv_http_component))]
-pub(crate) fn authenticated<T>(ClientConnection session, T transport) -> result<Stream<T>, text> {
+pub(crate) fn authenticated<T>(Session session, T transport) -> result<Stream<T>, text> {
     if session.is_handshaking() || session.wants_write() || is_none(session.peer_certificates()) {
         return err("TLS session was not authenticated".into());
     }
-    ok(Stream { transport, session: rustls::Connection::Client(session), closing: false })
+    ok(Stream { transport, session, closing: false })
 }
 
 // Create a client session and wait for the trusted TLS engine to authenticate the server.
 pub(crate) async fn connect<T: AsyncRead + AsyncWrite + Unpin>(
-    Arc<ClientConfig> config,
+    Arc<Config> config,
     ServerName<'static> name,
     T transport,
 ) -> io::Result<Stream<T>> {
-    let session = ClientConnection::new(config, name)
+    let session = Session::client(config, name)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let mut stream = Stream {
         transport,
-        session: rustls::Connection::Client(session),
+        session,
         closing: false,
     };
     await_rust(poll_fn(|cx| stream.drive(cx, Request::v_Connect, &[], none())))?;
@@ -148,14 +148,14 @@ pub(crate) async fn connect<T: AsyncRead + AsyncWrite + Unpin>(
 // New sessions and verified client connections use the same I/O policy.
 #[cfg(not(rustv_http_component))]
 pub(crate) async fn accept<T: AsyncRead + AsyncWrite + Unpin>(
-    Arc<rustls::ServerConfig> config,
+    Arc<Config> config,
     T transport,
 ) -> io::Result<Stream<T>> {
-    let session = rustls::ServerConnection::new(config)
+    let session = Session::server(config)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let mut stream = Stream {
         transport,
-        session: rustls::Connection::Server(session),
+        session,
         closing: false,
     };
     await_rust(poll_fn(|cx| stream.drive(cx, Request::v_Connect, &[], none())))?;
@@ -210,7 +210,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Stream<T> {
                 Step::v_Take => {
                     let target = output.as_deref_mut().expect("read destination");
                     let size = target.len().min(16 * 1024);
-                    match session.reader().read(&mut target[..size]) {
+                    match session.read(&mut target[..size]) {
                         err(issue) if issue.kind() == io::ErrorKind::WouldBlock => {
                             return ok(Event::v_More);
                         }
@@ -220,7 +220,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Stream<T> {
                     }
                 }
                 Step::v_Queue => {
-                    count = session.writer().write(input)?;
+                    count = session.write(input)?;
                     if count == 0 {
                         return err(io::ErrorKind::WriteZero.into());
                     }

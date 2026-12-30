@@ -1,0 +1,105 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+impl Session {
+    // Retain exactly the suffix not accepted by the underlying writer.
+    pub fn write_tls(&mut self,&mut impl Write socket) -> io::Result<usize> {
+        let (first,last)=self.outgoing.as_slices();
+        let data=if first.is_empty() { last } else { first };
+        let n=socket.write(data)?;
+        if n>data.len() { return Err(io::ErrorKind::InvalidData.into()); }
+        self.outgoing.drain(..n);
+        Ok(n)
+    }
+
+    // Make one transport read. The caller drives both blocking and
+    // nonblocking streams, including retries after Interrupted.
+    pub fn read_tls(&mut self,&mut impl Read socket) -> io::Result<usize> {
+        if let Some(error)=self.failed { return Err(io::Error::new(io::ErrorKind::InvalidData,error)); }
+        if self.closed { return Ok(0); }
+        let have=self.incoming.len();
+        let mut left=(CAPACITY-have).min(FRAGMENT);
+        // A TLS 1.2 closure terminates both directions. Deliver each
+        // application record before reading a subsequent close_notify,
+        // even when both arrived in a single TCP packet.
+        if !self.flow.p_modern && !self.is_handshaking() {
+            let end=if have<5 {5} else {
+                let (_,_,size)=records::header(&self.incoming).map_err(|_|io::ErrorKind::InvalidData)?;
+                5+size
+            };
+            left=left.min(end.saturating_sub(have));
+        }
+        if left==0 { return Err(io::ErrorKind::WouldBlock.into()); }
+        self.incoming.resize(have+left,0);
+        match socket.read(&mut self.incoming[have..]) {
+            Ok(n) if n<=left=>{self.incoming.truncate(have+n); Ok(n)}
+            result=>{
+                self.incoming.truncate(have);
+                Err(result.err().unwrap_or_else(||io::ErrorKind::InvalidData.into()))
+            }
+        }
+    }
+
+    // Deliver a terminal alert once. Even if the transport is retried,
+    // failed sessions must keep returning the original error.
+    pub fn process_new_packets(&mut self) -> Result<&Self,Error> {
+        if let Some(error)=self.failed { return Err(error); }
+        if let Err(code)=self.process() { return Err(self.abort(code)); }
+        Ok(self)
+    }
+
+    // Applications and framed transports can drain queued bytes first.
+    pub fn wants_write(&self) -> bool { !self.outgoing.is_empty() }
+
+    // An empty read is clean only after a peer's authenticated alert.
+    pub fn peer_has_closed(&self) -> bool { self.closed }
+
+    // A framed handshake cannot pass unread application bytes to its peer.
+    pub fn plaintext_bytes_to_read(&self) -> usize { self.plain.len() }
+
+    // Close this direction at most once, after any queued application data.
+    pub fn send_close_notify(&mut self) {
+        if self.closing || self.failed.is_some() { return; }
+        self.closing=true;
+        if let Err(code)=self.queue(21,&[1,0]) { self.abort(code); }
+    }
+
+    // Switch at the next record boundary before a sending key can expire.
+    fn application(&mut self,&[u8] data) -> Checked<()> {
+        if self.sealer.as_ref().ok_or(80u64)?.needs_refresh() {
+            if !self.flow.p_modern { return Err(80); }
+            self.send_update(false)?;
+        }
+        self.queue(23,data)
+    }
+}
+
+impl Read for Session {
+    // Read only complete, authenticated application bytes, in order.
+    fn read(&mut self,&mut [u8] data) -> io::Result<usize> {
+        if let Some(error)=self.failed { return Err(io::Error::new(io::ErrorKind::InvalidData,error)); }
+        if !self.closed && !data.is_empty() && self.plain.is_empty() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.plain.read(data)
+    }
+}
+
+impl Write for Session {
+    // Backpressure is independent of the maximum record size. A partial
+    // write always reports precisely the accepted plaintext prefix.
+    fn write(&mut self,&[u8] data) -> io::Result<usize> {
+        if self.closing || self.failed.is_some() || (self.closed && !self.flow.p_modern) {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        if data.is_empty() { return Ok(0); }
+        let n=data.len().min(FRAGMENT);
+        if self.is_handshaking() || self.outgoing.len()+n+128>CAPACITY {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        if let Err(code)=self.application(&data[..n]) { return Err(io::Error::other(self.abort(code))); }
+        Ok(n)
+    }
+
+    // Pending ciphertext is drained separately by write_tls.
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
