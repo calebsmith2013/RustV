@@ -231,6 +231,10 @@ toolchain. An earlier native build can hide a missing prerequisite.
 
 ## Check native record profiles
 
+Use `python3 tools/contracts.py stdlib.json_serde stdlib.state_files --stage 2`
+for split writes and the indented token state, including empty tagged
+containers. `make check-serde-sdk` checks verbatim raw payloads.
+
 The `stdlib.json_serde` trials check borrowed strings, byte strings,
 keys and raw spans against the caller's actual addresses. Keep the
 original whitespace, escapes and number spelling for `RawValue`. Check

@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Feed snapshots, replays and browser replies to RustV's compact token writer.
+//! Feed snapshots, replays and browser replies to RustV's token writer.
 //! No intermediate record tree or complete output string is built.
 use crate::json_scan::rustv::{self as rv, rv__PageAtom as Atom};
 use serde::{
@@ -11,11 +11,17 @@ use std::io::Write;
 
 // Serialize directly into the destination with compact JSON tokens.
 pub(super) fn write<T: Serialize>(&mut dyn Write out, &T value) -> result<(), text> {
+    write_style(out, value, false)
+}
+
+// Keep field order, numeric precision and raw tokens while indenting.
+pub(super) fn write_style<T: Serialize>(&mut dyn Write out, &T value, bool pretty) -> result<(), text> {
     value
         .serialize(Emit {
             out,
             key: false,
             raw: false,
+            indent: if pretty { 1 } else { 0 },
         })
         .map_err(|e| e.to_string())
 }
@@ -30,6 +36,7 @@ struct Emit<'a> {
     &'a mut dyn Write out,
     bool key,
     bool raw,
+    int indent,
 }
 
 struct Group<'a> {
@@ -52,7 +59,7 @@ impl<'a> Emit<'a> {
             return err(Error::custom("expected raw JSON text"));
         }
         let (state, head) =
-            rv::rv__page_begin(object, tag.map(str::to_owned), self.key).map_err(Error::custom)?;
+            rv::rv__page_open(object, tag.map(str::to_owned), self.key, self.indent).map_err(Error::custom)?;
         send(self.out, ok(head))?;
         ok(Group {
             out: self.out,
@@ -71,6 +78,7 @@ impl Group<'_> {
             out: self.out,
             key,
             raw: false,
+            indent: if state.p_indent == 0 { 0 } else { state.p_indent + 1 },
         })
     }
 
@@ -312,6 +320,7 @@ impl ser::SerializeStruct for Record<'_> {
                     out,
                     key: false,
                     raw: true,
+                    indent: 0,
                 })
             }
             Self::Raw(_) => err(Error::custom("invalid raw JSON field")),

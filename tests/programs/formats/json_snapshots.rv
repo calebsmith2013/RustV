@@ -190,6 +190,9 @@ fn collections() {
     let token: &RawValue = rustv_modules::json::read_borrowed(src).unwrap();
     assert_eq!(token.get().as_bytes(),&src[2..src.len()-2]);
     assert_eq!(token.get().as_ptr(),src[2..].as_ptr());
+    let mut pretty = Vec::new();
+    rustv_modules::json::write_pretty_message(&mut pretty,&(token, [12u32,34])).unwrap();
+    assert_eq!(pretty,format!("[\n  {},\n  [\n    12,\n    34\n  ]\n]",token.get()).as_bytes());
     use rustv_std::{RvBox, RvList, RvMap, RvSet};
     type Items = RvList<RvMap<text, RvBox<RvSet<u32>>>>;
     let raw = br#"[{"labels":[9,3,9],"flags":[1]},[["key",[4,3]]]]"#;

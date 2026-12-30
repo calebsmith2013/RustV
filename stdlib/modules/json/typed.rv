@@ -117,6 +117,16 @@ pub fn write_message<T: serde::Serialize>(
     output::write(target, value)
 }
 
+// Send a record with two-space indentation directly to a host writer.
+#[cfg(feature = "serde-records")]
+#[doc(hidden)]
+pub fn write_pretty_message<T: serde::Serialize>(
+    &mut dyn std::io::Write target,
+    &T value,
+) -> result<(), text> {
+    output::write_style(target, value, true)
+}
+
 // Escape each field or index and join the parts into a JSON pointer.
 pub async fn rv_pointer_text(super::RvList<text> parts) -> text {
     syntax::rv_pointer_text(syntax::RvList::from_shared(parts.into_shared()))

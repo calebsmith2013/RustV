@@ -57,6 +57,12 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 
 ## Optional JSON host
 
+The streaming token writer in `core/json/json_pages.rv` accepts compact
+or indented output. An indent of zero stays compact. Otherwise it counts
+the next child's depth, including an optional variant wrapper. The Serde
+host's `write_pretty_message` preserves declaration order, raw JSON tokens
+and the original numeric precision without collecting an intermediate tree.
+
 `stdlib/modules/json/input.rv` keeps the caller's slice separate from
 the scanner snapshot. The Serde reader may lend the original bytes for an
 unescaped string, key or raw token. Escaped fields use the decoded value.

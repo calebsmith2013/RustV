@@ -364,7 +364,8 @@ FRAGMENTS = {
     "io_read": (("use std error;", "host fn invalid_size("), ("const MAX_BYTES =", None)),
     # Share the writer's field constructors and the reader's value
     # types with the storage tests. File handles stay in the SDK.
-    "json_compact": (("use std text as utf8;", "host fn float_digits("), ("fn _number(", "enum _Compact ")),
+    "json_compact": (("use std text as utf8;", "host fn float_digits("), ("fn _number(", "enum _Compact "),
+                     ("fn _indent_before(", "fn _json_text(")),
     "json_scan": (("struct _Source(", None),),
     "json_raw": (("fn _opening(", "fn raw_array("),),
     "json_typed": (("struct _Read(", "fn _typed_result("), ("fn _typed_open(", "fn _typed_tree("), ("fn _tree_key_number(", None)),

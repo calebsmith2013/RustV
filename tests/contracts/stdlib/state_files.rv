@@ -320,6 +320,35 @@ fn test_json_page_atoms() -> result<unit> {
     })
 }
 
+fn test_json_page_indent() -> result<unit> {
+    trials(|n| {
+        let (name,quoted) = state_word(n);
+        let depth = 1+draw(n,1)%9;
+        let pad = "\n"+text.repeat("  ",depth);
+        let outside = "\n"+text.repeat("  ",depth-1);
+        let (object,head) = _page_open(true,some(name),false,depth)?;
+        test.equal(head,"{"+pad+quoted+": {");
+        test.equal(_page_end(object)?,"}"+outside+"}");
+        let (field,key) = _page_before(object,true)?;
+        test.equal(key,pad+"  ");
+        test.expect(is_err(_page_end(field)),"pretty missing map value");
+        let (entry,colon) = _page_before(field,false)?;
+        test.equal(colon,": ");
+        let (_,more) = _page_before(entry,true)?;
+        test.equal(more,","+key);
+        test.equal(_page_end(entry)?,pad+"}"+outside+"}");
+        let (array,open) = _page_open(false,none(),false,depth)?;
+        test.equal(open,"[");
+        test.equal(_page_end(array)?,"]");
+        let (item,first) = _page_before(array,false)?;
+        test.equal(first,pad);
+        let (_,next) = _page_before(item,false)?;
+        test.equal(next,","+pad);
+        test.equal(_page_end(item)?,outside+"]");
+        ok(())
+    })
+}
+
 fn test_json_page_writer() -> result<unit> {
     trials(|n| {
         let (value,quoted) = state_word(n);

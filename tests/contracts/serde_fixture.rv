@@ -66,6 +66,15 @@ mod host {
         T value, &str expected, int n,
     ) -> result<(), text> {
         let length = expected.len();
+        let pretty = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
+        let mut indented = Vec::new();
+        json::write_pretty_message(&mut indented, &value)?;
+        if indented != pretty { return err(format!("indented {value:?} differs")); }
+        let end = pretty.len()-1;
+        let mut short = vec![0u8;end];
+        if json::write_pretty_message(&mut short.as_mut_slice(), &value).is_ok() || short != pretty[..end] {
+            return err("incorrect partial pretty write".into());
+        }
         for cap in [0, n as usize % length, length - 1, length, length + 1] {
             write(&value, expected, cap)?;
         }

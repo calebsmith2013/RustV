@@ -46,30 +46,54 @@ fn _page_atom(_PageAtom value, bool key) -> result<text> {
     ok(_json_string(token))
 }
 
-copy struct _PageGroup(bool object, bool tagged, bool first, bool pending);
+// Zero indentation selects compact output. Otherwise the state holds the
+// depth of the next child, including any outer variant object.
+copy struct _PageGroup(bool object, bool tagged, bool first, bool pending, int indent);
 
-// Open an array or object and initialize its separator state, rejecting a container as a key.
-fn _page_begin(bool object, option<text> tag, bool key) -> result<(_PageGroup, text)> {
+// Open an array or object, preserving encounter order and raw payloads.
+fn _page_open(bool object, option<text> tag, bool key, mut int indent) -> result<(_PageGroup, text)> {
     if key { return err("key must be a string"); }
     let open = if object { "{" } else { "[" };
     let mut head = open;
-    if let some(name) = tag { head = "{" + _json_string(name) + ":" + open; }
-    ok((_PageGroup(object, is_some(tag), true, false), head))
+    if let some(name) = tag {
+        let field = _json_string(name);
+        if indent == 0 { head = "{" + field + ":" + open; }
+        else {
+            head = "{" + _indent_before(0, indent-1, false, true) + field + ": " + open;
+            indent += 1;
+        }
+    }
+    ok((_PageGroup(object, is_some(tag), true, false, indent), head))
 }
 
-// Check whether a key or value is due and emit the required prefix for the next item.
+// The direct record writer always requests compact separators.
+fn _page_begin(bool object, option<text> tag, bool key) -> result<(_PageGroup, text)> {
+    _page_open(object, tag, key, 0)
+}
+
+// Check whether a key or value is due and emit the required prefix.
 fn _page_before(_PageGroup group, bool key) -> result<(_PageGroup, text)> {
     if key != (group.object && !group.pending) { return err("missing map key or value"); }
-    let prefix = if group.pending { ":" } else if group.first { "" } else { "," };
-    ok((_PageGroup(group.object, group.tagged, false, key), prefix))
+    let prefix = if group.pending {
+        if group.indent == 0 { ":" } else { ": " }
+    } else if group.indent == 0 {
+        if group.first { "" } else { "," }
+    } else {
+        _indent_before(if group.first { 0 } else { 1 }, group.indent-1, false, true)
+    };
+    ok((_PageGroup(group.object, group.tagged, false, key, group.indent), prefix))
 }
 
-// Close a container only after any pending object key has received its value.
+// Empty containers remain on one line, even inside a tagged variant.
 fn _page_end(_PageGroup group) -> result<text> {
     if group.pending { return err("missing map value"); }
-    let close = if group.object { "}" } else { "]" };
-    if group.tagged { return ok(close + "}"); }
-    ok(close)
+    let mut close = if group.object { "}" } else { "]" };
+    if group.indent != 0 && !group.first {
+        close = _indent_before(1, group.indent-1, true, true) + close;
+    }
+    if !group.tagged { return ok(close); }
+    if group.indent >= 2 { close += _indent_before(1, group.indent-2, true, true); }
+    ok(close + "}")
 }
 
 // Borrow the original UTF-8 string, copying at most 8 KiB for quoting.
