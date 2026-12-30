@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A field can include both ordinary nested quotes and the original
+// escaped spelling. The masked and restored strings have equal byte
+// lengths. Only the restored spelling is scanned as an expression.
+use std text as utf8;
+struct FieldText(text masked, text restored, list<int> offsets);
+
+fn field_text(int first, fn(int) -> int read, fn(int,int,bool) -> text slice) -> result<FieldText> {
+    let mut masked="";
+    let mut restored="";
+    let mut offsets=list<int>();
+    let mut at=first;
+    let mut run=first;
+    let mut scalar=first;
+    loop {
+        let c=read(at);
+        if c==256 { return err("unterminated interpolated text"); }
+        if c!=34 && c!=92 {
+            if (c & 192)!=128 { scalar=at; }
+            push(offsets,scalar);
+            at+=1;
+            continue;
+        }
+        text_append(masked,slice(run,at,false));
+        text_append(restored,slice(run,at,true));
+        if c==34 {
+            push(offsets,at);
+            return ok(FieldText(masked,restored,offsets));
+        }
+        let escape=at;
+        let mut state=Escape::Start;
+        at+=1;
+        loop {
+            let next=read(at);
+            state=escape_step(state,if next==256 { 0x110000 } else { next })?;
+            at+=1;
+            if let Escape::Value(point)=state {
+                text_push_codepoint(masked,point);
+                text_push_codepoint(restored,point);
+                while list_len(offsets)<utf8.byte_len(masked) { push(offsets,escape); }
+                break;
+            }
+        }
+        run=at;
+    }
+}
+
+// Keep the cursor separate from the word. Diagnostics on a malformed
+// field use its opening brace or colon even when it emits no token.
+enum FieldWrite { Start(int), Word(text), Literal(int,text), Expression(text,int,list<int>) }
+
+fn field_tokens(FieldText body, fn(int) -> bool escaped, fn(text) -> bytes encode,
+                mut fn(FieldWrite) -> result<bool> write) -> result<unit> {
+    let data=encode(body.masked);
+    let size=utf8.byte_len(body.masked);
+    let mut literal="";
+    let mut at=0;
+    let mut piece=0;
+    while at<size {
+        let ch=byte_at(data,at);
+        if (ch!=123 && ch!=125) || escaped(body.offsets[at]) {
+            at+=1;
+            continue;
+        }
+        text_append(literal,body.masked[piece..at]);
+        if byte_at(data,at+1)==ch && !escaped(body.offsets[at+1]) {
+            text_push_codepoint(literal,ch);
+            at+=2;
+            piece=at;
+            continue;
+        }
+        if literal!="" {
+            let _=write(FieldWrite::Literal(body.offsets[piece],literal))?;
+            literal="";
+        }
+        let _=write(FieldWrite::Start(body.offsets[at]))?;
+        if ch==125 { return err("unmatched } in interpolated text. Write }} for a literal brace"); }
+        let _=write(FieldWrite::Word("@{"))?;
+        at+=1;
+        let some((end,format))=interpolation_end(data,at) else {
+            return err("unclosed field in interpolated text");
+        };
+        let stop=option_unwrap_or(format,end);
+        let source=body.restored[at..stop];
+        if !write(FieldWrite::Expression(source,at,body.offsets))? {
+            return err("expected an expression inside the interpolation braces");
+        }
+        if let some(colon)=format {
+            let _=write(FieldWrite::Start(body.offsets[colon]))?;
+            let (align,tail)=format_parts(body.masked[colon+1..end]);
+            let suffix=format_tail(encode(tail),align!="")?;
+            let _=write(FieldWrite::Word("@:"+align+suffix))?;
+        }
+        let _=write(FieldWrite::Start(body.offsets[end]))?;
+        let _=write(FieldWrite::Word("@}"))?;
+        at=end+1;
+        piece=at;
+    }
+    text_append(literal,body.masked[piece..size]);
+    if literal!="" { let _=write(FieldWrite::Literal(body.offsets[piece],literal))?; }
+    let _=write(FieldWrite::Start(body.offsets[size]))?;
+    let _=write(FieldWrite::Word("@end"))?;
+    ok(())
+}
+
+// The caller lexes the complete outer string first. Lexical errors
+// therefore retain priority over errors in an earlier embedded field.
+enum TextToken { Word(int,text), Prefix(int), Expand(int) }
+fn text_tokens(int depth, int limit, mut fn() -> option<(text,int)> next,
+               fn(int) -> bool quote, mut fn(TextToken) -> result<unit> write) -> result<unit> {
+    loop {
+        let some((word,at))=next() else { break; };
+        if word!="f" || !quote(at+1) {
+            write(TextToken::Word(at,word))?;
+            continue;
+        }
+        write(TextToken::Prefix(at))?;
+        if depth>=limit { return err("interpolated text is nested too deeply"); }
+        let some((literal,start))=next() else { return err("missing interpolated text"); };
+        write(TextToken::Expand(start+1))?;
+    }
+    ok(())
+}

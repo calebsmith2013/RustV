@@ -2,7 +2,9 @@
 //! Both scanners supply the same literal tokens. Expand an adjacent f"..."
 //! into literal pieces and *ordinary expression tokens* here, so the browser,
 //! seed and self-hosted components share escaping and source locations.
-use super::{lex, literals, Result};
+use super::{lex, Result};
+#[cfg(not(rv_scanner))]
+use super::literals;
 use std::borrow::Cow;
 #[cfg(not(rv_scanner))]
 use std::fmt::Write as _;
@@ -137,6 +139,73 @@ pub(super) fn tokens(source: &str, starts: &mut Vec<usize>) -> Result<Vec<String
     scan(source, starts, 0)
 }
 
+#[cfg(rv_scanner)]
+fn scan(source: &str, starts: &mut Vec<usize>, depth: usize) -> Result<Vec<String>> {
+    use super::scanner::{rv_FieldWrite as Field, rv_TextToken as Token, rv_field_text,
+                         rv_field_tokens, rv_text_tokens};
+    let masked = outer(source);
+    let words = lex(&masked, starts)?;
+    if !source.contains("f\"") { return Ok(words); }
+    let mut output = Vec::with_capacity(words.len());
+    let mut input = words.into_iter().zip(std::mem::take(starts));
+    rv_text_tokens(
+        depth as u64, MAX_DEPTH as u64,
+        || input.next().map(|(word, start)| (word, start as u64)),
+        |at| source.as_bytes().get(at as usize) == Some(&b'"'),
+        |token| {
+            match token {
+                Token::v_Word(at, word) => {
+                    starts.push(at as usize);
+                    output.push(word);
+                }
+                Token::v_Prefix(at) => {
+                    starts.push(at as usize);
+                    output.push("@text".into());
+                }
+                Token::v_Expand(first) => {
+                    let body = rv_field_text(
+                        first,
+                        |at| masked.as_bytes().get(at as usize).map_or(256, |&c| u64::from(c)),
+                        |start, end, restore| {
+                            let input = if restore { source } else { &masked };
+                            input[start as usize..end as usize].to_owned()
+                        },
+                    )?;
+                    rv_field_tokens(
+                        body, |at| source.as_bytes()[at as usize] == b'\\',
+                        |word| std::sync::Arc::from(word.as_bytes()),
+                        |item| {
+                            match item {
+                                Field::v_Start(at) => starts.push(at as usize),
+                                Field::v_Word(word) => output.push(word),
+                                Field::v_Literal(at, text) => {
+                                    starts.push(at as usize);
+                                    output.push(format!("{text:?}"));
+                                }
+                                Field::v_Expression(expression, first, locations) => {
+                                    let mut offsets = Vec::new();
+                                    let result = scan(&expression, &mut offsets, depth + 1);
+                                    starts.extend(offsets.into_iter().map(|i| {
+                                        locations.as_slice()[first as usize + i] as usize
+                                    }));
+                                    let words = result?;
+                                    let present = !words.is_empty();
+                                    output.extend(words);
+                                    return Ok(present);
+                                }
+                            }
+                            Ok(true)
+                        },
+                    )?;
+                }
+            }
+            Ok(())
+        },
+    )?;
+    Ok(output)
+}
+
+#[cfg(not(rv_scanner))]
 fn scan(source: &str, starts: &mut Vec<usize>, depth: usize) -> Result<Vec<String>> {
     let masked = outer(source);
     let words = lex(&masked, starts)?;
@@ -163,6 +232,7 @@ fn scan(source: &str, starts: &mut Vec<usize>, depth: usize) -> Result<Vec<Strin
     Ok(output)
 }
 
+#[cfg(not(rv_scanner))]
 fn expand(
     source: &str,
     masked: &str,
@@ -191,8 +261,6 @@ fn expand(
         locations.resize(text.len(), offset);
     }
     let bytes = text.as_bytes();
-    #[cfg(rv_scanner)]
-    let fields: std::sync::Arc<[u8]> = bytes.into();
     let escaped = |i: usize| source.as_bytes()[locations[i]] == b'\\';
     let mut literal = String::new();
     let mut pos = 0;
@@ -221,10 +289,6 @@ fn expand(
         }
         output.push("@{".into());
         pos += 1;
-        #[cfg(rv_scanner)]
-        let bounds = super::scanner::rv_interpolation_end(fields.clone(), pos as u64)
-            .map(|(end, format)| (end as usize, format.map(|at| at as usize)));
-        #[cfg(not(rv_scanner))]
         let bounds = field_end(bytes, pos);
         let (end, format) = bounds.ok_or("unclosed field in interpolated text")?;
         let expression_end = format.unwrap_or(end);
@@ -318,14 +382,9 @@ fn alignment(spec: &str) -> (&str, &str) {
 
 // Only canonical static widths, precisions and numeric styles may reach
 // a Rust format literal. No argument numbers, dynamic widths or nested fields.
+#[cfg(not(rv_scanner))]
 fn format_spec(spec: &str) -> Result<String> {
-    #[cfg(rv_scanner)]
-    let (align, tail) = super::scanner::rv_format_parts(spec.to_owned());
-    #[cfg(not(rv_scanner))]
     let (align, tail) = alignment(spec);
-    #[cfg(rv_scanner)]
-    let body = super::scanner::rv_format_tail(std::sync::Arc::from(tail.as_bytes()), !align.is_empty())?;
-    #[cfg(not(rv_scanner))]
     let body = seed_format_tail(tail, !align.is_empty())?;
     Ok(format!("{align}{body}"))
 }

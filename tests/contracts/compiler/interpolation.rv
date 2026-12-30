@@ -283,3 +283,117 @@ fn test_compiler_interpolated_text() -> result<unit> {
         ok(())
     })
 }
+
+fn test_field_text() -> result<unit> {
+    trials(|n| {
+        let prefix=text.repeat(";",n%8);
+        let start=text.byte_len(prefix);
+        let inner="\"a}:雪"+int_text(n)+"\"";
+        let spaces=text.repeat(" ",text.byte_len(inner));
+        let left=prefix+"α\\u{1f331}{";
+        let actual=left+inner+"}\\n\" tail";
+        let masked=left+spaces+"}\\n\" tail";
+        let body=field_text(start,|i| text_byte_at(masked,i),
+            |a,b,restore| if restore { actual[a..b] } else { masked[a..b] })?;
+        test.equal(body.masked,"α🌱{"+spaces+"}\n");
+        test.equal(body.restored,"α🌱{"+inner+"}\n");
+        let last=text.byte_len(actual)-6;
+        test.equal(list_len(body.offsets),text.byte_len(body.masked)+1);
+        test.equal(body.offsets[..6],[start,start,start+2,start+2,start+2,start+2]);
+        test.equal(body.offsets[6],text.byte_len(left)-1);
+        test.equal(body.offsets[7],text.byte_len(left));
+        test.equal(body.offsets[list_len(body.offsets)-1],last);
+        for (suffix,message) in [("","unterminated interpolated text"),("\\","invalid escape"),
+                                 ("\\q","invalid escape"),("\\u{d800}","invalid Unicode scalar value")] {
+            let raw=prefix+suffix;
+            let err(problem)=field_text(start,|i| text_byte_at(raw,i),|a,b,original| raw[a..b])
+                else { return err("accepted broken field"); };
+            test.equal(problem,message);
+        }
+        ok(())
+    })
+}
+
+fn test_field_tokens() -> result<unit> {
+    trials(|n| {
+        let head="\\u{7b}{{α}} {";
+        let inner="\"α}: "+int_text(n)+"\"";
+        let tail=":04}x\\u{7d}\"";
+        let raw=head+inner+tail;
+        let masked=head+text.repeat(" ",text.byte_len(inner))+tail;
+        let body=field_text(0,|i| text_byte_at(masked,i),
+            |a,b,full| if full { raw[a..b] } else { masked[a..b] })?;
+        let mut words=list<text>();
+        let mut offsets=list<int>();
+        let first=text.byte_len(head);
+        let colon=first+text.byte_len(inner);
+        field_tokens(body,|i| text_byte_at(raw,i)==92,|s| encoding.bytes(s),|part| {
+            match part {
+                FieldWrite::Start(at) { push(offsets,at); }
+                FieldWrite::Word(word) { push(words,word); }
+                FieldWrite::Literal(at,value) { push(words,"="+value); }
+                FieldWrite::Expression(source,at,locations) {
+                    test.equal(locations[at],first);
+                    push(words,source);
+                }
+            }
+            ok(true)
+        })?;
+        test.equal(words,["={{α} ","@{",inner,"@:04","@}","=x}","@end"]);
+        test.equal(offsets,[first-1,colon,colon+3,text.byte_len(raw)-1]);
+        for (value,reason) in [("}","unmatched }"),("{","unclosed field"),
+                               ("{}","expected an expression"),("{a:0z}","interpolation width"),
+                               ("{a:z}","invalid interpolation format")] {
+            let code=int_text(n)+value+"\"";
+            let invalid=field_text(0,|i| text_byte_at(code,i),|a,b,restore| code[a..b])?;
+            let err(problem)=field_tokens(invalid,|i| false,|s| encoding.bytes(s),|part| {
+                if let FieldWrite::Expression(source,at,locations)=part { return ok(source!=""); }
+                ok(true)
+            }) else { return err("accepted malformed interpolation"); };
+            test.expect(text_contains(problem,reason),problem);
+        }
+        let err(issue)=field_tokens(body,|i| text_byte_at(raw,i)==92,|s| encoding.bytes(s),|part| {
+            if let FieldWrite::Expression(source,at,locations)=part { return err("field failed"); }
+            ok(true)
+        }) else { return err("ignored expression failure"); };
+        test.equal(issue,"field failed");
+        let empty=FieldText("{a}","{a}",[0,1,2,3]);
+        field_tokens(empty,|i| false,|s| encoding.bytes(s),|part| ok(true))?;
+        ok(())
+    })
+}
+
+fn test_text_tokens() -> result<unit> {
+    trials(|n| {
+        let offset=n%500;
+        let input=[("f",offset),("first",offset+3),("f",offset+9),("value",offset+10)];
+        let mut i=0;
+        let mut marks=list<int>();
+        let mut words=list<text>();
+        text_tokens(23,24,|| {
+            let item=list_get(input,i);
+            i+=1;
+            item
+        },|at| at==offset+10,|token| {
+            match token {
+                TextToken::Word(at,name) { push(words,name); }
+                TextToken::Prefix(at) { push(marks,at); }
+                TextToken::Expand(at) { push(marks,at); }
+            }
+            ok(())
+        })?;
+        test.equal(words,["f","first"]);
+        test.equal(marks,[offset+9,offset+11]);
+        for (depth,problem) in [(24,"interpolated text is nested too deeply"),
+                                 (0,"missing interpolated text")] {
+            let mut index=0;
+            let err(why)=text_tokens(depth,24,|| {
+                index+=1;
+                if index==1 { some(("f",offset)) } else { none() }
+            },|at| true,|token| ok(())) else { return err("accepted bad stream"); };
+            test.equal(why,problem);
+            test.equal(index,if depth==24 { 1 } else { 2 });
+        }
+        ok(())
+    })
+}

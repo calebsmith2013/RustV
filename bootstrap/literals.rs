@@ -1,4 +1,5 @@
 //! Literal decoding shared by the seed scanner and the RustV scanner.
+#[cfg(not(rv_scanner))]
 use super::Result;
 
 // The scanner consumed the opening quote. Return one escaped Rust string
@@ -13,19 +14,6 @@ pub(super) fn quoted(chars: &mut impl Iterator<Item = char>) -> Result<String> {
             Some('\\') => value.push(escape(chars)?),
             None | Some('\n') => return Err("unterminated string".into()),
             Some(ch) => value.push(ch),
-        }
-    }
-}
-
-#[cfg(rv_scanner)]
-pub(super) fn escape(chars: &mut impl Iterator<Item = char>) -> Result<char> {
-    use super::scanner::{rv_escape_step, rv_Escape};
-    let mut state = rv_Escape::v_Start;
-    loop {
-        let ch = chars.next().map_or(0x110000, u64::from);
-        state = rv_escape_step(state, ch)?;
-        if let rv_Escape::v_Value(code) = state {
-            return char::from_u32(code as u32).ok_or_else(|| "invalid Unicode scalar value".into());
         }
     }
 }

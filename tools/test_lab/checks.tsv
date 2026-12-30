@@ -2635,6 +2635,9 @@ Integrity	compiler.type_hints	test_binding_hint	compiler.solved_hint compiler.bi
 Limits	compiler.type_hints	test_type_rows	compiler.hint_byte compiler.type_rows compiler.type_report	Count source bytes and scalar columns separately in local type reports.
 Integrity	compiler.shapes	test_compiler_shape_scope	compiler.shape_scope compiler.type_views	Preserve view identities and declaration order while resolving imported types.
 Integrity	compiler.named_fields	test_compiler_named_fields	compiler.named_entry compiler.named_fields	Check named constructor order, value positions and early errors for duplicates and base updates.
+Integrity	compiler.interpolation	test_field_text	compiler.field_text	Keep one original source position per decoded byte with both escaped text and hidden Unicode strings
+Input	compiler.interpolation	test_field_tokens	compiler.field_text compiler.field_tokens	Restore quoted expressions and nested positions while validating escaped braces, format suffixes and expression errors
+Limits	compiler.interpolation	test_text_tokens	compiler.text_tokens	Expand only adjacent f prefixes and stop at the nesting limit before consuming the quote
 Integrity	compiler.interpolation	test_compiler_interpolated_text	compiler.format_parts compiler.interpolated_text	Preserve Unicode alignment, evaluation order and type locations and stop at the first failed interpolation read.
 Integrity	compiler.transfers	test_compiler_statement_transfer	compiler.statement_transfer	Keep inherited moves, respect declaration boundaries and allow only final inputs to mutations and local initializers.
 Integrity	compiler.conditionals	test_compiler_conditional_chain	compiler.conditional_chain	Preserve branch coverage, final fallback blocks, missing else errors and counter guards across conditional chains.
