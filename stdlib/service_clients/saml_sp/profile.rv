@@ -98,7 +98,7 @@ fn _keys(_Document doc,_Item descriptor) -> result<list<_Public>> {
         for field in _children(doc,block)? {
             if !_named(field,_DS,"X509Certificate") { continue; }
             let der = _base64(_content(doc,field)?)?;
-            push(keys,_Public(der,key_width(der,b"")?));
+            push(keys,_message_key(der,none())?);
             break;
         }
     }
@@ -200,7 +200,7 @@ fn _redirect(text endpoint,text field,text xml,option<text> relay,option<_Signin
         let bits = if key.width==66 { 512 } else if key.width==48 { 384 } else { 256 };
         let algorithm = if key.width==0 { "rsa-sha" } else { "ecdsa-sha" };
         pairs+="&SigAlg="+urls.segment(_ALG+algorithm+int_text(bits));
-        let proof = sign(key.secret,bits,encoding.bytes(pairs))?;
+        let proof = sign(key.handle,bits,encoding.bytes(pairs))?;
         pairs+="&Signature="+urls.segment(encoding.base64(_wire_proof(proof,key.width)?));
     }
     let sep = if text_contains(endpoint,"?") { "&" } else { "?" };

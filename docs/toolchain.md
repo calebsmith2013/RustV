@@ -1354,7 +1354,7 @@ Run `make check-interop` for an executable test of successful and failed URL par
 
 ## Precompiled SDK packages
 
-For LDAP authentication, bcrypt, HS256 JWT, SAML or SMTP, build the [optional host service clients](../stdlib/service_clients/README.md). Run `make sdk-service-clients` with the OpenSSL 3 development files installed. The packages use the existing SDK dependencies and install into `build/clients-sdk`. No extra Cargo download is needed.
+For LDAP authentication, bcrypt, HS256 JWT, SAML or SMTP, build the [optional host service clients](../stdlib/service_clients/README.md). Run `make sdk-service-clients`. Use the OpenSSL command line for the independent integration tests. The packages use the existing SDK dependencies and install into `build/clients-sdk`. No extra Cargo download is needed.
 
 You can check code using the documented SDK packages before
 installing them. Run `rustv check --fast` for call and argument checks or

@@ -4,7 +4,7 @@ These five host packages provide blocking calls for applications that use direct
 
 ## Build the host SDK
 
-Use the [source build prerequisites](../../docs/toolchain.md) and the OpenSSL 3 development files. Run these commands on the host that will compile the application. On macOS with Homebrew OpenSSL, add the output of `pkg-config --variable=libdir openssl` to `LIBRARY_PATH` before linking.
+Use the [source build prerequisites](../../docs/toolchain.md) and build on the host that will compile the application. The optional clients use the standard SDK's TLS and signature libraries.
 
 ```sh
 make sdk-service-clients
@@ -12,7 +12,7 @@ make check-service-clients
 build/clients-sdk/rustv1 build --sdk-only path/to/application -o application
 ```
 
-All five packages build from the regular host SDK with no additional Cargo downloads. Only SAML signatures require the additional OpenSSL 3 provider. The protocol checks also use the OpenSSL command line and Python's standard library. The separate host SDK lives in `build/clients-sdk`. Use the same Rust toolchain for SDK and application builds. Applications only need the imports they use. Build with `--sdk-only` to reject application Cargo imports. The prebuilt release kits do not include these clients.
+All five packages build from the regular host SDK with no additional Cargo downloads. The loopback tests use the OpenSSL command line and Python's standard library as an independent peer. The separate host SDK lives in `build/clients-sdk`. Use the same Rust toolchain for SDK and application builds. Applications only need the imports they use. Build with `--sdk-only` to reject application Cargo imports. The prebuilt release kits do not include these clients.
 
 The packages are synchronous. Run network and expensive password operations on a worker where blocking would delay other tasks. The [client tests](../../tests/programs/service_clients/clients.rv) exercise every call. The [protocol tests](../../tests/sdk/service_clients.py) use temporary certificates, local processes and loopback sockets.
 

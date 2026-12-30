@@ -2,7 +2,6 @@
 """Build a separate host SDK with offline RustV protocol clients."""
 from pathlib import Path
 import hashlib
-import os
 import shutil
 import subprocess
 import tempfile
@@ -16,42 +15,12 @@ CLIENTS = sorted(path.parent.name for path in SOURCE.glob("*/lib.rv"))
 SDK = BUILD / "clients-sdk"
 
 
-def lower(source, output, transform=None):
-    code = subprocess.check_output([BUILD / "rustv-native", source])
-    if transform:
-        code = transform(source, code.decode("utf-8")).encode("utf-8")
-    if not output.exists() or output.read_bytes() != code:
-        output.write_bytes(code)
-
-
 # Helper sources are not public SDK entry points. Compile them in the same
 # RustV module as their caller, preserving the original source for each probe.
 HELPERS = {"saml_sp": ("xml.rv", "signature.rv", "profile.rv", "verify.rv")}
-ADAPTERS = {
-    "saml_sp": ("rustv_saml_sign", "sign", ("openssl/crypto", "hash/crypto_keys")),
-}
 
 
-def provider(name, target, transform):
-    """Compile just the OpenSSL extensions required by this client."""
-    target.mkdir(parents=True, exist_ok=True)
-    crate, entry, sources = ADAPTERS[name]
-    for part in sources:
-        filename = part.replace("/", "_")
-        lower(ROOT / f"stdlib/modules/{part}.rv", target / f"{filename}.rs")
-    source = target / f"{entry}.rs"
-    lower(SOURCE / name / f"{entry}.rv", source, transform)
-    library = target / f"lib{crate}.rlib"
-    subprocess.run([
-        "rustc", "--edition=2021", "--crate-name", crate, "--crate-type=rlib",
-        "-Dwarnings", "-Copt-level=3", "--extern", f"rustv_std={BUILD / 'librustv_std.rlib'}",
-        "-L", f"dependency={BUILD}", "-L", f"dependency={BUILD / 'stdlib-deps'}",
-        source, "-o", library,
-    ], env=dict(os.environ, RUSTV_CORE_DIR=str(target)), check=True)
-    return library
-
-
-def rustv_package(source, target, transform=None, *, adapter=None):
+def rustv_package(source, target, transform=None):
     """Give ordinary RustV functions the same blocking SDK entry points as host packages."""
     name = source.parent.name
     target.mkdir(parents=True, exist_ok=True)
@@ -76,12 +45,13 @@ def rustv_package(source, target, transform=None, *, adapter=None):
         "}",
     ]
     extra = []
-    if name in ADAPTERS:
-        crate = ADAPTERS[name][0]
-        if adapter is None:
-            adapter = provider(name, target, transform)
-        extra.extend(["--extern", f"{crate}={adapter}"])
-        code.insert(-2, f"    use {crate} as host;")
+    if name == "saml_sp":
+        # Use the same certificate parser and signing handles as the SDK.
+        libraries = [BUILD / line for line in (BUILD / "sdk-deps.list").read_text().splitlines()]
+        provider, = (p for p in libraries if p.name == "libwebpki.rlib" or
+                     (p.name.startswith("libwebpki-") and p.suffix == ".rlib"))
+        extra.extend(["--extern", f"webpki={provider}"])
+        code.insert(-2, "    use webpki::messages as host;")
     for function, params, args, result in rustv_exports(source):
         if not result.startswith("result<") or not result.endswith(">"):
             raise ValueError(f"{name}.{function} must return a result")
@@ -112,11 +82,7 @@ def compile_clients(*, output=BUILD, transform=None):
     folder = (BUILD / "service-clients" if output == BUILD else output) / "rustv"
     artifacts = {}
     for name in CLIENTS:
-        adapter = None
-        if name in ADAPTERS:
-            adapter = provider(name, folder, transform)
-            artifacts[Path("stdlib-deps") / adapter.name] = adapter
-        file = rustv_package(SOURCE / name / "lib.rv", folder, transform, adapter=adapter)
+        file = rustv_package(SOURCE / name / "lib.rv", folder, transform)
         artifacts[Path("packages") / file.name] = file
     return artifacts
 

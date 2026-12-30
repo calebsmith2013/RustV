@@ -20,18 +20,20 @@ SOURCES = frozenset(f"stdlib/service_clients/{name}/lib.rv" for name in CLIENTS)
     "stdlib/service_clients/saml_sp/signature.rv",
     "stdlib/service_clients/saml_sp/profile.rv",
     "stdlib/service_clients/saml_sp/verify.rv",
-    "stdlib/service_clients/saml_sp/sign.rv",
 }
 
 
 def inputs(root):
     """Include shared provider sources, build steps and executable checks in the proof."""
-    for part in ("openssl/crypto", "hash/crypto_keys", "net/net_host", "net/socket_io"):
+    for part in ("net/net_host", "net/socket_io"):
         yield root / f"stdlib/modules/{part}.rv"
     yield root / "core/net/net_tls.rv"
     yield root / "core/net/distrusted_spki.bin"
     yield from (root / "core/net").glob("cert_*.rv")
     yield from (root / "stdlib/tls_sessions").glob("session_*.rv")
+    yield root / "core/net/tls_material.rv"
+    yield from (root / "stdlib/certificate_checks").glob("*.rv")
+    yield from (root / "stdlib/tls_provider").glob("*.rv")
     yield from (root / "tests/programs/service_clients").glob("*.rv")
     for file in ("tests/sdk/service_clients.py", "tests/sdk/service_provider.py", "tools/build_service_clients.py",
                  "tools/contract_services.py", "tools/contract_coverage.py", "bootstrap/native_package.rs"):
@@ -84,8 +86,6 @@ def measure():
         def instrument(source, code):
             file = source.relative_to(ROOT).as_posix()
             names = {name: f"{file}/{name}" for name in coverage.definitions(source)}
-            if source.read_text(encoding="utf-8").startswith("use rust native;"):
-                return coverage.instrument_native(code, names, probe)
             return coverage.instrument(code, names, probe)
 
         libraries = builder.compile_clients(output=root, transform=instrument)

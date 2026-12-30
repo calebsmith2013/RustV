@@ -502,8 +502,13 @@ and exclusive canonicalization, `signature.rv` for reference and signature
 checks, `profile.rv` for metadata and login, and `verify.rv` for POST and
 logout. The verified assertion and the extracted values share one event
 range. Only signing certificates from the configured IdP descriptor
-are trusted. `sign.rv` reuses `stdlib/modules/openssl/crypto.rv` for
-OpenSSL 3 operations. No key material belongs in the snapshot or logs.
+are trusted. `tools/build_service_clients.py` binds `use host` in
+`signature.rv` to the staged `webpki::messages` interface. Keep the
+protocol profile in RustV and reuse the [SDK signature handles](../stdlib/tls_provider/provider_messages.rv).
+No separate client provider is compiled. No private key material belongs
+in the snapshot or logs. Keep the client source inventory in
+`tools/contract_services.py` and assert the absence of client-native
+sources with `python3 tests/sdk/vendor_sources.py`.
 `tests/sdk/service_provider.py` uses only the Python standard library and
 the OpenSSL command line. Run `make check-service-clients` to exercise
 the independent provider, including RSA, EC and key rotation.

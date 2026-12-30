@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Signed XML and Redirect messages share pinned keys and SHA-2 algorithms.
-// All signature operations use the SDK's OpenSSL 3 provider.
+// The SDK owns validated keys. Only the configured certificates grant trust.
 use host;
 use std bytes as buf;
 use std encoding;
@@ -12,19 +12,28 @@ const _ALG = "http://www.w3.org/2001/04/xmldsig-more#";
 const _ENC = "http://www.w3.org/2001/04/xmlenc#";
 const _PROOF = "Invalid service signature";
 
-struct _Public(bytes certificate,int width);
-struct _Signing(bytes certificate,bytes secret,int width);
+struct _Public(host.MessageKey handle,int width);
+struct _Signing(bytes certificate,host.MessageKey handle,int width);
 struct _Algorithm(int bits,bool ec);
 
-// The provider validates DER and identifies the key type. A non-empty
-// secret must be the private key belonging to this specific certificate.
-host fn key_width(bytes der,bytes secret) -> result<int>;
+// Read the subject public key from one complete X.509 certificate.
+host fn subject_key(bytes der) -> result<bytes>;
+// Load the public component and check the private key when one is present.
+host fn message_key(bytes spki,option<bytes> secret) -> result<(host.MessageKey,int)>;
 // Digest the canonicalized bytes using the requested hash width.
 host fn digest(int bits,bytes data) -> result<bytes>;
-// Sign the canonicalized message with the decoded private key.
-host fn sign(bytes der,int bits,bytes data) -> result<bytes>;
-// Verify the signature against the configured certificate and expected widths.
-host fn verified(bytes der,int width,int bits,bytes data,bytes proof) -> result<bool>;
+// Only a signing key can create a new redirect signature.
+host fn sign(host.MessageKey key,int bits,bytes data) -> result<bytes>;
+// Check a message against one key from the trusted descriptor.
+host fn verified(host.MessageKey key,int bits,bytes data,bytes proof) -> result<bool>;
+
+// Bind algorithm selection to a single parsed key. No response can
+// supply or replace this key while the assertion is being checked.
+fn _message_key(bytes der,option<bytes> secret) -> result<_Public> {
+    if buf.len(der)==0 || buf.len(der)>65536 { return err(_PROOF); }
+    let (key,width) = message_key(subject_key(der)?,secret)?;
+    ok(_Public(key,width))
+}
 
 // XML and PEM permit whitespace between base64 digits.
 fn _base64(text value) -> result<bytes> {
@@ -54,7 +63,8 @@ fn _signing(text cert,text key) -> result<option<_Signing>> {
     if utf8.starts_with(utf8.trim(key),"-----BEGIN RSA ") { label="RSA PRIVATE KEY"; }
     if utf8.starts_with(utf8.trim(key),"-----BEGIN EC ") { label="EC PRIVATE KEY"; }
     let secret = _pem(key,label)?;
-    ok(some(_Signing(der,secret,key_width(der,secret)?)))
+    let checked = _message_key(der,some(secret))?;
+    ok(some(_Signing(der,checked.handle,checked.width)))
 }
 
 // Select only named signature methods. Never let a digest URI select
@@ -129,7 +139,7 @@ fn _authenticate(list<_Public> keys,text uri,bytes data,bytes proof) -> result<u
     for key in keys {
         if (key.width!=0)!=method.ec { continue; }
         let ok(encoded) = _der_proof(proof,key.width) else { continue; };
-        if verified(key.certificate,key.width,method.bits,data,encoded)? { return ok(()); }
+        if verified(key.handle,method.bits,data,encoded)? { return ok(()); }
     }
     err(_PROOF)
 }

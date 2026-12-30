@@ -288,7 +288,21 @@ def check_provider(folder, sdk, programs, certificate):
 
     pending, saved = None, None
     idp, sp = Key(folder, certificate, "idp"), Key(folder, certificate, "sp")
+    def traditional(key):
+        # Exercise PKCS#1 and SEC1 as well as the default PKCS#8 format.
+        raw = subprocess.check_output(["openssl", "pkey", "-in", key.key, "-traditional"], text=True)
+        assert raw.startswith("-----BEGIN EC PRIVATE KEY" if key.width else "-----BEGIN RSA PRIVATE KEY")
+        config["key"] = raw
+        login(key)
+        config["key"] = key.key.read_text()
+
+    def trailing(pem):
+        parts = pem.strip().splitlines()
+        body = base64.b64decode("".join(parts[1:-1]), validate=True)
+        return "\n".join([parts[0], b64(body + b"\x00"), parts[-1]])
+
     config = settings(sp, idp)
+    traditional(sp)
     login(sp)
     state = "π" * 40
     bound = json.loads(call("relay", state))
@@ -329,6 +343,14 @@ def check_provider(folder, sdk, programs, certificate):
     call("metadata", invalid=True, acs="http://sp.example.test/receive")
     call("metadata", invalid=True, key="")
     call("metadata", invalid=True, key=idp.key.read_text())
+    call("metadata", invalid=True, key=trailing(sp.key.read_text()))
+    call("metadata", invalid=True, cert=trailing(sp.cert.read_text()))
+    for name, options in [("small", ["-newkey", "rsa:1024"]),
+                          ("other-curve", ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:secp256k1"])]:
+        cert, secret = folder / (name + ".crt"), folder / (name + ".key")
+        subprocess.run(["openssl", "req", "-x509", "-nodes", "-days", "1", "-subj", "/CN=test",
+                        *options, "-out", cert, "-keyout", secret], check=True, stderr=subprocess.PIPE)
+        call("metadata", invalid=True, cert=cert.read_text(), key=secret.read_text())
 
     # SP signing is optional for SSO. The assertion must still be signed.
     config.update(cert="", key="")
@@ -341,7 +363,10 @@ def check_provider(folder, sdk, programs, certificate):
         provider = Key(folder, certificate, "issuer" + str(width), width)
         client_key = Key(folder, certificate, "service" + str(width), width)
         config = settings(client_key, provider)
+        call("metadata", invalid=True, key=provider.key.read_text())
+        traditional(client_key)
         login(client_key)
-        assert finish(response(provider, pending, now)) == now + 5400
+        for bits in (256, 384, 512):
+            assert finish(response(provider, pending, now, bits=bits)) == now + 5400
         logout(provider, client_key, "end")
     print(f"Local SAML passed {calls - rejects} calls and {rejects} rejection checks")
