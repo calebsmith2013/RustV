@@ -1,0 +1,147 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Only opaque handles cross the schedule boundary. The RustV code owns
+// the labels, operation order, transcript selection and key block layout.
+use super::{digest,hkdf,hmac,policy,records::{Opener,Sealer,Suite},tls_prf,Unspecified,Zeroizing};
+use std::sync::Arc;
+type Bytes=Arc<[u8]>;
+
+#[derive(Clone)]
+pub struct Secret(Arc<Zeroizing<Vec<u8>>>);
+pub struct Handshake {
+    pub master:Secret,
+    pub client:Secret,
+    pub server:Secret,
+}
+struct Width(usize);
+impl hkdf::KeyType for Width {
+    // The label and provider always agree on the exact expansion size.
+    fn len(&self) -> usize { self.0 }
+}
+impl Secret {
+    // Cloning a handle shares one allocation which is wiped on final drop.
+    fn new(Zeroizing<Vec<u8>> value) -> Self { Self(Arc::new(value)) }
+
+    // Copy a short-lived result before the provider's borrow expires.
+    fn copy(&[u8] value) -> Self { Self::new(Zeroizing::new(value.to_vec())) }
+
+    // Borrow a proof for transmission or key material for the next operation.
+    pub fn secret_bytes(&self) -> &[u8] { &self.0 }
+
+    // Finished and binder bytes are always checked in the native provider.
+    pub fn verify(&self,&[u8] value) -> Result<(),Unspecified> { hmac::check(&self.0,value) }
+}
+
+impl Suite {
+    // The transcript hash also selects the TLS PRF and hash for HKDF.
+    pub fn transcript(self) -> digest::Context {
+        digest::Context::new(if self.hash_size()==32 { &digest::SHA256 } else { &digest::SHA384 })
+    }
+
+    // Reject mismatched transcript lengths before the first derivation.
+    fn hash(self,&[u8] bytes) -> Result<Bytes,Unspecified> {
+        if bytes.len()!=self.hash_size() { return Err(Unspecified); }
+        Ok(Arc::from(bytes))
+    }
+
+    // Only a TLS 1.3 suite can derive a TLS 1.3 secret.
+    fn width(self) -> Result<u64,Unspecified> {
+        if self.version()!=0x0304 { return Err(Unspecified); }
+        Ok(self.hash_size() as u64)
+    }
+
+    // Map the hash to a provider HKDF descriptor.
+    fn kdf(self) -> hkdf::Algorithm {
+        if self.hash_size()==32 { hkdf::HKDF_SHA256 } else { hkdf::HKDF_SHA384 }
+    }
+
+    // Extract directly into wipeable storage.
+    fn extract(self) -> impl Fn(Secret,Secret)->Option<Secret> {
+        move |salt,input|Some(Secret::new(hkdf::Salt::new(self.kdf(),&salt.0).extract(&input.0).into_material()))
+    }
+
+    // HkdfLabel contains one-byte lengths for the label and context.
+    fn expand(self) -> impl Fn(Secret,Bytes,Bytes,u64)->Option<Secret> {
+        move |seed,label,context,len|{
+            if seed.0.len()!=self.hash_size() { return None; }
+            let prefix=policy::rv__tls13_label(label.clone(),label.len() as u64,context.len() as u64,len)?;
+            let bytes=prefix.into_vec().into_iter().map(|v|v as u8).collect::<Vec<_>>();
+            let info=[bytes.as_slice(),context.as_ref()];
+            let key=hkdf::Prk::new_less_safe(self.kdf(),&seed.0);
+            let mut out=Zeroizing::new(vec![0;len as usize]);
+            key.expand(&info,Width(out.len())).ok()?.fill(&mut out).ok()?;
+            Some(Secret::new(out))
+        }
+    }
+
+    // Authenticate only the prefix ending before the binder list.
+    pub fn binder(self,&Secret psk,&[u8] prefix) -> Result<Secret,Unspecified> {
+        let width=self.width()?;
+        if psk.0.len()!=self.hash_size() { return Err(Unspecified); }
+        let zero=Secret::new(Zeroizing::new(vec![0;self.hash_size()]));
+        let empty=Arc::from(self.transcript().finish().as_ref());
+        let key=policy::rv__tls13_binder(width,zero,psk.clone(),empty,self.extract(),self.expand()).ok_or(Unspecified)?;
+        self.finished(&key,prefix)
+    }
+
+    // Derive the handshake keys and retain the master until the Finished messages.
+    pub fn handshake(self,Option<&Secret> psk,&[u8] shared,&[u8] hello) -> Result<Handshake,Unspecified> {
+        let width=self.width()?;
+        if shared.is_empty() || psk.is_some_and(|p|p.0.len()!=self.hash_size()) { return Err(Unspecified); }
+        let zero=Secret::new(Zeroizing::new(vec![0;self.hash_size()]));
+        let empty=Arc::from(self.transcript().finish().as_ref());
+        let (master,client,server)=policy::rv__tls13_handshake(width,zero.clone(),psk.unwrap_or(&zero).clone(),
+            Secret::copy(shared),empty,self.hash(hello)?,self.extract(),self.expand()).ok_or(Unspecified)?;
+        Ok(Handshake{master,client,server})
+    }
+
+    // The returned handles are in client, server order for both parties.
+    pub fn application(self,&Secret master,&[u8] server_finished) -> Result<(Secret,Secret),Unspecified> {
+        policy::rv__tls13_application(self.width()?,master.clone(),self.hash(server_finished)?,self.expand())
+            .ok_or(Unspecified)
+    }
+
+    // This digest includes the client's Finished as well.
+    pub fn resumption(self,&Secret master,&[u8] client_finished) -> Result<Secret,Unspecified> {
+        policy::rv__tls13_resumption(self.width()?,master.clone(),self.hash(client_finished)?,self.expand())
+            .ok_or(Unspecified)
+    }
+
+    // Bind a ticket to its nonce within the issuing connection.
+    pub fn ticket(self,&Secret seed,&[u8] nonce) -> Result<Secret,Unspecified> {
+        if nonce.len()>255 { return Err(Unspecified); }
+        policy::rv__tls13_ticket(self.width()?,seed.clone(),Arc::from(nonce),self.expand()).ok_or(Unspecified)
+    }
+
+    // Compute the verify_data of a Finished message or resumption binder.
+    pub fn finished(self,&Secret base,&[u8] hash) -> Result<Secret,Unspecified> {
+        let alg=if self.hash_size()==32 { hmac::HMAC_SHA256 } else { hmac::HMAC_SHA384 };
+        policy::rv__tls13_finished(self.width()?,base.clone(),self.hash(hash)?,self.expand(),|key,data|{
+            let tag=hmac::sign(&hmac::Key::new(alg,&key.0),&data);
+            Some(Secret::copy(tag.as_ref()))
+        }).ok_or(Unspecified)
+    }
+
+    // Advance a single traffic secret. The new record key starts at zero.
+    pub fn update(self,&Secret current) -> Result<Secret,Unspecified> {
+        policy::rv__tls13_update(self.width()?,current.clone(),self.expand()).ok_or(Unspecified)
+    }
+
+    // Keep the key and IV together until the new direction is installed.
+    fn traffic(self,&Secret secret) -> Result<(Secret,Secret),Unspecified> {
+        policy::rv__tls13_record_keys(self.0,secret.clone(),self.expand()).ok_or(Unspecified)
+    }
+
+    // Install one outbound traffic key and fixed IV.
+    pub fn sender(self,&Secret secret) -> Result<Sealer,Unspecified> {
+        let (key,iv)=self.traffic(secret)?;
+        self.sealer(&key.0,&iv.0)
+    }
+
+    // Install one inbound traffic key and fixed IV.
+    pub fn receiver(self,&Secret secret) -> Result<Opener,Unspecified> {
+        let (key,iv)=self.traffic(secret)?;
+        self.opener(&key.0,&iv.0)
+    }
+}
+include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_legacy.rs"));

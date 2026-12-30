@@ -1,0 +1,42 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+impl Suite {
+    // TLS 1.2 P_hash is provided by AWS-LC. The RustV schedule orders
+    // the two seed components and determines the output width.
+    fn prf(self) -> impl Fn(Secret,Bytes,Bytes,Bytes,u64)->Option<Secret> {
+        move |secret,label,a,b,len|{
+            let hash=if self.hash_size()==32 { &tls_prf::P_SHA256 } else { &tls_prf::P_SHA384 };
+            let input=tls_prf::Secret::new(hash,&secret.0).ok()?;
+            let seed=super::flatten(&[&a,&b]).ok()?;
+            let result=input.derive(&label,&seed,len as usize).ok()?;
+            Some(Secret::copy(result.as_ref()))
+        }
+    }
+
+    // Supplying the session hash selects the negotiated extended master secret.
+    pub fn master12(self,&[u8] shared,&[u8;32] client,&[u8;32] server,Option<&[u8]> session)
+            -> Result<Secret,Unspecified> {
+        if self.version()!=0x0303 || shared.is_empty() { return Err(Unspecified); }
+        let hash=session.map(|v|self.hash(v)).transpose()?;
+        policy::rv__tls12_master(Secret::copy(shared),Arc::from(&client[..]),Arc::from(&server[..]),
+            hash,self.prf()).ok_or(Unspecified)
+    }
+
+    // Return the outbound key first, followed by the inbound key.
+    pub fn records12(self,bool serving,&Secret master,&[u8;32] client,&[u8;32] server)
+            -> Result<(Sealer,Opener),Unspecified> {
+        if master.0.len()!=48 { return Err(Unspecified); }
+        let (ck,sk,ci,si)=policy::rv__tls12_record_keys(self.0,master.clone(),Arc::from(&client[..]),
+            Arc::from(&server[..]),self.prf(),|block,start,len|{
+                Secret::copy(&block.0[start as usize..(start+len) as usize])
+            }).ok_or(Unspecified)?;
+        if serving { Ok((self.sealer(&sk.0,&si.0)?,self.opener(&ck.0,&ci.0)?)) }
+        else { Ok((self.sealer(&ck.0,&ci.0)?,self.opener(&sk.0,&si.0)?)) }
+    }
+
+    // Authenticate one direction's preceding handshake transcript.
+    pub fn finished12(self,bool server,&Secret master,&[u8] hash) -> Result<Secret,Unspecified> {
+        if self.version()!=0x0303 || master.0.len()!=48 { return Err(Unspecified); }
+        policy::rv__tls12_finished(server,master.clone(),self.hash(hash)?,self.prf()).ok_or(Unspecified)
+    }
+}

@@ -6,7 +6,7 @@ use super::{aead,policy,Unspecified,Zeroizing};
 use aead::{Aad,Nonce,TlsProtocolId};
 
 #[derive(Clone,Copy,Debug,PartialEq)]
-pub struct Suite(policy::rv__TlsSuite);
+pub struct Suite(pub(super) policy::rv__TlsSuite);
 struct State {
     suite:Suite,
     fixed:Zeroizing<[u8;12]>,

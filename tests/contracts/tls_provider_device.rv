@@ -196,6 +196,65 @@ fn record_roundtrip(&[u8] bytes,usize index) {
     }
 }
 
+// These public Finished vectors use independent HMAC, HKDF and TLS 1.2
+// PRF calculations. The shared input is 32 bytes of 0x0d. The first
+// transcript is empty. TLS 1.2 uses EMS, all-zero client random, all-ff
+// server random and the transcript "server" for server Finished.
+fn schedule_roundtrip(usize index) {
+    let suite=records::suites()[index%9];
+    let hash=|body:&[u8]|{
+        let mut ctx=suite.transcript();
+        ctx.update(body);
+        ctx.finish().as_ref().to_vec()
+    };
+    let first=hash(b"");
+    let second=hash(b"server");
+    let third=hash(b"client");
+    let shared=[13;32];
+    let client=[0;32];
+    let server=[255;32];
+    let vector:&[u8]=match suite.id() {
+        0x1302=>&[90,123,7,126,92,213,25,1,95,217,204,171,53,143,107,51,0,16,237,41,83,12,235,233,67,196,215,193,229,147,170,135,193,170,184,183,175,135,145,194,139,206,42,45,69,54,202,106],
+        0x1301|0x1303=>&[62,86,155,195,95,236,103,66,84,227,104,112,80,190,139,13,178,246,214,111,225,216,86,183,61,33,239,144,152,120,238,139],
+        0xc02c|0xc030=>&[90,125,57,9,246,214,18,94,21,254,114,48],
+        0xc02b|0xcca9|0xc02f|0xcca8=>&[139,76,245,215,239,220,40,35,32,177,113,25],
+        _=>unreachable!(),
+    };
+    if suite.version()==0x0304 {
+        let hs=suite.handshake(None,&shared,&first).unwrap();
+        assert!(suite.handshake(None,&[],&first).is_err());
+        assert!(suite.handshake(None,&shared,&first[1..]).is_err());
+        let proof=suite.finished(&hs.server,&first).unwrap();
+        proof.verify(vector).unwrap();
+        assert!(suite.finished(&hs.client,&first).unwrap().verify(vector).is_err());
+        let (c,s)=suite.application(&hs.master,&second).unwrap();
+        let res=suite.resumption(&hs.master,&third).unwrap();
+        assert!(suite.ticket(&res,&[0;256]).is_err());
+        let psk=suite.ticket(&res,&[index as u8]).unwrap();
+        let binder=suite.binder(&psk,&third).unwrap();
+        assert!(suite.binder(&psk,&second).unwrap().verify(binder.secret_bytes()).is_err());
+        let other=suite.handshake(Some(&psk),&shared,&first).unwrap();
+        assert!(suite.finished(&other.server,&first).unwrap().verify(vector).is_err());
+        let updated=suite.update(&c).unwrap();
+        let data=suite.sender(&updated).unwrap().seal(23,b"next").unwrap();
+        assert!(suite.receiver(&s).unwrap().open(&data).is_err());
+        assert!(suite.receiver(&c).unwrap().open(&data).is_err());
+        assert_eq!(suite.receiver(&updated).unwrap().open(&data).unwrap(),(23,b"next".to_vec()));
+        assert!(suite.master12(&shared,&client,&server,None).is_err());
+    } else {
+        let master=suite.master12(&shared,&client,&server,Some(&first)).unwrap();
+        let older=suite.master12(&shared,&client,&server,None).unwrap();
+        suite.finished12(true,&master,&second).unwrap().verify(vector).unwrap();
+        assert!(suite.finished12(false,&master,&second).unwrap().verify(vector).is_err());
+        assert!(suite.finished12(true,&older,&second).unwrap().verify(vector).is_err());
+        let (mut send,mut back)=suite.records12(false,&master,&client,&server).unwrap();
+        let (mut reply,mut read)=suite.records12(true,&master,&client,&server).unwrap();
+        assert_eq!(read.open(&send.seal(23,b"hello").unwrap()).unwrap().1,b"hello");
+        assert_eq!(back.open(&reply.seal(23,b"world").unwrap()).unwrap().1,b"world");
+        assert!(suite.handshake(None,&shared,&first).is_err());
+    }
+}
+
 // Keep the expensive key creation separate from input-dependent verification.
 pub async fn rv_provider_trial(int n) -> result<(),text> {
     let index = n as usize;
@@ -204,6 +263,7 @@ pub async fn rv_provider_trial(int n) -> result<(),text> {
     exchange(index);
     group_roundtrip(index);
     record_roundtrip(&bytes,index);
+    schedule_roundtrip(index);
     hpke_roundtrip(&bytes,index);
     records(&bytes,index);
     signatures(&bytes,index);

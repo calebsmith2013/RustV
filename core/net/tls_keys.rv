@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// TLS key schedules use opaque values for every secret. The adapter
+// owns the native PRF, HKDF and HMAC operations and clears their outputs.
+
+// RFC 8446 section 7.1. Append context bytes after this length-prefixed
+// HkdfLabel. The supported hash functions output at least 32 octets.
+fn _tls13_label(bytes label, int size, int context, int width) -> option<list<int>> {
+    if size==0 || size>249 || context>255 || width==0 || width>65535 { return none(); }
+    let mut out=[width>>8,width&255,size+6];
+    for i in 0..6 { push(out,byte_at(b"tls13 ",i)); }
+    for i in 0..size {
+        let c=byte_at(label,i);
+        if c>=256 { return none(); }
+        push(out,c);
+    }
+    if byte_at(label,size)!=256 { return none(); }
+    push(out,context);
+    some(out)
+}
+
+// TLS 1.3 resumption binders authenticate a truncated ClientHello.
+// The full ClientHello enters the transcript only after this check.
+fn _tls13_binder<T>(int width, T zero, T psk, bytes empty,
+                    fn(T,T) -> option<T> extract,
+                    fn(T,bytes,bytes,int) -> option<T> expand) -> option<T> {
+    let early=extract(zero,psk)?;
+    expand(early,b"res binder",empty,width)
+}
+
+// Both fresh and resumed handshakes require a new key share. Derive
+// both handshake traffic secrets from the hash through ServerHello.
+fn _tls13_handshake<T>(int width, T zero, T psk, T shared, bytes empty, bytes hello,
+                       fn(T,T) -> option<T> extract,
+                       fn(T,bytes,bytes,int) -> option<T> expand) -> option<(T,T,T)> {
+    let early=extract(zero,psk)?;
+    let first=expand(early,b"derived",empty,width)?;
+    let handshake=extract(first,shared)?;
+    let client=expand(handshake,b"c hs traffic",hello,width)?;
+    let server=expand(handshake,b"s hs traffic",hello,width)?;
+    let last=expand(handshake,b"derived",empty,width)?;
+    let master=extract(last,zero)?;
+    some((master,client,server))
+}
+
+// Application keys bind the server's Finished. The resumption master
+// secret waits for the client's Finished, including client authentication.
+fn _tls13_application<T>(int width, T master, bytes finished,
+                        fn(T,bytes,bytes,int) -> option<T> expand) -> option<(T,T)> {
+    let client=expand(master,b"c ap traffic",finished,width)?;
+    let server=expand(master,b"s ap traffic",finished,width)?;
+    some((client,server))
+}
+
+// Release the master secret after both peers have authenticated.
+fn _tls13_resumption<T>(int width, T master, bytes finished,
+                       fn(T,bytes,bytes,int) -> option<T> expand) -> option<T> {
+    expand(master,b"res master",finished,width)
+}
+
+// Each ticket has its own nonce, even within one connection.
+fn _tls13_ticket<T>(int width, T seed, bytes nonce,
+                   fn(T,bytes,bytes,int) -> option<T> expand) -> option<T> {
+    expand(seed,b"resumption",nonce,width)
+}
+
+// The same Finished calculation covers binders and both endpoint roles.
+fn _tls13_finished<T>(int width, T base, bytes transcript,
+                     fn(T,bytes,bytes,int) -> option<T> expand,
+                     fn(T,bytes) -> option<T> mac) -> option<T> {
+    let key=expand(base,b"finished",b"",width)?;
+    mac(key,transcript)
+}
+
+// KeyUpdate changes only the direction which sent it.
+fn _tls13_update<T>(int width, T current, fn(T,bytes,bytes,int) -> option<T> expand) -> option<T> {
+    expand(current,b"traffic upd",b"",width)
+}
+
+// Keys and IVs are derived separately from the same generation.
+fn _tls13_record_keys<T>(_TlsSuite suite, T traffic, fn(T,bytes,bytes,int) -> option<T> expand)
+        -> option<(T,T)> {
+    if suite.version!=0x0304 { return none(); }
+    let key=expand(traffic,b"key",b"",suite.key)?;
+    let iv=expand(traffic,b"iv",b"",12)?;
+    some((key,iv))
+}
+
+// The RFC 7627 session hash covers the handshake through ClientKeyExchange.
+// The original TLS 1.2 seed places the client random first.
+fn _tls12_master<T>(T shared, bytes client, bytes server, option<bytes> session,
+                   fn(T,bytes,bytes,bytes,int) -> option<T> prf) -> option<T> {
+    if let some(digest)=session { return prf(shared,b"extended master secret",digest,b"",48); }
+    prf(shared,b"master secret",client,server,48)
+}
+
+// Key expansion reverses the two randoms. These AEAD suites need no
+// separate MAC keys. The GCM explicit nonce is supplied per record.
+fn _tls12_record_keys<T>(_TlsSuite suite, T master, bytes client, bytes server,
+                        fn(T,bytes,bytes,bytes,int) -> option<T> prf,
+                        fn(T,int,int) -> T part) -> option<(T,T,T,T)> {
+    if suite.version!=0x0303 { return none(); }
+    let key=suite.key;
+    let iv=12-suite.explicit_iv;
+    let block=prf(master,b"key expansion",server,client,2*(key+iv))?;
+    some((part(block,0,key),part(block,key,key),part(block,2*key,iv),part(block,2*key+iv,iv)))
+}
+
+// Finished verification covers the transcript immediately preceding
+// the sender's own Finished message, with its direction-specific label.
+fn _tls12_finished<T>(bool server, T master, bytes transcript,
+                     fn(T,bytes,bytes,bytes,int) -> option<T> prf) -> option<T> {
+    let label=if server { b"server finished" } else { b"client finished" };
+    prf(master,label,transcript,b"",12)
+}

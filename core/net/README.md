@@ -19,6 +19,9 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 [`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`tls_material.rv`](tls_material.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
+[Traffic key schedules](tls_keys.rv) work with opaque provider handles
+for the TLS 1.2 PRF and TLS 1.3 HKDF.
+
 [TLS record policy](tls_frames.rv) checks frame lengths, builds associated
 data, and reads the inner content type after authentication.
 

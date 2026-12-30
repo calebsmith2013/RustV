@@ -151,3 +151,8 @@ pub mod kx {
 pub mod records {
     include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_frames.rs"));
 }
+
+#[forbid(unsafe_code)]
+pub mod schedule {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_schedule.rs"));
+}

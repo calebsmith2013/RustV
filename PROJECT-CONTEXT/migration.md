@@ -265,6 +265,11 @@ The new `records` adapter keeps distinct, non-cloneable opening and
 sealing keys. `core/net/tls_frames.rv` sets record ceilings and builds
 associated data. A sender must reserve a final record to rekey or close.
 The handshake must still reject application data before authentication.
+`core/net/tls_keys.rv` selects the labels and order for both versions.
+Hash through ServerHello for TLS 1.3 handshake keys, through server
+Finished for application keys and through client Finished for resumption.
+Keep Finished and binder comparisons inside the provider. Check the
+advertised ticket hash and the selected cipher before resumption.
 The source pin is in `tools/repack_aws_lc.py`. To reproduce the native
 archive see `stdlib/vendor/README.md`. The archive keeps the generated
 universal ABI and x64 Windows objects paired with the prefixed C sources.

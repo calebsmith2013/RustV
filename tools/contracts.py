@@ -225,7 +225,7 @@ TARGET_SOURCES = {
     "stdlib.shared_signals": ("shared_signals",),
     "stdlib.shared_stream": ("shared_stream",),
     "stdlib.cert_policy": tuple(Path(path).stem for path in contract_adapters.CERT_POLICY[1:]),
-    "stdlib.tls_material": ("tls_material", "hpke_schedule", "tls_groups", "tls_frames"),
+    "stdlib.tls_material": ("tls_material", "hpke_schedule", "tls_groups", "tls_frames", "tls_keys"),
     "stdlib.pin_fields": ("pin_fields",),
     "stdlib.identifier_ranges": ("identifier_ranges",),
     "stdlib.async_entry": ("async_entry",),

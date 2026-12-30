@@ -83,8 +83,12 @@ pub fn sign(&Key key,&[u8] message) -> Tag {
 // Validate the public length before the provider's constant-time comparison.
 pub fn verify(&Key key,&[u8] message,&[u8] tag) -> Result<(),Unspecified> {
     let expected = sign(key,message);
-    let bytes = expected.as_ref();
-    if tag.len()!=bytes.len() { return Err(Unspecified); }
+    check(expected.as_ref(),tag)
+}
+
+// Validate Finished and binder bytes without an early return on content.
+pub(super) fn check(&[u8] bytes,&[u8] tag) -> Result<(),Unspecified> {
+    if tag.len()!=bytes.len() || tag.is_empty() { return Err(Unspecified); }
     let differs = unsafe {
         sys::CRYPTO_memcmp(bytes.as_ptr().cast(),tag.as_ptr().cast(),bytes.len())
     };
