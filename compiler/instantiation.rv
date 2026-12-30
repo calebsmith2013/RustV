@@ -2,14 +2,12 @@
 // Parameter references use the caller's graph IDs. Keep common argument
 // lists inline, including the three positions of a reducer function.
 eq enum InstanceParts { Empty, One(int), Pair(int,int), Triple(int,int,int), Many(list<int>) }
-enum InstanceSource {
-    Unknown, Atom, Fresh, Parameter(int), Associated(int), Fields(int), Alias(int,int,option<int>)
-}
+enum InstanceSource { Unknown, Record, Alias(int,TypeShape) }
 eq enum InstanceStep {
-    Atom, Fresh, Project(int), Resolve(int), Substitute(int,InstanceParts),
-    Construct(InstanceParts), Expand
+    Atom(text), Fresh, Project(int,text), Term(text,InstanceParts),
+    Record(text,InstanceParts), Expand(TypeShape)
 }
-
+enum InstanceTask { Visit(TypeShape), Build(text,bool,int) }
 // Resolve each field exactly once in source order. Sibling nodes may
 // themselves add arguments to the graph, so construct their parent last.
 fn instance_parts(int count, mut fn(int) -> int resolve) -> InstanceParts {
@@ -30,16 +28,24 @@ fn iterator_signature(bool reduce, int count, fn(int) -> int part) -> option<Ins
     some(InstanceParts::Pair(first,second))
 }
 
-// A direct substitution may only visit scalar and parameter leaves.
-// Composite arguments, shared bodies and malformed aliases go through
-// the budgeted expansion stack before any graph IDs are allocated.
-fn direct_instance(int arity, int actual, option<int> fields,
-                   fn(bool,int) -> bool simple) -> option<int> {
-    let count = fields?;
-    if count>=32 || arity!=actual { return none(); }
-    for i in 0..actual { if !simple(false,i) { return none(); } }
-    for i in 0..count { if !simple(true,i) { return none(); } }
-    some(count)
+// Direct substitution accepts scalar and parameter leaves only.
+// Check both lists before allocating any graph slots.
+fn direct_instance(int arity, list<TypeShape> arguments, TypeShape body) -> option<(text,list<TypeShape>)> {
+    match body {
+        TypeShape::Composite(name,fields) {
+            if list_len(fields)>=32 || arity!=list_len(arguments) { return none(); }
+            for parts in [arguments,fields] {
+                for part in parts {
+                    match part {
+                        TypeShape::Scalar(_) | TypeShape::Parameter(_) {}
+                        _ { return none(); }
+                    }
+                }
+            }
+            some((name,fields))
+        }
+        _ { none() }
+    }
 }
 
 // An out-of-scope slot remains unknown, even through a projection.
@@ -48,29 +54,111 @@ fn instance_parameter(int slot, int count, fn(int) -> int read) -> int {
     read(slot)
 }
 
-// Specialize a signature with one environment per alias application.
-// Repeated slots in the body share the IDs of their original arguments.
-fn instantiate_type(InstanceSource source, int slots, fn(int) -> int read,
-                    fn(bool,int) -> bool simple, mut fn(InstanceStep) -> int graph) -> int {
-    match source {
-        InstanceSource::Unknown { 0 }
-        InstanceSource::Atom { graph(InstanceStep::Atom) }
-        InstanceSource::Fresh { graph(InstanceStep::Fresh) }
-        InstanceSource::Parameter(slot) { instance_parameter(slot,slots,read) }
-        InstanceSource::Associated(slot) {
+// A leaf has no pending children. Keep ID zero distinct from a request
+// to visit a named or composite type.
+fn instance_leaf(TypeShape shape, int slots, fn(int) -> int read,
+                 mut fn(InstanceStep) -> int graph) -> option<int> {
+    match shape {
+        TypeShape::Opaque { some(0) }
+        TypeShape::Scalar(name) { some(graph(InstanceStep::Atom(name))) }
+        TypeShape::Length(name) { some(graph(InstanceStep::Atom(name))) }
+        TypeShape::Infer { some(graph(InstanceStep::Fresh)) }
+        TypeShape::Parameter(slot) { some(instance_parameter(slot,slots,read)) }
+        TypeShape::Associated(slot,name) {
             let owner = instance_parameter(slot,slots,read);
-            graph(InstanceStep::Project(owner))
+            some(graph(InstanceStep::Project(owner,name)))
         }
-        InstanceSource::Fields(count) {
-            let parts = instance_parts(count,|i| graph(InstanceStep::Resolve(i)));
-            graph(InstanceStep::Construct(parts))
+        _ { none() }
+    }
+}
+
+enum InstancePlan { Done(int), Children(text,bool,list<TypeShape>) }
+
+// A small term with leaf arguments fits entirely in InstanceParts.
+// Check the whole row before resolving any child. Even a single fresh
+// variable or projection must be requested exactly once.
+fn instance_row(text name, bool record, list<TypeShape> children, int slots,
+                fn(int) -> int read, mut fn(InstanceStep) -> int graph) -> InstancePlan {
+    let count = list_len(children);
+    if count>3 { return InstancePlan::Children(name,record,children); }
+    for i in 0..count {
+        match children[i] {
+            TypeShape::Named(_,_) | TypeShape::Composite(_,_) {
+                return InstancePlan::Children(name,record,children);
+            }
+            _ {}
         }
-        InstanceSource::Alias(arity,actual,fields) {
-            let some(count) = direct_instance(arity,actual,fields,simple)
-                else { return graph(InstanceStep::Expand); };
-            let values = instance_parts(actual,|i| graph(InstanceStep::Resolve(i)));
-            let parts = instance_parts(count,|i| graph(InstanceStep::Substitute(i,values)));
-            graph(InstanceStep::Construct(parts))
+    }
+    let parts = instance_parts(count,|i| {
+        option_unwrap_or(instance_leaf(children[i],slots,read,graph),0)
+    });
+    if record { return InstancePlan::Done(graph(InstanceStep::Record(name,parts))); }
+    InstancePlan::Done(graph(InstanceStep::Term(name,parts)))
+}
+
+fn instance_alias(text name, list<TypeShape> parts, int arity, TypeShape body,
+                  int slots, fn(int) -> int read, mut fn(InstanceStep) -> int graph) -> int {
+    let some((kind,fields)) = direct_instance(arity,parts,body)
+        else { return graph(InstanceStep::Expand(TypeShape::Named(name,parts))); };
+    let args = [for item in parts { option_unwrap_or(instance_leaf(item,slots,read,graph),0) }];
+    let ids = instance_parts(list_len(fields),|i| {
+        option_unwrap_or(instance_leaf(fields[i],list_len(args),|j| args[j],graph),0)
+    });
+    graph(InstanceStep::Term(kind,ids))
+}
+
+fn instance_plan(TypeShape node, int slots, fn(int) -> int read,
+                 fn(text) -> InstanceSource lookup, mut fn(InstanceStep) -> int graph) -> InstancePlan {
+    match node {
+        TypeShape::Composite(name,parts) { instance_row(name,false,parts,slots,read,graph) }
+        TypeShape::Named(name,parts) {
+            match lookup(name) {
+                InstanceSource::Unknown { InstancePlan::Done(0) }
+                InstanceSource::Record { instance_row(name,true,parts,slots,read,graph) }
+                InstanceSource::Alias(arity,body) {
+                    InstancePlan::Done(instance_alias(name,parts,arity,body,slots,read,graph))
+                }
+            }
         }
+        _ { InstancePlan::Done(option_unwrap_or(instance_leaf(node,slots,read,graph),0)) }
+    }
+}
+
+// Specialize the parsed declaration in source order. Allocate a stack only
+// for nested or wide terms. The alias expander has its own
+// recursion checks and substitution budget.
+fn instantiate_type(TypeShape shape, int slots, fn(int) -> int read,
+                    fn(text) -> InstanceSource lookup, mut fn(InstanceStep) -> int graph) -> int {
+    let mut plan = instance_plan(shape,slots,read,lookup,graph);
+    if let InstancePlan::Done(id) = plan { return id; }
+    let mut work = list<InstanceTask>();
+    let mut values = list<int>();
+    loop {
+        match plan {
+            InstancePlan::Done(id) { push(values,id); }
+            InstancePlan::Children(name,record,children) {
+                push(work,InstanceTask::Build(name,record,list_len(values)));
+                let mut count = list_len(children);
+                while count!=0 {
+                    count-=1;
+                    push(work,InstanceTask::Visit(children[count]));
+                }
+            }
+        }
+        while let some(task) = list_pop(work) {
+            match task {
+                InstanceTask::Visit(node) {
+                    plan=instance_plan(node,slots,read,lookup,graph);
+                    break;
+                }
+                InstanceTask::Build(name,record,start) {
+                    let parts = instance_parts(list_len(values)-start,|i| values[start+i]);
+                    list_truncate(values,start);
+                    if record { push(values,graph(InstanceStep::Record(name,parts))); }
+                    else { push(values,graph(InstanceStep::Term(name,parts))); }
+                }
+            }
+        }
+        if list_len(work)==0 { return values[0]; }
     }
 }

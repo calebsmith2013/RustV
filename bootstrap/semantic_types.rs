@@ -256,10 +256,12 @@ impl Shape {
 }
 
 impl Shape {
+    #[cfg(not(rv_scanner))]
     fn simple(&self) -> bool {
         matches!(self, Self::v_Scalar(_) | Self::v_Parameter(_))
     }
 
+    #[cfg(not(rv_scanner))]
     fn leaf(&self, graph: &mut Graph, parameters: &[Id]) -> Option<Id> {
         Some(match self {
             Self::v_Opaque => UNKNOWN,
@@ -304,54 +306,20 @@ impl Shape {
     // Only the graph callback can allocate a type ID or visit a child.
     #[cfg(rv_scanner)]
     fn instance(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
-        use super::scanner::{rv_instantiate_type, rv_InstanceSource as Source, rv_InstanceStep as Step};
-        let mut fields: &[Self] = &[];
-        let mut body: Option<(&str, &[Self])> = None;
-        let source = match self {
-            Self::v_Opaque => Source::v_Unknown,
-            Self::v_Scalar(_) | Self::v_Length(_) => Source::v_Atom,
-            Self::v_Infer => Source::v_Fresh,
-            Self::v_Parameter(i) => Source::v_Parameter(*i as u64),
-            Self::v_Associated(i, _) => Source::v_Associated(*i as u64),
-            Self::v_Composite(_, args) => {
-                fields = args.as_slice();
-                Source::v_Fields(args.len() as u64)
-            }
-            Self::v_Named(name, args) => {
-                fields = args.as_slice();
-                if let Some((arity, template)) = model.aliases.get(name) {
-                    if let Self::v_Composite(kind, parts) = template { body = Some((kind, parts.as_slice())); }
-                    Source::v_Alias(*arity as u64, args.len() as u64, body.map(|(_, p)| p.len() as u64))
-                } else if model.records.contains_key(name) || model.enums.contains(name) {
-                    Source::v_Fields(args.len() as u64)
-                } else {
-                    Source::v_Unknown
-                }
-            }
-        };
-        rv_instantiate_type(source, parameters.len() as u64, |i| parameters[i as usize],
-            |template, i| (if template { body.unwrap().1 } else { fields })[i as usize].simple(),
+        use super::scanner::{rv_instantiate_type, rv_InstanceStep as Step};
+        rv_instantiate_type(
+            self.clone(), parameters.len() as u64, |i| parameters[i as usize],
+            |name| model.instance_source(&name),
             |step| match step {
-                Step::v_Atom => self.leaf(graph, &[]).unwrap(),
+                Step::v_Atom(name) => graph.atom(&name),
                 Step::v_Fresh => graph.fresh(),
-                Step::v_Project(source) => {
-                    let Self::v_Associated(_, name) = self else { unreachable!() };
-                    model.associated_type(graph, graph.projection_site, source, name)
-                }
-                Step::v_Resolve(i) => fields[i as usize].instance(graph, model, parameters),
-                Step::v_Substitute(i, values) => values.with_ids(|ids| {
-                    body.unwrap().1[i as usize].leaf(graph, ids).unwrap()
-                }),
-                Step::v_Construct(args) => args.with_ids(|ids| match (body, self) {
-                    (Some((kind, _)), _) => Self::composite(graph, kind, ids),
-                    (_, Self::v_Composite(kind, _)) => Self::composite(graph, kind, ids),
-                    (_, Self::v_Named(name, _)) => graph.record(name, ids),
-                    _ => unreachable!(),
-                }),
-                Step::v_Expand => self.expand(graph, model, parameters),
-            })
+                Step::v_Project(id, name) => model.associated_type(graph, graph.projection_site, id, &name),
+                Step::v_Term(name, args) => args.with_ids(|ids| Self::composite(graph, &name, ids)),
+                Step::v_Record(name, args) => args.with_ids(|ids| graph.record(&name, ids)),
+                Step::v_Expand(shape) => shape.expand(graph, model, parameters),
+            },
+        )
     }
-
     #[cfg(not(rv_scanner))]
     // Syntax trees are limited to 96 levels. Only alias substitution can
     // exceed that depth, so plain signatures need no expansion stack.
@@ -395,49 +363,26 @@ impl Shape {
     // Materialize aliases in postorder. The shared IDs preserve the meaning
     // of repeated parameters. An alias chain never consumes the host stack.
     #[cfg(rv_scanner)]
-    fn expand<'a>(&'a self, graph: &mut Graph, model: &'a Model, parameters: &[Id]) -> Id {
-        use super::scanner::{rv_expand_alias, rv_AliasAction as Action, rv_AliasShape as Node, RvList};
+    fn expand(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
+        use super::scanner::{rv_expand_alias, rv_AliasAction as Action, RvList};
         if graph.expansion_limit.is_some() { return UNKNOWN; }
-        // Handles keep graph and SDK type references local. Register fields
-        // only when RustV visits a declaration, never by unrolling its body.
-        let shapes = std::cell::RefCell::new(vec![self]);
-        let expanded = rv_expand_alias(RvList::new(parameters.to_vec()), 65_536, |id| {
-            let mut nodes = shapes.borrow_mut();
-            let shape = nodes[id as usize];
-            let first = nodes.len() as u64;
-            match shape {
-                Self::v_Parameter(slot) => Node::v_Parameter(*slot as u64),
-                Self::v_Associated(slot, name) => Node::v_Projection(*slot as u64, name.clone()),
-                Self::v_Named(name, fields) if model.aliases.contains_key(name) => {
-                    let (arity, body) = &model.aliases[name];
-                    nodes.extend(fields.as_slice());
-                    let body_id = nodes.len() as u64;
-                    nodes.push(body);
-                    Node::v_Alias(name.clone(), *arity as u64, body_id, first, fields.len() as u64)
+        let expanded = rv_expand_alias(
+            self.clone(), RvList::new(parameters.to_vec()), 65_536,
+            |name| model.instance_source(&name),
+            |action| match action {
+                Action::v_Atom(name) => Some(graph.atom(&name)),
+                Action::v_Fresh => Some(graph.fresh()),
+                Action::v_Project(source, name) =>
+                    Some(model.associated_type(graph, graph.projection_site, source, &name)),
+                Action::v_Build(name, true, parts) => Some(graph.record(&name, parts.as_slice())),
+                Action::v_Build(name, false, parts) => Some(Self::composite(graph, &name, parts.as_slice())),
+                Action::v_Load(name, args) => graph.expanded.get(&(name, args.into_vec())).copied(),
+                Action::v_Save(name, args, value) => {
+                    graph.expanded.insert((name, args.into_vec()), value);
+                    None
                 }
-                Self::v_Named(name, _) if !model.records.contains_key(name) && !model.enums.contains(name) =>
-                    Node::v_Unknown,
-                Self::v_Named(_, fields) | Self::v_Composite(_, fields) => {
-                    nodes.extend(fields.as_slice());
-                    Node::v_Fields(first, fields.len() as u64)
-                }
-                _ => Node::v_Leaf,
-            }
-        }, |action| match action {
-            Action::v_Leaf(id) => shapes.borrow()[id as usize].leaf(graph, &[]),
-            Action::v_Project(source, name) =>
-                Some(model.associated_type(graph, graph.projection_site, source, &name)),
-            Action::v_Build(id, parts) => Some(match shapes.borrow()[id as usize] {
-                Self::v_Named(name, _) => graph.record(name, parts.as_slice()),
-                Self::v_Composite(name, _) => Self::composite(graph, name, parts.as_slice()),
-                _ => unreachable!(),
-            }),
-            Action::v_Load(name, args) => graph.expanded.get(&(name, args.into_vec())).copied(),
-            Action::v_Save(name, args, value) => {
-                graph.expanded.insert((name, args.into_vec()), value);
-                None
-            }
-        });
+            },
+        );
         expanded.unwrap_or_else(|name| {
             graph.expansion_limit = Some(name);
             UNKNOWN
@@ -550,6 +495,18 @@ struct Model {
 }
 
 impl Model {
+    #[cfg(rv_scanner)]
+    fn instance_source(&self, name: &str) -> super::scanner::rv_InstanceSource {
+        use super::scanner::rv_InstanceSource as Source;
+        if let Some((arity, shape)) = self.aliases.get(name) {
+            Source::v_Alias(*arity as u64, shape.clone())
+        } else if self.records.contains_key(name) || self.enums.contains(name) {
+            Source::v_Record
+        } else {
+            Source::v_Unknown
+        }
+    }
+
     #[cfg(rv_scanner)]
     fn record_field(&self, graph: &mut Graph, pos: usize, id: Id, field: &str) -> Id {
         use super::scanner::{rv_field_access, rv_field_label, rv_unavailable_field, rv_FieldAccess as Access};

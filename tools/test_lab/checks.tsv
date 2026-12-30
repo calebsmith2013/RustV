@@ -2631,7 +2631,9 @@ Integrity	compiler.declaration_index	test_record_and_variant_headers	compiler.re
 Integrity	compiler.declaration_index	test_constructor_diagnostics	compiler.construction_problem compiler.pattern_problem compiler.constructor_problem	Check private fields at construction and use while excluding local names from suggestions.
 Integrity	compiler.instantiation	test_instance_parts	compiler.instance_parts compiler.iterator_signature	Build graph arguments in order and preserve the accumulator slot for iterator reducers.
 Integrity	compiler.instantiation	test_direct_instance	compiler.direct_instance	Inline only small leaf substitutions of the correct arity.
-Integrity	compiler.instantiation	test_instantiate_type	compiler.instance_parameter compiler.instantiate_type	Instantiate declarations, projections and aliases with the correct parameter bindings.
+Input	compiler.instantiation	test_instance_leaf	compiler.instance_leaf compiler.instance_parameter	Distinguish unknown IDs, projections, inferred and atomic values from pending child declarations
+Input	compiler.instantiation	test_instance_plan	compiler.instance_plan compiler.instance_row compiler.instance_alias	Resolve small records immediately and defer nested rows before allocating any child
+Integrity	compiler.instantiation	test_instantiate_type	compiler.instantiate_type	Instantiate declarations, projections and aliases with the correct parameter bindings.
 Integrity	compiler.deferred_reads	test_replay_deferred	compiler.replay_deferred	Forward inferred field and projection results, including newly allocated terms and blocked receivers.
 Limits	compiler.inference	test_linked_type	compiler.linked_type	Follow borrowed type links with bounded invalid and cyclic lookups.
 Integrity	compiler.type_hints	test_binding_hint	compiler.solved_hint compiler.binding_hint	Hide incomplete bindings while preserving identifiers containing underscores.

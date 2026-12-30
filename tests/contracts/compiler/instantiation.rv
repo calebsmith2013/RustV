@@ -25,14 +25,42 @@ fn test_instance_parts() -> result<unit> {
 fn test_direct_instance() -> result<unit> {
     trials(|n| {
         let count = n%31+1;
-        let leaf = |body,i| true;
-        test.equal(direct_instance(count,count,some(count),leaf),some(count));
-        test.equal(direct_instance(count,count,none(),leaf),none::<int>());
-        test.equal(direct_instance(count,count,some(32),leaf),none::<int>());
-        test.equal(direct_instance(count+1,count,some(1),leaf),none::<int>());
-        test.equal(direct_instance(count,count,some(0),|body,i| i+1!=count),none::<int>());
-        test.equal(direct_instance(1,1,some(count),|body,i| !body || i+1!=count),none::<int>());
-        test.equal(direct_instance(0,0,some(0),leaf),some(0));
+        let leaf = TypeShape::Scalar("int");
+        let fields = [for i in 0..count { TypeShape::Parameter(i) }];
+        let kind = TypeShape::Composite("tuple",fields);
+        let unknown = none::<(text,list<TypeShape>)>();
+        test.equal(direct_instance(count,fields,kind),some(("tuple",fields)));
+        test.equal(direct_instance(count,fields,leaf),unknown);
+        test.equal(direct_instance(0,[],TypeShape::Composite("tuple",[leaf;32])),unknown);
+        test.equal(direct_instance(count+1,fields,kind),unknown);
+        test.equal(direct_instance(count+1,[..fields,kind],kind),unknown);
+        test.equal(direct_instance(1,[leaf],TypeShape::Composite("tuple",[..fields,kind])),unknown);
+        test.equal(direct_instance(0,[],TypeShape::Composite("tuple",[])),some(("tuple",list<TypeShape>())));
+        ok(())
+    })
+}
+
+fn test_instance_leaf() -> result<unit> {
+    trials(|n| {
+        let a = n%1000+1;
+        let read = |i| a+i;
+        let nodes = [TypeShape::Opaque,TypeShape::Scalar("text"),TypeShape::Length("8"),TypeShape::Infer,
+                     TypeShape::Parameter(1),TypeShape::Associated(0,"Item"),TypeShape::Associated(2,"Other"),
+                     TypeShape::Named("Name",[]),TypeShape::Composite("list",[])];
+        let mut results = list<option<int>>();
+        let mut steps = list<InstanceStep>();
+        for node in nodes {
+            let id = instance_leaf(node,2,read,|step| {
+                push(steps,step);
+                list_len(steps)
+            });
+            push(results,id);
+        }
+        test.equal(results,[some(0),some(1),some(2),some(3),some(a+1),some(4),some(5),none(),none()]);
+        test.equal(steps,[InstanceStep::Atom("text"),InstanceStep::Atom("8"),InstanceStep::Fresh,
+                          InstanceStep::Project(a,"Item"),InstanceStep::Project(0,"Other")]);
+        test.equal(instance_parameter(1,2,read),a+1);
+        test.equal(instance_parameter(n,0,read),0);
         ok(())
     })
 }
@@ -41,37 +69,80 @@ fn test_instantiate_type() -> result<unit> {
     trials(|n| {
         let a = n%1000+1;
         let read = |i| a+i;
-        let leaf = |body,i| true;
-        test.equal(instance_parameter(1,2,read),a+1);
-        test.equal(instance_parameter(n,0,read),0);
-        let nodes = [InstanceSource::Unknown,InstanceSource::Atom,InstanceSource::Fresh,
-                     InstanceSource::Parameter(1),InstanceSource::Associated(0),
-                     InstanceSource::Associated(2),InstanceSource::Fields(2),
-                     InstanceSource::Alias(2,1,some(1)),InstanceSource::Alias(1,1,some(2))];
-        let mut steps = list<InstanceStep>();
-        let mut results = list<int>();
-        for source in nodes {
-            let id = instantiate_type(source,2,read,leaf,|action| {
-                push(steps,action);
-                match action {
-                    InstanceStep::Atom { 10 }
-                    InstanceStep::Fresh { 20 }
-                    InstanceStep::Project(value) { value+30 }
-                    InstanceStep::Resolve(i) { a+i }
-                    InstanceStep::Substitute(i,args) { a+2-i }
-                    InstanceStep::Construct(args) { 40 }
-                    InstanceStep::Expand { 50 }
-                }
-            });
-            push(results,id);
-        }
-        test.equal(results,[0,10,20,a+1,a+30,30,40,50,40]);
-        test.equal(steps,[InstanceStep::Atom,InstanceStep::Fresh,InstanceStep::Project(a),
-            InstanceStep::Project(0),InstanceStep::Resolve(0),InstanceStep::Resolve(1),
-            InstanceStep::Construct(InstanceParts::Pair(a,a+1)),InstanceStep::Expand,
-            InstanceStep::Resolve(0),InstanceStep::Substitute(0,InstanceParts::One(a)),
-            InstanceStep::Substitute(1,InstanceParts::One(a)),
-            InstanceStep::Construct(InstanceParts::Pair(a+2,a+1))]);
+        let first = TypeShape::Parameter(0);
+        let next = TypeShape::Parameter(1);
+        let int_type = TypeShape::Scalar("int");
+        let alias = TypeShape::Composite("tuple",[next,first,next]);
+        let lookup = |name| {
+            if name=="Alias" { return InstanceSource::Alias(2,alias); }
+            if name=="Unknown" { return InstanceSource::Unknown; }
+            InstanceSource::Record
+        };
+        let mut actions = list<InstanceStep>();
+        let standalone = instantiate_type(next,2,read,lookup,|step| { push(actions,step); 0 });
+        test.equal(standalone,a+1);
+        let expanded = TypeShape::Named("Alias",[next]);
+        let args = [TypeShape::Named("Unknown",[int_type]),TypeShape::Named("Alias",[next,int_type]),
+                    TypeShape::Named("Leaf",[TypeShape::Infer,first]),expanded];
+        let answer = instantiate_type(TypeShape::Composite("tuple",args),2,read,lookup,|step| {
+            push(actions,step);
+            list_len(actions)+1000
+        });
+        test.equal(answer,1006);
+        test.equal(actions,[InstanceStep::Atom("int"),
+            InstanceStep::Term("tuple",InstanceParts::Triple(1001,a+1,1001)),
+            InstanceStep::Fresh,InstanceStep::Record("Leaf",InstanceParts::Pair(1003,a)),
+            InstanceStep::Expand(expanded),InstanceStep::Term("tuple",InstanceParts::Many([0,1002,1004,1005]))]);
+        let depth = if n==0 { 4096 } else { n%51 };
+        let mut chain = first;
+        for i in 0..depth { chain = TypeShape::Composite("box",[chain]); }
+        let mut built = 0;
+        let result = instantiate_type(chain,2,read,lookup,|step| {
+            test.equal(step,InstanceStep::Term("box",InstanceParts::One(a+built)));
+            built+=1;
+            a+built
+        });
+        test.equal(result,a+depth);
+        ok(())
+    })
+}
+
+fn test_instance_plan() -> result<unit> {
+    trials(|n| {
+        let base = n%500+10;
+        let read = |i| base+i;
+        let first = TypeShape::Parameter(0);
+        let atom = TypeShape::Scalar("int");
+        let leaf = TypeShape::Named("Tag",[]);
+        let body = TypeShape::Composite("tuple",[first,first]);
+        let lookup = |name| {
+            if name=="Pair" { return InstanceSource::Alias(1,body); }
+            if name=="Missing" { return InstanceSource::Unknown; }
+            InstanceSource::Record
+        };
+        let mut actions = list<InstanceStep>();
+        let parts = [TypeShape::Infer,first,TypeShape::Associated(1,"Item")];
+        let InstancePlan::Children(name,record,children) = instance_row("N",true,[..parts,atom],2,read,|step| { push(actions,step); list_len(actions) })
+            else { return err("wide row"); };
+        test.equal((name,record,children),("N",true,[..parts,atom]));
+        let nested = [TypeShape::Infer,leaf];
+        let InstancePlan::Children(_,_,saved) = instance_plan(TypeShape::Composite("tuple",nested),2,read,lookup,|step| { push(actions,step); list_len(actions) })
+            else { return err("defer before allocating a variable"); };
+        test.equal(saved,nested);
+        let InstancePlan::Done(id) = instance_row("N",true,parts,2,read,|step| { push(actions,step); list_len(actions) })
+            else { return err("inline record"); };
+        test.equal(id,3);
+        let InstancePlan::Done(tag) = instance_plan(leaf,2,read,lookup,|step| { push(actions,step); list_len(actions) })
+            else { return err("empty record"); };
+        test.equal(tag,4);
+        let InstancePlan::Done(pair) = instance_plan(TypeShape::Named("Pair",[first]),2,read,lookup,|step| { push(actions,step); list_len(actions) })
+            else { return err("alias body"); };
+        test.equal(pair,5);
+        test.equal(instance_alias("Pair",[leaf],1,body,2,read,|step| { push(actions,step); list_len(actions) }),6);
+        test.equal(actions,[InstanceStep::Fresh,InstanceStep::Project(base+1,"Item"),
+            InstanceStep::Record("N",InstanceParts::Triple(1,base,2)),InstanceStep::Record("Tag",InstanceParts::Empty),
+            InstanceStep::Term("tuple",InstanceParts::Pair(base,base)),
+            InstanceStep::Expand(TypeShape::Named("Pair",[leaf]))]);
         ok(())
     })
 }

@@ -17,77 +17,86 @@ fn test_expand_alias() -> result<unit> {
         let leaf = 100+n%900;
         let a = n%57;
         let b = a+1;
-        let nodes = [
-            AliasShape::Fields(1,5),
-            AliasShape::Alias(tag,2,8,6,2), AliasShape::Alias(tag,2,8,6,2),
-            AliasShape::Alias(tag,2,8,12,2), AliasShape::Unknown, AliasShape::Parameter(0),
-            AliasShape::Leaf, AliasShape::Parameter(1),
-            AliasShape::Fields(9,3), AliasShape::Parameter(1),
-            AliasShape::Projection(0,"Output"), AliasShape::Parameter(2),
-            AliasShape::Parameter(0), AliasShape::Parameter(1)
-        ];
-        let mut visits = list<int>();
+        let t = TypeShape::Parameter(0);
+        let u = TypeShape::Parameter(1);
+        let body = TypeShape::Composite("tuple",[u,TypeShape::Associated(0,"Output"),TypeShape::Parameter(2)]);
+        let applied = TypeShape::Named(tag,[TypeShape::Scalar("int"),u]);
+        let fresh = TypeShape::Named(tag,[t,u]);
+        let root = TypeShape::Named("Outer",[applied,applied,fresh,TypeShape::Named("Missing",[]),t]);
         let mut actions = list<AliasAction>();
         let mut saved = false;
-        let value = expand_alias([a,b],4,|id| {
-            push(visits,id);
-            nodes[id]
+        let value = expand_alias(root,[a,b],4,|name| {
+            if name=="Outer" { return InstanceSource::Record; }
+            if name==tag { return InstanceSource::Alias(2,body); }
+            InstanceSource::Unknown
         },|step| {
             push(actions,step);
             match step {
-                AliasAction::Leaf(id) { some(leaf) }
-                AliasAction::Project(id,key) { some(leaf+1) }
-                AliasAction::Build(id,parts) { some(id+300) }
-                AliasAction::Load(name,args) {
+                AliasAction::Atom(_) { some(leaf) }
+                AliasAction::Fresh { some(99) }
+                AliasAction::Project(_,_) { some(leaf+1) }
+                AliasAction::Build(_,record,_) { if record { some(300) } else { some(308) } }
+                AliasAction::Load(_,args) {
                     if args[0]==a { return some(0); }
                     if saved { return some(308); }
                     none()
                 }
-                AliasAction::Save(name,args,id) { saved=true; none() }
+                AliasAction::Save(_,_,_) { saved=true; none() }
             }
         });
         test.equal(value,ok(300));
-        test.equal(visits,[0,1,6,7,8,9,10,11,2,6,7,3,12,13,4,5]);
         test.equal(actions,[
-            AliasAction::Leaf(6), AliasAction::Load(tag,[leaf,b]),
-            AliasAction::Project(leaf,"Output"), AliasAction::Build(8,[b,leaf+1,0]),
-            AliasAction::Save(tag,[leaf,b],308), AliasAction::Leaf(6),
+            AliasAction::Atom("int"), AliasAction::Load(tag,[leaf,b]),
+            AliasAction::Project(leaf,"Output"), AliasAction::Build("tuple",false,[b,leaf+1,0]),
+            AliasAction::Save(tag,[leaf,b],308), AliasAction::Atom("int"),
             AliasAction::Load(tag,[leaf,b]), AliasAction::Load(tag,[a,b]),
-            AliasAction::Build(0,[308,308,0,0,a])
+            AliasAction::Build("Outer",true,[308,308,0,0,a])
         ]);
+        let mut other = list<AliasAction>();
+        let fields = [TypeShape::Opaque,TypeShape::Infer,TypeShape::Length("4")];
+        let shape = TypeShape::Composite("tuple",fields);
+        test.equal(expand_alias(shape,[],0,|s| InstanceSource::Unknown,|action| {
+            push(other,action);
+            some(list_len(other))
+        }),ok(3));
+        test.equal(other,[AliasAction::Fresh,AliasAction::Atom("4"),AliasAction::Build("tuple",false,[0,1,2])]);
         ok(())
     })
 }
 
 fn test_expand_alias_limits() -> result<unit> {
     trials(|n| {
-        let root = "Top"+int_text(n);
+        let label = "Top"+int_text(n);
         let empty = list<int>();
         let mut actions = list<AliasAction>();
-        let chain = [
-            AliasShape::Alias(root,0,1,0,0),
-            AliasShape::Alias("Child",0,2,0,0),
-            AliasShape::Alias(root,0,3,0,0)
-        ];
+        let root = TypeShape::Named(label,[]);
+        let chain = |name| {
+            if name==label { return InstanceSource::Alias(0,TypeShape::Named("Child",[])); }
+            InstanceSource::Alias(0,root)
+        };
         let ignore = |action: AliasAction| none::<int>();
-        test.equal(expand_alias(empty,0,|id| chain[id],ignore),err(root));
-        test.equal(expand_alias(empty,1,|id| chain[id],ignore),err(root));
-        let value = expand_alias(empty,2,|id| chain[id],|step| {
+        test.equal(expand_alias(root,empty,0,chain,ignore),err(label));
+        test.equal(expand_alias(root,empty,1,chain,ignore),err(label));
+        let value = expand_alias(root,empty,2,chain,|step| {
             push(actions,step);
             none()
         });
         test.equal(value,ok(0));
-        test.equal(actions,[AliasAction::Load(root,empty),AliasAction::Load("Child",empty),
-            AliasAction::Save("Child",empty,0),AliasAction::Save(root,empty,0)]);
-        let invalid = [AliasShape::Alias(root,2,99,1,1),AliasShape::Parameter(0)];
-        test.equal(expand_alias([n],0,|id| invalid[id],ignore),ok(0));
+        test.equal(actions,[AliasAction::Load(label,empty),AliasAction::Load("Child",empty),
+            AliasAction::Save("Child",empty,0),AliasAction::Save(label,empty,0)]);
+        let t = TypeShape::Parameter(0);
+        let invalid = TypeShape::Named(label,[t]);
+        test.equal(expand_alias(invalid,[n],0,|s| InstanceSource::Alias(2,t),ignore),ok(0));
         let depth = 3+n%32;
-        let visit = |id| {
-            if id>=depth { return AliasShape::Parameter(0); }
-            AliasShape::Alias(int_text(id),1,id+1,depth+1,1)
-        };
-        test.equal(expand_alias([n],2*depth-2,visit,ignore),err("0"));
-        test.equal(expand_alias([n],2*depth-1,visit,ignore),ok(n));
+        let mut aliases = map<text,TypeShape>();
+        for i in 0..depth {
+            let next = if i+1==depth { t } else { TypeShape::Named(int_text(i+1),[t]) };
+            put(aliases,int_text(i),next);
+        }
+        let visit = |name| InstanceSource::Alias(1,option_unwrap_or(map_get(aliases,name),TypeShape::Opaque));
+        let start = TypeShape::Named("0",[t]);
+        test.equal(expand_alias(start,[n],2*depth-2,visit,ignore),err("0"));
+        test.equal(expand_alias(start,[n],2*depth-1,visit,ignore),ok(n));
         ok(())
     })
 }
