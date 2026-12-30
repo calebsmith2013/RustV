@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Keep repeatable benchmark measurements separate from arbitrary case output.
 use super::{json, launch, workspace, Result};
+#[cfg(rv_scanner)]
+use super::scanner::{self, RvList};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write;
@@ -10,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) const USAGE: &str = "usage: rustv bench [PROJECT | SOURCE...] [--filter TEXT] [--list | --history] [--iterations N] [--samples N] [--save NAME] [--compare NAME [--max-regression PERCENT]]";
 pub(super) const RESULT: &str = "RUSTV_BENCH_RESULT";
+#[cfg(not(rv_scanner))]
 const FORMAT: &str = "rustv-bench-1";
 const MAX_SIZE: u64 = 16 * 1024 * 1024;
 const MAX_SAMPLES: usize = 101;
@@ -18,6 +21,12 @@ fn host() -> String {
     format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
 }
 
+#[cfg(rv_scanner)]
+fn valid(name: &str) -> bool {
+    scanner::rv_timing_label(name.into(), true, false)
+}
+
+#[cfg(not(rv_scanner))]
 fn valid(name: &str) -> bool {
     (1..=64).contains(&name.len())
         && name
@@ -108,20 +117,32 @@ impl Options {
         }
         let baseline = self.compare.map(|name| {
             let previous = read(&filename(&directory, &name))?;
-            if previous.host != host() {
-                return Err(format!("benchmark {name} used {}, current host is {}", previous.host, host()));
-            }
-            if iterations.is_some_and(|n| n != previous.iterations)
-                || self.samples.is_some_and(|n| n != previous.samples) {
-                return Err(format!("benchmark {name} used {} iterations and {} samples. Omit those options to reuse its settings", previous.iterations, previous.samples));
-            }
-            for case in names {
-                if !previous.cases.contains_key(case) {
-                    return Err(format!("benchmark {name} has no measurement for {case}"));
+            #[cfg(not(rv_scanner))]
+            {
+                if previous.host != host() {
+                    return Err(format!("benchmark {name} used {}, current host is {}", previous.host, host()));
                 }
+                if iterations.is_some_and(|n| n != previous.iterations)
+                    || self.samples.is_some_and(|n| n != previous.samples) {
+                    return Err(format!("benchmark {name} used {} iterations and {} samples. Omit those options to reuse its settings", previous.iterations, previous.samples));
+                }
+                for case in names {
+                    if !previous.cases.contains_key(case) {
+                        return Err(format!("benchmark {name} has no measurement for {case}"));
+                    }
+                }
+                println!("Comparing with {name} (RustV {}, {})", previous.version, previous.host);
             }
-            println!("Comparing with {name} (RustV {}, {})", previous.version, previous.host);
-            Ok(previous)
+            #[cfg(rv_scanner)]
+            {
+                let message = scanner::rv_timing_compare(
+                    name, previous.host.clone(), host(), previous.iterations, previous.samples as u64,
+                    iterations, self.samples.map(|n| n as u64), RvList::new(names.cloned().collect()),
+                    |key| previous.cases.contains_key(&key),
+                )?;
+                println!("{message} (RustV {}, {})", previous.version, previous.host);
+            }
+            Ok::<_, String>(previous)
         }).transpose()?;
         let current = Report {
             version: include_str!("../VERSION").trim().into(),
@@ -153,6 +174,34 @@ struct Report {
     cases: BTreeMap<String, Vec<u64>>,
 }
 
+impl Report {
+    #[cfg(rv_scanner)]
+    fn encode(&self) -> String {
+        let rows = self.cases.iter().map(|(name, times)| {
+            (name.clone(), RvList::new(times.clone()))
+        }).collect();
+        scanner::rv_timing_encode(scanner::rv_BenchReport(
+            self.version.clone(), self.host.clone(), self.iterations,
+            self.samples as u64, RvList::new(rows),
+        ))
+    }
+
+    #[cfg(rv_scanner)]
+    fn decode(data: &[u8]) -> Result<Self> {
+        let report = scanner::rv_timing_decode(json::parse(data)?, usize::MAX as u64)?;
+        Ok(Self {
+            version: report.p_version,
+            host: report.p_host,
+            iterations: report.p_iterations,
+            samples: report.p_samples as usize,
+            cases: report.p_cases.into_vec().into_iter().map(|(key, times)| {
+                (key, times.into_vec())
+            }).collect(),
+        })
+    }
+}
+
+#[cfg(not(rv_scanner))]
 impl Report {
     fn encode(&self) -> String {
         let mut data = format!(
@@ -203,7 +252,7 @@ impl Report {
                 .map(|n| Ok(n.uint()? as u64))
                 .collect::<Result<Vec<_>>>()?;
             if elapsed.len() != samples
-                || median(&elapsed) == 0
+                || middle(&elapsed) == (0, 0)
                 || name.is_empty()
                 || !name
                     .bytes()
@@ -273,19 +322,26 @@ pub(super) fn history(root: &Path) -> Result<()> {
             report.version, report.host, report.samples, report.iterations
         );
         for (case, elapsed) in &report.cases {
-            let nanos = median(elapsed) as f64 / (2.0 * report.iterations as f64);
+            let (a, b) = middle(elapsed);
+            let nanos = (a as u128 + b as u128) as f64 / (2.0 * report.iterations as f64);
             println!("  {case}  {nanos:.2} ns/iteration");
         }
     }
     Ok(())
 }
 
-// Twice the median of the elapsed sample durations. Comparisons stay exact,
-// even for an even sample count or a very short iteration.
-fn median(values: &[u64]) -> u128 {
+// Sum the pair in u128 only for display and for the seed's comparison.
+// The staged comparison uses the same samples without a floating conversion.
+#[cfg(rv_scanner)]
+fn middle(values: &[u64]) -> (u64, u64) {
+    scanner::rv_timing_middle(RvList::new(values.to_owned()))
+}
+
+#[cfg(not(rv_scanner))]
+fn middle(values: &[u64]) -> (u64, u64) {
     let mut sorted = values.to_vec();
     sorted.sort_unstable();
-    sorted[(sorted.len() - 1) / 2] as u128 + sorted[sorted.len() / 2] as u128
+    (sorted[(sorted.len() - 1) / 2], sorted[sorted.len() / 2])
 }
 
 pub(super) struct Plan {
@@ -309,20 +365,32 @@ impl Plan {
         fs::File::open(file)
             .and_then(|f| f.take(4096).read_to_string(&mut data))
             .map_err(|e| format!("{name}: missing benchmark timings: {e}"))?;
-        let elapsed = data
-            .split_whitespace()
-            .map(str::parse::<u64>)
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|_| format!("{name}: invalid benchmark timings"))?;
-        if elapsed.len() != self.samples() {
-            return Err(format!("{name}: incomplete benchmark timings"));
-        }
-        let now = median(&elapsed);
-        if now == 0 {
-            return Err(format!(
-                "{name}: increase --iterations to exceed clock resolution"
-            ));
-        }
+        #[cfg(rv_scanner)]
+        let (elapsed, pair) = {
+            let (values, pair) = scanner::rv_timing_timings(
+                name.into(), data, self.samples() as u64,
+            )?;
+            (values.into_vec(), pair)
+        };
+        #[cfg(not(rv_scanner))]
+        let (elapsed, pair) = {
+            let elapsed = data
+                .split_whitespace()
+                .map(str::parse::<u64>)
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|_| format!("{name}: invalid benchmark timings"))?;
+            if elapsed.len() != self.samples() {
+                return Err(format!("{name}: incomplete benchmark timings"));
+            }
+            let pair = middle(&elapsed);
+            if pair == (0, 0) {
+                return Err(format!(
+                    "{name}: increase --iterations to exceed clock resolution"
+                ));
+            }
+            (elapsed, pair)
+        };
+        let now = pair.0 as u128 + pair.1 as u128;
         let per_iteration = now as f64 / (2.0 * self.iterations() as f64);
         let mut description = format!(
             "{name}: {per_iteration:.2} ns/iteration (median of {} samples × {} iterations)",
@@ -330,13 +398,15 @@ impl Plan {
             self.iterations()
         );
         if let Some(baseline) = &self.baseline {
-            let old = median(&baseline.cases[name]);
+            let prior = middle(&baseline.cases[name]);
+            let old = prior.0 as u128 + prior.1 as u128;
             let percent = 100.0 * (now as f64 / old as f64 - 1.0);
             write!(description, "  {percent:+.2}%").unwrap();
-            if self
-                .limit
-                .is_some_and(|limit| now * 100 > old * (100 + limit as u128))
-            {
+            #[cfg(rv_scanner)]
+            let over = self.limit.is_some_and(|limit| scanner::rv_timing_over(pair, prior, limit));
+            #[cfg(not(rv_scanner))]
+            let over = self.limit.is_some_and(|limit| now * 100 > old * (100 + limit as u128));
+            if over {
                 self.regressions.push(name.to_owned());
             }
         }

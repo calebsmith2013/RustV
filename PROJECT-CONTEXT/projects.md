@@ -324,7 +324,7 @@ The importer sends `emit-sync --for-cargo` only when staging ordinary RustV file
 
 ### Benchmark measurements
 
-`rustv bench` shares discovery and isolation with `rustv test --bench`. The latter retains its one-batch output. `bootstrap/testing.rs` sends elapsed nanoseconds through a separate file per case so printed output cannot impersonate timings. `bootstrap/benchmark.rs` saves a named JSON report only after all checks pass. Compare twice the median using integer arithmetic to avoid rounding threshold results. `python3 tests/stages/benchmark.py` exercises selection, saved settings, an outlier, mismatched hosts and failed runs.
+`rustv bench` shares discovery and isolation with `rustv test --bench`. The latter retains its one-batch output. `bootstrap/testing.rs` sends elapsed nanoseconds through a separate file per case so printed output cannot impersonate timings. `bootstrap/benchmark.rs` saves a named JSON report only after all checks pass. The self-hosted stages use `compiler/benchmark_reports.rv` for names, settings, baseline compatibility, timing validation and the report codec. Compare twice the median using integer arithmetic to avoid rounding threshold results. `python3 tests/stages/benchmark.py` exercises selection, saved settings, an outlier, mismatched hosts and failed runs.
 
 ### Test coverage
 

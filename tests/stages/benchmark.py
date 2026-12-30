@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from module_examples import STAGES
@@ -46,12 +47,39 @@ fn bench_noise() -> bool {
         assert "2 passed, 0 failed" in output, output
         path = directory / f"bench-{name}.json"
         data = json.loads(path.read_bytes())
+        # Check the exact wire layout so reports remain interchangeable.
+        rows = data["cases"]
+        encoded = json.dumps({k: v for k, v in data.items() if k != "cases"}, separators=(",", ":"))
+        assert list(data) == ["format", "version", "host", "iterations", "samples", "cases"]
+        entries = [f'{{"name":{json.dumps(row["name"])},"elapsed_ns":{row["elapsed_ns"]}}}' for row in rows]
+        expected = encoded[:-1] + ',"cases":[\n' + ",\n".join(entries) + "\n]}\n"
+        assert path.read_bytes() == expected.encode()
         assert data["format"] == "rustv-bench-1" and data["iterations"] == 3 and data["samples"] == 4
         assert [record["name"] for record in data["cases"]] == ["bench_delay", "bench_noise"]
         for record in data["cases"]:
             assert len(record["elapsed_ns"]) == 4 and min(record["elapsed_ns"]) >= 0
         history = bench(project, "--history")
         assert name in history and "bench_noise  " in history and "ns/iteration" in history, history
+    # Drive every reader with the same complete history. A full-width
+    # sample pair needs one more bit than either sample on its own.
+    edge = directory / ("bench-" + "z" * 64 + ".json")
+    high = sys.maxsize * 2 + 1
+    example = dict(data, cases=[{"name": "a.bench_clock", "elapsed_ns": [high, 0, high, high]}])
+    edge.write_text(json.dumps(example))
+    histories = []
+    for driver in STAGES:
+        histories.append(bench(project, "--history"))
+    assert all(line == histories[0] for line in histories)
+    assert "a.bench_clock" in histories[0]
+    for bad in [
+            dict(example, cases=example["cases"] * 2), dict(example, samples=102),
+            dict(example, host="h" * 129), dict(example, version="x y"),
+            dict(example, cases=[{"name": "a:bench", "elapsed_ns": [1, 2, 3, 4]}]),
+            dict(example, cases=[{"name": "x", "elapsed_ns": [1, 2, 3, high + 1]}])]:
+        edge.write_text(json.dumps(bad))
+        for driver in STAGES:
+            bench(project, "--history", error="invalid benchmark")
+    edge.unlink()
     original = path.read_bytes()
     result = bench(project, "--compare", name, "--filter", "noise", "--save", "after")
     assert "Comparing with" in result and "median of 4 samples × 3 iterations" in result and "%" in result

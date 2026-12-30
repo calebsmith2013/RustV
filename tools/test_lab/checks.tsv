@@ -2867,3 +2867,6 @@ Integrity	compiler.bundle_paths	test_bundle_runtime	compiler.bundle_automatic co
 Integrity	compiler.bundle_plans	test_bundle_request	compiler.bundle_quote compiler.bundle_candidates compiler.bundle_request	Escape paths and preserve the order of named dependency requests
 Integrity	compiler.bundle_plans	test_bundle_contents	compiler.bundle_array compiler.bundle_contents	Keep file order independent of executable flags
 Limits	compiler.bundle_plans	test_bundle_helper	compiler.bundle_root_library compiler.bundle_fast_tool	Place runtime files and select the large bundle optimization threshold
+Integrity	compiler.benchmark_reports	test_timing_settings	compiler.timing_label compiler.timing_compare	Select compatible benchmark cases and bound report names
+Limits	compiler.benchmark_reports	test_bench_comparison	compiler.timing_middle compiler.timing_scaled compiler.timing_over compiler.timing_timings	Compare exact medians at the regression threshold without overflow
+Integrity	compiler.benchmark_reports	test_bench_report	compiler.timing_settings compiler.timing_samples compiler.timing_decode compiler.timing_encode	Preserve sample order and reject invalid or duplicate benchmark cases

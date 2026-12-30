@@ -1539,6 +1539,14 @@ and bounds the staged file count and size. Keep path decoding, metadata
 and file publication in the host. See the application packaging notes
 in `projects.md`.
 
+`compiler/benchmark_reports.rv` checks `rustv-bench-1` fields through the
+driver document accessors and keeps original sample order on disk.
+The middle pair can total 65 bits. Compare scaled pairs in base 2^32
+to keep all products exact through the CLI limit of 1,000,000 percent.
+`bootstrap/benchmark.rs` retains the Rust seed, file I/O and presentation.
+Run `python3 tools/contracts.py compiler.benchmark_reports --stage 2`
+and `python3 tests/stages/benchmark.py` for cross-stage report exchange.
+
 `compiler/bundle_plans.rv` uses the driver JSON writer to encode the
 dependency and publication plans. Preserve sorted host maps, user list
 order and all control escapes. The compiler also selects the Linux

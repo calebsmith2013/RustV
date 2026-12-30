@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Report rows arrive in file order. The host keeps a sorted map between
+// reads and writes so history and saved reports use stable case order.
+struct BenchReport(text version, text host, int iterations, int samples, list<(text,list<int>)> cases);
+
+// File labels allow hyphens. Host and version fields also allow dots
+// and build metadata. Case names use qualified source identifiers.
+fn timing_label(text name, bool file, bool metadata) -> bool {
+    let size = utf8.byte_len(name);
+    if size==0 || (file && size>64) || (metadata && size>128) { return false; }
+    for i in 0..size {
+        let c = text_byte_at(name,i);
+        if word_byte(c) { continue; }
+        if (file || metadata) && c==45 { continue; }
+        if !file && c==46 { continue; }
+        if metadata && c==43 { continue; }
+        return false;
+    }
+    true
+}
+
+// Keep the two middle samples separate. Their sum can need 65 bits.
+// An empty sample is invalid and uses the same sentinel as a zero median.
+fn timing_middle(mut list<int> elapsed) -> (int,int) {
+    let size = list_len(elapsed);
+    if size==0 { return (0,0); }
+    list_sort(elapsed);
+    (elapsed[(size-1)/2],elapsed[size/2])
+}
+
+// Multiply twice the median by a percentage using two base-2^32
+// limbs. Both partial sums fit for the CLI's limit of 1,000,000 percent.
+fn timing_scaled((int,int) pair, int factor) -> (int,int) {
+    let (a,b) = pair;
+    let low = ((a & 0xffffffff)+(b & 0xffffffff))*factor;
+    let high = ((a>>32)+(b>>32))*factor+(low>>32);
+    (high,low & 0xffffffff)
+}
+
+// Keep equality within the limit even when the displayed percentages round.
+fn timing_over((int,int) current, (int,int) previous, int limit) -> bool {
+    let (high,low) = timing_scaled(current,100);
+    let (before,rest) = timing_scaled(previous,100+limit);
+    high>before || (high==before && low>rest)
+}
+
+// Decode settings using the driver's unsigned index range on this host.
+fn timing_settings(DriverValue input, int maximum) -> result<(text,text,int,int)> {
+    if editor_string(editor_field(input,"format")?)? != "rustv-bench-1" {
+        return err("unknown benchmark format");
+    }
+    let host = editor_string(editor_field(input,"host")?)?;
+    let version = editor_string(editor_field(input,"version")?)?;
+    let iterations = editor_number(editor_field(input,"iterations")?,maximum)?;
+    let samples = editor_number(editor_field(input,"samples")?,maximum)?;
+    if !timing_label(host,false,true) || !timing_label(version,false,true) ||
+       samples==0 || samples>101 || iterations==0 || iterations>10000000 {
+        return err("invalid benchmark settings");
+    }
+    ok((version,host,iterations,samples))
+}
+
+// Preserve the original sample order even though median selection sorts.
+fn timing_samples(DriverValue row, int maximum) -> result<(text,list<int>)> {
+    let name = editor_string(editor_field(row,"name")?)?;
+    let mut times = list<int>();
+    for value in editor_array(editor_field(row,"elapsed_ns")?)? {
+        push(times,editor_number(value,maximum)?);
+    }
+    ok((name,times))
+}
+
+// Reject a duplicate case before the host can replace the first measurement.
+fn timing_decode(DriverValue input, int maximum) -> result<BenchReport> {
+    let (version,host,iterations,samples) = timing_settings(input,maximum)?;
+    let mut cases = list<(text,list<int>)>();
+    let mut seen = set<text>();
+    for row in editor_array(editor_field(input,"cases")?)? {
+        let (name,times) = timing_samples(row,maximum)?;
+        if list_len(times)!=samples || timing_middle(times)==(0,0) ||
+           !timing_label(name,false,false) || !set_insert(seen,name) {
+            return err("invalid or duplicate benchmark measurements");
+        }
+        push(cases,(name,times));
+    }
+    if list_len(cases)==0 { return err("empty benchmark"); }
+    ok(BenchReport(version,host,iterations,samples,cases))
+}
+
+// Match the seed's field order, newlines and spacing between samples.
+fn timing_encode(BenchReport report) -> text {
+    let mut rows = list<text>();
+    for (name,times) in report.cases {
+        let values = text_join([for time in times { int_text(time) }],", ");
+        push(rows,"{\"name\":"+editor_quote(name)+",\"elapsed_ns\":["+values+"]}");
+    }
+    "{\"format\":\"rustv-bench-1\",\"version\":"+editor_quote(report.version)+
+        ",\"host\":"+editor_quote(report.host)+",\"iterations\":"+int_text(report.iterations)+
+        ",\"samples\":"+int_text(report.samples)+",\"cases\":[\n"+text_join(rows,",\n")+"\n]}\n"
+}
+
+// Explicit settings must agree with the baseline. An omitted option
+// inherits its previous value and only selected cases need a match.
+fn timing_compare(text name, text previous, text host, int count, int size,
+                 option<int> iterations, option<int> samples, list<text> cases,
+                 fn(text) -> bool measured) -> result<text> {
+    if previous!=host { return err(f"benchmark {name} used {previous}, current host is {host}"); }
+    if option_unwrap_or(iterations,count)!=count || option_unwrap_or(samples,size)!=size {
+        return err(f"benchmark {name} used {count} iterations and {size} samples. Omit those options to reuse its settings");
+    }
+    for item in cases {
+        if !measured(item) { return err(f"benchmark {name} has no measurement for {item}"); }
+    }
+    ok(f"Comparing with {name}")
+}
+
+// Use the dedicated timing channel. Text printed by a benchmark is never
+// accepted as input here. Reject partial batches before reading the median.
+fn timing_timings(text name, text raw, int expected) -> result<(list<int>,(int,int))> {
+    let mut values = list<int>();
+    for token in text_words(raw) {
+        let ok(value) = parse_int(token) else { return err(f"{name}: invalid benchmark timings"); };
+        push(values,value);
+    }
+    if list_len(values)!=expected { return err(f"{name}: incomplete benchmark timings"); }
+    let middle = timing_middle(values);
+    if middle==(0,0) { return err(f"{name}: increase --iterations to exceed clock resolution"); }
+    ok((values,middle))
+}

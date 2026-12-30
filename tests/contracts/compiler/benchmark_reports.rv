@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_timing_settings() -> result<unit> {
+    trials(|n| {
+        let token = "run_"+int_text(n);
+        let full = text_join([for i in 0..64 { "a" }],"");
+        test.expect(timing_label(token+"-t",true,false),"file label");
+        test.expect(timing_label(full,true,false) && !timing_label(full+"a",true,false),"label limit");
+        test.expect(timing_label(full+full,false,true) && !timing_label(full+full+"a",false,true),"host limit");
+        test.expect(!timing_label("",false,true) && !timing_label("../name",true,false),"empty or traversal");
+        test.expect(!timing_label("a.b",true,false) && !timing_label("c+d",false,false),"mode");
+        test.expect(!timing_label("case-name",false,false) && !timing_label("雪",false,true),"ASCII");
+        let old = "arm64-linux";
+        let measured = |key: text| key==token;
+        let names = [token];
+        test.equal(timing_compare("a",old,old,3,4,none(),none(),names,measured),ok("Comparing with a"));
+        test.equal(timing_compare("a",old,old,3,4,some(3),some(4),names,measured),ok("Comparing with a"));
+        test.expect(is_err(timing_compare("a",old,"x86",3,4,none(),none(),names,measured)),"host");
+        test.expect(is_err(timing_compare("a",old,old,3,4,some(2),none(),names,measured)),"iterations");
+        test.expect(is_err(timing_compare("a",old,old,3,4,none(),some(1),names,measured)),"samples");
+        test.equal(timing_compare("a",old,old,3,4,none(),none(),["b"],measured),
+                   err("benchmark a has no measurement for b"));
+        ok(())
+    })
+}
+
+fn test_bench_comparison() -> result<unit> {
+    trials(|n| {
+        let q = n%1000000+1;
+        let limit = n%1000001;
+        let target = (100+limit)*q;
+        let base = (100*q,100*q);
+        test.equal(timing_middle(list<int>()),(0,0));
+        test.equal(timing_middle([n]),(n,n));
+        test.equal(timing_middle([~0,0,q,1]),(1,q));
+        test.equal(timing_middle([~0,0,q]),(q,q));
+        test.equal(timing_scaled((~0,~0),1000100),(8590793585459199,4292967096));
+        test.expect(!timing_over((target,target),base,limit),"equal threshold");
+        test.expect(timing_over((target,target+1),base,limit),"half a nanosecond");
+        test.expect(!timing_over((target-1,target),base,limit),"under threshold");
+        test.expect(timing_over((~0,~0),(1,1),1000000),"large regression");
+        test.expect(!timing_over((1,1),(~0,~0),0),"smaller high word");
+        test.expect(timing_over((~0,~0),(~0-1,~0),0),"low word only");
+        test.equal(timing_timings("a","  "+int_text(q)+"\r\n0\t",2),ok(([q,0],(0,q))));
+        test.equal(timing_timings("a","1 2 -3",3),err("a: invalid benchmark timings"));
+        test.equal(timing_timings("a","1",2),err("a: incomplete benchmark timings"));
+        test.equal(timing_timings("a","0 1 0",3),err("a: increase --iterations to exceed clock resolution"));
+        ok(())
+    })
+}
+
+fn test_bench_report() -> result<unit> {
+    trials(|n| {
+        let q = n%10000000+1;
+        let label = "a.bench_"+int_text(n);
+        let a = "{\"name\":\""+label+"\",\"elapsed_ns\":[3, 0]}";
+        let b = "{\"name\":\"b\",\"elapsed_ns\":[1, 1]}";
+        let head = "{\"format\":\"rustv-bench-1\",\"version\":\"0.1.0-dev+1\",\"host\":\"x86_64-linux\",\"iterations\":"+
+                   int_text(q)+",\"samples\":2,\"cases\":[\n";
+        let end = "\n]}\n";
+        let source = head+a+",\n"+b+end;
+        let parse = |raw: text| driver_json(|i| text_byte_at(raw,i),|i,j| raw[i..j]);
+        let fields = parse(source)?;
+        let settings = ("0.1.0-dev+1","x86_64-linux",q,2);
+        test.equal(timing_settings(fields,~0),ok(settings));
+        test.equal(timing_samples(parse(a)?,~0),ok((label,[3,0])));
+        let report = timing_decode(fields,~0)?;
+        test.equal(timing_encode(report),source);
+        test.equal(report.cases,[(label,[3,0]),("b",[1,1])]);
+        test.expect(is_err(timing_decode(fields,0)),"word width");
+        test.expect(is_err(timing_decode(parse(head+end)?,~0)),"empty");
+        test.expect(is_err(timing_decode(parse(head+a+","+a+end)?,~0)),"duplicate");
+        for field in ["format","host","version","iterations","samples","cases","name","elapsed_ns"] {
+            let absent = text_replace(source,"\""+field+"\":","\"other\":");
+            test.expect(is_err(timing_decode(parse(absent)?,~0)),"missing "+field);
+        }
+        for changed in [
+            text_replace(source,"\"rustv-bench-1\"","null"),
+            text_replace(source,"\"0.1.0-dev+1\"","false"),
+            text_replace(source,"\"x86_64-linux\"","0"),
+            text_replace(source,"\"samples\":2","\"samples\":\"2\""),
+            text_replace(source,"\""+label+"\"","null"),
+            text_replace(source,"[\n"+a+",\n"+b+"\n]","{}"),
+            text_replace(source,"rustv-bench-1","rustv-bench-2"),text_replace(source,"x86_64-linux",""),
+            text_replace(source,"0.1.0-dev+1","v 1"),text_replace(source,"\"samples\":2","\"samples\":0"),
+            text_replace(source,"\"samples\":2","\"samples\":102"),text_replace(source,label,"?"),
+            text_replace(source,"\"iterations\":"+int_text(q),"\"iterations\":0"),
+            text_replace(source,"\"iterations\":"+int_text(q),"\"iterations\":10000001"),
+            text_replace(source,"[3, 0]","[0, 0]"),text_replace(source,"[3, 0]","[1]"),
+            text_replace(source,"[3, 0]","[1, -1]"),text_replace(source,"[3, 0]","null")
+        ] {
+            test.expect(is_err(timing_decode(parse(changed)?,~0)),changed);
+        }
+        ok(())
+    })
+}
