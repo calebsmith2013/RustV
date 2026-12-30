@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Search a borrowed sequence using the byte and text kernel's lane
+// masks. A word callback reads eight bytes in little-endian order.
+// Only complete words are read, even at the end of an unaligned slice.
+use std math;
+
+// A fixed block lets the host compiler group independent comparisons.
+fn _block_hits(array<u8,64> data, u8 a, u8 b, u8 c) -> u8 {
+    let mut hits = 0u8;
+    for i in 0..64 {
+        let ch = data[i];
+        let x = if ch==a { 1u8 } else { 0u8 };
+        let y = if ch==b { 1u8 } else { 0u8 };
+        let z = if ch==c { 1u8 } else { 0u8 };
+        hits |= x | y | z;
+    }
+    hits
+}
+
+// Locate the first of up to three bytes. Repeat a target for fewer
+// choices so the specialized single and double searches share this loop.
+fn _first_of(int size, int a, int b, int c, fn(int) -> int byte, fn(int) -> int word, fn(int) -> array<u8,64> block) -> option<int> {
+    let step = 0x0101010101010101;
+    let one = a*step;
+    let two = b*step;
+    let three = c*step;
+    let mut at = 0;
+    let first = option_unwrap_or(to_u8(a),0u8);
+    let second = option_unwrap_or(to_u8(b),0u8);
+    let third = option_unwrap_or(to_u8(c),0u8);
+    // Skip whole blocks until a hit. Resolve its exact offset using
+    // the same word and tail paths as a shorter input.
+    while size-at>=64 {
+        let hits = _block_hits(block(at),first,second,third);
+        if hits!=0u8 { break; }
+        at += 64;
+    }
+    while size-at>=8 {
+        let data = word(at);
+        let lanes = _lanes(data,one) | _lanes(data,two) | _lanes(data,three);
+        if lanes!=0 { return some(at+math.trailing_zeros(lanes)/8); }
+        at += 8;
+    }
+    while at<size {
+        let ch = byte(at);
+        if ch==a || ch==b || ch==c { return some(at); }
+        at += 1;
+    }
+    none()
+}
+
+// Read backwards from the end so a recent newline needs one word.
+fn _last_byte(int size, int want, fn(int) -> int byte, fn(int) -> int word) -> option<int> {
+    let repeated = want*0x0101010101010101;
+    let mut end = size;
+    while end>=8 {
+        let lanes = _lanes(word(end-8),repeated);
+        if lanes!=0 { return some(end-1-math.leading_zeros(lanes)/8); }
+        end -= 8;
+    }
+    while end!=0 {
+        end -= 1;
+        if byte(end)==want { return some(end); }
+    }
+    none()
+}
+
+// Count matching lanes directly, including consecutive line breaks.
+fn _count_byte(int size, int want, fn(int) -> int byte, fn(int) -> int word) -> int {
+    let repeated = want*0x0101010101010101;
+    let mut count = 0;
+    let mut at = 0;
+    while size-at>=8 {
+        count += math.count_ones(_lanes(word(at),repeated));
+        at += 8;
+    }
+    while at<size {
+        if byte(at)==want { count += 1; }
+        at += 1;
+    }
+    count
+}

@@ -1,0 +1,17 @@
+[package]
+name = "memchr"
+version = "2.8.4+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[features]
+default = ["std"]
+std = ["alloc"]
+alloc = []
+
+[lints.rust]
+unsafe_code = "forbid"

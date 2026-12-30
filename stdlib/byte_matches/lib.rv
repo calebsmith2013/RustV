@@ -1,0 +1,72 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Borrow the host's input throughout a search. Word reads require no
+// alignment, temporary copies of the input or unchecked access.
+#[allow(unused, nonstandard_style)]
+mod search {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/matching_bytes.rs"));
+}
+
+// Expose exactly one checked word for each request from the kernel.
+#[inline]
+fn word(&[u8] source, int at) -> int {
+    let start = at as usize;
+    u64::from_le_bytes(source[start..start+8].try_into().unwrap())
+}
+
+// Return the first occurrence of the target.
+#[inline]
+pub fn memchr(u8 a, &[u8] source) -> option<usize> {
+    memchr3(a,a,a,source)
+}
+
+// JSON scans for the next quote or escape.
+#[inline]
+pub fn memchr2(u8 a, u8 b, &[u8] source) -> option<usize> {
+    memchr3(a,b,b,source)
+}
+
+// The optional web parser also accepts a third delimiter.
+#[inline]
+pub fn memchr3(u8 a, u8 b, u8 c, &[u8] source) -> option<usize> {
+    search::rv__first_of(source.len() as int,a as int,b as int,c as int,
+        |i| source[i as usize] as int,|i| word(source,i),
+        |i| search::RvArray(source[i as usize..i as usize+64].try_into().unwrap())).map(|offset| offset as usize)
+}
+
+// Find the last separator before a JSON error.
+#[inline]
+pub fn memrchr(u8 a, &[u8] source) -> option<usize> {
+    search::rv__last_byte(source.len() as int,a as int,
+        |i| source[i as usize] as int,|i| word(source,i)).map(|offset| offset as usize)
+}
+
+#[derive(Clone)]
+pub struct Memchr<'a> {
+    &'a [u8] source,
+    usize offset,
+    u8 target,
+}
+
+// Keep offsets relative to the original slice across iteration.
+pub fn memchr_iter(u8 target, &[u8] source) -> Memchr<'_> {
+    Memchr { source, offset: 0, target }
+}
+
+impl Iterator for Memchr<'_> {
+    type Item = usize;
+
+    // Consume the matched byte even when the next byte is identical.
+    fn next(&mut self) -> option<usize> {
+        let at = self.offset + memchr(self.target,&self.source[self.offset..])?;
+        self.offset = at+1;
+        some(at)
+    }
+
+    // Only count the unconsumed suffix.
+    fn count(self) -> usize {
+        let source = &self.source[self.offset..];
+        search::rv__count_byte(source.len() as int,self.target as int,
+            |i| source[i as usize] as int,|i| word(source,i)) as usize
+    }
+}

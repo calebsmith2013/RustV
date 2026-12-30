@@ -1,7 +1,7 @@
 [workspace]
 # Keep independent engines and optional Serde dependencies out of
 # the default workspace build. The record profile selects the latter.
-exclude = ["lantern", "rustv-sdl", "integer_text"]
+exclude = ["lantern", "rustv-sdl", "integer_text", "byte_matches"]
 members = ["modules", "audio", "audio_device", "aws_lc_driver", "byte_input", "pki_types", "secret_memory", "tls_compare", "once_value", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
 resolver = "2"
 
@@ -51,5 +51,6 @@ zeroize = { path = "secret_memory" }
 once_cell = { path = "once_value" }
 # RustV supplies the integer formatter for the optional JSON host.
 itoa = { path = "integer_text" }
+memchr = { path = "byte_matches" }
 # The TLS handshake uses the same byte comparison provider as the SDK.
 subtle = { path = "tls_compare" }

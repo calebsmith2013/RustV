@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Use the same octets for the byte callback and each full word.
+fn test_matching_bytes() -> result<unit> {
+    trials(|n| {
+        let size = n%200;
+        let key = n%256;
+        let absent = key^1;
+        let at = size/2;
+        let read = |i: int| if i==at { key } else { absent };
+        let word = |i: int| _word(i,|j| read(j));
+        let block = |i: int| {
+            let mut result_bytes = array[0u8;64];
+            for j in 0..64 {
+                result_bytes[j] = option_unwrap_or(to_u8(read(i+j)),0u8);
+            }
+            result_bytes
+        };
+        let got = if size==0 { none() } else { some(at) };
+        test.equal(_first_of(size,key,key,key,|i| read(i),|i| word(i),|i| block(i)),got);
+        test.equal(_first_of(size,key^2,key,key^4,|i| read(i),|i| word(i),|i| block(i)),got);
+        test.equal(_first_of(size,key^4,key^2,key,|i| read(i),|i| word(i),|i| block(i)),got);
+        test.equal(_first_of(size,key^4,key^2,key^8,|i| read(i),|i| word(i),|i| block(i)),none());
+        test.equal(_last_byte(size,key,|i| read(i),|i| word(i)),got);
+        test.equal(_last_byte(size,key^2,|i| read(i),|i| word(i)),none());
+        test.equal(_count_byte(size,absent,|i| read(i),|i| word(i)),if size==0 { 0 } else { size-1 });
+        test.equal(_count_byte(129,key,|_| key,|_| key*0x0101010101010101),129);
+        ok(())
+    })
+}

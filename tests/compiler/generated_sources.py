@@ -214,6 +214,12 @@ def source_inputs():
             if name == "itoa":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/integer_text/lib.rv"]
+            if name == "matching_bytes":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/bytes/byte_search.rv", ROOT / "core/bytes/matching_bytes.rv"]
+            if name == "memchr":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/byte_matches/lib.rv"]
             if name == "input_cursor":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/bytes/input_cursor.rv"]

@@ -1,0 +1,36 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+mod adapter { include!("memchr.rs"); }
+
+// Compare offsets with independent scalar searches. Exercise count
+// both before and after consuming a match from the iterator.
+pub async fn rv_match_trial(int seed, int size) -> result<(),text> {
+    let first = seed as u8;
+    let second = first ^ 0x80;
+    let third = first ^ 0xff;
+    let mut data = vec![first ^ 1; (size%130+8) as usize];
+    let offset = seed as usize%8;
+    for i in 0..data.len() {
+        let lane = (i as int+seed%137)%137;
+        if lane%17==0 { data[i]=third; }
+        if lane%19==0 { data[i]=second; }
+        if lane%23==0 { data[i]=first; }
+    }
+    for len in 0..=data.len()-8 {
+        let s = &data[offset..offset+len];
+        let all: Vec<usize> = s.iter().enumerate().filter_map(|(i,ch)| (*ch==first).then_some(i)).collect();
+        assert_eq!(adapter::memchr(first,s),all.first().copied());
+        assert_eq!(adapter::memrchr(first,s),all.last().copied());
+        assert_eq!(adapter::memchr2(first,second,s),s.iter().position(|b| *b==first || *b==second));
+        assert_eq!(adapter::memchr3(first,second,third,s),s.iter().position(|b| [first,second,third].contains(b)));
+        let mut cursor = adapter::memchr_iter(first,s);
+        assert_eq!(cursor.clone().count(),all.len());
+        for (used,at) in all.iter().enumerate() {
+            assert_eq!(cursor.next(),Some(*at));
+            assert_eq!(cursor.clone().count(),all.len()-used-1);
+        }
+        assert_eq!(cursor.next(),None);
+        assert_eq!(cursor.count(),0);
+    }
+    ok(())
+}

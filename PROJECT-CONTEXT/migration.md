@@ -64,6 +64,12 @@ to bound each dividend. Keep this dependency outside the default
 workspace. Direct record kits should contain neither Serde nor `itoa`.
 The standalone Gitbox client still pins its own formatter version.
 
+`core/bytes/matching_bytes.rv` reuses the byte search masks for JSON
+delimiters, line positions and the optional web parser. Keep the
+`memchr` patch in both workspaces. The independent graphics and Gitbox
+locks still require the older archive. Do not replace their pins when
+updating the SDK.
+
 ## Native TLS provider
 
 `stdlib/once_value/lib.rv` supplies the hosted `once_cell` interfaces

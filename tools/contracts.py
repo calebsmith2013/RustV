@@ -56,6 +56,8 @@ EXTRA_MODULE_SUITES = {
     "stdlib.git_build": ("git",),
     "stdlib.aws_lc_build": ("crypto",),
     "stdlib.input_cursor": ("bytes",),
+    "stdlib.matching_bytes": ("bytes",),
+    contract_adapters.BYTE_MATCHES: ("bytes",),
     "stdlib.integer_digits": ("json",),
     contract_adapters.INTEGER_TEXT: ("json",),
     contract_adapters.BYTE_INPUT: ("bytes",),
@@ -193,6 +195,7 @@ TARGET_SOURCES = {
     "stdlib.git_build": ("git_build",),
     "stdlib.aws_lc_build": ("aws_lc_build", "aws_lc_errors"),
     "stdlib.input_cursor": ("input_cursor",),
+    "stdlib.matching_bytes": ("matching_bytes",),
     "stdlib.integer_digits": ("integer_digits",),
     "stdlib.pki_names": ("pki_names",),
     "stdlib.pki_pem": ("pki_pem",),
@@ -206,6 +209,9 @@ PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 TDS_CLIENT = ("db_client", "tds_rpc", "tds_rows", "tds_session", "tds_login", "tds_values")
 COMPANIONS = {
     **TARGET_SOURCES,
+    # Byte search is already measured in the SDK. Include its masks
+    # in this fixture without classifying them as target-only helpers.
+    "stdlib.matching_bytes": ("byte_search", *TARGET_SOURCES["stdlib.matching_bytes"]),
     "stdlib.adapters": (*TARGET_SOURCES["stdlib.adapters"], "utf8_decode", "utf8_text"),
     "stdlib.csv_cursor": ("csv", "csv_input", "csv_output", "csv_cursor"),
     "stdlib.db_budget": TDS_CLIENT,
@@ -1767,6 +1773,7 @@ def source_coverage(root, suites, measurement):
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_SQLITE].values(),
                      *contract_adapters.SOURCES[contract_adapters.AWS_LC].values(),
                      *contract_adapters.SOURCES[contract_adapters.BYTE_INPUT].values(),
+                     *contract_adapters.SOURCES[contract_adapters.BYTE_MATCHES].values(),
                      *contract_adapters.SOURCES[contract_adapters.INTEGER_TEXT].values(),
                      *contract_adapters.SOURCES[contract_adapters.ONCE_VALUE].values(),
                      *contract_adapters.SOURCES[contract_adapters.TLS_COMPARE].values(),

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn match_trial(int seed, int size) -> result<unit>;
+
+fn test_byte_matches() -> result<unit> {
+    trials(|n| {
+        test.equal(match_trial(n,129),ok(()));
+        test.equal(match_trial(0xffffffffffffffff-n,n),ok(()));
+        ok(())
+    })
+}

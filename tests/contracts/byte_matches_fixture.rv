@@ -1,0 +1,21 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    pub use rustv_byte_matches_device::rv_match_trial;
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_byte_matches()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_byte_matches");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_byte_matches");
+        std::process::ExitCode::SUCCESS
+    }))
+}

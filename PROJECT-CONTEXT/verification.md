@@ -236,6 +236,11 @@ to check the decimal kernel, all native integer widths and Serde's
 JSON adapter. Run with direct records to exercise the test-only Cargo
 build using a frozen copy of the formatter.
 
+Run `python3 tools/contracts.py stdlib.matching_bytes stdlib.byte_matches stdlib.json_serde --stage 2 --sdk-coverage`
+to compare forward and reverse positions, iterator offsets and counts
+on unaligned inputs. The browser's optional `combine` parser also uses
+the three-byte search.
+
 Run `make check-standalone-sdk` for native commands with no third-party
 runtime crates. `tests/sdk/standalone.py` starts with just the compiler,
 its two manifests and the four base libraries from `mk/standalone.mk`.

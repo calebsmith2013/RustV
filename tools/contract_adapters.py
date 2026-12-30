@@ -47,6 +47,7 @@ SYSTEM_GIT = "stdlib.git_system"
 SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
+BYTE_MATCHES = "stdlib.byte_matches"
 INTEGER_TEXT = "stdlib.integer_text"
 ONCE_VALUE = "stdlib.once_value"
 TLS_COMPARE = "stdlib.tls_compare"
@@ -100,6 +101,7 @@ DEVICES = {
     PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
+    BYTE_MATCHES: "byte_matches_device",
     INTEGER_TEXT: "integer_text_device",
     ONCE_VALUE: "once_value_device",
     TLS_COMPARE: "tls_compare_device",
@@ -149,6 +151,7 @@ HOST = {
     SYSTEM_SQLITE: "tests/contracts/sqlite_system_fixture.rv",
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
+    BYTE_MATCHES: "tests/contracts/byte_matches_fixture.rv",
     INTEGER_TEXT: "tests/contracts/integer_text_fixture.rv",
     ONCE_VALUE: "tests/contracts/once_value_fixture.rv",
     TLS_COMPARE: "tests/contracts/tls_compare_fixture.rv",
@@ -261,6 +264,7 @@ SOURCES = {
     SYSTEM_SQLITE: {"sqlite_system.rs": "stdlib/sqlite_driver/system.rv"},
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
+    BYTE_MATCHES: {"memchr.rs": "stdlib/byte_matches/lib.rv"},
     INTEGER_TEXT: {"itoa.rs": "stdlib/integer_text/lib.rv"},
     ONCE_VALUE: {"once_cell.rs": "stdlib/once_value/lib.rv"},
     TLS_COMPARE: {"subtle.rs": "stdlib/tls_compare/lib.rv"},
@@ -345,6 +349,8 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
+        if name == BYTE_MATCHES:
+            paths.update(("core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv"))
         if name == INTEGER_TEXT:
             paths.add("core/json/integer_digits.rv")
         if name == PKI:
@@ -388,6 +394,7 @@ def files(name):
         kernels = {f"core/{stem}.rv" for stem in (*JSON_SCAN, *JSON_DECIMAL, *JSON_ENCODER)}
         if name == JSON_SERDE:
             kernels.update((*SOURCES[INTEGER_TEXT].values(), "core/json/integer_digits.rv"))
+            kernels.update((*SOURCES[BYTE_MATCHES].values(), "core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv"))
         return {HOST[name], JSON_API, *SOURCES[name].values(), *JSON_SUPPORT.values(), *kernels}
     if name == CODECS:
         kernels = {f"core/compression/{stem}.rv" for group in contract_coverage.CODEC_MODULES.values()
@@ -546,13 +553,20 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == BYTE_INPUT:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/input_cursor.rv", "-o", "input_cursor.rs")
-    if name == INTEGER_TEXT or (name == JSON_SERDE and not dependency(sdk, "serde_json")):
+    build_records = name == JSON_SERDE and not dependency(sdk, "serde_json")
+    if name == INTEGER_TEXT or build_records:
         # The direct SDK has no Serde libraries. Cargo builds its test
         # dependencies against the same frozen sources as the fixture.
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/json/integer_digits.rv", "-o", "integer_digits.rs")
         if name == JSON_SERDE:
             (work / "itoa.rs").write_text(lower(SOURCES[INTEGER_TEXT]["itoa.rs"]), encoding="utf-8")
+    if name == BYTE_MATCHES or build_records:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", "--inline", root / "core/bytes/byte_search.rv",
+            root / "core/bytes/matching_bytes.rv", "-o", "matching_bytes.rs")
+        if name == JSON_SERDE:
+            (work / "memchr.rs").write_text(lower(SOURCES[BYTE_MATCHES]["memchr.rs"]), encoding="utf-8")
     if name == PKI:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/net/pki_names.rv",

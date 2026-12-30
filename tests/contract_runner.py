@@ -205,6 +205,8 @@ for suite_name, required in {
     "stdlib.host_url": {"tests/contracts/url_fixture.rv", "stdlib/host_url/lib.rv"},
     "stdlib.byte_input": {"tests/contracts/byte_input_fixture.rv", "tests/contracts/byte_input_device.rv",
                           "stdlib/byte_input/lib.rv", "core/bytes/input_cursor.rv"},
+    "stdlib.byte_matches": {"tests/contracts/byte_matches_fixture.rv", "tests/contracts/byte_matches_device.rv",
+                            "stdlib/byte_matches/lib.rv", "core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv"},
     "stdlib.integer_text": {"tests/contracts/integer_text_fixture.rv", "tests/contracts/integer_text_device.rv",
                             "stdlib/integer_text/lib.rv", "core/json/integer_digits.rv"},
     "stdlib.once_value": {"tests/contracts/once_value_fixture.rv", "tests/contracts/once_value_device.rv",
@@ -294,6 +296,7 @@ for suite_name, required in {
         "stdlib/modules/json/record_pages.rv", "stdlib/modules/json/api.rv", "stdlib/modules/json/value.rv",
     },
     "stdlib.json_serde": {
+        "stdlib/byte_matches/lib.rv", "core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv",
         "stdlib/integer_text/lib.rv", "core/json/integer_digits.rv",
         "tests/contracts/serde_fixture.rv", "core/json/json_encode.rv", "core/json/json_binding.rv",
         "stdlib/modules/json/api.rv", "stdlib/modules/json/events.rv", "stdlib/modules/json/serde.rv",
@@ -421,6 +424,9 @@ assert outputs["aws_lc_errors.rs"] == ["core/system/aws_lc_errors.rv"]
 assert outputs["input_cursor.rs"] == ["core/bytes/input_cursor.rv"]
 assert outputs["untrusted.rs"] == ["stdlib/byte_input/lib.rv"]
 assert {"input_cursor.rs", "untrusted.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert outputs["matching_bytes.rs"] == ["core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv"]
+assert outputs["memchr.rs"] == ["stdlib/byte_matches/lib.rv"]
+assert {"matching_bytes.rs", "memchr.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["integer_digits.rs"] == ["core/json/integer_digits.rv"]
 assert outputs["itoa.rs"] == ["stdlib/integer_text/lib.rv"]
 assert {"integer_digits.rs", "itoa.rs"} <= contract_coverage.STANDALONE_OUTPUTS
@@ -2392,7 +2398,7 @@ impl<T: Writer> Writer for Buffer<T> {
     # probe must never count as executing the provider.
     for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.aws_lc", "stdlib.byte_input",
                   "stdlib.pki_types", "stdlib.secret_memory", "stdlib.tls_compare",
-                  "stdlib.once_value", "stdlib.integer_text",
+                  "stdlib.once_value", "stdlib.integer_text", "stdlib.byte_matches",
                   "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
@@ -2678,11 +2684,14 @@ impl<T: Writer> Writer for Buffer<T> {
     integer_helpers = {"core/json/integer_digits.rv/" + name
                        for name in contract_coverage.definitions(frozen / "core/json/integer_digits.rv")}
     assert integer_helpers and integer_helpers <= set(adapters["sources"]["missing"])
+    match_helpers = {"core/bytes/matching_bytes.rv/" + name
+                     for name in contract_coverage.definitions(frozen / "core/bytes/matching_bytes.rv")}
+    assert match_helpers and match_helpers <= set(adapters["sources"]["missing"])
     pki_helpers = {f"core/net/{stem}.rv/{name}" for stem in ("pki_names", "pki_pem")
                    for name in contract_coverage.definitions(frozen / f"core/net/{stem}.rv")}
     assert pki_helpers and pki_helpers <= set(adapters["sources"]["missing"])
     assert set(adapters["library"]["untouched"]) == (
-        archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers | pki_helpers | integer_helpers)
+        archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers | pki_helpers | integer_helpers | match_helpers)
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.

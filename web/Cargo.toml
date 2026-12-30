@@ -25,3 +25,4 @@ shared-runtime = []
 # Use the same one-time values when building the worker compatibility layer.
 [patch.crates-io]
 once_cell = { path = "../stdlib/once_value" }
+memchr = { path = "../stdlib/byte_matches" }

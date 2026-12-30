@@ -203,6 +203,9 @@ with tempfile.TemporaryDirectory() as td:
     assert not any(p["name"] == "once_cell" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
     assert "itoa" not in resolved
     assert not (ROOT / "stdlib/vendor/itoa-1.0.19.crate").exists()
+    assert "memchr" not in resolved
+    assert not any(p["name"] == "memchr" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
+    assert not (ROOT / "stdlib/vendor/memchr-2.8.4.crate").exists()
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)
