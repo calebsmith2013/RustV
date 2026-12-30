@@ -152,13 +152,17 @@ fn quick_reply(mut Studio s, Inquiry request, json.Value packet) -> Studio {
         let p=s.editor.project;
         let design=s.server.design;
         let parsed=if b.group=="project-symbol" { browse_symbols(p,design,data) }
+            else if b.group=="inferred" && list_len(request.snapshot)==1 { browse_types(b.origin,request.snapshot[0],data) }
             else { browse_locations(p,design,b.origin,b.group,b.word,data) };
         match parsed {
             ok(results) { items=results; }
             err(why) { b.problem=why; }
         }
     }
-    if list_len(items)==0 && b.problem=="" { b.problem="No matching symbols in this project."; }
+    if list_len(items)==0 && b.problem=="" {
+        b.problem=if b.group=="inferred" { "No inferred types. Check the file for errors or add a let binding." }
+            else { "No matching symbols in this project." };
+    }
     let same=b.filter==value("go-query");
     b=go_load(b,items);
     if same && b.due!=0 { b.pending=held; }

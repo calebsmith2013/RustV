@@ -30,6 +30,9 @@ fn source_actions(text id, text syntax) {
     let mut items=[("","",""),("quick-source","Add to assistant","Ctrl+L"),("chat-source","Attach to chats…",""),("quick-edit","Edit with assistant","Ctrl+I")];
     if syntax=="rustv" {
         push(items,("","",""));
+        push(items,("complete","Code suggestions","Ctrl+Space"));
+        push(items,("signature","Signature help","Ctrl+Shift+Space"));
+        push(items,("hover","Inspect symbol","Ctrl+K"));
         push(items,("definition","Go to definition","F12"));
         push(items,("peek","Peek definition","Alt+F12"));
         push(items,("references","Find references","Shift+F12"));

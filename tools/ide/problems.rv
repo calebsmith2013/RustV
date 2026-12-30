@@ -6,7 +6,8 @@ use std text;
 
 const PROBLEM_LIMIT=200;
 const PROBLEM_PAGE=32;
-struct Diagnostic(text name, text file, Span span, text code, list<Location> links);
+struct LintNote(text token, bool fixable);
+struct Diagnostic(text name, text file, Span span, text code, list<Location> links, option<LintNote> lint);
 eq struct DiagnosticId(text file, int row, int col, int end_row, int end_col, text code, text message);
 ord struct ProblemSort(text file, int line, int col, text message, int index);
 
@@ -25,7 +26,8 @@ fn problem_address(Location location) -> text {
 
 fn problem_details(Diagnostic issue) -> text {
     let code=if issue.code!="" { " ["+issue.code+"]" } else { "" };
-    let mut body=problem_address(problem_location(issue))+code+"   "+issue.name;
+    let origin=if is_some(issue.lint) { "   Lint warning" } else { "" };
+    let mut body=problem_address(problem_location(issue))+origin+code+"   "+issue.name;
     for link in issue.links { text_append(body,"\n  "+problem_address(link)+"   "+link.name); }
     body
 }
@@ -63,14 +65,14 @@ fn read_problem(Project p, option<DesignSources> design, text file, json.Value i
             }
         }
     }
-    some(Diagnostic(message,file,span,code,links))
+    some(Diagnostic(message,file,span,code,links,none()))
 }
 
 fn same_problems(list<Diagnostic> old, list<Diagnostic> fresh) -> bool {
     if list_len(old)!=list_len(fresh) { return false; }
     for i,a in old {
         let b=fresh[i];
-        if problem_id(a)!=problem_id(b) || list_len(a.links)!=list_len(b.links) { return false; }
+        if problem_id(a)!=problem_id(b) || is_some(a.lint)!=is_some(b.lint) || list_len(a.links)!=list_len(b.links) { return false; }
         for j,link in a.links {
             let other=b.links[j];
             if link.file!=other.file || link.name!=other.name || link.span.start.line!=other.span.start.line ||
@@ -83,10 +85,11 @@ fn same_problems(list<Diagnostic> old, list<Diagnostic> fresh) -> bool {
 
 // Preserve selection across unrelated document publications, which can
 // change an issue's index without changing the issue.
-fn problem_matches(list<Diagnostic> issues, text filter, text only) -> list<int> {
+fn problem_matches(list<Diagnostic> issues, text filter, text only, bool warnings=false) -> list<int> {
     let words=[for word in text_split(text.ascii_lower(text.trim(filter))," ") if word!="" { word }];
     let mut order=list<ProblemSort>();
     for i,issue in issues {
+        if warnings && is_none(issue.lint) { continue; }
         if only!="" && issue.file!=only { continue; }
         if list_len(words)>0 {
             let all=text.ascii_lower(problem_details(issue));

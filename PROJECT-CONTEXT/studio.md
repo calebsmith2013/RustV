@@ -60,6 +60,13 @@ both the editor and terminal on a desktop keyboard.
   spans. Recheck all affected buffers and disk versions at Apply. The
   designer uses a separate temporary package for analysis because its
   sources are compiled independently from the generated app.
+- `completions.rv` debounces RustV word, member and call triggers from
+  `linux/editor.rv`. GTK checks comment and string context before signaling.
+  Keep automatic lists passive on Enter. `continued_word` checks the source
+  on replies and acceptance, including additional imports. The Types group
+  requests `textDocument/inlayHint` on demand and turns UTF-16 endpoints
+  into checked Quick Open destinations in `locator.rv`. See the protocol
+  tests and `completion_checks` in the desktop suite.
 - `palette.rv` displays `commands.rv` actions and terminal choices in
   a sheet so provider events can keep draining. Keep the displayed
   action order stable. On an empty query, rank recent choices and safe
@@ -84,6 +91,15 @@ both the editor and terminal on a desktop keyboard.
   index. Selection follows the exact message, code and range. Let
   `server.rv` coalesce redraws at the end of a message batch. See
   `tests/programs/ide/problems.rv`, `problem_panel_checks` and `edit_checks`.
+- `lint_runner.rv` schedules `rustv lint --json` independently of the LSP.
+  The CLI reads saved sources. Drop warnings as soon as inputs become
+  dirty, cancel the job on project switches and compare stamps in a worker
+  before publishing. Keep compiler errors first under the Problems cap.
+  `lint.rv` converts one-based scalar columns and checks project membership.
+  The CLI supplies fixability flags without replacement spans. Preview
+  only verified edits through `refactor.rv` and preflight again at Apply.
+  Run `make check-ide-desktop` for `tests/programs/ide/lint.rv` and
+  `lint_checks` with the SDK, real buffers and a stale file.
 - Design opens `layout.form` directly. `canvas.rv` and `form_layout.rv`
   share the source buffer and its undo history with Code. Preview property
   drafts locally. Before applying, check the original text, rebuild through

@@ -47,10 +47,11 @@ fn studio_actions(Studio s) -> list<(text,text,text)> {
             ("edit-args","Edit program arguments","Ctrl+Alt+R"),
             ("edit-mode","Show code","Ctrl+1"),("run-mode","Show preview","Ctrl+2"),
             ("size-drawer","Expand or restore bottom panel","Ctrl+Shift+J"),
-            ("issues-tab","Show problems","RustV diagnostics"),
+            ("issues-tab","Show problems","LSP errors and lint warnings"),
+            ("lint","Lint saved project","RustV warnings   Ctrl+F7"),
             ("problem-filter","Filter problems","Find diagnostic messages, codes and files"),("logs-tab","Show output","Build logs   Ctrl+Shift+U"),
             ("terminal-tab","Terminal   ·   Open shell","Ctrl+grave"),("term-new","Terminal   ·   New tab","Ctrl+Shift+grave"),
-            ("restart-server","Restart language server","RustV tools")] { push(commands,item); }
+            ("restart-server","Restart language server","RustV LSP")] { push(commands,item); }
         if list_len(s.server.diagnostics)>0 {
             push(commands,("problem-next","Next problem","F7"));
             push(commands,("problem-previous","Previous problem","Shift+F7"));
@@ -213,10 +214,10 @@ fn studio_actions(Studio s) -> list<(text,text,text)> {
             if is_some(comment_tokens(language(w.file))) { push(commands,("comment","Toggle line comment","Ctrl+/")); }
             if language(w.file)=="rustv" && s.server.ready {
                 for item in [("rename","Rename symbol","F2"),("quick-fix","Quick fix","Ctrl+."),
-                    ("outline","Outline","Ctrl+Shift+O"),("format","Format file","Ctrl+Shift+I"),
+                    ("outline","Outline","Ctrl+Shift+O"),("inferred","Inferred types","LSP type hints   Ctrl+Alt+I"),("format","Format file","Ctrl+Shift+I"),
                     ("definition","Go to definition","F12"),("peek","Peek definition","Alt+F12"),("references","Find references","Shift+F12"),
-                    ("hover","Inspect symbol","Ctrl+K"),("complete","Complete word","Ctrl+Space"),
-                    ("signature","Signature help","Ctrl+Shift+Space")] { push(commands,item); }
+                    ("hover","Inspect symbol","LSP hover   Ctrl+K"),("complete","Code suggestions","LSP autocomplete   Ctrl+Space"),
+                    ("signature","Signature help","LSP parameters   Ctrl+Shift+Space")] { push(commands,item); }
             }
         }
     }

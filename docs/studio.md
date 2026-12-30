@@ -109,9 +109,22 @@ Drag a tab to either side of another tab, or use **Ctrl+Shift+Page Up** and **Ct
 
 Use **Ctrl+Alt+O** to search open tabs. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle in tab order across groups. **Ctrl+Alt+W** reopens the last closed file at its previous position, including its pin. Studio remembers up to 24 closed tabs until you switch projects or exit. It reads the current file from disk, so discarded edits stay discarded.
 
+### Get RustV code suggestions
+
+The **LSP** indicator in the bottom bar shows the RustV language server’s status. Right-click it to restart the server or go to language settings. The server checks open RustV tabs as you edit, including unsaved changes.
+
+- Type two characters of a name, a dot after a receiver, or `::` after an enum. **Suggest** or **Ctrl+Space** requests completions at the caret. **↑** and **↓** change the selection. **Tab** accepts it. An item marked **+ import** adds the import and completion in one undo step. **Enter** still starts a new line unless you asked for the list or navigated it. **Esc** closes it.
+- Type `(` or a comma in a call to see the active parameter. **Ctrl+Shift+Space** opens signature help in the Inspector. **Ctrl+K** inspects a symbol.
+- Use **Ctrl+Alt+I** or **Quick Open → Types** to search inferred types in the active file. Select a result to preview its declaration, then press **Enter** to jump to it. If the project has type errors, fix them and press **Ctrl+R** to refresh.
+- Right-click **Suggest** or open **Settings → Editor** to configure automatic suggestions and call hints. Keyboard requests remain available.
+
 ### Work through compiler problems
 
-Click the RustV status in the bottom bar or choose **Problems**. The list groups up to 200 reports by file in source order. Use **Current file** to follow the active tab. Filter by words in the message, compiler code, file path or related locations. **Esc** clears the text filter.
+Click the **LSP** indicator or choose **Problems**. The list groups up to 200 reports by file in source order. Use **Current file** to follow the active tab. Filter by words in the message, compiler code, file path or related locations. **Esc** clears the text filter.
+
+Studio runs `rustv lint --json` in the background when you open or save a RustV project. **Lint** or **Ctrl+F7** runs it on demand and opens Problems. If RustV files have unsaved changes, the manual command asks before saving all tabs. Automatic lint never saves edits. Turn it off in **Settings → Editor → Code quality**.
+
+Lint warnings have amber underlines. Hover over an underline for the message and fix shortcut. Select **Warnings** to filter the list. Editing a RustV source clears saved warnings until the next check. **Ctrl+.** previews supported fixes for unused imports, bindings and `mut`. **Apply to tab** leaves the change unsaved. Warnings that need a decision offer guidance or an assistant draft.
 
 Use **Up** and **Down** in the filter or click a disclosure arrow to inspect details without moving the editor. Click a related location to go there. **Enter** in the filter opens the selected problem. **F7** and **Shift+F7** visit the next and previous matches, wrapping at the ends. In a side-by-side text comparison those keys move between changes instead.
 
@@ -122,7 +135,6 @@ Choose **Quick fix** to review a compiler edit. **AI edit** prepares a draft for
 - Press **Ctrl+G** or click the cursor position to preview a location in this tab. Use `20` for a line, `20:5` for a column, `20-26` for a range, or `+3` and `-5` for relative movement. Lines and columns start at one. **↑** and **↓** move by one line. **Page Up** and **Page Down** move by ten. **Esc** restores your view without changing the selection. **Enter** jumps, then **Alt+Left** takes you back.
 - **Ctrl+Shift+F** searches project text, including unsaved tabs. Choose a match to jump to it. **F4** visits the next result and **Shift+F4** goes back. Search stops at 200 hits or 128 MiB of input. Use a longer query or turn on case or whole-word matching to narrow the results.
 - **Ctrl+F** searches the active editor, chat, activity list, console, output or review preview. **Enter** or **F3** finds the next match, **Shift+F3** the previous one. In the editor’s Find field, **Shift+Enter** moves back and **↑** and **↓** recall recent searches. Studio keeps up to 24 searches until you switch projects or exit.
-- In RustV, type a dot after a module name for members or press **Ctrl+Space** to request completions. Use **Tab** to accept. An item marked **+ import** adds the import and the completion together. **Esc** closes the list.
 - Use **F2** on a RustV name to preview a rename. **Ctrl+.** requests compiler fixes for a diagnostic. Review the affected files in **Edits**, then apply the changes to tabs. A stale file or editor blocks the batch. **Ctrl+Z** undoes the edits in one tab. **Ctrl+Shift+S** saves all tabs.
 
 ### Replace in this tab

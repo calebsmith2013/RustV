@@ -153,6 +153,7 @@ fn apply_settings(mut Studio s, Settings panel) -> Studio {
     s=close_settings(s);
     let saved=s.view.saved;
     class("app","dense",compact_workspace(saved));
+    if language_options(previous).lint!=language_options(saved).lint { s=queue_lint(s); }
     if settings_count(panel,"editor")>0 { s.editor=editor_settings(s.editor,saved); }
     if settings_count(panel,"terminal")>0 { configure_terminals(s,shell_options(saved)); }
     if preview_options(previous).width!=preview_options(saved).width {

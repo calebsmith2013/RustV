@@ -140,9 +140,53 @@ fn continued_word(text snapshot, int initial, text source, int offset) -> option
 
 fn member_dot(text source, int offset) -> bool {
     if offset==0 || !text.starts_with(text.drop_chars(source,offset-1),".") { return false; }
-    let ok(owner)=current_word(source,offset-1) else { return false; };
-    for c in text.iter_codepoints(owner.prefix) { return c<48 || c>57; }
+    let before=text.take_chars(source,offset-1);
+    if text.ends_with(before,")") || text.ends_with(before,"]") { return true; }
+    let ok(owner)=current_word(before,offset-1) else { return false; };
+    named_prefix(owner.prefix)
+}
+
+fn named_prefix(text prefix) -> bool {
+    for c in text.iter_codepoints(prefix) { return identifier_part(c) && (c<48 || c>57); }
     false
+}
+
+// Choose a trigger using the text at the caret after GTK has applied
+// the edit. A burst of input may be ahead of the queued key events.
+fn suggestion_trigger(text source, int offset, bool words, bool members) -> text {
+    let ok(word)=current_word(source,offset) else { return ""; };
+    if word.prefix!="" && !named_prefix(word.prefix) { return ""; }
+    let left=text.take_chars(source,word.start);
+    if text.ends_with(left,".") {
+        return if members && member_dot(left,word.start) { "members" } else { "" };
+    }
+    if text.ends_with(left,"::") {
+        let ok(owner)=current_word(left,word.start-2) else { return ""; };
+        return if members && named_prefix(owner.prefix) { "members" } else { "" };
+    }
+    if words && text.byte_len(word.prefix)>=2 { "words" } else { "" }
+}
+
+struct ParameterHint(text signature, text active, int index, int count, int start, text docs);
+
+fn parameter_hint(json.Value data) -> option<ParameterHint> {
+    let line=jtext(data,"/signatures/0/label")?;
+    let index=option_unwrap_or(jint(data,"/activeParameter"),0);
+    let ok(params)=json.array(json.pointer(data,"/signatures/0/parameters")?) else { return none(); };
+    if line=="" || index>=list_len(params) { return none(); }
+    // Labels may repeat. Search only within the remaining parameter text.
+    let mut start=text.find(line,"(")?+1;
+    for i,param in params {
+        let part=jtext(param,"/label")?;
+        if part=="" || start>=text.byte_len(line) { return none(); }
+        start+=text.find(line[start..],part)?;
+        if i==index {
+            let docs=option_unwrap_or(jtext(data,"/signatures/0/documentation"),"");
+            return some(ParameterHint(line,part,i,list_len(params),start,docs));
+        }
+        start+=text.byte_len(part);
+    }
+    none()
 }
 
 fn lsp_message(text method, text params, int id=0) -> text {

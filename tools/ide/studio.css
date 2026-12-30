@@ -199,7 +199,9 @@ button.crumb:hover { color: @bright; }
 .narrow-stage button.section { padding-left: 6px; padding-right: 6px; font-size: 12px; }
 
 button.item image.error { color: @danger; }
+button.problem-item image.warm-text { color: @orange; }
 .problem-tools { padding: 5px 8px; border-bottom: 1px solid @rule; }
+.lint-result { padding: 4px 12px; background: @well; }
 .problem-tools entry { font-size: 12px; min-height: 22px; }
 .problem-file { background: @well; padding: 3px 7px; margin: 3px 0 1px; }
 .problem-code { font-size: 11px; color: @danger; font-weight: 600; }
@@ -582,6 +584,8 @@ entry.invalid { border-color: @danger; }
 /* Caret menu stays in the source view's keyboard context. */
 popover.completion { background: @shelf; border: 1px solid @edge_hover; border-radius: 9px; }
 .suggest-box { padding: 4px; }
+.call-box { padding: 9px 11px; }
+.call-code { font: 12px "Cascadia Code", "DejaVu Sans Mono", monospace; }
 button.suggestion { min-height: 22px; padding: 1px 7px; border-radius: 4px; }
 button.suggestion.chosen { background: @selected; color: @bright; box-shadow: inset 2px 0 @mint; }
 button.suggestion .candidate { font: 13px "Cascadia Code", "DejaVu Sans Mono", monospace; }

@@ -97,3 +97,41 @@ fn test_project_symbols() -> result<unit> {
     test.expect(is_err(symbol_line(items[0],"// 🐝\n🌙 fn other() {}\n")),"stale symbol");
     ok(())
 }
+
+fn test_automatic_language_triggers() {
+    for value in ["pr","🚲 my_value","foo2","let Title"] {
+        test.equal(suggestion_trigger(value,text.char_count(value),true,false),"words");
+    }
+    for value in ["text.","text.tr","Shade::","Shade::Li","point().","list[0]."] {
+        test.equal(suggestion_trigger(value,text.char_count(value),false,true),"members");
+        test.equal(suggestion_trigger(value,text.char_count(value),true,false),"");
+    }
+    for value in ["a","::","x:","..","0.2","42x","1234","x + ","x("] {
+        test.equal(suggestion_trigger(value,text.char_count(value),true,true),"");
+    }
+    test.equal(suggestion_trigger("pr",2,false,true),"");
+}
+
+fn test_active_parameter() -> result<unit> {
+    let info=json.parse("{\"activeParameter\":1,\"signatures\":[{\"label\":\"fn add(int n, int n)\","+
+        "\"parameters\":[{\"label\":\"int n\"},{\"label\":\"int n\"}]}]}")?;
+    let some(hint)=parameter_hint(info) else { return err("Expected a call hint."); };
+    test.equal((hint.active,hint.index,hint.count,hint.start),("int n",1,2,14));
+    test.expect(is_none(parameter_hint(json.parse("null")?)),"No call at position");
+    test.expect(is_none(parameter_hint(json.parse("{\"signatures\":[]}")?)),"Missing signature");
+    ok(())
+}
+
+fn test_browse_inferred_types() -> result<unit> {
+    let source="fn main() {\n    let moon=\"🌙\"; let count=1;\n}\n";
+    let data=json.parse("[{\"position\":{\"line\":1,\"character\":28},\"label\":\": int\",\"kind\":1},"+
+        "{\"position\":{\"line\":2,\"character\":55},\"label\":\"invalid\",\"kind\":1},"+
+        "{\"position\":{\"line\":1,\"character\":12},\"label\":\"moon:\",\"kind\":2}]")?;
+    let rows=browse_types("main.rv",source,data)?;
+    test.equal(list_len(rows),1);
+    test.equal((rows[0].title,rows[0].symbol),("count: int","count"));
+    let loc=locate_in(source,rows[0],browse_query("",false)?,0)?;
+    test.equal(text.slice_chars(source,loc.start,loc.end),some("count"));
+    test.expect(is_err(locate_in(text_replace(source,"count","total"),rows[0],browse_query("",false)?,0)),"Renamed after reply");
+    ok(())
+}

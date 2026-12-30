@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Only the matching RustV server supplies workspace edits. Keep a pending
-// rename or quick fix distinct from assistant suggestions and disk changes.
+// Recheck compiler edits and narrowly scoped lint fixes before applying
+// to unsaved tabs. Keep these distinct from assistant and disk changes.
 use std fs;
 use std json;
 use std text;
@@ -151,6 +151,39 @@ fn issue_under_cursor(Studio s) -> option<int> {
     some(choices[selected])
 }
 
+fn lint_fix(mut Studio s, Diagnostic issue, LintNote warning) -> result<Studio> {
+    let w=s.editor;
+    let file=read_document(w.project.root,issue.file)?;
+    let before=editor_text(file);
+    if lint_dirty(w) || !lint_current(s,issue.file) { return err("Source changed. Save and run Lint again."); }
+    if let some(i)=document_index(w,issue.file) {
+        if w.docs[i].original!=file.original || value("doc:"+issue.file)!=before {
+            return err("This file changed. Reload or merge it before fixing the warning.");
+        }
+    }
+    let mut plan=list<PlannedTab>();
+    if let some(edit)=lint_replacement(before,issue) {
+        push(plan,PlannedTab(file,before,proposed_source(before,[edit],"","",0)?));
+    }
+    s=close_refactor(s);
+    let here=problem_location(issue);
+    s.editor=jump_to(s.editor,here)?;
+    s.refactor.file=issue.file;
+    s.refactor.problem=some(here);
+    s.refactor.back=s.editor.drawer;
+    show("patch-tab",true);
+    show("patch-assistant",false);
+    set_value("patch-close","Cancel");
+    s.editor=open_drawer(s.editor,"patch");
+    if list_len(plan)==0 {
+        let help=if warning.fixable { "Studio could not verify an exact edit for this source. Review rustv fix --dry-run in Terminal." }
+            else { "This warning needs a decision. Edit the source or ask the assistant to propose a change." };
+        return ok(refactor_message(s,"Lint   ·   "+issue.code,problem_details(issue)+"\n\n"+help,true));
+    }
+    let details=issue.file+"\n"+change_preview(DiskChange(issue.file,"Modified",before,plan[0].patch.updated));
+    ok(show_patch_preview(s,"Lint   ·   "+issue.code,plan,1,details))
+}
+
 fn local_fix(mut Studio s, text action) -> result<Studio> {
     let index=if let some(raw)=text.strip_prefix(action,"local-fix:") { some(problem_index(s.server,raw)?) }
         else { issue_under_cursor(s) };
@@ -160,7 +193,9 @@ fn local_fix(mut Studio s, text action) -> result<Studio> {
         return ok(s);
     };
     if i>=list_len(s.server.diagnostics) { return err("This problem has been resolved."); }
-    let issue=problem_location(s.server.diagnostics[i]);
+    let finding=s.server.diagnostics[i];
+    if let some(warning)=finding.lint { return lint_fix(s,finding,warning); }
+    let issue=problem_location(finding);
     let selector=json.encode_record(ProblemKey(issue.name,"RustV",issue.span))?;
     let options=",\"range\":"+json.encode_record(issue.span)?+
         ",\"context\":{\"only\":[\"quickfix\"],\"diagnostics\":["+selector+"]}";
@@ -241,6 +276,10 @@ fn offer_patch(mut Studio s, Inquiry request, json.Value data) -> result<Studio>
         push(plan,tab);
     }
     if !affected { return err("No edits for the selected symbol."); }
+    ok(show_patch_preview(s,title,plan,count,details))
+}
+
+fn show_patch_preview(mut Studio s, text title, list<PlannedTab> plan, int count, text details) -> Studio {
     let files=list_len(plan);
     let file_count=if files==1 { "1 file" } else { f"{files} files" };
     let edits_count=if count==1 { "1 change" } else { f"{count} changes" };
@@ -256,7 +295,7 @@ fn offer_patch(mut Studio s, Inquiry request, json.Value data) -> result<Studio>
     s.refactor.tabs=plan;
     s.refactor.waiting=0;
     s.refactor.stamps=[];
-    ok(s)
+    s
 }
 
 fn unchanged_tabs(Workspace w, list<PlannedTab> tabs) -> result<unit> {
@@ -299,6 +338,8 @@ fn mount_patches(mut Studio s, list<PlannedTab> tabs, text selected) -> Studio {
         }
     }
     if s.search.query.term!="" { s.search=queue_search(s.search,100); }
+    // Grouped edits suppress GTK changed signals.
+    if s.lint.phase!="off" { s=queue_lint(s); }
     s
 }
 

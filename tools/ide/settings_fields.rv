@@ -62,8 +62,14 @@ fn setting_fields(Preferences p) -> list<Setting> {
         setting_menu("editor","Typing","tabs","Tab width","Layout files keep their tab separators.",
             [("2","2 columns"),("4","4 columns"),("8","8 columns")],int_text(style.tabs)),
         setting_toggle("editor","Typing","indent","Indent new lines automatically","",style.indent),
-        setting_toggle("editor","Typing","members","Suggest members after a dot",
-            "Ctrl+Space always opens completions.",automatic_members(p)),
+        setting_toggle("editor","RustV language server","words","Suggest names as I type",
+            "After two characters. Ctrl+Space always requests completions.",language_options(p).words),
+        setting_toggle("editor","RustV language server","members","Suggest members and variants",
+            "After a dot or ::. Tab accepts a suggestion and Esc dismisses it.",automatic_members(p)),
+        setting_toggle("editor","RustV language server","calls","Show parameter hints in calls",
+            "Highlight the active argument after ( or a comma. Ctrl+Shift+Space opens the full signature.",language_options(p).calls),
+        setting_toggle("editor","Code quality","lint","Lint on open and save",
+            "Check saved RustV files for warnings. Run Lint at any time with Ctrl+F7.",language_options(p).lint),
         setting_menu("preview","Preview","layout","On Run or Try form",
             "Automatic keeps an existing split and otherwise opens Preview.",
             [("auto","Automatic"),("preview","Preview only"),("split","Code + Preview")],run.layout),
@@ -267,6 +273,7 @@ fn settings_count(Settings panel, text page="") -> int {
 // window survives a profile change here, even within the same group.
 fn merge_settings(mut Preferences p, Settings panel) -> Preferences {
     let mut editor=editor_style(p);
+    let mut assistance=language_options(p);
     let mut open=open_options(p);
     let mut run=preview_options(p);
     let mut shell=shell_options(p);
@@ -280,6 +287,10 @@ fn merge_settings(mut Preferences p, Settings panel) -> Preferences {
         if key=="wrap" { p.wrap=on; }
         if key=="remember" { p.remember=on; }
         if key=="members" { p.members=some(on); }
+        if key=="words" { assistance.words=on; }
+        if key=="calls" { assistance.calls=on; }
+        if key=="lint" { assistance.lint=on; }
+        if list_contains(["words","calls","lint"],key) { p.assistance=some(assistance); }
         if key=="retain" { p.keep_approval=some(on); }
         if key=="compact" { p.compact=some(on); }
         if key=="spacing" { editor.spacing=some(number); }

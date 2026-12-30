@@ -7,39 +7,86 @@ use std time;
 
 struct CompletionMenu(Inquiry request, list<Completion> items, list<int> matches,
                       int offset, int selected, int rows, bool enter);
-struct Suggestions(int after_dot, int due, option<CompletionMenu> menu);
+struct Suggestions(text trigger, int due, option<CompletionMenu> menu, bool parameter);
 
-fn no_suggestions() -> Suggestions { Suggestions(0,0,none()) }
+fn no_suggestions() -> Suggestions { Suggestions("",0,none(),false) }
 
 fn completion_request(Inquiry query) -> bool { query.command=="complete" || query.command=="members" }
 
 fn dismiss_suggestions(mut Service lsp) -> Service {
     if is_some(lsp.help.menu) { remove_widget("suggestions"); }
+    if lsp.help.parameter { remove_widget("call-tip"); }
     lsp.help=no_suggestions();
-    if completion_request(lsp.query) { lsp.query=no_query(); }
+    if completion_request(lsp.query) || lsp.query.command=="call" { lsp.query=no_query(); }
     lsp
 }
 
-fn queue_members(mut Studio s, text id) -> Studio {
-    s.server=dismiss_suggestions(s.server);
-    if !s.server.ready || s.server.query.id!=0 || !automatic_members(s.view.saved) ||
-        id!="doc:"+s.editor.file || !shows_code(s.editor) || focused()!=id { return s; }
-    let (_,_,at)=cursor(id);
-    if member_dot(value(id),at) { s.server.help=Suggestions(at,time.monotonic_ms()+140,none()); }
+fn suggesting(Service server) -> bool {
+    is_some(server.help.menu) || server.help.parameter || server.help.due!=0 ||
+        completion_request(server.query) || server.query.command=="call"
+}
+
+fn queue_suggestion(mut Studio s, text id, text action) -> Studio {
+    if !s.server.ready || id!="doc:"+s.editor.file || !shows_code(s.editor) || focused()!=id { return s; }
+    let options=language_options(s.view.saved);
+    if action=="word-start" {
+        if !options.words || is_some(s.server.help.menu) || completion_request(s.server.query) ||
+            s.server.help.trigger=="member-start" { return s; }
+    } else {
+        s.server=dismiss_suggestions(s.server);
+        if action=="call-stop" || action=="member-start" && !automatic_members(s.view.saved) ||
+            action=="call-start" && !options.calls { return s; }
+    }
+    // Never replace a pending navigation, rename or explicit query.
+    if s.server.query.id!=0 && s.server.query.command!="call" { return s; }
+    s.server.help.trigger=action;
+    s.server.help.due=time.monotonic_ms()+if action=="call-start" { 55 } else { 145 };
     s
 }
 
-fn request_members(mut Studio s) -> Studio {
+fn request_suggestion(mut Studio s) -> Studio {
     let id="doc:"+s.editor.file;
-    let at=s.server.help.after_dot;
-    s.server.help=no_suggestions();
+    let trigger=s.server.help.trigger;
+    s.server.help.trigger="";
+    s.server.help.due=0;
     if !shows_code(s.editor) || focused()!=id || s.server.query.id!=0 || s.editor.file=="" { return s; }
-    let (_,_,offset)=cursor(id);
+    let (_,_,at)=cursor(id);
+    if selection_anchor(id)!=at { return s; }
     let source=value(id);
-    let ok(word)=current_word(source,offset) else { return s; };
-    if word.start!=at || !member_dot(source,at) || selection_anchor(id)!=offset { return s; }
+    let options=language_options(s.view.saved);
+    if trigger=="call-start" {
+        let left=text.trim_end(text.take_chars(source,at));
+        if !options.calls || !(text.ends_with(left,"(") || text.ends_with(left,",")) { return s; }
+        let ok(next)=language_action(s,"call") else { return s; };
+        return next;
+    }
+    if suggestion_trigger(source,at,options.words,automatic_members(s.view.saved))=="" { return s; }
     let ok(next)=language_action(s,"members") else { return s; };
     next
+}
+
+fn offer_signature(mut Studio s, Inquiry request, json.Value data) -> Studio {
+    let id="doc:"+request.file;
+    if s.editor.file!=request.file || !shows_code(s.editor) || focused()!=id ||
+        list_len(request.snapshot)!=1 || selection_anchor(id)!=request.offset || value(id)!=request.snapshot[0] { return s; }
+    let (_,_,at)=cursor(id);
+    if at!=request.offset { return s; }
+    let some(hint)=parameter_hint(data) else { return s; };
+    widget(id,"call-tip","popover","","completion",false);
+    column("call-tip","call-box",5,"call-box");
+    size("call-box",if width("window")<875 { 310i32 } else { 426i32 },-1i32);
+    row("call-box","call-header",8);
+    label("call-header","call-index",f"Argument {hint.index+1} of {hint.count}","small muted");
+    label("call-header","call-active",hint.active,"accent call-code",true);
+    label("call-header","call-close","Esc","small muted");
+    let line=text.take_chars(hint.signature,320);
+    widget("call-box","call-line","paragraph",line,"call-code in-button",false);
+    let stop=hint.start+text.byte_len(hint.active);
+    if stop<=text.byte_len(line) { highlight_label("call-line",hint.start,stop); }
+    tip("call-line",text.trim(hint.signature+"\n"+hint.docs));
+    anchor_menu("call-tip");
+    s.server.help.parameter=true;
+    s
 }
 
 fn completion_kind(int kind) -> text {
@@ -121,6 +168,13 @@ fn filter_menu(mut Service server, CompletionMenu previous, Word word) -> Servic
         if text.starts_with(text.ascii_lower(item.label),prefix) { push(menu.matches,i); }
     }
     if list_len(menu.matches)==0 { return dismiss_suggestions(server); }
+    if menu.request.command=="members" && list_len(menu.matches)==1 {
+        let only=menu.items[menu.matches[0]];
+        if only.insert==word.prefix && list_len(only.imports)==0 && word.end==menu.offset {
+            return dismiss_suggestions(server);
+        }
+    }
+    if server.help.parameter { remove_widget("call-tip"); server.help.parameter=false; }
     menu.selected=0;
     menu.enter=menu.request.command=="complete";
     if is_none(server.help.menu) { suggestion_view("doc:"+menu.request.file,menu.rows); }
@@ -145,10 +199,10 @@ fn offer_completions(mut Studio s, Inquiry request, json.Value data) -> result<S
 
 fn update_suggestions(mut Studio s, text action, text data) -> Studio {
     let help=s.server.help;
-    if is_none(help.menu) && help.due==0 && !completion_request(s.server.query) { return s; }
+    if !suggesting(s.server) { return s; }
     if action=="modified" || action=="composed" { return s; }
     if action=="changed" && data=="doc:"+s.editor.file {
-        if help.due!=0 { s.server.help.due=time.monotonic_ms()+140; }
+        if help.due!=0 && help.trigger!="call-start" { s.server.help.due=time.monotonic_ms()+145; }
         let some(menu)=help.menu else { return s; };
         if let some(word)=matching_menu(s.editor,menu.request) {
             s.server=filter_menu(s.server,menu,word);
@@ -160,6 +214,7 @@ fn update_suggestions(mut Studio s, text action, text data) -> Studio {
 }
 
 fn navigate_suggestions(mut Studio s, text action) -> result<Studio> {
+    if action=="suggest-close" { s.server=dismiss_suggestions(s.server); return ok(s); }
     let some(current)=s.server.help.menu else { return ok(s); };
     let mut menu=current;
     let some(word)=matching_menu(s.editor,menu.request) else {
@@ -196,7 +251,6 @@ fn navigate_suggestions(mut Studio s, text action) -> result<Studio> {
         }
         return ok(s);
     }
-    if action=="suggest-close" { s.server=dismiss_suggestions(s.server); return ok(s); }
     if action=="suggest-up" { menu.selected=(menu.selected+total-1)%total; }
     if action=="suggest-down" { menu.selected=(menu.selected+1)%total; }
     if action=="suggest-prior" { menu.selected=if menu.selected<menu.rows { 0 } else { menu.selected-menu.rows }; }

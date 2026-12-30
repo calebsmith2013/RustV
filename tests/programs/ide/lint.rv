@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std json;
+use std test;
+use std text;
+
+fn test_lint_report_and_revision() -> result<unit> {
+    let tmp=fs.temporary()?;
+    let file=fs.join(tmp.path,"main.rv");
+    let source="fn main() {\r\n    print(\"🌙\"); let count=1;\r\n}\r\n";
+    fs.replace_text(file,source)?;
+    let p=project(tmp.path)?;
+    let doc=read_document(p.root,"main.rv")?;
+    let snapshot=lint_snapshot(p,[doc])?;
+    let item=LintItem(path_text(file)?,2,21,"unused-binding","unused binding count",true);
+    let other=LintItem("/outside/main.rv",2,1,"outside","wrong file",true);
+    let raw=json.encode_record([other,item])?;
+    let result=lint_report(p,snapshot.stamps,raw)?;
+    test.equal((result.count,list_len(result.issues)),(1,1));
+    let finding=result.issues[0];
+    test.equal((finding.span.start.line,finding.span.start.character),(1,21));
+    let clean=editor_text(doc);
+    let (left,right)=offsets(clean,finding.span)?;
+    test.equal(text.slice_chars(clean,left,right),some("count"));
+    test.expect(text_contains(issue_context([finding]),"Lint warning [unused-binding]"),"assistant context indicates lint source");
+    let problem=Diagnostic("Compiler","main.rv",finding.span,"",[],none());
+    test.equal(problem_matches([finding,problem],"","",true),[0]);
+    test.equal(problem_matches([finding,problem],"lint count",""),[0]);
+    let replacement=option_ok_or(lint_replacement(clean,finding),"Missing unused binding edit.")?;
+    let patch=proposed_source(clean,[replacement],"","",0)?;
+    test.equal(written_text(doc,patch.updated),text_replace(source,"count","_count"));
+    test.expect(is_none(lint_replacement(text_replace(clean,"count","total"),finding)),"reject shifted binding");
+    fs.replace_text(file,source+"// changed size\n")?;
+    test.expect(is_err(lint_report(p,snapshot.stamps,raw)) && is_err(lint_snapshot(p,[doc])),"reject changed disk source");
+    ok(())
+}
+
+fn test_lint_quick_fixes() -> result<unit> {
+    for (line,col,code,expected) in [
+        ("use std text;",9,"unused-import",""),
+        ("use local day as d;",18,"unused-import",""),
+        ("let mut value = side_effect();",5,"unused-mut","let value = side_effect();\n"),
+        ("let x = side_effect(); let _x = 4;",5,"unused-binding","let __x = side_effect(); let _x = 4;\n")] {
+        let report=LintItem("",1,col,code,"warning",true);
+        let issue=lint_diagnostic("main.rv",[line],report)?;
+        let source=line+"\n";
+        let replacement=option_ok_or(lint_replacement(source,issue),"Missing safe fix for "+code)?;
+        test.equal(proposed_source(source,[replacement],"","",0)?.updated,expected);
+    }
+    for (line,col,code,allow) in [("use std text; // note",9,"unused-import",true),
+        ("let mut n = 9;",5,"unused-mut",false),("run();",1,"unused-result",false)] {
+        let issue=lint_diagnostic("main.rv",[line],LintItem("",1,col,code,"warning",allow))?;
+        test.expect(is_none(lint_replacement(line,issue)),"Never discard an expression or comment");
+    }
+    test.expect(is_err(lint_diagnostic("main.rv",["x"],LintItem("",1,0,"","",false))),"Invalid SDK column");
+    ok(())
+}

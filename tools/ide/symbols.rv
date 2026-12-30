@@ -45,6 +45,7 @@ fn studio_symbols() -> list<(text,text)> {
         ("edit-clear","M8.5 4H17.5V16H8.5L2 10Z M10 8L14 12 M14 8L10 12"),
         ("find-location","M16 10A6 6 0 1 1 4 10A6 6 0 1 1 16 10 M2 10H5 M15 10H18 M10 2V5 M10 15V18 M9.5 10H10.5"),
         ("object-select","M3 10L8 15L17 5.5"),
+        ("tools-check-spelling","M2 4H17 M2 9H11 M2 14H6 M9 14L12 17L18 10"),
         ("applications-science","M7 2H13 M8 2V8L2.9 16Q1.7 18 4 18H16Q18.3 18 17.1 16L12 8V2 M5.2 12H14.8"),
         ("system-run","M10 1.5L17.5 5.7V14.3L10 18.5L2.5 14.3V5.7Z M2.5 5.7L10 10L17.5 5.7 M10 10V18.5 M6.3 3.6L13.7 7.8"),
         ("preferences-other","M2.5 6H5 M10 6H17.5 M2.5 14H10 M15 14H17.5 M10 6A2.5 2.5 0 1 1 5 6A2.5 2.5 0 1 1 10 6 M15 14A2.5 2.5 0 1 1 10 14A2.5 2.5 0 1 1 15 14"),

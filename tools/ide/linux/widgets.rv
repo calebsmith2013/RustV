@@ -241,6 +241,9 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
             send("mention-close","");
         }
     }
+    if lookup("call-tip").is_some() && (matches!(value,0xff50..=0xff57|0xff08|0xffff|0xff0d|0xff8d|0xff09|0xfe20) || state & !1!=0) {
+        send("suggest-close","");
+    }
     if let Some(menu)=lookup("suggestions") {
         if lookup(&menu.parent).is_some_and(|n|n.widget==focus) && state==0 {
             let action=match value {
@@ -343,7 +346,7 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
         let Some(id) = map.get(&(value,state)) else { return 0; };
         // An app owns editing shortcuts while it has focus, e.g. Ctrl+S
         // saves a layout inside Form Studio.
-        if matches!(id.as_str(),"comment"|"duplicate"|"move-up"|"move-down"|"complete"|"signature"|"hover"|"quick-fix"|"rename")
+        if matches!(id.as_str(),"comment"|"duplicate"|"move-up"|"move-down"|"complete"|"signature"|"inferred"|"hover"|"quick-fix"|"rename")
             && !NODES.with_borrow(|nodes|nodes.values().any(|n|n.widget==focus && n.kind=="source")) {
             return 0;
         }
@@ -727,7 +730,7 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
             "popover" => {
                 let popup=gtk_popover_new(container.widget);
                 gtk_popover_set_modal(popup,(id=="day-pop").into());
-                gtk_popover_set_position(popup,if id=="mentions" { 2 } else { 3 });
+                gtk_popover_set_position(popup,if id=="mentions" || id=="call-tip" { 2 } else { 3 });
                 gtk_popover_set_transitions_enabled(popup,0);
                 popup
             }
@@ -1014,7 +1017,7 @@ pub unsafe fn accent_ranges(Obj label, &[(usize,usize)] ranges) {
 
 pub async fn rv_highlight_label(text id, int from, int to) {
     let node=lookup(&id).expect("missing label");
-    assert!(matches!(node.kind.as_str(),"label"|"heading"));
+    assert!(matches!(node.kind.as_str(),"label"|"heading"|"paragraph"));
     unsafe { accent_ranges(node.widget,&[(from as usize,to as usize)]); }
 }
 

@@ -11,7 +11,7 @@ struct Studio(path driver, Workspace editor, Runner runner, int command, text op
     option<box<EditReview>> editing, option<box<FileReview>> files, Chats chats, LogFind reading, bool keys, option<box<MergeReview>> merge,
     option<box<Retest>> retest, option<box<Mention>> mention, option<box<ContextPicker>> picker, option<box<TimelineView>> timeline,
     option<box<BlockPanel>> block, option<box<ReplaceReview>> replacing, option<box<ProjectEdit>> last_edit, option<box<FormCanvas>> canvas, option<box<TrialScreen>> trial, option<box<PairView>> pair, PromptState prompts, option<box<BrowserList>> quick, Shells shells, option<box<Settings>> settings, Launcher launcher,
-    option<box<Creation>> creating, option<box<Runner>> rebuilding);
+    option<box<Creation>> creating, option<box<Runner>> rebuilding, LintState lint);
 
 fn reviewing(Studio s) -> bool {
     is_some(s.creating) || is_some(s.launcher.panel) || is_some(s.chats.targets) || s.shells.paste!=0 || is_some(s.settings) || is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge) || is_some(s.retest) || is_some(s.picker) || is_some(s.block) || is_some(s.replacing) || is_some(s.prompts.panel) || is_some(s.quick)
@@ -72,6 +72,8 @@ fn leave_project(Studio s) -> bool {
 
 fn load_studio(mut Studio s, Project p) -> result<Studio> {
     s = close_reviews(s);
+    stop_lint(s.lint);
+    s.lint=empty_lint();
     s.shells=finish_terminals(s.shells);
     s=forget_canvas(s);
     s=stop_log_find(s,false);
@@ -141,6 +143,7 @@ fn dispatch(Studio s, text action, text data) -> result<Studio> {
     if next.search.tabs && next.search.query.term!="" && list_len(s.editor.docs)!=list_len(next.editor.docs) {
         next.search=queue_search(next.search,240);
     }
+    next=lint_after_action(next,s.editor,action,data);
     if list_len(next.chats.saved)>0 { next=check_saved_queues(next,action,data); }
     if is_some(next.chat.queued) { return ok(check_draft(next,action,data)); }
     ok(next)
@@ -187,9 +190,11 @@ fn route_action(mut Studio s, mut text action, mut text data) -> result<Studio> 
         }
     }
     if is_some(s.mention) { s=update_mentions(s,action,data); }
-    if action=="member-start" { return ok(queue_members(s,data)); }
+    if list_contains(["member-start","word-start","call-start","call-stop"],action) {
+        return ok(queue_suggestion(s,data,action));
+    }
     if text.starts_with(action,"suggest-") { return navigate_suggestions(s,action); }
-    let escape=action=="escape" && (is_some(s.server.help.menu) || completion_request(s.server.query) || s.server.help.due!=0);
+    let escape=action=="escape" && suggesting(s.server);
     s=update_suggestions(s,action,data);
     if escape { return ok(s); }
     let old=s.editor.file;
@@ -387,7 +392,8 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         return compare_disk(s,action=="disk-merge");
     }
     if s.editor.project.target!="" && list_contains(["switch-file","list-tabs","focus-find",
-        "outline","references","peek","project-symbol"],action) { return ok(start_quick(s,action)); }
+        "outline","inferred","references","peek","project-symbol"],action) { return ok(start_quick(s,action)); }
+    if action=="lint" || action=="problem-lint" { return ok(run_lint(s)); }
     if problem_command(s.editor,action) { return problem_action(s,action); }
     if list_contains(["complete","definition","hover","format","signature","restart-server"],action) { return language_action(s,action); }
     if action=="escape" && shows_preview(s.editor) && text.starts_with(s.runner.view,"web:") && focus_within("preview") {
@@ -494,7 +500,7 @@ fn initialize_studio(path driver, path assets) -> result<Studio> {
     shortcuts();
     ok(Studio(driver,empty_workspace(),idle(),0,"",0,default_options(),empty_browser(),empty_book(),
         empty_archive(),empty_chat(),no_server(),model_menu(),empty_search(),ViewState(none(),default_preferences()),
-        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none(),none(),none(),none(),none(),none(),empty_prompts(),none(),no_shells(),none(),Launcher(none(),[]),none(),none()))
+        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none(),none(),none(),none(),none(),none(),empty_prompts(),none(),no_shells(),none(),Launcher(none(),[]),none(),none(),empty_lint()))
 }
 
 fn update_layout(mut Studio s) -> Studio {
@@ -562,6 +568,7 @@ fn update_studio(mut Studio s, int now) -> Studio {
     if is_some(s.prompts.job) { s=prompt_events(s); }
     if is_some(s.models.loading) { s = model_events(s); }
     if s.server.job!=0 { s = service_events(s,now); }
+    if s.lint.due!=0 && now>=s.lint.due { s=lint_events(s,now); }
     if is_some(s.quick) { s=quick_events(s,now); }
     if s.refactor.phase!="" { s=check_refactor(s); }
     if s.search.due!=0 || is_some(s.search.job) { s=search_events(s,now); }
@@ -597,6 +604,7 @@ fn shutdown_studio(Studio s) {
     let _=stop_archive(s.archive);
     if s.chat.job!=0 { stop_job(s.chat.job); }
     let _=forget_project_chats(s.chats);
+    stop_lint(s.lint);
     stop_server(s.server);
     let _ = stop_all(s);
 }
@@ -659,7 +667,7 @@ fn launch_studio() -> result<unit> {
         if now>=update { s=update_layout(s); update=now+120; }
         let typing=s.server.job!=0 && (!s.server.ready || s.server.next_check!=0 ||
             s.server.query.id!=0 || s.server.help.due!=0);
-        let pending=s.search.due!=0 || is_some(s.search.job) || s.archive.due!=0 || is_some(s.archive.job)
+        let pending=lint_active(s.lint) || s.search.due!=0 || is_some(s.search.job) || s.archive.due!=0 || is_some(s.archive.job)
             || is_some(s.models.loading) || is_some(s.quick) || is_some(s.prompts.job) || (if let some(slot)=s.pair { is_some(unbox(slot).job) } else { false })
             || is_some(s.pending) || is_some(s.picker) || is_some(s.replacing) || s.editor.side=="review" && list_len(s.book.pending)>0;
         period=if now<active || s.runner.display!=0 || typing { 12 }

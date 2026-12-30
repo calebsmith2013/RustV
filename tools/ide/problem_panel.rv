@@ -3,10 +3,10 @@
 // Filtering and paging only change the visible order.
 use std text;
 
-struct ProblemView(text query, bool current, text file, list<int> matches, option<DiagnosticId> selected,
+struct ProblemView(text query, bool current, bool warnings, text file, list<int> matches, option<DiagnosticId> selected,
                    int first, int serial, int drawn, bool mark);
 
-fn empty_problems() -> ProblemView { ProblemView("",false,"",[],none(),0,1,0,true) }
+fn empty_problems() -> ProblemView { ProblemView("",false,false,"",[],none(),0,1,0,true) }
 
 fn problem_key(Service service, int index) -> text { problem_token(service.job,service.problems.serial,index) }
 
@@ -24,41 +24,73 @@ fn problems_view() {
     widget("problem-tools","problem-query","search","Filter by message, code or file","",true);
     tip("problem-query","Filter Problems   Ctrl+F\nUp and Down to inspect   ·   Enter to go to source");
     button("problem-tools","problem-current","Current file","compact option keep","text-x-generic","Show problems in the current file");
+    button("problem-tools","problem-warnings","Warnings","compact option keep","dialog-warning","Show only lint warnings");
+    button("problem-tools","problem-lint","Lint","compact quiet keep","tools-check-spelling","Lint saved project   Ctrl+F7");
     label("problem-tools","problem-count","","caption");
     button("problem-tools","problem-previous","","quiet icon small-icon keep","go-up","Previous problem   Shift+F7");
     button("problem-tools","problem-next","","quiet icon small-icon keep","go-down","Next problem   F7");
     button("problem-tools","problem-share","","quiet icon keep","mail-attachment","Attach matching diagnostics to chats…");
+    label("issues","lint-result","","lint-result small",true);
+    expand_child("lint-result",false);
+    show("lint-result",false);
     widget("issues","problem-scroll","scroll","","",true);
     column("problem-scroll","issues-list",0);
     column("issues-list","diagnostics",1,"list");
 }
 
 fn problem_size(int room) {
-    let narrow=room>0 && room<540;
+    let narrow=room>0 && room<695;
     set_value("problem-current",if narrow { "" } else { "Current file" });
     class("problem-current","icon",narrow);
-    show("problem-share",room==0 || room>365);
-    show("problem-count",room==0 || room>344);
+    class("problem-warnings","icon",narrow);
+    set_value("problem-warnings",if narrow { "" } else { "Warnings" });
+    set_value("problem-lint",if narrow { "" } else { "Lint" });
+    class("problem-lint","icon",narrow);
+    show("problem-share",room==0 || room>439);
+    show("problem-count",room==0 || room>408);
 }
 
 fn problem_status(Studio s) {
     let count=list_len(s.server.diagnostics);
     let project=s.editor.project.target!="";
     let offline=project && s.server.job==0;
-    let title=if count==1 { "1 problem" } else { f"{count} problems" };
+    let warnings=list_len([for issue in s.server.diagnostics if is_some(issue.lint) { issue }]);
+    let errors=count-warnings;
+    let failed=s.lint.phase=="failed";
+    let busy=lint_active(s.lint);
+    let error_text=if errors==1 { "1 error" } else { f"{errors} errors" };
+    let warning_text=if warnings==1 { "1 warning" } else { f"{warnings} warnings" };
+    let title=if warnings==0 { error_text } else if errors==0 { warning_text } else { error_text+"   ·   "+warning_text };
+    let lint_hint=if !project { "Open a RustV project to lint" } else { "Lint saved project   Ctrl+F7\n"+s.lint.detail };
+    for id in ["lint","problem-lint"] {
+        tip(id,lint_hint);
+        class(id,"warm-text",failed || warnings>0);
+        class(id,"accent",busy);
+        enable(id,project && !busy);
+        icon(id,if busy { "view-refresh-symbolic" } else { "tools-check-spelling-symbolic" });
+    }
+    let notice=if failed { "Lint failed   ·   "+brief(s.lint.detail,180)+"   ·   See Output" } else { s.lint.detail };
+    set_value("lint-result",notice);
+    tip("lint-result",lint_hint);
+    show("lint-result",project && (failed || busy || s.lint.phase=="dirty" || s.lint.phase=="off"));
+    class("lint-result","error",failed);
+    class("lint-result","accent",busy);
+    class("lint-result","muted",!failed && !busy);
     set_value("issues-tab",if count!=0 { f"Problems  {count}" } else { "Problems" });
-    class("issues-tab","error",count>0);
-    class("server","error",count>0 || offline);
+    class("issues-tab","error",errors>0);
+    class("issues-tab","warm-text",warnings>0 && errors==0);
+    class("server","error",errors>0 || offline);
+    class("server","warm-text",!offline && errors==0 && warnings>0);
     class("server","healthy",project && !offline && s.server.ready && count==0);
     icon("server",if !project { "" } else if offline || count>0 { "dialog-warning-symbolic" }
         else if s.server.ready { "object-select-symbolic" } else { "view-refresh-symbolic" });
-    set_value("server",if !project { "RustV  0.1.0-dev" } else if offline { "RustV offline" }
-        else if !s.server.ready { "RustV starting…" } else if count==0 { "Ready" } else { title });
+    set_value("server",if !project { "RustV  0.1.0-dev" } else if offline { "LSP offline" }
+        else if !s.server.ready { "LSP starting…" } else if count==0 { "LSP ready" } else { "LSP   ·   "+title });
     let hint=if offline { "Language server offline. Restart from Problems." }
         else if !s.server.ready { "Starting the language server…" } else if count==0 { "No problems reported" }
         else { title+"   ·   F7 next   ·   Shift+F7 previous" };
-    tip("server",if project { hint+"\nShow Problems" } else { "RustV Studio" });
-    tip("issues-tab",hint);
+    tip("server",if project { "RustV language server   ·   "+hint+"\nShow Problems   ·   Right-click for settings and restart" } else { "RustV Studio" });
+    tip("issues-tab",hint+"\n"+s.lint.detail);
 }
 
 fn problem_header(text file, int total, int index) {
@@ -82,7 +114,8 @@ fn problem_detail(Diagnostic issue, text key) {
     }
     widget("problem-detail","problem-actions","strip","","",false);
     row("problem-actions","problem-buttons",4);
-    button("problem-buttons","local-fix:"+key,"Quick fix","outline compact","","Review a compiler fix   Ctrl+period");
+    let fix=if let some(warning)=issue.lint { if warning.fixable { "Review fix" } else { "Fix guidance" } } else { "Quick fix" };
+    button("problem-buttons","local-fix:"+key,fix,"outline compact","","Review a fix   Ctrl+period");
     button("problem-buttons","fix-issue:"+key,"AI edit","compact quiet","chat-message-new","Prepare an edit with this problem");
     button("problem-buttons","problem-chats:"+key,"Attach…","compact quiet","mail-attachment","Choose chats for this diagnostic");
     button("problem-buttons","problem-copy:"+key,"","icon quiet","edit-copy","Copy message and source locations");
@@ -105,8 +138,10 @@ fn problem_row(Diagnostic issue, text key, bool selected) {
         ("fix-issue:"+key,"Edit with assistant",""),("","",""),("problem-add:"+key,"Add to assistant","Ctrl+click"),
         ("problem-chats:"+key,"Attach to chats…",""),("problem-copy:"+key,"Copy diagnostic","")],"problem-add:"+key,"");
     drag_item(id);
-    glyph(line,id+"#icon","dialog-warning","error");
-    if issue.code!="" { label(line,id+"#code",short_name(issue.code,14),"problem-code"); }
+    let warning=is_some(issue.lint);
+    glyph(line,id+"#icon","dialog-warning",if warning { "warm-text" } else { "error" });
+    if warning { label(line,id+"#origin","Lint","small warm-text"); }
+    if issue.code!="" { label(line,id+"#code",short_name(issue.code,20),if warning { "problem-code warm-text" } else { "problem-code" }); }
     let first=text_split(issue.name,"\n")[0];
     label(line,id+"#message",first,"",true);
     label(line,id+"#position",f"{point.line+1}:{point.character+1}","caption");
@@ -120,6 +155,8 @@ fn draw_problems(Studio s) {
     let count=list_len(view.matches);
     let total=list_len(issues);
     let at=selected_problem(issues,view.matches,view.selected);
+    class("problem-warnings","active",view.warnings);
+    tip("problem-warnings",if view.warnings { "Show errors and warnings" } else { "Show only lint warnings" });
     class("problem-current","active",view.current);
     tip("problem-current",if view.current { "Show problems in all files" } else { "Limit to the active file" });
     for id in ["problem-previous","problem-next","problem-share"] { enable(id,count!=0); }
@@ -136,13 +173,15 @@ fn draw_problems(Studio s) {
         let message=if !project { "Open a RustV project to see compiler diagnostics." }
             else if offline { "Language server offline. See Output for details." }
             else if !s.server.ready { "Starting the RustV language server…" }
-            else if total==0 { "No problems reported" }
+            else if total==0 && s.lint.phase=="ready" { "No errors or lint warnings" }
+            else if total==0 { "No compiler errors reported" }
+            else if view.warnings { "No lint warnings match these filters" }
             else if view.current && view.query=="" { "No problems in the current file" }
             else { "No problems match these filters" };
         column("diagnostics","problem-empty",6,"problem-empty");
         widget("problem-empty","problem-note","paragraph",message,"muted",false);
         if offline { button("problem-empty","problem-restart","Restart language server","outline compact","view-refresh"); }
-        else if view.current || view.query!="" { button("problem-empty","problem-clear","Show all problems","quiet compact","edit-clear"); }
+        else if view.current || view.warnings || view.query!="" { button("problem-empty","problem-clear","Show all problems","quiet compact","edit-clear"); }
         return;
     }
     if view.first>0 {
@@ -188,7 +227,7 @@ fn sync_problems(mut Studio s, bool reset=false) -> Studio {
     view.file=file;
     view.drawn=view.serial;
     view.query=text.trim(value("problem-query"));
-    view.matches=if view.current && file=="" { [] } else { problem_matches(s.server.diagnostics,view.query,file) };
+    view.matches=if view.current && file=="" { [] } else { problem_matches(s.server.diagnostics,view.query,file,view.warnings) };
     if let some(at)=selected_problem(s.server.diagnostics,view.matches,view.selected) {
         view.first=at/PROBLEM_PAGE*PROBLEM_PAGE;
     } else {
@@ -204,10 +243,14 @@ fn choose_problem(mut Studio s, int index, bool visit) -> result<Studio> {
     let view=s.server.problems;
     if index>=list_len(view.matches) { return ok(s); }
     let issue=s.server.diagnostics[view.matches[index]];
+    if is_some(issue.lint) && !lint_current(s,issue.file) {
+        status("Source changed. Refreshing lint warnings.");
+        return ok(queue_lint(s));
+    }
     if visit {
         s.editor=jump_to(s.editor,problem_location(issue))?;
         let code=if issue.code!="" { issue.code+"   ·   " } else { "" };
-        status(f"Problem {index+1} of {list_len(view.matches)}   ·   "+code+issue.name,true);
+        status(f"Problem {index+1} of {list_len(view.matches)}   ·   "+code+issue.name,is_none(issue.lint));
     }
     s.server.problems.selected=some(problem_id(issue));
     s.server.problems.first=index/PROBLEM_PAGE*PROBLEM_PAGE;
@@ -236,12 +279,16 @@ fn problem_action(mut Studio s, text action) -> result<Studio> {
         return ok(sync_problems(s,true));
     }
     if action=="problem-clear" || action=="escape" {
-        if action=="problem-clear" { s.server.problems.current=false; }
+        if action=="problem-clear" { s.server.problems.current=false; s.server.problems.warnings=false; }
         if action=="escape" && value("problem-query")=="" {
             if shows_code(s.editor) { focus("doc:"+s.editor.file); } else { s.editor=open_drawer(s.editor,""); }
             return ok(s);
         }
         set_value("problem-query","");
+        return ok(sync_problems(s,true));
+    }
+    if action=="problem-warnings" {
+        s.server.problems.warnings=!view.warnings;
         return ok(sync_problems(s,true));
     }
     if action=="problem-current" {

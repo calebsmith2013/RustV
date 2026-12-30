@@ -85,6 +85,30 @@ fn browse_symbols(Project project, option<DesignSources> design, json.Value data
     ok([for item in found { Destination(item.title,item.detail,item.target.file,item.target.name,some(item.target.span)) }])
 }
 
+// Inlay hints point just past an inferred binding. Show their names and
+// types in Quick Open without inserting display text in an editor buffer.
+fn browse_types(text file, text source, json.Value data) -> result<list<Destination>> {
+    let lines=text_split(source,"\n");
+    let mut items=list<Destination>();
+    if json.is_null(data) { return ok(items); }
+    for item in json.array(data)? {
+        if jint(item,"/kind")!=some(1) { continue; }
+        let some(label)=jtext(item,"/label") else { continue; };
+        let some(raw)=json.get(item,"position") else { continue; };
+        let ok(end)=json.from_value::<Point>(raw) else { continue; };
+        if end.line>=list_len(lines) { continue; }
+        let line=lines[end.line];
+        let ok(at)=source_offset(line,Point(0,end.character)) else { continue; };
+        let ok(word)=current_word(line,at) else { continue; };
+        if word.end!=at || !named_prefix(word.prefix) { continue; }
+        let start=Point(end.line,end.character-text.byte_len(word.prefix));
+        push(items,Destination(word.prefix+label,f"L{end.line+1}   ·   "+brief(text.trim(line),120),
+            file,word.prefix,some(Span(start,end))));
+        if list_len(items)>=4096 { break; }
+    }
+    ok(items)
+}
+
 fn browse_locations(Project project, option<DesignSources> design, text file, text command,
     text identifier, json.Value data) -> result<list<Destination>> {
     if json.is_null(data) { return ok([]); }

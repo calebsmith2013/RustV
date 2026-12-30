@@ -693,6 +693,7 @@ fn studio_main() -> result<unit> {
     let driver = compiler_path()?;
     let mut s = initialize_studio(driver,tmp.path)?;
     present();
+    s=lint_checks(s,tmp.path)?;
     let console = new_project(driver,"Console",fs.join(tmp.path,"Console app"))?;
     s = load_studio(s,console)?;
     s=palette_checks(s)?;
@@ -786,7 +787,7 @@ fn console_checks(mut Studio s) -> result<Studio> {
     s = record_frame(s,"Console review",1,false)?;
     s = edit_checks(s)?;
     s = completion_checks(s)?;
-    print("ok  member suggestions, completion with import and selection commands");
+    print("ok  RustV suggestions, imports, parameter help, inferred types and selection commands");
     ok(s)
 }
 
@@ -1731,8 +1732,105 @@ fn completion_checks(mut Studio s) -> result<Studio> {
     s=dispatch(s,"comment","")?;
     s=dispatch(s,"comment","")?;
     if value(id)!=updated { return err("Comment round trip failed."); }
+    set_value(id,"fn main() { pr }\n");
+    select_range(id,14,14);
+    s=pump(s,260)?;
+    replace_range(id,14,14,"i");
+    s=wait_suggestions(s)?;
+    let some(menu)=s.server.help.menu else { return err("No automatic prefix suggestions."); };
+    if menu.enter || menu.items[menu.matches[0]].label!="print" || focused()!=id { return err("Incorrect prefix suggestion."); }
+    s=dispatch(s,"suggest-apply","")?;
+    if value(id)!="fn main() { print }\n" { return err("Incorrect prefix insertion."); }
+    s=pump(s,180)?;
+    replace_range(id,17,17,"(");
+    let deadline=time.monotonic_ms()+15000;
+    while !s.server.help.parameter {
+        s=pump(s,40)?;
+        if time.monotonic_ms()>deadline { return err("No automatic signature after print(."); }
+    }
+    if value("call-active")!="text message" || focused()!=id { return err("Wrong active argument or focus."); }
+    s=dispatch(s,"escape","")?;
+    if suggesting(s.server) || !text_contains(value(id),"print(") { return err("Escape changed the call."); }
+    set_value(id,"fn main() { let count = 2; print(int_text(count)); }\n");
+    s=pump(s,240)?;
+    s=wait_quick(dispatch(s,"inferred","")?)?;
+    let some(slot)=s.quick else { return err("No inferred type browser."); };
+    let rows=unbox(slot).items;
+    if list_len(rows)!=1 || rows[0].title!="count: int" { return err("Type hint missing for unsaved binding."); }
+    s=dispatch(s,"go-open","")?;
+    let (picked,_,_)=selection(id);
+    if picked!="count" { return err("Inferred type did not select its declaration."); }
     set_value(id,original);
     pump(s,440)
+}
+
+fn wait_lint(mut Studio s) -> result<Studio> {
+    let deadline=time.monotonic_ms()+35000;
+    while lint_active(s.lint) || !s.server.ready {
+        s=pump(s,55)?;
+        if time.monotonic_ms()>deadline { return err("Lint did not finish. "+s.lint.phase+" "+s.lint.detail); }
+    }
+    if s.lint.phase!="ready" { return err("Expected a lint report. "+s.lint.phase+" "+s.lint.detail); }
+    pump(s,100)
+}
+
+fn lint_checks(mut Studio s, path tmp) -> result<Studio> {
+    let folder=fs.join(tmp,"Language checks");
+    fs.create_dirs(folder)?;
+    let file=fs.join(folder,"main.rv");
+    let source="use std text;\nfn main() {\n    let mut title = \"🌙\";\n    print(\"ready\");\n}\n";
+    fs.replace_text(file,source)?;
+    let demo=project(folder)?;
+    let id="doc:main.rv";
+    s=wait_lint(load_studio(s,demo)?)?;
+    if list_len(s.server.diagnostics)!=3 || !text_contains(value("server"),"3 warnings") {
+        return err("Missing automatic warnings. "+value("server")+" "+s.lint.detail);
+    }
+    s=dispatch(s,"server","")?;
+    s=dispatch(s,"problem-warnings","")?;
+    let key=problem_key(s.server,0);
+    if list_len(s.server.problems.matches)!=3 || !visible("issue:"+key+"#origin") { return err("Missing lint rows."); }
+    s=dispatch(s,"issue:"+key,"")?;
+    let (selected,_,_)=selection(id);
+    if selected!="text" { return err("Incorrect warning range. "+selected); }
+    s=dispatch(s,"quick-fix","")?;
+    if s.refactor.phase!="review" || value(id)!=source || !text_contains(value("patch-title"),"unused-import") {
+        return err("No read-only lint preview.");
+    }
+    s=dispatch(s,"patch-apply","")?;
+    s=pump(s,150)?;
+    if value(id)!=text_replace(source,"use std text;\n","") || !modified(id) ||
+        fs.read_text_bounded(file,2048)?!=source || list_len(s.server.diagnostics)!=0 || s.lint.phase!="dirty" {
+        return err("Expected only an unsaved lint change and no stale warnings. "+s.lint.phase);
+    }
+    s=wait_lint(dispatch(s,"save","")?)?;
+    if list_len(s.server.diagnostics)!=2 { return err("Lint did not refresh after saving."); }
+    s=dispatch(s,"problem-lint","")?;
+    s=lint_events(s,time.monotonic_ms()+5);
+    replace_range(id,0,0,"// edit in flight\n");
+    s=pump(s,380)?;
+    if lint_active(s.lint) || s.lint.phase!="dirty" || list_len(s.server.diagnostics)!=0 {
+        return err("A canceled lint published against new source.");
+    }
+    s=wait_lint(dispatch(s,"save","")?)?;
+    let mut settings=language_options(s.view.saved);
+    settings.lint=false;
+    let previous=s.view.saved;
+    s.view.saved.assistance=some(settings);
+    s=queue_lint(s);
+    if s.lint.phase!="off" || list_len(s.server.diagnostics)!=0 { return err("Disabling lint retained old warnings."); }
+    s=wait_lint(dispatch(s,"lint","")?)?;
+    if list_len(s.server.diagnostics)!=2 { return err("Explicit lint was disabled."); }
+    s=dispatch(s,"local-fix:"+problem_key(s.server,0),"")?;
+    fs.replace_text(file,source+"// another editor\n")?;
+    let before=value(id);
+    s=dispatch(s,"patch-apply","")?;
+    if value(id)!=before || s.refactor.phase!="message" { return err("Applied a stale lint fix."); }
+    s=dispatch(s,"patch-close","")?;
+    s.view.saved=previous;
+    s=dispatch(s,"lint","")?;
+    print("ok  saved-project lint, warning navigation, edit preview, cancellation and stale protection");
+    ok(s)
 }
 
 fn wait_patch(mut Studio s) -> result<Studio> {
@@ -3045,9 +3143,9 @@ fn problem_panel_checks(mut Studio s) -> result<Studio> {
     s=dispatch(s,"file:main.rv","")?;
     let span=Span(Point(0,0),Point(0,2));
     let link=Location("See definition","z.css",span);
-    let main=Diagnostic("Bad call\nExpected text","main.rv",span,"RV101",[link]);
+    let main=Diagnostic("Bad call\nExpected text","main.rv",span,"RV101",[link],none());
     let mut reports=[main];
-    for i in 0..PROBLEM_PAGE+1 { push(reports,Diagnostic(f"Unknown {i}","z.css",span,"RV102",[])); }
+    for i in 0..PROBLEM_PAGE+1 { push(reports,Diagnostic(f"Unknown {i}","z.css",span,"RV102",[],none())); }
     let prior=s.server;
     s.server.diagnostics=reports;
     s.server.problems.serial+=1;

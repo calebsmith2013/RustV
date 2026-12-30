@@ -19,19 +19,25 @@ fn underline_issues(Workspace w, list<Diagnostic> issues) {
     for file in w.docs {
         if language(file.name)!="rustv" { continue; }
         let id = "doc:"+file.name;
-        let mut ranges = list<(int,int)>();
+        let mut ranges = list<(int,int,bool,text)>();
         let mut source = "";
         for issue in issues {
             if issue.file!=file.name { continue; }
             if source=="" { source = value(id); }
-            if let ok(range) = offsets(source,issue.span) { push(ranges,range); }
+            if let ok(range) = offsets(source,issue.span) {
+                let warning=is_some(issue.lint);
+                let label=if warning { "Lint warning" } else { "RustV error" };
+                let code=if issue.code=="" { "" } else { "   ·   "+issue.code };
+                let detail=label+code+"\n"+brief(issue.name,360)+"\n\nCtrl+.   Quick fix";
+                push(ranges,(range.0,range.1,warning,detail));
+            }
         }
         underline(id,ranges);
     }
 }
 
 fn stop_server(Service server) {
-    if is_some(server.help.menu) { remove_widget("suggestions"); }
+    let _=dismiss_suggestions(server);
     if server.job!=0 { stop_job(server.job); }
 }
 
@@ -52,7 +58,7 @@ fn restart_service(mut Studio s) -> Studio {
             err(why) { log_line(why); }
         }
     }
-    sync_problems(s)
+    queue_lint(s)
 }
 
 fn track_index(Service lsp, text name) -> option<int> {
@@ -116,6 +122,7 @@ fn sync_overlays(mut Service lsp, Workspace w, int now, bool flush) -> result<Se
         lsp.version+=1;
         job_write(lsp.job,open_packet(uri,lsp.version,value("doc:"+doc.name))?,false)?;
         push(lsp.files,Tracked(doc.name,lsp.version,0));
+        if list_len(lsp.diagnostics)>0 { lsp.problems.mark=true; }
     }
     ok(lsp)
 }
@@ -129,8 +136,8 @@ fn diagnostics(mut Studio s, json.Value packet) -> result<Studio> {
         if version!=doc.version || doc.due!=0 { return ok(s); }
     }
     let some(items)=json.pointer(packet,"/params/diagnostics") else { return ok(s); };
-    let previous=[for issue in s.server.diagnostics if issue.file==name { issue }];
-    let mut issues=[for issue in s.server.diagnostics if issue.file!=name { issue }];
+    let previous=[for issue in s.server.diagnostics if issue.file==name && is_none(issue.lint) { issue }];
+    let mut issues=[for issue in s.server.diagnostics if issue.file!=name && is_none(issue.lint) { issue }];
     let mut incoming=list<Diagnostic>();
     for item in json.array(items)? {
         if list_len(issues)+list_len(incoming)>=PROBLEM_LIMIT { break; }
@@ -143,6 +150,12 @@ fn diagnostics(mut Studio s, json.Value packet) -> result<Studio> {
         return ok(s);
     }
     for issue in incoming { push(issues,issue); }
+    // A compiler publication replaces errors for this file only. Keep
+    // current lint warnings behind errors when the panel reaches its cap.
+    for issue in s.server.diagnostics {
+        if list_len(issues)>=PROBLEM_LIMIT { break; }
+        if is_some(issue.lint) { push(issues,issue); }
+    }
     s.server.diagnostics=issues;
     s.server.problems.serial+=1;
     s.server.problems.mark=true;
@@ -180,10 +193,11 @@ fn server_message(mut Studio s, text raw) -> result<Studio> {
         return ok(refactor_message(s,"No changes","The compiler did not return a proposal."));
     }
     if let some(why) = jtext(packet,"/error/message") {
-        if request.command!="members" { status(why,true); }
+        if request.command!="members" && request.command!="call" { status(why,true); }
         return ok(s);
     }
     if let some(data) = json.get(packet,"result") {
+        if request.command=="call" { return ok(offer_signature(s,request,data)); }
         if completion_request(request) {
             match offer_completions(s,request,data) {
                 ok(updated) { return ok(updated); }
@@ -212,7 +226,9 @@ fn server_message(mut Studio s, text raw) -> result<Studio> {
 
 fn offline(mut Studio s, text why) -> Studio {
     stop_server(s.server);
+    let warnings=[for issue in s.server.diagnostics if is_some(issue.lint) { issue }];
     s.server = no_server();
+    s.server.diagnostics=warnings;
     set_value("problem-query","");
     log_line("Language server   "+why);
     sync_problems(s)
@@ -220,7 +236,7 @@ fn offline(mut Studio s, text why) -> Studio {
 
 fn service_events(mut Studio s, int now) -> Studio {
     if s.server.job==0 { return s; }
-    if s.server.help.due!=0 && now>=s.server.help.due { s=request_members(s); }
+    if s.server.help.due!=0 && now>=s.server.help.due { s=request_suggestion(s); }
     if s.server.ready && s.server.next_check!=0 && now>=s.server.next_check {
         match sync_overlays(s.server,s.editor,now,false) {
             ok(lsp) { s.server=lsp; }

@@ -144,7 +144,7 @@ fn setup_project(Workspace w) {
     let p = w.project;
     let available = p.target != "";
     let design = list_contains(p.files,FORM_FILE);
-    for id in ["check","build","run","test","target","add-file","refresh","files-query"] {
+    for id in ["check","lint","build","run","test","target","add-file","refresh","files-query"] {
         enable(id,available);
     }
     for id in ["save","check","test","run","edit-args","railbar"] {
@@ -153,6 +153,7 @@ fn setup_project(Workspace w) {
     if w.layout.span==0 {
         for id in ["rule","build","target","dock-toggle","nav-back","nav-forward"] { show(id,available); }
     }
+    show("lint",available && (w.layout.span==0 || w.layout.span>=1090));
     show("test",available && (w.layout.span==0 || w.layout.span>=704));
     show("start-keys",!available);
     show("start-settings",!available);

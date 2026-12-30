@@ -53,6 +53,7 @@ fn toolbar() {
     label("switch-file#line","switch-key","Ctrl P","kbd-hint centered");
     button("top","save","Save","top-action","document-save","Save current file   Ctrl+S");
     button("top","check","Check","top-action","object-select","Check project   Ctrl+Shift+B");
+    button("top","lint","Lint","top-action","tools-check-spelling","Lint saved project   Ctrl+F7");
     button("top","test","Test","top-action","applications-science","Run project tests   Ctrl+Shift+T");
     button("top","build","Build","top-action","system-run","Build the project   Ctrl+B");
     label("top","rule","","divider");
@@ -271,6 +272,10 @@ fn workbench() {
     }
     row("modes","inline-tabs",0,"inline-tabs",true);
     show("inline-tabs",false);
+    button("modes","complete","Suggest","compact quiet keep","insert-text","Code suggestions   Ctrl+Space\nRight-click for RustV language tools");
+    context_menu("complete",[("complete","Code suggestions","Ctrl+Space"),("signature","Signature help","Ctrl+Shift+Space"),
+        ("hover","Inspect symbol","Ctrl+K"),("inferred","Inferred types","Ctrl+Alt+I"),("quick-fix","Quick fix","Ctrl+."),("","",""),
+        ("prefs:field:words","Language settings…","")],"","");
     button("modes","outline","Outline","compact quiet","view-list","File symbols   Ctrl+Shift+O");
     button("modes","format","Format","compact quiet","","Format the current file   Ctrl+Shift+I");
     button("modes","find-open","","icon quiet","edit-find","Find and replace   Ctrl+F");
@@ -582,6 +587,9 @@ fn status_bar() {
     label("footer","language","","muted");
     button("footer","position","","service","","Go to line, column or range   Ctrl+G");
     button("footer","server","RustV  0.1.0-dev","accent service server-state","","Show diagnostics");
+    context_menu("server",[("issues-tab","Show problems",""),("lint","Lint saved project","Ctrl+F7"),
+        ("restart-server","Restart language server",""),
+        ("prefs:field:words","Language settings…","")],"","");
 }
 
 fn setup(path assets) -> result<unit> {

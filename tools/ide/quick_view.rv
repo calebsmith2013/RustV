@@ -19,11 +19,11 @@ fn quick_controls(Workspace w, int rows) {
     row("go-content","go-tabs",3);
     let rust=shows_code(w) && w.file!="" && language(w.file)=="rustv";
     for (group,name,key) in [("files","Files","Ctrl+P"),("tabs","Open tabs","Ctrl+Alt+O"),
-        ("outline","Outline","Ctrl+Shift+O"),("project-symbol","Symbols","Ctrl+T"),
+        ("outline","Outline","Ctrl+Shift+O"),("inferred","Types","Ctrl+Alt+I"),("project-symbol","Symbols","Ctrl+T"),
         ("peek","Definition","Alt+F12"),("references","References","Shift+F12"),("picked","Selected","")] {
         let id="go-group:"+group;
         button("go-tabs",id,name,"compact section","",if key!="" { name+"   "+key } else { "Inspect your choices" });
-        if group=="outline" || group=="references" || group=="peek" { show(id,rust); }
+        if group=="outline" || group=="inferred" || group=="references" || group=="peek" { show(id,rust); }
         if group=="tabs" { enable(id,list_len(w.docs)>0); }
     }
     row("go-content","go-columns",12,"",true);
@@ -65,7 +65,7 @@ fn quick_controls(Workspace w, int rows) {
     button("go-footer","go-open","Open","compact primary","go-jump","Open the result   Enter");
     sheet_keys("go-sheet",[("<Control><Shift>p","go-commands"),("<Control>p","go-group:files"),("<Control><Alt>o","go-group:tabs"),
         ("<Control>t","go-group:project-symbol"),("<Control><Shift>o","go-group:outline"),
-        ("<Alt>F12","go-group:peek"),("<Shift>F12","go-group:references"),
+        ("<Control><Alt>i","go-group:inferred"),("<Alt>F12","go-group:peek"),("<Shift>F12","go-group:references"),
         ("<Control>l","go-attach"),("<Control>space","go-check"),("<Control>r","go-refresh"),
         ("<Control>Return","go-open"),("<Alt>Home","go-return")]);
 }
@@ -79,7 +79,7 @@ fn go_info(text message, bool problem=false) {
 fn go_sections(BrowserList b) {
     let count=list_len(b.picks);
     let selected=b.group=="picked";
-    for group in ["files","tabs","outline","project-symbol","peek","references","picked"] {
+    for group in ["files","tabs","outline","inferred","project-symbol","peek","references","picked"] {
         class("go-group:"+group,"active",b.group==group);
     }
     set_value("go-group:picked",f"Selected  {count}");
@@ -95,6 +95,7 @@ fn go_sections(BrowserList b) {
     let title=if b.group=="files" || b.group=="tabs" { "File name or path   ·   :line, :line:column or :first-last" }
         else if b.group=="project-symbol" { "Search RustV names, kinds and files" }
         else if b.group=="outline" { "Symbols in "+b.origin }
+        else if b.group=="inferred" { "Inferred types in "+b.origin }
         else if selected { "Check your references before attaching" }
         else if b.word!="" { b.word+"   ·   "+b.origin } else { b.origin };
     set_value("go-hint",title);
@@ -153,7 +154,7 @@ fn go_rows(BrowserList b) {
         class(id,"chosen",b.index==at);
         class(id,"included",picked);
         show(id+"-checked",picked);
-        let symbols=b.group=="outline" || b.group=="project-symbol";
+        let symbols=b.group=="outline" || b.group=="inferred" || b.group=="project-symbol";
         let lang=if symbols { "" } else { language(item.file) };
         for style in ["rustv","form","html","css","js","xml"] { class(id+"-icon",style,lang==style); }
         icon(id+"-icon",if symbols { "view-list-symbolic" } else { glyph_for(item.file)+"-symbolic" });

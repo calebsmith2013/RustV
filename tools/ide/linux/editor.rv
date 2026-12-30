@@ -34,7 +34,9 @@ thread_local! {
 
 unsafe extern "C" fn changed(Obj _buffer, Obj data) {
     if BATCH.with(|flag|flag.get()) { return; }
-    send("changed",unsafe { event_id(data) });
+    let id=unsafe { event_id(data) };
+    PROBLEM_TIPS.with_borrow_mut(|all|all.remove(id));
+    send("changed",id);
 }
 
 unsafe extern "C" fn modified(Obj _buffer, Obj data) {
@@ -42,16 +44,28 @@ unsafe extern "C" fn modified(Obj _buffer, Obj data) {
     send("modified",unsafe { event_id(data) });
 }
 
-// A period inserted by typing can trigger member help. Ignore larger
-// insertions (load, paste and format), comments and string literals.
+// Only signal single typed characters in RustV code. Avoid copying a
+// buffer into the application just to check the trigger on every key.
 unsafe extern "C" fn inserted(Obj buffer, *const Iter at, Str raw, i32 size, Obj data) {
     unsafe {
-        if size!=1 || *raw!=46 || BATCH.with(|flag|flag.get()) { return; }
+        if size!=1 || BATCH.with(|flag|flag.get()) { return; }
         let mut prev=*at;
-        if gtk_text_iter_backward_char(&mut prev)!=0 &&
-            gtk_source_buffer_iter_has_context_class(buffer,&prev,c"comment".as_ptr())==0 &&
-            gtk_source_buffer_iter_has_context_class(buffer,&prev,c"string".as_ptr())==0 {
-            send("member-start",event_id(data));
+        if gtk_text_iter_backward_char(&mut prev)==0 { return; }
+        let prior=char::from_u32(gtk_text_iter_get_char(&prev)).unwrap_or_default();
+        let action=match *raw as u8 {
+            b'.'=>"member-start",
+            b':' if prior==':'=>"member-start",
+            b'('|b','=>"call-start",
+            b')'|b';'|b'\n'|b'}'=>"call-stop",
+            b'a'..=b'z'|b'A'..=b'Z'|b'0'..=b'9'|b'_' if prior=='_' || prior.is_ascii_alphanumeric()=>"word-start",
+            _=>return,
+        };
+        // The quote that just closed a string still has the string
+        // class. Check the position of the comma in that case.
+        let site=if prior=='"' { at } else { &prev };
+        if gtk_source_buffer_iter_has_context_class(buffer,site,c"comment".as_ptr())==0 &&
+            gtk_source_buffer_iter_has_context_class(buffer,site,c"string".as_ptr())==0 {
+            send(action,event_id(data));
         }
     }
 }
@@ -84,7 +98,7 @@ unsafe extern "C" fn source_click(Obj view, Obj event, Obj _data) -> i32 {
 }
 
 unsafe extern "C" fn outside(Obj _view, Obj _event, Obj data) -> i32 {
-    if lookup("suggestions").is_some_and(|n|n.parent==unsafe { event_id(data) }) {
+    if ["suggestions","call-tip"].iter().any(|id|lookup(id).is_some_and(|n|n.parent==unsafe { event_id(data) })) {
         send("suggest-close","");
     }
     0
@@ -98,7 +112,9 @@ impl Drop for Pending {
     fn drop(&mut self) { unsafe { g_object_unref(self.0); } }
 }
 
+type ProblemTips=RvList<(int,int,bool,text)>;
 thread_local! {
+    static PROBLEM_TIPS: std::cell::RefCell<std::collections::HashMap<String,ProblemTips>> = Default::default();
     static PENDING: std::cell::RefCell<std::collections::HashMap<String,Pending>> = Default::default();
 }
 
@@ -107,6 +123,10 @@ pub async fn rv_source_buffer(text id, text contents) {
     unsafe {
         let buffer=gtk_source_buffer_new(NIL);
         gtk_text_buffer_create_tag(buffer,c"problem".as_ptr(),c"underline".as_ptr(),4i32,NIL);
+        // GtkTextTag copies this GdkRGBA (four doubles) into the tag.
+        let amber=[1.0f64,0.67,0.39,1.0];
+        gtk_text_buffer_create_tag(buffer,c"lint".as_ptr(),c"underline".as_ptr(),4i32,
+            c"underline-rgba".as_ptr(),amber.as_ptr(),NIL);
         gtk_text_buffer_create_tag(buffer,c"find-field".as_ptr(),c"background".as_ptr(),
             c"#1b2a39".as_ptr(),NIL);
         gtk_text_buffer_create_tag(buffer,c"find-in-field".as_ptr(),c"background".as_ptr(),
@@ -123,6 +143,7 @@ pub async fn rv_source_buffer(text id, text contents) {
 }
 
 pub fn release_buffer(&str id) -> bool {
+    PROBLEM_TIPS.with_borrow_mut(|all|all.remove(id));
     PENDING.with_borrow_mut(|all|all.remove(id)).is_some()
 }
 
@@ -155,6 +176,8 @@ pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
             gtk_source_view_set_smart_home_end(view,1);
             if language=="rustv" {
                 connect(buffer,c"insert-text",inserted as *const (),id);
+                gtk_widget_set_has_tooltip(view,1);
+                connect(view,c"query-tooltip",problem_hint as *const (),id);
                 for signal in [c"scroll-event",c"button-press-event",c"focus-out-event"] {
                     connect(view,signal,outside as *const (),id);
                 }
@@ -861,18 +884,42 @@ pub async fn rv_replace_matches(text id, text replacement, bool all) -> int {
     })
 }
 
-pub async fn rv_underline(text id, RvList<(int,int)> ranges) {
+// Keep per-buffer reporting text out of GTK markup. Hints are local
+// lookups, so moving the pointer cannot cancel an editor request.
+unsafe extern "C" fn problem_hint(Obj view, i32 x, i32 y, i32 keyboard, Obj tooltip, Obj data) -> i32 {
+    if keyboard!=0 { return 0; }
+    let (mut bx,mut by,mut iter)=(0,0,Iter::default());
+    unsafe {
+        let id=event_id(data);
+        if !PROBLEM_TIPS.with_borrow(|all|all.contains_key(id)) { return 0; }
+        gtk_text_view_window_to_buffer_coords(view,1,x,y,&mut bx,&mut by);
+        if gtk_text_view_get_iter_at_location(view,&mut iter,bx,by)==0 { return 0; }
+        let at=gtk_text_iter_get_offset(&iter) as int;
+        let message=PROBLEM_TIPS.with_borrow(|all|all.get(id)?.as_slice().iter()
+            .find(|(a,b,_,_)|*a<=at && at<(*b).max(*a+1)).map(|row|row.3.clone()));
+        let Some(body)=message else { return 0; };
+        gtk_tooltip_set_text(tooltip,c(&body).as_ptr());
+        1
+    }
+}
+
+pub async fn rv_underline(text id, RvList<(int,int,bool,text)> ranges) {
     let (mut a,mut b) = (Iter::default(),Iter::default());
     unsafe {
         let buffer = buffer_for(&id);
         gtk_text_buffer_get_bounds(buffer,&mut a,&mut b);
         gtk_text_buffer_remove_tag_by_name(buffer,c"problem".as_ptr(),&a,&b);
-        for &(start,end) in ranges.as_slice() {
+        gtk_text_buffer_remove_tag_by_name(buffer,c"lint".as_ptr(),&a,&b);
+        for &(start,end,warning,_) in ranges.as_slice() {
             gtk_text_buffer_get_iter_at_offset(buffer,&mut a,start as i32);
             gtk_text_buffer_get_iter_at_offset(buffer,&mut b,end.max(start+1) as i32);
-            gtk_text_buffer_apply_tag_by_name(buffer,c"problem".as_ptr(),&a,&b);
+            let tag=if warning { c"lint" } else { c"problem" };
+            gtk_text_buffer_apply_tag_by_name(buffer,tag.as_ptr(),&a,&b);
         }
     }
+    PROBLEM_TIPS.with_borrow_mut(|all| {
+        if ranges.as_slice().is_empty() { all.remove(&id); } else { all.insert(id,ranges); }
+    });
 }
 
 unsafe extern "C" fn link_hint(Obj view, i32 x, i32 y, i32 keyboard, Obj tooltip, Obj tag) -> i32 {

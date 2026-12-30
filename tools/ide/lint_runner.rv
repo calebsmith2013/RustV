@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep filesystem scans, JSON decoding and the SDK process off the UI
+// thread. Only a finished check of unchanged saved inputs can publish.
+use std fs;
+use std task;
+use std text;
+use std time;
+
+struct LintWork(bool manual, int started, int job, text output, text errors,
+    option<task.Group<result<LintReport>>> worker);
+struct LintState(text phase, text detail, int due, option<box<LintWork>> work,
+    list<(text,fs.FileStamp)> stamps, int cursor);
+
+fn empty_lint() -> LintState { LintState("","",0,none(),[],0) }
+
+fn lint_active(LintState lint) -> bool { lint.phase=="queued" || is_some(lint.work) }
+
+fn stop_lint(LintState lint) {
+    if let some(slot)=lint.work {
+        let work=unbox(slot);
+        if let some(group)=work.worker { task.cancel_group(group); }
+        if work.job!=0 { stop_job(work.job); }
+    }
+}
+
+fn lint_current(Studio s, text name) -> bool {
+    for (file,stamp) in s.lint.stamps {
+        if file==name { return disk_stamp(s.editor.project.root,name)==some(stamp); }
+    }
+    false
+}
+
+fn lint_dirty(Workspace w) -> bool {
+    for doc in w.docs { if lint_source(doc.name) && modified("doc:"+doc.name) { return true; } }
+    false
+}
+
+fn set_lint(mut Studio s, text phase, text detail, list<Diagnostic> warnings=[]) -> Studio {
+    stop_lint(s.lint);
+    s.lint=empty_lint();
+    s.lint.phase=phase;
+    s.lint.detail=detail;
+    let mut issues=[for issue in s.server.diagnostics if is_none(issue.lint) { issue }];
+    let clear=list_len(issues)!=list_len(s.server.diagnostics);
+    for warning in warnings {
+        if list_len(issues)>=PROBLEM_LIMIT { break; }
+        push(issues,warning);
+    }
+    if clear || list_len(warnings)>0 {
+        s.server.diagnostics=issues;
+        s.server.problems.mark=true;
+    }
+    s.server.problems.serial+=1;
+    sync_problems(s)
+}
+
+fn queue_lint(mut Studio s, bool manual=false) -> Studio {
+    if s.editor.project.target=="" { return set_lint(s,"",""); }
+    if !manual && !language_options(s.view.saved).lint { return set_lint(s,"off","Automatic lint is off"); }
+    if lint_dirty(s.editor) { return set_lint(s,"dirty","Save RustV changes to refresh lint"); }
+    let mut source=false;
+    for name in s.editor.project.files { if language(name)=="rustv" { source=true; break; } }
+    if !source { return set_lint(s,"off","Open a RustV project to lint"); }
+    s=set_lint(s,"queued","Checking saved RustV sources…");
+    s.lint.due=time.monotonic_ms()+if manual { 0 } else { 450 };
+    s.lint.work=some(box(LintWork(manual,0,0,"","",none())));
+    s
+}
+
+fn run_lint(mut Studio s) -> Studio {
+    if s.editor.project.target=="" { status("Open a RustV project to lint."); return s; }
+    if lint_dirty(s.editor) {
+        if is_none(prompt("Lint saved sources","RustV lint reads the project on disk. Save all edited tabs before running it?",
+            "Save all and lint",none())) { return s; }
+        let (saved,why)=save_tabs(s.editor,true);
+        s.editor=saved;
+        if why!="" { status(why,true); return s; }
+    }
+    s.editor=open_drawer(s.editor,"issues");
+    s.server.problems.current=false;
+    s.server.problems.warnings=false;
+    set_value("problem-query","");
+    status("Checking saved sources with rustv lint…");
+    queue_lint(s,true)
+}
+
+fn lint_after_action(mut Studio s, Workspace previous, text action, text data) -> Studio {
+    if s.editor.project.target=="" || s.editor.project.root!=previous.project.root { return s; }
+    if action=="changed" || action=="modified" {
+        let some(name)=text.strip_prefix(data,"doc:") else { return s; };
+        if !lint_source(name) || is_none(document_index(s.editor,name)) { return s; }
+        if modified(data) {
+            if s.lint.phase!="dirty" && s.lint.phase!="off" {
+                return set_lint(s,"dirty","Save RustV changes to refresh lint");
+            }
+            return s;
+        }
+    }
+    let saved=action=="save" || action=="save-all" || action=="refresh" || action=="reload-file" ||
+        list_len(previous.project.files)!=list_len(s.editor.project.files);
+    if saved || s.lint.phase=="dirty" && !lint_dirty(s.editor) {
+        if s.lint.phase=="queued" && is_some(s.lint.work) { return s; }
+        return queue_lint(s);
+    }
+    s
+}
+
+fn lint_failed(mut Studio s, text why, bool manual) -> Studio {
+    let message=if text.trim(why)=="" { "Check the project for errors." } else { text.trim(why) };
+    log_line("Lint   ·   "+message);
+    if manual { status("Lint failed   ·   "+brief(message,140),true); }
+    set_lint(s,"failed",message)
+}
+
+fn advance_lint(mut Studio s, mut LintWork work, int now) -> result<Studio> {
+    let p=s.editor.project;
+    if s.lint.phase=="queued" {
+        if lint_dirty(s.editor) { return ok(set_lint(s,"dirty","Save RustV changes to refresh lint")); }
+        let worker: task.Group<result<LintReport>>=task.group();
+        task.submit(worker,(p,s.editor.docs),|input| lint_snapshot(input.0,input.1));
+        work.worker=some(worker);
+        work.started=now;
+        s.lint.phase="scanning";
+    } else if now>work.started+120000 {
+        return err("Lint timed out after two minutes.");
+    } else if let some(worker)=work.worker {
+        let some(done)=task.next_timeout(worker,0)? else { return ok(s); };
+        let outcome=option_ok_or(done,"Lint stopped before reporting results.")?;
+        let report=outcome?;
+        work.worker=none();
+        if s.lint.phase=="scanning" {
+            s.lint.stamps=report.stamps;
+            work.job=start_job(s.driver,["lint","--json",p.target],p.root,[],"none","")?;
+            s.lint.phase="running";
+        } else {
+            if lint_dirty(s.editor) { return ok(set_lint(s,"dirty","Save RustV changes to refresh lint")); }
+            let count=report.count;
+            let summary=if count==0 { "No lint warnings" } else if count==1 { "1 lint warning" } else { f"{count} lint warnings" };
+            if work.manual { status(summary); }
+            s=set_lint(s,"ready",summary,report.issues);
+            s.lint.stamps=report.stamps;
+            s.lint.due=now+1400;
+            return ok(s);
+        }
+    } else if work.job!=0 {
+        for _ in 0..12 {
+            let (kind,data)=job_event(work.job);
+            if kind=="" { break; }
+            if kind=="out" {
+                if text.byte_len(work.output)+text.byte_len(data)>2097152 { return err("Lint output exceeded 2 MiB."); }
+                text_append(work.output,data);
+            }
+            if kind=="err" && text.byte_len(work.errors)<8192 { text_append(work.errors,data); }
+            if kind=="exit" {
+                if data!="0" { return err(work.errors); }
+                work.job=0;
+                let worker: task.Group<result<LintReport>>=task.group();
+                task.submit(worker,(p,s.lint.stamps,work.output),|input| lint_report(input.0,input.1,input.2));
+                work.worker=some(worker);
+                work.output="";
+                s.lint.phase="reading";
+                break;
+            }
+        }
+    }
+    s.lint.work=some(box(work));
+    ok(s)
+}
+
+fn lint_events(mut Studio s, int now) -> Studio {
+    if now<s.lint.due { return s; }
+    if let some(slot)=s.lint.work {
+        let work=unbox(slot);
+        match advance_lint(s,work,now) {
+            ok(next) { return next; }
+            err(why) { return lint_failed(s,why,work.manual); }
+        }
+    }
+    // Bound the idle cost even for a project with many closed modules.
+    if s.lint.phase=="ready" {
+        let stamps=s.lint.stamps;
+        let total=list_len(stamps);
+        for _ in 0..8 {
+            if s.lint.cursor>=total { s.lint.cursor=0; break; }
+            let (file,stamp)=stamps[s.lint.cursor];
+            s.lint.cursor+=1;
+            if disk_stamp(s.editor.project.root,file)!=some(stamp) { return queue_lint(s); }
+        }
+        s.lint.due=now+1400;
+    }
+    s
+}

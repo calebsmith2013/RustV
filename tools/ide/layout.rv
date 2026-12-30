@@ -63,7 +63,6 @@ fn mode_actions(Workspace w) {
     // source file. Keep room for the active tab and its close control.
     let design=visible("design-mode");
     let extra=(if w.page=="split" { 34 } else { 0 })+if design { 82 } else { 0 };
-    let wide=room==0 || room>=644+extra;
     let tiny=room!=0 && room<if design { 420+extra } else { 420 };
     for (mode,title) in [("edit-mode","Code"),("run-mode","Preview"),("design-mode","Design")] {
         set_value(mode,if tiny { "" } else { title });
@@ -78,8 +77,15 @@ fn mode_actions(Workspace w) {
         tip("reopen-tab",closed+"   ·   Ctrl+Alt+W");
     }
     if w.page=="welcome" && room>1 { resize_start(room,w.layout.height); }
-    show("format",source && wide);
-    show("outline",source && (room==0 || room>492+extra));
+    let compact=room!=0 && room<690+extra;
+    show("complete",source && (room==0 || room>425+extra));
+    let icon_only=room!=0 && room<512+extra;
+    set_value("complete",if icon_only { "" } else { "Suggest" });
+    class("complete","icon",icon_only);
+    show("format",source && (room==0 || room>=744+extra));
+    show("outline",source && (room==0 || room>503+extra));
+    set_value("outline",if compact { "" } else { "Outline" });
+    class("outline","icon",compact);
     show("find-open",visible && (room==0 || room>390+extra));
     show("show-drawer",room==0 || room>556+extra);
     drawer_actions(w.drawer,room);
@@ -148,6 +154,7 @@ fn responsive(mut Workspace w) -> Workspace {
         show("rule",project && !narrow);
         show("new",span>=780);
         show("build",project && !narrow);
+        show("lint",project && !narrow);
         show("test",project && span>=704);
         show("dock-toggle",project && !narrow);
         show("target",project && span>=805);

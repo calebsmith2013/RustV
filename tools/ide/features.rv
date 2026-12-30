@@ -34,7 +34,9 @@ fn language_action(mut Studio s, text action, text extra="") -> result<Studio> {
         "complete" { "completion" }
         "members" { "completion" }
         "outline" { "documentSymbol" }
+        "inferred" { "inlayHint" }
         "attach-symbol" { "documentSymbol" }
+        "call" { "signatureHelp" }
         "signature" { "signatureHelp" }
         _ { action }
     };
@@ -49,6 +51,12 @@ fn language_action(mut Studio s, text action, text extra="") -> result<Studio> {
     }
     let doc = text_document_id(analysis_uri(w.project,lsp.design,w.file)?)?;
     let options = match action {
+        "inferred" {
+            let lines=text_split(source,"\n");
+            let last=list_len(lines)-1;
+            let end=position(source,last,text.char_count(lines[last]))?;
+            ",\"range\":"+json.encode_record(Span(Point(0,0),end))?
+        }
         "references" { ",\"context\":{\"includeDeclaration\":true}" }
         "format" { ",\"options\":{\"tabSize\":4,\"insertSpaces\":true}" }
         _ { "" }

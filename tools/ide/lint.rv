@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The SDK lints saved sources. Resolve only project members, and convert
+// its one-based Unicode columns before reusing the LSP navigation path.
+use std fs;
+use std json;
+use std text;
+
+json struct LintItem(text path, int line, int column, text code, text message, bool fixable);
+struct LintReport(list<(text,fs.FileStamp)> stamps, list<Diagnostic> issues, int count);
+
+fn lint_source(text name) -> bool {
+    language(name)=="rustv" || name=="RustV.toml" || name=="layout.form" || text.ends_with(name,"/RustV.toml")
+}
+
+fn lint_snapshot(Project p, list<Document> docs) -> result<LintReport> {
+    let mut stamps=list<(text,fs.FileStamp)>();
+    for name in p.files {
+        if !lint_source(name) { continue; }
+        let file=fs.checked_join(p.root,name)?;
+        push(stamps,(name,fs.file_stamp(file)?));
+    }
+    for doc in docs {
+        if lint_source(doc.name) && read_document(p.root,doc.name)?.original!=doc.original {
+            return err(doc.name+" changed on disk. Reload or merge it before linting.");
+        }
+    }
+    ok(LintReport(stamps,[],0))
+}
+
+fn lint_diagnostic(text name, list<text> lines, LintItem item) -> result<Diagnostic> {
+    if item.line==0 || item.column==0 || item.line>list_len(lines) { return err("Invalid lint position."); }
+    let line=item.line-1;
+    let row=lines[line];
+    let col=item.column-1;
+    let start=position(row,0,col)?;
+    let mut width=0;
+    for c in text.iter_codepoints(text.drop_chars(row,col)) {
+        if !identifier_part(c) { break; }
+        width+=1;
+    }
+    if width==0 { width=1; }
+    let end=position(row,0,col+width)?;
+    let token=option_ok_or(text.slice_chars(row,col,col+width),"Lint span outside the source.")?;
+    let span=Span(Point(line,start.character),Point(line,end.character));
+    ok(Diagnostic(item.message,name,span,item.code,[],some(LintNote(token,item.fixable))))
+}
+
+fn lint_report(Project p, list<(text,fs.FileStamp)> stamps, text raw) -> result<LintReport> {
+    let records: list<LintItem>=json.decode(raw)?;
+    let mut issues=list<Diagnostic>();
+    let mut file="";
+    let mut lines=list<text>();
+    let mut count=0;
+    let mut members=map<text,text>();
+    for (name,_) in stamps {
+        if language(name)=="rustv" { map_set(members,path_text(fs.join(p.root,name))?,name); }
+    }
+    for item in records {
+        let some(name)=map_get(members,item.path) else { continue; };
+        count+=1;
+        if list_len(issues)>=PROBLEM_LIMIT { continue; }
+        if file!=name {
+            file=name;
+            lines=text_split(editor_text(read_document(p.root,name)?),"\n");
+        }
+        push(issues,lint_diagnostic(name,lines,item)?);
+    }
+    for (name,stamp) in stamps {
+        if fs.file_stamp(fs.checked_join(p.root,name)?)?!=stamp {
+            return err(name+" changed while linting. Run Lint again.");
+        }
+    }
+    ok(LintReport(stamps,issues,count))
+}
+
+// Lint JSON advertises fixability, but supplies no replacement ranges.
+// Offer only edits whose exact source and complete shape we can check.
+// In particular, retain every initializer and never discard a result.
+fn lint_replacement(text source, Diagnostic issue) -> option<Replacement> {
+    let warning=issue.lint?;
+    if !warning.fixable || !named_prefix(warning.token) { return none(); }
+    let span=issue.span;
+    let row=span.start.line;
+    let lines=text_split(source,"\n");
+    if row>=list_len(lines) || span.end.line!=row { return none(); }
+    let line=lines[row];
+    let ok(a)=source_offset(line,Point(0,span.start.character)) else { return none(); };
+    let ok(b)=source_offset(line,Point(0,span.end.character)) else { return none(); };
+    if text.slice_chars(line,a,b)!=some(warning.token) { return none(); }
+    let ok(word)=current_word(line,b) else { return none(); };
+    if word.start!=a || word.end!=b { return none(); }
+    let head=text.trim_end(text.take_chars(line,a));
+    let tail=text.drop_chars(line,b);
+    if issue.code=="unused-binding" {
+        if !text.ends_with(head,"let") && !text.ends_with(head,"let mut") { return none(); }
+        let mut name="_"+warning.token;
+        for _ in 0..32 {
+            if !text_contains(source,name) { return some(Replacement(span,name)); }
+            name="_"+name;
+        }
+    }
+    if issue.code=="unused-mut" && warning.token=="mut" && text.ends_with(head,"let") {
+        let rest=text.trim_start(tail);
+        if rest=="" || rest==tail { return none(); }
+        let length=text.char_count(tail)-text.char_count(rest);
+        return some(Replacement(Span(span.start,Point(row,span.end.character+length)),""));
+    }
+    if issue.code=="unused-import" && text.trim(tail)==";" {
+        let tokens=[for part in text_split(text_replace(text.trim(head),"\t"," ")," ") if part!="" { part }];
+        if list_len(tokens)!=2 && !(list_len(tokens)==4 && rename_identifier(tokens[2]) && tokens[3]=="as") { return none(); }
+        if tokens[0]!="use" || !list_contains(["std","local"],tokens[1]) { return none(); }
+        let end=if row+1<list_len(lines) { Point(row+1,0) } else { Point(row,span.end.character+text.char_count(tail)) };
+        return some(Replacement(Span(Point(row,0),end),""));
+    }
+    none()
+}

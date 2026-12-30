@@ -8,6 +8,7 @@ use std json;
 use std text;
 
 json struct ShellOptions(text profile, int font, int lines, bool follow);
+json struct LanguageOptions(bool words, bool calls, bool lint);
 json struct EditorStyle(bool numbers, bool line, int tabs, bool indent, option<int> spacing);
 json struct OpenOptions(bool explorer, text side, text drawer);
 json struct PreviewOptions(text layout, int width, text mark);
@@ -15,10 +16,14 @@ json struct ChatOptions(text provider, bool notes, bool images, bool history, bo
 json struct Preferences(int font, bool wrap, bool remember, list<text> recent, option<bool> members,
     option<ShellOptions> terminal, option<bool> keep_approval, option<EditorStyle> editor,
     option<OpenOptions> opening, option<PreviewOptions> preview, option<ChatOptions> assistant, option<bool> review_paste,
-    option<bool> compact);
+    option<bool> compact, option<LanguageOptions> assistance);
 struct ViewState(option<path> dir, Preferences saved);
 
-fn default_preferences() -> Preferences { Preferences(14,false,true,[],none(),none(),none(),none(),none(),none(),none(),none(),none()) }
+fn default_preferences() -> Preferences { Preferences(14,false,true,[],none(),none(),none(),none(),none(),none(),none(),none(),none(),none()) }
+
+fn language_options(Preferences p) -> LanguageOptions {
+    option_unwrap_or(p.assistance,LanguageOptions(true,true,true))
+}
 
 fn review_paste(Preferences saved) -> bool { option_unwrap_or(saved.review_paste,true) }
 

@@ -124,7 +124,7 @@ host fn web_margins(text id, int spare, int vertical);
 host fn connect_display(int number, bytes secret) -> result<unit>;
 host fn disconnect_display();
 host fn display_frame(text id, bool require_content) -> result<bool>;
-host fn underline(text id, list<(int,int)> ranges);
+host fn underline(text id, list<(int,int,bool,text)> ranges);
 host fn link_output(text id, list<(int,int)> ranges);
 host fn pick(text title, list<(text,text)> items) -> option<int>;
 host fn rank_items(list<(text,text)> items, text query) -> list<int>;
