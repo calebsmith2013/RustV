@@ -199,7 +199,7 @@ def source_inputs():
 
         def record(name, sources, *options):
             if name == "sqlite_build":
-                assert sources == [ROOT / "core/database/sqlite_build.rv"]
+                assert sources == [ROOT / "core/system/native_tools.rv", ROOT / "core/database/sqlite_build.rv"]
                 assert options == ("emit-sync", "--inline")
             if name == "native_builder":
                 assert sources == sorted((ROOT / "tools/native").glob("*.rv")) and sources
