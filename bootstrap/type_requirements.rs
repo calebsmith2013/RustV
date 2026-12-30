@@ -66,19 +66,10 @@ impl Model {
         use super::super::scanner::{rv_constrained_aliases, RvList};
         let body = self.aliases.get(name)?;
         let constrained = self.constrained_aliases.get_or_init(|| {
-            let (names, mut nodes): (Vec<_>, Vec<_>) = self.aliases.iter()
-                .map(|(name, (_, shape))| (name.clone(), shape))
-                .unzip();
-            rv_constrained_aliases(RvList::new(names), |id| {
-                let (name, children) = match nodes[id as usize] {
-                    Shape::v_Named(name, children) => (name.as_str(), children),
-                    Shape::v_Composite(name, children) => (name.as_str(), children),
-                    _ => return None,
-                };
-                let first = nodes.len() as u64;
-                nodes.extend(children.as_slice());
-                Some((name.to_owned(), first, children.len() as u64))
-            }, |target| !self.requirements(&target).1.is_empty())
+            let declarations = self.aliases.iter()
+                .map(|(name, (_, shape))| (name.clone(), shape.clone()))
+                .collect();
+            rv_constrained_aliases(RvList::new(declarations), |target| !self.requirements(&target).1.is_empty())
                 .into_vec().into_iter().collect()
         });
         constrained.contains(name).then_some(body)

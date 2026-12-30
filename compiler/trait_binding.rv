@@ -1,33 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The compiler's type graph owns each ID. A receiver can nest or
 // reorder the type parameters of the implementation it selects.
-eq enum ReceiverPart { Leaf, Variable(int), Children(int,int,list<int>) }
-
 // Walk the declared receiver and its observed type together. Zip only
 // paired children. Visit them left to right so a repeated variable
 // keeps the last matching ID, as in declaration order.
-fn receiver_slots(int count, int source, mut fn(int,int) -> ReceiverPart inspect) -> list<int> {
+fn receiver_slots(int count, int source, TypeShape receiver,
+                  mut fn(int) -> option<list<int>> inspect) -> list<int> {
     let mut slots = [for i in 0..count { 0 }];
-    let mut work = [(0,source)];
+    let mut work = [(receiver,source)];
     while let some((node,id)) = list_pop(work) {
-        match inspect(node,id) {
-            ReceiverPart::Leaf {}
-            ReceiverPart::Variable(slot) {
+        match node {
+            TypeShape::Parameter(slot) {
                 if slot<count { slots[slot]=id; }
             }
-            ReceiverPart::Children(first,arity,fields) {
+            TypeShape::Named(_,args) | TypeShape::Composite(_,args) {
+                let some(fields) = inspect(id) else { continue; };
                 let mut size = list_len(fields);
-                if size>arity { size=arity; }
+                if size>list_len(args) { size=list_len(args); }
                 while size!=0 {
                     size-=1;
-                    push(work,(first+size,fields[size]));
+                    push(work,(args[size],fields[size]));
                 }
             }
+            _ {}
         }
     }
     slots
 }
-
 // Associated types in a declaration are bindings. At a call, resolve
 // each projection against the actual receiver and check the result.
 struct AppliedTrait(int slot, text name, list<text> members, int arguments);

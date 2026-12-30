@@ -4,33 +4,30 @@ use std test;
 fn test_receiver_slots() -> result<unit> {
     trials(|n| {
         let id = n%1000+90;
-        let mut seen = list<(int,int)>();
-        let slots = receiver_slots(3,id,|node,value| {
-            push(seen,(node,value));
-            match node {
-                0 { ReceiverPart::Children(1,4,[10,20,30,40,50]) }
-                1 { ReceiverPart::Variable(1) }
-                2 { ReceiverPart::Children(5,3,[id,60]) }
-                3 { ReceiverPart::Leaf }
-                4 { ReceiverPart::Variable(8) }
-                5 { ReceiverPart::Variable(0) }
-                _ { ReceiverPart::Variable(1) }
-            }
+        let t = TypeShape::Parameter(0);
+        let u = TypeShape::Parameter(1);
+        let v = TypeShape::Parameter(2);
+        let pair = TypeShape::Composite("tuple",[t,u,v]);
+        let root = TypeShape::Named("Record",[u,pair,TypeShape::Scalar("int"),TypeShape::Parameter(8)]);
+        let mut seen = list<int>();
+        let slots = receiver_slots(3,id,root,|value| {
+            push(seen,value);
+            if value==id { return some([10,20,30,40,50]); }
+            some([id,60])
         });
-        test.equal(seen,[(0,id),(1,10),(2,20),(5,id),(6,60),(3,30),(4,40)]);
+        test.equal(seen,[id,20]);
         test.equal(slots,[id,60,0]);
-        test.equal(receiver_slots(0,1,|key,num| ReceiverPart::Variable(0)),list<int>());
-        test.equal(receiver_slots(1,7,|key,num| ReceiverPart::Children(1,1,[])),[0]);
+        test.equal(receiver_slots(0,1,t,|key| none()),list<int>());
+        test.equal(receiver_slots(1,7,pair,|key| some([])),[0]);
+        test.equal(receiver_slots(1,7,pair,|key| none()),[0]);
         let depth = if n==0 { 4096 } else { n%37 };
-        let nested = receiver_slots(1,id,|node,value| {
-            if node==depth { return ReceiverPart::Variable(0); }
-            ReceiverPart::Children(node+1,1,[value+1])
-        });
+        let mut chain = t;
+        for i in 0..depth { chain = TypeShape::Composite("list",[chain]); }
+        let nested = receiver_slots(1,id,chain,|value| some([value+1]));
         test.equal(nested,[id+depth]);
         ok(())
     })
 }
-
 fn test_apply_trait_slots() -> result<unit> {
     trials(|n| {
         let name = "Source"+int_text(n);

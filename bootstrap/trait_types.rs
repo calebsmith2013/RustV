@@ -105,21 +105,11 @@ impl Types {
     }
 }
 
-// Give RustV stable indices into the borrowed shapes. Store only
-// references to the original declarations, never copies of subtrees.
 #[cfg(rv_scanner)]
 pub(super) fn instance_slots(shape: &Shape, source: Id, graph: &Graph, count: usize) -> Vec<Id> {
-    use super::super::scanner::{rv_receiver_slots, rv_ReceiverPart as Part, RvList};
-    let mut nodes = vec![shape];
-    rv_receiver_slots(count as u64, source, |node, id| match nodes[node as usize] {
-        Shape::v_Parameter(index) => Part::v_Variable(*index as u64),
-        Shape::v_Named(_, args) | Shape::v_Composite(_, args) => {
-            let Some((_, fields)) = graph.parts(id) else { return Part::v_Leaf; };
-            let first = nodes.len();
-            nodes.extend(args.as_slice());
-            Part::v_Children(first as u64, args.len() as u64, RvList::new(fields.to_vec()))
-        }
-        _ => Part::v_Leaf,
+    use super::super::scanner::{rv_receiver_slots, RvList};
+    rv_receiver_slots(count as u64, source, shape.clone(), |id| {
+        graph.parts(id).map(|(_, fields)| RvList::new(fields.to_vec()))
     }).into_vec()
 }
 

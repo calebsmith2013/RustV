@@ -4,29 +4,25 @@ use std test;
 fn test_constrained_aliases() -> result<unit> {
     trials(|n| {
         let label = "Inner"+int_text(n);
-        let names = ["A","B","Loop","Other","Leaf",label,"Null","Skip"];
+        let t = TypeShape::Parameter(0);
+        let inner = TypeShape::Named(label,[t]);
+        let map_type = TypeShape::Composite("map",[t]);
+        let declarations = [("A",inner),("B",inner),
+            ("Loop",TypeShape::Named("Other",[t])),("Other",TypeShape::Named("Loop",[t])),
+            ("Leaf",TypeShape::Named("record",[t,map_type])),
+            (label,TypeShape::Named("A",[map_type])),
+            ("Null",TypeShape::Named("map",[])),("Skip",TypeShape::Named("Other",[map_type]))];
         let mut checks = list<text>();
-        let values = constrained_aliases(names,|id| {
-            if id==0 || id==1 { return some((label,8,1)); }
-            if id==2 { return some(("Other",8,1)); }
-            if id==3 { return some(("Loop",8,1)); }
-            if id==4 { return some(("record",8,2)); }
-            if id==5 { return some(("A",9,1)); }
-            if id==6 { return some(("map",0,0)); }
-            if id==7 { return some(("Other",9,1)); }
-            if id==9 { return some(("map",10,1)); }
-            none()
-        },|name| {
+        let values = constrained_aliases(declarations,|name| {
             push(checks,name);
             name=="map"
         });
         test.equal(checks,["record","map","map","map"]);
         test.equal(values,["Skip",label,"B","A","Leaf"]);
-        test.equal(constrained_aliases([],|id| none(),|name| true),list<text>());
+        test.equal(constrained_aliases([],|name| true),list<text>());
         ok(())
     })
 }
-
 fn test_alias_slots() -> result<unit> {
     trials(|n| {
         let value = 1+n%200;

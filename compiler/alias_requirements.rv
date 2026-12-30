@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Mark aliases whose generic arguments can reach a constrained type.
-// Syntax handles 0..names.len denote the declared bodies. The adapter
-// registers each range of children on demand, without expanding aliases.
-fn constrained_aliases(list<text> names, mut fn(int) -> option<(text,int,int)> inspect,
-                       mut fn(text) -> bool requires) -> list<text> {
+// Walk the parsed fields without substituting alias bodies. Propagate
+// requirements backwards so cycles never trigger recursive expansion.
+fn constrained_aliases(list<(text,TypeShape)> declarations, mut fn(text) -> bool requires) -> list<text> {
     let mut aliases = set<text>();
-    for name in names { set_insert(aliases,name); }
+    for (name,_) in declarations { set_insert(aliases,name); }
     let mut incoming = map<text,list<text>>();
     let mut todo = list<text>();
-    for i in 0..list_len(names) {
-        let mut work = [i];
-        while let some(id) = list_pop(work) {
-            let some((target,first,count)) = inspect(id) else { continue; };
-            if count==0 { continue; }
+    for (name,root) in declarations {
+        let mut work = [root];
+        while let some(shape) = list_pop(work) {
+            let (target,children) = match shape {
+                TypeShape::Named(label,parts) | TypeShape::Composite(label,parts) { (label,parts) }
+                _ { continue; }
+            };
+            if list_len(children)==0 { continue; }
             if set_contains(aliases,target) {
                 let mut sources = option_unwrap_or(map_take(incoming,target),list<text>());
-                push(sources,names[i]);
+                push(sources,name);
                 put(incoming,target,sources);
             } else if requires(target) {
-                push(todo,names[i]);
+                push(todo,name);
                 break;
             }
-            for offset in 0..count { push(work,first+offset); }
+            list_extend(work,children);
         }
     }
     let mut found = list<text>();
