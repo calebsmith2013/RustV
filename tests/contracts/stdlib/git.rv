@@ -7812,6 +7812,52 @@ fn test_git_install_rows() -> result<unit> {
     })
 }
 
+// A flagged entry can remain in the middle of a changed index. Keep
+// its stat and extended flags, including the v3 alignment adjustment.
+fn test_git_install_flags() -> result<unit> {
+    trials(|n| {
+        let id=hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let tag=encoding.hex(id);
+        let name=encoding.bytes("long-shared-z"+text.repeat("y",n%17));
+        let item=_StatusEntry(name,tag,0o100644);
+        let first=_StatusEntry(b"long-shared-a",tag,0o100644);
+        let last=_StatusEntry(b"z-last",tag,0o100644);
+        let stat=[n,2,3,4,5,6,7,8,0];
+        let fixed=_install_entry(_InstallFile(name,id,item.mode,b""),stat)?;
+        for version in [2,3,4] {
+            for flags in [32768,16384,49152] {
+                let skipped=(flags&16384)!=0;
+                let word=encoding.uint_be(flags+bytes.len(name),2)?;
+                let extra=if skipped { hex"4000" } else { b"" };
+                let row=bytes.join([fixed[..60],word,extra],b"");
+                let mut rows=map<bytes,bytes>();
+                put(rows,name,row);
+                let image=_install_encode(version,rows,|_| tag)?;
+                let some(files)=_status_index(some(image),|_| tag) else { return err("flagged index"); };
+                if skipped && version==2 {
+                    test.expect(is_none(_install_rows(image,files,[item])),"v2 extended flags");
+                    continue;
+                }
+                test.equal(_install_rows(image,files,[item]),some(rows));
+                test.expect(is_none(_install_rows(image,files,[])),"removed protected path");
+                let changed=_StatusEntry(name,tag,0o100755);
+                test.expect(is_none(_install_rows(image,files,[changed])),"changed protected mode");
+                let entries=[last,item,first];
+                let some(updated)=_install_provider(some(image),files,[item],entries,|_| tag)?
+                    else { return err("flagged update"); };
+                let some(after)=_status_index(some(updated),|_| tag) else { return err("reopen"); };
+                test.equal(list_len(after),3);
+                test.equal((after[1].skip,after[1].assume),(skipped,(flags&32768)!=0));
+                test.equal(after[1].path,name);
+                let some(kept)=_install_rows(updated,after,entries) else { return err("changed flags"); };
+                test.equal(map_get(kept,name),some(row));
+                if version!=4 { test.equal(bytes.len(updated)%8,0); }
+            }
+        }
+        ok(())
+    })
+}
+
 fn test_git_install_capacity() -> result<unit> {
     trials(|n| {
         let replaced = n%129;

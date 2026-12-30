@@ -2112,12 +2112,20 @@ def exercise(app, work):
 
     # One replacement consumes two images. Test both the largest
     # matching RustV plan and the provider path just beyond its limit.
-    def check_batch_lock(additions, version, cache=False):
+    def check_batch_lock(additions, version, cache=False, flag=None):
         source = work / f"large-change-{additions}"
         dest = work / f"large-update-{additions}"
         git(work, "init", "-q", "-b", "main", source)
         original = commit(source, "a")
         git(work, "clone", "-q", source, dest)
+        if flag:
+            (source / "z").write_bytes(b"base")
+            git(source, "add", "z")
+            git(source, "commit", "-qm", "preserved path")
+            git(dest, "pull", "--ff-only", "-q")
+            original = git(dest, "rev-parse", "HEAD")
+            git(dest, "update-index", "--" + flag, "z")
+            (dest / "z").write_bytes(b"private")
         git(dest, "update-index", "--index-version", str(version))
         if cache:
             git(dest, "update-index", "--untracked-cache")
@@ -2151,6 +2159,9 @@ def exercise(app, work):
                 assert lock.read_bytes() == b"other writer"
             lock.unlink()
         assert update() == "pulled"
+        if flag:
+            assert (dest / "z").read_bytes() == b"private"
+            assert git(dest, "ls-files", "-v", "z") == ("h z" if flag == "assume-unchanged" else "S z")
         assert index.read_bytes()[4:8] == previous[4:8]
         assert git(dest, "write-tree") == git(source, "rev-parse", "HEAD^{tree}")
         assert (dest / "a").read_bytes() == b"replacement" and (dest / f"batch/{additions - 1}").read_bytes() == b"new"
@@ -2163,6 +2174,11 @@ def exercise(app, work):
     check_batch_lock(255, 4)
     check_batch_lock(253, 2, cache=True)
     check_batch_lock(256, 4, cache=True)
+    check_batch_lock(250, 2, flag="assume-unchanged")
+    check_batch_lock(251, 3, flag="skip-worktree")
+    check_batch_lock(257, 3, flag="skip-worktree")
+    check_batch_lock(258, 4, flag="assume-unchanged")
+    check_batch_lock(259, 4, flag="skip-worktree")
 
     # Start without an index, then add several children under new and
     # existing folders. No checkout file may be created before index.lock.

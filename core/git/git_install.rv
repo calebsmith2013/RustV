@@ -32,7 +32,8 @@ fn _install_caches(bytes index, mut int at, int end) -> bool {
 // Keep the fixed portion of each checked entry. The previous name can
 // change when an entry is inserted, so compressed tails must be rebuilt.
 // Invalidate probe and offset caches after every row rewrite.
-fn _install_rows(bytes index, list<_StatusFile> files) -> option<map<bytes,bytes>> {
+fn _install_rows(bytes index, list<_StatusFile> files, list<_StatusEntry> incoming=[])
+        -> option<map<bytes,bytes>> {
     let size = buf.len(index);
     if size<32 || index[..4]!=b"DIRC" ||
        encoding.read_uint_be(index,8,4)!=some(list_len(files)) { return none(); }
@@ -41,19 +42,40 @@ fn _install_rows(bytes index, list<_StatusFile> files) -> option<map<bytes,bytes
     let end = size-20;
     if is_none(buf.find_not(index,end,0)) { return none(); }
     let mut kept = map<bytes,bytes>();
+    let mut protected = map<bytes,(text,int)>();
     let mut at = 12;
     let mut previous = b"";
     for file in files {
         let count = buf.len(file.path);
-        if count==0 || count>4095 || file.assume || file.skip || file.stage!=0 { return none(); }
+        if count==0 || count>4095 || file.stage!=0 { return none(); }
         let (key,stage,next) = _index_entry(index,at,end,version==4,previous)?;
-        if encoding.read_uint_be(index,at+60,2)!=some(count) || stage!=0 ||
+        // Keep user flags only on paths the incoming tree leaves intact.
+        // Skip-worktree is an extra word in v3 and v4. Never drop an
+        // intent-to-add bit or silently accept another extended flag.
+        let mut flags = count;
+        let mut width = 62;
+        if file.assume { flags+=32768; }
+        if file.skip {
+            if version==2 || encoding.read_uint_be(index,at+62,2)!=some(16384) { return none(); }
+            flags+=16384;
+            width+=2;
+        }
+        if encoding.read_uint_be(index,at+60,2)!=some(flags) || stage!=0 ||
            key!=file.path || map_contains(kept,key) { return none(); }
-        put(kept,key,index[at..at+62]);
+        if file.assume || file.skip { put(protected,key,(file.oid,file.mode)); }
+        put(kept,key,index[at..at+width]);
         previous=key;
         at=next;
     }
     if !_install_caches(index,at,end) { return none(); }
+    if map_len(protected)!=0 {
+        for item in incoming {
+            if let some(original) = map_take(protected,item.path) {
+                if original!=(item.oid,item.mode) { return none(); }
+            }
+        }
+        if map_len(protected)!=0 { return none(); }
+    }
     some(kept)
 }
 
@@ -444,7 +466,7 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
     if !clean || attrs.fold || list_len(entries)>list_len(files)+256 ||
        list_len(files)>list_len(entries)+128 { return none(); }
     let (version,kept) = if let some(image) = index {
-        let rows = _install_rows(image,files)?;
+        let rows = _install_rows(image,files,entries)?;
         (byte_at(image,7),rows)
     } else {
         if list_len(files)!=0 { return none(); }
@@ -579,12 +601,12 @@ fn _install_entry(_InstallFile item, list<int> stat) -> result<bytes> {
 // A v4 tail starts with the number of bytes to drop. At most two
 // groups are needed for names through 4095 bytes. The continuation
 // group adds one, matching _index_strip. Only v2 and v3 use padding.
-fn _install_name(int version, bytes previous, bytes name) -> result<bytes> {
+fn _install_name(int version, bytes previous, bytes name, int fixed=62) -> result<bytes> {
     let count = buf.len(name);
     let width = buf.len(previous);
     if count==0 || count>4095 || width>4095 { return err("invalid Git checkout name"); }
     if version!=4 {
-        let padding = 8-(62+count)%8;
+        let padding = 8-(fixed+count)%8;
         return ok(buf.concat(name,hex"0000000000000000"[..padding]));
     }
     let mut shared = 0;
@@ -619,7 +641,7 @@ fn _install_encode(int version, map<bytes,bytes> rows, fn(bytes) -> text digest)
     for key in map_keys(rows) {
         let some(row) = map_get(rows,key) else { return err("missing Git checkout entry"); };
         push(parts,row);
-        push(parts,_install_name(version,previous,key)?);
+        push(parts,_install_name(version,previous,key,buf.len(row))?);
         previous=key;
     }
     let payload = buf.join(parts,b"");
@@ -691,16 +713,16 @@ fn _install_commit(_InstallPlan plan, option<bytes> original,
 
 // A checkout can exceed the rollback or filter budget even when both
 // trees fit the index writer. Stage the complete index before letting the
-// provider touch the worktree. Only the provider can write extensions or
-// preserve flags outside the ordinary index representation.
+// provider touch the worktree. Leave changes to flagged paths and
+// non-cache extensions to the full writer.
 fn _install_provider(option<bytes> image, list<_StatusFile> files, list<_StatusEntry> head,
                      list<_StatusEntry> entries, fn(bytes) -> text digest) -> result<option<bytes>> {
-    let version = if let some(raw) = image {
-        if is_none(_install_rows(raw,files)) { return ok(none()); }
-        byte_at(raw,7)
+    let (version,prior) = if let some(raw) = image {
+        let some(kept) = _install_rows(raw,files,entries) else { return ok(none()); };
+        (byte_at(raw,7),kept)
     } else {
         if list_len(files)!=0 { return ok(none()); }
-        2
+        (2,map<bytes,bytes>())
     };
     let some(changes) = _staged_changes(head,files,0,|_| none()) else {
         return err("invalid Git checkout baseline");
@@ -725,6 +747,17 @@ fn _install_provider(option<bytes> image, list<_StatusFile> files, list<_StatusE
         let oid = _ref_oid(item.oid)?;
         if is_none(buf.find_not(oid,0,0)) { return err("invalid Git checkout object"); }
         put(rows,key,_install_entry(_InstallFile(key,oid,mode,b""),empty)?);
+    }
+    // Unchanged flagged entries retain their entire fixed record. Their
+    // tail may use a different preceding name after an insertion.
+    for file in files {
+        if !file.assume && !file.skip { continue; }
+        let some(row) = map_get(prior,file.path) else { return ok(none()); };
+        if file.skip {
+            if room<2 { return ok(none()); }
+            room-=2;
+        }
+        put(rows,file.path,row);
     }
     ok(some(_install_encode(version,rows,digest)?))
 }
