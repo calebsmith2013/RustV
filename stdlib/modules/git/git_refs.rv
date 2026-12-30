@@ -236,28 +236,51 @@ impl Repository {
         let (_, root) = self.head_snapshot(&odb).map_err(Error::new)?;
         let baseline = checkout_files(&odb, root)
             .ok_or_else(|| Error::new("cannot inspect Git checkout baseline".into()))?;
-        if !rustv::rv__install_preserves_modules(baseline, || {
+        let incoming = (|| {
             let (tip, tree) = odb.revision(target, true).ok()?;
             if tip != target { return none(); }
             checkout_files(&odb, tree)
-        }) {
+        })();
+        if !rustv::rv__install_preserves_modules(baseline.clone(), || incoming.clone()) {
             return err(Error::new("cannot safely replace a Git submodule directory".into()));
+        }
+        let destination = self.path().join("index");
+        let mut prepared = none();
+        if let (some(entries), some((image, permissions))) = (incoming, checkout_snapshot(&destination)) {
+            if let some(files) = rustv::rv__status_index(image.clone(),
+                    |end| object_digest(image.as_deref().unwrap_or(&[]), end)) {
+                if let some(payload) = rustv::rv__install_provider(image.clone(), files, baseline, entries,
+                        |data| object_digest(&data, data.len() as int)).map_err(Error::new)? {
+                    let mut lock = checkout_lock(destination.clone(), &image, permissions).map_err(Error::new)?;
+                    lock.stage(&payload).map_err(Error::new)?;
+                    prepared = some((lock, image));
+                }
+            }
         }
         let repo = self.engine()?;
         unsafe {
             let commit = owned(ffi::git_object_free, |out| {
                 ffi::git_object_lookup(out, repo, &target.raw(), ffi::GIT_OBJECT_COMMIT)
             })?;
-            // The fallback writes the worktree before taking index.lock.
-            // Never start those writes with an existing lock, including
-            // a dangling symlink or a lock owned by another application.
-            match self.path().join("index.lock").symlink_metadata() {
-                ok(_) => return err(Error::new(rustv::rv__install_lock_error(true, String::new()))),
-                err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                err(e) => return err(Error::new(rustv::rv__install_lock_error(false, e.to_string()))),
+            let mut opts = checkout_options(false);
+            if prepared.is_some() {
+                opts.checkout_strategy |= ffi::GIT_CHECKOUT_DONT_WRITE_INDEX;
+            } else {
+                // Extended indexes still need the provider's own writer.
+                // Refuse an occupied lock even when it is a dangling link.
+                match destination.with_file_name("index.lock").symlink_metadata() {
+                    ok(_) => return err(Error::new(rustv::rv__install_lock_error(true, String::new()))),
+                    err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    err(e) => return err(Error::new(rustv::rv__install_lock_error(false, e.to_string()))),
+                }
             }
-            let opts = checkout_options(false);
             check(ffi::git_checkout_tree(repo, commit.raw, &opts))?;
+        }
+        if let some((mut lock, image)) = prepared {
+            if !checkout_unchanged(&lock, &image) {
+                return err(Error::new("Git index changed during checkout".into()));
+            }
+            lock.install().map_err(Error::new)?;
         }
         ok(())
     }
@@ -971,6 +994,54 @@ impl Drop for CheckoutEdits {
 #[cfg(all(unix, not(target_os = "linux")))]
 struct CheckoutEdits;
 
+// Reject index aliases and links before preparing either kind of update.
+// The same size ceiling applies to the saved image and its final recheck.
+fn checkout_snapshot(&Path destination) -> option<(option<Arc<[u8]>>,u32)> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    match destination.symlink_metadata() {
+        ok(info) if info.is_file() && info.len() <= 16777216 => {
+            #[cfg(unix)]
+            if info.nlink() != 1 { return none(); }
+            #[cfg(unix)]
+            let mode = info.mode();
+            #[cfg(not(unix))]
+            let mode = 0o666;
+            some((some(Arc::from(std::fs::read(destination).ok()?)), mode))
+        }
+        err(e) if e.kind() == std::io::ErrorKind::NotFound => some((none(), 0o666)),
+        _ => none(),
+    }
+}
+
+// A writer that finished while we were planning may have staged local
+// changes. Recheck only after exclusively creating this worktree's lock.
+fn checkout_lock(PathBuf destination, &option<Arc<[u8]>> original, u32 permissions)
+        -> result<LockedReference, text> {
+    let path = destination.with_file_name("index.lock");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(permissions & 0o666);
+    }
+    #[cfg(not(unix))]
+    let _ = permissions;
+    let file = options.open(&path).map_err(|e| rustv::rv__install_lock_error(
+        e.kind() == std::io::ErrorKind::AlreadyExists, e.to_string()))?;
+    let lock = LockedReference {
+        key: "index".into(), destination, path: some(path), file: some(file),
+    };
+    if !checkout_unchanged(&lock, original) { return err("Git index changed during checkout".into()); }
+    ok(lock)
+}
+
+// The original index remains visible until the last rename.
+fn checkout_unchanged(&LockedReference lock, &option<Arc<[u8]>> original) -> bool {
+    checkout_snapshot(&lock.destination).is_some_and(|(data, _)| data.as_deref() == original.as_deref())
+}
+
 // Do not retry a second checkout engine after starting the write phase.
 #[cfg(unix)]
 fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original, u32 permissions,
@@ -979,20 +1050,7 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
     use rustv::rv__InstallStep as Step;
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
-    let path = destination.with_file_name("index.lock");
-    let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(permissions & 0o666)
-        .open(&path).map_err(|e| rustv::rv__install_lock_error(
-            e.kind() == std::io::ErrorKind::AlreadyExists, e.to_string()))?;
-    let mut lock = LockedReference {
-        key: "index".into(), destination, path: some(path), file: some(file),
-    };
-    let current = || {
-        match &original {
-            some(data) => std::fs::read(&lock.destination).is_ok_and(|image| image.as_slice() == data.as_ref()),
-            none() => lock.destination.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
-        }
-    };
-    if !current() { return err("Git index changed during checkout".into()); }
+    let mut lock = checkout_lock(destination, &original, permissions)?;
     #[cfg(not(target_os = "linux"))]
     let _ = originals;
     #[cfg(target_os = "linux")]
@@ -1088,15 +1146,13 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
                     }
                     edits.verify()?;
                 }
-                if !current() || !files.iter().all(|item| item.matches(true)) {
+                if !checkout_unchanged(&lock, &original) || !files.iter().all(|item| item.matches(true)) {
                     return err("Git checkout changed while installing new files".into());
                 }
             }
             Step::v_Publish => {
                 lock.file.take();
-                std::fs::rename(lock.path.as_ref().ok_or("missing Git index path")?, &lock.destination)
-                    .map_err(|e| e.to_string())?;
-                lock.path = none();
+                lock.install()?;
                 for item in &mut files { item.pending = false; }
                 #[cfg(target_os = "linux")]
                 {
@@ -1127,16 +1183,9 @@ impl Repository {
     // Use the verified index and attribute view for this worktree only.
     // No mutation occurs until all proposed objects are present and valid.
     fn tracked_checkout(&self, Oid target) -> option<result<(), Error>> {
-        use std::os::unix::fs::MetadataExt;
         let root = self.workdir()?;
         let destination = self.path().join("index");
-        let (image, permissions) = match destination.symlink_metadata() {
-            ok(info) if info.is_file() && info.nlink() == 1 && info.len() <= 16777216 => {
-                (some(self.index_bytes().ok()??), info.mode())
-            }
-            err(e) if e.kind() == std::io::ErrorKind::NotFound => (none(), 0o666),
-            _ => return none(),
-        };
+        let (image, permissions) = checkout_snapshot(&destination)?;
         let files = rustv::rv__status_index(image.clone(), |end| object_digest(image.as_deref().unwrap_or(&[]), end))?;
         let policy = rustv::rv__install_policy(self.config().ok()?)?;
         let odb = self.odb();

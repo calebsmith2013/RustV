@@ -24,6 +24,7 @@ pub type git_object_t = c_int;
 
 pub const GIT_CHECKOUT_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_CHECKOUT_SAFE: c_uint = 0;
+pub const GIT_CHECKOUT_DONT_WRITE_INDEX: c_uint = 1 << 23;
 pub const GIT_CLONE_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_CREDTYPE_SSH_KEY: c_uint = 2;
 pub const GIT_CREDTYPE_USERPASS_PLAINTEXT: c_uint = 1;

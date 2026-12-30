@@ -2112,12 +2112,13 @@ def exercise(app, work):
 
     # One replacement consumes two images. Test both the largest
     # matching RustV plan and the provider path just beyond its limit.
-    def check_batch_lock(additions):
+    def check_batch_lock(additions, version):
         source = work / f"large-change-{additions}"
         dest = work / f"large-update-{additions}"
         git(work, "init", "-q", "-b", "main", source)
         original = commit(source, "a")
         git(work, "clone", "-q", source, dest)
+        git(dest, "update-index", "--index-version", str(version))
         (source / "a").write_bytes(b"replacement")
         (source / "batch").mkdir()
         for i in range(additions):
@@ -2147,11 +2148,16 @@ def exercise(app, work):
                 assert lock.read_bytes() == b"other writer"
             lock.unlink()
         assert update() == "pulled"
+        assert index.read_bytes()[4:8] == previous[4:8]
         assert git(dest, "write-tree") == git(source, "rev-parse", "HEAD^{tree}")
         assert (dest / "a").read_bytes() == b"replacement" and (dest / f"batch/{additions - 1}").read_bytes() == b"new"
+        assert not lock.exists()
+        assert not git(dest, "status", "--porcelain")
+        (dest / "batch/0").write_bytes(b"mod")
+        assert git(dest, "diff", "--name-only") == "batch/0"
 
-    check_batch_lock(254)
-    check_batch_lock(255)
+    check_batch_lock(254, 2)
+    check_batch_lock(255, 4)
 
     # Start without an index, then add several children under new and
     # existing folders. No checkout file may be created before index.lock.

@@ -590,6 +590,11 @@ fn _install_index(_InstallPlan plan, mut fn(bytes,int,bytes) -> result<list<int>
         let stat = create(work.name,work.mode,work.data)?;
         put(rows,item.name,_install_entry(item,stat)?);
     }
+    _install_encode(version,rows,digest)
+}
+
+// Rebuild compressed names after sorting for both checkout paths.
+fn _install_encode(int version, map<bytes,bytes> rows, fn(bytes) -> text digest) -> result<bytes> {
     let mut parts = [b"DIRC",encoding.uint_be(version,4)?,encoding.uint_be(map_len(rows),4)?];
     let mut previous = b"";
     for key in map_keys(rows) {
@@ -663,4 +668,44 @@ fn _install_commit(_InstallPlan plan, option<bytes> original,
     action(_InstallStep::Verify)?;
     action(_InstallStep::Publish)?;
     ok(())
+}
+
+// A checkout can exceed the rollback or filter budget even when both
+// trees fit the index writer. Stage the complete index before letting the
+// provider touch the worktree. Only the provider can write extensions or
+// preserve flags outside the ordinary index representation.
+fn _install_provider(option<bytes> image, list<_StatusFile> files, list<_StatusEntry> head,
+                     list<_StatusEntry> entries, fn(bytes) -> text digest) -> result<option<bytes>> {
+    let version = if let some(raw) = image {
+        if is_none(_install_rows(raw,files)) { return ok(none()); }
+        byte_at(raw,7)
+    } else {
+        if list_len(files)!=0 { return ok(none()); }
+        2
+    };
+    let some(changes) = _staged_changes(head,files,0,|_| none()) else {
+        return err("invalid Git checkout baseline");
+    };
+    if map_len(changes.flags)!=0 { return err("Git index changed during checkout"); }
+    if list_len(entries)>131072 { return ok(none()); }
+    let mut room = 16777216-32;
+    let mut rows = map<bytes,bytes>();
+    // No file has been written yet. Zero timestamps and sizes force the
+    // first status to read content, including any newly applied filters.
+    let empty = [0,0,0,0,0,0,0,0,0];
+    for item in entries {
+        let key = item.path;
+        let size = buf.len(key)+70;
+        if size>room || !_install_path(key) { return ok(none()); }
+        room-=size;
+        if map_contains(rows,key) { return err("duplicate Git checkout entry"); }
+        let mode = item.mode;
+        if mode!=0o100644 && mode!=0o100755 && mode!=0o120000 && mode!=0o160000 {
+            return ok(none());
+        }
+        let oid = _ref_oid(item.oid)?;
+        if is_none(buf.find_not(oid,0,0)) { return err("invalid Git checkout object"); }
+        put(rows,key,_install_entry(_InstallFile(key,oid,mode,b""),empty)?);
+    }
+    ok(some(_install_encode(version,rows,digest)?))
 }

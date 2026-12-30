@@ -7881,6 +7881,46 @@ fn test_git_install_commit() -> result<unit> {
     })
 }
 
+fn test_git_install_provider() -> result<unit> {
+    trials(|n| {
+        let id = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let tag = encoding.hex(id);
+        let before = _StatusEntry(b"removed",tag,0o100644);
+        let entry = _StatusEntry(b"added",tag,0o100755);
+        let last = _StatusEntry(hex"ff",tag,0o160000);
+        let next = [last,_StatusEntry(b"link",tag,0o120000),entry];
+        let file = _InstallFile(before.path,id,before.mode,b"");
+        let stat = [1,2,3,4,5,6,7,n,0];
+        for version in [2,3,4] {
+            let base = _InstallPlan(version,true,map<bytes,bytes>(),[file]);
+            let raw = _install_index(base,|_,_,_| ok(stat),|_| tag)?;
+            let some(files) = _status_index(some(raw),|_| tag) else { return err("index"); };
+            let some(data) = _install_provider(some(raw),files,[before],next,|_| tag)?
+                else { return err("missing provider index"); };
+            test.equal(encoding.read_uint_be(data,4,4),some(version));
+            let some(changed) = _status_index(some(data),|_| tag) else { return err("updated"); };
+            test.equal([for row in changed { (row.path,row.mode) }],
+                       [(b"added",0o100755),(b"link",0o120000),(hex"ff",0o160000)]);
+            for row in changed {
+                test.equal(row.oid,tag);
+                test.equal(row.stat[..24],hex"000000000000000000000000000000000000000000000000");
+                test.equal(row.stat[28..],hex"000000000000000000000000");
+            }
+            test.equal(_install_provider(some(raw),files,[entry],next,|_| tag),err("Git index changed during checkout"));
+            test.equal(_install_provider(some(raw),files,[before,before],next,|_| tag),err("invalid Git checkout baseline"));
+            test.equal(_install_provider(some(b"bad"),files,[before],next,|_| tag),ok(none()));
+            test.equal(_install_provider(none(),files,[before],next,|_| tag),ok(none()));
+        }
+        let write = |items| _install_provider(none(),[],[],items,|_| tag);
+        test.expect(is_some(write(next)?),"create first index");
+        test.equal(write([entry,entry]),err("duplicate Git checkout entry"));
+        test.equal(write([_StatusEntry(b"zero",text.repeat("0",40),0o100644)]),err("invalid Git checkout object"));
+        test.equal(write([_StatusEntry(b"file",tag,0o040000)]),ok(none()));
+        test.equal(write([_StatusEntry(b"../file",tag,0o100644)]),ok(none()));
+        ok(())
+    })
+}
+
 fn test_git_install_plan() -> result<unit> {
     trials(|n| {
         let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
