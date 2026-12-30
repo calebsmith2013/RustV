@@ -59,6 +59,21 @@ fn test_compiler_primary() -> result<unit> {
         let some(code) = byte_expression("\"" + hex + "\"", true, false) else { return err("hex spelling"); };
         test.equal(text.byte_len(code), text.byte_len("std::sync::Arc::<[u8]>::from(&b\"\"[..])") + 4 * (n % 30));
         test.expect(is_none(byte_expression("\"" + hex + "0\"", true, false)), "half byte");
+        let name = ["map","array","list","set"][n%4];
+        let element = "T"+int_text(n);
+        let typed = [name,"<",element,">","(",")"];
+        for limit in 2..=6 {
+            let prefix = typed[..limit];
+            let complete = collection_at(prefix,1,true);
+            test.equal(complete,limit==6);
+            let mut queries = 0;
+            let parsed = parse_primary(prefix,0,|| { queries+=1; true },false,false);
+            test.equal(queries,1);
+            if let Primary::Collection(found) = parsed.form {
+                test.equal(found,name);
+                test.expect(complete,"a comparison became a constructor");
+            } else { test.expect(!complete,"missed typed constructor"); }
+        }
         let input = [tokens[n % list_len(tokens)], "(", "\"x\"", ")"];
         for end in 0..=4 {
             let primary = parse_primary(input[..end], 0, || n % 2 == 0, false, n % 3 == 0);

@@ -352,11 +352,18 @@ fn test_field_tokens() -> result<unit> {
             }) else { return err("accepted malformed interpolation"); };
             test.expect(text_contains(problem,reason),problem);
         }
-        let err(issue)=field_tokens(body,|i| text_byte_at(raw,i)==92,|s| encoding.bytes(s),|part| {
-            if let FieldWrite::Expression(source,at,locations)=part { return err("field failed"); }
-            ok(true)
-        }) else { return err("ignored expression failure"); };
-        test.equal(issue,"field failed");
+        // Reject each write in turn. Never emit a closing token or
+        // the outer terminator after the sink has refused a field.
+        for stop in 1..=list_len(words)+list_len(offsets) {
+            let mut calls=0;
+            let err(issue)=field_tokens(body,|i| text_byte_at(raw,i)==92,|s| encoding.bytes(s),|part| {
+                calls+=1;
+                if calls==stop { return err("field "+int_text(stop)); }
+                ok(true)
+            }) else { return err("ignored field write failure"); };
+            test.equal(issue,"field "+int_text(stop));
+            test.equal(calls,stop);
+        }
         let empty=FieldText("{a}","{a}",[0,1,2,3]);
         field_tokens(empty,|i| false,|s| encoding.bytes(s),|part| ok(true))?;
         ok(())
@@ -384,6 +391,21 @@ fn test_text_tokens() -> result<unit> {
         })?;
         test.equal(words,["f","first"]);
         test.equal(marks,[offset+9,offset+11]);
+        for stop in 1..=4 {
+            let mut cursor=0;
+            let mut calls=0;
+            let err(why)=text_tokens(23,24,|| {
+                let item=list_get(input,cursor);
+                cursor+=1;
+                item
+            },|at| at==offset+10,|token| {
+                calls+=1;
+                if calls==stop { return err("token "+int_text(stop)); }
+                ok(())
+            }) else { return err("ignored token write failure"); };
+            test.equal(why,"token "+int_text(stop));
+            test.equal((calls,cursor),(stop,stop));
+        }
         for (depth,problem) in [(24,"interpolated text is nested too deeply"),
                                  (0,"missing interpolated text")] {
             let mut index=0;
