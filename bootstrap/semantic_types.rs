@@ -23,7 +23,11 @@ mod shape_adapter;
 mod associated_types;
 #[cfg(not(rv_scanner))]
 pub(super) use type_requirements::ordered_key;
+#[cfg(not(rv_scanner))]
 #[path = "layout.rs"]
+pub(super) mod layout;
+#[cfg(rv_scanner)]
+#[path = "layout_bindings.rs"]
 pub(super) mod layout;
 #[cfg(rv_scanner)]
 pub(super) use standard::catalog_target;

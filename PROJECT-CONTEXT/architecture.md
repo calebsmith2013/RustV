@@ -55,7 +55,7 @@ Run `python3 tests/stages/ordered_types.py` for 5,776 pair comparisons against a
 
 ## Recursive data
 
-`bootstrap/layout.rs` reads validated constructor and alias shapes from all files. `compiler/layout.rv` and the independent seed resolve two properties for each generic parameter. A parameter may be stored inline or used only through a collection. Passing it back to the same recursive declaration alone does neither. Enable a nested dependency only when every enclosing parameter carries it. After the worklist drains, an iterative walk over inline edges finds a cycle and reports the declaration path. The alias parser separately rejects cycles consisting entirely of aliases.
+`bootstrap/layout_bindings.rs` supplies validated constructor and alias shapes from all files. `compiler/layout.rv` walks those fields with an explicit stack, builds guarded rules and chooses the first diagnostic in declaration order. It and the independent seed in `bootstrap/layout.rs` resolve two properties for each generic parameter. A parameter may be stored inline or used only through a collection. Passing it back to the same recursive declaration alone does neither. Enable a nested dependency only when every enclosing parameter carries it. After the worklist drains, an iterative walk over inline edges finds a cycle and reports the declaration path. The alias parser separately rejects cycles consisting entirely of aliases.
 
 Run `python3 tests/stages/layouts.py` for all 343 three-record layouts with one field per record, 1,024 forwarding parameters, namespace resolution and a native and synchronous tree traversal.
 

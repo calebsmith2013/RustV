@@ -35,7 +35,7 @@ COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests
     bootstrap/starter_tests/*.rv)
 COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.rs bootstrap/implementations.rs \
     bootstrap/function_values.rs bootstrap/constraints.rs bootstrap/supertraits.rs bootstrap/obligations.rs
-COMPILER_SOURCES += bootstrap/type_aliases.rs bootstrap/layout.rs bootstrap/standard_types.rs \
+COMPILER_SOURCES += bootstrap/type_aliases.rs bootstrap/layout.rs bootstrap/layout_bindings.rs bootstrap/standard_types.rs \
     bootstrap/type_requirements.rs bootstrap/catalog_index.rs bootstrap/standard.api bootstrap/records.api \
     bootstrap/library_types.api
 COMPILER_SOURCES += bootstrap/syntax_seed.rs bootstrap/driver_seed.rs bootstrap/check_options.rs

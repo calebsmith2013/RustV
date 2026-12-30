@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Rust bootstrap only. The later stages use compiler/layout.rv.
 //! Finite storage for records, variants and aliases. A generic parameter
 //! can be in use even when a collection boundary makes it indirect.
 use super::{variables, Model, Shape, Types};
@@ -18,13 +19,9 @@ pub(crate) struct Rule {
     pub needs: Vec<usize>,
 }
 
-#[cfg(rv_scanner)]
-use super::super::scanner::solve_layout;
-
 // First compute the least set of argument slots that are actually used.
 // Every enabled by-value dependency then contributes an edge. Traverse
 // declarations iteratively so alias depth never consumes the host stack.
-#[cfg(not(rv_scanner))]
 fn solve_layout(count: usize, slots: usize, rules: Vec<Rule>) -> (Vec<usize>, Vec<bool>) {
     let mut ready = vec![];
     let mut pending = vec![vec![]; slots];
@@ -91,7 +88,6 @@ fn solve_layout(count: usize, slots: usize, rules: Vec<Rule>) -> (Vec<usize>, Ve
 
 // Supertraits are unconditional dependencies. Reuse the same iterative
 // cycle finder and source order as recursive layout validation.
-#[cfg(not(rv_scanner))]
 pub(crate) fn dependency_cycle(count: usize, edges: Vec<(usize, usize)>) -> Vec<usize> {
     let rules = edges.into_iter()
         .map(|(owner, target)| Rule { owner, target, needs: Vec::new() }).collect();

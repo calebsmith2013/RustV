@@ -613,6 +613,9 @@ Limits	compiler.bounds	test_parameter_tail_limits	compiler.parse_bounds compiler
 Limits	compiler.graphs	test_compiler_stale_call_edges	compiler.call_body compiler.direct_calls	Preserve a stale callee in the scan and prevent expansion through an invalid graph edge
 Limits	compiler.graphs	test_compiler_call_budget	compiler.direct_calls	Check both the cost of a leaf and the combined cost of expanding a call at the size limit
 Limits	compiler.graphs	test_compiler_stale_dependencies	compiler.dependent_bodies	Reconsider every body if a changed node or a reachable dependency is out of range
+Integrity	compiler.graphs	test_layout_index	compiler.layout_site compiler.layout_index	Assign declaration-order slots to records, variants and aliases and reject duplicate names
+Input	compiler.graphs	test_layout_rules	compiler.layout_rules compiler.layout_index	Propagate inline and indirect use independently through generic fields and unknown declarations
+Limits	compiler.graphs	test_layout_problem	compiler.layout_site compiler.layout_problem	Keep cycle paths and unused parameter diagnostics stable across constructor, alias and opaque boundaries
 Limits	compiler.graphs	test_compiler_layout_ranges	compiler.layout_cycle compiler.solve_layout	Ignore invalid layout edges and check the exact cycle and active set for the remaining rules
 Integrity	compiler.graphs	test_compiler_graph_reachability	compiler.dependent_bodies compiler.solve_layout	Compare dependencies with independent transitive closure and check each edge of a reported cycle
 Limits	compiler.solver	test_compiler_solver_offsets	compiler.can_bind_type compiler.infer_types compiler.type_parts_fit	Check offset and length together at the integer limit and keep links unchanged for an invalid type range

@@ -103,3 +103,86 @@ fn test_compiler_graph_reachability() -> result<unit> {
         ok(())
     })
 }
+
+fn test_layout_index() -> result<unit> {
+    trials(|n| {
+        let name = "R"+int_text(n);
+        let slots = [for i in 0..n%9 { "T"+int_text(i) }];
+        let record = layout_site("struct",name,slots,[]);
+        let variant = layout_site("enum","E",["Item"],["A","B"]);
+        let alias = layout_site("type","Alias",[],[]);
+        test.equal(record,LayoutSite(name,slots,["rv_"+name]));
+        test.equal(variant.constructors,["rv_E::v_A","rv_E::v_B"]);
+        test.equal(alias.constructors,list<text>());
+        let some(index) = layout_index([alias,record,variant]) else { return err("valid index"); };
+        test.equal(index.slots,n%9+1);
+        test.equal(index.first,[0,0,n%9,n%9+1]);
+        test.equal(map_get(index.names,name),some(1));
+        test.expect(is_none(layout_index([record,alias,record])),"duplicate owner");
+        ok(())
+    })
+}
+
+fn test_layout_rules() -> result<unit> {
+    trials(|n| {
+        let name = "Pair"+int_text(n);
+        let some(index) = layout_index([LayoutSite("A",["T"],[]),LayoutSite(name,["V"],[])])
+            else { return err("layout index"); };
+        let t = TypeShape::Parameter(0);
+        let value = TypeShape::Named(name,[t]);
+        let inline = [LayoutRule(0,1,[]),LayoutRule(0,2,[1]),LayoutRule(0,4,[3])];
+        for tag in ["array","tuple","option","result"] {
+            let fields = [TypeShape::Composite(tag,[value,TypeShape::Length("5"),TypeShape::Scalar("int")])];
+            test.equal(layout_rules(index,0,fields,false),inline);
+        }
+        let used = LayoutRule(0,4,[]);
+        for tag in ["list","fn","map","box"] {
+            let fields = [TypeShape::Composite(tag,[value])];
+            test.equal(layout_rules(index,0,fields,false),[LayoutRule(0,4,[3])]);
+        }
+        test.equal(layout_rules(index,0,[TypeShape::Named("External",[t]),TypeShape::Associated(0,"X")],false),
+                   [used,used]);
+        for shape in [TypeShape::Opaque,TypeShape::Infer,TypeShape::Parameter(1+n%99)] {
+            test.equal(layout_rules(index,0,[shape],false),[used]);
+        }
+        test.equal(layout_rules(index,0,[TypeShape::Named(name,[t,t])],false),[..inline,used]);
+        test.equal(layout_rules(index,0,[],true),[used]);
+        ok(())
+    })
+}
+
+fn test_layout_problem() -> result<unit> {
+    trials(|n| {
+        let name = "Node"+int_text(n);
+        let a = layout_site("struct",name,["T"],[]);
+        let e = layout_site("enum","E",[],["Nil","More"]);
+        let alias = layout_site("type","Alias",[],[]);
+        let self_type = TypeShape::Named(name,[TypeShape::Scalar("int")]);
+        let item = TypeShape::Parameter(0);
+        let unused = "unused type parameter T in "+name+"\n  = use T in a field outside the recursive references or remove it";
+        let cycle = "recursive value has no finite size: "+name+" -> E -> Alias -> "+name+
+            "\n  = wrap a recursive field in box<T> or store children in list<T>";
+        let no_alias = |s| none::<TypeShape>();
+        let missing = |s| none::<list<TypeShape>>();
+        test.expect(is_none(layout_problem([e],no_alias,missing)),"empty declarations");
+        test.expect(is_none(layout_problem([a],no_alias,missing)),"unknown constructor");
+        test.expect(is_none(layout_problem([a,a],no_alias,missing)),"duplicate");
+        test.equal(layout_problem([a],no_alias,|s| some([TypeShape::Scalar("int")])),some((0,unused)));
+        test.equal(layout_problem([a],no_alias,|s| some([TypeShape::Composite("list",[TypeShape::Named(name,[item])])])),
+                   some((0,unused)));
+        for indirect in [false,true] {
+            let issue = layout_problem([a,e,alias],|s| {
+                if s=="Alias" { return some(self_type); }
+                none()
+            },|target| {
+                if target=="rv_"+name { return some([item,TypeShape::Named("E",[])]); }
+                if target=="rv_E::v_Nil" { return some(list<TypeShape>()); }
+                let next = TypeShape::Named("Alias",[]);
+                if indirect { return some([TypeShape::Composite("box",[next])]); }
+                some([next])
+            });
+            test.equal(issue,if indirect { none() } else { some((0,cycle)) });
+        }
+        ok(())
+    })
+}

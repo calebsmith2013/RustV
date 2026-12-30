@@ -2390,17 +2390,6 @@ mod scanner {
         Ok((end as usize, types.into_vec()))
     }
 
-    pub(super) fn solve_layout(count: usize, slots: usize, rules: Vec<super::semantic_types::layout::Rule>)
-        -> (Vec<usize>, Vec<bool>)
-    {
-        let rules = rules.into_iter().map(|rule| rv_LayoutRule {
-            p_owner: rule.owner as u64, p_target: rule.target as u64,
-            p_needs: RvList::new(rule.needs.into_iter().map(|n| n as u64).collect()),
-        }).collect();
-        let result = rv_solve_layout(count as u64, slots as u64, RvList::new(rules));
-        (result.p_cycle.0.iter().map(|&n| n as usize).collect(), Arc::unwrap_or_clone(result.p_active.0))
-    }
-
     pub(super) fn callback_edges(
         words: &Arc<Vec<String>>, body: usize, lookup: impl Fn(usize) -> Option<u64>,
     ) -> Vec<u64> {

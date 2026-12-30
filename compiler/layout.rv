@@ -2,7 +2,7 @@
 // A generic field can carry its argument inline, behind a collection, or
 // only through recursive references. Resolve both slot properties before
 // looking for cycles in the concrete by-value edges.
-struct LayoutRule(int owner, int target, list<int> needs);
+eq struct LayoutRule(int owner, int target, list<int> needs);
 struct LayoutAnswer(list<int> cycle, list<bool> active);
 
 fn layout_cycle(int count, list<LayoutRule> rules, list<int> waiting) -> list<int> {
@@ -88,4 +88,137 @@ fn solve_layout(int count, int slots, list<LayoutRule> rules) -> LayoutAnswer {
         }
     }
     LayoutAnswer(layout_cycle(count, rules, waiting), active)
+}
+
+// Each declaration owns a contiguous range of parameter slots. For each
+// slot we track inline storage and usage independently. A list breaks
+// inline recursion but still uses its element parameter.
+eq struct LayoutSite(text name, list<text> parameters, list<text> constructors);
+struct LayoutIndex(map<text,int> names, list<int> first, int slots);
+struct LayoutField(TypeShape shape, bool direct, list<int> guards);
+
+fn layout_site(text kind, text name, list<text> parameters, list<text> variants) -> LayoutSite {
+    let mut targets = list<text>();
+    if kind=="struct" { push(targets,"rv_"+name); }
+    if kind=="enum" {
+        for variant in variants { push(targets,"rv_"+name+"::v_"+variant); }
+    }
+    LayoutSite(name,parameters,targets)
+}
+
+// Duplicate declarations have their own diagnostics. Never choose one
+// of two possible owners in a partial file.
+fn layout_index(list<LayoutSite> sites) -> option<LayoutIndex> {
+    let mut names = map<text,int>();
+    let mut first = [0];
+    let mut slots = 0;
+    for i in 0..list_len(sites) {
+        if is_some(map_set(names,sites[i].name,i)) { return none(); }
+        slots += list_len(sites[i].parameters);
+        push(first,slots);
+    }
+    some(LayoutIndex(names,first,slots))
+}
+
+// Use an explicit stack so nested declarations keep their source order.
+// Guard a generic argument by its matching slot on the enclosing type.
+// A missing constructor or an unknown shape may use any parameter.
+fn layout_rules(LayoutIndex index, int owner, list<TypeShape> fields, mut bool opaque)
+    -> list<LayoutRule> {
+    let count = map_len(index.names);
+    let slots = index.slots;
+    let mut rules = list<LayoutRule>();
+    let mut stack = list<LayoutField>();
+    for field in fields {
+        push(stack,LayoutField(field,true,[]));
+        while let some(frame) = list_pop(stack) {
+            let direct = frame.direct;
+            let guards = frame.guards;
+            match frame.shape {
+                TypeShape::Associated(id,_) {
+                    push(stack,LayoutField(TypeShape::Parameter(id),false,guards));
+                }
+                TypeShape::Parameter(id) {
+                    let start = index.first[owner];
+                    if id>=index.first[owner+1]-start { opaque=true; continue; }
+                    let slot = start+id;
+                    if direct { push(rules,LayoutRule(owner,count+slot,guards)); }
+                    let needs = [for at in guards { slots+at }];
+                    push(rules,LayoutRule(owner,count+slots+slot,needs));
+                }
+                TypeShape::Named(name,args) {
+                    let mut i = list_len(args);
+                    if let some(target) = map_get(index.names,name) {
+                        if direct { push(rules,LayoutRule(owner,target,guards)); }
+                        let start = index.first[target];
+                        let available = index.first[target+1]-start;
+                        if i>available { opaque=true; i=available; }
+                        while i!=0 {
+                            i -= 1;
+                            push(stack,LayoutField(args[i],direct,[..guards,start+i]));
+                        }
+                    } else {
+                        while i!=0 {
+                            i -= 1;
+                            push(stack,LayoutField(args[i],false,guards));
+                        }
+                    }
+                }
+                TypeShape::Composite(name,args) {
+                    let inline = match name {
+                        "array" | "tuple" | "option" | "result" { direct }
+                        _ { false }
+                    };
+                    let mut i = list_len(args);
+                    while i!=0 {
+                        i -= 1;
+                        push(stack,LayoutField(args[i],inline,guards));
+                    }
+                }
+                TypeShape::Opaque | TypeShape::Infer { opaque=true; }
+                TypeShape::Scalar(_) | TypeShape::Length(_) {}
+            }
+        }
+    }
+    if opaque {
+        for slot in index.first[owner]..index.first[owner+1] {
+            push(rules,LayoutRule(owner,count+slots+slot,[]));
+        }
+    }
+    rules
+}
+
+fn layout_problem(list<LayoutSite> sites, fn(text) -> option<TypeShape> alias,
+                  fn(text) -> option<list<TypeShape>> constructor) -> option<(int,text)> {
+    let index = layout_index(sites)?;
+    let mut rules = list<LayoutRule>();
+    for i in 0..list_len(sites) {
+        let site = sites[i];
+        let mut fields = list<TypeShape>();
+        if let some(body) = alias(site.name) { push(fields,body); }
+        let mut opaque = false;
+        for target in site.constructors {
+            if let some(params) = constructor(target) { list_extend(fields,params); }
+            else { opaque=true; }
+        }
+        list_extend(rules,layout_rules(index,i,fields,opaque));
+    }
+    if list_len(rules)==0 && index.slots==0 { return none(); }
+    let answer = solve_layout(list_len(sites),2*index.slots,rules);
+    if list_len(answer.cycle)!=0 {
+        let path = text_join([for id in answer.cycle { sites[id].name }]," -> ");
+        return some((answer.cycle[0],"recursive value has no finite size: "+path+
+            "\n  = wrap a recursive field in box<T> or store children in list<T>"));
+    }
+    for i in 0..list_len(sites) {
+        let site = sites[i];
+        for j in 0..list_len(site.parameters) {
+            if !answer.active[index.slots+index.first[i]+j] {
+                let name = site.parameters[j];
+                return some((i,"unused type parameter "+name+" in "+site.name+
+                    "\n  = use "+name+" in a field outside the recursive references or remove it"));
+            }
+        }
+    }
+    none()
 }
