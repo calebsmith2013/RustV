@@ -2,6 +2,8 @@
 //! Optional test inputs for the local Lantern preview. The player already
 //! has the application's sources and assets. Keep tests out of the player.
 use super::super::{assets, testing, web, workspace, Result};
+#[cfg(rv_scanner)]
+use super::super::scanner;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
@@ -9,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 const SOURCE: usize = 32 * 1024;
 const ASSET: usize = 128 * 1024;
+#[cfg(not(rv_scanner))]
 const TOTAL: usize = 1024 * 1024;
 
 fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
@@ -39,6 +42,16 @@ fn relative(root: &Path, path: &Path) -> Result<String> {
         .ok_or_else(|| format!("use a portable project filename for {}", path.display()))
 }
 
+#[cfg(rv_scanner)]
+fn fixture_paths(words: &[String], paths: &mut BTreeSet<String>) {
+    paths.extend(scanner::rv_preview_fixtures(
+        words.len() as u64,
+        |i| words[i as usize].as_bytes().first().map_or(256, |&c| u64::from(c)),
+        |i| words[i as usize].clone(),
+    ).as_slice().iter().cloned());
+}
+
+#[cfg(not(rv_scanner))]
 fn fixture_paths(words: &[String], paths: &mut BTreeSet<String>) {
     let mut modules = BTreeSet::new();
     for (start, import) in words.windows(3).enumerate() {
@@ -82,6 +95,9 @@ pub(super) fn bundle(args: &[OsString]) -> Result<Vec<u8>> {
         )
     };
     let root = root.canonicalize().map_err(|e| e.to_string())?;
+    #[cfg(rv_scanner)]
+    scanner::rv_preview_source_budget(tests.len() as u64, 0)?;
+    #[cfg(not(rv_scanner))]
     if tests.len() > 32 {
         return Err("the preview supports up to 32 attached sources and assets".into());
     }
@@ -99,6 +115,9 @@ pub(super) fn bundle(args: &[OsString]) -> Result<Vec<u8>> {
             .map_err(|e| format!("{}: {e}", path.display()))?;
         let data = read(&file, SOURCE)?;
         size += data.len();
+        #[cfg(rv_scanner)]
+        scanner::rv_preview_source_budget(0, size as u64)?;
+        #[cfg(not(rv_scanner))]
         if size > ASSET {
             return Err("use at most 128 KiB of RustV source including tests".into());
         }
@@ -116,6 +135,9 @@ pub(super) fn bundle(args: &[OsString]) -> Result<Vec<u8>> {
             attachments.insert(name, data);
         }
     }
+    #[cfg(rv_scanner)]
+    scanner::rv_preview_case_budget(cases.len() as u64)?;
+    #[cfg(not(rv_scanner))]
     if cases.len() > 64 {
         return Err("use rustv test for more than 64 cases".into());
     }
@@ -137,6 +159,9 @@ pub(super) fn bundle(args: &[OsString]) -> Result<Vec<u8>> {
         }
         let data = read(&path, ASSET)?;
         size += data.len();
+        #[cfg(rv_scanner)]
+        scanner::rv_preview_asset_budget(attachments.len() as u64, size as u64)?;
+        #[cfg(not(rv_scanner))]
         if size > TOTAL || attachments.len() >= 32 {
             return Err("preview tests exceed the playground file limits".into());
         }

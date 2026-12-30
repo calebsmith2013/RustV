@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_preview_fixtures() -> result<unit> {
+    trials(|n| {
+        let alias="check_"+int_text(n);
+        let path="\"images/🐟\"";
+        let discover=|parts| preview_fixtures(list_len(parts),|i| text_byte_at(parts[i],0),|i| parts[i]);
+        let words=[alias,".","fixture_bytes","(",path,",",")",";",
+                   "use","std","test","as",alias,";","use","std","test",";",
+                   "test",".","fixture","(","\"title.txt\"",")",";",
+                   alias,".","fixture","(",path,")",";",
+                   "test",".","fixture","(","\"../outside\"",")",";",
+                   "fake",".","fixture","(","\"other\"",")",";",
+                   alias,".","fixture","(","name",")",";",
+                   alias,".","fixture","(","\"extra\"","+",path,")",";",
+                   alias,".","equal","(","\"wrong\"",",","x",")",";",
+                   "test","..","fixture","(","\"range\"",")",";",
+                   "test",".","fixture","[","\"index\"","]"];
+        test.equal(discover(words),["tests/fixtures/images/🐟","tests/fixtures/title.txt"]);
+        test.equal(discover(["test",".","fixture","(",path,")"]),[]);
+        test.equal(discover(["use","std","test","as",alias,"test",".","fixture","(",path,")"]),[]);
+        test.equal(discover(["use","std","test","test",".","fixture","(",path,")"]),["tests/fixtures/images/🐟"]);
+        for tail in [["use"],["use","std"],["use","std","test"],["use","std","test","as"]] {
+            test.equal(discover(tail),[]);
+        }
+        ok(())
+    })
+}
+
+fn test_preview_limits() -> result<unit> {
+    trials(|n| {
+        test.equal(preview_source_budget(32,n%131073),ok(()));
+        test.equal(preview_source_budget(32,131072),ok(()));
+        test.equal(preview_source_budget(33,131073),err("the preview supports up to 32 attached sources and assets"));
+        test.equal(preview_source_budget(0,131073),err("use at most 128 KiB of RustV source including tests"));
+        test.equal(preview_asset_budget(n%32,1048576),ok(()));
+        test.equal(preview_asset_budget(32,0),err("preview tests exceed the playground file limits"));
+        test.equal(preview_asset_budget(0,1048577),err("preview tests exceed the playground file limits"));
+        test.equal(preview_case_budget(n%65),ok(()));
+        test.equal(preview_case_budget(64),ok(()));
+        test.equal(preview_case_budget(65),err("use rustv test for more than 64 cases"));
+        ok(())
+    })
+}

@@ -19,11 +19,13 @@ def verify(driver):
         fixtures.mkdir(parents=True, exist_ok=True)
         fixture = fixtures / "title.txt"
         fixture.write_bytes(b"Sky")
+        (fixtures / "pixels.bin").write_bytes(b"\x00\xff")
         (fixtures / "other.txt").write_bytes(b"unused")
         case = project / "tests/title.rv"
-        case.write_text('''use std test;
+        case.write_text('''use std test as verify;
 fn test_title() -> result<unit> {
-    test.equal(test.fixture("title.txt")?, "Sky");
+    verify.equal(verify.fixture("title.txt")?, "Sky");
+    verify.equal(verify.fixture_bytes("pixels.bin")?, hex"00ff");
     return ok(());
 }
 ''', encoding="utf-8")
@@ -58,7 +60,11 @@ fn test_title() -> result<unit> {
                 suite = json.loads(data)
                 assert first == revision and suite["names"] == ["test_title"], suite
                 files = {b64decode(k): b64decode(v) for k, v in suite["files"]}
-                assert files == {b"tests/title.rv": case.read_bytes(), b"tests/fixtures/title.txt": b"Sky"}
+                assert files == {
+                    b"tests/title.rv": case.read_bytes(),
+                    b"tests/fixtures/title.txt": b"Sky",
+                    b"tests/fixtures/pixels.bin": b"\x00\xff",
+                }
                 player = read("/player")[1]
                 assert b"function playerWorker(" in player and b"function playerProject(" in player
                 fixture.write_bytes(b"Day")

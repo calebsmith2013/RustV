@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The preview serves only the fixture names that were written literally
+// in this source file. Resolve aliases before scanning for calls. A
+// separate import in a different file does not make this file eligible.
+fn preview_fixtures(int count, fn(int) -> int first, fn(int) -> text word) -> list<text> {
+    let mut modules=set<text>();
+    for i in 0..count {
+        let left=count-i;
+        if left<3 || first(i)!=117 || word(i)!="use" || word(i+1)!="std" || word(i+2)!="test" {
+            continue;
+        }
+        let name=if left>=5 && word(i+3)=="as" { word(i+4) } else { "test" };
+        set_insert(modules,name);
+    }
+    let mut paths=set<text>();
+    if set_len(modules)==0 { return []; }
+    for i in 0..count {
+        if count-i<6 || first(i+1)!=46 || word(i+1)!="." || word(i+3)!="(" { continue; }
+        let end=word(i+5);
+        if end!=")" && end!="," { continue; }
+        let member=word(i+2);
+        if member!="fixture" && member!="fixture_bytes" { continue; }
+        if !set_contains(modules,word(i)) { continue; }
+        let literal=word(i+4);
+        if let ok((start,stop))=asset_relative(literal) {
+            set_insert(paths,"tests/fixtures/"+literal[start..stop]);
+        }
+    }
+    set_values(paths)
+}
+
+// Charge all sources against the smaller limit, including the ones
+// already in the live player. Only the test sources use attachment slots.
+fn preview_source_budget(int tests, int used) -> result<unit> {
+    if tests>32 { return err("the preview supports up to 32 attached sources and assets"); }
+    if used>131072 { return err("use at most 128 KiB of RustV source including tests"); }
+    ok(())
+}
+
+fn preview_asset_budget(int count, int used) -> result<unit> {
+    if used>1048576 || count>=32 { return err("preview tests exceed the playground file limits"); }
+    ok(())
+}
+
+fn preview_case_budget(int count) -> result<unit> {
+    if count>64 { return err("use rustv test for more than 64 cases"); }
+    ok(())
+}
