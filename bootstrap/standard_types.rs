@@ -230,6 +230,12 @@ pub(crate) fn editor_signatures() -> impl Iterator<Item = (String, &'static str)
     })
 }
 
+#[cfg(all(rv_scanner, not(target_arch = "wasm32")))]
+pub(crate) fn editor_signature_types(name: &str) -> Option<&'static str> {
+    let (module, item) = name.split_once('.').unwrap_or(("core", name));
+    Some(columns(find_signature(module, item)?.types).1)
+}
+
 #[cfg(rv_scanner)]
 fn catalog_parameters<'a>(
     declared: Option<&'a str>,

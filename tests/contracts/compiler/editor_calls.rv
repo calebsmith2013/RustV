@@ -215,6 +215,56 @@ fn test_editor_field_output() -> result<unit> {
     })
 }
 
+fn test_editor_sdk_output() -> result<unit> {
+    trials(|n| {
+        let name="item"+int_text(n);
+        test.equal(editor_generic_slot("T"),true);
+        test.equal(editor_generic_slot(name),false);
+        test.equal(editor_type_slot("fn(int, int) -> int, "+name,1),some(name));
+        test.equal(editor_type_slot("map<int, text>, (A,B), "+name,2),some(name));
+        test.equal(editor_type_slot("list<T>",1),none::<text>());
+        test.equal(editor_sdk_output("list<(int, T)>","[.1:?"),some(("T","?")));
+        test.equal(editor_sdk_output("list<(int, T)>","[.0:"),some(("int","")));
+        test.equal(editor_sdk_output("list<(int, T)>","[.2:"),none::<(text,text)>());
+        test.equal(editor_field_output("result<(int, "+name+")>",false,false,"?.1:"),some(name));
+        let tokens=["s",".","zip","(","[","1",",","2","]",",",name,",",")"];
+        let word=|i| option_unwrap_or(list_get(tokens,i),"");
+        let sig="list<(T, U)>\tlist<T>\tlist<U>";
+        let columns=text_split(sig,"\t");
+        test.equal(editor_argument_source(2,11,columns,"T",word,|i| none()),some((8,"[")));
+        test.equal(editor_argument_source(2,11,columns,"U",word,|i| none()),some((10,"[")));
+        test.equal(editor_result_source(2,12,"[.1:?",sig,word,|i| none()),some((10,"[?")));
+        test.equal(editor_result_source(2,12,"[.2:",sig,word,|i| none()),none::<(int,text)>());
+        test.equal(editor_result_source(3,12,"[.1:",sig,word,|i| none()),none::<(int,text)>());
+        ok(())
+    })
+}
+
+fn test_editor_callback_source() -> result<unit> {
+    trials(|n| {
+        let name="row"+int_text(n);
+        let tokens=["seq",".","fold","(","rows",",","Row","(","1",",","2",")",",","|","sum",",",name,"|",name];
+        let word=|i| option_unwrap_or(list_get(tokens,i),"");
+        let header=|i| if i==17 { some(13) } else { none::<int>() };
+        let lookup=|i,sig| editor_callback_source(i,17,word,header,|at| if at==2 { some(sig) } else { none() });
+        let fold="A\tlist<T>\tA\tfn(A, T) -> A";
+        test.equal(lookup(14,fold),some(EditorCallback::Argument(11,"")));
+        test.equal(lookup(16,fold),some(EditorCallback::Argument(4,"[")));
+        test.equal(lookup(15,fold),none::<EditorCallback>());
+        test.equal(lookup(18,fold),none::<EditorCallback>());
+        test.equal(lookup(16,"A\tlist<T>\tA\tfn(T) -> A"),none::<EditorCallback>());
+        test.equal(lookup(16,"A\tlist<T>\tA\tfn(int, http.Request) -> A"),some(EditorCallback::Record("http.Request")));
+        test.equal(lookup(14,"A\tlist<T>\tA\tfn(int, http.Request) -> A"),none::<EditorCallback>());
+        test.equal(editor_callback_source(16,17,word,header,|i| none()),none::<EditorCallback>());
+        test.equal(editor_callback_input("result<A, B>","B"),some("e"));
+        test.equal(editor_callback_input("result<A, B>","A"),some("r"));
+        test.equal(editor_callback_input("option<A>","A"),some("o"));
+        test.equal(editor_callback_input("list<T>","U"),none::<text>());
+        test.equal(editor_callback_input("result<list<T>>","T"),none::<text>());
+        ok(())
+    })
+}
+
 fn test_editor_field_receiver() -> result<unit> {
     trials(|n| {
         let ty = "Record"+int_text(n);
@@ -223,29 +273,29 @@ fn test_editor_field_receiver() -> result<unit> {
             |at| editor_arguments(at,|i| tokens[i]),|i| last,
             |i| if i>=list_len(tokens) || tokens[i]=="shadow" { none::<text>() } else { some(tokens[i]) },
             |name| if name=="absent" { none::<(text,bool)>() }
-                   else { some(("result<"+ty+">",name=="later")) });
+                   else { some(("result<"+ty+">",name=="later")) },|i| none(),|i,j,path| none());
         let missing = none::<int>();
         test.equal(receiver(["v",":","io",".",ty],0,some(0),missing),some(ty));
         let aliases=["list","<","io",".",ty,">","xs","let","alias","=","xs",";","alias","[","0","]"];
         let copy=editor_field_receiver(15,|at| if at==12 { some(8) } else if at==10 { some(6) } else { none() },
             |i| if i<list_len(aliases) { aliases[i] } else { "" },
             |at| editor_arguments(at,|i| aliases[i]),|i| some(10),
-            |i| if i==4 { some(ty) } else { none() },|name| none());
+            |i| if i==4 { some(ty) } else { none() },|name| none(),|i| none(),|i,j,path| none());
         test.equal(copy,some(ty));
         let loop_words=["list","<","io",".",ty,">","rows","for","row","in","rows","{","row"];
         let loop_type=editor_field_receiver(12,|i| if i==12 { some(8) } else if i==10 { some(6) } else { none() },
             |i| if i<list_len(loop_words) { loop_words[i] } else { "" },
-            |i| none(),|i| none(),|i| if i==4 { some(ty) } else { none() },|name| none());
+            |i| none(),|i| none(),|i| if i==4 { some(ty) } else { none() },|name| none(),|i| none(),|i,j,path| none());
         test.equal(loop_type,some(ty));
         // A record cannot consume an indexing step. The binding is
         // resolved at the identifier before the brackets.
         let invalid=[ty,"v","[","0","]"];
         let indexed=editor_field_receiver(4,|i| if i==1 { some(1) } else { none() },
             |i| if i<list_len(invalid) { invalid[i] } else { "" },
-            |i| none(),|i| none(),|i| some(ty),|name| none());
+            |i| none(),|i| none(),|i| some(ty),|name| none(),|i| none(),|i,j,path| none());
         test.equal(indexed,none::<text>());
         let cycle=editor_field_receiver(0,|at| some(0),|i| if i==1 { "=" } else { "a" },
-            |i| none(),|i| some(0),|i| none(),|name| none());
+            |i| none(),|i| some(0),|i| none(),|name| none(),|i| none(),|i,j,path| none());
         test.equal(cycle,none::<text>());
         test.equal(receiver(["v",":",ty],0,some(0),missing),some(ty));
         test.equal(receiver([ty,"v"],1,some(1),missing),some(ty));

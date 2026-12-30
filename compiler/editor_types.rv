@@ -42,12 +42,52 @@ fn editor_core_argument(text name, text steps) -> option<text> {
     none()
 }
 
+// A numeric selector consumes one tuple layer. Separate indices so
+// nested .1.0 and a single .10 have different projections.
+fn editor_tuple_index(text steps) -> option<(int,text)> {
+    let rest=utf8.strip_prefix(steps,".")?;
+    let ok(pair)=utf8.split_once(rest,":") else { return none(); };
+    some((utf8.parse_u64(pair[0])?,pair[1]))
+}
+
+// Select a complete member of a tuple value or tuple type. Parentheses
+// alone group an expression. Nested commas belong to the inner list.
+fn editor_tuple_part(int open, int slot, fn(int) -> text word) -> option<(int,int)> {
+    if word(open)!="(" { return none(); }
+    let mut first=open+1;
+    let mut index=0;
+    let mut i=first;
+    let mut depth=0;
+    loop {
+        let token=word(i);
+        if token=="" || token==";" || token=="|" { return none(); }
+        if depth==0 && (token=="," || token==")") {
+            if first==i || index==0 && token==")" { return none(); }
+            if index==slot { return some((first,i-1)); }
+            if token==")" { return none(); }
+            index+=1;
+            first=i+1;
+        } else if token=="(" || token=="[" || token=="{" || token=="<" { depth+=1; }
+        else if token==")" || token=="]" || token=="}" || token==">" && word(i-1)!="-" {
+            if depth==0 { return none(); }
+            depth-=1;
+        }
+        i+=1;
+    }
+}
+
 // Read the operations between a value and the dot in evaluation order.
 // Carry them through bindings and calls until the declared type is known.
 fn editor_projection(mut int end, mut text steps, fn(int) -> text word, fn(int) -> bool builtin) -> option<(int,text)> {
     for _ in 0..33 {
         if utf8.byte_len(steps)>32 { return none(); }
         let close=word(end);
+        if end>=2 && word(end-1)=="." && close!="" && utf8.ascii_digits(close) {
+            if is_none(utf8.parse_u64(close)) || word(end-2)=="." { return none(); }
+            steps="."+close+":"+steps;
+            end-=2;
+            continue;
+        }
         if close=="?" {
             if end==0 { return none(); }
             steps="?"+steps;
@@ -75,6 +115,7 @@ fn editor_projection(mut int end, mut text steps, fn(int) -> text word, fn(int) 
         }
         let prev=if start>0 { word(start-1) } else { "" };
         let postfix=list_contains([")","]",">","?"],prev) ||
+            start>=3 && word(start-2)=="." && prev!="" && utf8.ascii_digits(prev) ||
             letter(text_byte_at(prev,0)) && !list_contains(["return","if","while","in","match"],prev);
         if close=="]" {
             if word(start)!="[" || end==start+1 { return none(); }
@@ -104,7 +145,15 @@ fn editor_projection(mut int end, mut text steps, fn(int) -> text word, fn(int) 
             }
             return some((end,steps));
         }
-        if comma || end==start+1 { return none(); }
+        if comma {
+            let (slot,remaining)=editor_tuple_index(steps)?;
+            let (_,last)=editor_tuple_part(start,slot,word)?;
+            if last>=end { return none(); }
+            steps=remaining;
+            end=last;
+            continue;
+        }
+        if end==start+1 { return none(); }
         end-=1;
     }
     none()
@@ -114,7 +163,15 @@ fn editor_projection(mut int end, mut text steps, fn(int) -> text word, fn(int) 
 // different container cannot consume them. Do not strip arbitrary <T>.
 fn editor_project_type(mut int at, text steps, fn(int) -> text word) -> (int,text) {
     let mut i=0;
-    while i<utf8.byte_len(steps) && word(at+1)=="<" && editor_layer(word(at),steps[i..i+1]) {
+    while i<utf8.byte_len(steps) {
+        if word(at)=="(" {
+            let some((slot,remaining))=editor_tuple_index(steps[i..]) else { break; };
+            let some((first,_))=editor_tuple_part(at,slot,word) else { break; };
+            at=first;
+            i=utf8.byte_len(steps)-utf8.byte_len(remaining);
+            continue;
+        }
+        if word(at+1)!="<" || !editor_layer(word(at),steps[i..i+1]) { break; }
         let second=steps[i..i+1]=="v" || steps[i..i+1]=="e";
         at+=2;
         if second {
@@ -165,6 +222,47 @@ fn editor_match_source(mut int before, fn(int) -> text word) -> option<int> {
     none()
 }
 
+// Walk from a capture to its enclosing tuple without mistaking
+// function parameters or the index in an indexed loop for fields.
+fn editor_tuple_pattern(int at, int last, int limit, fn(int) -> text word) -> option<(int,int,int)> {
+    if at==0 || (word(at-1)!="(" && word(at-1)!=",") ||
+        (word(last+1)!=")" && word(last+1)!=",") { return none(); }
+    let mut open=at;
+    let mut depth=0;
+    let mut slot=0;
+    while open>0 {
+        open-=1;
+        match word(open) {
+            ")" | "]" { depth+=1; }
+            "(" | "[" {
+                if depth==0 { break; }
+                depth-=1;
+            }
+            "," { if depth==0 { slot+=1; } }
+            "{" | "}" | "|" | ";" | "=" { return none(); }
+            _ {}
+        }
+    }
+    if depth!=0 || word(open)!="(" { return none(); }
+    let mut tuple=slot>0;
+    for i in last+1..limit {
+        match word(i) {
+            "(" | "[" { depth+=1; }
+            ")" | "]" {
+                if depth==0 {
+                    if word(i)==")" && tuple { return some((open,i,slot)); }
+                    return none();
+                }
+                depth-=1;
+            }
+            "," { if depth==0 { tuple=true; } }
+            "{" | "}" | "|" | ";" | "=" { return none(); }
+            _ {}
+        }
+    }
+    none()
+}
+
 // A loop or a single-value pattern can bind the contents of a container.
 // Walk only to the guard or body, skipping calls inside the initializer.
 fn editor_binding_source(int at, int end, fn(int) -> text word) -> option<(int,text)> {
@@ -178,25 +276,33 @@ fn editor_binding_source(int at, int end, fn(int) -> text word) -> option<(int,t
     } else {
         let mut open=at;
         let mut close=at;
-        while open>=2 && word(open-1)=="(" && word(close+1)==")" {
+        while open>=2 {
             if utf8.byte_len(steps)>=32 { return none(); }
-            let step=match word(open-2) {
-                "some" { "o" }
-                "ok" { "r" }
-                "err" { "e" }
-                _ { return none(); }
-            };
-            steps=step+steps;
-            open-=2;
-            close+=1;
+            if word(open-1)=="(" && word(close+1)==")" {
+                let step=match word(open-2) {
+                    "some" { "o" }
+                    "ok" { "r" }
+                    "err" { "e" }
+                    _ { return none(); }
+                };
+                steps=step+steps;
+                open-=2;
+                close+=1;
+            } else if let some((left,right,slot))=editor_tuple_pattern(open,close,end,word) {
+                steps="."+int_text(slot)+":"+steps;
+                open=left;
+                close=right;
+            } else { break; }
         }
         if steps=="" || open==0 { return none(); }
         if word(open-1)=="{" || word(open-1)=="}" {
             return some((editor_match_source(open,word)?,steps));
         }
-        if word(open-1)!="let" { return none(); }
-        if open>=2 && word(open-2)=="for" && word(close+1)=="in" { steps="["+steps; }
-        else if word(close+1)!="=" { return none(); }
+        if open>=2 && word(open-1)=="mut" && word(open-2)=="let" { open-=1; }
+        let indexed=open>=3 && word(open-1)=="," && word(open-3)=="for";
+        let looped=word(open-1)=="for" || indexed || open>=2 && word(open-1)=="let" && word(open-2)=="for";
+        if looped && word(close+1)=="in" { steps="["+steps; }
+        else if word(open-1)!="let" || word(close+1)!="=" { return none(); }
         from=close+2;
     }
     let mut depth=0;
@@ -211,7 +317,11 @@ fn editor_binding_source(int at, int end, fn(int) -> text word) -> option<(int,t
                 if depth==0 { return none(); }
                 depth-=1;
             }
-            ";" | "}" { return none(); }
+            ";" {
+                if depth==0 && i>from && text_contains(steps,".") { return some((i-1,steps)); }
+                return none();
+            }
+            "}" { return none(); }
             ".." | "..=" { if depth==0 { return none(); } }
             _ {}
         }
@@ -303,6 +413,16 @@ fn editor_type_path(int end, text namespace, fn(int) -> text word, fn(int) -> op
 fn editor_type_before(int index, fn(int) -> text word) -> option<int> {
     if index==0 { return none(); }
     let mut pos = index-1;
+    if word(pos)==")" {
+        let mut nesting=1;
+        while nesting>0 {
+            if pos==0 { return none(); }
+            pos-=1;
+            if word(pos)==")" { nesting+=1; }
+            if word(pos)=="(" { nesting-=1; }
+        }
+        return some(pos);
+    }
     if word(pos)==">" {
         let mut depth = 1;
         while depth>0 {
@@ -360,7 +480,9 @@ fn editor_field_callee(int end, fn(int) -> text word, fn(int) -> option<int> arg
 fn editor_field_receiver(mut int end, fn(int) -> option<int> binding, fn(int) -> text word,
         fn(int) -> option<int> arguments, fn(int) -> option<int> initializer,
         fn(int) -> option<text> standard,
-        fn(text) -> option<(text,bool)> signature) -> option<text> {
+        fn(text) -> option<(text,bool)> signature,
+        fn(int) -> option<EditorCallback> callback,
+        fn(int,int,text) -> option<(int,text)> output_source) -> option<text> {
     let mut steps="";
     for _ in 0..33 {
         let (last,path)=editor_projection(end,steps,word,|i| is_some(standard(i)))?;
@@ -374,6 +496,16 @@ fn editor_field_receiver(mut int end, fn(int) -> option<int> binding, fn(int) ->
                 end=initializer(i)?;
                 continue;
             }
+            if let some(origin)=callback(i) {
+                match origin {
+                    EditorCallback::Record(name) { return editor_field_output(name,false,false,steps); }
+                    EditorCallback::Argument(source,inner) {
+                        end=source;
+                        steps=inner+steps;
+                        continue;
+                    }
+                }
+            }
             if let some((source,inner))=editor_binding_source(i,last,word) {
                 end=source;
                 steps=inner+steps;
@@ -385,6 +517,11 @@ fn editor_field_receiver(mut int end, fn(int) -> option<int> binding, fn(int) ->
             return standard(if word(name+1)=="." { name+2 } else { name });
         }
         let mut call=editor_field_callee(last,word,arguments)?;
+        if let some((source,inner))=output_source(call,last,steps) {
+            end=source;
+            steps=inner;
+            continue;
+        }
         let awaited=word(call)=="await_rust";
         if awaited {
             // A callee followed by a balanced argument list ends at
@@ -434,13 +571,19 @@ fn editor_receiver(int index, int depth, text namespace, fn(int) -> text word,
                    fn(text,text,text,int,text) -> option<EditorKey> field,
                    fn(int) -> option<(int,bool,option<text>)> binding,
                    fn(int) -> option<int> last, fn(int,int,text) -> option<EditorKey> before,
-                   fn(int) -> bool builtin, text pending="") -> option<EditorKey> {
+                   fn(int) -> bool builtin, fn(int) -> option<EditorCallback> callback,
+                   fn(int,int,text) -> option<(int,text)> output_source, text pending="") -> option<EditorKey> {
     if depth>32 { return none(); }
     let (value,steps)=editor_projection(index,pending,word,builtin)?;
     if steps=="" {
         if let some((ns,name)) = direct(value) { return some(EditorKey::Item(ns,name)); }
     }
     let (end,call) = editor_receiver_end(value,word,arguments)?;
+    if call {
+        if let some((source,path))=output_source(end,value,steps) {
+            return receiver(source,depth+1,path);
+        }
+    }
     if end>=2 && word(end-1)=="." {
         let bare=end<3 || word(end-3)!="." || end>=4 && word(end-4)==".";
         if bare && imported(word(end-2)) && is_none(binding(end-2)) {
@@ -454,6 +597,12 @@ fn editor_receiver(int index, int depth, text namespace, fn(int) -> text word,
     if local {
         if steps!="" { return none(); }
         return some(EditorKey::Item(namespace,owner?));
+    }
+    if let some(origin)=callback(at) {
+        match origin {
+            EditorCallback::Record(name) { return some(EditorKey::Api(editor_field_output(name,false,false,steps)?)); }
+            EditorCallback::Argument(source,path) { return receiver(source,depth+1,path+steps); }
+        }
     }
     if let some((source,path))=editor_binding_source(at,end,word) { return receiver(source,depth+1,path+steps); }
     editor_binding_type(at,end,depth,word,last,|i,d| declared(i,d,steps),

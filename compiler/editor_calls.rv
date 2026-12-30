@@ -144,6 +144,128 @@ fn editor_label(int i, bool record, fn(int) -> text word) -> bool {
     (previous==opener || previous==",") && word(i+1)==":" && word(i+2)!=":"
 }
 
+// A callback can receive a concrete SDK record, or a type selected
+// from an earlier argument of the same call. Keep the source position
+// so shadowing is resolved at that argument, outside the callback.
+eq enum EditorCallback { Record(text), Argument(int,text) }
+
+// One comma-separated field from a catalog type. Function parameters
+// and nested tuple members can contain commas of their own.
+fn editor_type_slot(text fields, int slot) -> option<text> {
+    let mut first=0;
+    let mut depth=0;
+    let mut index=0;
+    for j in 0..utf8.byte_len(fields) {
+        let c=text_byte_at(fields,j);
+        if c==60 || c==40 || c==91 { depth+=1; }
+        if c==62 && (j==0 || text_byte_at(fields,j-1)!=45) || c==41 || c==93 {
+            if depth==0 { return none(); }
+            depth-=1;
+        }
+        if c==44 && depth==0 {
+            if index==slot { return some(utf8.trim(fields[first..j])); }
+            first=j+1;
+            index+=1;
+        }
+    }
+    if depth!=0 || index!=slot || first>=utf8.byte_len(fields) { return none(); }
+    some(utf8.trim(fields[first..]))
+}
+
+fn editor_generic_slot(text ty) -> bool {
+    utf8.byte_len(ty)==1 && text_byte_at(ty,0)>=65 && text_byte_at(ty,0)<=90
+}
+
+// Project an SDK output until a generic variable needs substitution.
+// Unconsumed steps still apply to the matching argument at the call.
+fn editor_sdk_output(mut text ty, mut text steps) -> option<(text,text)> {
+    while steps!="" && !editor_generic_slot(ty) {
+        if utf8.starts_with(steps,".") {
+            let (slot,rest)=editor_tuple_index(steps)?;
+            let fields=utf8.strip_suffix(utf8.strip_prefix(ty,"(")?,")")?;
+            ty=editor_type_slot(fields,slot)?;
+            steps=rest;
+            continue;
+        }
+        let ok(parts)=utf8.split_once(ty,"<") else { return none(); };
+        let step=steps[..1];
+        if !editor_layer(parts[0],step) { return none(); }
+        let fields=utf8.strip_suffix(parts[1],">")?;
+        ty=editor_type_slot(fields,if step=="v" || step=="e" { 1 } else { 0 })?;
+        steps=steps[1..];
+    }
+    some((ty,steps))
+}
+
+fn editor_callback_input(text input, text name) -> option<text> {
+    if input==name { return some(""); }
+    if input=="list<"+name+">" { return some("["); }
+    if input=="list<list<"+name+">>" { return some("[["); }
+    if input=="option<"+name+">" { return some("o"); }
+    let result_type=utf8.strip_prefix(input,"result<")?;
+    let args=utf8.strip_suffix(result_type,">")?;
+    if editor_type_slot(args,0)==some(name) { return some("r"); }
+    if editor_type_slot(args,1)==some(name) { return some("e"); }
+    none()
+}
+
+// Positional arguments before a callback or before the closing paren.
+// Resolve a variable only from a known input, never the body of a
+// mapping function or the name of an unrelated method.
+fn editor_argument_source(int callee, mut int stop, list<text> columns, text ty,
+        fn(int) -> text word, fn(int) -> option<int> header) -> option<(int,text)> {
+    if !editor_generic_slot(ty) { return none(); }
+    let mut found=none::<(int,text)>();
+    for _ in 0..32 {
+        if stop<=callee || word(stop)!="," && word(stop)!=")" { return none(); }
+        let (call,slot,begin)=editor_call_site(stop,word,header)?;
+        if call!=callee || begin>=stop || editor_label(begin,false,word) { return none(); }
+        if let some(step)=editor_callback_input(list_get(columns,slot+1)?,ty) {
+            found=some((stop-1,step));
+        }
+        if slot==0 { return found; }
+        stop=begin-1;
+    }
+    none()
+}
+
+fn editor_result_source(int callee, int close, text steps, text signature,
+        fn(int) -> text word, fn(int) -> option<int> header) -> option<(int,text)> {
+    if close<=callee || word(close)!=")" { return none(); }
+    let columns=text_split(signature,"\t");
+    let (ty,rest)=editor_sdk_output(list_first(columns)?,steps)?;
+    let stop=if word(close-1)=="," { close-1 } else { close };
+    let (source,path)=editor_argument_source(callee,stop,columns,ty,word,header)?;
+    some((source,path+rest))
+}
+
+// Check the actual indexed header, including arity. Destructuring and
+// named arguments need different slot mapping. Leave them unresolved.
+fn editor_callback_source(int at, int close, fn(int) -> text word, fn(int) -> option<int> header,
+        fn(int) -> option<text> signature) -> option<EditorCallback> {
+    let open=header(close)?;
+    if at<=open || at>=close || close-open>65 || (at-open)%2==0 || (close-open)%2!=0 { return none(); }
+    for i in open+1..close {
+        if (i-open)%2==0 && word(i)!="," { return none(); }
+    }
+    let (callee,arg,first)=editor_call_site(open,word,header)?;
+    if first!=open || arg>32 { return none(); }
+    // Canonical catalog columns contain the output, then parameter types.
+    let columns=text_split(signature(callee)?,"\t");
+    let param=list_get(columns,arg+1)?;
+    let function=option_unwrap_or(utf8.strip_prefix(param,"mut "),param);
+    let body=utf8.strip_prefix(function,"fn(")?;
+    let ok(pair)=utf8.split_once(body,") -> ") else { return none(); };
+    let params=text_split(pair[0],", ");
+    if list_len(params)!=(close-open)/2 { return none(); }
+    let ty=utf8.trim(params[(at-open)/2]);
+    if text_contains(ty,".") && !text_contains(ty,"<") && !text_contains(ty,"(") {
+        return some(EditorCallback::Record(ty));
+    }
+    let (source,steps)=editor_argument_source(callee,first-1,columns,ty,word,header)?;
+    some(EditorCallback::Argument(source,steps))
+}
+
 // Return the record's name, skipping nested field expressions.
 fn editor_record_label(int at, fn(int) -> text word) -> option<int> {
     if !editor_label(at,true,word) { return none(); }
@@ -271,28 +393,8 @@ fn editor_argument_items(list<text> params, int positional, list<text> labels)
 // Only the first argument of an array is a type.
 fn editor_field_output(text output, bool pending, bool awaited, text steps) -> option<text> {
     if pending!=awaited { return none(); }
-    let mut ty=output;
-    for i in 0..utf8.byte_len(steps) {
-        let ok(parts)=utf8.split_once(ty,"<") else { return none(); };
-        if !editor_layer(parts[0],steps[i..i+1]) { return none(); }
-        ty=utf8.strip_suffix(parts[1],">")?;
-        if parts[0]=="array" || parts[0]=="result" || parts[0]=="map" {
-            let second=steps[i..i+1]=="v" || steps[i..i+1]=="e";
-            let mut found=false;
-            let mut depth=0;
-            for j in 0..utf8.byte_len(ty) {
-                let c=text_byte_at(ty,j);
-                if c==60 || c==40 || c==91 { depth+=1; }
-                if (c==62 || c==41 || c==93) && depth>0 { depth-=1; }
-                if c==44 && depth==0 {
-                    ty=if second { utf8.trim(ty[j+1..]) } else { utf8.trim(ty[..j]) };
-                    found=true;
-                    break;
-                }
-            }
-            if second && !found { return none(); }
-        }
-    }
+    let (ty,rest)=editor_sdk_output(output,steps)?;
+    if rest!="" { return none(); }
     if let ok(parts)=utf8.split_once(ty,"<") { return some(parts[0]); }
     some(ty)
 }

@@ -2757,6 +2757,8 @@ Integrity	compiler.editor_diagnostics	test_editor_cli_reports	compiler.editor_ro
 Integrity	compiler.editor_diagnostics	test_editor_separate	compiler.editor_package_candidate compiler.editor_separate	Select the SDK-only subprocess for custom package imports without running Cargo.
 Integrity	compiler.editor_calls	test_editor_completion	compiler.editor_completion compiler.editor_library_type compiler.editor_kind	Distinguish type and value positions, map completion kinds and quote item text.
 Integrity	compiler.editor_calls	test_editor_call_angles	compiler.editor_type_open compiler.editor_arguments	Separate type brackets and callback arrows from incomplete comparisons.
+Integrity	compiler.editor_calls	test_editor_sdk_output	compiler.editor_type_slot compiler.editor_generic_slot compiler.editor_sdk_output compiler.editor_argument_source compiler.editor_result_source	Follow matching generic arguments through projected SDK outputs and reject unrelated slots.
+Integrity	compiler.editor_calls	test_editor_callback_source	compiler.editor_callback_input compiler.editor_callback_source	Follow SDK callback inputs through earlier arguments and require a matching indexed header.
 Integrity	compiler.editor_calls	test_editor_call_arguments	compiler.editor_call_site	Find enclosing arguments across callbacks, nested calls and collection expressions.
 Integrity	compiler.editor_calls	test_editor_record_fields	compiler.editor_label compiler.editor_record_label	Resolve labels without mistaking paths and nested expressions for record fields.
 Integrity	compiler.editor_calls	test_editor_parameter_help	compiler.editor_signature	Render signature help using the named parameter or the nearest valid positional index.
@@ -2797,6 +2799,7 @@ Integrity	compiler.editor_types	test_editor_declared_types	compiler.editor_decla
 Integrity	compiler.editor_types	test_editor_type_paths	compiler.editor_method_owner compiler.editor_type_path compiler.editor_type_before	Respect private types, generic paths and the nearest method owner.
 Integrity	compiler.editor_types	test_editor_binding_types	compiler.editor_receiver_end compiler.editor_binding_type compiler.editor_method_return	Distinguish calls, fields and partial initializers while propagating Self from a method.
 Integrity	compiler.editor_types	test_editor_projection	compiler.editor_projection compiler.editor_layer compiler.editor_project_type compiler.editor_match_source compiler.editor_binding_source compiler.editor_core_argument	Trace checked result and option access, collection elements and loop sources through incomplete expressions.
+Integrity	compiler.editor_types	test_editor_tuple_receivers	compiler.editor_tuple_index compiler.editor_tuple_part compiler.editor_tuple_pattern	Follow numeric selectors and nested tuple captures through declarations and loops.
 Integrity	compiler.editor_types	test_editor_receiver	compiler.editor_receiver	Resolve member chains with a finite depth limit and prefer imported names to local receivers.
 Integrity	compiler.editor_names	test_editor_binding_at	compiler.editor_binding_at compiler.editor_associated	Select the last visible binding and check whether a method takes a receiver.
 Integrity	compiler.editor_names	test_editor_import_names	compiler.editor_explicit_alias compiler.editor_document_key	Separate imported APIs from local items, explicit aliases and bindings.

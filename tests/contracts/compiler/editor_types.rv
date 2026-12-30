@@ -108,7 +108,7 @@ fn test_editor_receiver() -> result<unit> {
             |i,d,path| some(EditorKey::Item(word(i),int_text(d))),|i,d,path| if i==0 { some(EditorKey::Item("pkg","Obj")) } else { none() },
             |m,ty,name,d,path| some(EditorKey::Item(m+"."+ty+"()",name+int_text(d))),
             |m,ty,name,d,path| some(EditorKey::Item(m+"."+ty,name+int_text(d))),binding,
-            |i| none(),|i,d,path| none(),|i| false);
+            |i| none(),|i,d,path| none(),|i| false,|i| none(),|i,j,path| none());
         test.equal(resolve(2,0),some(EditorKey::Item("pkg.Obj","field1")));
         test.equal(resolve(4,2),some(EditorKey::Item("pkg.Obj()","field2")));
         test.equal(resolve(7,1),some(EditorKey::Item("alias","2")));
@@ -187,6 +187,38 @@ fn test_editor_projection() -> result<unit> {
         test.equal(editor_binding_source(3,7,|i| indexed[i]),some((5,"[")));
         test.equal(editor_binding_source(1,6,|i| looped[i]),none::<(int,text)>());
         test.equal(editor_binding_source(0,8,|i| looped[i]),none::<(int,text)>());
+        ok(())
+    })
+}
+
+fn test_editor_tuple_receivers() -> result<unit> {
+    trials(|n| {
+        let item="Item"+int_text(n);
+        let tokens=["(","map","<","int",",","text",">",",","(","bool",",",item,")",")","row"];
+        let word=|i| option_unwrap_or(list_get(tokens,i),"");
+        test.equal(editor_tuple_index(".11:.0:"),some((11,".0:")));
+        test.equal(editor_tuple_index(".bad:"),none::<(int,text)>());
+        test.equal(editor_tuple_part(0,1,word),some((8,12)));
+        test.equal(editor_tuple_part(0,2,word),none::<(int,int)>());
+        test.equal(editor_type_before(14,word),some(0));
+        test.equal(editor_project_type(0,".1:.1:",word),(11,""));
+        test.equal(editor_project_type(0,".0:v",word),(5,""));
+        test.equal(editor_project_type(0,".2:",word),(0,".2:"));
+        let unpack=["let","mut","(","_",",","(",item,",","y",")",")","=","value",";",item];
+        let source=|i| option_unwrap_or(list_get(unpack,i),"");
+        test.equal(editor_tuple_pattern(6,6,14,source),some((5,9,0)));
+        test.equal(editor_tuple_pattern(5,9,14,source),some((2,10,1)));
+        test.equal(editor_binding_source(6,14,source),some((12,".1:.0:")));
+        test.equal(editor_binding_source(8,14,source),some((12,".1:.1:")));
+        let looped=["for","i",",","(","x",",",item,")","in","rows","{",item,"}"];
+        test.equal(editor_binding_source(6,11,|i| looped[i]),some((9,"[.1:")));
+        let check=|words| editor_projection(list_len(words)-1,"",|i| option_unwrap_or(list_get(words,i),""),|i| true);
+        test.equal(check([item,".","1",".","0"]),some((0,".1:.0:")));
+        test.equal(check([item,".","1","[","0","]"]),some((0,".1:[")));
+        test.equal(check(["(","f","(","a",",","b",")",",",item,")",".","1"]),some((8,"")));
+        test.equal(check(["(",item,",",")",".","0"]),some((1,"")));
+        test.equal(check(["(",item,",",")",".","1"]),none::<(int,text)>());
+        test.equal(check([item,".",".","1"]),none::<(int,text)>());
         ok(())
     })
 }

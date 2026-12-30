@@ -594,6 +594,8 @@ fn standard_fields<'a>(
             _ => None,
         },
         |name| api.entries.get(&name).map(|item| (item.output.clone(), item.needs_await)),
+        |i| index.callback_source(doc, i as usize),
+        |i, close, path| index.result_source(doc, i, close, path),
     )?;
     api.fields.get(&name)
 }

@@ -1721,6 +1721,43 @@ impl Index {
     }
 
     #[cfg(rv_scanner)]
+    fn sdk_signature(&self, doc: &Document, i: usize) -> Option<String> {
+        // Only resolve a direct SDK call here. Following an
+        // arbitrary method would restart receiver inference.
+        if i > 0 && doc.word(i - 1) == "." && (i < 2
+            || i >= 3 && doc.word(i - 3) == "."
+            || !doc.imports.contains_key(doc.word(i - 2))
+            || doc.binding_at(doc.word(i - 2), i - 2).is_some())
+        {
+            return None;
+        }
+        let Key::v_Api(name) = self.resolve(doc, i)? else { return None };
+        super::super::semantic_types::editor_signature_types(&name).map(str::to_owned)
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn result_source(&self, doc: &Document, callee: u64, close: u64, steps: String) -> Option<(u64, String)> {
+        let types = self.sdk_signature(doc, callee as usize)?;
+        scanner::rv_editor_result_source(
+            callee, close, steps, types,
+            |i| doc.word(i as usize).to_owned(),
+            |i| doc.callback_headers.get(&(i as usize)).map(|&start| start as u64),
+        )
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn callback_source(&self, doc: &Document, at: usize) -> Option<scanner::rv_EditorCallback> {
+        let (&close, &open) = doc.callback_headers.range(at..).next()?;
+        if open >= at { return None; }
+        scanner::rv_editor_callback_source(
+            at as u64, close as u64,
+            |i| doc.word(i as usize).to_owned(),
+            |i| doc.callback_headers.get(&(i as usize)).map(|&start| start as u64),
+            |i| self.sdk_signature(doc, i as usize),
+        )
+    }
+
+    #[cfg(rv_scanner)]
     fn receiver(&self, doc: &Document, end: usize, depth: usize, steps: String) -> Option<Key> {
         scanner::rv_editor_receiver(
             end as u64, depth as u64, doc.namespace.clone(),
@@ -1753,6 +1790,8 @@ impl Index {
             |i| doc.initializer_last(i as usize).map(|j| j as u64),
             |i, level, path| self.type_before(doc, i as usize, level as usize, path),
             |i| matches!(self.resolve(doc, i as usize), Some(Key::v_Api(_))),
+            |i| self.callback_source(doc, i as usize),
+            |i, close, path| self.result_source(doc, i, close, path),
             steps,
         )
     }

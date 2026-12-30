@@ -155,7 +155,79 @@ def check_receivers(complete):
                    "fn f(Row r){ (1,r).@ }", "fn make()->result<Row>{loop{}} fn f(){make().@ }"]:
         assert "count" not in at(record + source), source
 
-    for source in ["fn f(h.Request req){ let other=req; other.@ }",
+    for source in ["fn f((Row,int) pair) { pair.0.@ }",
+                   "fn f((Row,int) pair) { let (r,_) = pair; r.@ }",
+                   "fn f(Row r){let pair=(1,r); pair.1.@}",
+                   "fn f(Row r){let (n,x)=(1,r); x.@}",
+                   "fn f(Row r){let p=([r],[1]); p.0[0].@}",
+                   "fn f(Row r){(1,(r,false)).1.0.@}",
+                   "fn f(option<(int,Row)> pair){ if let some((n,r))=pair {r.@} }",
+                   "fn f(list<(int,Row)> rows){for (n,row) in rows { row.@ }}",
+                   "fn f(list<(int,Row)> rows){for i,(n,row) in rows { row.@ }}",
+                   "fn make()->(int,Row){ loop{} } fn f(){make().1.@}"]:
+        assert set(at(record + source)) == {"count"}, source
+    for source in ["fn f((Row,int) pair){pair.1.@}", "fn f((Row,int) pair){pair.2.@}",
+                   "fn f(Row r){ let (_,n)=(r,2); n.@ }", "fn f(Row r){r.0.@}",
+                   "fn f((Row,int) pair){let (a,b)=pair; b.@}"]:
+        assert "count" not in at(record + source), source
+
+    callbacks = "use std seq as s; use std option as opt; use std result as res; " + record
+    for source in ["fn f(list<Row> rows){s.map(rows,|r|r.@)}",
+                   "fn f(list<Row> rows){s.map(rows,|r|r.@",
+                   "fn f(list<Row> rows){let xs=s.filter(rows,|r|true); xs[0].@}",
+                   "fn f(list<Row> rows){let r=s.find(rows,|r|true)?; r.@}",
+                   "fn f(list<Row> rows){s.enumerate(rows)[0].1.@}",
+                   "fn f(list<Row> rows){for (i,r) in s.enumerate(rows) {r.@}}",
+                   "fn f(list<Row> rows){s.zip([1,2],rows)[0].1.@}",
+                   "fn f(list<Row> rows){s.zip_exact(rows,[1,2])?[0].0.@}",
+                   "fn f(list<Row> rows){s.map(s.filter(rows,|r|true),|r|r.@)}",
+                   "fn f(list<list<Row>> rows){s.flatten(rows)[0].@}",
+                   "fn f(list<Row> rows){s.chunks(rows,2)?[0][0].@}",
+                   "fn f(list<option<Row>> rows){s.find(rows,|r|true)??.@}",
+                   "fn f(option<Row> r){opt.filter(r,|x|true)?.@}",
+                   "fn f(list<Row> r){s.map(r,|r|r.@)}",
+                   "fn f(list<Row> rows){s.map::<Row,int>(rows,|row|row.@)}",
+                   "fn f(list<Row> rows){s.filter(rows,|row| {row.@})}",
+                   "fn f(list<Row> rows){s.map_indexed(rows,|i,row| row.@)}",
+                   "fn f(list<Row> rows){s.fold(rows,0,|n,row|row.@)}",
+                   "fn f(list<int> xs,Row r){s.fold(xs,r,|acc,n|acc.@)}",
+                   "fn f(list<Row> rows){s.zip_with([1,2],rows,|n,row|row.@)}",
+                   "fn f(list<Row> rows){s.zip_with(rows,[1,2],|row,n|row.@)}",
+                   "fn f(list<Row> rows){s.try_map(rows,|r| { let x=r; x.@ })}",
+                   "fn f(list<(Row,int)> rows){s.map(rows,|r|r.0.@)}",
+                   "fn f(list<list<Row>> rows){s.map(rows,|rs|s.map(rs,|r|r.@))}",
+                   "fn f(option<Row> row){opt.map(row,|r|r.@)}",
+                   "fn f(result<Row> row){res.and_then(row,|r|r.@)}",
+                   "fn f(result<int,Row> r){res.map_err(r,|e|e.@)}",
+                   "fn f(result<int,Row> r){res.fold(r,|n|n,|e|e.@)}",
+                   "fn f(list<Row> rows){sorted_by(rows,|row|row.@)}"]:
+        assert set(at(callbacks + source)) == {"count"}, source
+    for source in ["fn f(list<Row> rows){s.map_indexed(rows,|i,row|i.@)}",
+                   "fn f(list<Row> rows){s.map(rows,|r,x|x.@)}",
+                   "fn f(list<Row> rows){s.map(rows,|r|1)[0].@}",
+                   "fn f(list<Row> rows){s.filter(rows,|r|true).@}",
+                   "fn f(list<Row> rows){s.find(rows,|r|true).@}",
+                   "fn f(list<Row> rows){s.enumerate(rows)[0].0.@}",
+                   "fn f(list<Row> rows){s.zip([1,2],rows)[0].0.@}",
+                   "fn f(list<Row> rows){let s=0; s.filter(rows,|r|true)[0].@}",
+                   "fn f(list<Row> rows){s.map(rows,|r|{let r=0; r.@})}",
+                   "fn f(list<Row> rows){s.map(rows,|r|true); r.@}",
+                   "fn f(list<Row> rows){let s=0; s.map(rows,|r|r.@)}",
+                   "fn f(list<Row> rows){s.zip_with(rows,[1,2],|row,n|n.@)}",
+                   "fn f(list<Row> rows){s.map(rows,|r|r[0].@)}",
+                   "fn f(result<int,Row> row){res.map(row,|r|r.@)}",
+                   "fn f(list<Row> rows){s.map(extra:rows,|r|r.@)}",
+                   "fn f(list<Row> rows){s.missing(rows,|r|r.@)}"]:
+        assert "count" not in at(callbacks + source), source
+    for source in ["use std seq; fn f(list<h.Request> rows){seq.map(rows,|req|req.@)}",
+                   "use std seq; fn f(list<h.Request> rows){seq.find(rows,|r|true)?.@}",
+                   "fn f(h.Listener server){h.serve(server,1,|req|req.@)}",
+                   "fn f(h.Listener server){h.serve(server,1,|req|req.@",
+                   "fn f(h.Listener server){h.serve(server,1,|req|{let copy=req; copy.@})}",
+                   "fn f(h.Request req){ let other=req; other.@ }",
+                   "fn f((text,h.Request) pair){ pair.1.@ }",
+                   "fn f((text,h.Request) pair){ let (_,req)=pair; req.@ }",
+                   "fn f(list<(h.Request,int)> rows){for (req,_) in rows {req.@}}",
                    "fn f(list<h.Request> reqs){ let copy=reqs; let req=copy[0]; req.@ }",
                    "fn f(list<h.Request> reqs){ for req in reqs { req.@ } }",
                    "fn f(option<h.Request> req){ req?.@ }",
@@ -388,6 +460,9 @@ fn main() { let ch: task.Channel = loop {}; }
 
                 check_receivers(complete)
                 for sample in ("struct Row(int count); fn f(list<Row> rows){ print(rows[0].count); }",
+                               "struct Row(int count); fn f((int,Row) pair){ print(pair.1.count); }",
+                               "use std seq; struct Row(int count); fn f(list<Row> rows){seq.map(rows,|r|r.count)}",
+                               "use std seq; struct Row(int count); fn f(list<Row> rows){seq.filter(rows,|r|true)[0].count}",
                                "use std http; struct Row(int count); struct Wrap(Row http); "
                                "fn f(Wrap w){ print(w.http.count); }"):
                     version += 1
