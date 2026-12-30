@@ -1,0 +1,33 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+include!("serde_core.rs");
+#[path = "record_channels.rs"]
+mod channels;
+#[path = "record_access.rs"]
+mod access;
+
+// Rebuild the schema in a clean directory during a trial and check
+// the complete output against the code used to compile the device.
+fn rebuild() {
+    let dir = std::env::current_dir().unwrap().join(format!("types-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let result = std::process::Command::new(env!("RUSTV_RECORD_BUILD"))
+        .env("OUT_DIR",&dir).output().unwrap();
+    eprint!("{}",String::from_utf8_lossy(&result.stderr));
+    assert!(result.status.success());
+    for name in ["writers.rs","readers.rs","dispatch.rs"] {
+        let src = std::path::Path::new(env!("OUT_DIR")).join(name);
+        assert_eq!(std::fs::read(src).unwrap(),std::fs::read(dir.join(name)).unwrap());
+        std::fs::remove_file(dir.join(name)).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
+}
+
+// Both the typed writer and the input callbacks execute in this device.
+pub async fn rv_native_records(int n) -> result<(),text> {
+    static TABLE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    TABLE.get_or_init(rebuild);
+    channels::check(n);
+    access::check(n);
+    ok(())
+}

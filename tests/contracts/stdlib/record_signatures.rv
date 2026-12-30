@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_record_signatures() -> result<unit> {
+    trials(|n| {
+        let methods = _record_methods();
+        test.equal(list_len(methods),30);
+        let item = methods[n%list_len(methods)];
+        let forward = _record_dispatch(item,"Callback","'source");
+        test.expect(text_contains(forward,"deserialize_"+item.name+"<Callback:"),"method");
+        test.expect(text_contains(forward,"Visitor<'source>"),"borrow");
+        test.expect(text_contains(forward,"value: Callback"),"named parameter");
+        test.expect(text_contains(forward,"self.deserialize_any(value)"),"dispatch");
+        test.equal(_record_widen("i16"),"i64");
+        test.equal(_record_widen("u32"),"u64");
+        test.equal(_record_widen("i128"),"i128");
+        test.equal(_record_widen("f32"),"f64");
+        let count = 1+n%16;
+        let (writer,reader) = _record_tuple(count);
+        let last = int_text(count-1);
+        test.expect(text_contains(writer,"serialize_tuple("+int_text(count)+")"),"length");
+        test.expect(text_contains(writer,"&self."+last+")"),"last field");
+        test.expect(text_contains(reader,"next_element::<T"+last+">()"),"last type");
+        test.expect(text_contains(reader,"invalid_length("+last+",&self)"),"length failure");
+        let (groups,slots) = _record_channels();
+        for kind in ["Seq","Tuple","TupleStruct","TupleVariant","Map","Struct","StructVariant"] {
+            test.expect(text_contains(slots,"type Serialize"+kind+":"),kind);
+            test.expect(text_contains(groups,"Serialize"+kind+" for Impossible<T,E>"),kind);
+        }
+        let table = _record_schema();
+        let (a,dispatch) = table[0];
+        let (b,write) = table[1];
+        let (c,read) = table[2];
+        test.equal([a,b,c],["dispatch","writers","readers"]);
+        test.expect(text_contains(dispatch,"@one $v:ident $life:lifetime "+item.name+")"),"selector");
+        test.expect(text_contains(read,"deserialize_"+item.name+"<V:"),"method list");
+        test.expect(text_contains(write,"serialize_i128"),"wide value");
+        test.expect(text_contains(write,"serialize_str(self,value: &str)"),"borrowed string");
+        test.expect(text_contains(read,"usize::try_from(v)"),"portable length");
+        test.expect(text_contains(read,"self.visit_u64(v as u64)"),"widen u8");
+        ok(())
+    })
+}

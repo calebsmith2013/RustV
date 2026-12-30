@@ -1,0 +1,94 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::fmt::Display;
+pub use std::error::Error as StdError;
+use crate::model;
+include!(concat!(env!("OUT_DIR"),"/writers.rs"));
+
+pub trait Error: Sized + StdError {
+    // Build an encoding error from the format's diagnostic.
+    fn custom<T: Display>(message: T) -> Self;
+}
+
+pub trait Serialize {
+    // Encode through the caller's selected output format.
+    fn serialize<S:Serializer>(&self, serializer:S) -> Result<S::Ok,S::Error>;
+}
+
+pub trait Serializer: Sized {
+    type Ok;
+    type Error: Error;
+    typed_writers!();
+
+    // Write the absent representation of an optional.
+    fn serialize_none(self) -> Result<Self::Ok,Self::Error>;
+    // Preserve the presence marker around the contained value.
+    fn serialize_some<T:Serialize + ?Sized>(self,value:&T) -> Result<Self::Ok,Self::Error>;
+    // Write the representation for an empty tuple.
+    fn serialize_unit(self) -> Result<Self::Ok,Self::Error>;
+    // Write a named unit without fields.
+    fn serialize_unit_struct(self,name:&'static str) -> Result<Self::Ok,Self::Error>;
+    // Write only the variant tag.
+    fn serialize_unit_variant(self,name:&'static str,index:u32,label:&'static str) -> Result<Self::Ok,Self::Error>;
+    // Wrap a single field in its record type.
+    fn serialize_newtype_struct<T:Serialize + ?Sized>(self,name:&'static str,value:&T) -> Result<Self::Ok,Self::Error>;
+    // Write a variant tag and its one field.
+    fn serialize_newtype_variant<T:Serialize + ?Sized>(self,name:&'static str,index:u32,label:&'static str,value:&T) -> Result<Self::Ok,Self::Error>;
+    // Begin a sequence with an optional exact length.
+    fn serialize_seq(self,len:Option<usize>) -> Result<Self::SerializeSeq,Self::Error>;
+    // Begin an unnamed tuple with a known arity.
+    fn serialize_tuple(self,len:usize) -> Result<Self::SerializeTuple,Self::Error>;
+    // Begin a named tuple with a known arity.
+    fn serialize_tuple_struct(self,name:&'static str,len:usize) -> Result<Self::SerializeTupleStruct,Self::Error>;
+    // Associate a positional payload with its variant.
+    fn serialize_tuple_variant(self,name:&'static str,index:u32,label:&'static str,len:usize) -> Result<Self::SerializeTupleVariant,Self::Error>;
+    // Begin a key/value stream whose length may be unknown.
+    fn serialize_map(self,len:Option<usize>) -> Result<Self::SerializeMap,Self::Error>;
+    // Begin a record with the number of fields to be emitted.
+    fn serialize_struct(self,name:&'static str,len:usize) -> Result<Self::SerializeStruct,Self::Error>;
+    // Begin a named record inside an enum.
+    fn serialize_struct_variant(self,name:&'static str,index:u32,label:&'static str,len:usize) -> Result<Self::SerializeStructVariant,Self::Error>;
+
+    // Avoid collecting the iterator while still providing an exact length.
+    fn collect_seq<I:IntoIterator>(self,I items) -> result<Self::Ok,Self::Error> where I::Item:Serialize {
+        let iter = items.into_iter();
+        let mut state = self.serialize_seq(known(iter.size_hint()))?;
+        for item in iter { state.serialize_element(&item)?; }
+        state.end()
+    }
+    // Feed map entries directly without an intermediate collection.
+    fn collect_map<K:Serialize,V:Serialize,I:IntoIterator<Item=(K,V)>>(self,I items) -> result<Self::Ok,Self::Error> {
+        let iter = items.into_iter();
+        let mut state = self.serialize_map(known(iter.size_hint()))?;
+        for (key,value) in iter { state.serialize_entry(&key,&value)?; }
+        state.end()
+    }
+    // Give the format a string representation of a displayable value.
+    fn collect_str<T:Display + ?Sized>(self,&T value) -> result<Self::Ok,Self::Error> {
+        self.serialize_str(&value.to_string())
+    }
+    // Use human-readable forms unless the format requests binary.
+    fn is_human_readable(&self) -> bool { true }
+}
+
+// Serde uses the native pointer width for hints and the record model
+// uses an unsigned 64-bit count on all supported platforms.
+pub(crate) fn known((usize,Option<usize>) hint) -> option<usize> {
+    model::rv__record_known_length(hint.0 as u64,hint.1.map(|n| n as u64)).map(|n| n as usize)
+}
+
+pub trait SerializeMap {
+    type Ok;
+    type Error: Error;
+    // Start an entry before its value is available.
+    fn serialize_key<K:Serialize + ?Sized>(&mut self,key:&K) -> Result<(),Self::Error>;
+    // Finish the entry opened by the preceding key.
+    fn serialize_value<V:Serialize + ?Sized>(&mut self,value:&V) -> Result<(),Self::Error>;
+    // Preserve key-before-value ordering for paired inputs.
+    fn serialize_entry<K:Serialize + ?Sized,V:Serialize + ?Sized>(&mut self,&K key,&V value) -> result<(),Self::Error> {
+        self.serialize_key(key)?;
+        self.serialize_value(value)
+    }
+    // Complete the map and return the format's result.
+    fn end(self) -> Result<Self::Ok,Self::Error>;
+}

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Format a value once at the Serde boundary. The surrounding message,
+// including punctuation and the expected alternatives, belongs here.
+fn _record_unexpected(text kind, text value) -> text {
+    match kind {
+        "boolean" | "integer" | "floating point" | "char" | "string" { kind+" `"+value+"`" }
+        "bytes" { "byte array" }
+        "unit" { "unit value" }
+        "some" { "Option value" }
+        "wrapper" { "newtype struct" }
+        "other" { value }
+        _ { kind }
+    }
+}
+
+// A repeated label is still a real alias. Keep the supplied order.
+fn _record_names(list<text> names) -> text {
+    if list_len(names)==0 { return ""; }
+    let mut quoted = list<text>();
+    for name in names { push(quoted,"`"+name+"`"); }
+    if list_len(quoted)==1 { return quoted[0]; }
+    if list_len(quoted)==2 { return quoted[0]+" or "+quoted[1]; }
+    "one of "+text_join(quoted,", ")
+}
+
+// Distinguish unknown fields and tags from invalid data. Containers
+// without any accepted keys have a separate diagnostic.
+fn _record_label_error(text kind, text key, list<text> names) -> text {
+    let prefix = "unknown "+kind+" `"+key+"`";
+    if list_len(names)==0 { return prefix+", there are no "+kind+"s"; }
+    prefix+", expected "+_record_names(names)
+}
+
+// Inaccurate or adversarial iterator size hints must not force a giant
+// allocation. A byte limit applies even to collections of large values.
+fn _record_initial_capacity(int hint, int width) -> int {
+    if width==0 { return 0; }
+    let bound = 1048576/width;
+    if hint>bound { return bound; }
+    hint
+}
+
+// A count is exact only when both iterator limits agree.
+fn _record_known_length(int low, option<int> high) -> option<int> {
+    if high==some(low) { return some(low); }
+    none()
+}
+
+// A leftover element has already been read by the streaming adapter.
+// Report how much of the sequence the receiving visitor consumed.
+fn _record_length_error(text kind, int received, int consumed) -> text {
+    let mut what = "element";
+    if kind=="map" { what="entry"; }
+    if consumed!=1 {
+        what = if kind=="map" { "entries" } else { "elements" };
+    }
+    "invalid length "+int_text(received)+", expected "+int_text(consumed)+" "+what+" in "+kind
+}

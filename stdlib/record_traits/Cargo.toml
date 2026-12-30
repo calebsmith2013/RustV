@@ -1,0 +1,20 @@
+[package]
+name = "serde_core"
+version = "1.0.230+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+build = "../../bootstrap/native_build.rs"
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[features]
+default = ["std", "result"]
+std = []
+alloc = []
+result = []
+rc = []
+
+[lints.rust]
+unsafe_code = "forbid"

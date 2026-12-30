@@ -1,0 +1,106 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{borrow::{Cow,ToOwned},collections::{BTreeMap,BTreeSet,HashMap,HashSet,VecDeque,LinkedList},
+          hash::{BuildHasher,Hash},marker::PhantomData};
+
+impl Serialize for () {
+    // Keep unit distinct from an empty sequence.
+    fn serialize<S:Serializer>(&self,S out) -> result<S::Ok,S::Error> { out.serialize_unit() }
+}
+impl<T:?Sized> Serialize for PhantomData<T> {
+    // Preserve the marker's unit-struct tag.
+    fn serialize<S:Serializer>(&self,S out) -> result<S::Ok,S::Error> {
+        out.serialize_unit_struct("PhantomData")
+    }
+}
+impl<T:Serialize> Serialize for Option<T> {
+    // Dispatch empty and populated options separately.
+    fn serialize<S:Serializer>(&self,S out) -> result<S::Ok,S::Error> {
+        match self { Some(v)=>out.serialize_some(v), None=>out.serialize_none() }
+    }
+}
+impl<T:Serialize,E:Serialize> Serialize for Result<T,E> {
+    // Keep the numeric and textual Result tags in sync.
+    fn serialize<S:Serializer>(&self,S out) -> result<S::Ok,S::Error> {
+        match self {
+            Ok(v)=>out.serialize_newtype_variant("Result",0,"Ok",v),
+            Err(e)=>out.serialize_newtype_variant("Result",1,"Err",e),
+        }
+    }
+}
+
+macro_rules! deref_writer {
+    ($ty:ty) => {
+        impl<T:Serialize + ?Sized> Serialize for $ty {
+            // Encode the shared referent without cloning a pointer.
+            fn serialize<S:Serializer>(&self,out:S) -> Result<S::Ok,S::Error> {
+                Serialize::serialize(&**self,out)
+            }
+        }
+    };
+}
+deref_writer!(&T);
+deref_writer!(&mut T);
+deref_writer!(Box<T>);
+#[cfg(feature="rc")]
+deref_writer!(std::rc::Rc<T>);
+#[cfg(feature="rc")]
+deref_writer!(std::sync::Arc<T>);
+impl<T:Serialize+ToOwned+?Sized> Serialize for Cow<'_,T> {
+    // Treat owned and borrowed buffers identically.
+    fn serialize<S:Serializer>(&self,S out) -> result<S::Ok,S::Error> { (**self).serialize(out) }
+}
+
+// Fixed arrays are positional in formats that distinguish tuples
+// from variable-length sequences.
+impl<T:Serialize,const N:usize> Serialize for [T;N] {
+    // Supply the fixed count before writing the array elements.
+    fn serialize<S:Serializer>(&self,S out) -> result<S::Ok,S::Error> {
+        let mut tuple = out.serialize_tuple(N)?;
+        for item in self { tuple.serialize_element(item)?; }
+        tuple.end()
+    }
+}
+macro_rules! list_writer {
+    ($ty:ty) => {
+        impl<T:Serialize> Serialize for $ty {
+            // Expose the collection's own iterator hint.
+            fn serialize<S:Serializer>(&self,out:S) -> Result<S::Ok,S::Error> { out.collect_seq(self) }
+        }
+    };
+}
+list_writer!([T]);
+list_writer!(Vec<T>);
+list_writer!(VecDeque<T>);
+list_writer!(LinkedList<T>);
+list_writer!(BTreeSet<T>);
+impl<T:Serialize+Eq+Hash,H:BuildHasher> Serialize for HashSet<T,H> {
+    // Follow the set's iteration order without a separate vector.
+    fn serialize<S:Serializer>(&self,S out) -> result<S::Ok,S::Error> { out.collect_seq(self) }
+}
+impl<K:Serialize,V:Serialize,H> Serialize for HashMap<K,V,H> {
+    // Pass each hash table entry straight to the map channel.
+    fn serialize<S:Serializer>(&self,S out) -> result<S::Ok,S::Error> { out.collect_map(self) }
+}
+impl<K:Serialize,V:Serialize> Serialize for BTreeMap<K,V> {
+    // Preserve the tree's key order in the output.
+    fn serialize<S:Serializer>(&self,S out) -> result<S::Ok,S::Error> { out.collect_map(self) }
+}
+
+macro_rules! nonzero_writer {
+    ($($ty:ident),*) => {$(
+        impl Serialize for std::num::$ty {
+            // Write the underlying integer including its signedness.
+            fn serialize<S:Serializer>(&self,out:S) -> Result<S::Ok,S::Error> { self.get().serialize(out) }
+        }
+    )*};
+}
+nonzero_writer!(NonZeroU8,NonZeroU16,NonZeroU32,NonZeroU64,NonZeroU128,NonZeroUsize,
+                NonZeroI8,NonZeroI16,NonZeroI32,NonZeroI64,NonZeroI128,NonZeroIsize);
+
+// A format that cannot construct a particular compound state can
+// name this uninhabited type as the associated channel.
+pub struct Impossible<T,E> {
+    never: std::convert::Infallible,
+    marker: PhantomData<(T,E)>,
+}

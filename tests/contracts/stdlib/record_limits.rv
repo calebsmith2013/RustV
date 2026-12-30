@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_record_limits() -> result<unit> {
+    trials(|n| {
+        let label = "field"+int_text(n);
+        let quoted = "`"+label+"`";
+        let prefix = "unknown field "+quoted+", ";
+        test.equal(_record_names(list<text>()),"");
+        test.equal(_record_names([label]),quoted);
+        test.equal(_record_label_error("field",label,list<text>()),prefix+"there are no fields");
+        test.equal(_record_label_error("field",label,["a","b"]),prefix+"expected `a` or `b`");
+        test.equal(_record_names([label,"x","y"]),"one of "+quoted+", `x`, `y`");
+        for kind in ["boolean","integer","floating point","char","string"] {
+            test.equal(_record_unexpected(kind,label),kind+" "+quoted);
+        }
+        test.equal(_record_unexpected("bytes",label),"byte array");
+        test.equal(_record_unexpected("unit",label),"unit value");
+        test.equal(_record_unexpected("some",label),"Option value");
+        test.equal(_record_unexpected("wrapper",label),"newtype struct");
+        test.equal(_record_unexpected("other",label),label);
+        test.equal(_record_unexpected("sequence",label),"sequence");
+        let width = n%1024+1;
+        test.equal(_record_initial_capacity(n,0),0);
+        test.equal(_record_initial_capacity(18446744073709551615,width),1048576/width);
+        test.equal(_record_initial_capacity(n%32,width),n%32);
+        test.equal(_record_known_length(n,none()),none());
+        test.equal(_record_known_length(n,some(n)),some(n));
+        test.equal(_record_known_length(n%128,some(256)),none());
+        test.equal(_record_length_error("map",2,1),"invalid length 2, expected 1 entry in map");
+        test.equal(_record_length_error("sequence",4,3),"invalid length 4, expected 3 elements in sequence");
+        ok(())
+    })
+}

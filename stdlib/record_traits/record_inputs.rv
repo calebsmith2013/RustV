@@ -1,0 +1,395 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{DeserializeSeed,Deserializer,EnumAccess,IntoDeserializer,MapAccess,SeqAccess,VariantAccess,Visitor};
+use super::Error as DeError;
+use std::{fmt,iter::Fuse,marker::PhantomData};
+use crate::{model,ser};
+
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct Error(String);
+impl std::error::Error for Error {}
+impl fmt::Display for Error {
+    // Show the format's diagnostic without adding a prefix.
+    fn fmt(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str(&self.0) }
+}
+impl DeError for Error {
+    // Capture a decoding failure in owned text.
+    fn custom<T:fmt::Display>(T value) -> Self { Self(value.to_string()) }
+}
+impl ser::Error for Error {
+    // Use the same error representation for writing.
+    fn custom<T:fmt::Display>(T value) -> Self { Self(value.to_string()) }
+}
+
+// An enum tag supplied by a scalar has no attached data.
+#[derive(Clone,Copy,Debug)]
+pub struct Tag<E>(PhantomData<E>);
+impl<'de,E:DeError> VariantAccess<'de> for Tag<E> {
+    type Error = E;
+    // A scalar tag satisfies a unit variant immediately.
+    fn unit_variant(self) -> result<(),E> { ok(()) }
+    // A scalar alone cannot carry a wrapped field.
+    fn newtype_variant_seed<S:DeserializeSeed<'de>>(self,S _seed) -> result<S::Value,E> {
+        err(E::invalid_type(super::Unexpected::UnitVariant,&"newtype variant"))
+    }
+    // Reject a tuple where only a tag was present.
+    fn tuple_variant<V:Visitor<'de>>(self,usize _len,V _visitor) -> result<V::Value,E> {
+        err(E::invalid_type(super::Unexpected::UnitVariant,&"tuple variant"))
+    }
+    // Reject named fields without an accompanying map.
+    fn struct_variant<V:Visitor<'de>>(self,&'static [&'static str] _fields,V _visitor) -> result<V::Value,E> {
+        err(E::invalid_type(super::Unexpected::UnitVariant,&"struct variant"))
+    }
+}
+
+// Each primitive keeps its own visitor callback. A borrowed buffer
+// advertises a borrow only when it lives as long as the input.
+macro_rules! scalar_input {
+    ($type:ident,$ty:ty,$visit:ident $(,$life:lifetime)? $(; $tag:ident)?) => {
+        #[derive(Clone,Copy,Debug)]
+        pub struct $type<$($life,)? E>($ty,PhantomData<E>);
+        impl<$($life,)? E> $type<$($life,)? E> {
+            // Keep the supplied scalar at its original precision.
+            pub fn new(value:$ty) -> Self { Self(value,PhantomData) }
+        }
+        impl<'de $( , $life )?, E:DeError> Deserializer<'de> for $type<$($life,)? E> {
+            type Error=E;
+            // Select the callback for this exact scalar type.
+            fn deserialize_any<V:Visitor<'de>>(self,v:V) -> Result<V::Value,E> { v.$visit(self.0) }
+            $(fn $tag<V:Visitor<'de>>(self,_:&'static str,_:&'static [&'static str],v:V) -> Result<V::Value,E> {
+                v.visit_enum(self)
+            })?
+        }
+        impl<'de $( , $life )?, E:DeError> IntoDeserializer<'de,E> for $type<$($life,)? E> {
+            type Deserializer=Self;
+            // Pass an existing scalar decoder through unchanged.
+            fn into_deserializer(self) -> Self { self }
+        }
+        impl<'de $( , $life )?, E:DeError> EnumAccess<'de> for $type<$($life,)? E> {
+            type Error=E;
+            type Variant=Tag<E>;
+            // Decode the scalar itself as a unit variant tag.
+            fn variant_seed<S:DeserializeSeed<'de>>(self,s:S) -> Result<(S::Value,Self::Variant),E> {
+                Ok((s.deserialize(self)?,Tag(PhantomData)))
+            }
+        }
+    };
+}
+macro_rules! numeric_input {
+    ($type:ident,$ty:ty,$visit:ident $(;$tag:ident)?) => {
+        scalar_input!($type,$ty,$visit $(;$tag)?);
+        impl<'de,E:DeError> IntoDeserializer<'de,E> for $ty {
+            type Deserializer=$type<E>;
+            // Associate the primitive with its native value decoder.
+            fn into_deserializer(self) -> Self::Deserializer { $type::new(self) }
+        }
+    };
+}
+numeric_input!(BoolDeserializer,bool,visit_bool);
+numeric_input!(I8Deserializer,i8,visit_i8);
+numeric_input!(I16Deserializer,i16,visit_i16);
+numeric_input!(I32Deserializer,i32,visit_i32);
+numeric_input!(I64Deserializer,i64,visit_i64);
+numeric_input!(I128Deserializer,i128,visit_i128);
+numeric_input!(U8Deserializer,u8,visit_u8);
+numeric_input!(U16Deserializer,u16,visit_u16);
+numeric_input!(U32Deserializer,u32,visit_u32;deserialize_enum);
+numeric_input!(U64Deserializer,u64,visit_u64);
+numeric_input!(U128Deserializer,u128,visit_u128);
+numeric_input!(F32Deserializer,f32,visit_f32);
+numeric_input!(F64Deserializer,f64,visit_f64);
+numeric_input!(CharDeserializer,char,visit_char);
+
+scalar_input!(StrDeserializer,&'a str,visit_str,'a;deserialize_enum);
+scalar_input!(BytesDeserializer,&'a [u8],visit_bytes,'a);
+impl<'de,'a,E:DeError> IntoDeserializer<'de,E> for &'a str {
+    type Deserializer = StrDeserializer<'a,E>;
+    // Expose a string of arbitrary lifetime as transient text.
+    fn into_deserializer(self) -> Self::Deserializer { StrDeserializer::new(self) }
+}
+impl<'de,'a,E:DeError> IntoDeserializer<'de,E> for &'a [u8] {
+    type Deserializer = BytesDeserializer<'a,E>;
+    // Expose a byte slice without promising a longer borrow.
+    fn into_deserializer(self) -> Self::Deserializer { BytesDeserializer::new(self) }
+}
+
+#[derive(Clone,Debug)]
+pub struct StringDeserializer<E>(String,PhantomData<E>);
+impl<E> StringDeserializer<E> {
+    // Take ownership of an existing string.
+    pub fn new(text value) -> Self { Self(value,PhantomData) }
+}
+impl<'de,E:DeError> IntoDeserializer<'de,E> for String {
+    type Deserializer = StringDeserializer<E>;
+    // Transfer the string directly to the value reader.
+    fn into_deserializer(self) -> Self::Deserializer { StringDeserializer::new(self) }
+}
+impl<'de,E:DeError> Deserializer<'de> for StringDeserializer<E> {
+    type Error = E;
+    // Give the visitor the allocation for reuse.
+    fn deserialize_any<V:Visitor<'de>>(self,V v) -> result<V::Value,E> { v.visit_string(self.0) }
+    // Let the tag reader consume the owned string.
+    fn deserialize_enum<V:Visitor<'de>>(self,&'static str _name,&'static [&'static str] _tags,V v) -> result<V::Value,E> {
+        v.visit_enum(self)
+    }
+}
+impl<'de,E:DeError> EnumAccess<'de> for StringDeserializer<E> {
+    type Error = E;
+    type Variant = Tag<E>;
+    // Decode a unit variant from its owned name.
+    fn variant_seed<S:DeserializeSeed<'de>>(self,S seed) -> result<(S::Value,Self::Variant),E> {
+        ok((seed.deserialize(self)?,Tag(PhantomData)))
+    }
+}
+impl<'de,E:DeError> IntoDeserializer<'de,E> for StringDeserializer<E> {
+    type Deserializer = Self;
+    // Keep the original allocation when chaining value readers.
+    fn into_deserializer(self) -> Self { self }
+}
+
+macro_rules! borrowed_input {
+    ($name:ident,$ty:ty,$visit:ident $(;$tag:ident)?) => {
+        #[derive(Clone,Copy,Debug)]
+        pub struct $name<'a,E>(&'a $ty,PhantomData<E>);
+        impl<'a,E> $name<'a,E> {
+            // Retain the borrow for the lifetime of the input.
+            pub fn new(value:&'a $ty) -> Self { Self(value,PhantomData) }
+        }
+        impl<'de,E:DeError> Deserializer<'de> for $name<'de,E> {
+            type Error=E;
+            // Select the borrowed callback for this buffer.
+            fn deserialize_any<V:Visitor<'de>>(self,v:V) -> Result<V::Value,E> { v.$visit(self.0) }
+            $(fn $tag<V:Visitor<'de>>(self,_:&'static str,_:&'static [&'static str],v:V) -> Result<V::Value,E> {
+                v.visit_enum(self)
+            })?
+        }
+        impl<'de,E:DeError> EnumAccess<'de> for $name<'de,E> {
+            type Error=E;
+            type Variant=Tag<E>;
+            // Lend the original tag to the variant seed.
+            fn variant_seed<S:DeserializeSeed<'de>>(self,s:S) -> Result<(S::Value,Self::Variant),E> {
+                Ok((s.deserialize(self)?,Tag(PhantomData)))
+            }
+        }
+        impl<'de,E:DeError> IntoDeserializer<'de,E> for $name<'de,E> {
+            type Deserializer=Self;
+            // Preserve the lifetime through a generic conversion.
+            fn into_deserializer(self) -> Self { self }
+        }
+    };
+}
+borrowed_input!(BorrowedStrDeserializer,str,visit_borrowed_str;deserialize_enum);
+borrowed_input!(BorrowedBytesDeserializer,[u8],visit_borrowed_bytes);
+
+#[derive(Clone,Copy,Debug,Default)]
+pub struct UnitDeserializer<E>(PhantomData<E>);
+impl<E> UnitDeserializer<E> {
+    // Construct the empty input without storage.
+    pub fn new() -> Self { Self(PhantomData) }
+}
+impl<'de,E:DeError> IntoDeserializer<'de,E> for () {
+    type Deserializer = UnitDeserializer<E>;
+    // Represent unit without an allocated wire value.
+    fn into_deserializer(self) -> Self::Deserializer { UnitDeserializer::new() }
+}
+impl<'de,E:DeError> Deserializer<'de> for UnitDeserializer<E> {
+    type Error = E;
+    // Offer unit to an ordinary visitor.
+    fn deserialize_any<V:Visitor<'de>>(self,V v) -> result<V::Value,E> { v.visit_unit() }
+    // An optional treats the empty source as absent.
+    fn deserialize_option<V:Visitor<'de>>(self,V v) -> result<V::Value,E> { v.visit_none() }
+}
+
+// When the visitor stops early, count the remainder so callers can
+// distinguish a short tuple from extra input.
+fn remaining<I:Iterator,E:DeError>(&str kind,usize used,mut I rest) -> result<(),E> {
+    let extra = if let some(count) = ser::known(rest.size_hint()) {
+        count
+    } else { rest.by_ref().count() };
+    if extra==0 { return ok(()); }
+    err(E::custom(model::rv__record_length_error(kind.into(),used.saturating_add(extra) as u64,used as u64)))
+}
+
+pub struct SeqDeserializer<I:Iterator,E> {
+    items: Fuse<I>,
+    count: usize,
+    marker: PhantomData<E>,
+}
+impl<I:Iterator,E> SeqDeserializer<I,E> {
+    // Fuse the source to prevent an item after the first end marker.
+    pub fn new(I items) -> Self { Self { items:items.fuse(),count:0,marker:PhantomData } }
+    // Reject trailing elements left by a fixed-length visitor.
+    pub fn end(self) -> result<(),E> where E:DeError {
+        remaining("sequence",self.count,self.items)
+    }
+}
+impl<'de,I:Iterator,E:DeError> SeqAccess<'de> for SeqDeserializer<I,E> where I::Item:IntoDeserializer<'de,E> {
+    type Error = E;
+    // Advance once and count only elements that actually exist.
+    fn next_element_seed<S:DeserializeSeed<'de>>(&mut self,S seed) -> result<option<S::Value>,E> {
+        let some(item) = self.items.next() else { return ok(none()); };
+        self.count+=1;
+        seed.deserialize(item.into_deserializer()).map(Some)
+    }
+    // Report an exact remaining count when available.
+    fn size_hint(&self) -> option<usize> { ser::known(self.items.size_hint()) }
+}
+impl<'de,I:Iterator,E:DeError> Deserializer<'de> for SeqDeserializer<I,E> where I::Item:IntoDeserializer<'de,E> {
+    type Error = E;
+    // Check for leftover elements after the visitor returns.
+    fn deserialize_any<V:Visitor<'de>>(mut self,V visitor) -> result<V::Value,E> {
+        let out = visitor.visit_seq(&mut self)?;
+        self.end()?;
+        ok(out)
+    }
+}
+impl<'de,T:IntoDeserializer<'de,E>,E:DeError> IntoDeserializer<'de,E> for Vec<T> {
+    type Deserializer = SeqDeserializer<std::vec::IntoIter<T>,E>;
+    // Move the vector into the sequence without copying its contents.
+    fn into_deserializer(self) -> Self::Deserializer { SeqDeserializer::new(self.into_iter()) }
+}
+
+// The iterator yields key/value pairs, while Serde lets callers read a
+// key before selecting a type for the value. Save exactly one such value.
+#[doc(hidden)]
+pub trait Items {
+    type Second;
+}
+type Entry<K,V> = (K,V);
+impl<K,V> Items for Entry<K,V> { type Second = V; }
+
+pub struct MapDeserializer<'de,I:Iterator,E> where I::Item:Items {
+    items: Fuse<I>,
+    pending: Option<<I::Item as Items>::Second>,
+    count: usize,
+    marker: PhantomData<(&'de (),E)>,
+}
+impl<I:Iterator,E> MapDeserializer<'_,I,E> where I::Item:Items {
+    // Begin between entries with no value waiting for a reader.
+    pub fn new(I items) -> Self {
+        Self { items:items.fuse(),pending:none(),count:0,marker:PhantomData }
+    }
+    // Reject both unfinished entries and unconsumed pairs.
+    pub fn end(self) -> result<(),E> where E:DeError {
+        if self.pending.is_some() { return err(E::custom("expected a map value")); }
+        remaining("map",self.count,self.items)
+    }
+}
+impl<'de,K:IntoDeserializer<'de,E>,V:IntoDeserializer<'de,E>,I:Iterator<Item=(K,V)>,E:DeError>
+    MapAccess<'de> for MapDeserializer<'de,I,E> {
+    type Error = E;
+    // Keep the value available until its key has selected the reader.
+    fn next_key_seed<S:DeserializeSeed<'de>>(&mut self,S seed) -> result<option<S::Value>,E> {
+        if self.pending.is_some() { return err(E::custom("expected a map value")); }
+        let some((key,value)) = self.items.next() else { return ok(none()); };
+        self.count+=1;
+        self.pending=some(value);
+        seed.deserialize(key.into_deserializer()).map(Some)
+    }
+    // Take the pending value exactly once.
+    fn next_value_seed<S:DeserializeSeed<'de>>(&mut self,S seed) -> result<S::Value,E> {
+        let value = self.pending.take().ok_or_else(|| E::custom("expected a map key"))?;
+        seed.deserialize(value.into_deserializer())
+    }
+    // Expose an exact number of unread pairs when known.
+    fn size_hint(&self) -> option<usize> { ser::known(self.items.size_hint()) }
+}
+impl<'de,K:IntoDeserializer<'de,E>,V:IntoDeserializer<'de,E>,I:Iterator<Item=(K,V)>,E:DeError>
+    Deserializer<'de> for MapDeserializer<'de,I,E> {
+    type Error = E;
+    // Verify that the visitor completed the map.
+    fn deserialize_any<W:Visitor<'de>>(mut self,W visitor) -> result<W::Value,E> {
+        let out = visitor.visit_map(&mut self)?;
+        self.end()?;
+        ok(out)
+    }
+}
+
+pub struct SeqAccessDeserializer<A>(A);
+impl<A> SeqAccessDeserializer<A> {
+    // Retain an existing sequence accessor.
+    pub fn new(A input) -> Self { Self(input) }
+}
+impl<'de,A:SeqAccess<'de>> Deserializer<'de> for SeqAccessDeserializer<A> {
+    type Error = A::Error;
+    // Delegate directly to the visitor's sequence callback.
+    fn deserialize_any<V:Visitor<'de>>(self,V v) -> result<V::Value,Self::Error> { v.visit_seq(self.0) }
+}
+pub struct EnumAccessDeserializer<A>(A);
+impl<A> EnumAccessDeserializer<A> {
+    // Retain the enum reader with its current position.
+    pub fn new(A input) -> Self { Self(input) }
+}
+impl<'de,A:EnumAccess<'de>> Deserializer<'de> for EnumAccessDeserializer<A> {
+    type Error = A::Error;
+    // Let the visitor decode the supplied tag and payload.
+    fn deserialize_any<V:Visitor<'de>>(self,V v) -> result<V::Value,Self::Error> { v.visit_enum(self.0) }
+}
+
+pub struct MapAccessDeserializer<A>(A);
+impl<A> MapAccessDeserializer<A> {
+    // Preserve a map accessor that already owns its input.
+    pub fn new(A input) -> Self { Self(input) }
+}
+impl<'de,A:MapAccess<'de>> Deserializer<'de> for MapAccessDeserializer<A> {
+    type Error = A::Error;
+    // Present the original map to the receiving visitor.
+    fn deserialize_any<V:Visitor<'de>>(self,V v) -> result<V::Value,Self::Error> { v.visit_map(self.0) }
+    // Use the first map key as the external variant tag.
+    fn deserialize_enum<V:Visitor<'de>>(self,&'static str _name,&'static [&'static str] _tags,V v)
+        -> result<V::Value,Self::Error> {
+        v.visit_enum(self)
+    }
+}
+impl<'de,A:MapAccess<'de>> EnumAccess<'de> for MapAccessDeserializer<A> {
+    type Error = A::Error;
+    type Variant = Self;
+    // Retain the value reader after consuming the tag.
+    fn variant_seed<S:DeserializeSeed<'de>>(mut self,S seed) -> result<(S::Value,Self),Self::Error> {
+        let key = self.0.next_key_seed(seed)?.ok_or_else(|| A::Error::custom("expected a variant key"))?;
+        ok((key,self))
+    }
+}
+impl<'de,A:MapAccess<'de>> VariantAccess<'de> for MapAccessDeserializer<A> {
+    type Error = A::Error;
+    // Check the map value against the unit type.
+    fn unit_variant(mut self) -> result<(),Self::Error> { self.0.next_value() }
+    // Decode the map value using the caller's field seed.
+    fn newtype_variant_seed<S:DeserializeSeed<'de>>(mut self,S seed) -> result<S::Value,Self::Error> {
+        self.0.next_value_seed(seed)
+    }
+    // Carry the tuple length through the pending value read.
+    fn tuple_variant<V:Visitor<'de>>(mut self,usize len,V v) -> result<V::Value,Self::Error> {
+        self.0.next_value_seed(Payload(v,Variant::Tuple(len)))
+    }
+    // Carry the variant's field names through the pending value read.
+    fn struct_variant<V:Visitor<'de>>(mut self,&'static [&'static str] names,V v) -> result<V::Value,Self::Error> {
+        self.0.next_value_seed(Payload(v,Variant::Record(names)))
+    }
+}
+
+enum Variant { Tuple(usize),Record(&'static [&'static str]) }
+struct Payload<V>(V,Variant);
+impl<'de,V:Visitor<'de>> DeserializeSeed<'de> for Payload<V> {
+    type Value = V::Value;
+    // Apply the requested tuple or struct hint to the actual payload.
+    fn deserialize<D:Deserializer<'de>>(self,D input) -> result<Self::Value,D::Error> {
+        match self.1 {
+            Variant::Tuple(n) => input.deserialize_tuple(n,self.0),
+            Variant::Record(names) => input.deserialize_struct("",names,self.0),
+        }
+    }
+}
+
+impl<'de,K:IntoDeserializer<'de,E>,V:IntoDeserializer<'de,E>,E:DeError> IntoDeserializer<'de,E>
+    for std::collections::BTreeMap<K,V> {
+    type Deserializer = MapDeserializer<'de,std::collections::btree_map::IntoIter<K,V>,E>;
+    // Move the sorted entries into the map decoder.
+    fn into_deserializer(self) -> Self::Deserializer { MapDeserializer::new(self.into_iter()) }
+}
+impl<'de,K:IntoDeserializer<'de,E>,V:IntoDeserializer<'de,E>,H,E:DeError> IntoDeserializer<'de,E>
+    for std::collections::HashMap<K,V,H> {
+    type Deserializer = MapDeserializer<'de,std::collections::hash_map::IntoIter<K,V>,E>;
+    // Read the hash table in its native iteration order.
+    fn into_deserializer(self) -> Self::Deserializer { MapDeserializer::new(self.into_iter()) }
+}

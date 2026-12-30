@@ -106,9 +106,19 @@ interface. Use Serde's public traits for generated visitors, including
 missing values, to avoid binding generated code to a private module
 version. Keep the [reference lock](../ports/gitbox/compat/Cargo.lock)
 independent. The standard lock no longer needs the registry derive,
-`proc-macro2`, `quote`, `syn` or `unicode-ident`. The [SDK import module](../stdlib/record_api/README.md) re-exports
-upstream `serde_core` and the local derives. Retain the independent
-Serde archive for the wire comparison.
+`proc-macro2`, `quote`, `syn` or `unicode-ident`. The [SDK import module](../stdlib/record_api/README.md)
+re-exports the local traits and derives. Retain the independent Serde
+archives for the wire comparison.
+
+`core/runtime/record_signatures.rv` builds the typed method table, scalar
+conversions, forwarding macro and tuple readers and writers. The Cargo
+build script in `tools/record_build.rv` writes them into the host's
+`OUT_DIR`. `core/runtime/record_limits.rv` handles size hints, initial
+capacity and diagnostics. `stdlib/record_traits/` implements the native
+generic interfaces, collection access, seeds and lifetimes. These adapters
+still require Rust. The standard graph no longer imports Serde crates
+from the registry. Keep both code generation steps in the isolated
+contract runner for direct kits.
 
 The optional `serde_json` package in `stdlib/json_host/` is a path dependency
 of `rustv_modules`. Its native RustV entry point bridges the Rust Serde ABI.

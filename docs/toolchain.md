@@ -907,10 +907,14 @@ macros should use their own macro dependency.
 ### JSON in native Serde hosts
 
 The [native Serde imports](../stdlib/record_api/README.md) share one
-set of traits across the SDK. The [local derive generator](../stdlib/record_macros/README.md)
+set of [local record traits](../stdlib/record_traits/README.md) across
+the SDK. The [local derive generator](../stdlib/record_macros/README.md)
 supports Serde records and externally tagged enums. Native projects
 using `flatten`, custom field codecs or different tag layouts should
 supply their own upstream Serde dependency with its `derive` feature.
+If an external crate implements upstream Serde traits, use the same
+upstream dependencies throughout that native project. Rust treats
+traits from separate crate builds as distinct types.
 
 `make serde-sdk` and portable kits built with `--data-libs` supply a [local `serde_json` adapter](../stdlib/json_host/README.md). RustV programs can continue to use [`json`](api/json.md) with the default kit. Native callers can read from strings, slices and readers, write compact or indented JSON to strings, vectors and writers, and convert to and from `Value`. The adapter supports `json!`, `RawValue` and iterating over consecutive values in a string or slice.
 

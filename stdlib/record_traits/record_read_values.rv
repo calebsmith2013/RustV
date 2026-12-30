@@ -1,0 +1,415 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{borrow::Cow, collections::{BTreeMap,BTreeSet,HashMap,HashSet,LinkedList,VecDeque},
+          hash::{BuildHasher,Hash}};
+
+struct Tuple<T>(PhantomData<T>);
+struct Values<T>(PhantomData<T>);
+struct BorrowStr;
+struct BorrowBytes;
+struct Optional<T>(PhantomData<T>);
+struct Marker<T:?Sized>(PhantomData<T>);
+
+// The visitor's result type selects a single interpretation of an input.
+// A borrowed target can only succeed on callbacks with the full lifetime.
+struct Boolean;
+impl<'de> Deserialize<'de> for bool {
+    // Request the boolean channel from the format.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> { d.deserialize_bool(Boolean) }
+}
+impl<'de> Visitor<'de> for Boolean {
+    type Value = bool;
+    // Describe a boolean on a type mismatch.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("a boolean") }
+    // Use a native boolean directly.
+    fn visit_bool<E:Error>(self,bool v) -> result<bool,E> { Ok(v) }
+}
+
+struct Unit;
+impl<'de> Deserialize<'de> for () {
+    // Request the empty value.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> { d.deserialize_unit(Unit) }
+}
+impl<'de> Visitor<'de> for Unit {
+    type Value = ();
+    // Describe unit without implying a missing optional.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("unit") }
+    // Consume an explicit unit marker.
+    fn visit_unit<E:Error>(self) -> result<(),E> { Ok(()) }
+}
+
+struct Character;
+impl<'de> Deserialize<'de> for char {
+    // Request a single Unicode scalar.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> { d.deserialize_char(Character) }
+}
+impl<'de> Visitor<'de> for Character {
+    type Value = char;
+    // Name the one-character constraint in diagnostics.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("a character") }
+    // Preserve the scalar supplied by the format.
+    fn visit_char<E: Error>(self,char v) -> result<char,E> { Ok(v) }
+    // Reject both empty strings and multiple scalars.
+    fn visit_str<E: Error>(self,&str s) -> result<char,E> {
+        let mut chars = s.chars();
+        match (chars.next(),chars.next()) {
+            (Some(first),None) => Ok(first),
+            _ => Err(E::invalid_value(Unexpected::Str(s),&self)),
+        }
+    }
+}
+
+struct TextValue;
+impl<'de> Deserialize<'de> for String {
+    // Ask the format to transfer string storage if possible.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> { d.deserialize_string(TextValue) }
+}
+impl<'de> Visitor<'de> for TextValue {
+    type Value = String;
+    // Describe the string representation on failure.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("a string") }
+    // Copy a transient slice before its owner can reuse it.
+    fn visit_str<E: Error>(self,&str v) -> result<String,E> { Ok(v.to_owned()) }
+    // Transfer an owned string directly to the result.
+    fn visit_string<E: Error>(self,text v) -> result<String,E> { Ok(v) }
+    // Validate UTF-8 before copying bytes into a string.
+    fn visit_bytes<E: Error>(self,&[u8] v) -> result<String,E> {
+        std::str::from_utf8(v).map(str::to_owned).map_err(|_|E::invalid_value(Unexpected::Bytes(v),&self))
+    }
+    // Keep a valid UTF-8 allocation without another copy.
+    fn visit_byte_buf<E: Error>(self,list<u8> v) -> result<String,E> {
+        String::from_utf8(v).map_err(|e|E::invalid_value(Unexpected::Bytes(e.as_bytes()),&self))
+    }
+}
+
+
+impl<'de:'a,'a> Deserialize<'de> for &'a str {
+    // Request a string backed by the original input.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        d.deserialize_str(BorrowStr)
+    }
+}
+impl<'de> Visitor<'de> for BorrowStr {
+    type Value = &'de str;
+    // Explain why temporary text cannot satisfy the borrow.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("a borrowed string") }
+    // Return the input slice without changing its address.
+    fn visit_borrowed_str<E: Error>(self,&'de str s) -> result<Self::Value,E> { ok(s) }
+    // Check the bytes without shortening the borrow.
+    fn visit_borrowed_bytes<E: Error>(self,&'de [u8] data) -> result<Self::Value,E> {
+        std::str::from_utf8(data).map_err(|_| E::invalid_value(Unexpected::Bytes(data),&self))
+    }
+}
+impl<'de:'a,'a> Deserialize<'de> for &'a [u8] {
+    // Ask the format to lend the original bytes.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        d.deserialize_bytes(BorrowBytes)
+    }
+}
+impl<'de> Visitor<'de> for BorrowBytes {
+    type Value = &'de [u8];
+    // Report the requirement for a stable input slice.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("a borrowed byte array") }
+    // Lend the encoded bytes of a borrowed string.
+    fn visit_borrowed_str<E: Error>(self,&'de str s) -> result<Self::Value,E> { ok(s.as_bytes()) }
+    // Pass the borrowed slice through unchanged.
+    fn visit_borrowed_bytes<E: Error>(self,&'de [u8] data) -> result<Self::Value,E> { ok(data) }
+}
+
+impl<'de,T:Deserialize<'de>> Deserialize<'de> for Option<T> {
+    // Let the format distinguish presence from absence.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        d.deserialize_option(Optional::<T>(PhantomData))
+    }
+}
+impl<'de,T:Deserialize<'de>> Visitor<'de> for Optional<T> {
+    type Value = Option<T>;
+    // Identify the enclosing optional in diagnostics.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("option") }
+    // Accept the format's absent marker.
+    fn visit_none<E:Error>(self) -> result<Self::Value,E> { ok(none()) }
+    // Accept unit for a format with a shared null representation.
+    fn visit_unit<E:Error>(self) -> result<Self::Value,E> { ok(none()) }
+    // Read the inner value only for a populated option.
+    fn visit_some<D:Deserializer<'de>>(self,D d) -> result<Self::Value,D::Error> {
+        T::deserialize(d).map(Some)
+    }
+}
+
+impl<'de,T:?Sized> Deserialize<'de> for PhantomData<T> {
+    // Read the marker's unit-struct representation.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        d.deserialize_unit_struct("PhantomData",Marker::<T>(PhantomData))
+    }
+}
+impl<'de,T:?Sized> Visitor<'de> for Marker<T> {
+    type Value = PhantomData<T>;
+    // Name the marker in a type error.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("PhantomData") }
+    // Construct the marker without imposing a bound on its parameter.
+    fn visit_unit<E:Error>(self) -> result<Self::Value,E> { ok(PhantomData) }
+}
+
+macro_rules! owned_reader {
+    ($ty:ty,$factory:expr) => {
+        impl<'de,T:Deserialize<'de>> Deserialize<'de> for $ty {
+            // Transfer the result into the requested pointer type.
+            fn deserialize<D:Deserializer<'de>>(d:D) -> Result<Self,D::Error> {
+                T::deserialize(d).map($factory)
+            }
+        }
+    };
+}
+owned_reader!(Box<T>,Box::new);
+#[cfg(feature="rc")]
+macro_rules! shared_slice {
+    ($ptr:ident) => {
+        impl<'de,T:Deserialize<'de>> Deserialize<'de> for $ptr<[T]> {
+            // RustV bytes use a shared slice. Read its elements before
+            // allocating a slice of the exact decoded length.
+            fn deserialize<D:Deserializer<'de>>(d:D) -> Result<Self,D::Error> {
+                Vec::<T>::deserialize(d).map(Self::from)
+            }
+        }
+    };
+}
+#[cfg(feature="rc")]
+macro_rules! shared_text {
+    ($ptr:ident) => {
+        impl<'de> Deserialize<'de> for $ptr<str> {
+            // Copy owned text into the reference-counted allocation.
+            fn deserialize<D:Deserializer<'de>>(d:D) -> Result<Self,D::Error> {
+                String::deserialize(d).map(Self::from)
+            }
+        }
+    };
+}
+#[cfg(feature="rc")]
+use std::{rc::Rc,sync::Arc};
+#[cfg(feature="rc")]
+owned_reader!(Rc<T>,Rc::new);
+#[cfg(feature="rc")]
+owned_reader!(Arc<T>,Arc::new);
+#[cfg(feature="rc")]
+shared_slice!(Rc);
+#[cfg(feature="rc")]
+shared_slice!(Arc);
+#[cfg(feature="rc")]
+shared_text!(Rc);
+#[cfg(feature="rc")]
+shared_text!(Arc);
+type OwnedText = Box<str>;
+impl<'de> Deserialize<'de> for OwnedText {
+    // Reuse the owned string when boxing its text.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        String::deserialize(d).map(String::into_boxed_str)
+    }
+}
+impl<'de,T:Deserialize<'de>> Deserialize<'de> for Box<[T]> {
+    // Read a variable-length sequence before fixing its allocation.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        Vec::deserialize(d).map(Vec::into_boxed_slice)
+    }
+}
+impl<'de,T:ToOwned+?Sized> Deserialize<'de> for Cow<'_,T> where T::Owned:Deserialize<'de> {
+    // Store owned data for the generic copy-on-write interface.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        T::Owned::deserialize(d).map(Cow::Owned)
+    }
+}
+
+// A format's size hint can exceed the length of any allocatable buffer.
+fn capacity<T>(option<usize> hint) -> usize {
+    model::rv__record_initial_capacity(hint.unwrap_or(0) as u64,std::mem::size_of::<T>() as u64) as usize
+}
+
+struct Sequence<T>(PhantomData<T>);
+struct FixedSize<T,const N:usize>(PhantomData<T>);
+impl<'de,T:Deserialize<'de>> Deserialize<'de> for Vec<T> {
+    // Request a variable-length sequence.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        d.deserialize_seq(Sequence::<T>(PhantomData))
+    }
+}
+impl<'de,T:Deserialize<'de>> Visitor<'de> for Sequence<T> {
+    type Value = Vec<T>;
+    // Distinguish a sequence from a fixed-size tuple.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("a sequence") }
+    // Limit initial allocation and continue to the actual end.
+    fn visit_seq<A:SeqAccess<'de>>(self,mut A input) -> result<Self::Value,A::Error> {
+        let mut out = Vec::with_capacity(capacity::<T>(input.size_hint()));
+        while let some(item) = input.next_element()? { out.push(item); }
+        ok(out)
+    }
+}
+impl<'de,T:Deserialize<'de>,const N:usize> Deserialize<'de> for [T;N] {
+    // Advertise the array's exact size to positional formats.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        d.deserialize_tuple(N,FixedSize::<T,N>(PhantomData))
+    }
+}
+impl<'de,T:Deserialize<'de>,const N:usize> Visitor<'de> for FixedSize<T,N> {
+    type Value = [T;N];
+    // Include the required array length in diagnostics.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { write!(f,"an array of length {N}") }
+    // Drop already decoded items on any short or failed read.
+    fn visit_seq<A:SeqAccess<'de>>(self,mut A input) -> result<Self::Value,A::Error> {
+        let mut items = Vec::with_capacity(capacity::<T>(some(N)));
+        for i in 0..N {
+            items.push(input.next_element::<T>()?.ok_or_else(|| A::Error::invalid_length(i,&self))?);
+        }
+        items.try_into().map_err(|v:Vec<T>| A::Error::invalid_length(v.len(),&self))
+    }
+}
+
+macro_rules! via_list {
+    ($target:ty $(,$bound:ident)*) => {
+        impl<'de,T:Deserialize<'de> $(+$bound)*> Deserialize<'de> for $target {
+            // Populate the collection from a decoded sequence.
+            fn deserialize<D:Deserializer<'de>>(d:D) -> Result<Self,D::Error> {
+                Ok(Vec::<T>::deserialize(d)?.into_iter().collect())
+            }
+        }
+    };
+}
+via_list!(VecDeque<T>);
+via_list!(LinkedList<T>);
+via_list!(BTreeSet<T>,Ord);
+impl<'de,T:Deserialize<'de>+Hash+Eq,H:BuildHasher+Default> Deserialize<'de> for HashSet<T,H> {
+    // Use the destination hasher when collecting elements.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        ok(Vec::<T>::deserialize(d)?.into_iter().collect())
+    }
+}
+
+macro_rules! map_reader {
+    ($ty:ty,$($params:tt)*) => {
+        impl<'de,$($params)*> Deserialize<'de> for $ty {
+            // Request key/value entries from the input format.
+            fn deserialize<D:Deserializer<'de>>(d:D) -> Result<Self,D::Error> {
+                d.deserialize_map(Values::<Self>(PhantomData))
+            }
+        }
+        impl<'de,$($params)*> Visitor<'de> for Values<$ty> {
+            type Value = $ty;
+            // Describe the expected map shape.
+            fn expecting(&self,f:&mut fmt::Formatter) -> fmt::Result { f.write_str("a map") }
+            // Read each entry once and apply the collection's replacement rules.
+            fn visit_map<A:MapAccess<'de>>(self,mut input:A) -> Result<Self::Value,A::Error> {
+                let mut map = Self::Value::default();
+                while let Some((key,value)) = input.next_entry()? { map.insert(key,value); }
+                Ok(map)
+            }
+        }
+    };
+}
+map_reader!(BTreeMap<K,V>,K:Deserialize<'de>+Ord,V:Deserialize<'de>);
+map_reader!(HashMap<K,V,H>,K:Deserialize<'de>+Hash+Eq,V:Deserialize<'de>,H:BuildHasher+Default);
+
+macro_rules! nonzero_reader {
+    ($($ty:ident:$base:ty),*) => {$(
+        impl<'de> Deserialize<'de> for std::num::$ty {
+            // Reject zero after the underlying integer's own range check.
+            fn deserialize<D:Deserializer<'de>>(d:D) -> Result<Self,D::Error> {
+                Self::new(<$base>::deserialize(d)?).ok_or_else(|| D::Error::custom("expected a nonzero integer"))
+            }
+        }
+    )*};
+}
+nonzero_reader!(NonZeroU8:u8,NonZeroU16:u16,NonZeroU32:u32,NonZeroU64:u64,NonZeroU128:u128,NonZeroUsize:usize,
+                NonZeroI8:i8,NonZeroI16:i16,NonZeroI32:i32,NonZeroI64:i64,NonZeroI128:i128,NonZeroIsize:isize);
+
+// Skip nested values by draining their accessors. No temporary tree or
+// copied string is needed, even for a completely unknown schema.
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub struct IgnoredAny;
+
+impl<'de> Deserialize<'de> for IgnoredAny {
+    // Let the format skip a value without materializing it.
+    fn deserialize<D:Deserializer<'de>>(D input) -> result<Self,D::Error> {
+        input.deserialize_ignored_any(Self)
+    }
+}
+macro_rules! ignore_scalar {
+    ($($method:ident:$ty:ty),*) => {$(
+        fn $method<E:Error>(self,_:$ty) -> Result<Self,E> { Ok(self) }
+    )*};
+}
+impl<'de> Visitor<'de> for IgnoredAny {
+    type Value = Self;
+    // Allow an arbitrary shape for ignored values.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("anything") }
+    ignore_scalar!(visit_bool:bool,visit_i64:i64,visit_i128:i128,visit_u64:u64,visit_u128:u128,
+                   visit_f64:f64,visit_char:char,visit_str:&str,visit_bytes:&[u8]);
+    // Consume an empty option without reading a payload.
+    fn visit_none<E:Error>(self) -> result<Self,E> { ok(self) }
+    // Discard an explicit unit marker.
+    fn visit_unit<E:Error>(self) -> result<Self,E> { ok(self) }
+    // Finish reading the contents of a populated optional.
+    fn visit_some<D:Deserializer<'de>>(self,D d) -> result<Self,D::Error> { Self::deserialize(d) }
+    // Drain a wrapped value through the same skip path.
+    fn visit_newtype_struct<D:Deserializer<'de>>(self,D d) -> result<Self,D::Error> { Self::deserialize(d) }
+    // Skip nested sequence items until their terminator.
+    fn visit_seq<A:SeqAccess<'de>>(self,mut A input) -> result<Self,A::Error> {
+        while input.next_element::<Self>()?.is_some() {}
+        ok(self)
+    }
+    // Consume keys and values together when ignoring a map.
+    fn visit_map<A:MapAccess<'de>>(self,mut A input) -> result<Self,A::Error> {
+        while input.next_entry::<Self,Self>()?.is_some() {}
+        ok(self)
+    }
+    // Discard the selected tag and its payload.
+    fn visit_enum<A:EnumAccess<'de>>(self,A input) -> result<Self,A::Error> {
+        let (_,payload) = input.variant::<Self>()?;
+        payload.newtype_variant()
+    }
+}
+
+struct Outcome(bool);
+struct OutcomeValue<T,E>(PhantomData<(T,E)>);
+impl<'de> Deserialize<'de> for Outcome {
+    // Request a Result discriminant.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        d.deserialize_identifier(Self(false))
+    }
+}
+impl<'de> Visitor<'de> for Outcome {
+    type Value = Self;
+    // Describe the two-way outcome tag in diagnostics.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("a Result variant") }
+    // Validate a textual Result tag.
+    fn visit_str<E:Error>(self,&str s) -> result<Self,E> {
+        match s {
+            "Ok" => ok(Self(true)),
+            "Err" => ok(Self(false)),
+            _ => err(E::unknown_variant(s,&["Ok","Err"])),
+        }
+    }
+    // Allow a byte-oriented format to provide the tag.
+    fn visit_bytes<E:Error>(self,&[u8] s) -> result<Self,E> {
+        self.visit_str(&String::from_utf8_lossy(s))
+    }
+    // Map the two ordinal tags to their corresponding outcomes.
+    fn visit_u64<E:Error>(self,int n) -> result<Self,E> {
+        if n>1 { return err(E::invalid_value(Unexpected::Unsigned(n),&self)); }
+        ok(Self(n==0))
+    }
+}
+
+impl<'de,T:Deserialize<'de>,E:Deserialize<'de>> Deserialize<'de> for Result<T,E> {
+    // Declare both Result variants to the format.
+    fn deserialize<D:Deserializer<'de>>(D d) -> result<Self,D::Error> {
+        d.deserialize_enum("Result",&["Ok","Err"],OutcomeValue::<T,E>(PhantomData))
+    }
+}
+impl<'de,T:Deserialize<'de>,E:Deserialize<'de>> Visitor<'de> for OutcomeValue<T,E> {
+    type Value = Result<T,E>;
+    // Describe the enclosing Result separately from the tag.
+    fn expecting(&self,&mut fmt::Formatter f) -> fmt::Result { f.write_str("enum Result") }
+    // Choose the payload type only after reading the discriminant.
+    fn visit_enum<A:EnumAccess<'de>>(self,A input) -> result<Self::Value,A::Error> {
+        let (Outcome(success),payload) = input.variant()?;
+        if success { payload.newtype_variant().map(Ok) } else { payload.newtype_variant().map(Err) }
+    }
+}

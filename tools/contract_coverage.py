@@ -93,6 +93,9 @@ STANDALONE_OUTPUTS = {"host_git_system.rs", "rustv_git.rs", "git_build.rs", "rus
                       "tokio-macros.rs", "async_entry.rs",
                       "unicode-ident.rs", "identifier_ranges.rs",
                       "pin-project-lite.rs", "pin_fields.rs",
+                      "serde_core.rs", "serde_core_build.rs", "record_signatures.rs", "record_limits.rs",
+                      "record_ser.rs", "record_de.rs", "record_inputs.rs", "record_read_values.rs",
+                      "record_write_values.rs",
                       "serde.rs", "serde_derive.rs", "record_derive.rs",
                       "untrusted.rs", "input_cursor.rs", "zeroize.rs", "once_cell.rs", "subtle.rs",
                       "aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs",
@@ -137,7 +140,8 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   "stdlib/runtime/", "stdlib/prelude/", "stdlib/lib.rv", "stdlib/sdk.rv",
                   "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
                   "tools/sqlite_build.rv", "tools/native_archive.rv", "tools/git_build.rv",
-                  "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/", "stdlib/byte_input/", "stdlib/record_macros/", "stdlib/record_api/", "stdlib/pin_projections/", "stdlib/identifier/", "stdlib/async_macros/", "stdlib/async_bytes/", "stdlib/float_text/", "stdlib/json_host/", "stdlib/byte_matches/", "stdlib/integer_text/", "stdlib/pki_types/", "stdlib/secret_memory/", "stdlib/once_value/", "stdlib/tls_compare/",
+                  "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/", "stdlib/byte_input/", "stdlib/record_macros/", "stdlib/record_api/",
+                  "stdlib/record_traits/", "tools/record_build.rv", "stdlib/pin_projections/", "stdlib/identifier/", "stdlib/async_macros/", "stdlib/async_bytes/", "stdlib/float_text/", "stdlib/json_host/", "stdlib/byte_matches/", "stdlib/integer_text/", "stdlib/pki_types/", "stdlib/secret_memory/", "stdlib/once_value/", "stdlib/tls_compare/",
                   # The test targets live beside their library. Count only
                   # production inputs used by the portable SDK.
                   *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))

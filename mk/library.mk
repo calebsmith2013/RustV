@@ -207,6 +207,12 @@ build/identifier_ranges.rs: core/unicode/identifier_ranges.rv build/rustv0 $(GEN
 build/pin_fields.rs: core/runtime/pin_fields.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
+build/record_signatures.rs: core/runtime/record_signatures.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
+
+build/record_limits.rs: core/runtime/record_limits.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
+
 build/record_derive.rs: core/runtime/record_derive.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
@@ -366,6 +372,12 @@ build/unicode-ident.rs: stdlib/identifier/lib.rv
 PACKAGE_ADAPTERS += build/unicode-ident.rs
 build/pin-project-lite.rs: stdlib/pin_projections/lib.rv
 PACKAGE_ADAPTERS += build/pin-project-lite.rs
+build/serde_core.rs: stdlib/record_traits/lib.rv
+build/serde_core_build.rs: tools/record_build.rv
+RECORD_TRAITS := record_ser record_de record_inputs record_read_values record_write_values
+RECORD_ADAPTERS := $(addprefix build/,$(addsuffix .rs,$(RECORD_TRAITS)))
+$(RECORD_ADAPTERS): build/%.rs: stdlib/record_traits/%.rv
+PACKAGE_ADAPTERS += build/serde_core.rs build/serde_core_build.rs $(RECORD_ADAPTERS)
 build/serde.rs: stdlib/record_api/lib.rv
 PACKAGE_ADAPTERS += build/serde.rs
 build/serde_derive.rs: stdlib/record_macros/lib.rv
@@ -795,6 +807,7 @@ SDK_SUPPORT += build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTER
 SDK_SUPPORT += build/sqlite_build.rs build/git_build.rs
 SDK_INPUTS += core/unicode/unicode_identifiers.bin
 SDK_SUPPORT += build/aws_lc_build.rs build/aws_lc_errors.rs build/input_cursor.rs
+SDK_SUPPORT += build/record_signatures.rs build/record_limits.rs
 SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/pin_fields.rs build/record_derive.rs build/identifier_ranges.rs build/async_entry.rs build/buffer_window.rs build/float_digits.rs build/json_host_scan.rs
 SDK_SUPPORT += build/pki_names.rs build/pki_pem.rs
 SDK_INPUTS += build/sqlite3.c

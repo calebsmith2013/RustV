@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn native_records(int n) -> result<unit>;
+
+fn test_record_traits() -> result<unit> {
+    trials(|n| {
+        test.equal(native_records(n),ok(()));
+        ok(())
+    })
+}

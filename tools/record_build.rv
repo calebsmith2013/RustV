@@ -1,0 +1,19 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Emit the ABI table once on the build host. The integer widths and
+// declared lifetime bounds in the table do not depend on that host.
+#[allow(unused,nonstandard_style)]
+mod schema {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/record_signatures.rs"));
+}
+
+// Cargo owns the output directory and invalidates the generated code
+// when the translated RustV table or the selected SDK changes.
+fn main() {
+    let destination = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    println!("cargo:rerun-if-env-changed=RUSTV_CORE_DIR");
+    println!("cargo:rerun-if-changed={}/record_signatures.rs",env!("RUSTV_CORE_DIR"));
+    for (name,code) in schema::rv__record_schema().into_vec() {
+        std::fs::write(destination.join(format!("{name}.rs")),code).unwrap();
+    }
+}

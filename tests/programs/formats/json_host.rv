@@ -72,9 +72,94 @@ fn streams(&mut dyn std::io::Write out) {
     assert!(cursor.end().is_err());
 }
 
+// Exercise native trait selection independently of the JSON tree.
+// Include numeric tags, omitted optionals and ignored nested values.
+#[derive(Debug,Serialize,Deserialize,PartialEq)]
+#[serde(rename_all="snake_case",rename_all_fields="camelCase")]
+enum Reading<T> {
+    NoSignal,
+    Scalar(T),
+    Sequence([T;3],(T,u32)),
+    Details { primary_value:T, secondary_value:Option<T> },
+}
+
+#[derive(Debug,Serialize,Deserialize,PartialEq)]
+#[serde(transparent)]
+struct Label<'a>(#[serde(borrow)] &'a str);
+
+#[derive(Debug,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields,rename_all="camelCase")]
+struct Sample<T> {
+    #[serde(alias="ordinal")]
+    sample_id: u32,
+    #[serde(default="default_name")]
+    name: String,
+    reading: Reading<T>,
+    status: Result<i64,u64>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    extra: Option<std::sync::Arc<[char]>>,
+    #[serde(skip)]
+    scratch: bool,
+}
+
+// Explicit defaults should be applied only to absent fields.
+fn default_name() -> text { "station".to_owned() }
+
+// Compare both the encoded bytes and the typed round trip. Check the
+// boundary where duplicate and unknown keys must stop the visitor.
+fn trait_samples(&mut dyn std::io::Write out) {
+    for i in 0..2048u32 {
+        let v = 0x9e3779b97f4a7c15u64.rotate_left(i).wrapping_sub(113*i as u64);
+        let reading = match i%4 {
+            0 => Reading::NoSignal,
+            1 => Reading::Scalar(v),
+            2 => Reading::Sequence([0,v,42],(v,i)),
+            _ => Reading::Details { primary_value:v,secondary_value:(i%8==3).then_some(0) },
+        };
+        let extra = (i%3==2).then(|| std::sync::Arc::from(vec!['雪','\n','\'','𝄞']));
+        let sample = Sample {
+            sample_id:i, name:format!("reader {i}"), reading, extra, scratch:false,
+            status:if i%2==0 { ok(i64::MIN+i as i64) } else { err(v) },
+        };
+        let bytes = to_vec(&sample).unwrap();
+        emit(out,&bytes);
+        assert_eq!(from_slice::<Sample<u64>>(&bytes).unwrap(),sample);
+    }
+    let first = br#"{"ordinal":1,"reading":"no_signal","status":{"Ok":0}}"#;
+    let parsed:Sample<u64> = from_slice(first).unwrap();
+    assert_eq!(parsed.name,"station");
+    assert!(parsed.extra.is_none());
+    emit(out,&to_vec(&parsed).unwrap());
+    for bad in [
+        r#"{"ordinal":1,"sampleId":1,"reading":"no_signal","status":{"Ok":0}}"#,
+        r#"{"ordinal":1,"reading":"no_signal","status":{"Ok":0},"extra":null,"extra":null}"#,
+        r#"{"ordinal":1,"reading":"no_signal","status":{"Ok":0},"unknown":0}"#,
+        r#"{"ordinal":1,"reading":{"scalar":-1},"status":{"Ok":0}}"#,
+        r#"{"ordinal":1,"reading":{"sequence":[[1,2],[1,0]]},"status":{"Ok":0}}"#,
+        r#"{"ordinal":1,"reading":"no_signal","status":{"Bad":0}}"#,
+    ] {
+        assert!(from_slice::<Sample<u64>>(bad.as_bytes()).is_err(),"{bad}");
+    }
+    let icon = std::sync::Arc::<[u8]>::from([0,255,9]);
+    let encoded = to_vec(&icon).unwrap();
+    assert_eq!(from_slice::<std::sync::Arc<[u8]>>(&encoded).unwrap(),icon);
+    let data = br#""borrowed""#;
+    let text:std::rc::Rc<str> = from_slice(data).unwrap();
+    assert_eq!(text.as_ref(),"borrowed");
+    let borrowed:Label<'_> = from_slice(data).unwrap();
+    assert!(std::ptr::eq(borrowed.0.as_bytes(),&data[1..data.len()-1]));
+    emit(out,&to_vec(&borrowed).unwrap());
+    let nested = br#"{"primaryValue":4,"secondaryValue":null,"history":[{"x":0},null]}"#;
+    #[derive(Serialize,Deserialize)]
+    #[serde(rename_all="camelCase")]
+    struct Short { primary_value:u8,secondary_value:Option<u8> }
+    emit(out,&to_vec(&from_slice::<Short>(nested).unwrap()).unwrap());
+}
+
 fn main() {
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     packets(&mut out);
+    trait_samples(&mut out);
     streams(&mut out);
     out.flush().unwrap();
 }

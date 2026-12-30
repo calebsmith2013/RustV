@@ -1,0 +1,121 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::{de::value::Error,ser::*};
+use std::{borrow::Cow,collections::{BTreeMap,HashMap,HashSet},marker::PhantomData};
+
+// Inspect emitted shape tags, iterator hints, child order and map
+// pairing without letting a particular wire format mask the choices.
+struct Inspect;
+#[derive(Debug)]
+struct Group(String);
+
+macro_rules! scalar {
+    ($($call:ident:$ty:ty),*) => {$(
+        fn $call(self,v:$ty) -> Result<String,Error> { Ok(format!("{}={v}",stringify!($ty))) }
+    )*};
+}
+
+impl Serializer for Inspect {
+    type Ok = String;
+    type Error = Error;
+    type SerializeSeq = Group;
+    type SerializeTuple = Group;
+    type SerializeTupleStruct = Group;
+    type SerializeTupleVariant = Group;
+    type SerializeMap = Group;
+    type SerializeStruct = Group;
+    type SerializeStructVariant = Group;
+    scalar!(serialize_bool:bool,serialize_char:char,serialize_i8:i8,serialize_i16:i16,serialize_i32:i32,
+        serialize_i64:i64,serialize_u8:u8,serialize_u16:u16,serialize_u32:u32,serialize_u64:u64,
+        serialize_f32:f32,serialize_f64:f64,serialize_str:&str);
+
+    fn serialize_bytes(self,&[u8] data) -> result<text,Error> { ok(format!("{data:?}")) }
+    fn serialize_none(self) -> result<text,Error> { ok("-".into()) }
+    fn serialize_some<T:Serialize+?Sized>(self,&T value) -> result<text,Error> { value.serialize(self) }
+    fn serialize_unit(self) -> result<text,Error> { ok("unit".into()) }
+    fn serialize_unit_struct(self,&'static str name) -> result<text,Error> { ok(name.into()) }
+    fn serialize_unit_variant(self,&'static str _name,u32 _index,&'static str label) -> result<text,Error> { ok(label.into()) }
+    fn serialize_newtype_struct<T:Serialize+?Sized>(self,&'static str _name,&T v) -> result<text,Error> {
+        v.serialize(self)
+    }
+    fn serialize_newtype_variant<T:Serialize+?Sized>(self,&'static str name,u32 index,&'static str tag,&T value)
+        -> result<text,Error> {
+        ok(format!("{name}:{index}:{tag}:{}",value.serialize(self)?))
+    }
+    fn serialize_seq(self,option<usize> len) -> result<Group,Error> { ok(Group(format!("seq{len:?}"))) }
+    fn serialize_tuple(self,usize len) -> result<Group,Error> { ok(Group(format!("tuple{len}"))) }
+    fn serialize_tuple_struct(self,&'static str _name,usize len) -> result<Group,Error> { self.serialize_tuple(len) }
+    fn serialize_tuple_variant(self,&'static str _name,u32 _index,&'static str _tag,usize len)
+        -> result<Group,Error> { self.serialize_tuple(len) }
+    fn serialize_map(self,option<usize> len) -> result<Group,Error> { ok(Group(format!("map{len:?}"))) }
+    fn serialize_struct(self,&'static str name,usize _len) -> result<Group,Error> { ok(Group(name.into())) }
+    fn serialize_struct_variant(self,&'static str _name,u32 _index,&'static str tag,usize len)
+        -> result<Group,Error> { self.serialize_struct(tag,len) }
+}
+macro_rules! group {
+    ($name:ident,$method:ident $(,$field:ty)?) => {
+        impl $name for Group {
+            type Ok=String;
+            type Error=Error;
+            fn $method<T:Serialize+?Sized>(&mut self,$(_:$field,)?v:&T)->Result<(),Error>{
+                self.0.push_str(&format!("|{}",v.serialize(Inspect)?));
+                Ok(())
+            }
+            fn end(self)->Result<String,Error>{ Ok(self.0) }
+        }
+    };
+}
+group!(SerializeSeq,serialize_element);
+group!(SerializeTuple,serialize_element);
+group!(SerializeTupleStruct,serialize_field);
+group!(SerializeTupleVariant,serialize_field);
+group!(SerializeStruct,serialize_field,&'static str);
+group!(SerializeStructVariant,serialize_field,&'static str);
+
+impl SerializeMap for Group {
+    type Ok=String;
+    type Error=Error;
+    fn serialize_key<K:Serialize+?Sized>(&mut self,&K k) -> result<(),Error> {
+        SerializeSeq::serialize_element(self,k)
+    }
+    fn serialize_value<V:Serialize+?Sized>(&mut self,&V v) -> result<(),Error> {
+        SerializeSeq::serialize_element(self,v)
+    }
+    fn end(self) -> result<text,Error> { ok(self.0) }
+}
+
+// Verify all seven unavailable channel types at compile time. Their
+// uninhabited state has no value that a test can construct at runtime.
+fn unavailable<T:SerializeSeq+SerializeTuple+SerializeTupleStruct+SerializeTupleVariant+
+    SerializeMap+SerializeStruct+SerializeStructVariant>() {}
+
+pub fn check(int n) {
+    unavailable::<Impossible<(),Error>>();
+    let b = (n%255+1) as u8;
+    let label = format!("u8={b}");
+    assert!(Inspect.is_human_readable());
+    assert_eq!(Inspect.collect_str("fixture").unwrap(),"&str=fixture");
+    assert_eq!(().serialize(Inspect).unwrap(),"unit");
+    assert_eq!(PhantomData::<u8>.serialize(Inspect).unwrap(),"PhantomData");
+    assert_eq!(Some(b).serialize(Inspect).unwrap(),label);
+    assert_eq!(None::<u8>.serialize(Inspect).unwrap(),"-");
+    assert_eq!(Ok::<_,bool>(b).serialize(Inspect).unwrap(),format!("Result:0:Ok:{label}"));
+    assert_eq!(Err::<bool,_>(b).serialize(Inspect).unwrap(),format!("Result:1:Err:{label}"));
+    assert_eq!(Cow::Borrowed(&b).serialize(Inspect).unwrap(),label);
+    assert_eq!(Box::new(b).serialize(Inspect).unwrap(),label);
+    assert_eq!(std::sync::Arc::new(b).serialize(Inspect).unwrap(),label);
+    assert_eq!(std::num::NonZeroU8::new(b).unwrap().serialize(Inspect).unwrap(),label);
+    assert_eq!([b].serialize(Inspect).unwrap(),format!("tuple1|{label}"));
+    assert_eq!((b,b).serialize(Inspect).unwrap(),format!("tuple2|{label}|{label}"));
+    assert_eq!(vec![b].serialize(Inspect).unwrap(),format!("seqSome(1)|{label}"));
+    assert_eq!(Inspect.collect_seq([b].into_iter().filter(|_|true)).unwrap(),format!("seqNone|{label}"));
+    assert_eq!(HashSet::from([b]).serialize(Inspect).unwrap(),format!("seqSome(1)|{label}"));
+    let row = format!("mapSome(1)|{label}|{label}");
+    assert_eq!(BTreeMap::from([(b,b)]).serialize(Inspect).unwrap(),row);
+    assert_eq!(HashMap::from([(b,b)]).serialize(Inspect).unwrap(),row);
+    assert!(u128::MAX.serialize(Inspect).is_err());
+    assert!(i128::MIN.serialize(Inspect).is_err());
+    let mut fields = Inspect.serialize_struct("A",0).unwrap();
+    SerializeStruct::skip_field(&mut fields,"absent").unwrap();
+    assert_eq!(SerializeStruct::end(fields).unwrap(),"A");
+}

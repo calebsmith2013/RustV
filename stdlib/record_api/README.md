@@ -1,7 +1,7 @@
 # Native record imports
 
 The [Serde import module](lib.rv) gives each native SDK consumer a
-common set of serialization traits and [record derives](../record_macros/README.md).
+common set of [serialization traits](../record_traits/README.md) and [record derives](../record_macros/README.md).
 The default RustV SDK uses its own direct record interface. Build the
 optional native libraries with `make check-serde-sdk`.
 

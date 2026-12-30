@@ -196,6 +196,10 @@ PACKAGE_SUPPORT = {
     "tokio-macros": "stdlib/async_macros/lib.rv",
     "unicode-ident": "stdlib/identifier/lib.rv",
     "pin-project-lite": "stdlib/pin_projections/lib.rv",
+    "serde_core": "stdlib/record_traits/lib.rv",
+    "serde_core_build": "tools/record_build.rv",
+    **{f"record_{name}": f"stdlib/record_traits/record_{name}.rv"
+       for name in ("ser", "de", "inputs", "read_values", "write_values")},
     "serde": "stdlib/record_api/lib.rv",
     "serde_derive": "stdlib/record_macros/lib.rv",
     "untrusted": "stdlib/byte_input/lib.rv",

@@ -261,6 +261,9 @@ def source_inputs():
             if name == "record_derive":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/runtime/record_derive.rv"]
+            if name in ("record_signatures", "record_limits"):
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / f"core/runtime/{name}.rv"]
             if name == "serde":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/record_api/lib.rv"]
@@ -360,6 +363,8 @@ def source_inputs():
         generated.clear()
         package_native_sdk.generate_native(work, record, "gitbox", prepare_importer)
         assert (work / "sqlite3.c").is_file()
+        assert {"serde_core", "serde_core_build", "record_signatures", "record_limits", "record_de",
+                "record_ser", "record_inputs", "record_write_values", "record_read_values"} <= generated
         assert {"rustv_git", "git_build", "rustv_git_build"} <= generated
         assert {"aws-lc-sys", "aws-lc-sys_build", "aws_lc_build", "aws_lc_errors"} <= generated
         required = native | {Path(output).stem for output in support.split()}

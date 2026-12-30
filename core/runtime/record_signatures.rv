@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Describe the native Serde ABI once. Visitors, scalar implementations,
+// method signatures and the public forwarding macro use the same rows.
+struct _RecordMethod(text name, text parameters, text value);
+
+// Associate primitive values and container hints with their wire methods.
+fn _record_methods() -> list<_RecordMethod> {
+    let mut methods = list<_RecordMethod>();
+    for name in ["bool","i8","i16","i32","i64","i128","u8","u16","u32","u64","u128","f32","f64","char"] {
+        push(methods,_RecordMethod(name,"",name));
+    }
+    push(methods,_RecordMethod("str","","&str"));
+    push(methods,_RecordMethod("string","","String"));
+    push(methods,_RecordMethod("bytes","","&[u8]"));
+    push(methods,_RecordMethod("byte_buf","","Vec<u8>"));
+    let named = ",_: &'static str";
+    let size = ",_: usize";
+    let labels = named+",_: &'static [&'static str]";
+    for name in ["option","unit","unit_struct","newtype_struct","seq","tuple","tuple_struct",
+            "map","struct","enum","identifier","ignored_any"] {
+        let params = match name {
+            "unit_struct" | "newtype_struct" { named }
+            "tuple" { size }
+            "tuple_struct" { named+size }
+            "struct" | "enum" { labels }
+            _ { "" }
+        };
+        push(methods,_RecordMethod(name,params,""));
+    }
+    methods
+}
+
+// Narrow inputs widen within their lane before the visitor sees them.
+// The 128-bit methods are optional for formats without a wide channel.
+fn _record_widen(text name) -> text {
+    match name {
+        "i8" | "i16" | "i32" { "i64" }
+        "u8" | "u16" | "u32" { "u64" }
+        "f32" { "f64" }
+        "string" { "str" }
+        "byte_buf" { "bytes" }
+        _ { name }
+    }
+}
+
+// A format can request exact primitives or dispatch a self-describing
+// input. The named method consumes its hints even when forwarding.
+fn _record_dispatch(_RecordMethod row, text visitor, text lifetime) -> text {
+    "fn deserialize_"+row.name+"<"+visitor+": $crate::de::Visitor<"+lifetime+">>"+
+        "(self"+row.parameters+",value: "+visitor+")->::core::result::Result<"+
+        visitor+"::Value,Self::Error>{self.deserialize_any(value)}"
+}
+
+// Provide both implicit and caller-selected lifetime and visitor names.
+// Match one documented method at a time so an unknown spelling is a
+// compile error and a handwritten override cannot be shadowed.
+fn _record_forward(list<_RecordMethod> methods) -> text {
+    let mut arms = "";
+    for row in methods {
+        arms+="(@one $v:ident $life:lifetime "+row.name+")=>{"+
+            _record_dispatch(row,"$v","$life")+"};\n";
+    }
+    "#[macro_export]\nmacro_rules! forward_to_deserialize_any {\n"+arms+
+        "(<$v:ident : Visitor<$life:lifetime>> $($key:ident)*)=>{"+
+        "$($crate::forward_to_deserialize_any!(@one $v $life $key);)*};\n"+
+        "($($key:ident)*)=>{$($crate::forward_to_deserialize_any!(@one V 'de $key);)*};\n}\n"
+}
+
+// Required serializer methods carry native values. A missing large
+// integer implementation rejects the value rather than truncating it.
+fn _record_scalar_method(_RecordMethod row) -> text {
+    let wide = row.name=="i128" || row.name=="u128";
+    let arg = if wide { "_" } else { "value" };
+    let method = "fn serialize_"+row.name+"(self,"+arg+": "+row.value+")->Result<Self::Ok,Self::Error>";
+    if wide {
+        return method+"{Err(Self::Error::custom(\""+row.name+" is not supported\"))}";
+    }
+    method+";"
+}
+
+// The visitor default rejects a different data model. Forward borrowed
+// and owned buffers as temporary slices only when no override exists.
+fn _record_scalar_default(_RecordMethod row) -> text {
+    let lane = _record_widen(row.name);
+    let mut action = "";
+    if lane!=row.name {
+        let value = if lane=="str" || lane=="bytes" { "&v" } else { "v as "+lane };
+        action="self.visit_"+lane+"("+value+")";
+    } else {
+        let spelling = match row.name {
+            "bool" { "Bool(v)" }
+            "i64" { "Signed(v)" }
+            "u64" { "Unsigned(v)" }
+            "f64" { "Float(v)" }
+            "char" { "Char(v)" }
+            "str" { "Str(v)" }
+            "bytes" { "Bytes(v)" }
+            _ { "Other(&format!(\"integer `{}`\",v))" }
+        };
+        action="Err(E::invalid_type(Unexpected::"+spelling+",&self))";
+    }
+    "fn visit_"+row.name+"<E: Error>(self,v: "+row.value+")->Result<Self::Value,E>{"+action+"}"
+}
+
+// A native integer consumer checks the range before conversion. Never
+// accept a float through one of these paths. Both float sizes accept
+// ordinary integers, and a source f32 can take the direct f32 route.
+fn _record_number_reader(text ty, text lane) -> text {
+    let real = lane=="f32" || lane=="f64";
+    let wide = lane=="i128" || lane=="u128";
+    let mut sources = ["i64","u64"];
+    if real { push(sources,"f32"); push(sources,"f64"); }
+    if wide { push(sources,"i128"); push(sources,"u128"); }
+    let mut methods = "";
+    for origin in sources {
+        let mut check = "Ok(v as "+ty+")";
+        if !real {
+            let detail = match origin {
+                "i64" { "Signed(v)" }
+                "u64" { "Unsigned(v)" }
+                _ { "Other(&format!(\"integer `{}`\",v))" }
+            };
+            check=ty+"::try_from(v).map_err(|_| E::invalid_value(Unexpected::"+detail+",&self))";
+        }
+        methods+="fn visit_"+origin+"<E:Error>(self,v:"+origin+")->Result<"+ty+",E>{"+check+"}\n";
+    }
+    "impl<'de> Deserialize<'de> for "+ty+" {"+
+        "fn deserialize<D:Deserializer<'de>>(input:D)->Result<Self,D::Error>{"+
+        "struct Number;impl<'de> Visitor<'de> for Number{type Value="+ty+";"+
+        "fn expecting(&self,f:&mut fmt::Formatter)->fmt::Result{f.write_str(\""+ty+"\")}"+
+        methods+"}input.deserialize_"+lane+"(Number)}}\n"
+}
+
+// Use the pointer-width types only at the ABI edge. Their wire tags
+// have fixed widths, including on 32-bit targets.
+fn _record_scalar_writer(text ty, text lane, text expr) -> text {
+    "impl Serialize for "+ty+"{"+
+        "fn serialize<S:Serializer>(&self,out:S)->Result<S::Ok,S::Error>{"+
+        "out.serialize_"+lane+"("+expr+")}}\n"
+}
+
+// Rust tuples need a distinct trait implementation for every arity.
+// Read in order, preserving the index of the first missing element.
+fn _record_tuple(int count) -> (text,text) {
+    let mut types = list<text>();
+    let mut bounds = list<text>();
+    let mut write = "";
+    let mut read = "";
+    for i in 0..count {
+        let index = int_text(i);
+        let name = "T"+index;
+        push(types,name);
+        push(bounds,name+":Deserialize<'de>");
+        write+="state.serialize_element(&self."+index+")?;";
+        read+="input.next_element::<"+name+">()?.ok_or_else(||A::Error::invalid_length("+index+",&self))?,";
+    }
+    let many = int_text(count);
+    let shape = "("+text_join(types,",")+",)";
+    let writer = "impl<"+text_join(types,":Serialize,")+":Serialize> Serialize for "+shape+"{"+
+        "fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{"+
+        "let mut state=s.serialize_tuple("+many+")?;"+write+"state.end()}}\n";
+    let generics = "<'de,"+text_join(bounds,",")+">";
+    let reader = "impl"+generics+" Deserialize<'de> for "+shape+
+        "{fn deserialize<D:Deserializer<'de>>(d:D)->Result<Self,D::Error>{"+
+        "d.deserialize_tuple("+many+",Tuple::<Self>(PhantomData))}}"+
+        "impl"+generics+" Visitor<'de> for Tuple<"+shape+">{type Value="+shape+";"+
+        "fn expecting(&self,f:&mut fmt::Formatter)->fmt::Result{f.write_str(\"a tuple of size "+many+"\")}"+
+        "fn visit_seq<A:SeqAccess<'de>>(self,mut input:A)->Result<Self::Value,A::Error>{Ok(("+read+"))}}\n";
+    (writer,reader)
+}
+
+// Compound serializers have seven typed channels. A format can omit
+// any one of them by selecting an uninhabited associated state. Generate
+// both sides from the same signatures, including the absence of a field
+// name on tuple fields. Maps also have a paired operation in the bridge.
+fn _record_channels() -> (text,text) {
+    let mut definitions = "";
+    let mut members = "";
+    for name in ["Seq","Tuple","TupleStruct","TupleVariant","Struct","StructVariant","Map"] {
+        let tag = "Serialize"+name;
+        members+="type "+tag+": "+tag+"<Ok=Self::Ok,Error=Self::Error>;\n";
+        let named = name=="Struct" || name=="StructVariant";
+        let extra = if named { "_:&'static str," } else { "" };
+        let mut methods = ["serialize_field"];
+        if name=="Tuple" || name=="Seq" { methods=["serialize_element"]; }
+        if name=="Map" { methods=["serialize_key","serialize_value"]; }
+        let mut required = "";
+        let mut absent = "";
+        for method in methods {
+            let head = "fn "+method+"<V:Serialize+?Sized>(&mut self,"+extra+"_:&V)->Result<(),";
+            required+=head+"Self::Error>;";
+            absent+=head+"E>{match self.never{}}";
+        }
+        if named { required+="fn skip_field(&mut self,_:&'static str)->Result<(),Self::Error>{Ok(())}"; }
+        if name!="Map" {
+            definitions+="pub trait "+tag+" {type Ok;type Error:Error;"+required+
+                "fn end(self)->Result<Self::Ok,Self::Error>;}\n";
+        }
+        definitions+="impl<T,E:Error> "+tag+" for Impossible<T,E>{type Ok=T;type Error=E;"+
+            absent+"fn end(self)->Result<T,E>{match self.never{}}}\n";
+    }
+    (definitions,members)
+}
+
+// The same list of names drives the public macro and internal dispatch.
+// Specialized methods can take precedence over deserialize_any.
+fn _record_schema() -> list<(text,text)> {
+    let methods = _record_methods();
+    let (outputs,members) = _record_channels();
+    let mut serialize = members;
+    let mut deserialize = "";
+    let mut defaults = "";
+    let mut writers = "";
+    let mut readers = "";
+    for row in methods {
+        let ordinary = _record_dispatch(row,"V","'de");
+        deserialize+=text_replace(ordinary,"$crate::de::","")+"\n";
+        if row.value=="" { continue; }
+        defaults+=_record_scalar_default(row)+"\n";
+        if row.name=="string" || row.name=="byte_buf" { continue; }
+        serialize+=_record_scalar_method(row)+"\n";
+        if row.name=="bytes" || row.name=="str" { continue; }
+        writers+=_record_scalar_writer(row.name,row.name,"*self");
+        if row.name!="bool" && row.name!="char" {
+            readers+=_record_number_reader(row.name,row.name);
+        }
+    }
+    for ty in ["isize","usize"] {
+        let lane = if ty=="isize" { "i64" } else { "u64" };
+        writers+=_record_scalar_writer(ty,lane,"*self as "+lane);
+        readers+=_record_number_reader(ty,lane);
+    }
+    for ty in ["str","String"] { writers+=_record_scalar_writer(ty,"str","self"); }
+    for count in 1..17 {
+        let (write,read) = _record_tuple(count);
+        writers+=write;
+        readers+=read;
+    }
+    let ser = outputs+"macro_rules! typed_writers {()=>{"+serialize+"}}\n"+writers;
+    let de = "macro_rules! typed_readers {()=>{"+deserialize+"}}\n"+
+        "macro_rules! typed_defaults {()=>{"+defaults+"}}\n"+readers;
+    [("dispatch",_record_forward(methods)),("writers",ser),("readers",de)]
+}

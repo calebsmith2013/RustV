@@ -276,11 +276,17 @@ the parser's distinct spare-capacity interface.
 
 ## Check native record profiles
 
+Run `python3 tools/contracts.py stdlib.record_signatures stdlib.record_limits stdlib.record_traits --stage 2 --sdk-coverage`
+to verify the generated interfaces and the native visitor callbacks.
+The device runs the schema builder again during a trial and compares
+the result with the code it used. The unavailable writer channels are
+uninhabited and are checked by trait bounds at compile time.
+
 Run `make check-serde-sdk` to exercise the installed record kit and compare
 its native JSON host with the independently locked Gitbox reference. The
 comparison compiles one [test program](../tests/programs/formats/json_host.rv)
 against both package sets, using the offline mirror and a temporary Cargo
-workspace. It checks 16,384 records and 17 stream cases byte for byte.
+workspace. It checks 18,432 records and 17 stream cases byte for byte.
 Use `python3 tools/contracts.py stdlib.json_host --stage 2 --sdk-coverage`
 for the host adapter, error paths, borrowing and I/O retries.
 

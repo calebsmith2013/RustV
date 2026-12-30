@@ -57,6 +57,9 @@ EXTRA_MODULE_SUITES = {
     "stdlib.aws_lc_build": ("crypto",),
     "stdlib.input_cursor": ("bytes",),
     "stdlib.record_derive": ("json",),
+    "stdlib.record_signatures": ("json",),
+    "stdlib.record_limits": ("json",),
+    contract_adapters.RECORD_TRAITS: ("json",),
     contract_adapters.RECORD_MACROS: ("json",),
     "stdlib.pin_fields": ("task",),
     contract_adapters.PIN_PROJECTIONS: ("task",),
@@ -208,6 +211,8 @@ TARGET_SOURCES = {
     "stdlib.aws_lc_build": ("aws_lc_build", "aws_lc_errors"),
     "stdlib.input_cursor": ("input_cursor",),
     "stdlib.record_derive": ("record_derive",),
+    "stdlib.record_signatures": ("record_signatures",),
+    "stdlib.record_limits": ("record_limits",),
     "stdlib.pin_fields": ("pin_fields",),
     "stdlib.identifier_ranges": ("identifier_ranges",),
     "stdlib.async_entry": ("async_entry",),
@@ -431,6 +436,7 @@ def source_files(root):
     for folder in ("core", "compiler", "native/system"):
         yield from (root / folder).rglob("*.rv")
     yield from (root / "tools/native").glob("*.rv")
+    yield root / "tools/record_build.rv"
     # A recursive checkout adds two entire upstream repositories. Their
     # examples and source copies are absent from RustV source archives.
     # Keep the Lantern modules in core/ and the compiled slices in stdlib/sdl/src.
@@ -1792,6 +1798,7 @@ def source_coverage(root, suites, measurement):
                      *contract_adapters.SOURCES[contract_adapters.AWS_LC].values(),
                      *contract_adapters.SOURCES[contract_adapters.BYTE_INPUT].values(),
                      contract_adapters.RECORD_API,
+                     *contract_adapters.SOURCES[contract_adapters.RECORD_TRAITS].values(),
                      *contract_adapters.SOURCES[contract_adapters.RECORD_MACROS].values(),
                      *contract_adapters.SOURCES[contract_adapters.PIN_PROJECTIONS].values(),
                      *contract_adapters.SOURCES[contract_adapters.IDENTIFIER].values(),

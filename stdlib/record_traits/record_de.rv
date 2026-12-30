@@ -1,0 +1,277 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{fmt::{self,Display}, marker::PhantomData};
+pub use std::error::Error as StdError;
+use crate::model;
+include!(concat!(env!("OUT_DIR"),"/readers.rs"));
+
+pub trait Expected {
+    // Describe the values a format can accept.
+    fn fmt(&self,f:&mut fmt::Formatter<'_>) -> fmt::Result;
+}
+
+impl Expected for &str {
+    // Use a literal description without further formatting.
+    fn fmt(&self,&mut fmt::Formatter<'_> f) -> fmt::Result { f.write_str(self) }
+}
+impl<'de,T:Visitor<'de>> Expected for T {
+    // Ask the active visitor for its expected input.
+    fn fmt(&self,&mut fmt::Formatter<'_> f) -> fmt::Result { self.expecting(f) }
+}
+type Expectation<'a> = dyn Expected + 'a;
+impl Display for Expectation<'_> {
+    // Render the expectation inside the caller's diagnostic.
+    fn fmt(&self,&mut fmt::Formatter<'_> f) -> fmt::Result { Expected::fmt(self,f) }
+}
+
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub enum Unexpected<'a> {
+    Bool(bool),Unsigned(u64),Signed(i64),Float(f64),Char(char),Str(&'a str),Bytes(&'a [u8]),
+    Unit,Option,NewtypeStruct,Seq,Map,Enum,UnitVariant,NewtypeVariant,TupleVariant,StructVariant,
+    Other(&'a str),
+}
+
+impl Display for Unexpected<'_> {
+    // Preserve the input category even when several formats use the
+    // same representation, such as a unit tag and a string.
+    fn fmt(&self,&mut fmt::Formatter<'_> f) -> fmt::Result {
+        let (kind,value) = match self {
+            Self::Bool(v) => ("boolean",v.to_string()),
+            Self::Unsigned(v) => ("integer",v.to_string()),
+            Self::Signed(v) => ("integer",v.to_string()),
+            Self::Float(v) => ("floating point",format!("{v:?}")),
+            Self::Char(v) => ("char",v.to_string()),
+            Self::Str(v) => ("string",v.to_string()),
+            Self::Bytes(_) => ("bytes",String::new()),
+            Self::Unit => ("unit",String::new()),
+            Self::Option => ("some",String::new()),
+            Self::NewtypeStruct => ("wrapper",String::new()),
+            Self::Seq => ("sequence",String::new()),
+            Self::Map => ("map",String::new()),
+            Self::Enum => ("enum",String::new()),
+            Self::UnitVariant => ("unit variant",String::new()),
+            Self::NewtypeVariant => ("newtype variant",String::new()),
+            Self::TupleVariant => ("tuple variant",String::new()),
+            Self::StructVariant => ("struct variant",String::new()),
+            Self::Other(v) => ("other",v.to_string()),
+        };
+        f.write_str(&model::rv__record_unexpected(kind.into(),value))
+    }
+}
+
+// Materialize a list of accepted spellings only on the error path.
+fn invalid_label(&str kind,&str name,&[&str] expected) -> text {
+    let names = expected.iter().map(|s|s.to_string()).collect();
+    model::rv__record_label_error(kind.into(),name.into(),model::RvList::from_vec(names))
+}
+
+pub trait Error: Sized + StdError {
+    // Construct the format's own error from a printable reason.
+    fn custom<T: Display>(message:T) -> Self;
+    // Report the actual data model when the requested type differs.
+    fn invalid_type(Unexpected<'_> value,&dyn Expected target) -> Self {
+        Self::custom(format_args!("invalid type: {value}, expected {target}"))
+    }
+    // Keep the attempted value when it lies outside a type's range.
+    fn invalid_value(Unexpected<'_> value,&dyn Expected target) -> Self {
+        Self::custom(format_args!("invalid value: {value}, expected {target}"))
+    }
+    // Include the first missing or excess element count.
+    fn invalid_length(usize len,&dyn Expected target) -> Self {
+        Self::custom(format_args!("invalid length {len}, expected {target}"))
+    }
+    // Name the allowed tags for this enum.
+    fn unknown_variant(&str name,&'static [&'static str] expected) -> Self {
+        Self::custom(invalid_label("variant",name,expected))
+    }
+    // List the field spellings recognized by this record.
+    fn unknown_field(&str name,&'static [&'static str] expected) -> Self {
+        Self::custom(invalid_label("field",name,expected))
+    }
+    // Report a required field that was never supplied.
+    fn missing_field(&'static str name) -> Self {
+        Self::custom(format_args!("missing field `{name}`"))
+    }
+    // Report a second key even when the first value was null.
+    fn duplicate_field(&'static str name) -> Self {
+        Self::custom(format_args!("duplicate field `{name}`"))
+    }
+}
+
+pub trait Deserialize<'de>: Sized {
+    // Build one value from a format that can lend input slices.
+    fn deserialize<D:Deserializer<'de>>(input:D) -> Result<Self,D::Error>;
+    // Replace the destination only after a complete read succeeds.
+    fn deserialize_in_place<D:Deserializer<'de>>(D input,&mut Self place) -> result<(),D::Error> {
+        *place = Self::deserialize(input)?;
+        ok(())
+    }
+}
+
+pub trait DeserializeOwned: for<'de> Deserialize<'de> {}
+impl<T:for<'de> Deserialize<'de>> DeserializeOwned for T {}
+
+pub trait DeserializeSeed<'de>: Sized {
+    type Value;
+    // Carry caller state to a nested value.
+    fn deserialize<D:Deserializer<'de>>(self,input:D) -> Result<Self::Value,D::Error>;
+}
+
+impl<'de,T:Deserialize<'de>> DeserializeSeed<'de> for PhantomData<T> {
+    type Value = T;
+    // Use the requested type itself as a stateless seed.
+    fn deserialize<D:Deserializer<'de>>(self,D input) -> result<T,D::Error> {
+        T::deserialize(input)
+    }
+}
+
+pub trait IntoDeserializer<'de,E:Error=value::Error> {
+    type Deserializer: Deserializer<'de,Error=E>;
+    // Give a value to a visitor without an intermediate wire buffer.
+    fn into_deserializer(self) -> Self::Deserializer;
+}
+
+pub trait Deserializer<'de>: Sized {
+    type Error: Error;
+    // Let a self-describing format choose the callback.
+    fn deserialize_any<V: Visitor<'de>>(self,visitor:V) -> Result<V::Value,Self::Error>;
+    typed_readers!();
+    // Prefer the textual representation unless a format opts out.
+    fn is_human_readable(&self) -> bool { true }
+}
+
+pub trait Visitor<'de>: Sized {
+    type Value;
+    // Describe the accepted shape for type and length failures.
+    fn expecting(&self,f:&mut fmt::Formatter<'_>) -> fmt::Result;
+    typed_defaults!();
+
+    // Allow visitors that need only a temporary string to read a borrow.
+    fn visit_borrowed_str<E: Error>(self,&'de str value) -> result<Self::Value,E> { self.visit_str(value) }
+    // Offer a borrowed byte slice to the transient byte callback.
+    fn visit_borrowed_bytes<E: Error>(self,&'de [u8] value) -> result<Self::Value,E> { self.visit_bytes(value) }
+    // Reject an absent optional by default.
+    fn visit_none<E: Error>(self) -> result<Self::Value,E> { err(E::invalid_type(Unexpected::Option,&self)) }
+    // Keep the unit representation distinct from an optional.
+    fn visit_unit<E: Error>(self) -> result<Self::Value,E> { err(E::invalid_type(Unexpected::Unit,&self)) }
+    // Reject a populated optional unless the visitor unwraps it.
+    fn visit_some<D: Deserializer<'de>>(self,D _input) -> result<Self::Value,D::Error> {
+        err(D::Error::invalid_type(Unexpected::Option,&self))
+    }
+    // Require explicit support for a wrapped field.
+    fn visit_newtype_struct<D: Deserializer<'de>>(self,D _input) -> result<Self::Value,D::Error> {
+        err(D::Error::invalid_type(Unexpected::NewtypeStruct,&self))
+    }
+    // Leave sequence traversal to visitors that understand it.
+    fn visit_seq<A:SeqAccess<'de>>(self,A _input) -> result<Self::Value,A::Error> {
+        err(A::Error::invalid_type(Unexpected::Seq,&self))
+    }
+    // Require a map consumer before reading entries.
+    fn visit_map<A:MapAccess<'de>>(self,A _input) -> result<Self::Value,A::Error> {
+        err(A::Error::invalid_type(Unexpected::Map,&self))
+    }
+    // Require an enum consumer before selecting a payload.
+    fn visit_enum<A:EnumAccess<'de>>(self,A _input) -> result<Self::Value,A::Error> {
+        err(A::Error::invalid_type(Unexpected::Enum,&self))
+    }
+}
+
+pub trait SeqAccess<'de> {
+    type Error: Error;
+    // Supply a stateful reader for the next item or return end of input.
+    fn next_element_seed<S:DeserializeSeed<'de>>(&mut self,seed:S) -> Result<Option<S::Value>,Self::Error>;
+    // Use the element type as a stateless seed.
+    fn next_element<T:Deserialize<'de>>(&mut self) -> result<option<T>,Self::Error> {
+        self.next_element_seed(PhantomData)
+    }
+    // Callers cannot assume the remaining length is known.
+    fn size_hint(&self) -> option<usize> { none() }
+}
+impl<'de,A:SeqAccess<'de>+?Sized> SeqAccess<'de> for &mut A {
+    type Error = A::Error;
+    // Borrow the sequence for one seeded read.
+    fn next_element_seed<S:DeserializeSeed<'de>>(&mut self,S seed) -> result<option<S::Value>,Self::Error> {
+        (**self).next_element_seed(seed)
+    }
+    // Preserve any specialized single-element read.
+    fn next_element<T:Deserialize<'de>>(&mut self) -> result<option<T>,Self::Error> {
+        (**self).next_element()
+    }
+    // Forward the remaining length of the underlying sequence.
+    fn size_hint(&self) -> option<usize> { (**self).size_hint() }
+}
+
+pub trait MapAccess<'de> {
+    type Error: Error;
+    // Read the next key before choosing a value reader.
+    fn next_key_seed<S:DeserializeSeed<'de>>(&mut self,seed:S) -> Result<Option<S::Value>,Self::Error>;
+    // Read the pending value with the caller's seed.
+    fn next_value_seed<S:DeserializeSeed<'de>>(&mut self,seed:S) -> Result<S::Value,Self::Error>;
+    // Read the value only if another key is present.
+    fn next_entry_seed<K:DeserializeSeed<'de>,V:DeserializeSeed<'de>>(&mut self,K key,V value)
+        -> result<option<(K::Value,V::Value)>,Self::Error> {
+        match self.next_key_seed(key)? {
+            Some(k) => ok(some((k,self.next_value_seed(value)?))),
+            None => ok(none()),
+        }
+    }
+    // Select the key type without allocating a separate decoder.
+    fn next_key<K:Deserialize<'de>>(&mut self) -> result<option<K>,Self::Error> {
+        self.next_key_seed(PhantomData)
+    }
+    // Decode the value associated with the preceding key.
+    fn next_value<V:Deserialize<'de>>(&mut self) -> result<V,Self::Error> {
+        self.next_value_seed(PhantomData)
+    }
+    // Pair the two typed reads in their original order.
+    fn next_entry<K:Deserialize<'de>,V:Deserialize<'de>>(&mut self) -> result<option<(K,V)>,Self::Error> {
+        self.next_entry_seed(PhantomData,PhantomData)
+    }
+    // A streaming map may have no known entry count.
+    fn size_hint(&self) -> option<usize> { none() }
+}
+
+impl<'de,A:MapAccess<'de>+?Sized> MapAccess<'de> for &mut A {
+    type Error = A::Error;
+    // Leave a partially read map in its owner's hands.
+    fn next_key_seed<S:DeserializeSeed<'de>>(&mut self,S seed) -> result<option<S::Value>,Self::Error> {
+        (**self).next_key_seed(seed)
+    }
+    // Consume the borrowed map's pending value.
+    fn next_value_seed<S:DeserializeSeed<'de>>(&mut self,S seed) -> result<S::Value,Self::Error> {
+        (**self).next_value_seed(seed)
+    }
+    // Preserve specialized paired reads through a mutable borrow.
+    fn next_entry_seed<K:DeserializeSeed<'de>,V:DeserializeSeed<'de>>(&mut self,K key,V value)
+        -> result<option<(K::Value,V::Value)>,Self::Error> {
+        (**self).next_entry_seed(key,value)
+    }
+    // Forward the remaining map length.
+    fn size_hint(&self) -> option<usize> { (**self).size_hint() }
+}
+
+pub trait EnumAccess<'de>: Sized {
+    type Error: Error;
+    type Variant: VariantAccess<'de,Error=Self::Error>;
+    // Decode the tag and retain the source for its payload.
+    fn variant_seed<S:DeserializeSeed<'de>>(self,seed:S) -> Result<(S::Value,Self::Variant),Self::Error>;
+    // Use a type-directed tag without additional state.
+    fn variant<T:Deserialize<'de>>(self) -> result<(T,Self::Variant),Self::Error> {
+        self.variant_seed(PhantomData)
+    }
+}
+pub trait VariantAccess<'de>: Sized {
+    type Error: Error;
+    // Require a variant with no data.
+    fn unit_variant(self) -> Result<(),Self::Error>;
+    // Pass state through the read of a single wrapped value.
+    fn newtype_variant_seed<S:DeserializeSeed<'de>>(self,seed:S) -> Result<S::Value,Self::Error>;
+    // Read a typed one-field payload.
+    fn newtype_variant<T:Deserialize<'de>>(self) -> result<T,Self::Error> {
+        self.newtype_variant_seed(PhantomData)
+    }
+    // Decode a fixed number of positional variant fields.
+    fn tuple_variant<V:Visitor<'de>>(self,len:usize,v:V) -> Result<V::Value,Self::Error>;
+    // Decode a named variant using its own field table.
+    fn struct_variant<V:Visitor<'de>>(self,names:&'static [&'static str],v:V) -> Result<V::Value,Self::Error>;
+}

@@ -207,6 +207,8 @@ with tempfile.TemporaryDirectory() as td:
     assert not any(p["name"] == "memchr" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
     assert not (ROOT / "stdlib/vendor/memchr-2.8.4.crate").exists()
     assert "zmij" not in resolved
+    assert "serde_core" not in resolved
+    assert any(p["name"] == "serde_core" for p in vendor_sdk.packages(ROOT / "ports/gitbox/compat/Cargo.lock"))
     assert "serde" not in resolved
     assert any(p["name"] == "serde" for p in vendor_sdk.packages(ROOT / "ports/gitbox/compat/Cargo.lock"))
     assert "serde_json" not in resolved

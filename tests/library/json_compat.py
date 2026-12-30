@@ -81,7 +81,7 @@ def compare(sdk, work):
     if expected != actual:
         at = next((i for i, (a, b) in enumerate(zip(actual, expected)) if a != b), min(len(expected), len(actual)))
         raise AssertionError(f"JSON mismatch at byte {at}, got {actual[at:at+48]!r}, expected {expected[at:at+48]!r}")
-    print(f"Matched {len(actual)} bytes for 16,384 records and 17 stream cases")
+    print(f"Matched {len(actual)} bytes for 18,432 records and 17 stream cases")
 
 
 if __name__ == "__main__":

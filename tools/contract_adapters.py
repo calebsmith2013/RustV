@@ -48,6 +48,7 @@ SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
 RECORD_MACROS = "stdlib.record_macros"
+RECORD_TRAITS = "stdlib.record_traits"
 PIN_PROJECTIONS = "stdlib.pin_projections"
 IDENTIFIER = "stdlib.identifier"
 ASYNC_MACROS = "stdlib.async_macros"
@@ -71,6 +72,8 @@ JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/js
              "json/json_access", "json/json_compact", "json/json_binding", "json/json_groups")
 JSON_DECIMAL = ("text/decimal_parse", "text/decimal_shortest", "csv/csv_float")
 RECORD_API = "stdlib/record_api/lib.rv"
+RECORD_KERNELS = ("record_signatures", "record_limits")
+RECORD_CHECKS = ("record_channels", "record_access")
 RECORD_FORMATS = {
     RECORD_MACROS: ("record_derive.rs", ("runtime/record_derive",)),
     INTEGER_TEXT: ("integer_digits.rs", ("json/integer_digits",)),
@@ -122,6 +125,7 @@ DEVICES = {
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
     RECORD_MACROS: "record_macros_device",
+    RECORD_TRAITS: "record_traits_device",
     PIN_PROJECTIONS: "pin_projections_device",
     IDENTIFIER: "identifier_device",
     ASYNC_MACROS: "async_macros_device",
@@ -179,6 +183,7 @@ HOST = {
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
     RECORD_MACROS: "tests/contracts/record_macros_fixture.rv",
+    RECORD_TRAITS: "tests/contracts/record_traits_fixture.rv",
     PIN_PROJECTIONS: "tests/contracts/pin_projections_fixture.rv",
     IDENTIFIER: "tests/contracts/identifier_fixture.rv",
     ASYNC_MACROS: "tests/contracts/async_macros_fixture.rv",
@@ -299,6 +304,8 @@ SOURCES = {
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
     RECORD_MACROS: {"serde_derive.rs": "stdlib/record_macros/lib.rv"},
+    RECORD_TRAITS: {stem + ".rs": path for stem, path in contract_coverage.docs_api.sdk_packages.PACKAGE_SUPPORT.items()
+                    if path.startswith("stdlib/record_traits/") or path == "tools/record_build.rv"},
     PIN_PROJECTIONS: {"pin-project-lite.rs": "stdlib/pin_projections/lib.rv"},
     IDENTIFIER: {"unicode-ident.rs": "stdlib/identifier/lib.rv"},
     ASYNC_MACROS: {"tokio-macros.rs": "stdlib/async_macros/lib.rv"},
@@ -364,6 +371,10 @@ SOURCES = {
 }
 
 
+def trait_sources():
+    return {*SOURCES[RECORD_TRAITS].values(), *(f"core/runtime/{stem}.rv" for stem in RECORD_KERNELS)}
+
+
 def files(name):
     if name == GIT_TRANSPORT:
         return {HOST[name], *SOURCES[name].values(), "core/git/git_transport.rv", "core/url/url_transport.rv"}
@@ -393,6 +404,10 @@ def files(name):
             paths.add("core/bytes/input_cursor.rv")
         if name == RECORD_MACROS:
             paths.update((RECORD_API, "tests/contracts/record_expansion.rv"))
+        if name in (RECORD_MACROS, RECORD_TRAITS, JSON_HOST):
+            paths.update(trait_sources())
+        if name == RECORD_TRAITS:
+            paths.update(f"tests/contracts/{stem}.rv" for stem in RECORD_CHECKS)
         if name == PIN_PROJECTIONS:
             paths.update(("core/runtime/pin_fields.rv","tests/contracts/projection_expansion.rv"))
         if name == IDENTIFIER:
@@ -452,6 +467,7 @@ def files(name):
         if name == JSON_SERDE:
             kernels.update(SOURCES[JSON_HOST].values())
             kernels.add(RECORD_API)
+            kernels.update(trait_sources())
             for adapter, (_, parts) in RECORD_FORMATS.items():
                 kernels.update(SOURCES[adapter].values())
                 kernels.update(f"core/{stem}.rv" for stem in parts)
@@ -628,6 +644,12 @@ def build(work, root, driver, suite, timeout, env, measured):
     build_records = name in (JSON_SERDE, JSON_HOST) and not dependency(sdk, "serde_json")
     if name == RECORD_MACROS or build_records:
         (work / "serde.rs").write_text(lower(RECORD_API), encoding="utf-8")
+        for target, path in SOURCES[RECORD_TRAITS].items():
+            (work / target).write_text(lower(path), encoding="utf-8")
+    if name in (RECORD_TRAITS, RECORD_MACROS) or build_records:
+        child["RUSTV_CORE_DIR"] = str(work)
+        for stem in RECORD_KERNELS:
+            run(driver, "emit-sync", "--inline", root / f"core/runtime/{stem}.rv", "-o", f"{stem}.rs")
     # Direct kits omit Serde. Build its test-only dependencies against the
     # same frozen sources used to exercise each adapter independently.
     for adapter, (kernel, parts) in RECORD_FORMATS.items():
@@ -877,8 +899,8 @@ def build(work, root, driver, suite, timeout, env, measured):
             symbols = (["column"] if name == COLUMNS else
                        contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
-            if name in (ASYNC_MACROS, PIN_PROJECTIONS, RECORD_MACROS):
-                # Each expansion runs in the compiler's process, separate
+            if name in (ASYNC_MACROS, PIN_PROJECTIONS, RECORD_MACROS) or file == "serde_core_build.rs":
+                # Macro expansions and build scripts run separately
                 # from rustv_std. Its stderr is forwarded by the test device.
                 def macro_probe(key):
                     return f'\n    eprintln!("{contract_coverage.MARK}{key}");\n'
@@ -1028,6 +1050,16 @@ def build(work, root, driver, suite, timeout, env, measured):
         if file == "sdl_host_stream.rs":
             code += "\n" + lower(STREAM)
         (output / file).write_text(code, encoding="utf-8")
+    if name == RECORD_TRAITS:
+        # Build on the host, even when testing a different portable kit.
+        child["OUT_DIR"] = str(work)
+        builder = work / ("record-build.exe" if os.name == "nt" else "record-build")
+        run("rustc", "--edition=2021", "-Funsafe-code", "serde_core_build.rs", "-o", builder)
+        run(builder)
+        child["RUSTV_RECORD_BUILD"] = str(builder)
+        for stem in RECORD_CHECKS:
+            fixture = lower(f"tests/contracts/{stem}.rv")
+            (work / f"{stem}.rs").write_text(fixture, encoding="utf-8")
     if name in (ASYNC_MACROS, PIN_PROJECTIONS, RECORD_MACROS):
         # The procedural macro bridge runs inside rustc. Compile the actual
         # shared library here and exercise it from the test process so its
@@ -1054,6 +1086,8 @@ def build(work, root, driver, suite, timeout, env, measured):
         crate = "rustv_" + stem
         device = work / f"lib{crate}.rlib"
         features = ["--cfg", 'feature="full"'] if name == WINDOWS_FILES else []
+        if name == RECORD_TRAITS:
+            features.extend(("--cfg", 'feature="rc"'))
         if name == JSON_HOST:
             features.extend(("--cfg", 'feature="full"', *flags))
         if name == PLATFORM:
