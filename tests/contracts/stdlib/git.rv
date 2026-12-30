@@ -1716,6 +1716,7 @@ fn test_git_clone_local() -> result<unit> {
     let some(parent) = fs.parent(root) else { return err("missing parent"); };
     let some(address) = env.get("RUSTV_CONTRACT_ORIGIN") else { return err("missing origin"); };
     let dest = fs.join(parent,"local clone");
+    let some(local) = env.get("RUSTV_CONTRACT_COPY_ORIGIN") else { return err("missing path origin"); };
     git.clone(address,dest)?;
     test.equal(git.head_commit(dest),git.head_commit(root));
     test.expect(fs.exists(fs.join(dest,"d/a"))?,"missing checkout");
@@ -1724,7 +1725,8 @@ fn test_git_clone_local() -> result<unit> {
     trials(|n| {
         let tmp = fs.temporary()?;
         let copy = fs.join(tmp.path,"clone 雪 "+int_text(n));
-        git.clone(address,copy)?;
+        git.clone(if n%2==0 { local } else { address },copy)?;
+        test.equal(fs.read_text_bounded(fs.join(copy,"d/a"),6)?,"hello\n");
         test.equal(git.head_commit(copy),git.head_commit(root));
         let marker = fs.join(copy,"z");
         let changed = int_text(draw(n,0));

@@ -1361,6 +1361,17 @@ def git_fixture(root):
     return revision(store("tree", "40000 雪\0".encode("utf-8") + directory), "Byte samples").hex()
 
 
+def git_clone_directory(suites, work):
+    """Keep a second, tiny local source on a different device when available."""
+    if sys.platform == "linux" and any(suite["name"] == "stdlib.git" for suite in suites):
+        try:
+            if Path("/dev/shm").stat().st_dev != Path(work).stat().st_dev:
+                return tempfile.TemporaryDirectory(dir="/dev/shm")
+        except OSError:
+            pass
+    return nullcontext(None)
+
+
 def eeprom_directory(suites, fallback):
     # Verifying each simulated byte requires a separate file commit.
     # Keep the chip in private temporary memory when available. The
@@ -1535,7 +1546,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         env.update(CI="false", NODE="", BUILDKITE="0", IGNORE_IS_TERMINAL="1",
                    RUSTV_CONTRACT_TERMINAL="ci")
     coverage = None
-    with run_directory() as tmp, eeprom_directory(suites, tmp) as chip:
+    with (run_directory() as tmp, eeprom_directory(suites, tmp) as chip,
+          git_clone_directory(suites, tmp) as separate):
         work = Path(tmp)
         if suites[0]["name"] == "stdlib.env_default":
             # Exercise the native fallback in this isolated child alone.
@@ -1570,6 +1582,12 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env.update(HOME=str(profile), XDG_CONFIG_HOME=str(profile / ".config"),
                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
             env["RUSTV_CONTRACT_GIT_TEXT"] = git_fixture(work / "history.git")
+            # A file URL uses the wire transfer. Only a plain path exercises
+            # the local object store copy when hard links cannot be used.
+            source = work / "history.git"
+            if separate is not None:
+                source = shutil.copytree(source, Path(separate) / "origin.git")
+            env["RUSTV_CONTRACT_COPY_ORIGIN"] = str(source)
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
             env["RUSTV_CONTRACT_STAGED"] = str(work / "staged-checkout")
             env["RUSTV_CONTRACT_FILTERED"] = str(work / "filtered-checkout")

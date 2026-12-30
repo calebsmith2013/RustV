@@ -936,7 +936,11 @@ for case in ("test_board_pin_plan", "test_board_clock_plan", "test_board_bus_pla
 firmware, = contracts.select(report["suites"], ["stdlib.arduino_settings"])
 assert not firmware["calls"] and set(firmware["properties"]) == set(firmware["cases"])
 assert contracts.COMPANIONS[firmware["name"]] == ("avr_settings",)
+with contracts.git_clone_directory([board], Path.cwd()) as directory:
+    assert directory is None
 with patch.object(tempfile, "TemporaryDirectory", side_effect=OSError("no shared memory")):
+    with contracts.git_clone_directory([{"name": "stdlib.git"}], Path.cwd()) as directory:
+        assert directory is None
     with contracts.eeprom_directory([firmware], "fallback") as directory:
         assert directory == "fallback"
     with contracts.eeprom_directory([board], "fallback") as directory:

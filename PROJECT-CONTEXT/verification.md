@@ -4253,7 +4253,13 @@ intended failure. The clean empty commit needs no index. Its local file
 remote supplies two tracked files, and the checkout needs `objects/pack`
 to receive them. In `test_mirror_references`, create a fresh obsolete
 reference below the bare backup's `refs/heads` on every draw before
-calling `git.mirror`. In `test_git_local_transport`, configure a fresh
+calling `git.mirror`. Alternate a plain path and a file URL in
+`test_git_clone_local`. On Linux the runner copies the small bare repository
+into a private directory on `/dev/shm` when its filesystem differs from the
+batch directory. This exercises `copy_clone_file` on real objects. Use a
+disk-backed batch directory and writable shared memory for full coverage.
+The same-device fallback exercises the path clone without requiring a mount.
+In `test_git_local_transport`, configure a fresh
 local clone to fetch from the test's loopback HTTP listener. Invalid
 origin arguments alone return before the external transfer policy runs.
 The listener only returns 404 for Git discovery. Check one attempt,
