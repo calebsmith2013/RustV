@@ -344,7 +344,10 @@ for split writes and the indented token state, including empty tagged
 containers. `make check-serde-sdk` checks verbatim raw payloads.
 
 The `stdlib.json_serde` trials check borrowed strings, byte strings,
-keys and raw spans against the caller's actual addresses. Keep the
+keys and raw spans against the caller's actual addresses. Check map size
+hints through `json::read_record` with both exact and filtered inputs.
+The visitor should see the underlying iterator's remaining pairs even
+when the destination collection does not request an estimate. Keep the
 original whitespace, escapes and number spelling for `RawValue`. Check
 the installed host interface with `make check-serde-sdk`.
 

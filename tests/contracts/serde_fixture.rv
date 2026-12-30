@@ -340,10 +340,50 @@ mod host {
         ok(())
     }
 
+    // Ask the path-tracking adapter for remaining entries both before
+    // and after each read. A filtered input has no exact initial count.
+    struct Counts(Vec<option<usize>>);
+    struct CountPairs;
+    impl<'de> Visitor<'de> for CountPairs {
+        type Value=Counts;
+        fn expecting(&self,&mut std::fmt::Formatter f) -> std::fmt::Result {
+            f.write_str("a sequence of map entries")
+        }
+        fn visit_map<A: de::MapAccess<'de>>(self,mut A map) -> result<Counts,A::Error> {
+            let mut seen=vec![map.size_hint()];
+            while map.next_entry::<int,bool>()?.is_some() {
+                seen.push(map.size_hint());
+            }
+            ok(Counts(seen))
+        }
+    }
+    impl<'de> Deserialize<'de> for Counts {
+        fn deserialize<D: Deserializer<'de>>(D input) -> result<Self,D::Error> {
+            input.deserialize_map(CountPairs)
+        }
+    }
+
+    // Each known estimate counts complete pairs, including the last zero.
+    fn remaining(int n) -> result<(),text> {
+        use de::value::MapDeserializer;
+        let count=(n%15+1) as usize;
+        let pairs=(0..count).map(|i|(i as u64,i%2==0));
+        let exact=MapDeserializer::<_,Error>::new(pairs.clone());
+        let unknown=MapDeserializer::<_,Error>::new(pairs.filter(|_|true));
+        assert_eq!(json::read_record::<Counts,_>(exact)?.0,
+                   (0..=count).rev().map(Some).collect::<Vec<_>>());
+        let hints=json::read_record::<Counts,_>(unknown)?.0;
+        assert_eq!(hints.len(),count+1);
+        assert_eq!(hints[0],None);
+        assert_eq!(hints[count],Some(0));
+        ok(())
+    }
+
     pub async fn rv_serde_visits(int n, text source) -> result<(), text> {
         use de::value::{BorrowedBytesDeserializer, BorrowedStrDeserializer, BytesDeserializer};
         keys(n)?;
         borrowed(n)?;
+        remaining(n)?;
         type Names = BTreeMap<option<Name>, bool>;
         let names = json::read_message::<Names>(br#"{"left":true}"#)?;
         let map = json::read_message::<BTreeMap<Key, bool>>(br#"{"Right":true}"#)?;
