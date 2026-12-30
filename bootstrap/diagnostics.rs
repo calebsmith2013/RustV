@@ -4,7 +4,7 @@
 //! contents must be independent of compiler diagnostics.
 use super::json;
 #[cfg(rv_scanner)]
-use super::scanner::{rv_backend_label as pretty, rv_backend_spelling as spelling};
+use super::scanner::{rv_backend_label as pretty, rv_backend_title, rv_backend_related, rv_backend_fix};
 use std::io::{BufRead, BufReader, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -326,65 +326,77 @@ impl Sources {
         let level = field(message, "level")?;
         let id = message.field("code").ok().and_then(|c| field(c, "code"));
         let description = field(message, "message")?;
-        let mut title = pretty(description.into());
-        // The full engine and the check-only interface have different private
-        // fields. Neither name is part of the RustV API.
-        if id == Some("E0451") && title.contains("of struct `Window`") {
-            title = "Window has private fields. Create a mutable window with lantern.window and assign its public fields".into();
-        } else if id == Some("E0451") && title.contains("of struct `Input`") {
-            title = "Input has private fields. Use the input supplied by lantern.run or lantern.sketch".into();
-        } else if id == Some("E0308") && word == "(__key, __value)" {
-            title = "a map comprehension needs a (key, value) pair".into();
-        } else if id == Some("E0308") && word == "exit"
-            && file.unit.rendered[span.generated.clone()].contains("break '__rv_try_")
-        {
-            title = if label.starts_with("expected `Result<") && label.contains("found `Option<") {
-                "try result needs a result before ?, found an option".into()
-            } else if label.starts_with("expected `Option<") && label.contains("found `Result<") {
-                "try option needs an option before ?, found a result".into()
-            } else {
-                pretty(label.into())
-            };
-        } else if let Some(ty) = title.strip_prefix("the trait bound `")
-            .and_then(|s| s.strip_suffix(": Ord` is not satisfied"))
-        {
-            title = format!("expected a totally ordered type, received `{ty}`");
-        } else if id == Some("E0277") &&
-            (description.contains("json::Record") || description.contains("record::Pack") || description.contains("record::Unpack") || description.contains("Serialize") || description.contains("Deserialize")) {
-            title = "expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter".into();
-        } else if id == Some("E0277") && description.contains("RvHash`") {
-            title = "the `hash` bound requires a hashable type".into();
-        } else if id == Some("E0277") && description.contains("RvInteger`") {
-            title = "the `integer` bound requires an integer type".into();
-        } else if id == Some("E0277") && description.contains("RvSigned`") {
-            title = "the `signed` bound requires a signed integer or float".into();
-        } else if id == Some("E0277") && description.contains("RvFloat`") {
-            title = "the `float` bound requires f32 or f64".into();
-        } else if id == Some("E0277") && description.contains("RvNumber") {
-            title = "the `number` bound requires an integer or float".into();
-        } else if id == Some("E0271") && description.contains("a future that resolves to")
-            && label.starts_with("expected `") {
-            title = pretty(label.into());
-        } else if id == Some("E0599") && description.contains("`rv_plus`")
-            || id == Some("E0277") && word == "RvAdd::rv_plus" {
-            title = "`+` expects two text values or two numbers of the same type".into();
-        } else if id == Some("E0277") && description.contains("RvAdd") {
-            title = if message.field("children").ok()?.list().ok()?.iter().any(|child|
-                field(child, "message").is_some_and(|s|s.starts_with("required by a bound in `rv_")))
+        let children = message.field("children").ok()?.list().ok()?;
+        #[cfg(rv_scanner)]
+        let title = rv_backend_title(
+            id.unwrap_or_default().into(), description.into(), word.into(), label.into(),
+            word == "exit" && file.unit.rendered[span.generated.clone()].contains("break '__rv_try_"),
+            id == Some("E0277") && children.iter().any(|child|
+                field(child, "message").is_some_and(|s| s.starts_with("required by a bound in `rv_"))),
+        );
+        #[cfg(not(rv_scanner))]
+        let title = {
+            let mut title = pretty(description.into());
+            // The full engine and the check-only interface have different private
+            // fields. Neither name is part of the RustV API.
+            if id == Some("E0451") && title.contains("of struct `Window`") {
+                title = "Window has private fields. Create a mutable window with lantern.window and assign its public fields".into();
+            } else if id == Some("E0451") && title.contains("of struct `Input`") {
+                title = "Input has private fields. Use the input supplied by lantern.run or lantern.sketch".into();
+            } else if id == Some("E0308") && word == "(__key, __value)" {
+                title = "a map comprehension needs a (key, value) pair".into();
+            } else if id == Some("E0308") && word == "exit"
+                && file.unit.rendered[span.generated.clone()].contains("break '__rv_try_")
             {
-                "the `add` bound requires text or numbers".into()
-            } else {
-                "`+=` expects two text values or two numbers of the same type".into()
-            };
-        } else if !label.is_empty() {
-            if id == Some("E0308") {
+                title = if label.starts_with("expected `Result<") && label.contains("found `Option<") {
+                    "try result needs a result before ?, found an option".into()
+                } else if label.starts_with("expected `Option<") && label.contains("found `Result<") {
+                    "try option needs an option before ?, found a result".into()
+                } else {
+                    pretty(label.into())
+                };
+            } else if let Some(ty) = title.strip_prefix("the trait bound `")
+                .and_then(|s| s.strip_suffix(": Ord` is not satisfied"))
+            {
+                title = format!("expected a totally ordered type, received `{ty}`");
+            } else if id == Some("E0277") &&
+                (description.contains("json::Record") || description.contains("record::Pack") || description.contains("record::Unpack") || description.contains("Serialize") || description.contains("Deserialize")) {
+                title = "expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter".into();
+            } else if id == Some("E0277") && description.contains("RvHash`") {
+                title = "the `hash` bound requires a hashable type".into();
+            } else if id == Some("E0277") && description.contains("RvInteger`") {
+                title = "the `integer` bound requires an integer type".into();
+            } else if id == Some("E0277") && description.contains("RvSigned`") {
+                title = "the `signed` bound requires a signed integer or float".into();
+            } else if id == Some("E0277") && description.contains("RvFloat`") {
+                title = "the `float` bound requires f32 or f64".into();
+            } else if id == Some("E0277") && description.contains("RvNumber") {
+                title = "the `number` bound requires an integer or float".into();
+            } else if id == Some("E0271") && description.contains("a future that resolves to")
+                && label.starts_with("expected `") {
                 title = pretty(label.into());
-            } else if label != "unknown field" && label != title {
-                title.push_str(" (");
-                title.push_str(&pretty(label.into()));
-                title.push(')');
+            } else if id == Some("E0599") && description.contains("`rv_plus`")
+                || id == Some("E0277") && word == "RvAdd::rv_plus" {
+                title = "`+` expects two text values or two numbers of the same type".into();
+            } else if id == Some("E0277") && description.contains("RvAdd") {
+                title = if children.iter().any(|child|
+                    field(child, "message").is_some_and(|s|s.starts_with("required by a bound in `rv_")))
+                {
+                    "the `add` bound requires text or numbers".into()
+                } else {
+                    "`+=` expects two text values or two numbers of the same type".into()
+                };
+            } else if !label.is_empty() {
+                if id == Some("E0308") {
+                    title = pretty(label.into());
+                } else if label != "unknown field" && label != title {
+                    title.push_str(" (");
+                    title.push_str(&pretty(label.into()));
+                    title.push(')');
+                }
             }
-        }
+            title
+        };
         let code = id.map(|id| format!("[{id}]")).unwrap_or_default();
         let (at, excerpt) = file.excerpt(span, word)?;
         let mut output = format!("{at}: {level}{code}: {title}\n{excerpt}");
@@ -392,15 +404,16 @@ impl Sources {
             let Some(label) = field(other, "label") else {
                 continue;
             };
-            if std::ptr::eq(other, diagnostic)
-                || !(label.starts_with("expected `")
-                    || label.starts_with("argument #")
-                    || label.starts_with("unexpected argument")
-                    || label.starts_with("previous definition")
-                    || label.starts_with("previous import"))
-            {
-                continue;
-            }
+            if std::ptr::eq(other, diagnostic) { continue; }
+            #[cfg(rv_scanner)]
+            let related = rv_backend_related(label.into());
+            #[cfg(not(rv_scanner))]
+            let related = label.starts_with("expected `")
+                || label.starts_with("argument #")
+                || label.starts_with("unexpected argument")
+                || label.starts_with("previous definition")
+                || label.starts_with("previous import");
+            if !related { continue; }
             if let Some((f, part, word)) = lookup(other) {
                 if let Some((position, _)) = f.excerpt(part, word) {
                     output.push_str(&format!("\n  = {position}: {}", pretty(label.into())));
@@ -411,7 +424,7 @@ impl Sources {
         output.push_str(&super::scanner::rv_backend_hint(true, title.clone(), false));
         #[cfg(not(rv_scanner))]
         numeric_hint(&mut output, &title);
-        for child in message.field("children").ok()?.list().ok()? {
+        for child in children {
             let text = field(child, "message").unwrap_or_default();
             if text == "function defined here" {
                 if let Some((f, part, word)) = child
@@ -447,51 +460,58 @@ impl Sources {
                     }
                     continue;
                 }
-                let subject = text.split('`').nth(1).unwrap_or_default();
-                if let Some((parameter, _)) = text.split_once("type parameter `rv_")
-                    .filter(|_| fix.starts_with(" + "))
-                    .and_then(|(_, value)| value.split_once('`'))
+                #[cfg(rv_scanner)]
+                output.push_str(&rv_backend_fix(
+                    id.unwrap_or_default().into(), label.into(), text.into(), fix.into(),
+                ));
+                #[cfg(not(rv_scanner))]
                 {
-                    let bound = match fix {
-                        " + std::cmp::PartialEq" | " + std::cmp::Eq" => "eq",
-                        " + std::cmp::PartialOrd" | " + std::cmp::Ord" => "ord",
-                        " + rustv_std::RvAdd" | " + RvAdd" => "add",
-                        " + rustv_std::RvTextPart" | " + RvTextPart" => "show",
-                        " + rustv_std::RvNumber" | " + RvNumber" => "number",
-                        " + rustv_std::RvHash" | " + RvHash" => "hash",
-                        " + rustv_std::RvInteger" | " + RvInteger" => "integer",
-                        " + rustv_std::RvSigned" | " + RvSigned" => "signed",
-                        " + rustv_std::RvFloat" | " + RvFloat" => "float",
-                        " + std::marker::Send" | " + std::marker::Sync" => "send",
-                        op if op.contains("json::Record") || op.contains("record::Pack") || op.contains("record::Unpack") || op.contains("Serialize") || op.contains("Deserialize") => "json",
-                        op if ["Sub", "Mul", "Div", "Rem"].iter().any(|name|
-                            op.starts_with(&format!(" + std::ops::{name}"))) => "number",
-                        _ => continue,
-                    };
-                    output.push_str(&format!(
-                        "\n  = declare `{parameter}: {bound}` in the function's type parameters"
-                    ));
-                } else if let Some(name) = subject
-                    .strip_prefix("p_")
-                    .filter(|_| matches!(id, Some("E0282" | "E0283")) && fix.starts_with(": "))
-                {
-                    output.push_str(&format!(
-                        "\n  = give `{name}` a concrete type after the binding name"
-                    ));
-                } else if fix.starts_with("#[derive(PartialEq)]") && subject.starts_with("rv_") {
-                    output.push_str(&format!(
-                        "\n  = add `eq` before the declaration of `{}` to enable equality",
-                        spelling(subject.to_string())
-                    ));
-                } else if fix == "?" && label.contains("Result<") {
-                    output.push_str("\n  = add `?` after this expression to propagate an error, or handle both outcomes with `match`");
-                } else if let Some(name) =
-                    fix.strip_prefix("rv_").or_else(|| fix.strip_prefix("p_"))
-                {
-                    if !name.is_empty()
-                        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    let subject = text.split('`').nth(1).unwrap_or_default();
+                    if let Some((parameter, _)) = text.split_once("type parameter `rv_")
+                        .filter(|_| fix.starts_with(" + "))
+                        .and_then(|(_, value)| value.split_once('`'))
                     {
-                        output.push_str(&format!("\n  = did you mean `{name}`?"));
+                        let bound = match fix {
+                            " + std::cmp::PartialEq" | " + std::cmp::Eq" => "eq",
+                            " + std::cmp::PartialOrd" | " + std::cmp::Ord" => "ord",
+                            " + rustv_std::RvAdd" | " + RvAdd" => "add",
+                            " + rustv_std::RvTextPart" | " + RvTextPart" => "show",
+                            " + rustv_std::RvNumber" | " + RvNumber" => "number",
+                            " + rustv_std::RvHash" | " + RvHash" => "hash",
+                            " + rustv_std::RvInteger" | " + RvInteger" => "integer",
+                            " + rustv_std::RvSigned" | " + RvSigned" => "signed",
+                            " + rustv_std::RvFloat" | " + RvFloat" => "float",
+                            " + std::marker::Send" | " + std::marker::Sync" => "send",
+                            op if op.contains("json::Record") || op.contains("record::Pack") || op.contains("record::Unpack") || op.contains("Serialize") || op.contains("Deserialize") => "json",
+                            op if ["Sub", "Mul", "Div", "Rem"].iter().any(|name|
+                                op.starts_with(&format!(" + std::ops::{name}"))) => "number",
+                            _ => continue,
+                        };
+                        output.push_str(&format!(
+                            "\n  = declare `{parameter}: {bound}` in the function's type parameters"
+                        ));
+                    } else if let Some(name) = subject
+                        .strip_prefix("p_")
+                        .filter(|_| matches!(id, Some("E0282" | "E0283")) && fix.starts_with(": "))
+                    {
+                        output.push_str(&format!(
+                            "\n  = give `{name}` a concrete type after the binding name"
+                        ));
+                    } else if fix.starts_with("#[derive(PartialEq)]") && subject.starts_with("rv_") {
+                        output.push_str(&format!(
+                            "\n  = add `eq` before the declaration of `{}` to enable equality",
+                            spelling(subject.to_string())
+                        ));
+                    } else if fix == "?" && label.contains("Result<") {
+                        output.push_str("\n  = add `?` after this expression to propagate an error, or handle both outcomes with `match`");
+                    } else if let Some(name) =
+                        fix.strip_prefix("rv_").or_else(|| fix.strip_prefix("p_"))
+                    {
+                        if !name.is_empty()
+                            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                        {
+                            output.push_str(&format!("\n  = did you mean `{name}`?"));
+                        }
                     }
                 }
             }

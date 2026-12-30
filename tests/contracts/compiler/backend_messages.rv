@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_backend_headlines() -> result<unit> {
+    trials(|n| {
+        let raw = "item `rv_x"+int_text(n)+"`";
+        let shown = "item `x"+int_text(n)+"`";
+        test.equal(backend_title("","detail","",raw,false,false),"detail ("+shown+")");
+        test.equal(backend_title("E0308","detail","",raw,false,false),shown);
+        test.equal(backend_title("E0308",raw,"","",false,false),shown);
+        test.equal(backend_title("E9999",raw,"","unknown field",false,false),shown);
+        test.equal(backend_title("E0451",raw,"",shown,false,false),shown);
+        test.equal(backend_title("E0308","x","(__key, __value)","y",false,false),
+                   "a map comprehension needs a (key, value) pair");
+        for (label,out) in [("expected `Result<T>`, found `Option<T>`","try result needs a result before ?, found an option"),
+                            ("expected `Option<T>`, found `Result<T>`","try option needs an option before ?, found a result"),
+                            ("expected `Option<T>`","expected `option<T>`"),
+                            ("expected `Result<T>`","expected `result<T>`"),("","")] {
+            test.equal(backend_title("E0308","error","exit",label,true,false),out);
+        }
+        test.equal(backend_title("E0308","error","exit","",false,false),"error");
+        test.equal(backend_title("E0451","field of struct `rv_Window`","","",false,false),
+                   "Window has private fields. Create a mutable window with lantern.window and assign its public fields");
+        test.equal(backend_title("E0451","field of struct `Input`","","",false,false),
+                   "Input has private fields. Use the input supplied by lantern.run or lantern.sketch");
+        test.equal(backend_title("E0271","a future that resolves to `u64`","","expected `u64`",false,false),
+                   "expected `int`");
+        test.equal(backend_title("E0271","a future that resolves to `u64`","","",false,false),
+                   "a future that resolves to `int`");
+        test.equal(backend_title("E0271","no","","",false,false),"no");
+        for label in ["expected `_", "argument #3","unexpected argument #4","previous definition here","previous import"] {
+            test.equal(backend_related(label),true);
+        }
+        test.equal(backend_related("unknown field"),false);
+        ok(())
+    })
+}
+
+fn test_backend_traits() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let plus = "`+` expects two text values or two numbers of the same type";
+        test.equal(backend_title("E0599","missing `rv_plus`","","",false,false),plus);
+        test.equal(backend_title("E0599","other","","",false,false),"other");
+        test.equal(backend_title("E0277","RvAdd","RvAdd::rv_plus","",false,true),plus);
+        test.equal(backend_title("E0277","the trait bound `rv_Key: Ord` is not satisfied","","",false,false),
+                   "expected a totally ordered type, received `Key`");
+        test.equal(backend_title("E0277","the trait bound `rv_Key: Other`","","",false,false),
+                   "the trait bound `Key: Other`");
+        for native in ["json::Record","record::Pack","record::Unpack","Serialize","Deserialize"] {
+            test.equal(backend_json_bound(native+suffix),true);
+            test.equal(backend_trait_message(native,"",false),
+                       some("expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter"));
+        }
+        test.equal(backend_trait_message("unrelated","",false),none());
+        for (marker,bound) in [("RvHash`","`hash` bound requires a hashable type"),
+            ("RvInteger`","`integer` bound requires an integer type"),
+            ("RvSigned`","`signed` bound requires a signed integer or float"),
+            ("RvFloat`","`float` bound requires f32 or f64"),
+            ("RvNumber","`number` bound requires an integer or float")] {
+            test.equal(backend_trait_message(marker+suffix,"",false),some("the "+bound));
+        }
+        test.equal(backend_trait_message("RvAdd","",true),some("the `add` bound requires text or numbers"));
+        test.equal(backend_trait_message("RvAdd","",false),some("`+=` expects two text values or two numbers of the same type"));
+        ok(())
+    })
+}
+
+fn test_backend_suggestions() -> result<unit> {
+    trials(|n| {
+        let ty = "T"+int_text(n);
+        let prefix = "the type parameter `rv_"+ty+"`";
+        for (rule,bound) in [("std::cmp::Eq","eq"),("std::cmp::PartialOrd","ord"),("std::marker::Send","send"),
+              ("RvAdd","add"),("rustv_std::RvTextPart","show"),("RvNumber","number"),("RvHash","hash"),
+              ("RvInteger","integer"),("RvSigned","signed"),("RvFloat","float"),("record::Pack","json"),
+              ("std::ops::Sub","number"),("std::ops::Rem<T>","number")] {
+            test.equal(backend_bound(" + "+rule),some(bound));
+            test.equal(backend_fix("","",prefix," + "+rule),
+                       "\n  = declare `"+ty+": "+bound+"` in the function's type parameters");
+        }
+        test.equal(backend_bound("RvAdd"),none());
+        for hint in ["?"," + Unknown","p_","rv_a::x","rv_é"] {
+            test.equal(backend_fix("","",prefix,hint),"");
+        }
+        test.equal(backend_fix("","","type parameter `rv_X"," + RvAdd"),"");
+        test.equal(backend_fix("","","missing"," + RvAdd"),"");
+        test.equal(backend_fix("","","missing","#[derive(PartialEq)]"),"");
+        for id in ["E0282","E0283"] {
+            test.equal(backend_fix(id,"","binding `p_"+ty+"`",": u64"),
+                       "\n  = give `"+ty+"` a concrete type after the binding name");
+            test.equal(backend_fix(id,"","binding `other`",": u64"),"");
+            test.equal(backend_fix(id,"","binding `p_"+ty+"`",""),"");
+        }
+        test.equal(backend_fix("","","`rv_Record`","#[derive(PartialEq)]\n"),
+                   "\n  = add `eq` before the declaration of `Record` to enable equality");
+        test.equal(backend_fix("","Result<T,E>","","?"),
+                   "\n  = add `?` after this expression to propagate an error, or handle both outcomes with `match`");
+        for pre in ["rv_","p_"] {
+            test.equal(backend_fix("","","",pre+"a_"+ty),"\n  = did you mean `a_"+ty+"`?");
+        }
+        ok(())
+    })
+}

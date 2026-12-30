@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Recognize the record interfaces in both runtime configurations.
+fn backend_json_bound(text detail) -> bool {
+    for marker in ["json::Record","record::Pack","record::Unpack","Serialize","Deserialize"] {
+        if text_contains(detail,marker) { return true; }
+    }
+    false
+}
+
+// Resolve a backend trait error in the same order as the language
+// bounds. A handwritten addition expression takes priority over RvAdd.
+fn backend_trait_message(text detail, text word, bool required) -> option<text> {
+    if backend_json_bound(detail) {
+        return some("expected a JSON-compatible type. Use `json struct` for a record or `T: json` for a type parameter");
+    }
+    for (marker,title) in [
+        ("RvHash`","the `hash` bound requires a hashable type"),
+        ("RvInteger`","the `integer` bound requires an integer type"),
+        ("RvSigned`","the `signed` bound requires a signed integer or float"),
+        ("RvFloat`","the `float` bound requires f32 or f64"),
+        ("RvNumber","the `number` bound requires an integer or float")] {
+        if text_contains(detail,marker) { return some(title); }
+    }
+    if word=="RvAdd::rv_plus" { return some("`+` expects two text values or two numbers of the same type"); }
+    if !text_contains(detail,"RvAdd") { return none(); }
+    if required { return some("the `add` bound requires text or numbers"); }
+    some("`+=` expects two text values or two numbers of the same type")
+}
+
+// Select the headline before adding secondary source positions. Labels
+// are still in backend spelling until a rule has chosen to display one.
+fn backend_title(text code, text detail, text word, text label, bool generated, bool required) -> text {
+    let title = backend_label(detail);
+    if code=="E0451" {
+        if text_contains(title,"of struct `Window`") {
+            return "Window has private fields. Create a mutable window with lantern.window and assign its public fields";
+        }
+        if text_contains(title,"of struct `Input`") {
+            return "Input has private fields. Use the input supplied by lantern.run or lantern.sketch";
+        }
+    }
+    if code=="E0308" {
+        if word=="(__key, __value)" { return "a map comprehension needs a (key, value) pair"; }
+        if word=="exit" && generated {
+            if utf8.starts_with(label,"expected `Result<") && text_contains(label,"found `Option<") {
+                return "try result needs a result before ?, found an option";
+            }
+            if utf8.starts_with(label,"expected `Option<") && text_contains(label,"found `Result<") {
+                return "try option needs an option before ?, found a result";
+            }
+            return backend_label(label);
+        }
+    }
+    if let some(rest) = utf8.strip_prefix(title,"the trait bound `") {
+        if let some(ty) = utf8.strip_suffix(rest,": Ord` is not satisfied") {
+            return "expected a totally ordered type, received `"+ty+"`";
+        }
+    }
+    if code=="E0277" {
+        if let some(message) = backend_trait_message(detail,word,required) { return message; }
+    }
+    if code=="E0271" && text_contains(detail,"a future that resolves to") && utf8.starts_with(label,"expected `") {
+        return backend_label(label);
+    }
+    if code=="E0599" && text_contains(detail,"`rv_plus`") {
+        return "`+` expects two text values or two numbers of the same type";
+    }
+    if label=="" { return title; }
+    if code=="E0308" { return backend_label(label); }
+    if label=="unknown field" || label==title { return title; }
+    title+" ("+backend_label(label)+")"
+}
+
+// Show additional locations only for actionable backend spans.
+fn backend_related(text label) -> bool {
+    for prefix in ["expected `","argument #","unexpected argument","previous definition","previous import"] {
+        if utf8.starts_with(label,prefix) { return true; }
+    }
+    false
+}
+
+// A backend suggestion can refer to a fully qualified runtime trait
+// or to a short name. Only known bounds have a RustV spelling.
+fn backend_bound(text fix) -> option<text> {
+    let some(name) = utf8.strip_prefix(fix," + ") else { return none(); };
+    for (native,bound) in [("std::cmp::PartialEq","eq"),("std::cmp::Eq","eq"),
+                ("std::cmp::PartialOrd","ord"),("std::cmp::Ord","ord"),
+                ("std::marker::Send","send"),("std::marker::Sync","send")] {
+        if name==native { return some(bound); }
+    }
+    let short = option_unwrap_or(utf8.strip_prefix(name,"rustv_std::"),name);
+    for (native,bound) in [("RvAdd","add"),("RvTextPart","show"),("RvNumber","number"),
+                ("RvHash","hash"),("RvInteger","integer"),("RvSigned","signed"),("RvFloat","float")] {
+        if short==native { return some(bound); }
+    }
+    if backend_json_bound(name) { return some("json"); }
+    for op in ["Sub","Mul","Div","Rem"] {
+        if utf8.starts_with(name,"std::ops::"+op) { return some("number"); }
+    }
+    none()
+}
+
+// Keep suggestions in source spelling. Never propose a path or a
+// replacement containing punctuation as an identifier.
+fn backend_fix(text code, text label, text detail, text fix) -> text {
+    if utf8.starts_with(fix," + ") {
+        if let ok(rest) = utf8.split_once(detail,"type parameter `rv_") {
+            if let ok(parts) = utf8.split_once(rest[1],"`") {
+                let some(bound) = backend_bound(fix) else { return ""; };
+                return "\n  = declare `"+parts[0]+": "+bound+"` in the function's type parameters";
+            }
+        }
+    }
+    let pieces = text_split(detail,"`");
+    let subject = if list_len(pieces)>1 { pieces[1] } else { "" };
+    if code=="E0282" || code=="E0283" {
+        if utf8.starts_with(fix,": ") {
+            if let some(name) = utf8.strip_prefix(subject,"p_") {
+                return "\n  = give `"+name+"` a concrete type after the binding name";
+            }
+        }
+    }
+    if utf8.starts_with(fix,"#[derive(PartialEq)]") && utf8.starts_with(subject,"rv_") {
+        return "\n  = add `eq` before the declaration of `"+backend_spelling(subject)+"` to enable equality";
+    }
+    if fix=="?" && text_contains(label,"Result<") {
+        return "\n  = add `?` after this expression to propagate an error, or handle both outcomes with `match`";
+    }
+    for prefix in ["rv_","p_"] {
+        if let some(name) = utf8.strip_prefix(fix,prefix) {
+            if name=="" { return ""; }
+            for i in 0..utf8.byte_len(name) {
+                if !word_byte(text_byte_at(name,i)) { return ""; }
+            }
+            return "\n  = did you mean `"+name+"`?";
+        }
+    }
+    ""
+}

@@ -1416,6 +1416,13 @@ diagnostics. The reader returns 256 at EOF and slices only at original
 scalar boundaries. Run `python3 tools/contracts.py compiler.backend_excerpts`
 and `python3 tests/stages/source_diagnostics.py`.
 
+`compiler/backend_messages.rv` selects backend error headlines, related
+locations and suggested edits. `bootstrap/diagnostics.rs` extracts JSON,
+checks source locations and retains the seed rules. Compare both SDK
+modes because generated JSON record traits and private engine fields
+can differ. Run `python3 tools/contracts.py compiler.backend_messages`
+and `python3 tests/stages/detailed_errors.py`.
+
 The bundled Linux driver also uses `compiler/driver_receipts.rv` for
 reuse exclusions, asset deferral and the versioned input order. Only
 the bundled build uses these rules. The adapter in `bootstrap/build_reuse.rs`
