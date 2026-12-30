@@ -692,10 +692,6 @@ def build(work, root, driver, suite, timeout, env, measured):
             if file in SOURCES[name]:
                 continue  # Lower this one with source probes below.
             code = lower(source)
-            if file == "json_source_host.rs":
-                # The scanner subset excludes the storage session policies.
-                code = code.replace("pub(super) use crate::storage::{rv_assigned, rv_disk_host, "
-                                    "rv_locked, rv_session_backed};", "")
             (work / file).write_text(code, encoding="utf-8")
         api = lower(JSON_API)
         # Keep the record selector and both typed includes. The snapshot,

@@ -3,7 +3,10 @@ use rust native;
 // Keep the scanner and public value type identical in compiled WebAssembly,
 // standalone commands and the native SDK.
 mod json_scan {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_source_host.rs"));
+    mod host {
+    pub(super) use crate::storage::{rv_assigned, rv_disk_host, rv_locked, rv_session_backed};
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/json_source_host.rs"));
+    }
     include!(concat!(env!("RUSTV_CORE_DIR"), "/json_scan.rs"));
 }
 

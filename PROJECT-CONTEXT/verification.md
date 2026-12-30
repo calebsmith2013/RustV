@@ -231,6 +231,11 @@ toolchain. An earlier native build can hide a missing prerequisite.
 
 ## Check native record profiles
 
+The `stdlib.json_serde` trials check borrowed strings, byte strings,
+keys and raw spans against the caller's actual addresses. Keep the
+original whitespace, escapes and number spelling for `RawValue`. Check
+the installed host interface with `make check-serde-sdk`.
+
 Run `python3 tools/contracts.py stdlib.integer_digits stdlib.integer_text stdlib.json_serde --stage 2 --sdk-coverage`
 to check the decimal kernel, all native integer widths and Serde's
 JSON adapter. Run with direct records to exercise the test-only Cargo

@@ -18,6 +18,9 @@ pub(crate) use record::{read_pages, write_message};
 #[cfg(feature = "serde-records")]
 #[path = "json_input.rs"]
 mod input;
+#[cfg(feature = "serde-records")]
+#[doc(hidden)]
+pub use input::read_borrowed;
 #[cfg(all(feature = "full", feature = "serde-records"))]
 pub(crate) use input::read_pages;
 

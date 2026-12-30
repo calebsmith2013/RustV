@@ -186,6 +186,10 @@ async fn writers(PathBuf file) {
 // Nested collection fields cross both host adapters. Keep the sorted
 // keys, set semantics and the box's single value on the wire.
 fn collections() {
+    let src = br#"  [ 1.00, -0, "\u0061" ]  "#;
+    let token: &RawValue = rustv_modules::json::read_borrowed(src).unwrap();
+    assert_eq!(token.get().as_bytes(),&src[2..src.len()-2]);
+    assert_eq!(token.get().as_ptr(),src[2..].as_ptr());
     use rustv_std::{RvBox, RvList, RvMap, RvSet};
     type Items = RvList<RvMap<text, RvBox<RvSet<u32>>>>;
     let raw = br#"[{"labels":[9,3,9],"flags":[1]},[["key",[4,3]]]]"#;

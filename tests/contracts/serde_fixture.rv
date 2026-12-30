@@ -10,7 +10,7 @@ mod csv_format {
     }
 }
 mod json_scan {
-    include!("json_source_host.rs");
+    mod host { include!("json_source_host.rs"); }
     include!("json_scan.rs");
 }
 #[path = "json_records.rs"]
@@ -292,9 +292,49 @@ mod host {
         ok(())
     }
 
+    // Verify that each borrowed field points into the caller's slice,
+    // even when equal text occurs elsewhere in the input.
+    fn borrowed(int n) -> result<(),text> {
+        use serde_json::value::RawValue;
+        #[derive(Deserialize)]
+        struct View<'a> {
+            &'a str label,
+            &'a [u8] bytes,
+            #[serde(borrow)]
+            &'a RawValue raw,
+            #[serde(borrow)]
+            BTreeMap<&'a str, &'a str> pairs,
+            text escaped,
+        }
+        let label = format!("雪-{n}");
+        let raw = format!(r#"[ 1.00, -0, {{"v": "{label}"}} ]"#);
+        let doc = format!(r#"  {{"label":"{label}", "bytes":"ABC","raw": {raw} ,
+                              "pairs":{{"source":"{label}"}},"escaped":"a\\b"}}  "#);
+        let view: View<'_> = json::read_borrowed(doc.as_bytes())?;
+        assert_eq!(view.label,label);
+        assert_eq!(view.bytes,b"ABC");
+        assert_eq!(view.raw.get(),raw);
+        assert_eq!(view.escaped,"a\\b");
+        let (key,value) = view.pairs.first_key_value().unwrap();
+        let part = |s: &str| &doc[doc.find(s).unwrap()..][..s.len()];
+        assert!(std::ptr::eq(view.label,part(&label)));
+        assert!(std::ptr::eq(view.bytes,part("ABC").as_bytes()));
+        assert!(std::ptr::eq(view.raw.get(),part(&raw)));
+        assert!(std::ptr::eq(*key,part("source")));
+        assert!(std::ptr::eq(*value,&doc[doc.rfind(&label).unwrap()..][..label.len()]));
+        let owned = json::read_message::<Box<RawValue>>(doc.as_bytes())?;
+        assert_eq!(owned.get(),doc.trim());
+        assert!(json::read_borrowed::<&str>(br#""a\u0062""#).is_err());
+        assert!(json::read_borrowed::<&RawValue>(b"true 0").is_err());
+        assert!(json::read_borrowed::<&RawValue>(b" [1,2").is_err());
+        assert!(json::read_borrowed::<&str>(b"\"\xff\"").is_err());
+        ok(())
+    }
+
     pub async fn rv_serde_visits(int n, text source) -> result<(), text> {
         use de::value::{BorrowedBytesDeserializer, BorrowedStrDeserializer, BytesDeserializer};
         keys(n)?;
+        borrowed(n)?;
         type Names = BTreeMap<option<Name>, bool>;
         let names = json::read_message::<Names>(br#"{"left":true}"#)?;
         let map = json::read_message::<BTreeMap<Key, bool>>(br#"{"Right":true}"#)?;

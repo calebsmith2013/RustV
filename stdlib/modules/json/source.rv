@@ -1,48 +1,45 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Byte snapshots shared by the native and browser SDKs.
-mod host {
-    pub(super) use crate::storage::{rv_assigned, rv_disk_host, rv_locked, rv_session_backed};
-    use std::sync::Arc;
+use std::sync::Arc;
 
-    // Render the original single- or double-precision bit pattern as decimal.
-    pub(super) fn rv_float_digits(int bits, bool single) -> text {
-        crate::csv_format::codec::rv__json_float(bits, single)
-    }
+// Render the original single- or double-precision bit pattern as decimal.
+pub(super) fn rv_float_digits(int bits, bool single) -> text {
+    crate::csv_format::codec::rv__json_float(bits, single)
+}
 
-    // Transfer the input string's bytes to shared scanner storage.
-    pub(super) fn rv_text_data(text input) -> Arc<[u8]> {
-        input.into_bytes().into()
-    }
+// Transfer the input string's bytes to shared scanner storage.
+pub(super) fn rv_text_data(text input) -> Arc<[u8]> {
+    input.into_bytes().into()
+}
 
-    // Return the byte length of the shared input snapshot.
-    pub(super) fn rv_length(Arc<[u8]> data) -> int {
-        len(data) as int
-    }
+// Return the byte length of the shared input snapshot.
+pub(super) fn rv_length(Arc<[u8]> data) -> int {
+    len(data) as int
+}
 
-    // Copy a scanned token between two validated UTF-8 boundaries.
-    pub(super) fn rv_fragment(Arc<[u8]> data, int start, int end) -> text {
-        std::str::from_utf8(&data[start as usize..end as usize])
-            .expect("scanned JSON spans end at text boundaries")
-            .to_owned()
-    }
+// Copy a scanned token between two validated UTF-8 boundaries.
+pub(super) fn rv_fragment(Arc<[u8]> data, int start, int end) -> text {
+    std::str::from_utf8(&data[start as usize..end as usize])
+        .expect("scanned JSON spans end at text boundaries")
+        .to_owned()
+}
 
-    // Allocate the unread tail and next chunk together after checking the total length.
-    pub(super) fn rv_joined(
-        Arc<[u8]> data,
-        int start,
-        Arc<[u8]> chunk,
-    ) -> result<Arc<[u8]>, text> {
-        let tail = &data[start as usize..];
-        let mut out = Vec::new();
-        let size = tail
-            .len()
-            .checked_add(len(chunk))
-            .ok_or("JSON buffer too large")?;
-        out.try_reserve_exact(size)
-            .map_err(|_| "JSON buffer too large")?;
-        out.extend_from_slice(tail);
-        out.extend_from_slice(&chunk);
-        ok(out.into())
-    }
+// Allocate the unread tail and next chunk together after checking the total length.
+pub(super) fn rv_joined(
+    Arc<[u8]> data,
+    int start,
+    Arc<[u8]> chunk,
+) -> result<Arc<[u8]>, text> {
+    let tail = &data[start as usize..];
+    let mut out = Vec::new();
+    let size = tail
+        .len()
+        .checked_add(len(chunk))
+        .ok_or("JSON buffer too large")?;
+    out.try_reserve_exact(size)
+        .map_err(|_| "JSON buffer too large")?;
+    out.extend_from_slice(tail);
+    out.extend_from_slice(&chunk);
+    ok(out.into())
 }

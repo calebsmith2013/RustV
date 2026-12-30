@@ -57,6 +57,13 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 
 ## Optional JSON host
 
+`stdlib/modules/json/input.rv` keeps the caller's slice separate from
+the scanner snapshot. The Serde reader may lend the original bytes for an
+unescaped string, key or raw token. Escaped fields use the decoded value.
+Views cannot borrow from the temporary page buffer. The shared byte
+callbacks in `source.rv` also build in isolation. Only `adapter.rv` brings
+in the SDK's storage functions.
+
 The optional Serde host uses `core/json/integer_digits.rv` and
 `stdlib/integer_text/lib.rv` for decimal integers. Split a 128-bit
 magnitude into two RustV words. Carry across the lower word in halves

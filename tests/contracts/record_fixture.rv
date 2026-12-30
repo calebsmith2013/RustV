@@ -10,7 +10,7 @@ mod csv_format {
     }
 }
 mod json_scan {
-    include!("json_source_host.rs");
+    mod host { include!("json_source_host.rs"); }
     include!("json_scan.rs");
 }
 #[path = "json_records.rs"]

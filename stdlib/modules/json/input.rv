@@ -54,10 +54,39 @@ use super::pages;
 use std::io::BufRead;
 
 pub(super) struct Reader<'r> {
+    option<&'r [u8]> original,
     option<pages::Pages<'r>> pages,
     pub(super) rv::rv__Source src,
     pub(super) int at,
     pub(super) int depth,
+}
+
+// Keep the caller's allocation alive for borrowed strings and raw
+// values. The scanner owns a separate snapshot for its checked cursors.
+pub fn read_borrowed<'de, T: serde::Deserialize<'de>>(&'de [u8] bytes) -> result<T, text> {
+    let src = rv::rv__range_source(bytes.into(),0,bytes.len() as int,false);
+    let at = rv::rv__skip(src.clone(),0);
+    let mut reader = Reader::new(src,at);
+    reader.original = some(bytes);
+    let value = T::deserialize(&mut reader).map_err(|cause| {
+        if cause.located {
+            cause.detail
+        } else {
+            rv::rv__problem(reader.src.clone(),unwrap_or(cause.at,reader.at),cause.detail)
+        }
+    })?;
+    rv::rv__complete(reader.src,reader.at)?;
+    ok(value)
+}
+
+impl<'r> Reader<'r> {
+    // A decoded string is borrowable only if its spelling is unchanged.
+    // The scanner has already checked the quotes and UTF-8 boundaries.
+    fn spelling(&self, int start, int end, &str decoded) -> option<&'r str> {
+        let raw = self.original?.get(start as usize+1..end as usize-1)?;
+        if raw!=decoded.as_bytes() { return none(); }
+        std::str::from_utf8(raw).ok()
+    }
 }
 
 impl Reader<'_> {
@@ -67,6 +96,7 @@ impl Reader<'_> {
             src,
             at,
             depth: 0,
+            original: none(),
             pages: none(),
         }
     }
@@ -161,7 +191,7 @@ impl Items<'_, '_> {
     }
 }
 
-impl<'de> SeqAccess<'de> for Items<'_, '_> {
+impl<'de> SeqAccess<'de> for Items<'_, 'de> {
     type Error = Error;
 
     // Decode the next array element unless the array has ended.
@@ -176,7 +206,7 @@ impl<'de> SeqAccess<'de> for Items<'_, '_> {
     }
 }
 
-impl<'de> MapAccess<'de> for Items<'_, '_> {
+impl<'de> MapAccess<'de> for Items<'_, 'de> {
     type Error = Error;
 
     // Read the next object key for the requested key type.
@@ -191,6 +221,7 @@ impl<'de> MapAccess<'de> for Items<'_, '_> {
         let (next, name) = rv::rv__typed_key(self.reader.src.clone(), first)?;
         self.reader.at = next;
         seed.deserialize(Field {
+            original: self.reader.spelling(first,next,&name),
             name: name.into(),
             range: some((&self.reader.src, first + 1, next - 1)),
         })
@@ -232,7 +263,7 @@ impl Reader<'_> {
     }
 }
 
-impl Field<'_> {
+impl Field<'_, '_> {
     // Parse a wide integer from an object key.
     fn wide<T: std::str::FromStr>(self) -> result<T, Error> {
         let (_, value) = match self.range {
@@ -259,7 +290,7 @@ macro_rules! wide_integers {
     };
 }
 
-impl<'de> Deserializer<'de> for &mut Reader<'_> {
+impl<'de> Deserializer<'de> for &mut Reader<'de> {
     type Error = Error;
 
     // Dispatch the current JSON token to the matching visitor method.
@@ -284,6 +315,7 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
                 ok(value)
             }
             _ => {
+                let first = self.at;
                 let (end, item) = rv::rv__typed_item(self.src.clone(), self.at)?;
                 self.at = end;
                 match item.p_node {
@@ -292,7 +324,10 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
                     Node::v_Unsigned(v) => visitor.visit_u64(v),
                     Node::v_Negative(v) => visitor.visit_i64(v),
                     Node::v_Real(v) => visitor.visit_f64(v),
-                    Node::v_String(v) => visitor.visit_string(v),
+                    Node::v_String(v) => match self.spelling(first,end,&v) {
+                        some(value) => visitor.visit_borrowed_str(value),
+                        none() => visitor.visit_string(v),
+                    },
                     _ => unreachable!("containers have a separate visitor"),
                 }
             }
@@ -335,9 +370,17 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
         &'static str name,
         V visitor,
     ) -> result<V::Value, Error> {
-        // Native callers can request an owned RawValue. Retain the exact
-        // source bytes of that field, preserving spaces and numeric text.
-        if is_some(self.pages) && name == "$serde_json::private::RawValue" {
+        // Preserve the exact token, including whitespace inside a
+        // container. Only a fixed, caller-owned slice can be borrowed.
+        if name == "$serde_json::private::RawValue" {
+            if let some(bytes) = self.original {
+                let start = self.at;
+                self.at = rv::rv__typed_ignore(self.src.clone(),start)?;
+                let raw = std::str::from_utf8(&bytes[start as usize..self.at as usize])
+                    .map_err(|issue| issue.to_string())?;
+                let value = de::value::BorrowedStrDeserializer::<Error>::new(raw);
+                return visitor.visit_map(de::value::MapDeserializer::new(std::iter::once((name,value))));
+            }
             let mut raw = Vec::new();
             self.walk(some(&mut raw))?;
             let text = String::from_utf8(raw).map_err(|e| e.to_string())?;
@@ -376,7 +419,7 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
     }
 }
 
-impl<'de> EnumAccess<'de> for &mut Reader<'_> {
+impl<'de> EnumAccess<'de> for &mut Reader<'de> {
     type Error = Error;
     type Variant = Self;
     // Read the tag and move past the colon to the payload.
@@ -388,7 +431,7 @@ impl<'de> EnumAccess<'de> for &mut Reader<'_> {
     }
 }
 
-impl<'de> VariantAccess<'de> for &mut Reader<'_> {
+impl<'de> VariantAccess<'de> for &mut Reader<'de> {
     type Error = Error;
     // Require a unit payload at the current cursor.
     fn unit_variant(self) -> result<(), Error> {
@@ -458,12 +501,13 @@ impl<'de> VariantAccess<'de> for Bare {
 
 // Only object keys receive these coercions. A quoted value in a field
 // must still be rejected when a number was requested.
-pub(super) struct Field<'a> {
+pub(super) struct Field<'a, 'de> {
+    option<&'de str> original,
     std::borrow::Cow<'a, str> name,
     option<(&'a rv::rv__Source, int, int)> range,
 }
 
-impl Field<'_> {
+impl Field<'_, '_> {
     // Convert a numeric object key from its source span or tree spelling.
     fn number<'de, V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         let node = match self.range {
@@ -495,10 +539,11 @@ macro_rules! numeric_keys {
     )*};
 }
 
-impl<'de> Deserializer<'de> for Field<'_> {
+impl<'de> Deserializer<'de> for Field<'_, 'de> {
     type Error = Error;
     // Supply a field name as owned or borrowed text.
     fn deserialize_any<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
+        if let some(name) = self.original { return visitor.visit_borrowed_str(name); }
         match self.name {
             std::borrow::Cow::Owned(name) => visitor.visit_string(name),
             std::borrow::Cow::Borrowed(name) => visitor.visit_str(name),
@@ -563,17 +608,18 @@ impl<'de> Deserializer<'de> for Field<'_> {
     }
 }
 
-impl<'a> Field<'a> {
+impl<'a> Field<'a, '_> {
     // Visit a key from a parsed object without copying it.
     pub(super) fn borrowed(&'a str name) -> Self {
         Self {
+            original: none(),
             name: name.into(),
             range: none(),
         }
     }
 }
 
-impl<'de> de::IntoDeserializer<'de, Error> for Field<'_> {
+impl<'de> de::IntoDeserializer<'de, Error> for Field<'_, 'de> {
     type Deserializer = Self;
     // Return the field reader for a map entry.
     fn into_deserializer(self) -> Self {
@@ -624,6 +670,7 @@ pub(crate) fn read_pages<T: serde::de::DeserializeOwned>(
         src: rv::rv__source(String::new()),
         at: 0,
         depth: 0,
+        original: none(),
         pages: some(pages::Pages::new(input)),
     };
     reader.space().map_err(|e| e.detail)?;
