@@ -98,6 +98,13 @@ impl Inputs {
 }
 
 impl Model {
+    fn input_declared(&self, name: &str) -> bool {
+        #[cfg(rv_scanner)]
+        { super::super::scanner::rv_catalog_declared(self.catalog().clone(), name.into()) }
+        #[cfg(not(rv_scanner))]
+        { self.records.contains_key(name) || self.enums.contains(name) }
+    }
+
     fn input_hint(
         &self,
         graph: &Graph,
@@ -127,7 +134,7 @@ impl Model {
             } else {
                 format!("rv_{param}")
             }
-        } else if self.records.contains_key(name) || self.enums.contains(name) {
+        } else if self.input_declared(name) {
             format!("rv_{name}")
         } else if name.parse::<u32>().is_ok() {
             return name.to_owned();

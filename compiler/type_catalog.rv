@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep declaration order within each constructor and expose sorted names
+// for diagnostics. An alias can point to a later declaration in another file.
+use std text as utf8;
+struct TypeCatalog(map<text,(text,list<text>)> records, set<text> enums,
+                   map<text,list<text>> variants, map<text,(int,TypeShape)> aliases,
+                   map<text,int> labels);
+enum TypeEntry { Record(text,list<text>), Enumeration, Variant(list<text>), Alias(int,TypeShape) }
+
+fn type_catalog() -> TypeCatalog {
+    TypeCatalog(map<text,(text,list<text>)>(),set<text>(),map<text,list<text>>(),
+                map<text,(int,TypeShape)>(),map<text,int>())
+}
+
+// Count labels across records only. Replacing a header must remove the
+// old labels without hiding a name shared by another record.
+fn register_type(mut TypeCatalog catalog, text name, TypeEntry entry) -> TypeCatalog {
+    match entry {
+        TypeEntry::Record(target,labels) {
+            if let some((prior,old)) = map_take(catalog.records,name) {
+                for label in old {
+                    let some(field) = utf8.strip_prefix(label,"p_") else { continue; };
+                    let count = option_unwrap_or(map_take(catalog.labels,field),0);
+                    if count>1 { put(catalog.labels,field,count-1); }
+                }
+            }
+            for label in labels {
+                let some(field) = utf8.strip_prefix(label,"p_") else { continue; };
+                let count = option_unwrap_or(map_get(catalog.labels,field),0);
+                put(catalog.labels,field,count+1);
+            }
+            put(catalog.records,name,(target,labels));
+        }
+        TypeEntry::Enumeration { set_insert(catalog.enums,name); }
+        TypeEntry::Variant(labels) { put(catalog.variants,name,labels); }
+        TypeEntry::Alias(arity,body) { put(catalog.aliases,name,(arity,body)); }
+    }
+    catalog
+}
+
+fn catalog_declared(TypeCatalog catalog, text name) -> bool {
+    map_contains(catalog.records,name) || set_contains(catalog.enums,name)
+}
+
+fn catalog_source(TypeCatalog catalog, text name) -> InstanceSource {
+    if let some((arity,body)) = map_get(catalog.aliases,name) {
+        return InstanceSource::Alias(arity,body);
+    }
+    if catalog_declared(catalog,name) { return InstanceSource::Record; }
+    InstanceSource::Unknown
+}
+
+// Variants and record fields are checked separately at their own spans.
+fn catalog_owner_problem(TypeCatalog catalog, text target, bool variant) -> option<text> {
+    constructor_problem(target,variant,
+        |name| catalog_declared(catalog,name) || map_contains(catalog.aliases,name),
+        |enumeration| if enumeration { set_values(catalog.enums) } else { map_keys(catalog.records) },
+        |name,choices| spelling_unknown("type",name,choices))
+}

@@ -68,3 +68,44 @@ fn test_constructor_diagnostics() -> result<unit> {
         ok(())
     })
 }
+
+fn test_type_catalog() -> result<unit> {
+    trials(|n| {
+        let name = "Row"+int_text(n);
+        let target = "rv_"+name;
+        let body = TypeShape::Named(name,[TypeShape::Parameter(0)]);
+        let mut catalog = type_catalog();
+        catalog=register_type(catalog,"View",TypeEntry::Alias(1,body));
+        let InstanceSource::Alias(arity,shape) = catalog_source(catalog,"View")
+            else { return err("lost forward alias"); };
+        test.equal((arity,shape),(1,body));
+        let InstanceSource::Unknown = catalog_source(catalog,name)
+            else { return err("invented record"); };
+        catalog=register_type(catalog,name,TypeEntry::Record(target,["p_id","p_old","hidden"]));
+        catalog=register_type(catalog,"Point",TypeEntry::Record("rv_Point",["p_id","p_x"]));
+        catalog=register_type(catalog,"Choice",TypeEntry::Enumeration);
+        catalog=register_type(catalog,"rv_Choice::v_Left",TypeEntry::Variant(["p_left"]));
+        test.expect(catalog_declared(catalog,name) && catalog_declared(catalog,"Choice"),"type owners");
+        test.expect(!catalog_declared(catalog,"View"),"alias treated as nominal type");
+        let InstanceSource::Record = catalog_source(catalog,"Choice")
+            else { return err("lost enum"); };
+        test.equal(map_get(catalog.labels,"id"),some(2));
+        test.equal(map_get(catalog.labels,"old"),some(1));
+        test.equal(map_get(catalog.labels,"left"),none::<int>());
+        let saved = catalog;
+        catalog=register_type(catalog,name,TypeEntry::Record(target,["p_y","p_z"]));
+        test.equal(map_get(saved.labels,"id"),some(2));
+        test.equal(map_get(catalog.labels,"id"),some(1));
+        test.equal(map_get(catalog.labels,"old"),none::<int>());
+        test.equal(map_get(catalog.records,name),some((target,["p_y","p_z"])));
+        test.equal(map_get(catalog.variants,"rv_Choice::v_Left"),some(["p_left"]));
+        test.equal(catalog_owner_problem(catalog,target,false),none::<text>());
+        test.equal(catalog_owner_problem(catalog,"rv_View",false),none::<text>());
+        test.equal(catalog_owner_problem(catalog,"rv_Choice",true),none::<text>());
+        test.equal(catalog_owner_problem(catalog,"rv_Pont",false),
+                   some(spelling_unknown("type","Pont",["Point"])));
+        test.equal(catalog_owner_problem(catalog,"rv_Choce",true),
+                   some(spelling_unknown("type","Choce",["Choice"])));
+        ok(())
+    })
+}

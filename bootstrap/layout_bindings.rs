@@ -32,7 +32,7 @@ impl Types {
         let declarations = sites.iter().map(|site| site.declaration.clone()).collect();
         let (id, message) = rv_layout_problem(
             RvList::new(declarations),
-            |name| self.model.aliases.get(&name).map(|(_, shape)| shape.clone()),
+            |name| self.model.catalog().p_aliases.as_map().get(&name).map(|(_, shape)| shape.clone()),
             |target| self.model.functions.get(&target).map(|header| RvList::new(header.params.clone())),
         )?;
         let site = &sites[id as usize];

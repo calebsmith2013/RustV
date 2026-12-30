@@ -4,6 +4,8 @@
 //! discovering all declaration headers. Leave unknown host types opaque.
 use super::inference::{Definition, Graph, Id, Projection, UNKNOWN};
 use super::signatures;
+#[cfg(rv_scanner)]
+use super::scanner::{rv_TypeCatalog as Catalog, rv_TypeEntry as Entry, RvList};
 use super::obligations::{bounds, Rules};
 use std::collections::{HashMap, HashSet};
 
@@ -309,7 +311,7 @@ impl Shape {
         use super::scanner::{rv_instantiate_type, rv_InstanceStep as Step};
         rv_instantiate_type(
             self.clone(), parameters.len() as u64, |i| parameters[i as usize],
-            |name| model.instance_source(&name),
+            |name| model.instance_source(name),
             |step| match step {
                 Step::v_Atom(name) => graph.atom(&name),
                 Step::v_Fresh => graph.fresh(),
@@ -368,7 +370,7 @@ impl Shape {
         if graph.expansion_limit.is_some() { return UNKNOWN; }
         let expanded = rv_expand_alias(
             self.clone(), RvList::new(parameters.to_vec()), 65_536,
-            |name| model.instance_source(&name),
+            |name| model.instance_source(name),
             |action| match action {
                 Action::v_Atom(name) => Some(graph.atom(&name)),
                 Action::v_Fresh => Some(graph.fresh()),
@@ -486,25 +488,38 @@ struct Model {
     associated: HashMap<String, std::collections::BTreeMap<String, Vec<String>>>,
     implementations: HashMap<String, HashMap<String, trait_types::Instance>>,
     functions: HashMap<String, Declared>,
+    #[cfg(rv_scanner)]
+    catalog: Option<Catalog>,
+    #[cfg(not(rv_scanner))]
     records: HashMap<String, (String, Vec<String>)>,
+    #[cfg(not(rv_scanner))]
     enums: HashSet<String>,
+    #[cfg(not(rv_scanner))]
     variants: HashMap<String, Vec<String>>,
+    #[cfg(not(rv_scanner))]
     aliases: HashMap<String, (usize, Shape)>,
     type_bounds: HashMap<String, (Definition, Vec<(usize, String)>)>,
     constrained_aliases: std::cell::OnceCell<HashSet<String>>,
 }
 
 impl Model {
+    // Hand the tables back to RustV by value. Each header edit has a
+    // single owner, even for a file with many thousands of definitions.
     #[cfg(rv_scanner)]
-    fn instance_source(&self, name: &str) -> super::scanner::rv_InstanceSource {
-        use super::scanner::rv_InstanceSource as Source;
-        if let Some((arity, shape)) = self.aliases.get(name) {
-            Source::v_Alias(*arity as u64, shape.clone())
-        } else if self.records.contains_key(name) || self.enums.contains(name) {
-            Source::v_Record
-        } else {
-            Source::v_Unknown
-        }
+    fn register(&mut self, name: String, entry: Entry) {
+        let catalog = self.catalog.take().unwrap_or_else(super::scanner::rv_type_catalog);
+        self.catalog = Some(super::scanner::rv_register_type(catalog, name, entry));
+    }
+
+    #[cfg(rv_scanner)]
+    fn catalog(&self) -> &Catalog {
+        static EMPTY: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+        self.catalog.as_ref().unwrap_or_else(|| EMPTY.get_or_init(super::scanner::rv_type_catalog))
+    }
+
+    #[cfg(rv_scanner)]
+    fn instance_source(&self, name: String) -> super::scanner::rv_InstanceSource {
+        super::scanner::rv_catalog_source(self.catalog().clone(), name)
     }
 
     #[cfg(rv_scanner)]
@@ -512,9 +527,10 @@ impl Model {
         use super::scanner::{rv_field_access, rv_field_label, rv_unavailable_field, rv_FieldAccess as Access};
         let Some((name, parameters)) = graph.parts(id) else { return UNKNOWN };
         let parameter = graph.parameter_name(id);
-        let record = self.records.get(name).filter(|_| parameter.is_none());
+        let record = self.catalog().p_records.as_map().get(name).filter(|_| parameter.is_none());
         let standard = if record.is_none() && parameter.is_none() { standard::fields(name) } else { None };
         let access = if let Some((_, labels)) = record {
+            let labels = labels.as_slice();
             rv_field_access(
                 name.into(), field.into(), true, labels.len() as u64,
                 |i| labels[i as usize] == field, |i| labels[i as usize].clone(),
@@ -529,7 +545,7 @@ impl Model {
             )
         } else {
             if let Some(message) = rv_unavailable_field(
-                parameter.unwrap_or(name).into(), field.into(), parameter.is_some(), self.enums.contains(name),
+                parameter.unwrap_or(name).into(), field.into(), parameter.is_some(), self.catalog().p_enums.as_set().contains(name),
             ) {
                 graph.note(pos, "E0609", message);
             }
@@ -916,13 +932,12 @@ impl Types {
 
     pub fn alias(&mut self, name: &str, parameters: &[String], target: &[String]) {
         let names: Vec<_> = parameters.iter().map(String::as_str).collect();
-        self.model.aliases.insert(
-            name.to_owned(),
-            (
-                names.len(),
-                Shape::read(target, &names, Some(&self.imports)),
-            ),
-        );
+        let body = Shape::read(target, &names, Some(&self.imports));
+        self.model.constrained_aliases.take();
+        #[cfg(rv_scanner)]
+        self.model.register(name.into(), Entry::v_Alias(names.len() as u64, body));
+        #[cfg(not(rv_scanner))]
+        self.model.aliases.insert(name.to_owned(), (names.len(), body));
     }
 
     pub fn records(&mut self) -> &mut super::record_rules::Records { &mut self.model.fields }
@@ -969,7 +984,7 @@ impl Types {
             open as u64, item.len() as u64, |i| item[i as usize].clone(),
         ) else { return; };
         self.declare(&target, item, open, None, definition);
-        self.model.records.insert(name, (target, fields));
+        self.model.register(name, Entry::v_Record(target, RvList::new(fields)));
     }
 
     #[cfg(not(rv_scanner))]
@@ -996,6 +1011,9 @@ impl Types {
     ) {
         let name = &item[1];
         let variables = variables(&item[2..]);
+        #[cfg(rv_scanner)]
+        self.model.register(name.clone(), Entry::v_Enumeration);
+        #[cfg(not(rv_scanner))]
         self.model.enums.insert(name.clone());
         for span in spans {
             #[cfg(rv_scanner)]
@@ -1009,7 +1027,7 @@ impl Types {
                 let params = row.p_parameters.into_vec().into_iter().map(|(first, end)| {
                     Shape::read(&words[first as usize..end as usize], &variables, Some(&self.imports))
                 }).collect();
-                (row.p_target, row.p_labels.into_vec(), params)
+                (row.p_target, row.p_labels, params)
             };
             #[cfg(not(rv_scanner))]
             let (target, fields, params) = {
@@ -1039,6 +1057,9 @@ impl Types {
             let output = super::scanner::rv_declared_record(name.clone(), variables.len() as u64);
             #[cfg(not(rv_scanner))]
             let output = Shape::v_Named(name.clone(), (0..variables.len()).map(Shape::v_Parameter).collect());
+            #[cfg(rv_scanner)]
+            self.model.register(target.clone(), Entry::v_Variant(fields));
+            #[cfg(not(rv_scanner))]
             self.model.variants.insert(target.clone(), fields);
             self.model.functions.insert(
                 target,
@@ -1099,6 +1120,12 @@ impl Types {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn has_field(&self, field: &str) -> bool {
+        self.model.catalog().p_labels.as_map().contains_key(field)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn has_field(&self, field: &str) -> bool {
         let label = format!("p_{field}");
         self.model
@@ -1118,18 +1145,7 @@ impl Types {
     // diagnostics belong on the later variant name.
     #[cfg(rv_scanner)]
     pub fn constructor_owner(&mut self, pos: usize, target: &str, variant: bool) {
-        use super::scanner::{rv_constructor_problem, RvList};
-        let model = &self.model;
-        let issue = rv_constructor_problem(
-            target.into(), variant,
-            |name| model.records.contains_key(&name) || model.enums.contains(&name) || model.aliases.contains_key(&name),
-            |enumeration| RvList::new(if enumeration {
-                model.enums.iter().cloned().collect()
-            } else {
-                model.records.keys().cloned().collect()
-            }),
-            |name, choices| super::spelling::unknown("type", &name, choices.as_slice().iter().map(String::as_str)),
-        );
+        let issue = super::scanner::rv_catalog_owner_problem(self.model.catalog().clone(), target.into(), variant);
         if let Some(detail) = issue { self.graph.note(pos, "E0412", detail); }
     }
 
@@ -1147,6 +1163,15 @@ impl Types {
         self.graph.note(pos, "E0412", super::spelling::unknown("type", name, choices));
     }
 
+    #[cfg(rv_scanner)]
+    pub fn constructor_fields(&self, target: &str) -> Option<&[String]> {
+        let name = target.strip_prefix("rv_")?;
+        let catalog = self.model.catalog();
+        catalog.p_records.as_map().get(name).map(|(_, fields)| fields.as_slice())
+            .or_else(|| catalog.p_variants.as_map().get(target).map(RvList::as_slice))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn constructor_fields(&self, target: &str) -> Option<&[String]> {
         let name = target.strip_prefix("rv_")?;
         self.model
@@ -1359,7 +1384,7 @@ impl Types {
     pub fn may_return_function(&self, target: &str) -> bool {
         self.model.functions.get(target).is_some_and(|header| {
             super::scanner::rv_possible_callback(header.output.clone(), |name| {
-                self.model.records.contains_key(&name) || self.model.enums.contains(&name)
+                super::scanner::rv_catalog_declared(self.model.catalog().clone(), name)
             })
         })
     }

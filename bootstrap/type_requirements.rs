@@ -62,11 +62,12 @@ impl Model {
     // after discovery of every source file. Alias cycles terminate here
     // and are diagnosed by the declaration pass.
     #[cfg(rv_scanner)]
-    fn constrained_alias(&self, name: &str) -> Option<&(usize, Shape)> {
+    fn constrained_alias(&self, name: &str) -> Option<&(u64, Shape)> {
         use super::super::scanner::{rv_constrained_aliases, RvList};
-        let body = self.aliases.get(name)?;
+        let aliases = self.catalog().p_aliases.as_map();
+        let body = aliases.get(name)?;
         let constrained = self.constrained_aliases.get_or_init(|| {
-            let declarations = self.aliases.iter()
+            let declarations = aliases.iter()
                 .map(|(name, (_, shape))| (name.clone(), shape.clone()))
                 .collect();
             rv_constrained_aliases(RvList::new(declarations), |target| !self.requirements(&target).1.is_empty())
@@ -369,11 +370,11 @@ impl Types {
 
     #[cfg(rv_scanner)]
     fn check_alias_use(
-        graph: &mut super::Graph, model: &Model, site: usize, arity: usize,
+        graph: &mut super::Graph, model: &Model, site: usize, arity: u64,
         body: &Shape, args: RvList<Id>, positions: RvList<u64>,
     ) {
         use super::super::scanner::{rv_alias_checks, rv_alias_slots};
-        let Some(slots) = rv_alias_slots(arity as u64, args, positions.clone(), |pos, id| {
+        let Some(slots) = rv_alias_slots(arity, args, positions.clone(), |pos, id| {
             let slot = graph.fresh();
             graph.expect(pos as usize, slot, id);
             slot
