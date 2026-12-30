@@ -181,9 +181,12 @@ input at EOF to the regular scanner. Both readers use this path.
 `core/json/json_numbers.rv` parses typed 128-bit integers and numeric
 object keys with `_json_wide`. Check the full token before the range,
 then combine the two words in `stdlib/modules/json/input.rv` at the
-visitor boundary. Test with
-`python3 tools/contracts.py stdlib.json_serde --stage 2`. Include negative zero, carries out of the low word, signed
-endpoints and a key split across pages.
+visitor boundary. Run
+`python3 tools/contracts.py stdlib.state_files stdlib.json_serde --stage 2`.
+The direct tests in `tests/contracts/stdlib/state_files.rv` check both
+words, key error precedence and visitor positions. Keep the adapter
+tests for a key split across pages. The optional Serde build runs outside
+the default SDK probes.
 
 `stdlib/modules/json/input.rv` keeps the caller's slice separate from
 the scanner snapshot. The Serde reader may lend the original bytes for an

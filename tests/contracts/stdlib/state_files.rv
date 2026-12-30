@@ -1099,6 +1099,43 @@ fn test_binding_numbers() -> result<unit> {
     })
 }
 
+// Check the two words on the RustV side of the visitor boundary. A
+// dynamic JSON value would already have lost precision for these inputs.
+fn test_binding_wide() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n);
+        let limit = text.byte_len(digits) + 1;
+        let key = _source("\""+digits+"\"");
+        test.equal(_json_wide(key,1,some(limit),false)?,(limit,0,n));
+        let negative = _source("-"+digits+",");
+        let high = if n==0 { 0 } else { _LAST };
+        let low = if n==0 { 0 } else { _LAST-(n-1) };
+        test.equal(_json_wide(negative,0,none(),true)?,(limit,high,low));
+        test.equal(_json_wide(negative,0,none(),false),err(_problem(negative,limit,"number out of range")));
+
+        let sign = 0x8000000000000000;
+        let max = "340282366920938463463374607431768211455";
+        let overflow = "340282366920938463463374607431768211456";
+        let above = "170141183460469231731687303715884105728";
+        test.equal(_json_wide(_source(max),0,none(),false)?,(39,_LAST,_LAST));
+        test.equal(_json_wide(_source("18446744073709551616"),0,none(),true)?,(20,1,0));
+        test.equal(_json_wide(_source("-18446744073709551616"),0,none(),true)?,(21,_LAST,0));
+        test.equal(_json_wide(_source("-"+above),0,none(),true)?,(40,sign,0));
+        test.equal(_json_wide(_source("170141183460469231731687303715884105727"),0,none(),true)?,
+                   (39,sign-1,_LAST));
+        for raw in [above,"-170141183460469231731687303715884105729","-"+max] {
+            test.expect(is_err(_json_wide(_source(raw),0,none(),true)),"signed overflow");
+        }
+        for raw in [overflow,max+"0",digits+".0",digits+"e0"] {
+            test.expect(is_err(_json_wide(_source(raw),0,none(),false)),"unsigned range or syntax");
+        }
+        let bad = _source(overflow+"x");
+        test.equal(_json_wide(bad,0,some(40),false),err(_problem(bad,39,"invalid numeric key")));
+        test.expect(is_err(_json_wide(_source("1e+"),0,none(),false)),"unfinished exponent");
+        ok(())
+    })
+}
+
 fn test_binding_containers() -> result<unit> {
     trials(|n| {
         let (word,quoted) = state_word(n);
@@ -1378,6 +1415,12 @@ fn test_binding_skip_range() -> result<unit> {
 
 fn test_binding_pages() -> result<unit> {
     trials(|n| {
+        // A paged visitor cannot rewind to an opening on a previous page.
+        let at = 2 + n%8192;
+        test.equal(_visitor_position(at,1,true,false,false),1);
+        test.equal(_visitor_position(at,1,true,false,true),at);
+        test.equal(_visitor_position(at,1,false,false,false),at);
+        test.equal(_visitor_position(at,1,false,true,n%2==0),at+1);
         let key = "row" + int_text(n);
         let name = _json_string(key);
         let digits = int_text(n);
