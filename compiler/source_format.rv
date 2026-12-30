@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Format the original source between scanner boundaries. The scanner
+// sees a masked copy of each interpolated literal with the same byte
+// length. Keep its original spelling, including embedded // and quotes.
+use std text as utf8;
+
+fn format_generic(int i, bool adjacent, fn(int) -> text word) -> bool {
+    if i==0 { return false; }
+    let prev=word(i-1);
+    match prev {
+        "array" | "list" | "map" | "set" | "box" | "option" | "result" | "task" | "impl" { return true; }
+        _ {}
+    }
+    if i>=2 {
+        match word(i-2) {
+            "fn" | "struct" | "enum" | "type" { return true; }
+            ":" { if prev==":" { return true; } }
+            _ {}
+        }
+    }
+    let first=text_byte_at(prev,0);
+    adjacent && first>=65 && first<=90
+}
+
+// Inside a type argument list a closing angle belongs to that list.
+// Parentheses in an array length re-enable ordinary shift operators.
+fn format_pair(text first, text second, bool generic) -> option<text> {
+    if first=="-" && second==">" { return some("->"); }
+    if first=="=" && second==">" { return some("=>"); }
+    if first==":" && second==":" { return some("::"); }
+    if !generic {
+        if first==">" && second=="=" { return some(">="); }
+        if first==">" && second==">" { return some(">>"); }
+        if first=="<" && second=="<" { return some("<<"); }
+    }
+    none()
+}
+
+fn format_token(int i, int count, bool generic, bool parameters, fn(int) -> text word,
+                fn(int) -> int start, fn(int) -> int stop, fn(int,int) -> text slice)
+                -> (text,int,int) {
+    let end=stop(i);
+    let first=word(i);
+    if i+1==count { return (first,i,end); }
+    match first {
+        "&" | "|" | "^" | "<" | ">" | ":" | "-" | "=" {}
+        _ { return (first,i,end); }
+    }
+    let second=word(i+1);
+    if !generic && !parameters {
+        let third=if i+2<count { word(i+2) } else { "" };
+        if let some((_,width))=bit_update(operator_chars(first),operator_chars(second),operator_chars(third)) {
+            // The scanner splits <<= into < and <=. Joining three
+            // separated tokens would change the input token stream.
+            if (first!="<" || width==2) && utf8.trim(slice(end,start(i+1)))=="" {
+                if width==2 { return (first+second,i+1,stop(i+1)); }
+                if utf8.trim(slice(stop(i+1),start(i+2)))=="" {
+                    return (first+second+third,i+2,stop(i+2));
+                }
+            }
+        }
+    }
+    if let some(pair)=format_pair(first,second,generic) {
+        if utf8.trim(slice(end,start(i+1)))=="" { return (pair,i+1,start(i+1)+1); }
+    }
+    (first,i,end)
+}
+
+// The compact record-pattern spelling has a byte budget. Stop on the
+// first brace or newline, even in a comment, as in the bootstrap.
+fn format_inline(int stop, fn(int) -> int read) -> bool {
+    for i in 0..96 {
+        let c=read(stop+i);
+        if c==125 { return true; }
+        if c==123 || c==10 || c==256 { return false; }
+    }
+    false
+}
+
+fn format_space(text prev, text word, bool adjacent) -> bool {
+    if prev=="," && word==".." { return true; }
+    match word {
+        ")" | "]" | "," | ";" | "?" | "." | ".." | "..=" | ":" { return false; }
+        _ {}
+    }
+    match prev {
+        "(" | "[" | "." | ".." | "..=" | "!" | "~" { return false; }
+        ":" { if word=="{" { return false; } }
+        "f" | "hex" | "b" { if adjacent && text_byte_at(word,0)==34 { return false; } }
+        _ {}
+    }
+    if word=="(" || word=="[" {
+        match prev {
+            "if" | "while" | "for" | "return" | "break" | "in" | "match" | "let" | "mut" |
+            "=" | "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | ">" | ">=" | "<=" |
+            "<<" | ">>" | "&=" | "|=" | "^=" | "<<=" | ">>=" | "&&" | "||" | "," |
+            ":" | "=>" | "->" | "else" | "spawn" | "|" { return true; }
+            _ { return false; }
+        }
+    }
+    true
+}
+
+fn format_prefix(text prev) -> bool {
+    match prev {
+        "" | "=" | "(" | "[" | "{" | "," | "return" | "=>" | "+" | "-" | "*" | "/" |
+        "==" | "!=" | ">" | "<" | ">=" | "<=" | "<<" | ">>" | "&=" | "|=" | "^=" | "<<=" | ">>=" { true }
+        _ { false }
+    }
+}
+
+fn format_break(text prev, text word, bool parameters, text parent, bool fields) -> bool {
+    if prev==";" { return parent!="["; }
+    if prev=="{" { return !fields; }
+    if prev!="}" || (parameters && word=="|") { return false; }
+    match word {
+        "else" | "as" | "{" | ";" | "," | "." | "?" | ":" | "::" | "+" | "-" | "*" | "/" { false }
+        _ { true }
+    }
+}
+
+fn format_wrap(text prev, text word, text parent, bool multiline) -> bool {
+    if (parent=="(" || parent=="[") && !multiline { return true; }
+    if word=="." || word=="&&" || word=="||" { return true; }
+    match prev {
+        "=" | "+" | "-" | "*" | "/" | "%" | "&&" | "||" | "=>" { true }
+        _ { false }
+    }
+}
+
+fn format_line(bool blank, int indent, text line) -> text {
+    let before=if blank { "\n" } else { "" };
+    before+utf8.repeat("    ",indent)+utf8.trim_end(line)+"\n"
+}
+
+// Emit a line once. Defer an empty row until another line is ready, so
+// leading and trailing blank lines never require copying the output.
+fn format_document(text source, int count, fn(int) -> int start,
+                   fn(int) -> text word, fn(int) -> int end) -> result<text> {
+    let mut out="";
+    let mut line="";
+    let mut filled=false;
+    let mut written=false;
+    let mut blank=false;
+    let mut indent=0;
+    let mut margin=0;
+    let mut previous=0;
+    let mut prev="";
+    let mut tight=false;
+    let mut types=list<int>();
+    let mut parameters=false;
+    let mut after_type=false;
+    let mut stack=list<(text,bool,bool)>();
+    let mut i=0;
+    while i<=count {
+        let pos=start(i);
+        let adjacent=previous==pos;
+        // A gap contains only whitespace and comments. Retain the
+        // comment's line association, including after a closing brace.
+        if !adjacent && !(pos==previous+1 && text_byte_at(source,previous)==32) {
+            // A slash in scanner trivia starts a comment. All other
+            // bytes before it are whitespace, including Unicode spaces.
+            let mut j=previous;
+            while j<pos {
+                let c=text_byte_at(source,j);
+                if c==47 {
+                    let begin=j;
+                    while j<pos && text_byte_at(source,j)!=10 { j+=1; }
+                    let comment=source[begin..j];
+                    if filled { text_append(line,"  "); }
+                    else { margin=indent; }
+                    text_append(line,comment);
+                    filled=true;
+                    continue;
+                }
+                j+=1;
+                if c==10 {
+                    if filled {
+                        text_append(out,format_line(blank,margin,line));
+                        written=true;
+                        line="";
+                        filled=false;
+                        blank=false;
+                    } else { blank=written; }
+                }
+            }
+        }
+        if i==count { break; }
+        let generic=list_last(types)==some(list_len(stack));
+        let (token,last,stop)=format_token(i,count,generic,parameters,word,start,
+            end,|a,b| source[a..b]);
+        let closer=token=="}" || token==")" || token=="]";
+        let inline=token=="{" && prev=="::" && format_inline(stop,|j| text_byte_at(source,j));
+        let mut end_fields=false;
+        let mut newline=false;
+        if closer {
+            let some((open,multi,fields))=list_pop(stack) else { return err("unmatched closing delimiter"); };
+            if (open=="{" && token!="}") || (open=="(" && token!=")") || (open=="[" && token!="]") {
+                return err("mismatched delimiters");
+            }
+            if fields { end_fields=true; }
+            else if open=="{" || multi {
+                newline=multi || prev!="{";
+                indent-=1;
+            }
+        } else if filled && (prev==";" || prev=="{" || prev=="}") {
+            let (parent,_,fields)=option_unwrap_or(list_last(stack),("",false,false));
+            newline=format_break(prev,token,parameters,parent,fields);
+        }
+        if newline && filled {
+            text_append(out,format_line(blank,margin,line));
+            written=true;
+            blank=false;
+            line="";
+            filled=false;
+        }
+        let opens=token=="<" && format_generic(i,adjacent,word);
+        let closes=token==">" && prev!="-" && generic;
+        if opens { push(types,list_len(stack)); }
+        if closes { list_pop(types); }
+        let prefix=token=="-" && format_prefix(prev);
+        let close_pipe=parameters && token=="|";
+        let open_pipe=!parameters && token=="|" && match prev {
+            "(" | "=" | "," | ":" | "return" | "[" | "{" | "|" | "||" { true }
+            _ { false }
+        };
+        if close_pipe || open_pipe { parameters=open_pipe; }
+        if filled {
+            if !(tight || end_fields || opens || closes || close_pipe || token=="::" || prev=="::" ||
+                 (token=="}" && prev=="{") || ((token=="(" || token=="[") && after_type)) &&
+                 format_space(prev,token,adjacent) {
+                text_append(line," ");
+            }
+        } else {
+            let (parent,multi,_)=option_unwrap_or(list_last(stack),("",false,false));
+            margin=indent;
+            if !closer && format_wrap(prev,token,parent,multi) { margin+=1; }
+        }
+        text_append(line,token);
+        filled=true;
+        if token=="{" || token=="(" || token=="[" {
+            let next=start(last+1);
+            let multi=token!="{" && stop!=next && text_contains(source[stop..next],"\n");
+            push(stack,(token,multi,inline));
+            if (token=="{" && !inline) || multi { indent+=1; }
+            if list_len(stack)>256 { return err("format nesting exceeds 256 levels"); }
+        }
+        previous=stop;
+        tight=prefix || opens || open_pipe || inline;
+        after_type=closes;
+        prev=token;
+        i=last+1;
+    }
+    if list_len(stack)!=0 { return err("unclosed delimiter"); }
+    if filled { text_append(out,format_line(blank,margin,line)); }
+    if text_contains(source,"\r\n") && !text_contains(text_replace(source,"\r\n",""),"\n") {
+        out=text_replace(out,"\n","\r\n");
+    }
+    ok(out)
+}

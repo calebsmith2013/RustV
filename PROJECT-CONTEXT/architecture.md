@@ -93,6 +93,10 @@ Each escape consumes exactly the characters inspected, including an invalid fina
 
 During declaration discovery, `json sparse struct` has the same JSON capabilities as `json struct`. The extra modifier changes encoding of absent fields only. Check generic payloads through both forms with `python3 tests/stages/obligations.py` and `python3 tests/compiler/value_calls.py`.
 
+## Formatting source
+
+`compiler/source_format.rv` consumes the original source and the scan of the masked outer strings. Read spellings from the original text, using both boundaries already reported by `compiler_tokens`. Resolve a following offset before slicing so even a multiline call borrows the source. Keep a type nesting stack separate from the delimiter stack so shifts in parenthesized array lengths still join. Defer empty rows until the next nonempty line. `bootstrap/format.rs` compares tokens again before writing any file and keeps the seed formatter independent. Run `python3 tests/compiler/format.py build/rustv2` and `python3 tests/stages/bit_updates.py` for formatting and shift coverage.
+
 ## Source locations
 
 `compiler/recovery.rv` and the `bootstrap/recovery.rs` seed isolate a complete failed statement inside a balanced function, insert a missing terminator before a statement keyword, or omit the body with `@elided`. `compile_tokens` retries only for failed native source parses, using fresh declarations and original byte offsets. Carry package ownership and target restrictions into each pass. Otherwise a syntax error can make unrelated dependencies with the same module name collide. See the `east.config` and `west.config` edit checks in `python3 tests/compiler/lsp.py build/rustv1`. It always returns an error and discards recovered code. Up to seven retries are allowed. Use `statement_start` for both diagnostic hints and fixes. After a completed block followed by a new statement keyword, preserve the block when recovering a later statement. Check `tests/stages/recovery.py` for Unicode ranges, failed builds, dependency suppression and verified repairs. Keep the editor and CLI on the same exact hint in `bootstrap/lsp/fixes.rs`.

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Whitespace-only formatting. Keep literal spellings and comments intact.
 //! The compiler checks the token stream again before any edited file is saved.
-use super::{launch::Work, lex, tokens, workspace, Result};
+use super::{launch::Work, tokens, workspace, Result};
+#[cfg(not(rv_scanner))]
+use super::lex;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 struct Writer {
     text: String,
@@ -14,6 +17,7 @@ struct Writer {
     line: String,
 }
 
+#[cfg(not(rv_scanner))]
 impl Writer {
     fn newline(&mut self) {
         if !self.line.is_empty() {
@@ -54,6 +58,7 @@ impl Writer {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn end(raw: &str) -> usize {
     // The next start offset includes the intervening whitespace. A quoted
     // literal can contain // or spaces that must never be interpreted here.
@@ -78,6 +83,7 @@ fn end(raw: &str) -> usize {
         .len()
 }
 
+#[cfg(not(rv_scanner))]
 fn opening_generic(words: &[String], index: usize, adjacent: bool) -> bool {
     if index == 0 {
         return false;
@@ -89,6 +95,7 @@ fn opening_generic(words: &[String], index: usize, adjacent: bool) -> bool {
         || (adjacent && prev.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
 }
 
+#[cfg(not(rv_scanner))]
 fn space(prev: &str, word: &str, adjacent: bool) -> bool {
     if prev == "," && word == ".." {
         return true;
@@ -141,8 +148,29 @@ fn space(prev: &str, word: &str, adjacent: bool) -> bool {
 pub(super) fn format(source: &str) -> Result<String> {
     let mut offsets = Vec::new();
     let masked = super::interpolation::outer(source);
+    #[cfg(not(rv_scanner))]
     let words = lex(&masked, &mut offsets)?;
+    #[cfg(rv_scanner)]
+    let mut ends = Vec::new();
+    #[cfg(rv_scanner)]
+    super::scanner::scanned(&masked, &mut offsets, |end| ends.push(end))?;
     offsets.push(source.len());
+    #[cfg(rv_scanner)]
+    let formatted = super::scanner::rv_format_document(
+        source.into(), ends.len() as u64, |i| offsets[i as usize] as u64,
+        |i| source[offsets[i as usize]..ends[i as usize]].to_owned(),
+        |i| ends[i as usize] as u64,
+    )?;
+    #[cfg(not(rv_scanner))]
+    let formatted = layout(source, &masked, &words, &offsets)?;
+    if tokens(source, &mut vec![])? != tokens(&formatted, &mut vec![])? {
+        return Err("formatting would change the RustV tokens. Source left untouched".into());
+    }
+    Ok(formatted)
+}
+
+#[cfg(not(rv_scanner))]
+fn layout(source: &str, masked: &str, words: &[String], offsets: &[usize]) -> Result<String> {
     let mut out = Writer::default();
     let mut previous_end = 0;
     let mut prev = "";
@@ -232,7 +260,7 @@ pub(super) fn format(source: &str) -> Result<String> {
         {
             out.newline();
         }
-        let open_generic = word == "<" && opening_generic(&words, before, adjacent);
+        let open_generic = word == "<" && opening_generic(words, before, adjacent);
         let close_generic = word == ">" && prev != "-" && generic;
         if open_generic {
             type_levels.push(stack.len());
@@ -317,9 +345,6 @@ pub(super) fn format(source: &str) -> Result<String> {
     }
     if source.contains("\r\n") && !source.replace("\r\n", "").contains('\n') {
         out.text = out.text.replace('\n', "\r\n");
-    }
-    if tokens(source, &mut vec![])? != tokens(&out.text, &mut vec![])? {
-        return Err("formatting would change the RustV tokens. Source left untouched".into());
     }
     Ok(out.text)
 }

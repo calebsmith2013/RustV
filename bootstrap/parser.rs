@@ -75,26 +75,6 @@ pub(super) fn binary_operator(words: &[String]) -> Option<&str> {
 // A shift assignment and the end of a nested type can both spell >>=.
 // Combine these tokens only after an assignment target. Keep the editor,
 // formatter and seed in step with assignment_at in compiler/syntax.rv.
-#[cfg(rv_scanner)]
-pub(super) fn bit_assignment(words: &[String]) -> Option<(&'static str, usize)> {
-    use super::ir::operator_chars;
-    let [first, second, rest @ ..] = words else { return None };
-    let (op, width) = super::scanner::rv_bit_update(
-        operator_chars(first),
-        operator_chars(second),
-        operator_chars(rest.first().map_or("", String::as_str)),
-    )?;
-    let spelling = match op {
-        Op::v_BitAnd => "&=",
-        Op::v_BitOr => "|=",
-        Op::v_BitXor => "^=",
-        Op::v_ShiftLeft => "<<=",
-        Op::v_ShiftRight => ">>=",
-        _ => unreachable!("unexpected compound assignment"),
-    };
-    Some((spelling, width as usize))
-}
-
 #[cfg(not(rv_scanner))]
 pub(super) fn bit_assignment(words: &[String]) -> Option<(&'static str, usize)> {
     let [first, second, rest @ ..] = words else { return None };

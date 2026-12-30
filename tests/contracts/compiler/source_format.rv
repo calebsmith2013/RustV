@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+use std encoding;
+
+fn test_format_token() -> result<unit> {
+    trials(|n| {
+        let size=n%17+1;
+        let pad=text.repeat(" ",size);
+        let gap="// x\n";
+        for (left,right,pair) in [("-",">","->"),("=",">","=>"),(":",":","::"),
+                                  (">","=",">="),(">",">",">>"),("<","<","<<")] {
+            test.equal(format_pair(left,right,false),some(pair));
+            if left=="<" || left==">" { test.equal(format_pair(left,right,true),none::<text>()); }
+            for space in [pad,gap] {
+                let raw=left+space+right;
+                let second=1+text.byte_len(space);
+                let part=format_token(0,2,false,false,|i| [left,right][i],|i| i*second,
+                                      |i| i*second+1,|a,b| raw[a..b]);
+                test.equal(part,if space==gap { (left,0,1) } else { (pair,1,second+1) });
+            }
+        }
+        for (op,tail,joined) in [("&","=","&="),("|","=","|="),("^","=","^="),("<","<=","<<=")] {
+            let raw=op+pad+tail;
+            let part=format_token(0,2,false,false,|i| [op,tail][i],|i| i*(size+1),
+                                  |i| if i==0 { 1 } else { text.byte_len(raw) },|a,b| raw[a..b]);
+            test.equal(part,(joined,1,text.byte_len(raw)));
+        }
+        for (part,first,second,joined,last) in [(">",pad,pad,">>=",2),("<",pad,pad,"<<",1),
+                    (">",gap,pad,">",0),(">",pad,gap,">>",1)] {
+            let raw=part+first+part+second+"=";
+            let positions=[0,1+text.byte_len(first),text.byte_len(raw)-1];
+            let answer=format_token(0,3,false,false,|i| [part,part,"="][i],
+                                    |i| positions[i],|i| positions[i]+1,|a,b| raw[a..b]);
+            test.equal(answer,(joined,last,positions[last]+1));
+        }
+        for end in ["}","{","\n",""] {
+            let raw=pad+end;
+            test.equal(format_inline(0,|i| text_byte_at(raw,i)),end=="}");
+        }
+        test.equal(format_inline(0,|i| if i==96 { 125 } else { 32 }),false);
+        ok(())
+    })
+}
+
+fn test_format_spaces() -> result<unit> {
+    trials(|n| {
+        let name="Thing"+int_text(n);
+        for (words,want) in [(["list"],true),(["::","item"],false),([":",":"],true),
+                             (["x",":"],false),(["fn","next"],true),([name],false)] {
+            test.equal(format_generic(list_len(words),false,|i| words[i]),want);
+        }
+        test.equal(format_generic(0,true,|i| ""),false);
+        test.equal(format_generic(1,true,|i| name),true);
+        test.equal(format_generic(1,true,|i| "a"),false);
+        test.equal(format_space(",","..",false),true);
+        for (a,b) in [(name,")"),("(","x"),(":","{"),("f","\"hello\""),(name,"(")] {
+            test.equal(format_space(a,b,true),false);
+        }
+        for (a,b) in [("if","("),(":",name),("hex","\"ff\""),("let",name)] {
+            test.equal(format_space(a,b,false),true);
+        }
+        test.equal(format_prefix("return"),true);
+        test.equal(format_prefix(name),false);
+        test.equal(format_break(";",name,false,"[",false),false);
+        test.equal(format_break(";",name,false,"(",false),true);
+        test.equal(format_break("{",name,false,"{",true),false);
+        test.equal(format_break("}",name,false,"",false),true);
+        test.equal(format_break("}","|",true,"",false),false);
+        test.equal(format_break("}","else",false,"",false),false);
+        test.equal(format_break(name,"=",false,"",false),false);
+        test.equal(format_wrap(name,name,"(",false),true);
+        test.equal(format_wrap(name,".",name,false),true);
+        test.equal(format_wrap("=",name,"[",true),true);
+        test.equal(format_wrap(name,name,"(",true),false);
+        test.equal(format_line(n%2==0,1,"x  "),if n%2==0 { "\n    x\n" } else { "    x\n" });
+        ok(())
+    })
+}
+
+fn test_format_document() -> result<unit> {
+    trials(|n| {
+        let run=|s| {
+            let spans=scan_tokens(encoding.bytes(s));
+            let count=list_len(spans);
+            let at=|i| if i==count { text.byte_len(s) } else { spans[i].start };
+            format_document(s,count,at,|i| s[spans[i].start..spans[i].end],|i| spans[i].end)
+        };
+        let k=int_text(n%1000);
+        let body="fn f(){let x=-"+k+";// x\n\n\n// y \t\nreturn x;}";
+        let want="fn f() {\n    let x = -"+k+";  // x\n\n    // y\n    return x;\n}\n";
+        test.equal(run("x　// text//more  \n//more"),ok("x  // text//more\n//more\n"));
+        test.equal(run("\"// \\\"\" // tail\n"),ok("\"// \\\"\"  // tail\n"));
+        test.equal(run(body),ok(want));
+        test.equal(run(want),ok(want));
+        test.equal(run(text_replace(body,"\n","\r\n")),ok(text_replace(want,"\n","\r\n")));
+        test.equal(run("\r\n\n// first\n\n\nx\r\n\n"),ok("// first\n\nx\n"));
+        test.equal(run("\n\n\t "),ok(""));
+        test.equal(run("fn f(){ }"),ok("fn f() {}\n"));
+        test.equal(run("Pair::{left:x,right:y}"),ok("Pair::{left: x, right: y}\n"));
+        test.equal(run("call(\nx,\ny\n)"),ok("call(\n    x,\n    y\n)\n"));
+        test.equal(run("list<list<int>>()"),ok("list<list<int>>()\n"));
+        test.equal(run("let f=|x|x-1;"),ok("let f = |x| x - 1;\n"));
+        test.equal(run("x>>=2; let y=1<<2;"),ok("x >>= 2;\nlet y = 1 << 2;\n"));
+        test.equal(run("x(\ny,\nz)"),ok("x(\n    y,\n    z\n)\n"));
+        test.equal(run(")"),err("unmatched closing delimiter"));
+        test.equal(run("([)]"),err("mismatched delimiters"));
+        test.equal(run("f("),err("unclosed delimiter"));
+        let depth=if n%2==0 { 256 } else { 257 };
+        let nest=text.repeat("(",depth)+text.repeat(")",depth);
+        if depth==256 { test.equal(run(nest),ok(nest+"\n")); }
+        else { test.equal(run(nest),err("format nesting exceeds 256 levels")); }
+        ok(())
+    })
+}

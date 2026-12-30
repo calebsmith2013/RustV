@@ -2746,6 +2746,14 @@ mod scanner {
     }
 
     pub fn tokens(source: &str, starts: &mut Vec<usize>) -> super::Result<Vec<String>> {
+        scanned(source, starts, |_| {})
+    }
+
+    // Keep original byte boundaries for consumers that need spellings
+    // before string escaping and numeric normalization.
+    pub(super) fn scanned(
+        source: &str, starts: &mut Vec<usize>, mut finish: impl FnMut(usize),
+    ) -> super::Result<Vec<String>> {
         use rv_Lexeme::*;
         let capacity = (source.len() / 4).min(65536);
         let mut tokens = Vec::with_capacity(capacity);
@@ -2753,6 +2761,7 @@ mod scanner {
         let mut error = None;
         rv_compiler_tokens(Arc::from(source.as_bytes()), |start, end, form| {
             let (start, end) = (start as usize, end as usize);
+            finish(end);
             starts.push(start);
             let word = match form {
                 v_Raw => {
