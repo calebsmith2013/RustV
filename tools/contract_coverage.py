@@ -77,7 +77,9 @@ SYSTEM_ADAPTERS = {stem + ".rs": path.relative_to(ROOT).as_posix()
 # file_identity.rs and the native publication calls through rustv_temp.
 # Cargo runs the SQLite recipe on the build host before the instrumented
 # runtime exists. Exercise its branches as direct stdlib.sqlite source tests.
-STANDALONE_OUTPUTS = {"sqlite_build.rs", "rustv_sqlite_build.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
+# The shared Git declarations have executable startup code only for
+# the system provider. Measure that code in the system fixture.
+STANDALONE_OUTPUTS = {"host_git_system.rs", "sqlite_build.rs", "rustv_sqlite_build.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
 
 def worker_environment(parent, *, timed=False):

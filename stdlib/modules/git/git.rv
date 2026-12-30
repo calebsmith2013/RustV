@@ -1,7 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(rustv_system_git)]
-use crate::git_system as libgit2_sys;
+use crate::git_system;
 // Read committed objects directly, including objects in packed and bare repositories.
 mod public_transport {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_public.rs"));
@@ -119,7 +118,7 @@ fn repository_snapshot(&driver::Repository repo, option<TreeLimits> limits) -> r
             let (size, kind) = odb
                 .read_header(Oid::from_bytes(&id).map_err(error)?)
                 .map_err(error)?;
-            ok((size as int, kind == libgit2_sys::GIT_OBJECT_TREE))
+            ok((size as int, kind == git_system::GIT_OBJECT_TREE))
         };
         rustv::rv_bounded_head(commit, root, limit, header, next)
     } else {
@@ -157,7 +156,7 @@ pub fn rv_blob_size(Repository repo, text oid) -> TaskFuture<result<int, text>> 
             let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
             let odb = repo.odb();
             let (size, kind) = odb.read_header(id).map_err(|e| e.to_string())?;
-            ok((size as int, kind == libgit2_sys::GIT_OBJECT_BLOB))
+            ok((size as int, kind == git_system::GIT_OBJECT_BLOB))
         }, invalid_oid)
     }))
 }

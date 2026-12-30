@@ -1,13 +1,15 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Private Linux LP64 declarations for the libgit2 1.9 shared library.
+// Private libgit2 1.9 declarations shared by the bundled and Linux system engines.
 // Only the driver owns handles. Borrowed names, entries and errors never
 // outlive the producing call or handle. This ABI uses 20-byte git_oid.
 use std::ffi::{c_char, c_int, c_uint, c_void};
+#[cfg(rustv_system_git)]
 use std::sync::OnceLock;
 
 // One process-wide reference keeps the engine alive until the last worker
 // exits. Reject a different layout or a build lacking thread support.
+#[cfg(rustv_system_git)]
 pub fn ready() -> bool {
     static READY: OnceLock<bool> = OnceLock::new();
     *READY.get_or_init(|| unsafe {
@@ -18,6 +20,7 @@ pub fn ready() -> bool {
     })
 }
 
+#[cfg(rustv_system_git)]
 const THREADS: c_int = 1;
 pub type git_object_t = c_int;
 
@@ -204,7 +207,8 @@ pub struct git_clone_options {
 }
 
 // RustV supplies the versioned option records. Fail the build
-// if the target's pointer width or any slot moves a field the driver uses.
+// on a 64-bit SDK host if any slot moves a field the driver uses.
+#[cfg(target_pointer_width = "64")]
 const _: () = {
     use std::mem::{align_of, offset_of, size_of};
     assert!(size_of::<git_error>()==16 && align_of::<git_error>()==8);
@@ -255,7 +259,7 @@ const _: () = {
     assert!(offset_of!(git_clone_options,fetch_opts)==152);
 };
 
-#[link(name = "libgit2.so.1.9", kind = "dylib", modifiers = "+verbatim")]
+#[cfg_attr(rustv_system_git, link(name = "libgit2.so.1.9", kind = "dylib", modifiers = "+verbatim"))]
 unsafe extern "C" {
     // Apply a tree or tree-like object under the supplied checkout policy.
     pub fn git_checkout_tree(*mut git_repository repo, *const git_object treeish,
@@ -276,10 +280,13 @@ unsafe extern "C" {
     // Borrow the current thread's latest engine diagnostic.
     pub fn git_error_last() -> *const git_error;
     // Read the capabilities of the linked library.
+    #[cfg(rustv_system_git)]
     pub fn git_libgit2_features() -> c_int;
     // Acquire the driver's process-wide engine reference.
+    #[cfg(rustv_system_git)]
     pub fn git_libgit2_init() -> c_int;
     // Read the version before passing any layout-dependent argument.
+    #[cfg(rustv_system_git)]
     pub fn git_libgit2_version(*mut c_int major, *mut c_int minor, *mut c_int rev) -> c_int;
     // Release the owned object handle.
     pub fn git_object_free(*mut git_object object);

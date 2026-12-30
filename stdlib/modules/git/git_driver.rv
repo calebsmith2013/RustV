@@ -3,10 +3,7 @@ use rust native;
 // Private binding for the operations used by std git. Every returned
 // allocation has a matching release, and each borrow ends before its owner.
 use super::rustv;
-#[cfg(rustv_system_git)]
 use crate::git_system as ffi;
-#[cfg(not(rustv_system_git))]
-use libgit2_sys as ffi;
 use std::{
     ffi::{c_char, c_int, CStr, CString},
     marker::PhantomData,
@@ -57,7 +54,7 @@ fn initialize() -> result<(),Error> {
     #[cfg(rustv_system_git)]
     if !ffi::ready() { return err(Error::new("a threaded libgit2 1.9 is required".into())); }
     #[cfg(not(rustv_system_git))]
-    ffi::init();
+    libgit2_sys::init();
     ok(())
 }
 

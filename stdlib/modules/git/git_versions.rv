@@ -1,7 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-#[cfg(rustv_system_git)]
-use crate::git_system as libgit2_sys;
+use crate::git_system;
 use super::{rustv, worker, Oid, TaskFuture};
 use std::path::{Component, Path, PathBuf};
 
@@ -35,7 +34,7 @@ pub fn rv_snapshot_text(
             |key| {
                 let id = Oid::from_bytes(&key).ok()?;
                 let (size, kind) = odb.read_header(id).ok()?;
-                some((size as int, kind == libgit2_sys::GIT_OBJECT_BLOB))
+                some((size as int, kind == git_system::GIT_OBJECT_BLOB))
             },
             |key| {
                 let blob = odb.read_blob(Oid::from_bytes(&key).ok()?).ok()?;

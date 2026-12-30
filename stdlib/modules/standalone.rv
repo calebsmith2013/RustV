@@ -85,7 +85,7 @@ compile_error!("The developer SDK needs 64-bit Linux and libgit2 1.9");
 #[cfg(rustv_system_git)]
 #[allow(non_camel_case_types)]
 mod git_system {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/git_system.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_system.rs"));
 }
 #[cfg(rustv_system_git)]
 pub mod git {

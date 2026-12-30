@@ -854,6 +854,7 @@ def build(work, root, driver, suite, timeout, env, measured):
         if name == SYSTEM_GIT:
             from ctypes.util import find_library
             import sys
+            features.extend(("--cfg", "rustv_system_git"))
             if sys.platform == "linux" and find_library("git2") == "libgit2.so.1.9":
                 features.extend(("--cfg", "linked_system_git"))
         if name == SERVICE:

@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Check the Git adapter's 64-bit layout assertions against the C headers."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def assertions(source):
+    yield "LIBGIT2_VERSION_MAJOR == 1 && LIBGIT2_VERSION_MINOR == 9"
+    yield "sizeof(void *) == 8"
+    for line in source.splitlines():
+        line = line.strip()
+        if line.startswith("pub const GIT_"):
+            name, value = line.split(" = ")
+            yield f"{name.split(':')[0].split()[-1]} == {int(value.removesuffix(';'))}"
+        if line.startswith("assert!("):
+            body = line.removeprefix("assert!(").removesuffix(");")
+            body = body.replace("DiffFile", "git_diff_file").replace("DiffDelta", "git_diff_delta")
+            body = re.sub(r"size_of::<(\w+)>\(\)", r"sizeof(\1)", body)
+            body = re.sub(r"align_of::<(\w+)>\(\)", r"_Alignof(\1)", body)
+            yield body.replace("offset_of!(", "offsetof(")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cc", default=os.environ.get("CC", "cc"), help="C11 compiler command")
+    parser.add_argument("--include", type=Path, help="alternate directory containing git2.h")
+    args = parser.parse_args()
+    include = args.include
+    if include is None:
+        headers = list((ROOT / "build/registry").glob("libgit2-sys-*/libgit2/include/git2.h"))
+        if len(headers) != 1:
+            parser.error("build the full SDK or select a header directory with --include")
+        include = headers[0].parent
+    if not (include / "git2.h").is_file():
+        parser.error(f"missing {include / 'git2.h'}")
+    source = (ROOT / "stdlib/modules/git/git_system.rv").read_text(encoding="utf-8")
+    checks = list(assertions(source))
+    if len(checks) < 60:
+        raise ValueError("expected the Git adapter's constants and layout assertions")
+    program = "#include <stddef.h>\n#include <git2.h>\n" + "".join(
+        f'_Static_assert({expr}, "{expr}");\n' for expr in checks)
+    subprocess.run([*shlex.split(args.cc), "-I", include, "-std=c11", "-fsyntax-only", "-x", "c", "-"],
+                   text=True, input=program, check=True)
+    print(f"Checked {len(checks)} Git ABI assertions with {args.cc}")
+
+
+if __name__ == "__main__":
+    main()

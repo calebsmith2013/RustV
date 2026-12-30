@@ -393,6 +393,8 @@ assert outputs["rustv_std.rs"] == ["stdlib/lib.rv"]
 assert outputs["rustv_sdk.rs"] == ["stdlib/sdk.rv"]
 assert outputs["rustv_sqlite_build.rs"] == ["tools/sqlite_build.rv"]
 assert outputs["sqlite_build.rs"] == ["core/database/sqlite_build.rv"]
+assert outputs["host_git_system.rs"] == ["stdlib/modules/git/git_system.rv"]
+assert "host_git_system.rs" in contract_coverage.STANDALONE_OUTPUTS
 assert {"rustv_sqlite_build.rs", "sqlite_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["http_component.rs"] == ["stdlib/http_component.rv"]
 assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]
