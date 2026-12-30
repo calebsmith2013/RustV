@@ -3457,6 +3457,18 @@ fn large_review_checks(mut Studio s, path tmp) -> result<Studio> {
         s=wait_quick(dispatch(s,"filter:go-query","")?)?;
         s=wait_preview_row(s,"go-source",pos-1)?;
     }
+    // Replacing a short preview with a long one can leave the old
+    // scroll range active through a whole burst of draft notifications.
+    let view=unbox(option_ok_or(s.quick,"Missing file list.")?);
+    let preview=unbox(option_ok_or(view.preview,"Missing source preview.")?);
+    code_preview("go-source","rustv","fn main() {}\n",true);
+    s=pump(s,100)?;
+    go_present(s.editor,view,preview);
+    let draft=value("request");
+    for i in 0..40 { set_value("request",f"Draft {i}"); }
+    set_value("request",draft);
+    s=pump(s,160)?;
+    s=wait_preview_row(s,"go-source",197)?;
     s=dispatch(s,"go-close","")?;
     s=dispatch(s,"project-replace","")?;
     set_value("search-query","red");

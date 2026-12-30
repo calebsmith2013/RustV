@@ -113,6 +113,10 @@ both the editor and terminal on a desktop keyboard.
   in the desktop suite cover navigation and actual on-screen positions.
   The preview can load before the scroll finishes. `wait_preview_row`
   waits for the destination in Quick Open or both comparison panes.
+  In `linux/editor.rv`, count distinct GTK frames in `locate_preview`.
+  Pending input can drain many events with the previous buffer’s line
+  heights. `large_review_checks` replaces a short preview while draft
+  notifications are queued. Run `make check-ide-desktop` on Linux.
 - `problems.rv` retains the compiler message and range used for Quick
   Fix. Resolve related locations through `editor_member`. Never forward a
   foreign URI. `problem_panel.rv` groups by file and position, renders

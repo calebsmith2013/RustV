@@ -50,6 +50,7 @@ unsafe extern "C" {
 #[link(name="libgdk-3.so.0", kind="dylib", modifiers="+verbatim")]
 unsafe extern "C" {
     pub fn gdk_screen_get_default() -> Obj;
+    pub fn gdk_frame_clock_get_frame_counter(clock: Obj) -> i64;
     pub fn gdk_display_get_default() -> Obj;
     pub fn gdk_cursor_new_from_name(display: Obj, name: Str) -> Obj;
     pub fn gdk_window_set_cursor(window: Obj, cursor: Obj);
@@ -176,6 +177,7 @@ unsafe extern "C" {
     pub fn gtk_widget_set_can_focus(widget: Obj, yes: i32);
     pub fn gtk_widget_add_events(widget: Obj, events: i32);
     pub fn gtk_widget_queue_draw(widget: Obj);
+    pub fn gtk_widget_get_frame_clock(widget: Obj) -> Obj;
     pub fn gtk_widget_draw(widget: Obj, context: Obj);
     pub fn gtk_widget_show_all(widget: Obj);
     pub fn gtk_widget_destroy(widget: Obj);

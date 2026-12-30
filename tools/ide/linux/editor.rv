@@ -576,16 +576,16 @@ pub async fn rv_keep_caret(text id) {
 // its new text wraps. Both columns of a comparison also share one
 // adjustment. Recheck the real character after layout in either case.
 thread_local! {
-    static JUMP: std::cell::RefCell<Option<(String,i32,u32)>>=const { std::cell::RefCell::new(None) };
+    static JUMP: std::cell::RefCell<Option<(String,i32,u32,Option<i64>)>>=const { std::cell::RefCell::new(None) };
 }
 
 pub fn preview_jump(text id, i32 offset) {
-    JUMP.with_borrow_mut(|slot| *slot=Some((id,offset,0)));
+    JUMP.with_borrow_mut(|slot| *slot=Some((id,offset,0,None)));
 }
 
 pub fn cancel_jump(&str id) {
     JUMP.with_borrow_mut(|slot| {
-        if slot.as_ref().is_some_and(|(name,_,_)|name==id) { *slot=None; }
+        if slot.as_ref().is_some_and(|(name,_,_,_)|name==id) { *slot=None; }
     });
 }
 
@@ -614,17 +614,25 @@ pub async fn rv_row_visible(text id, int row) -> bool {
 
 fn locate_preview() {
     JUMP.with_borrow_mut(|slot| unsafe {
-        let Some((id,offset,tries))=slot.as_mut() else { return; };
+        let Some((id,offset,tries,previous))=slot.as_mut() else { return; };
         let Some(node)=lookup(id) else { *slot=None; return; };
         let view=node.widget;
+        if gtk_widget_get_mapped(view)==0 { return; }
+        // A burst of queued editor events can run many turns before
+        // GTK paints once. Until then the old, shorter buffer may make
+        // every row look visible. Count distinct layout frames only.
+        let clock=gtk_widget_get_frame_clock(view);
+        if clock.is_null() { return; }
+        let frame=gdk_frame_clock_get_frame_counter(clock);
+        if *previous==Some(frame) { return; }
+        *previous=Some(frame);
         if *tries>=24 { *slot=None; return; }
         *tries+=1;
-        if gtk_widget_get_mapped(view)==0 { return; }
         let buffer=gtk_text_view_get_buffer(view);
         let mut at=Iter::default();
         gtk_text_buffer_get_iter_at_offset(buffer,&mut at,*offset);
         let (line,area)=bounds(view,&at);
-        if area[3]<=1 || line[3]<=0 { return; }
+        if area[3]<=1 || line[3]<=0 { gtk_widget_queue_draw(view); return; }
         if id.starts_with("doc:") && (line[0]<area[0] || line[0]+line[2]>=area[0]+area[2]) {
             let x=gtk_scrollable_get_hadjustment(view);
             let place=gtk_adjustment_get_value(x)+(line[0]-area[0]-area[2]/3) as f64;
@@ -637,6 +645,7 @@ fn locate_preview() {
         let aligned=(goal.min(limit)-gtk_adjustment_get_value(adj)).abs()<=1.0;
         if !aligned { gtk_adjustment_set_value(adj,goal); }
         if aligned && in_view(line,area) && *tries>=3 { *slot=None; }
+        else { gtk_widget_queue_draw(view); }
     });
 }
 
