@@ -49,3 +49,33 @@ fn task_snapshot(int pid, bool finished, int omitted, mut fn() -> option<LiveTas
     text_append(output,"]}\n");
     output
 }
+
+// Panic diagnostics preserve source spelling. Only the JSON writer should
+// escape names or encode a missing site as null.
+fn task_frame(LiveSite site) -> text {
+    text_join([site.file,":",int_text(site.line),":",int_text(site.column)," in ",site.function],"")
+}
+
+// The caller supplies the stack from the innermost retained frame out.
+// Keep the creation site separate from the chain of synchronous calls.
+fn task_failure(text reason, int omitted, LiveSite site,
+                mut fn() -> option<LiveSite> caller, option<LiveSite> spawn) -> text {
+    let mut out = if omitted == 0 {
+        text_join([task_frame(site),": ",reason,"\n"],"")
+    } else {
+        text_join(["RustV panic: ",reason," (",int_text(omitted),
+                   " innermost frames unavailable)\n  last known frame ",task_frame(site),"\n"],"")
+    };
+    loop {
+        let some(parent) = caller() else { break; };
+        text_append(out,"  called from ");
+        text_append(out,task_frame(parent));
+        text_append(out,"\n");
+    }
+    if let some(origin) = spawn {
+        text_append(out,"  spawned at ");
+        text_append(out,task_frame(origin));
+        text_append(out,"\n");
+    }
+    out
+}

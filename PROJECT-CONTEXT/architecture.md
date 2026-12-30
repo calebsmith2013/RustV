@@ -537,6 +537,13 @@ from a channel with zero capacity. Keep the final newline for file readers.
 Run `python3 tools/contracts.py stdlib.task_snapshot stdlib.task_inspection`
 and the runtime's `detached_task_sample` test.
 
+`task_failure` formats native panic diagnostics in the same RustV module.
+Keep the thread-local stack and panic hook in `stdlib/runtime/trace.rv`.
+Each poll records at most 64 frames. Above that limit report the last
+known location and the count of omitted frames. Test with
+`python3 tests/stages/runtime_sites.py`, including optimized builds and
+the `RUSTV_RAW_ERRORS=1` bypass.
+
 `compiler/task_report.rv` validates the envelope and streams process,
 parent and wait rows. `compiler/driver_fields.rv` shares required and
 optional field checks with the editor, backend and benchmark readers.

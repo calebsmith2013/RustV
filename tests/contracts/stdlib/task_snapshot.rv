@@ -48,3 +48,32 @@ fn test_task_snapshot_rows() -> result<unit> {
         ok(())
     })
 }
+
+fn test_task_failure() -> result<unit> {
+    trials(|n| {
+        let site = LiveSite("é/🌲.rv",n,2,"job.run");
+        let here = "é/🌲.rv:"+int_text(n)+":2 in job.run";
+        test.equal(task_frame(site),here);
+        let message = "failed\nwith \"context\"";
+        test.equal(task_failure(message,0,site,|| { none() },none()),here+": "+message+"\n");
+        let omitted = 1+n%1024;
+        let mut reads = 0;
+        let caller = LiveSite("lib.rv",1,2,"lib.call");
+        let start = LiveSite("main.rv",3,4,"main");
+        let origin = LiveSite("pool.rv",5,6,"enqueue");
+        let report = task_failure(message,omitted,site,|| {
+            reads+=1;
+            match reads {
+                1 { some(caller) }
+                2 { some(start) }
+                _ { none() }
+            }
+        },some(origin));
+        test.equal(reads,3);
+        test.equal(report,"RustV panic: "+message+" ("+int_text(omitted)+
+            " innermost frames unavailable)\n  last known frame "+here+
+            "\n  called from lib.rv:1:2 in lib.call\n  called from main.rv:3:4 in main"+
+            "\n  spawned at pool.rv:5:6 in enqueue\n");
+        ok(())
+    })
+}

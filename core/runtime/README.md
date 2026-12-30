@@ -19,6 +19,8 @@ keeps the byte buffer alive.
 The [task inspector](task_snapshot.rv) writes live and final samples using
 the same JSON codec. The [runtime](../../stdlib/runtime/trace.rv) copies the
 bounded task table under its lock and formats the sample after releasing it.
+The same source labels feed panic reports. A panic includes its callers
+in stack order and the parent task's spawn site if one was recorded.
 
 [Record values](record_values.rv) preserve the shape and numeric widths
 of typed values crossing format boundaries. The SDK also uses helpers

@@ -27,6 +27,7 @@ def crash(*expected, raw=False):
         assert "called from" not in run.stderr and "panicked at" in run.stderr, run
     else:
         assert "panicked at" not in run.stderr and str(project) not in run.stderr, run
+    return run.stderr
 
 
 def open_snapshot(deadline):
@@ -152,6 +153,13 @@ pub fn fail() {
 pub fn divide(int value) -> int {
     17 / value
 }
+pub fn deep(int remaining) {
+    if remaining == 0 {
+        test.expect(false, "depth marker");
+        return;
+    }
+    deep(remaining-1);
+}
 """)
     for driver in STAGES:
         snapshot_display(driver, work / "recorded tasks.json")
@@ -167,6 +175,9 @@ pub fn divide(int value) -> int {
             build(driver, "    spawn metrics.fail();", *options)
             crash("metrics.rv:15:", "metrics.fail", "child panic", "spawned at main.rv:3:5")
             crash("child panic", raw=True)
+            build(driver, "    metrics.deep(68);", *options)
+            report = crash("depth marker", "innermost frames unavailable)", "last known frame")
+            assert report.count("  called from ") == 63 and "  spawned at " not in report, report
 
     # The trace writer must quote file names before the inspector decodes them.
     gate = work / ("writer.rv" if os.name == "nt" else 'sample"writer.rv')

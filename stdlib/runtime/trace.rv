@@ -4,7 +4,6 @@ use rust native;
 // at most one live wait per task. It never retains futures or their inputs.
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::future::{poll_fn, Future};
 use std::io::{self, Write};
@@ -12,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::runtime_documents::{rv_LiveSite,rv_task_frame,rv_task_failure};
 use crate::snapshot_file;
 
 const LIMIT: usize = 1024;
@@ -25,13 +25,15 @@ pub struct Site {
     pub &'static str function,
 }
 
+// Convert only the static source labels actually needed by the inspector or hook.
+fn live_site(&Site s) -> rv_LiveSite {
+    rv_LiveSite(s.file.into(),s.line as int,s.column as int,s.function.into())
+}
+
 impl std::fmt::Display for Site {
-    // Append the source location directly to the diagnostic buffer.
+    // Keep the same spelling for callers formatting an individual site.
     fn fmt(&self, &mut std::fmt::Formatter<'_> output) -> std::fmt::Result {
-        write!(
-            output, "{}:{}:{} in {}",
-            self.file, self.line, self.column, self.function
-        )
+        output.write_str(&rv_task_frame(live_site(self)))
     }
 }
 
@@ -155,27 +157,12 @@ fn diagnostics() {
                 let some((site, callers)) = stack.split_last() else {
                     return false;
                 };
-                let mut message = String::new();
                 let reason = info
                     .payload_as_str()
                     .unwrap_or("native panic without a text message");
-                if OMITTED.get() > 0 {
-                    writeln!(
-                        message,
-                        "RustV panic: {reason} ({} innermost frames unavailable)",
-                        OMITTED.get()
-                    )
-                    .unwrap();
-                    writeln!(message, "  last known frame {site}").unwrap();
-                } else {
-                    writeln!(message, "{site}: {reason}").unwrap();
-                }
-                for caller in callers.iter().rev() {
-                    writeln!(message, "  called from {caller}").unwrap();
-                }
-                if let some(spawn) = TASK.get().spawn {
-                    writeln!(message, "  spawned at {spawn}").unwrap();
-                }
+                let mut frames = callers.iter().rev();
+                let message = rv_task_failure(reason.into(), OMITTED.get() as int, live_site(site),
+                    || frames.next().copied().map(live_site), TASK.get().spawn.map(live_site));
                 eprint!("{message}");
                 true
             })
@@ -253,12 +240,7 @@ struct Sample {
 impl Sample {
     // Lend one immutable row at a time to the RustV schema writer.
     fn snapshot(self) -> text {
-        use crate::runtime_documents::{rv_LiveSite,rv_LiveWait,rv_LiveTask,rv_task_snapshot};
-
-        // Locations are static and can safely outlive the sampled task.
-        fn site(&Site s) -> rv_LiveSite {
-            rv_LiveSite(s.file.into(),s.line as int,s.column as int,s.function.into())
-        }
+        use crate::runtime_documents::{rv_LiveWait,rv_LiveTask,rv_task_snapshot};
 
         let mut rows = self.tasks.into_iter();
         let at = self.at;
@@ -267,9 +249,9 @@ impl Sample {
             let wait = task.wait.map(|w| {
                 let elapsed = at.saturating_duration_since(w.start).as_millis();
                 rv_LiveWait(w.operation.into(),elapsed.min(u64::MAX as u128) as int,
-                    w.site.map(site),w.queue.map(|(used,max)| (used as int,max as int)))
+                    w.site.map(live_site),w.queue.map(|(used,max)| (used as int,max as int)))
             });
-            some(rv_LiveTask(id,task.parent,task.spawn.map(site),wait))
+            some(rv_LiveTask(id,task.parent,task.spawn.map(live_site),wait))
         })
     }
 }
