@@ -156,6 +156,12 @@ the next child's depth, including an optional variant wrapper. The Serde
 host's `write_pretty_message` preserves declaration order, raw JSON tokens
 and the original numeric precision without collecting an intermediate tree.
 
+Keep the Serde visitor and direct record reader on the same
+`core/json/json_groups.rv` token cursor. `_bind_close` must read through
+whitespace after a comma even when the next token starts a new page.
+`_bind_walk` supplies raw spans to a copy callback or skips them. Compare
+one-byte reads and fixed slices in `tests/contracts/serde_fixture.rv`.
+
 `core/json/json_numbers.rv` parses typed 128-bit integers and numeric
 object keys with `_json_wide`. Check the full token before the range,
 then combine the two words in `stdlib/modules/json/input.rv` at the

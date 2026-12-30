@@ -54,13 +54,14 @@ fn _bind_close(fn(bool) -> result<option<_Source>> page,
     _typed_close(src,at,close)
 }
 
-// Unknown fields still require valid JSON. Retain the delimiter stack
-// across pages without constructing an intermediate tree.
-fn _bind_skip(fn(bool) -> result<option<_Source>> page,
-              mut _Source src, mut int at) -> result<int> {
+// Keep the spelling of a raw value, including whitespace between its
+// tokens. A skipped field uses the same stack with an empty consumer.
+fn _bind_walk(fn(bool) -> result<option<_Source>> page, mut _Source src, mut int at,
+              mut fn(bytes,int,int) -> unit take) -> result<int> {
     let mut walk = _start_walk();
     loop {
         let (end,pending) = _walk(src,at,walk,false)?;
+        take(src.data,at,end);
         let some(state) = pending else { return ok(end); };
         let some(next) = page(true)? else {
             return ok(_walk(src,end,state,true)?.0);
@@ -69,6 +70,21 @@ fn _bind_skip(fn(bool) -> result<option<_Source>> page,
         at = next.origin;
         walk = state;
     }
+}
+
+// Unknown fields still require valid JSON. Retain the delimiter stack
+// across pages without constructing an intermediate tree.
+fn _bind_skip(fn(bool) -> result<option<_Source>> page,
+              _Source src, int at) -> result<int> {
+    _bind_walk(page,src,at,|_,_,_| {})
+}
+
+// A visitor may reject the container before requesting an item. If it
+// asks past the last item, include the delimiter in its reported column.
+fn _visitor_position(int at, int opening, bool first, bool ended, bool paged) -> int {
+    if first && !paged { return opening; }
+    if ended { return at+1; }
+    at
 }
 
 // A snapshot is one document. Consume trailing whitespace through EOF

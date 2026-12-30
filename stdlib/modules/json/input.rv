@@ -120,10 +120,9 @@ impl Reader<'_> {
     // a separator and the following token may be many reads apart.
     fn space(&mut self) -> result<(), Error> {
         if is_some(self.pages) {
-            self.at = rv::rv__skip(self.src.clone(), self.at);
-            while self.at == self.src.p_end && self.refill()? {
-                self.at = rv::rv__skip(self.src.clone(), 0);
-            }
+            let (src, at) = (self.src.clone(), self.at);
+            let (_, next) = rv::rv__bind_space(self.paging(), src, at, false)?;
+            self.at = next;
         }
         ok(())
     }
@@ -142,8 +141,9 @@ impl Reader<'_> {
 
     // Consume the requested end delimiter and update the nesting depth.
     fn close(&mut self, u8 end) -> result<(), Error> {
-        self.space()?;
-        self.at = rv::rv__typed_close(self.src.clone(), self.at, end.into())?;
+        let (src, at) = (self.src.clone(), self.at);
+        let next = rv::rv__bind_close(self.paging(), src, at, end.into())?;
+        self.at = next;
         self.depth -= 1;
         ok(())
     }
@@ -157,9 +157,10 @@ impl Reader<'_> {
 
     // Consume the separator between a key and its value.
     fn colon(&mut self) -> result<(), Error> {
-        self.space()?;
-        self.at = rv::rv__typed_colon(self.src.clone(), self.at)?;
-        self.space()
+        let (src, at) = (self.src.clone(), self.at);
+        let (_, next) = rv::rv__bind_colon(self.paging(), src, at)?;
+        self.at = next;
+        ok(())
     }
 }
 
@@ -173,18 +174,9 @@ impl Items<'_, '_> {
     // Check for the end delimiter or consume the next item separator.
     fn more(&mut self, u8 close) -> result<bool, Error> {
         let r = &mut *self.reader;
-        r.space()?;
-        let (at, more) = if is_some(r.pages) && !self.first && r.kind() == u64::from(b',') {
-            r.at += 1;
-            r.space()?;
-            (
-                rv::rv__after_comma(r.src.clone(), r.at, close.into())?,
-                true,
-            )
-        } else {
-            rv::rv__typed_next(r.src.clone(), r.at, close.into(), self.first)?
-        };
-        r.at = at;
+        let (src, at) = (r.src.clone(), r.at);
+        let (_, next, more) = rv::rv__bind_next(r.paging(), src, at, close.into(), self.first)?;
+        r.at = next;
         self.first = false;
         self.ended = !more;
         ok(more)
@@ -192,15 +184,9 @@ impl Items<'_, '_> {
 
     // Reconcile the visitor's result with the final container position.
     fn finish<T>(self, int opening, result<T, Error> result) -> result<T, Error> {
-        // A visitor can reject the shape without asking for any item.
-        // Once it asks past the last item (e.g. a missing field), the
-        // reported column includes the closing delimiter.
         if is_err(result) {
-            if self.first && is_none(self.reader.pages) {
-                self.reader.at = opening;
-            } else if self.ended {
-                self.reader.at += 1;
-            }
+            self.reader.at = rv::rv__visitor_position(self.reader.at, opening, self.first,
+                                                      self.ended, is_some(self.reader.pages));
         }
         result
     }
@@ -631,37 +617,39 @@ impl<'de> de::IntoDeserializer<'de, Error> for Field<'_, 'de> {
     }
 }
 
-impl Reader<'_> {
-    // Append another buffered input page when available.
-    pub(super) fn refill(&mut self) -> result<bool, Error> {
-        let some(pages) = &mut self.pages else {
-            return ok(false);
-        };
-        let data = pages.next()?;
-        if is_empty(data) {
-            self.pages = none();
-            return ok(false);
+impl<'r> Reader<'r> {
+    // A visitor already holds the current page. The shared RustV parser
+    // asks for a new one only at a token boundary. Never keep a borrow
+    // of this reader across a call into user code.
+    fn paging<'a>(&'a mut self) -> impl Fn(bool) -> result<option<rv::rv__Source>, text> + use<'a, 'r> {
+        let state = std::cell::RefCell::new(self);
+        move |advance| {
+            if !advance { return ok(none()); }
+            let mut reader = state.borrow_mut();
+            let some(pages) = &mut reader.pages else { return ok(none()); };
+            let data = pages.next()?;
+            if is_empty(data) {
+                reader.pages = none();
+                return ok(none());
+            }
+            reader.src = rv::rv__page_source(reader.src.clone(), data);
+            reader.at = 0;
+            ok(some(reader.src.clone()))
         }
-        self.src = rv::rv__page_source(self.src.clone(), data);
-        self.at = 0;
-        ok(true)
     }
 
-    // Advance across one value, optionally retaining its original bytes.
-    pub(super) fn walk(&mut self, mut option<&mut list<u8>> raw) -> result<(), Error> {
-        let mut state = rv::rv__start_walk();
-        loop {
-            let (end, next) = rv::rv__walk(self.src.clone(), self.at, state, is_none(self.pages))?;
-            if let some(ref mut bytes) = raw {
-                bytes.extend_from_slice(&self.src.p_data[self.at as usize..end as usize]);
-            }
-            self.at = end;
-            let some(pending) = next else {
-                return ok(());
-            };
-            state = pending;
-            self.refill()?;
-        }
+    // Only a slice owned by the caller can be lent to a visitor.
+    // A page-backed raw value receives a copy of each checked span.
+    pub(super) fn walk(&mut self, option<&mut list<u8>> raw) -> result<(), Error> {
+        let (src, at) = (self.src.clone(), self.at);
+        let end = match raw {
+            some(out) => rv::rv__bind_walk(self.paging(), src, at, |data, start, end| {
+                out.extend_from_slice(&data[start as usize..end as usize]);
+            })?,
+            none() => rv::rv__bind_skip(self.paging(), src, at)?,
+        };
+        self.at = end;
+        ok(())
     }
 }
 
