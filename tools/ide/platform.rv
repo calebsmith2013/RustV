@@ -44,6 +44,7 @@ host fn focus_within(text area) -> bool;
 host fn tip(text id, text hint);
 host fn icon(text id, text name);
 host fn focus(text id);
+host fn resume_focus(text id);
 host fn focus_area(text area, list<text> targets) -> bool;
 host fn control_name(text id, text name);
 host fn slider_setup(text id, int low, int high, int step, int current);

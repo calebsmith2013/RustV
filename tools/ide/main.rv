@@ -135,7 +135,7 @@ fn dispatch(Studio s, text action, text data) -> result<Studio> {
         list_contains(["run-mode","expand-preview","rail-preview","to-preview","home-preview"],action) {
         if is_some(next.trial) && s.editor.page!="preview" { resume_trial(next); }
         if text.starts_with(next.runner.view,"web:") {
-            focus(browser_target(next.runner.view));
+            resume_focus(browser_target(next.runner.view));
         }
     }
     if next.search.tabs && next.search.query.term!="" && list_len(s.editor.docs)!=list_len(next.editor.docs) {
@@ -312,7 +312,7 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
     if let some(id)=text.strip_prefix(action,"term-link:") { return terminal_jump(s,id,data); }
     if action=="hide-drawer" && s.editor.drawer=="web-tools" {
         s.editor=open_drawer(s.editor,"");
-        if shows_preview(s.editor) { focus(browser_target(s.runner.view)); }
+        if shows_preview(s.editor) { resume_focus(browser_target(s.runner.view)); }
         else if shows_code(s.editor) && s.editor.file!="" { focus("doc:"+s.editor.file); }
         return ok(s);
     }
@@ -390,14 +390,9 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         "outline","references","peek","project-symbol"],action) { return ok(start_quick(s,action)); }
     if problem_command(s.editor,action) { return problem_action(s,action); }
     if list_contains(["complete","definition","hover","format","signature","restart-server"],action) { return language_action(s,action); }
-    if action=="escape" && shows_preview(s.editor) && text.starts_with(s.runner.view,"web:") && focus_within("stdin-bar") {
-        return browser_action(s,"web-input-close","");
-    }
-    if action=="escape" && shows_preview(s.editor) && visible("web-path") && focus_within("web-path") {
-        return browser_action(s,"web-cancel","");
-    }
-    if action=="escape" && shows_preview(s.editor) && visible("device-tools") && focus_within("device-tools") {
-        return browser_action(s,"device-close","");
+    if action=="escape" && shows_preview(s.editor) && text.starts_with(s.runner.view,"web:") && focus_within("preview") {
+        let close=browser_escape();
+        if close!="" { return browser_action(s,close,""); }
     }
     if action=="edit-args" || s.options.editing &&
         list_contains(["clear-args","args-input","filter:args-input","apply-args","close-args","escape"],action) {

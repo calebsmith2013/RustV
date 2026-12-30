@@ -260,7 +260,9 @@ Click inside the page or use **Ctrl+2** to give Preview the keyboard.
 | Reload the page | Ctrl+R |
 | Reload without using cached files | Ctrl+F5 or Ctrl+Shift+R |
 
-**Esc** closes the route or search field. A local link that requests a new tab opens in Preview. **Back** returns to the previous page. If a reload or history action could repeat a form submission, choose **Resend** to continue or **Cancel** to keep the page. **Esc** also cancels. In split view, click the editor before using editor shortcuts.
+**Esc** closes the route or search field. If you open the size controls or server input while typing a route or search, press **Esc** in the new field to resume typing where you left off.
+
+A local link that requests a new tab opens in Preview. **Back** returns to the previous page. If a reload or history action could repeat a form submission, choose **Resend** to continue or **Cancel** to keep the page. **Esc** also cancels. In split view, click the editor before using editor shortcuts.
 
 Press **F12** in Preview or choose **Web Inspector** from the address menu. **Web Tools** opens in the bottom panel. Use **Elements** to inspect the page and try CSS changes. Use **Console** to see messages and **Network** to check requests while you reload. Changes made in the inspector belong to the running page. Edit your source files to keep them.
 

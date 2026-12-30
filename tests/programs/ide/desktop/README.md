@@ -120,6 +120,9 @@ workflow prints a success line.
   that trust. Only the loaded page should allow F8. Use the address
   menu to send `reload` to the HTTPS server and check Output.
   `server_input_checks` sends one line and EOF to a RustV handler.
+  Open server input over page search and size controls over a route.
+  Press Esc in the new field and check that typing continues at the old
+  caret. Press Esc again to return to the page.
 - **Preview and evidence.** Check launch feedback, bidirectional target
   selection, retry, isolated Stop actions and attachment review with
   `launch_checks`. Use `run_gallery_checks` to cover in-run filtering,

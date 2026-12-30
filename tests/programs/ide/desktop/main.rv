@@ -901,7 +901,7 @@ fn asset_checks(mut Studio s, path root) -> result<Studio> {
     focus(view);
     s=wait_submission(dispatch(s,"web-refresh","")?,1,true)?;
     if focused()!="web-keep" { return err("Resend must not be the default action."); }
-    s=wait_submission(dispatch(s,"web-keep","")?,1,false)?;
+    s=wait_submission(dispatch(s,"escape","")?,1,false)?;
     s=wait_submission(dispatch(s,"reload","")?,1,true)?;
     s=wait_submission(dispatch(s,"web-resend","")?,2,false)?;
     s=wait_submission(dispatch(s,"reload","")?,2,true)?;
@@ -915,11 +915,17 @@ fn asset_checks(mut Studio s, path root) -> result<Studio> {
 fn server_input_checks(mut Studio s) -> result<Studio> {
     let view=s.runner.view;
     if visible("stdin-bar") || !s.runner.input_open { return err("Unexpected server input state."); }
+    s=dispatch(s,"web-find","")?;
+    set_value("web-query","reading");
     s=dispatch(s,"web-input","")?;
     if focused()!="stdin" || !visible("stdin-bar") { return err("No input field for the server."); }
     set_value("stdin","refresh");
     s=dispatch(s,"escape","")?;
-    if visible("stdin-bar") || focused()!=view { return err("Esc did not return to the page."); }
+    if visible("stdin-bar") || focused()!="web-query" || value("web-query")!="reading" {
+        return err("Esc from the server input field dismissed the page search or lost its text.");
+    }
+    s=dispatch(s,"escape","")?;
+    if visible("web-search") || focused()!=view { return err("Esc did not return to the page."); }
     s=dispatch(s,"web-input","")?;
     if value("stdin")!="refresh" { return err("Hiding server input lost its draft."); }
     s=dispatch(s,"stdin","")?;
@@ -1070,6 +1076,12 @@ fn route_checks(mut Studio s) -> result<Studio> {
         return err("Go to route did not open on the current page.");
     }
     set_value("web-route","/missing space");
+    s=dispatch(s,"viewport","")?;
+    if focused()!="device-width" { return err("Size controls did not receive the keyboard."); }
+    s=dispatch(s,"escape","")?;
+    if visible("device-tools") || focused()!="web-route" || value("web-route")!="/missing space" {
+        return err("Closing the size controls dismissed the underlying route or lost its text.");
+    }
     s=dispatch(s,"web-route","")?;
     if !visible("web-path") || !s.runner.ready { return err("Invalid route replaced a running page."); }
     s=dispatch(s,"escape","")?;

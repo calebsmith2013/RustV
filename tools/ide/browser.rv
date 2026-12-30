@@ -195,7 +195,7 @@ fn device_action(mut Studio s, text action) -> Studio {
             device_inputs(b);
             web_size(b);
             focus("device-width");
-        } else { focus(browser_target(s.runner.view)); }
+        } else { resume_focus(browser_target(s.runner.view)); }
         return s;
     }
     if action=="device-fit" { return apply_device(s,0,0); }
@@ -322,6 +322,17 @@ fn size_web_error(int room, int space) {
     show("web-error-icon",!stack && space>=130);
 }
 
+// A pending form decision always gets a safe Cancel. Otherwise close
+// the field being edited before touching an underlying search or route.
+fn browser_escape() -> text {
+    if visible("web-confirm") { return "web-keep"; }
+    if focus_within("stdin-bar") { return "web-input-close"; }
+    if focus_within("device-tools") { return "device-close"; }
+    if visible("web-path") { return "web-cancel"; }
+    if visible("web-search") { return "web-find-close"; }
+    ""
+}
+
 fn browser_target(text view) -> text {
     if visible("web-path") { return "web-route"; }
     if visible("web-search") { return "web-query"; }
@@ -366,7 +377,7 @@ fn web_progress(mut Studio s, bool loading, text problem="") -> Studio {
     show("web-busy",loading);
     show("web-recovery",problem!="" && !empty);
     enable("web-find",!empty);
-    if moving { focus(browser_target(s.runner.view)); }
+    if moving { resume_focus(browser_target(s.runner.view)); }
     if s.runner.ready { s.browser.document=s.runner.view; }
     set_value("live-title",if loading { "Loading page…" } else if problem!="" { "Page unavailable" } else { "Web preview" });
     if problem!="" {
@@ -409,7 +420,7 @@ fn web_tools(mut Studio s, text action, text data) -> Studio {
     if action=="web-tools-close" || action=="web-inspect" && s.editor.drawer=="web-tools" {
         s.browser.tools_at=0;
         s.editor=close_web_tools(s.editor,view);
-        if shows_preview(s.editor) { focus(browser_target(view)); }
+        if shows_preview(s.editor) { resume_focus(browser_target(view)); }
         return s;
     }
     if !active && action!="web-inspect" { return s; }
@@ -433,7 +444,7 @@ fn web_tools(mut Studio s, text action, text data) -> Studio {
 
 fn hide_server_input(text view) {
     show("stdin-bar",false);
-    focus(browser_target(view));
+    resume_focus(browser_target(view));
 }
 
 fn browser_action(mut Studio s, mut text action, text data) -> result<Studio> {
@@ -452,7 +463,7 @@ fn browser_action(mut Studio s, mut text action, text data) -> result<Studio> {
         if !s.runner.input_open { return err("Standard input is closed. Restart to send another line."); }
         if !shows_preview(s.editor) { s.editor=set_page(s.editor,"preview"); }
         show("stdin-bar",true);
-        focus("stdin");
+        resume_focus("stdin");
         status("Server input   ·   Enter sends a line   ·   Esc hides the field");
         return ok(s);
     }
@@ -536,7 +547,7 @@ fn browser_action(mut Studio s, mut text action, text data) -> result<Studio> {
         set_value("web-route","");
         show("web-path",false);
         show("browser-bar",true);
-        focus(browser_target(view));
+        resume_focus(browser_target(view));
         return ok(s);
     }
     if list_contains(["web-back","web-forward","web-home","reload","web-retry","web-refresh"],action) {
@@ -552,7 +563,7 @@ fn browser_action(mut Studio s, mut text action, text data) -> result<Studio> {
         // The engine owns load state. A same-document history jump may
         // update the URL without ever sending STARTED or FINISHED.
         navigate_web(view,if retry { "web-retry" } else { action },"");
-        if !typing { focus(browser_target(view)); }
+        if !typing { resume_focus(browser_target(view)); }
     }
     ok(s)
 }

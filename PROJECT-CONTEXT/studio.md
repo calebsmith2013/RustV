@@ -270,6 +270,13 @@ both the editor and terminal on a desktop keyboard.
   when hiding the field or canceling a rebuild. Clear it on EOF or when
   releasing the run. Check `server_input_checks` and send `reload` to
   Room Desk in HTTPS mode through the address menu.
+- In `browser.rv`, `browser_escape` cancels form replay first, then
+  dismisses the focused input or size field before the route or search
+  behind it. Let WebKit handle Esc in the page when no such bar needs
+  it. Use `resume_focus` to restore the insertion point and `focus` for
+  a fresh Ctrl+L or Ctrl+F. Exercise `server_input_checks` and
+  `route_checks`. In a live preview, put the caret inside a route, open
+  size controls with Ctrl+Shift+M, press Esc and type one letter.
 - `browser.rv` sizes WebKit on both axes within the pane. Keep the
   route and page search bars the same height as the navigation bar.
   `linux/web.rv` checks the run, document, address and allocation during

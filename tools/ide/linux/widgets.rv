@@ -365,9 +365,10 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
                 "find-open" => "web-find",
                 "match-next" => "web-find-next",
                 "match-previous" => "web-find-previous",
-                "escape" if lookup("web-confirm").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 }) => "web-keep",
-                "escape" if lookup("web-search").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 }) => "web-find-close",
-                "escape" if lookup("web-path").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 }) => "web-cancel",
+                // Let Studio dismiss the focused control. A second bar
+                // can be open above it. Otherwise the app owns Escape.
+                "escape" if ["web-confirm","web-search","web-path"].iter().any(|area|
+                    lookup(area).is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 })) => "escape",
                 "reload-file" => "reload",
                 "archive-search" | "web-refresh" => "web-refresh",
                 "nav-back" => "web-back",
@@ -1210,7 +1211,10 @@ pub async fn rv_focus_area(text area, RvList<text> targets) -> bool {
             let w=target.widget;
             if gtk_widget_get_mapped(w)==0 || gtk_widget_is_sensitive(w)==0 ||
                 (w!=root.widget && gtk_widget_is_ancestor(w,root.widget)==0) { continue; }
-            if gtk_widget_get_can_focus(w)!=0 { gtk_widget_grab_focus(w); }
+            if gtk_widget_get_can_focus(w)!=0 {
+                if matches!(id.as_str(),"web-query"|"web-route"|"stdin") { gtk_entry_grab_focus_without_selecting(w); }
+                else { gtk_widget_grab_focus(w); }
+            }
             else if gtk_widget_child_focus(w,0)==0 { continue; }
             let current=gtk_window_get_focus(window);
             if !current.is_null() && (current==w || gtk_widget_is_ancestor(current,w)!=0) { return true; }
@@ -1219,7 +1223,10 @@ pub async fn rv_focus_area(text area, RvList<text> targets) -> bool {
     }
 }
 
-pub async fn rv_focus(text id) {
+pub async fn rv_focus(text id) { direct_focus(id,true); }
+pub async fn rv_resume_focus(text id) { direct_focus(id,false); }
+
+fn direct_focus(text id, bool select) {
     if let some(node) = lookup(&id) {
         unsafe {
             // Keyboard shortcuts can put focus into a newly mounted
@@ -1232,9 +1239,9 @@ pub async fn rv_focus(text id) {
                     if gtk_widget_get_realized(node.widget)==0 { gtk_widget_realize(node.widget); }
                 }
             }
-            // An interrupted line is a draft. Reopening it should let the
-            // developer continue typing at the same insertion point.
-            if id=="stdin" && node.kind=="entry" {
+            // Returning to an interrupted entry must preserve the
+            // insertion point. Explicit Find and Go to still select all.
+            if !select && matches!(node.kind.as_str(),"entry"|"search") {
                 gtk_entry_grab_focus_without_selecting(node.widget);
                 return;
             }

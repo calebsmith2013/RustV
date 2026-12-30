@@ -367,7 +367,7 @@ fn launch_program(mut Runner r, Project p, list<(text,text)> settings) -> result
             show("web-await",true);
             show("web-waiting",true);
         }
-        else { focus("stdin"); }
+        else { resume_focus("stdin"); }
     }
     ok(r)
 }
@@ -589,7 +589,7 @@ fn run_action(mut Studio s, text action, text data) -> result<Studio> {
             status("Sent a line to Run #"+int_text(s.runner.run)+"   ·   Ctrl+Shift+U opens Output");
         } else { append_output("console","› "+input+"\n"); }
         set_value("stdin","");
-        focus("stdin");
+        resume_focus("stdin");
     }
     if action=="eof" {
         job_write(s.runner.process_id,"",true)?;
