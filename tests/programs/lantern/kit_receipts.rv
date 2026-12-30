@@ -4,9 +4,23 @@ use std fs;
 use std test;
 use std text;
 
+fn test_mcp_receipt() -> result<unit> {
+    let digest=text.repeat("b",64);
+    let worker=KitItem("rustv-mcp",170,true,digest);
+    let receipt=text.repeat("a",64)+"\n"+digest+"\n170\n";
+    kit_mcp_receipt(worker,receipt)?;
+    for invalid in ["",receipt+"extra",text_replace(receipt,"170","171"),
+        text_replace(receipt,digest,text.repeat("f",64))] {
+        test.expect(is_err(kit_mcp_receipt(worker,invalid)),"changed worker receipt");
+    }
+    ok(())
+}
+
 // A receipt binds the contents, name, size and owner execute bit.
 fn test_kit_receipt() -> result<unit> {
-    test.expect(list_contains(kit_roots(),"rustv-ide") && !kit_subtree("rustv-ide"),"Studio executable");
+    for file in ["rustv-ide","rustv-mcp","rustv-mcp.sha256"] {
+        test.expect(list_contains(kit_roots(),file) && !kit_subtree(file),"Studio kit file "+file);
+    }
     let folder = fs.temporary()?;
     let file = fs.join(folder.path,"rustv");
     fs.create_text(file,"first")?;

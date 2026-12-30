@@ -29,6 +29,9 @@ database, EFI application and Uno sketch.
 
 `make developer-kit` stages [RustV Studio](studio.md) beside the compiler
 and compiles an independent verifier for the combined installation.
+Include the Studio MCP worker and its receipt. `tools/kit/prepare.rv`
+matches the binary hash and byte count before indexing. The relocation
+test uses `tests/sdk/studio_mcp.py` with an empty toolchain.
 Keep the inventory in `tools/kit/catalog.rv` in sync with the installer
 and use `tools/command_profile.rv` for the common packages. The build
 checks the compiler identity, both engine pins and file hashes before

@@ -21,7 +21,7 @@ import build_portable_sdk
 import check_staged_sdk
 from docs_api import SDK_PACKAGES
 from docs_guides import GROUPS
-from package_portable_release import extras, inspect_kit, sha256
+from package_portable_release import extras, inspect_kit, sha256, studio_mcp_digest
 from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations, publish_dependencies
 
 
@@ -347,7 +347,19 @@ class PackageList(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "rustv-ide"):
                 inspect_kit(kit, target, studio=True)
             (kit / "rustv-ide").touch()
+            worker = kit / "rustv-mcp"
+            receipt = kit / "rustv-mcp.sha256"
+            with self.assertRaisesRegex(ValueError, "missing rustv-mcp"):
+                inspect_kit(kit, target, studio=True)
+            worker.write_bytes(b"SDK process")
+            worker.chmod(0o755)
+            with self.assertRaisesRegex(ValueError, "missing rustv-mcp.sha256"):
+                inspect_kit(kit, target, studio=True)
+            receipt.write_bytes(studio_mcp_digest(worker))
             self.assertEqual(inspect_kit(kit, target, studio=True), version)
+            worker.write_bytes(b"changed process")
+            with self.assertRaisesRegex(ValueError, "invalid rustv-mcp"):
+                inspect_kit(kit, target, studio=True)
             manifest(RELEASE, data=False)
             with self.assertRaisesRegex(ValueError, "--data-libs"):
                 inspect_kit(kit, target)

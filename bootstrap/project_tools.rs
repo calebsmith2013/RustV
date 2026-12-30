@@ -51,6 +51,43 @@ fn project(server: bool, args: &mut Vec<OsString>) -> Result<Option<PathBuf>> {
     }
 }
 
+// A Linux Studio kit can stage the same RustV program once. Look only
+// beside this compiler. The receipt catches mixed source versions and
+// incomplete copies. The kit installer verifies its own full inventory.
+fn staged_server() -> Option<PathBuf> {
+    #[cfg(all(target_os = "linux", any(rv_prebuilt, portable_sdk, bundled_driver)))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let driver = super::driver_path().ok()?;
+        let program = driver.with_file_name("rustv-mcp");
+        let stamp = driver.with_file_name("rustv-mcp.sha256");
+        let metadata = fs::symlink_metadata(&stamp).ok()?;
+        if !metadata.is_file() || metadata.len() > 160 { return None; }
+        let expected = fs::read_to_string(stamp).ok()?;
+        let file = fs::symlink_metadata(&program).ok()?;
+        if !file.is_file() || file.len() > 64 * 1024 * 1024 || file.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+        // The installer checks the executable digest. At launch compare
+        // only the embedded sources and size, without hashing a multi-MiB
+        // program on every short-lived SDK session.
+        let mut fields = expected.lines();
+        let source = fields.next()?;
+        let binary = fields.next()?;
+        if fields.next()?.parse::<u64>().ok()? != file.len() || fields.next().is_some()
+            || binary.len() != 64 || !binary.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut digest = super::sdk_digest::Sha256::new();
+        digest.update(include_bytes!("../VERSION"));
+        for (_, source) in SERVER { digest.update(source); }
+        if source != digest.finish() { return None; }
+        Some(program)
+    }
+    #[cfg(not(all(target_os = "linux", any(rv_prebuilt, portable_sdk, bundled_driver))))]
+    None
+}
+
 pub(super) fn run(server: bool, options: &[OsString]) -> Result<()> {
     let usage = if server { MCP } else { ENV };
     if options.iter().any(|a| a == "--help" || a == "-h") {
@@ -84,32 +121,35 @@ pub(super) fn run(server: bool, options: &[OsString]) -> Result<()> {
         }
     }
     let work = launch::Work::new(&env::temp_dir())?;
-    let program = work.0.join(format!("tool{}", env::consts::EXE_SUFFIX));
-    let sources = if server { SERVER } else { EDITOR };
-    launch::build_tool(&work, &program, sources.iter().copied())?;
-    let mut command = Command::new(program);
-    if let Some(dir) = &root {
-        command.current_dir(dir);
-    }
+    // Only the executable is reusable. Construct a fresh catalog and
+    // project scope for every process, including --no-project sessions.
     if server {
         let catalog = work.0.join("standard.json");
         fs::write(&catalog, lsp::mcp_catalog()).map_err(|e| e.to_string())?;
-        command
-            .arg(catalog)
-            .arg(include_str!("../VERSION").trim())
-            .arg(if root.is_some() {
-                "project"
-            } else {
-                "language"
-            });
+        args = vec![
+            catalog.into_os_string(),
+            include_str!("../VERSION").trim().into(),
+            if root.is_some() { "project".into() } else { "language".into() },
+        ];
     } else if args.is_empty() {
-        command.arg("--screen");
-    } else {
-        command.args(args);
+        args.push("--screen".into());
     }
-    let status = command
-        .status()
-        .map_err(|e| format!("cannot start project tool: {e}"))?;
+    let run = |program| {
+        let mut command = Command::new(program);
+        if let Some(dir) = &root { command.current_dir(dir); }
+        command.args(&args).status()
+    };
+    let staged = if server { staged_server() } else { None };
+    // Retry only a failed launch. Never replay a session after it read
+    // from stdin or wrote a response.
+    let status = if let Some(status) = staged.and_then(|tool| run(tool).ok()) {
+        status
+    } else {
+        let program = work.0.join(format!("tool{}", env::consts::EXE_SUFFIX));
+        let sources = if server { SERVER } else { EDITOR };
+        launch::build_tool(&work, &program, sources.iter().copied())?;
+        run(program).map_err(|e| format!("cannot start project tool: {e}"))?
+    };
     if !status.success() {
         return Err(format!("project tool exited with {status}"));
     }

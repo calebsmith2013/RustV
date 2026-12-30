@@ -252,6 +252,8 @@ Applications opt in with `use std dotenv;`, `dotenv.load(path(".env"))?` and `do
 
 Configure a client that supports the Model Context Protocol over standard input and output. Point `--project` at the root containing `RustV.toml`, `main.rv` or `lib.rv`. With no explicit selection, the command uses the current RustV project when available. Use `--no-project` to offer only language and SDK help.
 
+Linux kits with Studio include a prebuilt RustV MCP helper to reduce startup time. Keep `rustv-mcp` and `rustv-mcp.sha256` beside the compiler when moving the kit. Always start the server with `rustv mcp` so the compiler supplies the catalog and the selected project scope. Kits without a matching helper build it from the embedded RustV source on demand.
+
 ```json
 {
   "mcpServers": {

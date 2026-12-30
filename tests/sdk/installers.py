@@ -12,6 +12,7 @@ import tempfile
 from portable_release import qualify, ROOT
 from portable_sdk import check_profile
 from play_server import verify as verify_preview
+from studio_mcp import verify_worker
 sys.path.insert(0, str(ROOT / "tools"))
 from package_portable_release import HOSTS
 
@@ -177,6 +178,7 @@ def exercise(dist, target, *, language_only=False, previous=()):
         if "-linux-" in target and not language_only:
             help_text = subprocess.check_output([primary, "ide", "--help"], text=True, timeout=30)
             assert "rustv-ide" in help_text
+            verify_worker(kit)
         check_profile(primary, [kit], work, os.environ)
         subprocess.run([sys.executable, ROOT / "tests/compiler/lsp.py", primary], cwd=work,
                        check=True, timeout=180)

@@ -67,6 +67,7 @@ check-developer-kit: developer-kit
 	mv "$$work/new kit" "$$work/moved kit"; \
 	build/rustv-kit verify "$$work/moved kit"; \
 	"$$work/moved kit/rustv" ide --help; \
+	python3 tests/sdk/studio_mcp.py "$$work/moved kit"; \
 	"$$work/moved kit/rustv" test examples/shape_classifier.rv; \
 	"$$work/moved kit/rustv" run tests/programs/lantern/developer.rv -- "$$work/moved kit"; \
 	if build/rustv-kit install $(DEVELOPER_GAME) "$$work/moved kit"; then exit 1; fi; \

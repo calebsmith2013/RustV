@@ -7,14 +7,30 @@ IDE_ASSETS := tools/ide/studio.css tools/ide/studio.xml tools/ide/rustv.lang too
 IDE_LOGIC := $(addprefix tools/ide/,project.rv new_source.rv symbols.rv reviews.rv callouts.rv assistant.rv proposals.rv protocol.rv problems.rv lint.rv mcp.rv locator.rv activity.rv worklog.rv context.rv alignment.rv outbox.rv request_changes.rv replies.rv blocks.rv navigation.rv designer.rv form_layout.rv form_trial.rv search.rv replacements.rv restore.rv gallery.rv preferences.rv settings_fields.rv shells.rv prompts.rv arguments.rv launch.rv reconcile.rv lines.rv workspace_edits.rv links.rv)
 IDE_TESTS := $(sort $(wildcard tests/programs/ide/*.rv))
 
-.PHONY: ide stage-ide check-ide
+.PHONY: ide stage-ide stage-mcp check-ide
 ide: developer-lantern
 	$(MAKE) stage-ide STUDIO_KIT=$(DEVELOPER_GAME)
+
+# Keep the order in sync with SERVER in bootstrap/project_tools.rs.
+# This optional worker needs neither GTK nor a project directory.
+MCP_SOURCES := tools/project/files.rv tools/project/mcp.rv tools/project/rpc.rv
+stage-mcp: VERSION $(MCP_SOURCES)
+	@set -eu; kit="$(STUDIO_KIT)"; \
+	test -n "$$kit" && test -x "$$kit/rustv1" || { echo 'Set STUDIO_KIT to a built Linux SDK.' >&2; exit 1; }; \
+	mkdir -p build; work=$$(mktemp -d build/.mcp.XXXXXXXX); \
+	trap 'rm -rf "$$work"' EXIT; trap 'exit 1' HUP INT TERM; \
+	"$$kit/rustv1" build --sdk-only -O $(MCP_SOURCES) -o "$$work/rustv-mcp"; \
+	cat VERSION $(MCP_SOURCES) >"$$work/inputs"; \
+	sha256sum "$$work/inputs" "$$work/rustv-mcp" >"$$work/digest"; \
+	cut -d ' ' -f1 "$$work/digest" >"$$work/rustv-mcp.sha256"; \
+	wc -c <"$$work/rustv-mcp" >>"$$work/rustv-mcp.sha256"; \
+	mv -f "$$work/rustv-mcp" "$$kit/rustv-mcp"; \
+	mv -f "$$work/rustv-mcp.sha256" "$$kit/rustv-mcp.sha256"
 
 # Use the selected kit for both steps so the generated host is always
 # linked to the matching libraries. Avoid a shared application.rs when
 # the portable and developer packaging targets run concurrently.
-stage-ide: $(IDE_SOURCES) $(IDE_ADAPTER) $(IDE_ASSETS)
+stage-ide: stage-mcp $(IDE_SOURCES) $(IDE_ADAPTER) $(IDE_ASSETS)
 	@set -eu; kit="$(STUDIO_KIT)"; \
 	test -n "$$kit" && test -x "$$kit/rustv1" || { echo 'Set STUDIO_KIT to a built Linux SDK.' >&2; exit 1; }; \
 	mkdir -p build; work=$$(mktemp -d build/.studio.XXXXXXXX); \

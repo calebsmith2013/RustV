@@ -449,7 +449,7 @@ Open **Selected** with **Ctrl+4** to review the snapshots. Remove individual ent
 
 Remove the chip with **×** to stop offering these tools on future requests. Switching providers also removes it. If Codex cannot start this SDK, check the connection with **Ctrl+M** or remove the chip and attach a signature instead. Activity shows SDK lookups, match counts, guide titles and cached input tokens when the CLI reports them.
 
-Press **Esc** to close the browser. After a successful SDK lookup, Studio keeps the connection ready for up to one minute. Project access always ends when you leave Environment. Use **Ctrl+D** to disconnect immediately and close the browser. Use **Ctrl+R** to reconnect after upgrading the SDK. **Copy config** copies a client configuration for this SDK with `--no-project`, even while you’re viewing setting names.
+Press **Esc** to close the browser. Linux Studio kits ship with a prebuilt MCP helper for faster first lookups. After a successful SDK lookup, Studio keeps the connection ready for up to one minute. Project access always ends when you leave Environment. Use **Ctrl+D** to disconnect immediately and close the browser. Use **Ctrl+R** to reconnect after upgrading the SDK. **Copy config** copies a client configuration for this SDK with `--no-project`, even while you’re viewing setting names.
 
 ### Manage chats and agents
 

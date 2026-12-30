@@ -27,6 +27,14 @@ def sha256(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def studio_mcp_digest(program):
+    """Match the embedded RustV sources, in the launcher's order, and the staged executable."""
+    digest = hashlib.sha256((ROOT / "VERSION").read_bytes())
+    for name in ("files.rv", "mcp.rv", "rpc.rv"):
+        digest.update((ROOT / "tools/project" / name).read_bytes())
+    return f"{digest.hexdigest()}\n{sha256(program)}\n{program.stat().st_size}\n".encode("ascii")
+
+
 def inspect_kit(kit, target, *, studio=False):
     version = (ROOT / "VERSION").read_text().strip()
     fields = (kit / "sdk.version").read_text().splitlines()
@@ -47,8 +55,14 @@ def inspect_kit(kit, target, *, studio=False):
     if expected:
         raise ValueError(f"missing libraries {sorted(expected)}")
     suffix = ".exe" if "-windows-" in target else ""
-    if studio and not (kit / "rustv-ide").is_file():
-        raise ValueError("missing rustv-ide, run make stage-ide STUDIO_KIT=<kit>")
+    if studio:
+        for name in ("rustv-ide", "rustv-mcp", "rustv-mcp.sha256"):
+            item = kit / name
+            if not item.is_file() or item.is_symlink():
+                raise ValueError(f"missing {name}, run make stage-ide STUDIO_KIT=<kit>")
+        worker = kit / "rustv-mcp"
+        if not worker.stat().st_mode & 0o100 or (kit / "rustv-mcp.sha256").read_bytes() != studio_mcp_digest(worker):
+            raise ValueError("invalid rustv-mcp, run make stage-ide STUDIO_KIT=<kit>")
     for exe in ("rustv0", "rustv1", "rustv", "rustv-import", "toolchain/rust/bin/rustc",
                 "toolchain/rust/bin/rustdoc", "toolchain/rust/bin/cargo"):
         if not (kit / (exe + suffix)).is_file():

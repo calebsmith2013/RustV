@@ -13,7 +13,9 @@ does not require a desktop or link GTK. The first adapter targets Linux.
 `build --native-host` on native RustV in `tools/ide/linux`. Both steps
 must use the same compiler and libraries. Use `make stage-ide STUDIO_KIT=build/kit`
 after building a Linux portable kit. The package checks and developer
-receipt require `rustv-ide`. Install GTK 3, GtkSourceView 4 and WebKitGTK
+receipt require `rustv-ide`, `rustv-mcp` and `rustv-mcp.sha256`. Stage the
+[MCP helper](projects.md#project-settings-and-assistant-tools) alone with
+`make stage-mcp STUDIO_KIT=build/kit`. Install GTK 3, GtkSourceView 4 and WebKitGTK
 4.1 before linking. Xvfb and XCB XTEST support embedded desktop windows.
 
 ```sh
