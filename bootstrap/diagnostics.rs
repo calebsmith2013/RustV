@@ -6,16 +6,22 @@ use super::json;
 #[cfg(rv_scanner)]
 use super::scanner::{rv_backend_label as pretty, rv_backend_title, rv_backend_related, rv_backend_fix};
 use std::io::{BufRead, BufReader, Write};
+#[cfg(not(rv_scanner))]
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+#[cfg(rv_scanner)]
+use super::scanner::{rv_TraceRange as Span, rv_TraceChunk as Fragment, RvList};
+
+#[cfg(not(rv_scanner))]
 struct Span {
     generated: Range<usize>,
     tokens: Range<usize>,
 }
 
+#[cfg(not(rv_scanner))]
 struct Fragment {
     rendered: String,
     spans: Vec<Span>,
@@ -143,6 +149,7 @@ struct File {
     source: String,
     starts: Vec<usize>,
     unit: Fragment,
+    #[cfg(not(rv_scanner))]
     offset: OnceLock<Option<usize>>,
     excerpts: Excerpts,
 }
@@ -150,6 +157,8 @@ struct File {
 #[derive(Default)]
 pub(super) struct Sources {
     files: Vec<File>,
+    #[cfg(rv_scanner)]
+    locations: OnceLock<RvList<Option<u64>>>,
 }
 
 impl Sources {
@@ -168,17 +177,21 @@ impl Sources {
     ) {
         trace.record(0..starts.len(), code);
         if let Some(unit) = trace.finish() {
+            #[cfg(rv_scanner)]
+            self.locations.take();
             self.files.push(File {
                 path: path.to_owned(),
                 source: source.into(),
                 starts,
                 unit,
+                #[cfg(not(rv_scanner))]
                 offset: OnceLock::new(),
                 excerpts: Excerpts::default(),
             });
         }
     }
 
+    #[cfg(not(rv_scanner))]
     // Locate the complete translation units after the driver has wrapped
     // them in the selected runtime and appended assets. Only needed on errors.
     // Portable backends share the exact same translation. Cache the offsets
@@ -194,6 +207,7 @@ impl Sources {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     fn origin(&self, start: usize, end: usize) -> Option<(&File, &Span, &str)> {
         self.files.iter().find_map(|file| {
             let offset = (*file.offset.get()?)?;
@@ -209,6 +223,7 @@ impl Sources {
         })
     }
 
+    #[cfg(not(rv_scanner))]
     // Single-source emit-sync. The Cargo adapter reads these half-open
     // byte ranges only on a diagnostic. Keep the most specific match first
     // and leave the emitted Rust bytes and Cargo fingerprints unchanged.
@@ -334,7 +349,8 @@ impl Sources {
         #[cfg(rv_scanner)]
         let title = rv_backend_title(
             id.unwrap_or_default().into(), description.into(), word.into(), label.into(),
-            word == "exit" && file.unit.rendered[span.generated.clone()].contains("break '__rv_try_"),
+            word == "exit" && file.unit.p_rendered[span.p_start as usize..span.p_end as usize]
+                .contains("break '__rv_try_"),
             id == Some("E0277") && children.iter().any(|child|
                 field(child, "message").is_some_and(|s| s.starts_with("required by a bound in `rv_"))),
         );
@@ -526,7 +542,10 @@ impl Sources {
 
 impl File {
     fn excerpt(&self, span: &Span, word: &str) -> Option<(String, String)> {
+        #[cfg(not(rv_scanner))]
         let starts = self.starts.get(span.tokens.clone())?;
+        #[cfg(rv_scanner)]
+        let starts = self.starts.get(span.p_first as usize..span.p_last as usize)?;
         #[cfg(rv_scanner)]
         let offset = super::scanner::rv_backend_offset(
             word.into(), starts.len() as u64, |i| starts[i as usize] as u64,

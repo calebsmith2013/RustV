@@ -120,3 +120,46 @@ fn trace_closures(mut list<TraceChunk> parts, list<text> resolved) -> list<Trace
     }
     parts
 }
+
+// Locate complete translation units from left to right. Backends may
+// insert wrappers, or omit a unit. Missing units consume no input.
+fn trace_locations(int count, fn(int,int) -> option<(int,int)> find) -> list<option<int>> {
+    let mut locations = list<option<int>>();
+    let mut cursor = 0;
+    for i in 0..count {
+        if let some((gap,width)) = find(i,cursor) {
+            let base=cursor+gap;
+            push(locations,some(base));
+            cursor=base+width;
+        } else { push(locations,none()); }
+    }
+    locations
+}
+
+// A backend range may refer to a wrapper or even to a different file.
+// Check both UTF-8 boundaries before consulting a unit's child ranges.
+// For an empty range, use the expression starting at the cursor.
+fn trace_origin(list<option<int>> locations, int start, int end,
+                fn(int,int,int) -> option<list<TraceRange>> ranges) -> option<(int,int)> {
+    if end<start { return none(); }
+    for i,location in locations {
+        let some(base) = location else { continue; };
+        if start<base { break; }
+        let lo=start-base;
+        let hi=end-base;
+        let some(spans) = ranges(i,lo,hi) else { continue; };
+        for j,span in spans {
+            if span.start<=lo && lo<span.end && hi<=span.end { return some((i,j)); }
+        }
+    }
+    none()
+}
+
+// Both halves of the Cargo source map are half-open byte ranges. A final
+// expression can extend to the end of the source with no following token.
+fn trace_mapping(TraceRange span, int base, int length,
+                 fn(int) -> option<int> token) -> option<(int,int,int,int)> {
+    let some(first) = token(span.first) else { return none(); };
+    let last = option_unwrap_or(token(span.last),length);
+    some((base+span.start,base+span.end,first,last))
+}

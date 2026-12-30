@@ -3,12 +3,13 @@
 //! generated code so finding a child never copies the remaining input.
 use super::super::{
     scanner::{
-        rv_trace_borrows, rv_trace_closures, rv_trace_named, rv_trace_record,
+        rv_trace_borrows, rv_trace_closures, rv_trace_locations, rv_trace_mapping,
+        rv_trace_named, rv_trace_origin, rv_trace_record,
         rv_TraceChunk as Chunk, RvList,
     },
     semantic_types::Inputs,
 };
-use super::{Fragment, Span};
+use super::{File, Sources, Span};
 use std::ops::Range;
 
 #[derive(Default)]
@@ -53,14 +54,50 @@ impl Trace {
         }
     }
 
-    pub(super) fn finish(mut self) -> Option<Fragment> {
-        let unit = self.0.pop()?;
-        Some(Fragment {
-            rendered: unit.p_rendered,
-            spans: unit.p_spans.into_vec().into_iter().map(|span| Span {
-                generated: span.p_start as usize..span.p_end as usize,
-                tokens: span.p_first as usize..span.p_last as usize,
-            }).collect(),
-        })
+    pub(super) fn finish(mut self) -> Option<Chunk> {
+        self.0.pop()
+    }
+}
+
+// Portable backends share these immutable units. Retain just one table
+// of base offsets, initialized on the first diagnostic or map request.
+impl Sources {
+    pub(super) fn locate(&self, code: &str) {
+        self.locations.get_or_init(|| rv_trace_locations(self.files.len() as u64, |i, cursor| {
+            let unit = &self.files[i as usize].unit.p_rendered;
+            let gap = code[cursor as usize..].find(unit)?;
+            Some((gap as u64, unit.len() as u64))
+        }));
+    }
+
+    pub(super) fn origin(&self, start: usize, end: usize) -> Option<(&File, &Span, &str)> {
+        let locations = self.locations.get()?;
+        let (i, j) = rv_trace_origin(locations.clone(), start as u64, end as u64, |i, lo, hi| {
+            let unit = &self.files[i as usize].unit;
+            unit.p_rendered.get(lo as usize..hi as usize)?;
+            Some(unit.p_spans.clone())
+        })?;
+        let file = &self.files[i as usize];
+        let base = locations.as_slice()[i as usize]? as usize;
+        Some((file, &file.unit.p_spans.as_slice()[j as usize],
+              &file.unit.p_rendered[start - base..end - base]))
+    }
+
+    pub(crate) fn write_map(&mut self, code: &str) -> super::super::Result<()> {
+        use std::io::Write;
+        self.locate(code);
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        for (file, location) in self.files.iter().zip(self.locations.get().unwrap().as_slice()) {
+            let Some(base) = *location else { continue; };
+            for &span in file.unit.p_spans.as_slice() {
+                if let Some((a, b, start, end)) = rv_trace_mapping(
+                    span, base, file.source.len() as u64,
+                    |i| file.starts.get(i as usize).map(|&n| n as u64),
+                ) {
+                    writeln!(out, "{a} {b} {start} {end}").map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        out.flush().map_err(|e| e.to_string())
     }
 }
