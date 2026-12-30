@@ -27,6 +27,7 @@ COMPILER_SOURCES += core/lantern/lantern_collision.rv core/lantern/lantern_rect.
 COMPILER_SOURCES += core/lantern/lantern_camera.rv
 COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs $(wildcard bootstrap/workspace/*.rs) \
     bootstrap/frontend.rs bootstrap/type_report.rs bootstrap/incremental.rs bootstrap/lockfile.rs \
+    bootstrap/package_scope.rs bootstrap/library.rs compiler/escapes.rv \
     bootstrap/format.rs
 COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_time.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs \
     bootstrap/source_sites.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
@@ -141,6 +142,9 @@ COMPILER_SOURCES += $(wildcard examples/starters/*.md) examples/web/harbor.rv ex
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv \
     examples/lantern/*.json)
 COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tutorials/ferry/* docs/tutorials/post/*)
+
+# Bindings to generated RustV types are absent from the independent seed.
+STAGED_COMPILER_SOURCES := $(COMPILER_SOURCES) bootstrap/closure_bindings.rs bootstrap/trace_binding.rs
 
 # RustV components translated during bootstrap.
 COMPONENTS := $(sort $(wildcard compiler/*.rv))

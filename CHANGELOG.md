@@ -555,6 +555,7 @@
 
 ### Fixed
 
+- Incremental builds refresh the compiler after changes to library handling, package scope or embedded escape parsing. Editing closure or diagnostic bindings rebuilds later stages and the web frontend while leaving the independent seed up to date.
 - The compiler can check the editor's call and field helpers independently again. Project and library field queries share the same walk over nested argument lists, including calls with explicit type arguments. While a call is incomplete, the editor stops on inconsistent callback positions and ignores signatures with no result type. Input trials check qualified enum fixes, stale diagnostics and the 128-token limit for a match arm.
 - Test Lab can open current coverage reports that fingerprint the SDK build recipes, native sources, patches and certificate fixtures.
 - The Windows installer retries the final rename of a verified SDK when Windows temporarily denies access or reports a file lock. It preserves an existing destination.

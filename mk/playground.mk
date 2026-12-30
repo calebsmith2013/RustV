@@ -105,7 +105,7 @@ build/lantern_art.rs: core/lantern/lantern_art.rv core/lantern/lantern_math.rv c
     core/lantern/lantern_sparks.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
-build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_api.rs \
+build/rustv-frontend.wasm: $(STAGED_COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_api.rs \
     build/bytes.rs build/checksum.rs build/hash.rs build/digests.rs build/rustv-native web/sdk_build.rv \
     tools/build_web_frontend.py tools/vendor_sdk.py
 	python3 tools/build_web_frontend.py

@@ -141,31 +141,64 @@ def portable_seed(work):
     assert all(source.is_file() for source in sdk_packages.SHA256_SOURCES)
 
 
-def source_inputs():
+def source_files(filename):
     # Follow both includes and out-of-line modules, including cfg-specific
     # sources. A host-only dep-info file would miss the other platforms.
     found = set()
-    queue = [ROOT / "bootstrap/native_runtime.rs"]
+    assets = set()
+    entry = ROOT / "bootstrap" / filename
+    queue = [entry]
     while queue:
         path = queue.pop()
         if path in found:
             continue
         found.add(path)
         code = path.read_text(encoding="utf-8")
+        for name in re.findall(r'include_(?:str|bytes)!\("([^"]+\.rv)"\)', code):
+            assets.add((path.parent / name).resolve())
         for name in re.findall(r'include!\("([^"]+\.rs)"\)', code):
             queue.append((path.parent / name).resolve())
+        if path == entry and filename == "compiler.rs":
+            # Portable-only modules are compiled by the SDK builder.
+            code = re.sub(r'^#\[cfg\(portable_sdk\)\]\s*mod \w+;', '', code, flags=re.M)
         modules = re.findall(
             r'^(?:#\[path = "([^"]+)"\]\s*)?(?:pub(?:\(crate\))? )?mod (\w+);', code, re.M)
         for override, name in modules:
             if override:
                 child = path.parent / override
             else:
-                folder = path.parent if path.stem in ("lib", "mod", "native_runtime") else path.with_suffix("")
+                folder = path.parent if path == entry or path.stem in ("lib", "mod") else path.with_suffix("")
                 child = folder / (name + ".rs")
                 if not child.is_file():
                     child = folder / name / "mod.rs"
             queue.append(child.resolve())
-    expected = {str(p.relative_to(ROOT)) for p in found if p.parent == ROOT / "bootstrap"}
+    return {p.relative_to(ROOT).as_posix() for p in found | assets}
+
+
+def compiler_inputs():
+    # Read actual prerequisites without executing a compiler recipe. The
+    # bundled driver includes the host-only and prebuilt-only modules.
+    database = subprocess.check_output(
+        ["make", "-npRr", "-f", "Makefile", "-f", "-", "compiler-inputs"],
+        cwd=ROOT, env=ENV, text=True, input="compiler-inputs:\n\t@:\n").splitlines()
+
+    def requires(name, expected):
+        prefix = "build/" + name + ":"
+        listed = {word for line in database if line.startswith(prefix + " ")
+                  for word in line.split()[1:]}
+        assert expected <= listed, (name, sorted(expected - listed))
+
+    requires("rustv-linux-driver", source_files("compiler.rs"))
+    seed = {"bootstrap/package_scope.rs", "bootstrap/library.rs", "compiler/escapes.rv"}
+    requires("rustv0", seed)
+    staged = {"bootstrap/closure_bindings.rs", "bootstrap/trace_binding.rs"}
+    for name in ("rustv1", "rustv2", "rustv-frontend.wasm"):
+        requires(name, seed | staged)
+
+
+def source_inputs():
+    expected = {p for p in source_files("native_runtime.rs")
+                if Path(p).parent == Path("bootstrap") and p.endswith(".rs")}
     runtime, core, adapters, outputs, support = subprocess.check_output(
         ["make", "-s", "-f", "Makefile", "-f", "-", "source-inputs"],
         cwd=ROOT, env=ENV, text=True, input=(
@@ -626,6 +659,7 @@ for name in ("libcore.rlib", "sdk-deps.list"):
     make("")
 
 
+compiler_inputs()
 source_inputs()
 with tempfile.TemporaryDirectory(prefix="RustV portable seed ") as work:
     portable_seed(Path(work))
