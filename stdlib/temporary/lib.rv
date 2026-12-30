@@ -41,7 +41,7 @@ pub fn pin_entry(&Path path) -> result<File, text> {
     std::sync::Arc::try_unwrap(handle).map_err(|_| "shared file identity handle".to_owned())
 }
 
-/// The original open handle lives until the guard is consumed or dropped.
+/// An open handle pins the original object until the guard is consumed or dropped.
 pub struct Entry(option<id::rv_Temporary>);
 
 impl Entry {
@@ -107,6 +107,14 @@ impl Entry {
     // Borrow the original identity while the guard still owns the entry.
     fn entry(&self) -> &id::rv_Temporary {
         self.0.as_ref().unwrap()
+    }
+
+    // Overlap the original handle with a verified identity handle.
+    // Assignment drops our writer before the next filesystem action.
+    fn release_writer(&mut self) -> io::Result<()> {
+        let pinned = id::rv_repin_file(self.entry().clone()).map_err(io::Error::other)?;
+        self.0 = some(pinned);
+        ok(())
     }
 
     // Borrow the name captured at creation, even if the path has been moved.

@@ -9,11 +9,16 @@ fn test_identity_compare_before_cleanup() -> result<unit> {
     let original = capture(file, false)?;
     let check: fn(Identity, path) -> bool = owned;
     test.expect(check(original, file), "same entry");
+    let pinned = repin_file(Temporary(file, original))?;
+    test.expect(check(pinned.original, file), "same file after reopening");
+    let folder = capture(path("dir"), true)?;
+    test.expect(is_err(repin_file(Temporary(file, folder))), "cannot release a directory");
     test.equal(discard(Temporary(file, original)), err("removed file"));
     test.equal(discard(Temporary(path("dir"), capture(path("dir"), true)?)), err("removed directory"));
     for other in [path("missing"), path("link"), path("dir")] {
         test.expect(!check(original, other), "inaccessible or replaced entry");
         test.expect(is_err(verify(Temporary(other, original))), "unverified entry accepted");
+        test.expect(is_err(repin_file(Temporary(other, original))), "changed kind accepted");
     }
     trials(|n| {
         let different = n | 1;
@@ -26,6 +31,7 @@ fn test_identity_compare_before_cleanup() -> result<unit> {
             let stale = Identity(checked.handle, info);
             test.expect(!matches(stale, file)? && !check(stale, file), "partial identity match");
             test.equal(discard(Temporary(file, stale)), err("temporary entry changed"));
+            test.expect(is_err(repin_file(Temporary(file, stale))), "replacement pinned");
         }
         let base = "row-" + int_text(n);
         test.expect(_name_piece(base), "valid path component");

@@ -69,6 +69,14 @@ impl NamedFile {
         self.install(destination.as_ref(), false)
     }
 
+    // A concurrent reader may execute the file as soon as the name
+    // appears. Release our write handle first, retaining a verified
+    // identity handle through the no-replace operation and cleanup.
+    pub fn persist_executable_noclobber(mut self, impl AsRef<Path> destination) -> io::Result<()> {
+        self.0.release_writer()?;
+        self.persist_noclobber(destination)
+    }
+
     // Follow the policy's rename or link decision and preserve native errors.
     fn install(self, &Path destination, bool replace) -> io::Result<()> {
         let mut cause = none();

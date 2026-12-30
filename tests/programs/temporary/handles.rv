@@ -239,6 +239,35 @@ fn publishes_only_to_the_requested_name() {
     assert_eq!(parent.path().read_dir().unwrap().count(), 1);
 }
 
+// Retain the read-only identity until publication, while releasing the
+// writable file description before another process sees the name.
+#[test]
+fn published_executable_closes_writer_and_preserves_collisions() {
+    let parent = scratch();
+    let mut probe = Entry::file(parent.path()).unwrap();
+    let writer = Arc::downgrade(&probe.entry().p_original.p_handle);
+    probe.release_writer().unwrap();
+    assert!(writer.upgrade().is_none());
+    probe.verify().unwrap();
+    probe.close().unwrap();
+    let target = parent.path().join("worker");
+    let mut first = NamedFile::new_in(parent.path()).unwrap();
+    first.write_all(b"worker").unwrap();
+    first.persist_executable_noclobber(&target).unwrap();
+    let second = NamedFile::new_in(parent.path()).unwrap();
+    let error = second.persist_executable_noclobber(&target).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    let staged = NamedFile::new_in(parent.path()).unwrap();
+    let name = staged.path().to_owned();
+    fs::rename(&name, parent.path().join("original")).unwrap();
+    fs::write(&name, b"replacement").unwrap();
+    let other = parent.path().join("other");
+    assert!(staged.persist_executable_noclobber(&other).is_err());
+    assert!(!other.exists());
+    assert_eq!(fs::read(&name).unwrap(), b"replacement");
+    assert_eq!(fs::read(&target).unwrap(), b"worker");
+}
+
 // Replace a staging path and check that cleanup preserves its new occupant.
 #[test]
 fn swapped_staging_file_is_never_published_or_removed() {

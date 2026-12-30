@@ -1051,6 +1051,12 @@ Test with `make build/gitbox` and `python3 tests/gitbox/gitbox_prune.py build/gi
 rename for staged outputs. Use a hard link only when the exclusive
 rename operation is unavailable. A collision or an unrelated failure
 ends publication. Leave the source guard active after linking.
+Before publishing executable files, `repin_file` captures and compares
+the new identity while the staged writer is live. `Entry::release_writer`
+then drops the old handle before any destination becomes visible, avoiding
+a race with executable opens on Linux. Keep the no-replace check after
+this handoff. Run `python3 tools/contracts.py stdlib.identity stdlib.temporary_handles`
+and the tests in `tests/programs/temporary/handles.rv`.
 `native/system/publish.rv` is lowered for `rustv_sys` and `rustv_temp` so snapshot creation also works in the minimal runtime without a dependency cycle. The core build embeds `publish_policy.rs`. The temporary library uses the same definitions in `file_identity.rs`. Keep both generated adapters identical and measure the shared calls through `stdlib.temporary_handles`. Run `make temporary-sources` and `python3 tests/stages/runtime_sites.py`.
 SQLite creation uses the same guard. Keep the host calls qualified and
 the random pair in a record so the [offline extension](architecture.md#sqlite-packages)

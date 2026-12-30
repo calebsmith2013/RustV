@@ -31,14 +31,17 @@ fn capture(path name, bool directory) -> result<Identity> {
     identify(open_entry(name)?, directory)
 }
 
+// Keep all parts of the file ID, including its width. A narrow
+// index is not comparable with the low half of a wide identifier.
+fn _same_identity(Info first, Info second) -> bool {
+    first.volume == second.volume && first.wide == second.wide &&
+        first.low == second.low && first.high == second.high
+}
+
 // Compare the retained identity with the current entry after checking its kind.
 fn matches(Identity original, path name) -> result<bool> {
-    let first = original.info;
-    let second = _kind(observe(name)?, first.directory)?;
-    // An older filesystem can supply a narrow index. Never compare it
-    // with only the low half of a wide identifier.
-    ok(first.volume == second.volume && first.wide == second.wide &&
-        first.low == second.low && first.high == second.high)
+    let second = _kind(observe(name)?, original.info.directory)?;
+    ok(_same_identity(original.info, second))
 }
 
 // Failed opens and metadata queries both leave the name unowned.
@@ -56,6 +59,16 @@ fn remove_entry(path name, bool directory) -> result<unit> {
 
 struct Temporary(path name, Identity original);
 copy struct Suffix(int hi, int lo);
+
+// Pin the same file through an identity handle before closing the
+// writer. Keep both handles alive during the comparison so an unlinked
+// file's numeric ID cannot be recycled between the two opens.
+fn repin_file(Temporary entry) -> result<Temporary> {
+    let first = _kind(entry.original.info, false)?;
+    let next = capture(entry.name, false)?;
+    if !_same_identity(first, next.info) { return err("temporary entry changed"); }
+    ok(Temporary(entry.name, next))
+}
 
 // Reject path separators and NULs in a temporary filename fragment.
 fn _name_piece(text piece) -> bool {

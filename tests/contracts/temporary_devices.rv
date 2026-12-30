@@ -44,7 +44,7 @@ pub fn exercise(&[u8] first, &[u8] second, &str leaf, usize request, int mode) -
     let target = name.join("published");
     let mut winner = NamedFile::new_in(&name)?;
     winner.write_all(first)?;
-    winner.persist_noclobber(&target)?;
+    winner.persist_executable_noclobber(&target)?;
     let mut other = NamedFile::new_in(&name)?;
     other.write_all(second)?;
     assert_eq!(other.persist_noclobber(&target).unwrap_err().kind(), io::ErrorKind::AlreadyExists);

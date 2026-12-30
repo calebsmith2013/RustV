@@ -9,6 +9,11 @@ to check the [entry identity](identity.rv) before removing anything.
 [Anonymous files](anonymous.rv) provide seekable scratch storage.
 [Named files](named.rv) can publish with replacement or require a new
 destination. A collision does not trigger the hard-link fallback.
+Use `NamedFile::persist_executable_noclobber` for a file that another
+process can execute immediately. Finish writes, set permissions, sync
+if necessary and drop any other writable handles first. RustV switches
+the guard to an identity handle for the same file before publishing.
+The method leaves any existing destination alone.
 [Unix calls](unix.rv) keep native names when renaming files.
 The [staging rules](../../core/fs/temporary_unix.rv) choose platform operations.
 
