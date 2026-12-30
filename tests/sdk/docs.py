@@ -176,8 +176,9 @@ assert not api["native.combine_words"]["browser"] and api["native.combine_words"
 assert api["write_bytes"]["browser"] and api["write_bytes"]["types"] == ["text", "bytes"]
 assert api["embed_bytes"]["browser"] and api["embed_text"]["returns"] == "text"
 assert "examples/embedded/glide.c" in manual["sources"]
-for pin in ("stdlib/lantern.lock", "stdlib/sdl.lock"):
-    assert f"#source/{pin}" in manual["pages"]["lantern"]["html"]
+for chapter, pin in (("lantern", "stdlib/lantern.lock"), ("lantern", "stdlib/sdl.lock"),
+                     ("toolchain", "stdlib/aws_lc_driver/NOTICE.txt")):
+    assert f"#source/{pin}" in manual["pages"][chapter]["html"]
     assert manual["sources"][pin] == (ROOT / pin).read_text()
 contracts = manual["pages"]["contract-tests"]["html"]
 for path in ("tests/contracts/support.rv", "tools/stdlib_progress.py", "tests/compiler/compiler_fuzz.py",

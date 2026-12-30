@@ -197,9 +197,10 @@ class Manual:
             return path.relative_to(DOCS).as_posix()
         if path.is_dir():
             path = self.local(path / ("README.md" if (path / "README.md").exists() else "Cargo.toml"))
-        # The public review list is the only tabular source in the manual.
-        checklist = ROOT / "tools" / "test_lab" / "checks.tsv"
-        if path != checklist and path.suffix not in {
+        # Keep exceptions for plain text and tabular files specific to
+        # the public documents linked by the guides.
+        public_files = {ROOT / "tools/test_lab/checks.tsv", ROOT / "stdlib/aws_lc_driver/NOTICE.txt"}
+        if path not in public_files and path.suffix not in {
                 ".md", ".toml", ".lock", ".rs", ".rv", ".rvp", ".py", ".patch",
                 ".sh", ".js", ".json", ".c", ".cmake"}:
             raise ValueError(f"unexpected source file {path}")

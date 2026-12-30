@@ -2,12 +2,13 @@
 
 For the native RustV IDE, its language server client and project review workflow see [RustV Studio](studio.md).
 
-## Include the review checklist
+## Include the review checklist and provider notice
 
-The contract guide links to `tools/test_lab/checks.tsv`. `Manual.destination`
-in `tools/build_docs.py` permits only that exact TSV file after resolving the
-repository path. `make docs` and `python3 tests/sdk/docs.py` check that the
-offline link opens the list from the same checkout.
+The contract guide links to `tools/test_lab/checks.tsv` and the toolchain
+guide links to `stdlib/aws_lc_driver/NOTICE.txt`. `Manual.destination`
+in `tools/build_docs.py` allows these specific resolved paths so other TSV
+and TXT files stay outside the manual. `make docs` and `python3 tests/sdk/docs.py`
+check that both offline links open the files from the same checkout.
 
 ## Stage a documentation preview
 
