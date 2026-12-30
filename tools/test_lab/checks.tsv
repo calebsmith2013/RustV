@@ -2638,6 +2638,7 @@ Input	compiler.instantiation	test_instance_head	compiler.instance_head compiler.
 Input	compiler.instantiation	test_instance_plan	compiler.instance_plan compiler.instance_row compiler.instance_alias	Resolve small records immediately and defer nested rows before allocating any child
 Integrity	compiler.instantiation	test_instantiate_type	compiler.instantiate_type compiler.instance_tree	Instantiate declarations, projections and aliases with the correct parameter bindings.
 Integrity	compiler.deferred_reads	test_replay_deferred	compiler.replay_deferred	Forward inferred field and projection results, including newly allocated terms and blocked receivers.
+Integrity	compiler.deferred_reads	test_settle_reads	compiler.settle_reads compiler.solve_snapshot	Resolve immutable constraint snapshots until reads stall, retaining blocked and newly discovered projections in source order
 Limits	compiler.inference	test_linked_type	compiler.linked_type	Follow borrowed type links with bounded invalid and cyclic lookups.
 Integrity	compiler.type_hints	test_binding_hint	compiler.solved_hint compiler.binding_hint	Hide incomplete bindings while preserving identifiers containing underscores.
 Limits	compiler.type_hints	test_type_rows	compiler.hint_byte compiler.type_rows compiler.type_report	Count source bytes and scalar columns separately in local type reports.

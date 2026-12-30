@@ -218,11 +218,11 @@ impl Model {
 
     pub(super) fn read(&self, graph: &mut Graph, pos: usize, source: Id, access: &Read) -> Id {
         match access {
-            Read::Associated(name) => self.associated_type(graph, pos, source, name),
-            Read::Field(name) => self.record_field(graph, pos, source, name),
-            Read::Argument(contract, i) => {
+            Read::v_Associated(name) => self.associated_type(graph, pos, source, name),
+            Read::v_Field(name) => self.record_field(graph, pos, source, name),
+            Read::v_Argument(contract, i) => {
                 if let Some(args) = graph.arguments.get(&(source, contract.clone())) {
-                    return args.get(*i).copied().unwrap_or(UNKNOWN);
+                    return args.get(*i as usize).copied().unwrap_or(UNKNOWN);
                 }
                 let Some((owner, _)) = graph.parts(source) else {
                     return UNKNOWN;
@@ -237,7 +237,7 @@ impl Model {
                 let slots = instance_slots(&instance.target, source, graph, instance.parameters);
                 instance
                     .args
-                    .get(*i)
+                    .get(*i as usize)
                     .map(|shape| shape.instance(graph, self, &slots))
                     .unwrap_or(UNKNOWN)
             }

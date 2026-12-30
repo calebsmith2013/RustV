@@ -204,7 +204,7 @@ impl Model {
         let owner = graph.parts(source).map(|(kind, _)| kind.to_owned());
         let mut selected = None;
         rv_member_projection(owner.clone(), cached, |action| match action {
-            Action::v_Defer => graph.defer_read(pos, source, Read::Associated(name.to_owned())),
+            Action::v_Defer => graph.defer_read(pos, source, Read::v_Associated(name.to_owned())),
             Action::v_Matches => {
                 let mut choices = owner.as_ref().and_then(|kind| self.implementations.get(kind))
                     .into_iter().flat_map(|all| all.values())
@@ -243,7 +243,7 @@ impl Model {
             return UNKNOWN;
         };
         if owner == "?" {
-            return graph.defer_read(pos, source, Read::Associated(name.to_owned()));
+            return graph.defer_read(pos, source, Read::v_Associated(name.to_owned()));
         }
         let Some(implementations) = self.implementations.get(owner) else {
             return UNKNOWN;

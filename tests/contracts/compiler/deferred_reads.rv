@@ -172,3 +172,47 @@ fn test_replay_deferred() -> result<unit> {
         ok(())
     })
 }
+
+fn test_settle_reads() -> result<unit> {
+    trials(|n| {
+        let a = n%1000+1;
+        let first = DeferredItem(a,2,DeferredRead::Field("name"));
+        let next = DeferredItem(a+1,1,DeferredRead::Associated("Item"));
+        let nested = DeferredItem(a+2,3,DeferredRead::Argument("Stream",n%20));
+        let opaque = TypeTerm(TypeKind::Named(0),0,0);
+        let hole = TypeTerm(TypeKind::Variable,0,0);
+        let scalar = TypeTerm(TypeKind::Named(1),0,0);
+        let known = [TypeEdge(1,2,Projection::Direct)];
+        let snapshot = || ([opaque,hole,scalar],list<int>(),known);
+        test.equal(solve_snapshot(snapshot).links,[0,2,2]);
+        let mut rounds = 0;
+        let (solution,pending) = settle_reads([first,next],snapshot,|fields,links,waiting| {
+            test.equal(links,[0,2,2]);
+            test.equal(list_len(waiting),0);
+            rounds+=1;
+            if rounds==1 {
+                test.equal(fields,[first,next]);
+                return (ReadPass(true,[0]),[nested]);
+            }
+            test.equal(fields,[first,nested]);
+            (ReadPass(false,[1]),list<DeferredItem>())
+        });
+        test.equal((rounds,pending),(2,[nested]));
+        test.equal(solution.links,[0,2,2]);
+        let (nothing,empty) = settle_reads([],|| ([],[],[]),|fields,links,waiting| {
+            test.expect(false,"unexpected replay");
+            (ReadPass(false,[]),[])
+        });
+        test.equal((list_len(nothing.links),list_len(empty)),(0,0));
+        let edges = [TypeEdge(2,1,Projection::Payload)];
+        let (blocked,late) = settle_reads([],|| ([opaque,hole,scalar],[],edges),|fields,links,waiting| {
+            test.equal(waiting,[0]);
+            (ReadPass(false,[]),[first])
+        });
+        test.equal(blocked.waiting,[0]);
+        test.equal(late,[first]);
+        let (done,rest) = settle_reads([first],snapshot,|fields,links,waiting| (ReadPass(true,[]),[]));
+        test.equal((list_len(rest),list_len(done.conflicts)),(0,0));
+        ok(())
+    })
+}

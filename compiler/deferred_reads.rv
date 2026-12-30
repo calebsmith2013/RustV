@@ -67,3 +67,31 @@ fn replay_deferred(mut list<int> links, int fields, list<int> waiting,
     });
     (pass,links)
 }
+
+// A deferred edge keeps its original site. Resolving an associated type
+// may discover additional reads, even when its outermost type is a tuple.
+eq enum DeferredRead { Field(text), Argument(text,int), Associated(text) }
+eq struct DeferredItem(int edge, int receiver, DeferredRead access);
+
+// Release the immutable snapshot before replay mutates the graph.
+fn solve_snapshot(fn() -> (list<TypeTerm>,list<int>,list<TypeEdge>) snapshot) -> InferredTypes {
+    let (terms,parts,edges) = snapshot();
+    infer_types(terms,parts,edges)
+}
+
+// A replay sees exactly the reads present at the start of that pass.
+// Preserve blocked fields in constraint order, then append newly discovered
+// fields. Recompute conflicts and blocked projections only after progress.
+fn settle_reads(mut list<DeferredItem> fields, fn() -> (list<TypeTerm>,list<int>,list<TypeEdge>) snapshot,
+                mut fn(list<DeferredItem>,list<int>,list<int>) -> (ReadPass,list<DeferredItem>) replay)
+                -> (InferredTypes,list<DeferredItem>) {
+    let mut solution = solve_snapshot(snapshot);
+    while list_len(fields)>0 || list_len(solution.waiting)>0 {
+        let (pass,added) = replay(fields,solution.links,solution.waiting);
+        fields=[for i in pass.pending { fields[i] }];
+        list_extend(fields,added);
+        if !pass.changed { break; }
+        solution=solve_snapshot(snapshot);
+    }
+    (solution,fields)
+}

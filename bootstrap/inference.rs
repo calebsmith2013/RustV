@@ -210,6 +210,7 @@ struct Edge {
 pub(super) struct Solution {
     pub links: Vec<Id>,
     pub conflicts: Vec<(usize, Id, Id)>,
+    #[cfg(not(rv_scanner))]
     pub waiting: Vec<Id>,
 }
 
@@ -239,24 +240,6 @@ fn type_root_bounds() {
     assert_eq!(root(&[0, 2], 1), UNKNOWN);
     assert_eq!(root(&[0, 2, 1], 2), UNKNOWN);
     assert_eq!(root(&[0, 2, 2], 1), 2);
-}
-
-#[cfg(rv_scanner)]
-fn solve_types(terms: &Terms, constraints: &Option<scanner::rv_ConstraintTable>) -> Solution {
-    let Some(table) = &terms.0 else {
-        return Solution { links: Vec::new(), waiting: Vec::new(), conflicts: Vec::new() };
-    };
-    let edges = constraints.as_ref().map_or_else(
-        || scanner::RvList::new(Vec::new()), |c| c.p_edges.clone(),
-    );
-    let result = scanner::rv_infer_types(table.p_nodes.clone(), table.p_arguments.clone(), edges);
-    Solution {
-        links: result.p_links.into_vec(),
-        waiting: result.p_waiting.into_vec(),
-        conflicts: result.p_conflicts.into_vec().into_iter().map(|c| {
-            (c.p_edge as usize, c.p_expected, c.p_actual)
-        }).collect(),
-    }
 }
 
 #[cfg(not(rv_scanner))]
@@ -444,10 +427,15 @@ struct EmptyOption {
     slot: Id,
 }
 
+#[cfg(rv_scanner)]
+pub(super) use scanner::rv_DeferredRead as Read;
+
+#[cfg(not(rv_scanner))]
+#[allow(non_camel_case_types)]
 pub(super) enum Read {
-    Field(String),
-    Argument(String, usize),
-    Associated(String),
+    v_Field(String),
+    v_Argument(String, u64),
+    v_Associated(String),
 }
 
 #[derive(Default)]
@@ -475,6 +463,9 @@ pub(super) struct Graph {
     map_pairs: HashSet<Id>,
     #[cfg(not(rv_scanner))]
     initializers: HashMap<Id, (usize, usize)>,
+    #[cfg(rv_scanner)]
+    deferred_fields: Vec<scanner::rv_DeferredItem>,
+    #[cfg(not(rv_scanner))]
     deferred_fields: Vec<(usize, Id, Read)>,
     pub arguments: HashMap<(Id, String), Vec<Id>>,
     pub instances: super::obligations::Instances,
@@ -1147,7 +1138,7 @@ impl Graph {
     // argument or a previous field resolves. Reserve this read's place
     // before any later annotation can constrain its result.
     pub fn defer_field(&mut self, pos: usize, receiver: Id, field: &str) -> Id {
-        self.defer_read(pos, receiver, Read::Field(field.into()))
+        self.defer_read(pos, receiver, Read::v_Field(field.into()))
     }
 
     pub fn trait_argument(&mut self, pos: usize, receiver: Id, name: &str, slot: usize) -> Id {
@@ -1155,7 +1146,7 @@ impl Graph {
         if let Some(args) = self.arguments.get(&(receiver, name.to_owned())) {
             return args.get(slot).copied().unwrap_or(UNKNOWN);
         }
-        self.defer_read(pos, receiver, Read::Argument(name.into(), slot))
+        self.defer_read(pos, receiver, Read::v_Argument(name.into(), slot as u64))
     }
 
     pub fn defer_read(&mut self, pos: usize, receiver: Id, read: Read) -> Id {
@@ -1163,7 +1154,9 @@ impl Graph {
         #[cfg(rv_scanner)]
         {
             let edge = self.apply(pos, Edit::v_Defer(result)).expect("deferred read");
-            self.deferred_fields.push((edge, receiver, read));
+            self.deferred_fields.push(scanner::rv_DeferredItem {
+                p_edge: edge as u64, p_receiver: receiver, p_access: read,
+            });
         }
         #[cfg(not(rv_scanner))]
         {
@@ -1667,6 +1660,65 @@ impl Graph {
         self.solve(resolve).links
     }
 
+    #[cfg(rv_scanner)]
+    fn solve(&mut self, resolve: impl Fn(&mut Graph, usize, Id, &Read) -> Id) -> Solution {
+        use scanner::{rv_replay_deferred, rv_settle_reads, rv_type_root, rv_ReadAction as Action, RvList};
+        let fields = RvList::new(std::mem::take(&mut self.deferred_fields));
+        // RustV alternates between borrowing the immutable tables for a
+        // solve and editing the live graph for one complete replay.
+        let state = std::cell::RefCell::new(self);
+        let (solution, fields) = rv_settle_reads(
+            fields,
+            || {
+                let graph = state.borrow();
+                let Some(terms) = &graph.terms.0 else {
+                    return (RvList::new(Vec::new()), RvList::new(Vec::new()), RvList::new(Vec::new()));
+                };
+                let edges = graph.edges.as_ref().map_or_else(
+                    || RvList::new(Vec::new()), |table| table.p_edges.clone(),
+                );
+                (terms.p_nodes.clone(), terms.p_arguments.clone(), edges)
+            },
+            |fields, links, waiting| {
+                let graph = &mut **state.borrow_mut();
+                let fields = fields.as_slice();
+                let (pass, _) = rv_replay_deferred(
+                    links, fields.len() as u64, waiting, |i| fields[i as usize].p_edge,
+                    rv_type_root, |step| match step {
+                        Action::v_Receiver(edge, field) => match field {
+                            Some(i) => fields[i as usize].p_receiver,
+                            None => graph.constraints().p_edges.as_slice()[edge as usize].p_actual,
+                        },
+                        Action::v_Variable(id) => (graph.terms.at(id).name == "?") as u64,
+                        Action::v_Select(edge, field, source) => {
+                            let position = graph.constraints().p_sites.as_slice()[edge as usize] as usize;
+                            graph.projection_site = position;
+                            match field {
+                                Some(i) => resolve(graph, position, source, &fields[i as usize].p_access),
+                                None => graph.constraints().p_edges.as_slice()[edge as usize]
+                                    .p_access.select(&graph.terms.at(source)),
+                            }
+                        }
+                        Action::v_Retire(edge, value) => {
+                            graph.apply(0, Edit::v_Resolve(edge, value));
+                            UNKNOWN
+                        }
+                        Action::v_Size => graph.terms.len() as u64,
+                        Action::v_Target(edge) => graph.constraints().p_edges.as_slice()[edge as usize].p_expected,
+                    },
+                );
+                (pass, RvList::new(std::mem::take(&mut graph.deferred_fields)))
+            },
+        );
+        state.into_inner().deferred_fields = fields.into_vec();
+        Solution {
+            links: solution.p_links.into_vec(),
+            conflicts: solution.p_conflicts.into_vec().into_iter()
+                .map(|c| (c.p_edge as usize, c.p_expected, c.p_actual)).collect(),
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn solve(&mut self, resolve: impl Fn(&mut Graph, usize, Id, &Read) -> Id) -> Solution {
         let mut solution = solve_types(&self.terms, &self.edges);
         // Merge unresolved projections with named fields in source order.
@@ -1678,7 +1730,6 @@ impl Graph {
         while !fields.is_empty() || !solution.waiting.is_empty() {
             // The graph owns field names and the resolver can add terms or
             // nested reads. Only their indices cross the compiler boundary.
-            #[cfg(not(rv_scanner))]
             let mut visit = |edge: usize, named: Option<(Id, &Read)>| {
                 let (receiver, field) = match named {
                     Some((id, name)) => (id, Some(name)),
@@ -1708,7 +1759,6 @@ impl Graph {
                 }
                 Some(value)
             };
-            #[cfg(not(rv_scanner))]
             let changed = {
                 let mut reads: Vec<_> = fields.drain(..)
                     .map(|(edge, source, name)| (edge, Some((source, name))))
@@ -1728,46 +1778,6 @@ impl Graph {
                     }
                 }
                 changed
-            };
-            #[cfg(rv_scanner)]
-            let changed = {
-                use super::scanner::{rv_replay_deferred, rv_type_root, rv_ReadAction as Action, RvList};
-                let links = RvList::new(std::mem::take(&mut solution.links));
-                let waiting = RvList::new(std::mem::take(&mut solution.waiting));
-                let (pass, links) = rv_replay_deferred(
-                    links, fields.len() as u64, waiting, |i| fields[i as usize].0 as u64,
-                    rv_type_root, |step| match step {
-                        Action::v_Receiver(edge, field) => match field {
-                            Some(i) => fields[i as usize].1,
-                            None => self.constraints().p_edges.as_slice()[edge as usize].p_actual,
-                        },
-                        Action::v_Variable(id) => (self.terms.at(id).name == "?") as u64,
-                        Action::v_Select(edge, field, source) => {
-                            let position = self.constraints().p_sites.as_slice()[edge as usize] as usize;
-                            self.projection_site = position;
-                            match field {
-                                Some(i) => resolve(self, position, source, &fields[i as usize].2),
-                                None => self.constraints().p_edges.as_slice()[edge as usize]
-                                    .p_access.select(&self.terms.at(source)),
-                            }
-                        }
-                        Action::v_Retire(edge, value) => {
-                            self.apply(0, Edit::v_Resolve(edge, value));
-                            UNKNOWN
-                        }
-                        Action::v_Size => self.terms.len() as u64,
-                        Action::v_Target(edge) => self.constraints().p_edges.as_slice()[edge as usize].p_expected,
-                    },
-                );
-                solution.links = links.into_vec();
-                // The retained indices are increasing. Compact in place
-                // without cloning names or disturbing constraint order.
-                let pending = pass.p_pending.into_vec();
-                for (dest, index) in pending.iter().enumerate() {
-                    fields.swap(dest, *index as usize);
-                }
-                fields.truncate(pending.len());
-                pass.p_changed
             };
             // Resolving T::Item can expose another projection such as
             // S::Item inside its definition. Retain these new constraints
