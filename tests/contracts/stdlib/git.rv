@@ -7747,7 +7747,14 @@ fn test_git_install_plan() -> result<unit> {
             let added = _StatusEntry(key,id,0o100644);
             test.expect(is_none(_install_plan(some(image),files,[current,added],attrs,true,plain,read)),"special path");
         }
-        for item in [_StatusEntry(b".gitmodules",id,0o120000),_StatusEntry(b"a",id,0o160000),_StatusEntry(b"a","aa",0o100644)] {
+        let module = _StatusEntry(b"a",id,0o160000);
+        let some((modules,prior,moves)) = _install_plan(some(image),files,[current,module],attrs,true,plain,
+            |_,_| none()) else { return err("bare gitlink"); };
+        test.equal((list_len(modules.added),list_len(prior),moves.create),(1,0,[b"a"]));
+        let entry = modules.added[0];
+        test.equal((entry.name,entry.oid,entry.mode,entry.data),(b"a",oid,0o160000,b""));
+        for item in [_StatusEntry(b".gitmodules",id,0o120000),_StatusEntry(b"a",text.repeat("0",40),0o160000),
+                     _StatusEntry(b"a","aa",0o100644)] {
             test.expect(is_none(_install_plan(some(image),files,[current,item],attrs,true,plain,read)),"special entry");
         }
         for rule in [b"* ident",b"* text"] {
