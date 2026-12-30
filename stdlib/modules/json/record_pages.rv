@@ -8,17 +8,15 @@ use std::{cell::RefCell, io::BufRead};
 // Decode one complete record across buffered input pages.
 pub(crate) fn read_pages<T: Unpack>(&mut dyn BufRead input) -> result<T, text> {
     let mut pages = super::super::pages::Pages::new(input);
-    let first = rv::rv__page_source(rv::rv__source(String::new()), pages.next()?);
+    let empty = rv::rv__source(String::new());
+    let first = unwrap_or(pages.next(empty.clone())?,empty);
     let state = RefCell::new((pages, first.clone()));
     let page = |advance| {
         let mut state = state.borrow_mut();
         let (pages, active) = &mut *state;
         if advance {
-            let data = pages.next()?;
-            if is_empty(data) {
-                return ok(none());
-            }
-            *active = rv::rv__page_source(active.clone(), data);
+            let some(next) = pages.next(active.clone())? else { return ok(none()); };
+            *active = next;
         }
         ok(some(active.clone()))
     };

@@ -242,10 +242,38 @@ mod host {
         json::read_pages::<Sample>(&mut input)
     }
 
+    // Preserve split escapes, multibyte characters and numeric suffixes
+    // across tiny reads. Interrupted tokens must carry the reader's error.
+    fn fragments(usize width, int n) -> result<(),text> {
+        use std::io::{BufReader,Read};
+        let sentence = format!(r#""{}\\\"雪\uD83D\uDD25"  "#, "x".repeat(8192 + (n % 83) as usize));
+        let expected: text = json::read_borrowed(sentence.as_bytes())?;
+        let mut split = BufReader::with_capacity(width,sentence.as_bytes());
+        let actual: text = json::read_pages(&mut split)?;
+        assert_eq!(actual,expected);
+        for bad in [r#""snow\"#,r#""hello\uD8"#,"-3.1e+", "fals", "01", r#"["😃", 1"#] {
+            let expected = json::read_borrowed::<serde_json::Value>(bad.as_bytes()).unwrap_err();
+            let mut split = BufReader::with_capacity(width,bad.as_bytes());
+            let error = json::read_pages::<serde_json::Value>(&mut split).unwrap_err();
+            assert_eq!(error,expected);
+        }
+        struct Stop;
+        impl Read for Stop {
+            fn read(&mut self, &mut [u8] _out) -> std::io::Result<usize> {
+                err(std::io::Error::other("token read stopped"))
+            }
+        }
+        let mut broken = BufReader::with_capacity(width,sentence.as_bytes()[..8192].chain(Stop));
+        let error = json::read_pages::<text>(&mut broken).unwrap_err();
+        assert_eq!(error,"token read stopped");
+        ok(())
+    }
+
     // Decode the record through host bindings, then repeat a complete,
     // partial and trailing-data read across the same page boundaries.
     pub async fn rv_serde_pages(int n, int size, text record_text, text extended) -> result<(), text> {
         let width = size as usize;
+        fragments(width,n)?;
         let row = Sample {
             label: Name(format!("雪{n}")),
             weight: some(1.5),

@@ -27,6 +27,38 @@ fn _page_source(_Source old, bytes data) -> _Source {
     _Source(data, 0, length(data), false, line, column)
 }
 
+// Deliver a complete token prefix, or give the scanner the unfinished
+// tail at EOF. Keep an incomplete token in one growable byte buffer so a
+// long string read a byte at a time needs neither rescans nor a list of
+// fragments. A block ending at a token boundary can pass through as is.
+fn _page_tokens(_Source old, mut bool buffered, mut bool quoted, mut bool escape,
+                mut fn() -> result<bytes> read, mut fn(bytes,int,int) -> unit append,
+                mut fn() -> bytes take) -> result<(option<_Source>,bool,bool)> {
+    loop {
+        let block = read()?;
+        let size = length(block);
+        if size == 0 {
+            if !buffered { return ok((none(),false,false)); }
+            return ok((some(_page_source(old,take())),false,false));
+        }
+        let (cut,in_string,escaped) = _page_cut(block,quoted,escape);
+        quoted = in_string;
+        escape = escaped;
+        if cut == size && !buffered {
+            return ok((some(_page_source(old,block)),quoted,escape));
+        }
+        if cut == 0 {
+            append(block,0,size);
+            buffered = true;
+            continue;
+        }
+        append(block,0,cut);
+        let page = _page_source(old,take());
+        if cut < size { append(block,cut,size); }
+        return ok((some(page),quoted,escape));
+    }
+}
+
 // Write each Serde event as a compact token. Nesting belongs to the
 // caller's record visitor, so only the state of one container is needed.
 enum _PageAtom { Null, Flag(bool), Signed(i64), Unsigned(int), Float(int, bool), Wide(text) }

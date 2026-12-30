@@ -161,6 +161,9 @@ Keep the Serde visitor and direct record reader on the same
 whitespace after a comma even when the next token starts a new page.
 `_bind_walk` supplies raw spans to a copy callback or skips them. Compare
 one-byte reads and fixed slices in `tests/contracts/serde_fixture.rv`.
+`_page_tokens` in `core/json/json_pages.rv` hands through complete blocks,
+retains an incomplete suffix in a growable byte buffer and sends unfinished
+input at EOF to the regular scanner. Both readers use this path.
 
 `core/json/json_numbers.rv` parses typed 128-bit integers and numeric
 object keys with `_json_wide`. Check the full token before the range,

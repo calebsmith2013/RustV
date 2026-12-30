@@ -626,13 +626,13 @@ impl<'r> Reader<'r> {
         move |advance| {
             if !advance { return ok(none()); }
             let mut reader = state.borrow_mut();
+            let old = reader.src.clone();
             let some(pages) = &mut reader.pages else { return ok(none()); };
-            let data = pages.next()?;
-            if is_empty(data) {
+            let some(next) = pages.next(old)? else {
                 reader.pages = none();
                 return ok(none());
-            }
-            reader.src = rv::rv__page_source(reader.src.clone(), data);
+            };
+            reader.src = next;
             reader.at = 0;
             ok(some(reader.src.clone()))
         }

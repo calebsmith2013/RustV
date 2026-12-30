@@ -25,31 +25,24 @@ impl<'a> Pages<'a> {
         }
     }
 
-    // Read whole token pages, retaining split tokens and returning an incomplete tail at EOF.
-    pub(super) fn next(&mut self) -> result<Arc<[u8]>, text> {
-        loop {
-            let block: Arc<[u8]> = self.input.fill_buf().map_err(|e| e.to_string())?.into();
-            if is_empty(block) {
-                // Give even an unfinished token to the scanner at EOF.
-                return ok(std::mem::take(&mut self.pending).into());
-            }
-            self.input.consume(len(block));
-            let (cut, quoted, escape) = rv::rv__page_cut(block.clone(), self.quoted, self.escape);
-            self.quoted = quoted;
-            self.escape = escape;
-            let end = cut as usize;
-            if end == len(block) && is_empty(self.pending) {
-                return ok(block);
-            }
-            if end == 0 {
-                self.pending.extend_from_slice(&block);
-                continue;
-            }
-            let mut page = std::mem::take(&mut self.pending);
-            page.extend_from_slice(&block[..end]);
-            self.pending.extend_from_slice(&block[end..]);
-            return ok(page.into());
-        }
+    // Lend one buffered input and one growable byte allocation to RustV.
+    pub(super) fn next(&mut self, rv::rv__Source old) -> result<option<rv::rv__Source>, text> {
+        let buffered = !is_empty(self.pending);
+        let pending = std::cell::RefCell::new(&mut self.pending);
+        let input = &mut *self.input;
+        let (page, quoted, escape) = rv::rv__page_tokens(
+            old, buffered, self.quoted, self.escape,
+            || {
+                let block: Arc<[u8]> = input.fill_buf().map_err(|e| e.to_string())?.into();
+                if !is_empty(block) { input.consume(len(block)); }
+                ok(block)
+            },
+            |block, start, end| pending.borrow_mut().extend_from_slice(&block[start as usize..end as usize]),
+            || std::mem::take(*pending.borrow_mut()).into(),
+        )?;
+        self.quoted = quoted;
+        self.escape = escape;
+        ok(page)
     }
 }
 
