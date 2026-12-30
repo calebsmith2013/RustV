@@ -99,7 +99,7 @@ During declaration discovery, `json sparse struct` has the same JSON capabilitie
 
 ## Test and benchmark discovery
 
-`compiler/test_cases.rv` walks scanner tokens for the native runner and preview. It only fetches full spellings around possible declarations and advances a shared byte cursor for one-based lines. Preserve token ownership for preview fixtures and report duplicate names against the existing case table across files. `bootstrap/testing.rs` keeps the independent seed. Check `python3 tests/compiler/test_runner.py build/rustv2` and `python3 tools/contracts.py compiler.test_cases --stage 2`.
+`compiler/test_cases.rv` walks scanner tokens for the native runner and preview. It only fetches full spellings around possible declarations and advances a shared byte cursor for one-based lines. Preserve token ownership for preview fixtures and report duplicate names against the existing case table across files. `case_harness` emits the test application from sorted, validated case names and compiler symbols. Keep paths out of generated dispatch. `bootstrap/testing.rs` keeps the independent seed. Check `python3 tests/compiler/test_runner.py build/rustv2` and `python3 tools/contracts.py compiler.test_cases --stage 2`.
 
 ## Source locations
 

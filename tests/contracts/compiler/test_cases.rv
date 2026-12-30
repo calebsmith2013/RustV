@@ -49,3 +49,34 @@ fn test_discover_cases() -> result<unit> {
         ok(())
     })
 }
+
+fn test_case_harness() -> result<unit> {
+    trials(|n| {
+        let label="test_"+int_text(n);
+        let qualified="part."+label;
+        let symbol=module_symbol("part",label);
+        let boolean=case_arm(qualified,symbol,true);
+        let ordinary=case_arm(label,label,false);
+        test.equal(boolean,"\""+qualified+"\" => if rv_"+symbol+
+            "().await { ExitCode::SUCCESS } else { eprintln!(\"returned false\"); ExitCode::FAILURE },\n");
+        test.equal(ordinary,"\""+label+"\" => rv_"+label+"().await.exit_status(),\n");
+        let mut cases=[(qualified,symbol,true),(label,label,false)];
+        let suite=case_harness("// head",none(),some("RESULT"),none(),true,|| list_pop(cases));
+        test.expect(text.starts_with(suite,"// head\nfn main()"),"keep diagnostics");
+        test.expect(text_contains(suite,"__RustvHits(std::env::var_os(\"RESULT\")"),"coverage path");
+        test.expect(text_contains(suite,"rustv_std::test_clock::run("),"virtual time");
+        test.expect(text_contains(suite,"0..1u64 { let status = match name.as_str() {\n"+ordinary+boolean),"case order");
+        test.equal(text_contains(suite,"ns/iteration"),false);
+        let count=1+n%10000000;
+        let timed=case_harness("",some(count),none(),none(),false,|| none());
+        test.expect(text_contains(timed,"ns/iteration ("+int_text(count)+" iterations)"),"one elapsed time");
+        test.expect(text_contains(timed,"run_app("),"runtime");
+        test.equal(text_contains(timed,"__RustvHits"),false);
+        let samples=case_harness("",some(count),none(),some((3,"SAMPLES")),false,|| none());
+        test.expect(text_contains(samples,"for _ in 0..3 {\nlet start"),"sample count");
+        test.expect(text_contains(samples,"timings.push('\\n');"),"one line per sample");
+        test.expect(text_contains(samples,"std::env::var_os(\"SAMPLES\").unwrap(), timings"),"results");
+        test.equal(text_contains(samples,"ns/iteration"),false);
+        ok(())
+    })
+}

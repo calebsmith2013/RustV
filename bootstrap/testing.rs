@@ -4,6 +4,7 @@
 use super::{benchmark, launch, test_coverage, test_time, tokens, workspace, Result, TestHarness};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+#[cfg(not(rv_scanner))]
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -139,6 +140,24 @@ pub(super) fn with_sites(
     items
 }
 
+#[cfg(rv_scanner)]
+fn harness(
+    cases: &BTreeMap<String, Case>,
+    iterations: Option<u64>,
+    coverage: bool,
+    samples: Option<usize>,
+    virtual_time: bool,
+) -> String {
+    let mut cases = cases.iter();
+    super::scanner::rv_case_harness(
+        include_str!("test_assertions.rs").into(), iterations,
+        coverage.then(|| test_coverage::HITS.into()),
+        samples.map(|n| (n as u64, benchmark::RESULT.into())), virtual_time,
+        || cases.next().map(|(name, case)| (name.clone(), case.symbol.clone(), case.boolean)),
+    )
+}
+
+#[cfg(not(rv_scanner))]
 fn harness(
     cases: &BTreeMap<String, Case>,
     iterations: Option<u64>,

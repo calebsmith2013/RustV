@@ -55,3 +55,47 @@ fn discover_cases(text file, text prefix, int count, fn(int) -> int first,
     }
     ok(())
 }
+
+// Only the validated declaration name and its bound symbol enter the
+// generated dispatch. The input filename never becomes generated code.
+fn case_arm(text name, text symbol, bool boolean) -> text {
+    let key="\""+name+"\" => ";
+    if boolean {
+        return key+"if rv_"+symbol+"().await { ExitCode::SUCCESS } else { eprintln!(\"returned false\"); ExitCode::FAILURE },\n";
+    }
+    key+"rv_"+symbol+"().await.exit_status(),\n"
+}
+
+// A test runs once. A benchmark either prints one elapsed time or
+// records each sample separately for the benchmark report.
+fn case_harness(mut text code, option<int> iterations, option<text> coverage,
+                option<(int,text)> samples, bool virtual_time,
+                mut fn() -> option<(text,text,bool)> take) -> text {
+    text_append(code,"\nfn main() -> std::process::ExitCode {\n    use std::process::ExitCode;\n");
+    text_append(code,"    let _trace = rustv_std::trace::start();\n    __rustv_assertion_diagnostics();\n");
+    if let some(hits)=coverage {
+        text_append(code,"let _hits = __RustvHits(std::env::var_os("+utf8.debug_literal(hits)+").unwrap().into());\n");
+    }
+    text_append(code,"\n    let name = std::env::var(\"RUSTV_TEST_CASE\").unwrap_or_default();\n");
+    let run=if virtual_time { "rustv_std::test_clock::run" } else { "run_app" };
+    text_append(code,run+"(Box::pin(async move {\n");
+    if let some((total,_))=samples {
+        text_append(code,"let mut timings = String::new(); for _ in 0.."+int_text(total)+" {\n");
+    }
+    text_append(code,"let start = std::time::Instant::now();\n");
+    let count=int_text(option_unwrap_or(iterations,1));
+    text_append(code,"for _ in 0.."+count+"u64 { let status = match name.as_str() {\n");
+    while let some((name,symbol,boolean))=take() {
+        text_append(code,case_arm(name,symbol,boolean));
+    }
+    text_append(code,"_ => return ExitCode::FAILURE, }; if std::hint::black_box(status) != ExitCode::SUCCESS { return status; } }\n");
+    if let some((_,path))=samples {
+        text_append(code,"\n            let elapsed = start.elapsed().as_nanos();\n");
+        text_append(code,"            timings.push_str(&elapsed.to_string());\n            timings.push('\\n');\n        }\n");
+        text_append(code,"std::fs::write(std::env::var_os("+utf8.debug_literal(path)+").unwrap(), timings).expect(\"cannot save benchmark sample\");\n");
+    } else if let some(_)=iterations {
+        text_append(code,"println!(\"{}: {} ns/iteration ("+count+" iterations)\", name, start.elapsed().as_nanos() / "+count+");\n");
+    }
+    text_append(code,"ExitCode::SUCCESS\n}))\n}\n");
+    code
+}
