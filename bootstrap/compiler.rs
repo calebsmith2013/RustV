@@ -1281,66 +1281,24 @@ fn write_info(message: impl std::fmt::Display) -> Result<()> {
     }
 }
 
-fn run() -> Result<()> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    #[cfg(not(target_arch = "wasm32"))]
-    if args.len() == 3 && args[0] == "--emit-embedded-sdk" && args[1] == "-o" {
-        let image = synchronous::embedded_image()?;
-        return std::fs::write(&args[2], image).map_err(|e| format!("write embedded SDK: {e}"));
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if args.first().is_some_and(|a| a == "check") && args.iter().any(|a| a == "--json") {
-        return source_diagnostics::run(&args[1..]);
-    }
-    run_args(args, None)
-}
+#[cfg(all(not(target_arch = "wasm32"), not(rv_scanner)))]
+mod driver_seed;
+#[cfg(all(not(target_arch = "wasm32"), not(rv_scanner)))]
+use driver_seed::{entry as driver_entry, select as driver_command, Action, Entry};
+#[cfg(all(not(target_arch = "wasm32"), rv_scanner))]
+use scanner::{
+    rv_driver_command as driver_command, rv_driver_entry as driver_entry,
+    rv_DriverCommand as Action, rv_DriverEntry as Entry,
+};
 
-fn run_args(args: Vec<std::ffi::OsString>, harness: Option<&mut TestHarness>) -> Result<()> {
-    run_compiler(args, harness, None)
-}
-
-fn run_compiler(
-    args: Vec<std::ffi::OsString>,
-    harness: Option<&mut TestHarness>,
-    buffers: Option<&EditorSnapshot>,
-) -> Result<()> {
+#[cfg(not(target_arch = "wasm32"))]
+fn command_help() -> Result<()> {
     #[cfg(portable_sdk)]
-    let (args, options) = targets::Options::parse(args)?;
-    compile_command(args, harness, buffers, #[cfg(portable_sdk)] options, false)
-}
-
-fn compile_command(
-    args: Vec<std::ffi::OsString>,
-    harness: Option<&mut TestHarness>,
-    buffers: Option<&EditorSnapshot>,
-    #[cfg(portable_sdk)] options: targets::Options,
-    distribute: bool,
-) -> Result<()> {
-    #[cfg(portable_sdk)]
-    if args.first().is_some_and(|a| a == "targets") {
-        return options.list();
-    }
-    #[cfg(portable_sdk)]
-    if args.first().is_some_and(|a| a == "sdk-crates") {
-        return options.crates();
-    }
-    #[cfg(portable_sdk)]
-    if let Some(file) = options.programs.as_deref() {
-        return options.build_programs(file, &args[1..]);
-    }
-    #[cfg(portable_sdk)]
-    if let Some(host) = options.rust_host.as_deref() {
-        return rust_host::build(&options, host, &args[1..]);
-    }
-    let mut args = args;
-    #[cfg(not(target_arch = "wasm32"))]
-    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        #[cfg(portable_sdk)]
-        let overview = targets::help();
-        #[cfg(not(portable_sdk))]
-        let overview = launch::help();
-        return write_info(format_args!(
-            "{overview}
+    let overview = targets::help();
+    #[cfg(not(portable_sdk))]
+    let overview = launch::help();
+    write_info(format_args!(
+        "{overview}
 
 Watch and share
   {}
@@ -1386,94 +1344,133 @@ Projects
   rustv run [--tasks FILE] [PROJECT] [-- ARG...]
   rustv tasks [--json] FILE
 A directory loads RustV.toml and the .rv files beside the entry point. Without a path these commands use the current project.",
-            watch::USAGE,
-            library::USAGE,
-            console::USAGE,
-        ));
-    }
+        watch::USAGE,
+        library::USAGE,
+        console::USAGE,
+    ))
+}
+
+fn run() -> Result<()> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
     #[cfg(not(target_arch = "wasm32"))]
-    if args.first().is_some_and(|arg| arg == "new") {
-        return launch::new(&args[1..]);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if args.first().is_some_and(|arg| arg == "sources") {
-        return workspace::describe(&args[1..]);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if args.first().is_some_and(|arg| arg == "fmt") {
-        return self::format::run(&args[1..]);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    match args.first().and_then(|s| s.to_str()) {
-        Some("types") => return type_report::run(&args[1..]),
-        Some("tree") => return workspace::tree::run(&args[1..]),
-        Some("test") => return testing::run(&args[1..], false),
-        Some("bench") => return testing::run(&args[1..], true),
-        Some("api") => return api::run(&args[1..]),
-        Some("console") => return console::run(&args[1..]),
-        Some("env") => return project_tools::run(false, &args[1..]),
-        Some("mcp") => return project_tools::run(true, &args[1..]),
-        Some("bundle") => return bundle::run(&args[1..]),
-        Some("doc") => return lsp::document(&args[1..]),
-        Some("lint") => return lsp::inspect(&args[1..], false),
-        Some("fix") => return lsp::inspect(&args[1..], true),
-        Some("lock") => return lockfile::run(&args[1..]),
-        Some("library") => return library::run(&args[1..]),
-        Some("lsp") => return lsp::run(&args[1..]),
-        Some("ide") => return sdk::ide(&args[1..]),
-        #[cfg(portable_sdk)]
-        Some("sdk") => return components::run(&args[1..]),
-        Some("doctor") => return sdk::doctor(&args[1..]),
-        Some("docs") => return sdk::docs(&args[1..]),
-        Some("update") => return update::run(&args[1..]),
-        Some("watch") => return watch::run(args[1..].to_vec()),
-        Some("play") => return play::run(args[1..].to_vec(), false),
-        Some("package") => return play::run(args[1..].to_vec(), true),
-        _ => (),
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if args.first().is_some_and(|arg| arg == "project") {
-        #[cfg(portable_sdk)]
-        if args.len() == 4 && args[1] == "--pack-target" {
-            return targets::project_target(Path::new(&args[2]), &args[3]);
+    {
+        let name = args.first().and_then(|arg| arg.to_str()).unwrap_or_default();
+        let output = args.get(1).is_some_and(|arg| arg == "-o");
+        let json = name == "check" && args.iter().any(|arg| arg == "--json");
+        match driver_entry(name.into(), args.len() as u64, output, json) {
+            Entry::v_Image => {
+                let image = synchronous::embedded_image()?;
+                return std::fs::write(&args[2], image).map_err(|e| format!("write embedded SDK: {e}"));
+            }
+            Entry::v_Diagnostics => return source_diagnostics::run(&args[1..]),
+            Entry::v_Command => (),
         }
-        let driver = driver_path()?;
-        let importer = driver.with_file_name(format!("rustv-import{}", env::consts::EXE_SUFFIX));
-        let status = Command::new(&importer)
-            .arg("--project").args(&args[1..])
-            .env("RUSTV_PROJECT_COMPILER", &driver)
-            .status().map_err(|e| format!("cannot run {}: {e}", importer.display()))?;
-        std::process::exit(status.code().unwrap_or(1));
     }
+    run_args(args, None)
+}
+
+fn run_args(args: Vec<std::ffi::OsString>, harness: Option<&mut TestHarness>) -> Result<()> {
+    run_compiler(args, harness, None)
+}
+
+fn run_compiler(
+    args: Vec<std::ffi::OsString>,
+    harness: Option<&mut TestHarness>,
+    buffers: Option<&EditorSnapshot>,
+) -> Result<()> {
+    #[cfg(portable_sdk)]
+    let (args, options) = targets::Options::parse(args)?;
+    compile_command(args, harness, buffers, #[cfg(portable_sdk)] options, false)
+}
+
+fn compile_command(
+    args: Vec<std::ffi::OsString>,
+    harness: Option<&mut TestHarness>,
+    buffers: Option<&EditorSnapshot>,
+    #[cfg(portable_sdk)] options: targets::Options,
+    distribute: bool,
+) -> Result<()> {
+    let mut args = args;
     #[cfg(not(target_arch = "wasm32"))]
-    if args.first().is_some_and(|arg| arg == "tasks") {
-        return launch::tasks(&args[1..]);
-    }
+    let action = {
+        let name = args.first().and_then(|arg| arg.to_str()).unwrap_or_default();
+        #[cfg(portable_sdk)]
+        let (programs, host) = (options.programs.is_some(), options.rust_host.is_some());
+        #[cfg(not(portable_sdk))]
+        let (programs, host) = (false, false);
+        let pack = args.get(1).is_some_and(|arg| arg == "--pack-target");
+        driver_command(name.into(), args.len() as u64, cfg!(portable_sdk), programs, host, pack)
+    };
     #[cfg(not(target_arch = "wasm32"))]
-    if args.first().is_some_and(|arg| arg == "run" || arg == "preview") {
-        return launch::run(args);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    let playground = if args.first().is_some_and(|arg| arg == "web") {
-        let Some(game) = web::export(args)? else { return Ok(()); };
-        // A playground export uses the same source and asset snapshot as
-        // check. Only publish it after the native type checker succeeds.
-        args = vec!["check".into()];
-        args.extend(game.sources.iter().map(|file| file.as_os_str().to_owned()));
-        Some(game)
-    } else {
-        None
+    let playground = match action {
+        #[cfg(portable_sdk)]
+        Action::v_Targets => return options.list(),
+        #[cfg(portable_sdk)]
+        Action::v_Crates => return options.crates(),
+        #[cfg(portable_sdk)]
+        Action::v_Programs => {
+            let file = options.programs.as_deref().ok_or("missing program list")?;
+            return options.build_programs(file, &args[1..]);
+        }
+        #[cfg(portable_sdk)]
+        Action::v_RustHost => {
+            let host = options.rust_host.as_deref().ok_or("missing Rust host")?;
+            return rust_host::build(&options, host, &args[1..]);
+        }
+        #[cfg(portable_sdk)]
+        Action::v_Components => return components::run(&args[1..]),
+        #[cfg(portable_sdk)]
+        Action::v_ProjectTarget => return targets::project_target(Path::new(&args[2]), &args[3]),
+        #[cfg(not(portable_sdk))]
+        Action::v_Targets | Action::v_Crates | Action::v_Programs | Action::v_RustHost
+        | Action::v_Components | Action::v_ProjectTarget => return Err("expected a portable SDK".into()),
+        Action::v_Help => return command_help(),
+        Action::v_New => return launch::new(&args[1..]),
+        Action::v_Sources => return workspace::describe(&args[1..]),
+        Action::v_Format => return self::format::run(&args[1..]),
+        Action::v_Types => return type_report::run(&args[1..]),
+        Action::v_Tree => return workspace::tree::run(&args[1..]),
+        Action::v_Test(bench) => return testing::run(&args[1..], bench),
+        Action::v_Api => return api::run(&args[1..]),
+        Action::v_Console => return console::run(&args[1..]),
+        Action::v_ProjectTools(mcp) => return project_tools::run(mcp, &args[1..]),
+        Action::v_Bundle => return bundle::run(&args[1..]),
+        Action::v_Document => return lsp::document(&args[1..]),
+        Action::v_Inspect(fix) => return lsp::inspect(&args[1..], fix),
+        Action::v_Lock => return lockfile::run(&args[1..]),
+        Action::v_Library => return library::run(&args[1..]),
+        Action::v_Server => return lsp::run(&args[1..]),
+        Action::v_Ide => return sdk::ide(&args[1..]),
+        Action::v_Doctor => return sdk::doctor(&args[1..]),
+        Action::v_Docs => return sdk::docs(&args[1..]),
+        Action::v_Update => return update::run(&args[1..]),
+        Action::v_Watch => return watch::run(args[1..].to_vec()),
+        Action::v_Play(package) => return play::run(args[1..].to_vec(), package),
+        Action::v_Tasks => return launch::tasks(&args[1..]),
+        Action::v_Capabilities => return capabilities::run(&args[1..]),
+        Action::v_Modules => return launch::list_modules(&args[1..]),
+        Action::v_Project => {
+            let driver = driver_path()?;
+            let importer = driver.with_file_name(format!("rustv-import{}", env::consts::EXE_SUFFIX));
+            let status = Command::new(&importer)
+                .arg("--project").args(&args[1..])
+                .env("RUSTV_PROJECT_COMPILER", &driver)
+                .status().map_err(|e| format!("cannot run {}: {e}", importer.display()))?;
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        Action::v_Launch => return launch::run(args),
+        Action::v_Web => {
+            let Some(game) = web::export(args)? else { return Ok(()); };
+            // A playground export uses the same source and asset snapshot as
+            // check. Only publish it after the native type checker succeeds.
+            args = vec!["check".into()];
+            args.extend(game.sources.iter().map(|file| file.as_os_str().to_owned()));
+            Some(game)
+        }
+        Action::v_Compile => None,
     };
     if args.len() == 1 && args[0] == "--version" {
         return write_info(format_args!("rustv {}", include_str!("../VERSION").trim()));
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if args.first().is_some_and(|arg| arg == "capabilities") {
-        return capabilities::run(&args[1..]);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if args.first().is_some_and(|arg| arg == "--modules") {
-        return launch::list_modules(&args[1..]);
     }
     if args.len() == 1 && args[0] == "--sdl" {
         let exe = driver_path()?;

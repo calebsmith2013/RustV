@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+eq enum DriverEntry { Image, Diagnostics, Command }
+
+// Only the outer invocation may write an embedded SDK image or divert
+// check to the JSON diagnostic stream before portable option handling.
+fn driver_entry(text name, int count, bool output, bool json) -> DriverEntry {
+    if name=="--emit-embedded-sdk" && count==3 && output { return DriverEntry::Image; }
+    if name=="check" && json { return DriverEntry::Diagnostics; }
+    DriverEntry::Command
+}
+
+eq enum DriverCommand {
+    Targets, Crates, Programs, RustHost, Help, New, Sources, Format, Types,
+    Tree, Test(bool), Api, Console, ProjectTools(bool), Bundle, Document,
+    Inspect(bool), Lock, Library, Server, Ide, Components, Doctor, Docs,
+    Update, Watch, Play(bool), ProjectTarget, Project, Tasks, Launch, Web,
+    Capabilities, Modules, Compile
+}
+
+// Select an operation without interpreting file names or program input.
+// A portable inventory query precedes a program list or Rust host.
+// Unrecognized names continue through the ordinary build and emit checks.
+fn driver_command(text name, int count, bool portable, bool programs, bool host, bool pack)
+        -> DriverCommand {
+    if portable {
+        if name=="targets" { return DriverCommand::Targets; }
+        if name=="sdk-crates" { return DriverCommand::Crates; }
+        if programs { return DriverCommand::Programs; }
+        if host { return DriverCommand::RustHost; }
+        if name=="sdk" { return DriverCommand::Components; }
+        if name=="project" && count==4 && pack { return DriverCommand::ProjectTarget; }
+    }
+    if count==1 && (name=="--help" || name=="-h") { return DriverCommand::Help; }
+    match name {
+        "new" { DriverCommand::New }
+        "sources" { DriverCommand::Sources }
+        "fmt" { DriverCommand::Format }
+        "types" { DriverCommand::Types }
+        "tree" { DriverCommand::Tree }
+        "test" { DriverCommand::Test(false) }
+        "bench" { DriverCommand::Test(true) }
+        "api" { DriverCommand::Api }
+        "console" { DriverCommand::Console }
+        "env" { DriverCommand::ProjectTools(false) }
+        "mcp" { DriverCommand::ProjectTools(true) }
+        "bundle" { DriverCommand::Bundle }
+        "doc" { DriverCommand::Document }
+        "lint" { DriverCommand::Inspect(false) }
+        "fix" { DriverCommand::Inspect(true) }
+        "lock" { DriverCommand::Lock }
+        "library" { DriverCommand::Library }
+        "lsp" { DriverCommand::Server }
+        "ide" { DriverCommand::Ide }
+        "doctor" { DriverCommand::Doctor }
+        "docs" { DriverCommand::Docs }
+        "update" { DriverCommand::Update }
+        "watch" { DriverCommand::Watch }
+        "play" { DriverCommand::Play(false) }
+        "package" { DriverCommand::Play(true) }
+        "project" { DriverCommand::Project }
+        "tasks" { DriverCommand::Tasks }
+        "run" | "preview" { DriverCommand::Launch }
+        "web" { DriverCommand::Web }
+        "capabilities" { DriverCommand::Capabilities }
+        "--modules" { DriverCommand::Modules }
+        _ { DriverCommand::Compile }
+    }
+}

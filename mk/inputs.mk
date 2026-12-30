@@ -37,7 +37,7 @@ COMPILER_SOURCES += bootstrap/modules.rs bootstrap/symbols.rs bootstrap/methods.
 COMPILER_SOURCES += bootstrap/type_aliases.rs bootstrap/layout.rs bootstrap/standard_types.rs \
     bootstrap/type_requirements.rs bootstrap/catalog_index.rs bootstrap/standard.api bootstrap/records.api \
     bootstrap/library_types.api
-COMPILER_SOURCES += bootstrap/syntax_seed.rs
+COMPILER_SOURCES += bootstrap/syntax_seed.rs bootstrap/driver_seed.rs bootstrap/check_options.rs
 COMPILER_SOURCES += bootstrap/dependencies.rs bootstrap/ir.rs bootstrap/expression_ir.rs bootstrap/locals.rs \
     bootstrap/integers.rs bootstrap/clauses.rs bootstrap/cleanup.rs bootstrap/closure_types.rs bootstrap/generics.rs \
     bootstrap/trait_types.rs bootstrap/associated_types.rs bootstrap/recovery.rs

@@ -1333,6 +1333,15 @@ canonical member path and register every name before verifying locks
 for the selected projects. A filter must never hide a duplicate name.
 Run `python3 tests/compiler/workspaces.py` with all three stages.
 
+`compiler/driver_commands.rv` separates the outer image and JSON check
+requests from normal command selection. Keep the former out of nested
+compiler invocations. Resolve portable inventory queries before program
+lists and Rust hosts. `bootstrap/compiler.rs` passes only the command
+and option facts to RustV, retaining OS strings for paths and forwarded
+arguments. The independent seed lives in `bootstrap/driver_seed.rs`.
+Check `python3 tools/contracts.py compiler.driver_commands --stage 2`,
+`tests/stages/capabilities.py` and `tests/stages/source_diagnostics.py`.
+
 `compiler/check_plan.rv` orders `check` options for plain and JSON
 diagnostics. A plain check takes `--lib` before `--for`. A JSON check
 takes the target first and requires either `--fast` or a target.

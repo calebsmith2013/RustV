@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_driver_entry() -> result<unit> {
+    trials(|n| {
+        let image = "--emit-embedded-sdk";
+        test.equal(driver_entry(image,3,true,false),DriverEntry::Image);
+        test.equal(driver_entry(image,2,true,true),DriverEntry::Command);
+        test.equal(driver_entry(image,3,false,false),DriverEntry::Command);
+        test.equal(driver_entry("check",n,true,true),DriverEntry::Diagnostics);
+        test.equal(driver_entry("check",n,false,false),DriverEntry::Command);
+        test.equal(driver_entry("run",n,true,true),DriverEntry::Command);
+        ok(())
+    })
+}
+
+fn test_driver_command() -> result<unit> {
+    trials(|n| {
+        let command = |name| driver_command(name,n,false,false,false,false);
+        test.equal(command("new"),DriverCommand::New);
+        test.equal(command("sources"),DriverCommand::Sources);
+        test.equal(command("fmt"),DriverCommand::Format);
+        test.equal(command("types"),DriverCommand::Types);
+        test.equal(command("tree"),DriverCommand::Tree);
+        test.equal(command("test"),DriverCommand::Test(false));
+        test.equal(command("bench"),DriverCommand::Test(true));
+        test.equal(command("api"),DriverCommand::Api);
+        test.equal(command("console"),DriverCommand::Console);
+        test.equal(command("env"),DriverCommand::ProjectTools(false));
+        test.equal(command("mcp"),DriverCommand::ProjectTools(true));
+        test.equal(command("bundle"),DriverCommand::Bundle);
+        test.equal(command("doc"),DriverCommand::Document);
+        test.equal(command("lint"),DriverCommand::Inspect(false));
+        test.equal(command("fix"),DriverCommand::Inspect(true));
+        test.equal(command("lock"),DriverCommand::Lock);
+        test.equal(command("library"),DriverCommand::Library);
+        test.equal(command("lsp"),DriverCommand::Server);
+        test.equal(command("ide"),DriverCommand::Ide);
+        test.equal(command("doctor"),DriverCommand::Doctor);
+        test.equal(command("docs"),DriverCommand::Docs);
+        test.equal(command("update"),DriverCommand::Update);
+        test.equal(command("watch"),DriverCommand::Watch);
+        test.equal(command("play"),DriverCommand::Play(false));
+        test.equal(command("package"),DriverCommand::Play(true));
+        test.equal(command("project"),DriverCommand::Project);
+        test.equal(command("tasks"),DriverCommand::Tasks);
+        test.equal(command("run"),DriverCommand::Launch);
+        test.equal(command("preview"),DriverCommand::Launch);
+        test.equal(command("web"),DriverCommand::Web);
+        test.equal(command("capabilities"),DriverCommand::Capabilities);
+        test.equal(command("--modules"),DriverCommand::Modules);
+        test.equal(command(""),DriverCommand::Compile);
+        test.equal(command("build"),DriverCommand::Compile);
+        test.equal(command("sdk"),DriverCommand::Compile);
+        test.equal(command("targets"),DriverCommand::Compile);
+        test.equal(driver_command("-h",1,false,false,false,false),DriverCommand::Help);
+        test.equal(driver_command("--help",1,true,false,false,false),DriverCommand::Help);
+        test.equal(driver_command("--help",2,false,false,false,false),DriverCommand::Compile);
+        test.equal(driver_command("targets",1,true,true,true,true),DriverCommand::Targets);
+        test.equal(driver_command("sdk-crates",1,true,true,true,true),DriverCommand::Crates);
+        test.equal(driver_command("build",n,true,true,true,false),DriverCommand::Programs);
+        test.equal(driver_command("build",n,true,false,true,false),DriverCommand::RustHost);
+        test.equal(driver_command("sdk",n,true,false,false,false),DriverCommand::Components);
+        test.equal(driver_command("project",4,true,false,false,true),DriverCommand::ProjectTarget);
+        test.equal(driver_command("project",4,true,false,false,false),DriverCommand::Project);
+        test.equal(driver_command("project",3,true,false,false,true),DriverCommand::Project);
+        test.equal(driver_command("project",4,false,false,false,true),DriverCommand::Project);
+        test.equal(driver_command("check",1,true,false,false,true),DriverCommand::Compile);
+        ok(())
+    })
+}
