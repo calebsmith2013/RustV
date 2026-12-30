@@ -7796,6 +7796,41 @@ fn test_git_install_rows() -> result<unit> {
     })
 }
 
+fn test_git_install_capacity() -> result<unit> {
+    trials(|n| {
+        let replaced = n%129;
+        let removed = (n/129)%(129-replaced);
+        let available = 256-replaced-removed;
+        test.equal(_install_capacity(available,replaced,removed),true);
+        test.equal(_install_capacity(available+1,replaced,removed),false);
+        test.equal(_install_capacity(256,0,0),true);
+        test.equal(_install_capacity(128,128,0),true);
+        test.equal(_install_capacity(128,0,128),true);
+        test.equal(_install_capacity(127,128,0),false);
+        test.equal(_install_capacity(127,127,2),false);
+        test.equal(_install_capacity(0,0,MAX_INT),false);
+        test.equal(_install_capacity(MAX_INT,MAX_INT,0),false);
+        let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let file = _InstallFile(b"z",oid,0o100644,b"");
+        let plain = _InstallPlan(2,true,map<bytes,bytes>(),[file]);
+        test.equal(_install_supported(plain,[],[],false,false,|_| false),true);
+        test.equal(_install_supported(plain,[file],[],false,false,|_| true),false);
+        test.equal(_install_supported(plain,[file],[b"x"],true,false,|_| false),false);
+        test.equal(_install_supported(plain,[file],[b"x"],true,false,|path| path==b"x"),true);
+        for mode in [0o160000,0o120000] {
+            let leaf = _InstallFile(b"link",oid,mode,b"z");
+            let links = _InstallPlan(2,true,map<bytes,bytes>(),[leaf]);
+            test.equal(_install_supported(links,[],[],false,false,|_| true),false);
+            test.equal(_install_supported(links,[],[],true,false,|_| true),true);
+        }
+        let nested = _InstallFile(b"dir/leaf",oid,0o100644,b"");
+        let tree = _InstallPlan(2,true,map<bytes,bytes>(),[file,nested]);
+        test.equal(_install_supported(tree,[],[],true,false,|_| true),false);
+        test.equal(_install_supported(tree,[],[],true,true,|_| true),true);
+        ok(())
+    })
+}
+
 fn test_git_install_plan() -> result<unit> {
     trials(|n| {
         let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";

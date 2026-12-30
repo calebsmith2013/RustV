@@ -2070,7 +2070,7 @@ def exercise(app, work):
         git(retire, "update-index", "--add", "--cacheinfo", "160000," + "ab" * 20 + ",deps/lib")
         git(retire, "commit", "-qm", "add module")
         original = git(retire, "rev-parse", "HEAD")
-        for case in ("drop", "replace", "many"):
+        for case in ("drop", "replace", "limit", "many"):
             upstream = work / ("upstream-" + case)
             git(work, "clone", "-q", retire, upstream)
             directory = work / ("retire-" + case)
@@ -2085,16 +2085,20 @@ def exercise(app, work):
                 (upstream / "deps").mkdir(exist_ok=True)
                 (upstream / "deps/lib").write_bytes(b"replace")
                 git(upstream, "add", "deps/lib")
-            if case == "many":
-                for i in range(129):
+            if case in ("limit", "many"):
+                # Two removed paths leave room for 254 incoming files.
+                for i in range(254 if case == "limit" else 255):
                     (upstream / str(i)).write_bytes(b"new")
                 git(upstream, "add", ".")
             git(upstream, "commit", "-qm", "drop module")
             result = subprocess.run([app, "update", str(upstream)], cwd=directory, env=env,
                                     capture_output=True, timeout=30)
             assert (nested / "local").read_bytes() == b"preserve"
-            if case == "drop" and sys.platform.startswith("linux"):
+            if case in ("drop", "limit") and sys.platform.startswith("linux"):
                 assert result.returncode == 0 and result.stdout.strip() == b"pulled", result
+                if case == "limit":
+                    assert (directory / "253").read_bytes() == b"new"
+                assert git(directory, "write-tree") == git(upstream, "rev-parse", "HEAD^{tree}")
                 assert not git(directory, "ls-files", "deps/lib", ".gitmodules")
                 assert git(directory, "rev-parse", "HEAD") == git(upstream, "rev-parse", "HEAD")
             else:
@@ -2106,17 +2110,17 @@ def exercise(app, work):
 
     check_retirement()
 
-    # The fallback checkout handles more than 128 changes. It must
-    # check an existing lock before editing even the first file.
-    def check_provider_lock():
-        source = work / "large-change"
-        dest = work / "large-update"
+    # One replacement consumes two images. Test both the largest
+    # matching RustV plan and the provider path just beyond its limit.
+    def check_batch_lock(additions):
+        source = work / f"large-change-{additions}"
+        dest = work / f"large-update-{additions}"
         git(work, "init", "-q", "-b", "main", source)
         original = commit(source, "a")
         git(work, "clone", "-q", source, dest)
         (source / "a").write_bytes(b"replacement")
         (source / "batch").mkdir()
-        for i in range(128):
+        for i in range(additions):
             (source / "batch" / str(i)).write_bytes(b"new")
         git(source, "add", ".")
         git(source, "commit", "-qm", "large change")
@@ -2144,9 +2148,10 @@ def exercise(app, work):
             lock.unlink()
         assert update() == "pulled"
         assert git(dest, "write-tree") == git(source, "rev-parse", "HEAD^{tree}")
-        assert (dest / "a").read_bytes() == b"replacement" and (dest / "batch/127").read_bytes() == b"new"
+        assert (dest / "a").read_bytes() == b"replacement" and (dest / f"batch/{additions - 1}").read_bytes() == b"new"
 
-    check_provider_lock()
+    check_batch_lock(254)
+    check_batch_lock(255)
 
     # Start without an index, then add several children under new and
     # existing folders. No checkout file may be created before index.lock.

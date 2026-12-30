@@ -393,13 +393,36 @@ fn _install_detach(bytes key, set<bytes> names, list<bytes> paths) -> bool {
     true
 }
 
+// A replacement pins two files. An addition or deletion pins just one.
+// Limit the number of originals to keep rollback storage bounded, even
+// when a repository contains only empty objects.
+fn _install_capacity(int incoming, int replaced, int removed) -> bool {
+    replaced<=incoming && removed<=128 && replaced<=128-removed && incoming<=256-removed-replaced
+}
+
+// The host reports whether it can pin existing entries and traverse
+// directories through open handles. Validate the complete plan before
+// making any filesystem change, including a new submodule directory.
+fn _install_supported(_InstallPlan plan, list<_InstallFile> prior, list<bytes> missing,
+                      bool linux, bool nested, fn(bytes) -> bool absent) -> bool {
+    if !linux && list_len(prior)>0 { return false; }
+    for item in plan.added {
+        if !linux && (item.mode==0o120000 || item.mode==0o160000) { return false; }
+        if !nested && buf.contains(item.name,47) { return false; }
+    }
+    for key in missing {
+        if !absent(key) { return false; }
+    }
+    true
+}
+
 // Prepare new files and the exact worktree images to check before
 // replacing or deleting files and links. Bound memory and handles even
 // when all blobs are empty. Keep case-folding checkouts with the provider.
 fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry> entries,
                  _Attributes attrs, bool clean, _InstallPolicy policy,
                  fn(text,int) -> option<bytes> load) -> option<(_InstallPlan,list<_InstallFile>,_InstallMoves)> {
-    if !clean || attrs.fold || list_len(entries)>list_len(files)+128 ||
+    if !clean || attrs.fold || list_len(entries)>list_len(files)+256 ||
        list_len(files)>list_len(entries)+128 { return none(); }
     let (version,kept) = if let some(image) = index {
         let rows = _install_rows(image,files)?;
@@ -410,6 +433,7 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
     };
     let mut original = map<bytes,(text,int)>();
     for file in files { put(original,file.path,(file.oid,file.mode)); }
+    let mut replaced = 0;
     let mut updates = map<bytes,(_StatusEntry,option<(text,int)>)>();
     let mut names = set<bytes>();
     for item in entries {
@@ -417,7 +441,8 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         if !set_insert(names,key) { return none(); }
         let previous = map_take(original,key);
         if previous==some((item.oid,item.mode)) { continue; }
-        if map_len(updates)>=128 || !_install_path(key) { return none(); }
+        if map_len(updates)>=256 || !_install_path(key) { return none(); }
+        if is_some(previous) { replaced+=1; }
         put(updates,key,(item,previous));
     }
     let changes = map_len(updates)+map_len(original);
@@ -425,7 +450,7 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         let moves = _InstallMoves(0,[],[],[],[],[]);
         return some((_InstallPlan(version,policy.symlinks,kept,[]),[],moves));
     }
-    if changes>128 { return none(); }
+    if !_install_capacity(map_len(updates),replaced,map_len(original)) { return none(); }
     // Checkout removes deleted files first. Then write in raw path order,
     // so an earlier sibling still uses the previous rules. Always verify
     // original files against the unchanged snapshot.

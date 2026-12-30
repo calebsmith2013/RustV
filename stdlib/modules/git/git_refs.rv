@@ -1117,23 +1117,18 @@ impl Repository {
         let (staged, _, attributes) = self.checkout_inputs(&odb, 0, &files)?;
         let (plan, prior, moves) = rustv::rv__install_plan(image.clone(), files, entries, attributes,
             rustv::rv_map_len(staged.p_flags) == 0, policy, |oid, room| checkout_body(&odb, oid, room))?;
-        #[cfg(not(target_os = "linux"))]
-        if plan.p_added.as_slice().iter().any(|item| item.p_mode == 0o120000 || item.p_mode == 0o160000) { return none(); }
-        if plan.p_added.as_slice().iter().any(|item| item.p_name.contains(&b'/')) &&
-            !(cfg!(target_os = "linux") && Path::new("/proc/self/fd").is_dir()) {
-            return none();
-        }
+        let linux = cfg!(target_os = "linux");
+        let nested = linux && Path::new("/proc/self/fd").is_dir();
+        if !rustv::rv__install_supported(plan.clone(), prior.clone(), moves.p_missing.clone(),
+                linux, nested, |key| {
+            let some(name) = stored_git_name(&key) else { return false; };
+            root.join(name).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        }) { return none(); }
         let folders = moves.p_create.clone();
-        for key in moves.p_missing.as_slice() {
-            let path = root.join(stored_git_name(key)?);
-            if !path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-                return none();
-            }
-        }
         #[cfg(target_os = "linux")]
         let originals = CheckoutEdits::capture(&root, destination.parent()?, &prior, &plan.p_added, moves)?;
         #[cfg(not(target_os = "linux"))]
-        let originals = if prior.as_slice().is_empty() { CheckoutEdits } else { return none(); };
+        let originals = CheckoutEdits;
         some(install_checkout(&root, destination, image, permissions, plan, folders, originals).map_err(Error::new))
     }
 }
