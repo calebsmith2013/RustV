@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Interpret the backend's JSON protocol here, next to the title and fix
+// rules. A process or file error can lack RustV spans. In that case the
+// caller must preserve the original diagnostic.
+use std text as utf8;
+
+struct BackendSite(text word, bool generated_exit, option<(text,text)> excerpt);
+struct BackendFeedback(bool mapped, option<text> previous);
+
+fn backend_field(DriverValue value, text name) -> text {
+    if let ok(DriverValue::Text(raw)) = editor_field(value,name) { return raw; }
+    ""
+}
+
+fn backend_site(DriverValue span, fn(text,int,int) -> option<BackendSite> locate) -> option<BackendSite> {
+    let ok(DriverValue::Text(name)) = editor_field(span,"file_name") else { return none(); };
+    let ok(first) = editor_field(span,"byte_start") else { return none(); };
+    let ok(last) = editor_field(span,"byte_end") else { return none(); };
+    let ok(start) = editor_number(first,18446744073709551615) else { return none(); };
+    let ok(end) = editor_number(last,18446744073709551615) else { return none(); };
+    locate(name,start,end)
+}
+
+// There can be several primary spans, some in native libraries. Keep the
+// index, since a second span can have identical contents and another role.
+fn backend_primary(list<DriverValue> spans, fn(text,int,int) -> option<BackendSite> locate)
+                   -> result<(int,BackendSite)> {
+    for i,span in spans {
+        let ok(DriverValue::Bool(true)) = editor_field(span,"is_primary") else { continue; };
+        if let some(site) = backend_site(span,locate) { return ok((i,site)); }
+    }
+    err("no primary RustV span")
+}
+
+fn backend_notes(DriverValue child, text code, text label, text remove,
+                 fn(text,int,int) -> option<BackendSite> locate) -> result<text> {
+    let detail = backend_field(child,"message");
+    let mut out = "";
+    if detail=="function defined here" {
+        for span in editor_array(editor_field(child,"spans")?)? {
+            let some(site) = backend_site(span,locate) else { continue; };
+            if let some((at,_)) = site.excerpt {
+                out+="\n  = function defined at "+at;
+            }
+            break;
+        }
+    }
+    if let some(names) = utf8.strip_prefix(detail,"available fields are: ") {
+        out+="\n  = available fields include "+backend_label(names);
+    }
+    if backend_field(child,"level")!="help" { return ok(out); }
+    for action in editor_array(editor_field(child,"spans")?)? {
+        let ok(DriverValue::Text(fix)) = editor_field(action,"suggested_replacement") else { continue; };
+        if fix=="" && code=="E0308" && text_contains(detail,"semicolon") {
+            let some(site) = backend_site(action,locate) else { continue; };
+            if site.word!=";" { continue; }
+            if let some((at,_)) = site.excerpt { out+="\n  = "+at+": "+remove; }
+        } else {
+            out+=backend_fix(code,label,detail,fix);
+        }
+    }
+    ok(out)
+}
+
+fn backend_report(DriverValue message, text remove, fn(text,int,int) -> option<BackendSite> locate)
+                  -> result<text> {
+    let spans = editor_array(editor_field(message,"spans")?)?;
+    let (index,primary) = backend_primary(spans,locate)?;
+    let some((position,excerpt)) = primary.excerpt else { return err("missing source excerpt"); };
+    let label = backend_field(spans[index],"label");
+    let level = editor_string(editor_field(message,"level")?)?;
+    let detail = editor_string(editor_field(message,"message")?)?;
+    let children = editor_array(editor_field(message,"children")?)?;
+    let mut code = "";
+    let mut number = "";
+    if let ok(id) = editor_field(message,"code") {
+        if let ok(DriverValue::Text(value)) = editor_field(id,"code") {
+            code=value;
+            number="["+value+"]";
+        }
+    }
+    let mut required = false;
+    if code=="E0277" {
+        for child in children {
+            if utf8.starts_with(backend_field(child,"message"),"required by a bound in `rv_") {
+                required=true;
+                break;
+            }
+        }
+    }
+    let title=backend_title(code,detail,primary.word,label,primary.generated_exit,required);
+    let mut out=position+": "+level+number+": "+title+"\n"+excerpt;
+    for i,other in spans {
+        if i==index { continue; }
+        let related=backend_field(other,"label");
+        if !backend_related(related) { continue; }
+        let some(site)=backend_site(other,locate) else { continue; };
+        if let some((at,_))=site.excerpt {
+            out+="\n  = "+at+": "+backend_label(related);
+        }
+    }
+    out+=backend_hint(true,title,false);
+    for child in children {
+        out+=backend_notes(child,code,label,remove,locate)?;
+    }
+    ok(out)
+}
+
+// Unmapped SDK errors and linker messages break runs of duplicates.
+// Only suppress the final failure summary after a mapped error. A missing
+// rendered field asks the caller to echo the original wire line.
+fn backend_output(BackendFeedback state, DriverValue message, result<text> report)
+                  -> (BackendFeedback,option<text>) {
+    if let ok(body)=report {
+        if state.previous==some(body) { return (state,some("")); }
+        return (BackendFeedback(true,some(body)),some(body+"\n"));
+    }
+    let ok(DriverValue::Text(raw)) = editor_field(message,"rendered") else { return (state,none()); };
+    if state.mapped && (backend_field(message,"level")=="failure-note" ||
+                        utf8.starts_with(backend_field(message,"message"),"aborting due to ")) {
+        return (state,some(""));
+    }
+    (BackendFeedback(state.mapped,none()),some(raw))
+}

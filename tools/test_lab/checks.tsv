@@ -2917,6 +2917,8 @@ Integrity	compiler.backend_excerpts	test_backend_trace	compiler.trace_split comp
 Integrity	compiler.backend_excerpts	test_backend_offset	compiler.backend_offset	Match whole identifiers and real source semicolons inside a generated span
 Integrity	compiler.backend_excerpts	test_backend_window	compiler.backend_window compiler.backend_excerpt	Clip both sides on Unicode boundaries while retaining original offsets
 Integrity	compiler.backend_excerpts	test_backend_visible	compiler.backend_visible compiler.backend_excerpt	Mark combining characters and controls without shifting tab indentation
+Integrity	compiler.backend_messages	test_backend_report	compiler.backend_report compiler.backend_field compiler.backend_site compiler.backend_primary compiler.backend_notes	Translate backend notes and replacements only for attributable RustV source positions
+Integrity	compiler.backend_messages	test_backend_output	compiler.backend_output	Suppress adjacent duplicates without losing native or linker messages
 Integrity	compiler.backend_messages	test_backend_headlines	compiler.backend_title compiler.backend_related	Select diagnostics for mismatches and private fields and retain relevant secondary locations
 Integrity	compiler.backend_messages	test_backend_traits	compiler.backend_trait_message compiler.backend_json_bound compiler.backend_title	Translate backend trait failures using RustV operators and type bounds
 Integrity	compiler.backend_messages	test_backend_suggestions	compiler.backend_bound compiler.backend_fix	Suggest declarations, names and bounds while excluding generated paths

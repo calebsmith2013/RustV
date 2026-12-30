@@ -101,3 +101,97 @@ fn test_backend_suggestions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_backend_report() -> result<unit> {
+    trials(|input| {
+        let n=input%10000;
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let locate = |name,start,end| {
+            if name!="<anon>" || end<start { return none(); }
+            let word=if start==3 || start==4 { ";" } else { "x" };
+            let site=if start==4 { none() } else { some(("src:"+int_text(n+start),"line")) };
+            some(BackendSite(word,false,site))
+        };
+        let location = |file,at| "\"file_name\":\""+file+"\",\"byte_start\":"+int_text(at)+",\"byte_end\":8";
+        let span = |at| "{"+location("<anon>",at)+"}";
+        let primary = |file,at| "{"+location(file,at)+",\"is_primary\":true,\"label\":\"expected `text`, found `int`\"}";
+        let other = |file,at| "{"+location(file,at)+",\"label\":\"argument #2\"}";
+        let local_site = location("<anon>",0);
+        for item in ["{}", "{\"file_name\":\"a\"}", "{\"file_name\":\"a\",\"byte_start\":1}",
+                     "{\"file_name\":\"a\",\"byte_start\":false,\"byte_end\":1}",
+                     "{\"file_name\":\"a\",\"byte_start\":0,\"byte_end\":-1}"] {
+            test.expect(is_none(backend_site(decode(item)?,locate)),"invalid source site");
+        }
+        let host=primary("native",2);
+        let main_site=primary("<anon>",1);
+        let sites=[decode(span(0))?,decode(host)?,decode(main_site)?];
+        let (index,site)=backend_primary(sites,locate)?;
+        test.equal((index,site.word),(2,"x"));
+        test.expect(is_err(backend_primary(sites[..2],locate)),"unmapped span");
+        let definition="{\"message\":\"function defined here\",\"spans\":["+
+            host+","+span(2)+","+span(1)+"]}";
+        let names="{\"message\":\"available fields are: `p_x`\"}";
+        let action = |at| "{"+location("<anon>",at)+",\"suggested_replacement\":\"\"}";
+        let help="{\"level\":\"help\",\"message\":\"remove the semicolon\",\"spans\":[{},"+
+                 action(2)+","+action(3)+","+action(4)+","+action(9)+"]}";
+        let hints = definition+","+names+","+help;
+        let source=span(2)+","+host+","+main_site+","+other("native",0)+","+
+            other("<anon>",4)+","+other("<anon>",2);
+        let report = |spans,code,description,children| "{\"level\":\"error\",\"message\":\""+
+            description+"\",\"spans\":["+spans+"],\"children\":["+children+"]"+code+"}";
+        let code = |id| ",\"code\":{\"code\":\""+id+"\"}";
+        let wire = decode(report(source,code("E0308"),"wrong type",hints))?;
+        test.equal(backend_field(wire,"message"),"wrong type");
+        test.equal(backend_field(wire,"spans"),"");
+        let call = "src:"+int_text(n+1);
+        let place = "\n  = src:"+int_text(n+2);
+        let end = "\n  = src:"+int_text(n+3);
+        let expected = call+": error[E0308]: expected `text`, found `int`\nline"+place+
+            ": argument #2\n  = use `int_text(value)` to format a number\n  = function defined at src:"+
+            int_text(n+2)+"\n  = available fields include `x`"+end+": remove";
+        test.equal(backend_report(wire,"remove",locate),ok(expected));
+        let missing = decode(report(primary("<anon>",4),"","",""))?;
+        test.expect(is_err(backend_report(missing,"",locate)),"no excerpt");
+        let simple = "{"+local_site+",\"is_primary\":true}";
+        for entry in ["",",\"code\":null"] {
+            let plain=decode(report(simple,entry,"oops",""))?;
+            test.equal(backend_report(plain,"",locate),ok("src:"+int_text(n)+": error: oops\nline"));
+        }
+        let bound = "{\"message\":\"required by a bound in `rv_f`\"}";
+        let constrained = decode(report(simple,code("E0277"),"RvAdd",names+","+bound))?;
+        test.equal(backend_report(constrained,"",locate),ok("src:"+int_text(n)+
+            ": error[E0277]: the `add` bound requires text or numbers\nline\n  = available fields include `x`"));
+        let bad=decode("{\"message\":\"function defined here\",\"spans\":["+span(4)+"]}")?;
+        test.equal(backend_notes(bad,"","","",locate),ok(""));
+        let fix=decode("{\"level\":\"help\",\"spans\":[{\"suggested_replacement\":\"rv_x\"}]}")?;
+        test.equal(backend_notes(fix,"","","",locate),ok("\n  = did you mean `x`?"));
+        ok(())
+    })
+}
+
+fn test_backend_output() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let raw=decode("{\"rendered\":\"linker\"}")?;
+        let original=BackendFeedback(false,none());
+        let body="problem "+int_text(n);
+        let (seen,first)=backend_output(original,raw,ok(body));
+        test.equal(first,some(body+"\n"));
+        let (same,again)=backend_output(seen,raw,ok(body));
+        test.equal(again,some(""));
+        let (_,wire)=backend_output(same,DriverValue::Null,err(""));
+        test.equal(wire,none::<text>());
+        for kind in ["\"level\":\"failure-note\"","\"message\":\"aborting due to 2 errors\""] {
+            let msg=decode("{\"rendered\":\"summary\","+kind+"}")?;
+            let (_,before)=backend_output(original,msg,err(""));
+            test.equal(before,some("summary"));
+            let (_,after)=backend_output(same,msg,err(""));
+            test.equal(after,some(""));
+        }
+        let (reset,link)=backend_output(same,raw,err(""));
+        test.equal(link,some("linker"));
+        let (_,repeated)=backend_output(reset,raw,ok(body));
+        test.equal(repeated,first);
+        ok(())
+    })
+}

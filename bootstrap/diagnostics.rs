@@ -4,7 +4,7 @@
 //! contents must be independent of compiler diagnostics.
 use super::json;
 #[cfg(rv_scanner)]
-use super::scanner::{rv_backend_label as pretty, rv_backend_title, rv_backend_related, rv_backend_fix};
+use super::scanner::{rv_backend_output, rv_backend_report, rv_BackendFeedback, rv_BackendSite};
 use std::io::{BufRead, BufReader, Write};
 #[cfg(not(rv_scanner))]
 use std::ops::Range;
@@ -260,6 +260,7 @@ impl Sources {
             .map_err(|e| e.to_string())?;
         let stderr = child.stderr.take().unwrap();
         let mut located = false;
+        #[cfg(not(rv_scanner))]
         let mut mapped = false;
         let input = child.stdin.take();
         // Drain stderr while feeding stdin, including when a toolchain fails
@@ -267,6 +268,9 @@ impl Sources {
         std::thread::scope(|scope| {
             let writer = input.map(|mut data| scope.spawn(move || data.write_all(code.as_bytes())));
             let mut read_error = None;
+            #[cfg(rv_scanner)]
+            let mut feedback = rv_BackendFeedback { p_mapped: false, p_previous: None };
+            #[cfg(not(rv_scanner))]
             let mut previous = None;
             for line in BufReader::new(stderr).split(b'\n') {
                 let line = match line {
@@ -284,6 +288,17 @@ impl Sources {
                     eprintln!("{}", String::from_utf8_lossy(&line));
                     continue;
                 };
+                #[cfg(rv_scanner)]
+                {
+                    let report = self.render(&message, file);
+                    let (next, output) = rv_backend_output(feedback, message, report);
+                    feedback = next;
+                    match output {
+                        Some(text) => eprint!("{text}"),
+                        None => eprintln!("{}", String::from_utf8_lossy(&line)),
+                    }
+                }
+                #[cfg(not(rv_scanner))]
                 if let Some(text) = self.render(&message, file) {
                     mapped = true;
                     // A single operator can fail both a trait check and the
@@ -318,6 +333,27 @@ impl Sources {
         })
     }
 
+    #[cfg(rv_scanner)]
+    fn render(&self, message: &json::Value, web: Option<&Path>) -> super::Result<String> {
+        rv_backend_report(message.clone(), REMOVE_SEMICOLON.into(), |path, start, end| {
+            let ours = match web {
+                None => matches!(path.as_str(), "<anon>" | "<stdin>"),
+                Some(name) => path == "rustv/game.rs" || name == Path::new(&path),
+            };
+            if !ours { return None; }
+            let (file, span, word) = self.origin(
+                usize::try_from(start).ok()?, usize::try_from(end).ok()?,
+            )?;
+            Some(rv_BackendSite {
+                p_word: word.into(),
+                p_generated_exit: word == "exit" &&
+                    file.unit.p_rendered[span.p_start as usize..span.p_end as usize].contains("break '__rv_try_"),
+                p_excerpt: file.excerpt(span, word),
+            })
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     fn render(&self, message: &json::Value, web: Option<&Path>) -> Option<String> {
         let spans = message.field("spans").ok()?.list().ok()?;
         let lookup = |s: &json::Value| {
@@ -346,15 +382,6 @@ impl Sources {
         let id = message.field("code").ok().and_then(|c| field(c, "code"));
         let description = field(message, "message")?;
         let children = message.field("children").ok()?.list().ok()?;
-        #[cfg(rv_scanner)]
-        let title = rv_backend_title(
-            id.unwrap_or_default().into(), description.into(), word.into(), label.into(),
-            word == "exit" && file.unit.p_rendered[span.p_start as usize..span.p_end as usize]
-                .contains("break '__rv_try_"),
-            id == Some("E0277") && children.iter().any(|child|
-                field(child, "message").is_some_and(|s| s.starts_with("required by a bound in `rv_"))),
-        );
-        #[cfg(not(rv_scanner))]
         let title = {
             let mut title = pretty(description.into());
             // The full engine and the check-only interface have different private
@@ -425,9 +452,6 @@ impl Sources {
                 continue;
             };
             if std::ptr::eq(other, diagnostic) { continue; }
-            #[cfg(rv_scanner)]
-            let related = rv_backend_related(label.into());
-            #[cfg(not(rv_scanner))]
             let related = label.starts_with("expected `")
                 || label.starts_with("argument #")
                 || label.starts_with("unexpected argument")
@@ -440,9 +464,6 @@ impl Sources {
                 }
             }
         }
-        #[cfg(rv_scanner)]
-        output.push_str(&super::scanner::rv_backend_hint(true, title.clone(), false));
-        #[cfg(not(rv_scanner))]
         numeric_hint(&mut output, &title);
         for child in children {
             let text = field(child, "message").unwrap_or_default();
@@ -480,11 +501,6 @@ impl Sources {
                     }
                     continue;
                 }
-                #[cfg(rv_scanner)]
-                output.push_str(&rv_backend_fix(
-                    id.unwrap_or_default().into(), label.into(), text.into(), fix.into(),
-                ));
-                #[cfg(not(rv_scanner))]
                 {
                     let subject = text.split('`').nth(1).unwrap_or_default();
                     if let Some((parameter, _)) = text.split_once("type parameter `rv_")
@@ -709,6 +725,7 @@ impl Excerpts {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn field<'a>(obj: &'a json::Value, key: &str) -> Option<&'a str> {
     obj.field(key).ok()?.text().ok()
 }
