@@ -78,3 +78,36 @@ fn test_workspace_visits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_case_workspace() -> result<unit> {
+    trials(|n| {
+        let pattern = "name"+int_text(n);
+        let missing = "no cases matched <"+pattern+">";
+        test.equal(case_matches(0,some(pattern),|s| "<"+s+">"),err(missing));
+        test.equal(case_matches(0,none(),|s| s),ok(()));
+        test.equal(case_matches(1,some(pattern),|s| s),ok(()));
+        let members = ["math","engine","editor"];
+        let mut listing = list<text>();
+        let (write,absent) = case_workspace(3,true,some(pattern),|i| members[i],
+            |i| (ok(0),false),|s| { push(listing,s); },|s| "<"+s+">");
+        test.equal(absent,err(missing));
+        test.equal(write,false);
+        test.equal(listing,["Listing math","Listing engine","Listing editor"]);
+        let (save,success) = case_workspace(3,false,some(pattern),|i| members[i],
+            |i| if i==1 { (ok(n%10+1),true) } else { (ok(0),false) },|s| {},|s| s);
+        test.expect(save && is_ok(success),"one member matched");
+        for collected in [true,false] {
+            let mut rows = list<text>();
+            let (publish,failed) = case_workspace(3,false,some(pattern),|i| members[i],
+                |i| if i==0 { (err("failed"),collected) } else { (ok(0),false) },
+                |s| { push(rows,s); },|s| s);
+            test.equal(publish,collected);
+            test.equal(failed,err("1 of 3 workspace packages failed: math"));
+            test.equal(rows,["Testing math","math: failed","Testing engine","Testing editor"]);
+        }
+        let (replace,errors) = case_workspace(3,false,none(),|i| members[i],
+            |i| if i==0 { (ok(5),true) } else { (err(pattern),i==2) },|s| {},|s| s);
+        test.expect(!replace && is_err(errors),"late failure keeps the old report");
+        ok(())
+    })
+}

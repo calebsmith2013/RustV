@@ -336,7 +336,6 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     };
     if workspace::Group::requested(&paths) {
         let group = workspace::Group::load(&paths)?;
-        let mut matched = 0;
         let mut combined = if measure {
             let files: Vec<_> = group
                 .projects
@@ -353,11 +352,11 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
         } else {
             None
         };
-        let mut complete = true;
-        let result = group.each(if list { "Listing" } else { "Testing" }, |project| {
-            let checked = group
-                .test_inputs(project)
-                .inspect_err(|_| complete = false)?;
+        let mut visit = |project: &workspace::Project| {
+            let checked = match group.test_inputs(project) {
+                Ok(checked) => checked,
+                Err(issue) => return (Err(issue), false),
+            };
             if let Some(report) = &mut combined {
                 report.complete = false;
             }
@@ -368,35 +367,53 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
                 &[],
                 combined.as_mut(),
             );
-            // Failed assertions still contribute hits. Never replace a
-            // report if compilation or collection failed for one member.
-            if cases.is_err() && combined.as_ref().is_some_and(|c| !c.complete) {
-                complete = false;
-            }
-            matched += cases?;
-            Ok(())
-        });
-        if let Some(report) = combined {
-            if complete && (matched > 0 || result.is_err()) {
-                report.report(&group.root)?;
-            }
+            (cases, combined.as_ref().is_none_or(|report| report.complete))
+        };
+        #[cfg(rv_scanner)]
+        let (publish, result) = super::scanner::rv_case_workspace(
+            group.projects.len() as u64, list, request.filter.clone(),
+            |i| group.projects[i as usize].name.clone(),
+            |i| {
+                let (cases, complete) = visit(&group.projects[i as usize]);
+                (cases.map(|n| n as u64), complete)
+            },
+            |line| eprintln!("{line}"), |s| format!("{s:?}"),
+        );
+        #[cfg(not(rv_scanner))]
+        let (publish, result) = {
+            let mut complete = true;
+            let mut matched = 0;
+            let result = group.each(if list { "Listing" } else { "Testing" }, |project| {
+                let (cases, collected) = visit(project);
+                if cases.is_err() && !collected {
+                    complete = false;
+                }
+                matched += cases?;
+                Ok(())
+            });
+            let publish = complete && (matched > 0 || result.is_err());
+            (publish, result.and_then(|_| matches_filter(matched, request.filter.as_deref())))
+        };
+        if let Some(report) = combined.filter(|_| publish) {
+            report.report(&group.root)?;
         }
-        result?;
-        if let Some(text) = &request.filter {
-            if matched == 0 {
-                return Err(format!("no cases matched {text:?}"));
-            }
-        }
-        return Ok(());
+        return result;
     }
     if paths.iter().any(|arg| arg == "--package") {
         return Err("--package needs --workspace".into());
     }
     let project = workspace::resolve(&paths)?;
-    if suite(&request, options, project.as_ref(), &paths, None)? == 0 {
-        if let Some(text) = request.filter {
-            return Err(format!("no cases matched {text:?}"));
-        }
+    let matched = suite(&request, options, project.as_ref(), &paths, None)?;
+    #[cfg(rv_scanner)]
+    return super::scanner::rv_case_matches(matched as u64, request.filter, |s| format!("{s:?}"));
+    #[cfg(not(rv_scanner))]
+    matches_filter(matched, request.filter.as_deref())
+}
+
+#[cfg(not(rv_scanner))]
+fn matches_filter(count: usize, filter: Option<&str>) -> Result<()> {
+    if let Some(text) = filter.filter(|_| count == 0) {
+        return Err(format!("no cases matched {text:?}"));
     }
     Ok(())
 }

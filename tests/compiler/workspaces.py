@@ -113,6 +113,9 @@ with TemporaryDirectory(prefix="RustV workspace ") as tmp:
         error="coverage below the required 1%")
     assert report.read_text().count("end_of_record") == 1
     assert "engine" in report.read_text() and "math tools" not in report.read_text()
+    previous = report.read_bytes()
+    run("test", "--workspace", "--lcov", report, "--filter", "missing", error="no cases matched")
+    assert report.read_bytes() == previous
     run("test", "--package", "model", error="needs --workspace")
     run("lock", "--workspace", "--locked", error="lock --check")
     run("sources", "--workspace", "--workspace", error="expected --workspace")
@@ -123,7 +126,8 @@ with TemporaryDirectory(prefix="RustV workspace ") as tmp:
     mutating.write_text('use std fs;\nfn test_change() -> result<unit> {\n'
                         '    fs.create_text(path("src/during.rv"), "// new source")?;\n'
                         '    ok(())\n}\n')
-    result = run("test", "--workspace", "--locked", error="out of date")
+    result = run("test", "--workspace", "--locked", "--lcov", report, error="out of date")
+    assert report.read_bytes() == previous
     assert "ok  test_change" in result.stdout and "ok  test_model" not in result.stdout
     assert "2 of 3 workspace packages failed" in result.stderr
     mutating.unlink()
@@ -132,7 +136,8 @@ with TemporaryDirectory(prefix="RustV workspace ") as tmp:
     # Independent errors are all reported, even when the first member fails.
     case = core / "tests/bad.rv"
     case.write_text('fn test_first() -> result<unit> { err("deliberate") }\n')
-    result = run("test", "--workspace", error="1 of 3 workspace packages failed: math")
+    result = run("test", "--workspace", "--lcov", report, error="1 of 3 workspace packages failed: math")
+    assert report.read_text().count("end_of_record") == 3
     assert "ok  test_model" in result.stdout and "FAILED  test_first" in result.stderr
     case.unlink()
     main.write_text("fn main() { let int a = true; }\n")

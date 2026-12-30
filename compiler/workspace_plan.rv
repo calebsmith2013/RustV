@@ -61,3 +61,31 @@ fn workspace_each(text action, int count, fn(int) -> text name,
     if total!=0 { return err(f"{total} of {count} workspace packages failed: "+text_join(failed,", ")); }
     ok(())
 }
+
+// Diagnose an unmatched filter only after examining all requested cases.
+fn case_matches(int matched, option<text> filter, fn(text) -> text quote) -> result<unit> {
+    if matched==0 {
+        if let some(pattern) = filter { return err("no cases matched "+quote(pattern)); }
+    }
+    ok(())
+}
+
+// A failed assertion still yields a complete measurement. A stale lock,
+// a compiler error or missing hits must leave a previous report untouched.
+// An unmatched filter in a successful member contributes no rows.
+fn case_workspace(int count, bool listing, option<text> filter, fn(int) -> text name,
+                  mut fn(int) -> (result<int>,bool) run, mut fn(text) -> unit emit,
+                  fn(text) -> text quote) -> (bool,result<unit>) {
+    let action = if listing { "Listing" } else { "Testing" };
+    let mut matched = 0;
+    let mut complete = true;
+    let status = workspace_each(action,count,name,|i| {
+        let (cases,collected) = run(i);
+        if is_err(cases) && !collected { complete=false; }
+        let n = cases?;
+        matched+=n;
+        ok(())
+    },emit);
+    if let err(issue) = status { return (complete,err(issue)); }
+    (matched>0,case_matches(matched,filter,quote))
+}
