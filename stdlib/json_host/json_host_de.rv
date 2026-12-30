@@ -1,0 +1,120 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::{input::Reader,syntax,Error,Result};
+use serde::de::{Deserialize,Visitor};
+use std::marker::PhantomData;
+
+pub use crate::{from_reader,from_slice,from_str};
+
+pub struct Deserializer<'de> {
+    Reader<'de> reader,
+    &'de [u8] bytes,
+}
+impl<'de> Deserializer<'de> {
+    // Retain the original input for borrowed strings and raw tokens.
+    pub fn from_slice(&'de [u8] source) -> Self {
+        let mut reader = Reader::borrowed(source);
+        reader.at = 0;
+        Self { reader, bytes:source }
+    }
+    // Use the same byte cursor for UTF-8 input.
+    pub fn from_str(&'de str source) -> Self { Self::from_slice(source.as_bytes()) }
+    // Reject any additional values after a single read.
+    pub fn end(&mut self) -> Result<()> {
+        syntax::rv__complete(self.reader.src.clone(),self.reader.at).map_err(Error::parse)
+    }
+    // Advance only over JSON whitespace.
+    fn skip(&mut self) {
+        self.reader.at = syntax::rv__skip(self.reader.src.clone(),self.reader.at);
+    }
+    // The scanner reports byte columns. Recover the consumed byte position
+    // on a terminal syntax error, including newlines within a failed value.
+    fn stopped(&self, &Error issue) -> usize {
+        if issue.is_eof() { return self.bytes.len(); }
+        if !issue.is_syntax() || issue.line() == 0 { return self.reader.at as usize; }
+        let line = if issue.line()==1 { 0 } else {
+            memchr::memchr_iter(b'\n',self.bytes).nth(issue.line()-2).map_or(0,|at| at+1)
+        };
+        let consumed = issue.message.starts_with("expected ident") ||
+            issue.message.starts_with("trailing comma") || issue.message.starts_with("invalid escape");
+        let column = issue.column().saturating_sub(usize::from(!consumed));
+        line.saturating_add(column).min(self.bytes.len())
+    }
+    // Start at the cursor already consumed by the caller.
+    pub fn into_iter<T: Deserialize<'de>>(self) -> StreamDeserializer<'de,T> {
+        let offset = self.reader.at as usize;
+        StreamDeserializer { cursor:self, offset, failed:false, target:PhantomData }
+    }
+}
+
+// Keep typed numeric and tagged enum dispatch on the shared reader.
+macro_rules! visit {
+    ($($method:ident $(($($name:ident : $t:ty),+))?),+ $(,)?) => {
+        $(fn $method<V: Visitor<'de>>(self, $($($name:$t,)*)? visitor: V) -> Result<V::Value> {
+            self.skip();
+            self.reader.$method($($($name,)*)? visitor)
+                .map_err(|cause| Error::read(self.reader.position(cause)))
+        })+
+    };
+}
+impl<'de> serde::de::Deserializer<'de> for &mut Deserializer<'de> {
+    type Error = Error;
+    visit!(
+        deserialize_any, deserialize_i128, deserialize_u128, deserialize_option, deserialize_f32,
+        deserialize_newtype_struct(name: &'static str), deserialize_ignored_any,
+        deserialize_enum(name: &'static str, variants: &'static [&'static str]),
+    );
+    serde::forward_to_deserialize_any! {
+        bool char i8 i16 i32 i64 u8 u16 u32 u64 f64
+        str string bytes byte_buf unit unit_struct seq tuple tuple_struct
+        map struct identifier
+    }
+}
+
+pub struct StreamDeserializer<'de,T> {
+    Deserializer<'de> cursor,
+    usize offset,
+    bool failed,
+    PhantomData<T> target,
+}
+impl<T> StreamDeserializer<'_,T> {
+    // Keep the start of the failed item available for incremental retries.
+    pub fn byte_offset(&self) -> usize { self.offset }
+}
+impl<'de,T: Deserialize<'de>> Iterator for StreamDeserializer<'de,T> {
+    type Item = Result<T>;
+    // Self-delimiting values may touch. A syntax failure stops iteration
+    // without silently accepting any later values.
+    fn next(&mut self) -> option<Self::Item> {
+        if self.failed {
+            self.offset = self.cursor.reader.at as usize;
+            return none();
+        }
+        self.cursor.skip();
+        let start = self.cursor.reader.at;
+        self.offset = start as usize;
+        if start == self.cursor.reader.src.p_end { return none(); }
+        self.failed = true;
+        let item = match T::deserialize(&mut self.cursor) {
+            ok(item) => item,
+            err(issue) => {
+                self.cursor.reader.at = self.cursor.stopped(&issue) as int;
+                return some(err(issue));
+            }
+        };
+        let reader = &self.cursor.reader;
+        self.offset = reader.at as usize;
+        if reader.at == start {
+            return some(err(Error::data("deserializer consumed no input".into())));
+        }
+        // A completed scalar can still have an invalid delimiter. Keep
+        // the cursor at that delimiter for a subsequent read.
+        self.failed = false;
+        if !syntax::rv__stream_boundary(reader.src.clone(),start,reader.at) {
+            let issue = syntax::rv__unexpected(reader.src.clone(),reader.at,"trailing characters".into());
+            return some(err(Error::parse(issue)));
+        }
+        some(ok(item))
+    }
+}
+impl<'de,T: Deserialize<'de>> std::iter::FusedIterator for StreamDeserializer<'de,T> {}

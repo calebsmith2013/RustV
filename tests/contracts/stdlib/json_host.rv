@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn json_trial(int value) -> result<unit>;
+
+fn test_json_host() -> result<unit> {
+    trials(|n| {
+        test.equal(json_trial(n),ok(()));
+        test.equal(json_trial(draw(n,1)),ok(()));
+        ok(())
+    })
+}

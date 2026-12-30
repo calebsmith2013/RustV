@@ -189,6 +189,9 @@ PACKAGE_SUPPORT = {
     "itoa": "stdlib/integer_text/lib.rv",
     "memchr": "stdlib/byte_matches/lib.rv",
     "zmij": "stdlib/float_text/lib.rv",
+    "serde_json": "stdlib/json_host/lib.rv",
+    **{f"json_host_{name}": f"stdlib/json_host/json_host_{name}.rv"
+       for name in ("error", "raw", "number", "value", "index", "macros", "de")},
     "untrusted": "stdlib/byte_input/lib.rv",
     "aws-lc-sys": "stdlib/aws_lc_driver/lib.rv",
     "aws-lc-sys_build": "tools/aws_lc_build.rv",

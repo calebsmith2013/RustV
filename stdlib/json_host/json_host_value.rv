@@ -1,0 +1,214 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{fmt,str::FromStr};
+use serde::de::{self,Deserialize,Deserializer,MapAccess,SeqAccess,Visitor};
+use serde::ser::{Serialize,Serializer};
+
+pub use crate::raw::{RawValue,to_raw_value};
+pub use crate::{Map,Number,from_value,to_value};
+pub use crate::index::Index;
+
+// Public, mutable host values use the default key ordering. The scanner
+// can also feed typed records directly without constructing this tree.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub enum Value {
+    #[default]
+    Null,
+    Bool(bool),
+    Number(Number),
+    String(String),
+    Array(Vec<Value>),
+    Object(Map<String,Value>),
+}
+
+impl Value {
+    // Distinguish an explicit null from lookup failure.
+    pub fn is_null(&self) -> bool { matches!(self,Self::Null) }
+    // Recognize JSON booleans without coercing numbers.
+    pub fn is_boolean(&self) -> bool { self.as_bool().is_some() }
+    // Check for a string token.
+    pub fn is_string(&self) -> bool { self.as_str().is_some() }
+    // Recognize all number variants.
+    pub fn is_number(&self) -> bool { self.as_number().is_some() }
+    // Check for a signed integer in range.
+    pub fn is_i64(&self) -> bool { self.as_i64().is_some() }
+    // Check for a nonnegative integer.
+    pub fn is_u64(&self) -> bool { self.as_u64().is_some() }
+    // Distinguish floating notation from integer notation.
+    pub fn is_f64(&self) -> bool { self.as_number().is_some_and(Number::is_f64) }
+    // Check for an indexed sequence.
+    pub fn is_array(&self) -> bool { self.as_array().is_some() }
+    // Check for an object with string keys.
+    pub fn is_object(&self) -> bool { self.as_object().is_some() }
+
+    // Map a JSON null to unit.
+    pub fn as_null(&self) -> option<()> { self.is_null().then_some(()) }
+    // Return only a boolean.
+    pub fn as_bool(&self) -> option<bool> {
+        if let Self::Bool(value) = self { some(*value) } else { none() }
+    }
+    // Borrow decoded UTF-8 without re-encoding.
+    pub fn as_str(&self) -> option<&str> {
+        if let Self::String(value) = self { some(value) } else { none() }
+    }
+    // Borrow the exact numeric representation.
+    pub fn as_number(&self) -> option<&Number> {
+        if let Self::Number(value) = self { some(value) } else { none() }
+    }
+    // Return an exact signed integer.
+    pub fn as_i64(&self) -> option<i64> { self.as_number()?.as_i64() }
+    // Return an exact unsigned integer.
+    pub fn as_u64(&self) -> option<u64> { self.as_number()?.as_u64() }
+    // Convert any numeric variant to the nearest double.
+    pub fn as_f64(&self) -> option<f64> { self.as_number()?.as_f64() }
+    // Borrow the element vector.
+    pub fn as_array(&self) -> option<&Vec<Value>> {
+        if let Self::Array(values) = self { some(values) } else { none() }
+    }
+    // Edit the vector without cloning it.
+    pub fn as_array_mut(&mut self) -> option<&mut Vec<Value>> {
+        if let Self::Array(values) = self { some(values) } else { none() }
+    }
+    // Borrow all members in sorted order.
+    pub fn as_object(&self) -> option<&Map<String,Value>> {
+        if let Self::Object(values) = self { some(values) } else { none() }
+    }
+    // Edit object members in place.
+    pub fn as_object_mut(&mut self) -> option<&mut Map<String,Value>> {
+        if let Self::Object(values) = self { some(values) } else { none() }
+    }
+    // Leave an explicit null behind.
+    pub fn take(&mut self) -> Self { std::mem::take(self) }
+}
+
+impl Serialize for Value {
+    // Dispatch by variant so trees can feed any Serde serializer.
+    fn serialize<S: Serializer>(&self, S serializer) -> result<S::Ok,S::Error> {
+        match self {
+            Self::Null => serializer.serialize_unit(),
+            Self::Bool(v) => serializer.serialize_bool(*v),
+            Self::Number(v) => v.serialize(serializer),
+            Self::String(v) => serializer.serialize_str(v),
+            Self::Array(v) => v.serialize(serializer),
+            Self::Object(v) => v.serialize(serializer),
+        }
+    }
+}
+struct Tree;
+impl<'de> Visitor<'de> for Tree {
+    type Value = Value;
+    // Explain the expected root on a type mismatch.
+    fn expecting(&self, &mut fmt::Formatter f) -> fmt::Result { f.write_str("a JSON value") }
+    // Map an explicit null.
+    fn visit_unit<E>(self) -> result<Value,E> { ok(Value::Null) }
+    // An absent option has the same wire form as null.
+    fn visit_none<E>(self) -> result<Value,E> { ok(Value::Null) }
+    // Read a present optional value without a wrapper.
+    fn visit_some<D: Deserializer<'de>>(self, D input) -> result<Value,D::Error> {
+        Value::deserialize(input)
+    }
+    // Decode a boolean.
+    fn visit_bool<E>(self, bool v) -> result<Value,E> { ok(v.into()) }
+    // Keep the entire unsigned range.
+    fn visit_u64<E>(self, u64 v) -> result<Value,E> { ok(v.into()) }
+    // Preserve the signed minimum.
+    fn visit_i64<E>(self, i64 v) -> result<Value,E> { ok(v.into()) }
+    // Reject unrepresentable negative or positive integers.
+    fn visit_i128<E: de::Error>(self, i128 v) -> result<Value,E> {
+        Number::from_i128(v).map(Value::Number).ok_or_else(|| E::custom("number out of range"))
+    }
+    // Reject unsigned overflow rather than rounding.
+    fn visit_u128<E: de::Error>(self, u128 v) -> result<Value,E> {
+        Number::from_u128(v).map(Value::Number).ok_or_else(|| E::custom("number out of range"))
+    }
+    // Convert nonfinite values supplied by other formats to null.
+    fn visit_f64<E>(self, f64 v) -> result<Value,E> { ok(v.into()) }
+    // A mutable tree owns borrowed text.
+    fn visit_str<E>(self, &str v) -> result<Value,E> { ok(v.into()) }
+    // Reuse an already decoded string.
+    fn visit_string<E>(self, text v) -> result<Value,E> { ok(v.into()) }
+    // Read elements without trusting a size hint.
+    fn visit_seq<S: SeqAccess<'de>>(self, mut S items) -> result<Value,S::Error> {
+        let mut values = Vec::new();
+        while let some(item) = items.next_element()? { values.push(item); }
+        ok(Value::Array(values))
+    }
+    // Match the public map's last-write-wins duplicate key policy.
+    fn visit_map<M: MapAccess<'de>>(self, mut M fields) -> result<Value,M::Error> {
+        let mut values = Map::new();
+        while let some((key,item)) = fields.next_entry()? { values.insert(key,item); }
+        ok(Value::Object(values))
+    }
+}
+impl<'de> Deserialize<'de> for Value {
+    // Let the scanner dispatch the next complete token.
+    fn deserialize<D: Deserializer<'de>>(D input) -> result<Self,D::Error> {
+        input.deserialize_any(Tree)
+    }
+}
+
+impl fmt::Debug for Value {
+    // Include the variant name for diagnostics.
+    fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result {
+        match self {
+            Self::Null => f.write_str("Null"),
+            Self::Bool(v) => write!(f,"Bool({v:?})"),
+            Self::Number(v) => fmt::Debug::fmt(v,f),
+            Self::String(v) => write!(f,"String({v:?})"),
+            Self::Array(v) => { f.write_str("Array ")?; fmt::Debug::fmt(v,f) }
+            Self::Object(v) => { f.write_str("Object ")?; fmt::Debug::fmt(v,f) }
+        }
+    }
+}
+impl fmt::Display for Value {
+    // Render compact JSON with the same serializer used for records.
+    fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result {
+        let json = if f.alternate() { crate::to_string_pretty(self) } else { crate::to_string(self) };
+        f.write_str(&json.map_err(|_| fmt::Error)?)
+    }
+}
+impl FromStr for Value {
+    type Err = crate::Error;
+    // Reject trailing documents.
+    fn from_str(&str json) -> crate::Result<Self> { crate::from_str(json) }
+}
+impl From<Number> for Value {
+    // Keep a checked number unchanged.
+    fn from(Number v) -> Self { Self::Number(v) }
+}
+impl From<f64> for Value {
+    // JSON has no NaN or infinity tokens.
+    fn from(f64 v) -> Self { Number::from_f64(v).map_or(Self::Null,Self::Number) }
+}
+impl From<f32> for Value {
+    // Widen without losing any bits.
+    fn from(f32 v) -> Self { Self::from(v as f64) }
+}
+impl From<bool> for Value {
+    // Preserve booleans as a distinct type.
+    fn from(bool v) -> Self { Self::Bool(v) }
+}
+impl From<()> for Value {
+    // Map unit to null.
+    fn from(() _v) -> Self { Self::Null }
+}
+impl From<&str> for Value {
+    // Own borrowed text.
+    fn from(&str v) -> Self { Self::String(v.to_owned()) }
+}
+impl From<String> for Value {
+    // Reuse the string allocation.
+    fn from(text v) -> Self { Self::String(v) }
+}
+impl<T: Into<Value>> From<Vec<T>> for Value {
+    // Convert each element without cloning it.
+    fn from(Vec<T> values) -> Self { Self::Array(values.into_iter().map(Into::into).collect()) }
+}
+impl<T: Into<Value>> From<Option<T>> for Value {
+    // Preserve explicit nulls inside arrays or maps.
+    fn from(option<T> item) -> Self { item.map_or(Self::Null,Into::into) }
+}
+impl From<Map<String,Value>> for Value {
+    // Retain key order and ownership.
+    fn from(Map<String,Value> fields) -> Self { Self::Object(fields) }
+}

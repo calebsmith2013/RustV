@@ -298,7 +298,12 @@ for suite_name, required in {
         "stdlib/modules/json/record_binding.rv", "stdlib/modules/json/record_collections.rv",
         "stdlib/modules/json/record_pages.rv", "stdlib/modules/json/api.rv", "stdlib/modules/json/value.rv",
     },
+    "stdlib.json_host": {"tests/contracts/json_host_fixture.rv", "tests/contracts/json_host_device.rv",
+                         "stdlib/json_host/lib.rv", "stdlib/json_host/json_host_value.rv", "core/json/json_scan.rv",
+                         "stdlib/modules/json/input.rv", "stdlib/modules/json/output.rv",
+                         "stdlib/float_text/lib.rv", "stdlib/integer_text/lib.rv", "stdlib/byte_matches/lib.rv"},
     "stdlib.json_serde": {
+        "stdlib/json_host/lib.rv", "stdlib/json_host/json_host_de.rv",
         "stdlib/float_text/lib.rv", "core/csv/csv_float.rv",
         "stdlib/byte_matches/lib.rv", "core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv",
         "stdlib/integer_text/lib.rv", "core/json/integer_digits.rv",
@@ -432,6 +437,10 @@ assert outputs["float_digits.rs"] == ["core/text/decimal_parse.rv", "core/text/d
                                        "core/csv/csv_float.rv"]
 assert outputs["zmij.rs"] == ["stdlib/float_text/lib.rv"]
 assert {"float_digits.rs", "zmij.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert outputs["serde_json.rs"] == ["stdlib/json_host/lib.rv"]
+assert outputs["json_host_scan.rs"] == [f"core/{stem}.rv" for stem in contracts.contract_adapters.JSON_SCAN]
+assert {"json_host_scan.rs", *contracts.contract_adapters.SOURCES["stdlib.json_host"]} <= (
+    contract_coverage.STANDALONE_OUTPUTS)
 assert outputs["matching_bytes.rs"] == ["core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv"]
 assert outputs["memchr.rs"] == ["stdlib/byte_matches/lib.rv"]
 assert {"matching_bytes.rs", "memchr.rs"} <= contract_coverage.STANDALONE_OUTPUTS
@@ -938,6 +947,9 @@ impl From<std::collections::BTreeMap<text, Value>> for Value {
 impl From<Value> for serde_json::Value {
     fn from(Value v) -> Self { host(v) }
 }
+impl<I: Index + ?Sized> Index for &I {
+    fn lookup(&self) { (**self).lookup() }
+}
 macro_rules! primitive {
     ($t:ty) => {
         impl Pack for $t {
@@ -948,7 +960,7 @@ macro_rules! primitive {
 """
 record_names = ["Pack.write", "unit.write", "option.write", "Value.From.text.from",
                 "Value.From.std.collections.BTreeMap.text.Value.from", "serde_json.Value.from",
-                "primitive.write"]
+                "I.lookup", "primitive.write"]
 assert [item[0] for item in contract_coverage.native_functions(records)] == record_names
 lowered_records = records.replace("option<T>", "Option<T>").replace("text", "String")
 marked_records = contract_coverage.instrument_native(lowered_records, {key: key for key in record_names})
@@ -2407,12 +2419,12 @@ impl<T: Writer> Writer for Buffer<T> {
     for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.aws_lc", "stdlib.byte_input",
                   "stdlib.pki_types", "stdlib.secret_memory", "stdlib.tls_compare",
                   "stdlib.once_value", "stdlib.integer_text", "stdlib.byte_matches",
-                  "stdlib.float_text",
+                  "stdlib.float_text", "stdlib.json_host",
                   "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
-            if provider == "stdlib/pki_types/lib.rv":
-                # Only includes and re-exports. The four submodules own the probes.
+            if provider in ("stdlib/pki_types/lib.rv", "stdlib/json_host/json_host_macros.rv"):
+                # These files contain only module declarations or macro rules.
                 assert not bodies
                 continue
             assert bodies and bodies <= set(sources["missing"])
@@ -2468,7 +2480,7 @@ impl<T: Writer> Writer for Buffer<T> {
     # even without SDK probes. Give it its own build and replay process.
     chosen = contracts.select(report["suites"], [
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
-        "stdlib.runtime_dispatch", "stdlib.system_handles", "stdlib.json_direct", "stdlib.json_serde",
+        "stdlib.runtime_dispatch", "stdlib.system_handles", "stdlib.json_direct", "stdlib.json_serde", "stdlib.json_host",
         "stdlib.replay_dispatch", "stdlib.channel_errors", "stdlib.host_values", "stdlib.host_fallbacks",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
         "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",

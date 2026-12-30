@@ -1,0 +1,25 @@
+[package]
+name = "serde_json"
+version = "1.0.157+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[features]
+default = ["std"]
+std = ["full"]
+full = []
+raw_value = []
+float_roundtrip = []
+
+[dependencies]
+serde = { version = "1", features = ["derive", "rc"] }
+itoa = "1"
+memchr = "2"
+zmij = "1"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

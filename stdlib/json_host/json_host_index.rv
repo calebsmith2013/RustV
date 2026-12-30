@@ -1,0 +1,124 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::{Map,Value,syntax};
+
+pub trait Index {
+    // Resolve a key or array position without insertion.
+    fn index_into<'a>(&self, &'a Value node) -> option<&'a Value>;
+    // Borrow an existing entry.
+    fn index_into_mut<'a>(&self, &'a mut Value node) -> option<&'a mut Value>;
+    // Only object keys may insert an absent entry.
+    fn index_or_insert<'a>(&self, &'a mut Value node) -> &'a mut Value;
+}
+impl Index for usize {
+    // Numeric indices only address arrays.
+    fn index_into<'a>(&self, &'a Value node) -> option<&'a Value> {
+        node.as_array()?.get(*self)
+    }
+    // Leave the array length unchanged.
+    fn index_into_mut<'a>(&self, &'a mut Value node) -> option<&'a mut Value> {
+        node.as_array_mut()?.get_mut(*self)
+    }
+    // Bracket mutation follows the bounds rules of a vector.
+    fn index_or_insert<'a>(&self, &'a mut Value node) -> &'a mut Value {
+        self.index_into_mut(node).expect("invalid JSON array index")
+    }
+}
+impl Index for str {
+    // String keys only address objects.
+    fn index_into<'a>(&self, &'a Value node) -> option<&'a Value> {
+        node.as_object()?.get(self)
+    }
+    // Never create missing fields on a checked lookup.
+    fn index_into_mut<'a>(&self, &'a mut Value node) -> option<&'a mut Value> {
+        node.as_object_mut()?.get_mut(self)
+    }
+    // Allow nested assignment through new object members.
+    fn index_or_insert<'a>(&self, &'a mut Value node) -> &'a mut Value {
+        if node.is_null() { *node = Value::Object(Map::new()); }
+        node.as_object_mut().expect("expected JSON object").entry(self.to_owned()).or_default()
+    }
+}
+impl Index for String {
+    // Reuse the underlying string slice.
+    fn index_into<'a>(&self, &'a Value node) -> option<&'a Value> { self.as_str().index_into(node) }
+    // Borrow the existing value for an owned key.
+    fn index_into_mut<'a>(&self, &'a mut Value node) -> option<&'a mut Value> { self.as_str().index_into_mut(node) }
+    // Reuse the same insertion rules for owned keys.
+    fn index_or_insert<'a>(&self, &'a mut Value node) -> &'a mut Value { self.as_str().index_or_insert(node) }
+}
+impl<I: Index + ?Sized> Index for &I {
+    // Forward borrowed indices to the underlying implementation.
+    fn index_into<'a>(&self, &'a Value node) -> option<&'a Value> { (**self).index_into(node) }
+    // Keep the lifetime of the object being edited.
+    fn index_into_mut<'a>(&self, &'a mut Value node) -> option<&'a mut Value> { (**self).index_into_mut(node) }
+    // Follow the index's own insertion policy.
+    fn index_or_insert<'a>(&self, &'a mut Value node) -> &'a mut Value { (**self).index_or_insert(node) }
+}
+impl<I: Index> std::ops::Index<I> for Value {
+    type Output = Value;
+    // Read-only bracket lookup returns null on absent or mismatched keys.
+    fn index(&self, I key) -> &Value { key.index_into(self).unwrap_or(&Value::Null) }
+}
+impl<I: Index> std::ops::IndexMut<I> for Value {
+    // Mutation can create new object members.
+    fn index_mut(&mut self, I key) -> &mut Value { key.index_or_insert(self) }
+}
+
+// RustV rejects zero-padded, signed and overflowing array indices.
+fn position(text key) -> option<usize> { usize::try_from(syntax::rv__index(key)?).ok() }
+impl Value {
+    // A checked lookup distinguishes absence from null.
+    pub fn get<I: Index>(&self, I key) -> option<&Value> { key.index_into(self) }
+    // Only lend existing nodes.
+    pub fn get_mut<I: Index>(&mut self, I key) -> option<&mut Value> { key.index_into_mut(self) }
+    // Decode tilde escapes once and follow the resulting keys.
+    pub fn pointer(&self, &str path) -> option<&Value> {
+        let mut node = self;
+        for key in syntax::rv_pointer_parts(path.to_owned()).ok()?.into_vec() {
+            node = if node.is_array() { node.get(position(key)?)? } else { node.get(key)? };
+        }
+        some(node)
+    }
+    // Follow the same path through mutable borrows without inserting.
+    pub fn pointer_mut(&mut self, &str path) -> option<&mut Value> {
+        let mut node = self;
+        for key in syntax::rv_pointer_parts(path.to_owned()).ok()?.into_vec() {
+            node = if node.is_array() { node.get_mut(position(key)?)? } else { node.get_mut(key)? };
+        }
+        some(node)
+    }
+}
+
+macro_rules! equal {
+    ($read:ident,$wide:ty,$($t:ty),+) => {
+        $(impl PartialEq<$t> for Value {
+            // Widen only inside the matching numeric family.
+            fn eq(&self, other: &$t) -> bool { self.$read()==Some(*other as $wide) }
+        })+
+    };
+}
+equal!(as_u64,u64,u8,u16,u32,u64,usize);
+equal!(as_i64,i64,i8,i16,i32,i64,isize);
+equal!(as_f64,f64,f32,f64);
+equal!(as_bool,bool,bool);
+
+macro_rules! strings {
+    ($($t:ty),+) => {
+        $(impl PartialEq<$t> for Value {
+            // Compare decoded text directly.
+            fn eq(&self, other: &$t) -> bool { self.as_str()==Some(other.as_ref()) }
+        })+
+    };
+}
+strings!(str,&str,String);
+
+macro_rules! reverse {
+    ($($t:ty),+) => {
+        $(impl PartialEq<Value> for $t {
+            // Preserve symmetric equality.
+            fn eq(&self, other: &Value) -> bool { other==self }
+        })+
+    };
+}
+reverse!(str,&str,String,bool,u8,u16,u32,u64,usize,i8,i16,i32,i64,isize,f32,f64);

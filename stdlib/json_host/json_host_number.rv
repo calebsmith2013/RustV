@@ -1,0 +1,126 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{fmt,hash::{Hash,Hasher},str::FromStr};
+use serde::{Deserialize,Deserializer,Serialize,Serializer};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Repr { Positive(u64), Negative(i64), Real(f64) }
+
+// The wrapping type keeps NaNs, infinity and duplicate integer encodings
+// out of the public tree. A signed zero retains its floating-point sign.
+#[derive(Clone, PartialEq)]
+pub struct Number(Repr);
+impl Eq for Number {}
+impl Hash for Number {
+    // Positive and negative floating zero compare equal.
+    fn hash<H: Hasher>(&self, &mut H state) {
+        match self.0 {
+            Repr::Positive(v) => v.hash(state),
+            Repr::Negative(v) => v.hash(state),
+            Repr::Real(v) => if v==0.0 { 0u64 } else { v.to_bits() }.hash(state),
+        }
+    }
+}
+
+impl Number {
+    // JSON permits finite numbers only.
+    pub fn from_f64(f64 v) -> option<Self> { v.is_finite().then_some(Self(Repr::Real(v))) }
+    // Keep only exactly representable unsigned integers.
+    pub fn from_u128(u128 v) -> option<Self> { u64::try_from(v).ok().map(Self::from) }
+    // The positive range extends beyond the signed maximum.
+    pub fn from_i128(i128 v) -> option<Self> {
+        if v>=0 { Self::from_u128(v as u128) } else { i64::try_from(v).ok().map(Self::from) }
+    }
+    // Check whether signed extraction is lossless.
+    pub fn is_i64(&self) -> bool { self.as_i64().is_some() }
+    // Check whether unsigned extraction is lossless.
+    pub fn is_u64(&self) -> bool { self.as_u64().is_some() }
+    // Test for a fraction or exponent, including negative zero.
+    pub fn is_f64(&self) -> bool { matches!(self.0,Repr::Real(_)) }
+    // Never coerce a rounded double to an integer.
+    pub fn as_i64(&self) -> option<i64> {
+        match self.0 {
+            Repr::Negative(v) => some(v),
+            Repr::Positive(v) => i64::try_from(v).ok(),
+            Repr::Real(_) => none(),
+        }
+    }
+    // Negative numbers cannot wrap around.
+    pub fn as_u64(&self) -> option<u64> {
+        if let Repr::Positive(v) = self.0 { some(v) } else { none() }
+    }
+    // Expose both integer variants in one signed range.
+    pub fn as_i128(&self) -> option<i128> {
+        self.as_u64().map(i128::from).or_else(|| self.as_i64().map(i128::from))
+    }
+    // Widen only unsigned integers.
+    pub fn as_u128(&self) -> option<u128> { self.as_u64().map(u128::from) }
+    // Round integer values once to the nearest representable double.
+    pub fn as_f64(&self) -> option<f64> {
+        some(match self.0 {
+            Repr::Negative(v) => v as f64,
+            Repr::Positive(v) => v as f64,
+            Repr::Real(v) => v,
+        })
+    }
+}
+
+macro_rules! integers {
+    ($($t:ty),+) => {
+        $(impl From<$t> for Number {
+            // Use one encoding for all nonnegative integers.
+            fn from(v: $t) -> Self {
+                if (v as i128)<0 { Self(Repr::Negative(v as i64)) } else { Self(Repr::Positive(v as u64)) }
+            }
+        })+
+    };
+}
+macro_rules! values {
+    ($($t:ty),+) => {
+        $(impl From<$t> for crate::Value {
+            // Preserve integer precision in the public tree.
+            fn from(v: $t) -> Self { Self::Number(v.into()) }
+        })+
+    };
+}
+integers!(u8,u16,u32,u64,usize,i8,i16,i32,i64,isize);
+values!(u8,u16,u32,u64,usize,i8,i16,i32,i64,isize);
+
+impl fmt::Display for Number {
+    // Use the same decimal code as the typed RustV writer.
+    fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result {
+        match self.0 {
+            Repr::Negative(v) => f.pad(itoa::Buffer::new().format(v)),
+            Repr::Positive(v) => f.pad(itoa::Buffer::new().format(v)),
+            Repr::Real(v) => f.pad(zmij::Buffer::new().format_finite(v)),
+        }
+    }
+}
+impl fmt::Debug for Number {
+    // Include the type name in nested debug output.
+    fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result { write!(f,"Number({self})") }
+}
+impl FromStr for Number {
+    type Err = crate::Error;
+    // Reject trailing input and other JSON types.
+    fn from_str(&str source) -> crate::Result<Self> { crate::from_str(source) }
+}
+impl Serialize for Number {
+    // Send the original variant to the receiving serializer.
+    fn serialize<S: Serializer>(&self, S serializer) -> result<S::Ok,S::Error> {
+        match self.0 {
+            Repr::Positive(v) => serializer.serialize_u64(v),
+            Repr::Negative(v) => serializer.serialize_i64(v),
+            Repr::Real(v) => serializer.serialize_f64(v),
+        }
+    }
+}
+impl<'de> Deserialize<'de> for Number {
+    // Reject other scalar kinds instead of accepting numeric strings.
+    fn deserialize<D: Deserializer<'de>>(D input) -> result<Self,D::Error> {
+        match crate::Value::deserialize(input)? {
+            crate::Value::Number(n) => ok(n),
+            _ => err(serde::de::Error::custom("expected a JSON number")),
+        }
+    }
+}

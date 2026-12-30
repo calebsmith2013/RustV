@@ -85,6 +85,9 @@ STANDALONE_OUTPUTS = {"host_git_system.rs", "rustv_git.rs", "git_build.rs", "rus
                       "pki_server.rs", "pki_names.rs", "pki_pem.rs",
                       "itoa.rs", "integer_digits.rs",
                       "memchr.rs", "matching_bytes.rs",
+                      "json_host_scan.rs", "serde_json.rs", "json_host_error.rs", "json_host_index.rs",
+                      "json_host_raw.rs", "json_host_value.rs", "json_host_number.rs", "json_host_de.rs",
+                      "json_host_macros.rs",
                       "zmij.rs", "float_digits.rs",
                       "untrusted.rs", "input_cursor.rs", "zeroize.rs", "once_cell.rs", "subtle.rs",
                       "aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs",
@@ -129,7 +132,7 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   "stdlib/runtime/", "stdlib/prelude/", "stdlib/lib.rv", "stdlib/sdk.rv",
                   "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
                   "tools/sqlite_build.rv", "tools/native_archive.rv", "tools/git_build.rv",
-                  "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/", "stdlib/byte_input/", "stdlib/float_text/", "stdlib/byte_matches/", "stdlib/integer_text/", "stdlib/pki_types/", "stdlib/secret_memory/", "stdlib/once_value/", "stdlib/tls_compare/",
+                  "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/", "stdlib/byte_input/", "stdlib/float_text/", "stdlib/json_host/", "stdlib/byte_matches/", "stdlib/integer_text/", "stdlib/pki_types/", "stdlib/secret_memory/", "stdlib/once_value/", "stdlib/tls_compare/",
                   # The test targets live beside their library. Count only
                   # production inputs used by the portable SDK.
                   *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))
@@ -235,7 +238,7 @@ def native_functions(code, *, include_browser=False, include_tests=False):
         elif header:
             # A native implementation may put trait bounds after the owner.
             owner_header = re.split(r"\bwhere\b", header, maxsplit=1)[0]
-            receiver = re.search(r"(?:^|\s)([\w:]+|\(\)|\[[^\]]+\])(?:<[^<>{}]*>)?\s*$", owner_header)
+            receiver = re.search(r"(?:^|\s)(?:&\s*)?([\w:]+|\(\)|\[[^\]]+\])(?:<[^<>{}]*>)?\s*$", owner_header)
             if not receiver:
                 raise ValueError(f"Cannot identify native adapter implementation {header.strip()}")
             owner = native_identity(receiver[1])

@@ -63,6 +63,16 @@ fn _invalid_byte(bytes data, mut int at, int end) -> option<int> {
     none()
 }
 
+// Quoted strings and containers end unambiguously. A number at the end
+// of an open page can grow, and adjacent bare words require a delimiter.
+fn _stream_boundary(_Source src, int start, int end) -> bool {
+    let first = _peek(src,start);
+    if first == 34 || first == 91 || first == 123 { return true; }
+    if end == src.end { return !src.open || !(first == 45 || _digit(first)); }
+    let ch = _peek(src,end);
+    _space(ch) || ch == 34 || ch == 44 || ch == 58 || ch == 91 || ch == 93 || ch == 123 || ch == 125
+}
+
 // Locate the next complete value and return its start, end and updated stream cursor.
 fn _read_span(Stream cursor) -> result<option<(int, int, Stream)>> {
     let size = length(cursor.data);
@@ -80,17 +90,10 @@ fn _read_span(Stream cursor) -> result<option<(int, int, Stream)>> {
         let issue = _unexpected(src, at, "invalid unicode code point");
         return err(_record_error(cursor, start, issue));
     }
-    // A number can grow at the next feed. Booleans and null are complete
-    // words. All three require a delimiter if another byte is present.
-    let first = byte_at(cursor.data, start);
-    if first != 34 && first != 91 && first != 123 {
-        if src.open && end == size && (first == 45 || _digit(first)) { return ok(none()); }
-        let ch = byte_at(cursor.data, end);
-        if ch != 256 && !_space(ch) && ch != 34 && ch != 44 && ch != 58
-            && ch != 91 && ch != 93 && ch != 123 && ch != 125 {
-            let issue = _unexpected(src, end, "trailing characters");
-            return err(_record_error(cursor, start, issue));
-        }
+    if !_stream_boundary(src,start,end) {
+        if end == size { return ok(none()); }
+        let issue = _unexpected(src, end, "trailing characters");
+        return err(_record_error(cursor, start, issue));
     }
     let rest = Stream(cursor.data, end, cursor.base, cursor.record + 1, cursor.sealed);
     ok(some((start, end, rest)))

@@ -1,0 +1,80 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile once with the installed adapter and once with the separately
+// pinned reference. The test compares every emitted byte and error offset.
+use serde::{Deserialize,Serialize};
+use serde_json::{Deserializer,Value,json,from_slice,to_vec,to_vec_pretty,to_value};
+use serde_json::value::RawValue;
+use std::io::Write;
+
+#[derive(Debug,Deserialize,Serialize)]
+enum Packet<'a> {
+    Null,
+    Scale(f32),
+    Event(i64,bool,String),
+    Row { key:&'a str, raw:&'a RawValue },
+}
+
+// Length prefixes make each comparison independent of whitespace and
+// embedded line breaks, even when a record contains a raw fragment.
+fn emit(&mut dyn std::io::Write out, &[u8] bytes) {
+    out.write_all(&(bytes.len() as u32).to_le_bytes()).unwrap();
+    out.write_all(bytes).unwrap();
+}
+
+// Include all enum layouts and deterministic values across f32 exponents.
+fn packets(&mut dyn std::io::Write out) {
+    for i in 0..16384u64 {
+        let x = i.wrapping_mul(0x99e2af2017ec04aa).rotate_right(13);
+        let raw = format!("[ {x},\"raw\\u0037\\n\", -0.0100e+2 ]");
+        let key = format!("n{i}。");
+        let item = match i%4 {
+            0 => Packet::Null,
+            1 => Packet::Scale(f32::from_bits(x as u32 & 0xff7fffff)),
+            2 => Packet::Event(x as i64,i%8==2,format!("{key}\\\"\n{x}")),
+            _ => Packet::Row { key:&key,raw:serde_json::from_str(&raw).unwrap() },
+        };
+        let bytes = to_vec(&item).unwrap();
+        let pretty = to_vec_pretty(&item).unwrap();
+        emit(out,&bytes);
+        emit(out,&pretty);
+        assert_eq!(to_vec(&from_slice::<Packet>(&pretty).unwrap()).unwrap(),bytes);
+        let tree = from_slice::<Value>(&bytes).unwrap();
+        assert_eq!(tree,from_slice::<Value>(&pretty).unwrap());
+        assert_eq!(format!("{tree:#}"),serde_json::to_string_pretty(&tree).unwrap());
+        if i<256 {
+            emit(out,format!("{tree:?}").as_bytes());
+            emit(out,format!("{tree:#?}").as_bytes());
+        }
+        emit(out,&to_vec(&tree).unwrap());
+        emit(out,&to_vec(&to_value(&item).unwrap()).unwrap());
+        let object = json!({"a":[x,x as i64,null,-0.125],"d":key});
+        emit(out,&to_vec(&object).unwrap());
+        assert_eq!(object["d"],key);
+    }
+}
+
+// Check byte offsets before and after a terminal syntax error.
+fn streams(&mut dyn std::io::Write out) {
+    for source in ["  1 2 [3]{}\"ok\"null","-2false","truefalse","[]3 \"x\"3.5 ",
+                   " {} \n{ \"bad\":","123[{}]true'"," \n","{ 1 :2}3","[0,x]true",
+                   "\"abc","1x2","true xx","1e5foo","[1,]true","1:2","nul true","1. 2"] {
+        let mut values = Deserializer::from_slice(source.as_bytes()).into_iter::<Value>();
+        write!(out,"{source:?} {}",values.byte_offset()).unwrap();
+        while let some(value) = values.next() {
+            let result = value.map(|v| v.to_string()).map_err(|e| e.to_string());
+            write!(out," {result:?}@{}",values.byte_offset()).unwrap();
+        }
+        writeln!(out," {}",values.byte_offset()).unwrap();
+    }
+    let mut cursor = Deserializer::from_str(" 5   -7");
+    assert_eq!(u8::deserialize(&mut cursor).unwrap(),5);
+    assert!(cursor.end().is_err());
+}
+
+fn main() {
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    packets(&mut out);
+    streams(&mut out);
+    out.flush().unwrap();
+}

@@ -1,0 +1,57 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Recognize JSON containers and null before parsing an ordinary Rust
+// expression. Expressions are borrowed once, including object values.
+#[macro_export]
+macro_rules! json {
+    (@array $a:ident;) => {};
+    (@array $a:ident; ,) => {};
+    (@array $a:ident; null, $($tail:tt)*) => {{
+        $a.push($crate::Value::Null);
+        $crate::json!(@array $a; $($tail)*);
+    }};
+    (@array $a:ident; [$($items:tt)*], $($tail:tt)*) => {{
+        $a.push($crate::json!([$($items)*]));
+        $crate::json!(@array $a; $($tail)*);
+    }};
+    (@array $a:ident; {$($items:tt)*}, $($tail:tt)*) => {{
+        $a.push($crate::json!({$($items)*}));
+        $crate::json!(@array $a; $($tail)*);
+    }};
+    (@array $a:ident; $item:expr, $($tail:tt)*) => {{
+        $a.push($crate::json!($item));
+        $crate::json!(@array $a; $($tail)*);
+    }};
+    (@object $m:ident;) => {};
+    (@object $m:ident; ,) => {};
+    (@object $m:ident; $key:tt : null, $($tail:tt)*) => {{
+        $m.insert(($key).into(),$crate::Value::Null);
+        $crate::json!(@object $m; $($tail)*);
+    }};
+    (@object $m:ident; $key:tt : [$($items:tt)*], $($tail:tt)*) => {{
+        $m.insert(($key).into(),$crate::json!([$($items)*]));
+        $crate::json!(@object $m; $($tail)*);
+    }};
+    (@object $m:ident; $key:tt : {$($items:tt)*}, $($tail:tt)*) => {{
+        $m.insert(($key).into(),$crate::json!({$($items)*}));
+        $crate::json!(@object $m; $($tail)*);
+    }};
+    (@object $m:ident; $key:tt : $item:expr, $($tail:tt)*) => {{
+        $m.insert(($key).into(),$crate::json!($item));
+        $crate::json!(@object $m; $($tail)*);
+    }};
+    (null) => { $crate::Value::Null };
+    ([]) => { $crate::Value::Array(::std::vec::Vec::new()) };
+    ({}) => { $crate::Value::Object($crate::Map::new()) };
+    ([$($items:tt)+]) => {{
+        let mut values = ::std::vec::Vec::new();
+        $crate::json!(@array values; $($items)+,);
+        $crate::Value::Array(values)
+    }};
+    ({$($items:tt)+}) => {{
+        let mut fields = $crate::Map::new();
+        $crate::json!(@object fields; $($items)+,);
+        $crate::Value::Object(fields)
+    }};
+    ($value:expr) => { $crate::to_value(&$value).expect("cannot serialize JSON value") };
+}

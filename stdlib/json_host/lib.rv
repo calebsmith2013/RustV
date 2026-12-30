@@ -1,0 +1,196 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+#[allow(unused, nonstandard_style)]
+mod csv_format {
+    pub mod codec {
+        // Use the shared RustV shortest-decimal formatter at the input precision.
+        pub fn rv__json_float(int bits, bool single) -> text {
+            let mut fmt = zmij::Buffer::new();
+            if single { fmt.format(f32::from_bits(bits as u32)).to_owned() }
+            else { fmt.format(f64::from_bits(bits)).to_owned() }
+        }
+    }
+}
+#[allow(unused, nonstandard_style)]
+mod json_scan {
+    mod host {
+        include!(concat!(env!("RUSTV_CORE_DIR"),"/json_source_host.rs"));
+    }
+    pub mod rustv {
+        include!(concat!(env!("RUSTV_CORE_DIR"),"/json_host_scan.rs"));
+    }
+}
+mod io {
+    // Complete short writes before the next JSON token.
+    pub(super) fn write_span(&mut dyn std::io::Write output, &[u8] data) -> result<(),text> {
+        output.write_all(data).map_err(|issue| issue.to_string())
+    }
+}
+use json_scan::rustv as syntax;
+use json_scan::rustv as model;
+#[allow(dead_code)]
+#[path = "json_input.rs"]
+mod input;
+#[path = "json_pages_host.rs"]
+mod pages;
+#[path = "json_output.rs"]
+mod output;
+
+#[path = "json_host_error.rs"]
+pub mod error;
+pub use error::{Error,Result};
+#[path = "json_host_raw.rs"]
+mod raw;
+pub use std::collections::BTreeMap as Map;
+pub mod map {
+    pub use crate::Map;
+    pub use std::collections::btree_map::*;
+}
+#[path = "json_host_number.rs"]
+mod number;
+#[path = "json_host_index.rs"]
+mod index;
+#[path = "json_host_macros.rs"]
+mod macros;
+#[path = "json_host_value.rs"]
+pub mod value;
+pub use number::Number;
+pub use value::Value;
+#[path = "json_host_de.rs"]
+pub mod de;
+pub use de::{Deserializer,StreamDeserializer};
+
+// Keep the typed conversion on the ordinary JSON wire rules.
+pub fn to_value<T: serde::Serialize>(T item) -> Result<Value> {
+    let mut bytes = Vec::new();
+    output::write_mode(&mut bytes,&item,false,true).map_err(Error::data)?;
+    from_slice(&bytes)
+}
+
+// Owned targets cannot retain references to the consumed tree.
+pub fn from_value<T: serde::de::DeserializeOwned>(Value item) -> Result<T> {
+    from_slice(&to_vec(&item)?)
+}
+
+// Ensure values provided through the private raw token channel contain
+// one complete JSON document before allowing verbatim output.
+fn validate(&str raw) -> Result<()> {
+    let src = syntax::rv__source(raw.to_owned());
+    let start = syntax::rv__skip(src.clone(),0);
+    let end = syntax::rv__raw_end(src.clone(),start).map_err(Error::parse)?;
+    syntax::rv__complete(src,end).map_err(Error::parse)
+}
+
+// Read UTF-8 text while preserving the original token storage.
+pub fn from_str<'de,T: serde::Deserialize<'de>>(&'de str source) -> Result<T> {
+    from_slice(source.as_bytes())
+}
+
+// Deserialize a complete value with no trailing non-whitespace bytes.
+pub fn from_slice<'de,T: serde::Deserialize<'de>>(&'de [u8] bytes) -> Result<T> {
+    input::read_slice(bytes).map_err(Error::read)
+}
+
+// Retain the failing read through the scanner's text-only error channel.
+// A transient interruption must not truncate the final token.
+struct Source<R> {
+    R reader,
+    option<std::io::Error> issue,
+}
+impl<R: std::io::Read> std::io::Read for Source<R> {
+    // Forward only initialized bytes to the paged reader.
+    fn read(&mut self, &mut [u8] bytes) -> std::io::Result<usize> {
+        loop {
+            match self.reader.read(bytes) {
+                err(error) if error.kind()==std::io::ErrorKind::Interrupted => continue,
+                err(error) => {
+                    let kind = error.kind();
+                    self.issue = some(error);
+                    return err(kind.into());
+                }
+                count => return count,
+            }
+        }
+    }
+}
+
+// Deserialize incrementally without keeping all previous input pages.
+pub fn from_reader<R: std::io::Read,T: serde::de::DeserializeOwned>(R reader) -> Result<T> {
+    let mut source = Source { reader, issue:none() };
+    let value = input::read_paged(&mut std::io::BufReader::new(&mut source));
+    value.map_err(|message| match source.issue {
+        some(issue) => Error::io(issue),
+        none() => Error::read(message),
+    })
+}
+
+// Preserve the exact I/O error while the shared Serde token writer
+// continues to report codec failures through its ordinary string ABI.
+struct Sink<W> {
+    W target,
+    option<std::io::Error> issue,
+}
+
+impl<W: std::io::Write> std::io::Write for Sink<W> {
+    // Leave interrupted calls to the standard write_all retry loop.
+    fn write(&mut self, &[u8] bytes) -> std::io::Result<usize> {
+        match self.target.write(bytes) {
+            ok(0) if !bytes.is_empty() => {
+                self.issue = some(std::io::ErrorKind::WriteZero.into());
+                err(std::io::ErrorKind::WriteZero.into())
+            }
+            err(error) if error.kind()!=std::io::ErrorKind::Interrupted => {
+                let kind = error.kind();
+                self.issue = some(error);
+                err(kind.into())
+            }
+            other => other,
+        }
+    }
+    // The caller owns the target's flushing policy.
+    fn flush(&mut self) -> std::io::Result<()> { self.target.flush() }
+}
+
+// Send tokens incrementally, without building an intermediate value tree.
+pub fn to_writer<W: std::io::Write,T: serde::Serialize + ?Sized>(W target, &T item) -> Result<()> {
+    write(target,item,false)
+}
+
+// Write a two-space indented document without reordering record fields.
+pub fn to_writer_pretty<W: std::io::Write,T: serde::Serialize + ?Sized>(W target, &T item) -> Result<()> {
+    write(target,item,true)
+}
+
+// Keep body errors separate from failures reported by the target writer.
+fn write<W: std::io::Write,T: serde::Serialize + ?Sized>(W target, &T item, bool pretty) -> Result<()> {
+    let mut sink = Sink { target, issue:none() };
+    let value = if pretty { output::write_style(&mut sink,&item,true) } else { output::write(&mut sink,&item) };
+    value.map_err(|message| match sink.issue {
+        some(issue) => Error::io(issue),
+        none() => Error::data(message),
+    })
+}
+
+// Serialize into a UTF-8 byte vector.
+pub fn to_vec<T: serde::Serialize + ?Sized>(&T item) -> Result<list<u8>> {
+    let mut bytes = Vec::new();
+    to_writer(&mut bytes,item)?;
+    ok(bytes)
+}
+
+// Reuse the writer's allocation as the result string.
+pub fn to_string<T: serde::Serialize + ?Sized>(&T item) -> Result<text> {
+    String::from_utf8(to_vec(item)?).map_err(|issue| Error::data(issue.to_string()))
+}
+
+// Preserve raw fields while indenting the surrounding structure.
+pub fn to_vec_pretty<T: serde::Serialize + ?Sized>(&T item) -> Result<list<u8>> {
+    let mut bytes = Vec::new();
+    to_writer_pretty(&mut bytes,item)?;
+    ok(bytes)
+}
+
+// Reuse the byte vector without an extra copy.
+pub fn to_string_pretty<T: serde::Serialize + ?Sized>(&T item) -> Result<text> {
+    String::from_utf8(to_vec_pretty(item)?).map_err(|issue| Error::data(issue.to_string()))
+}

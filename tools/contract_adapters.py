@@ -59,6 +59,7 @@ GIT_EXPORTS = "stdlib.git_exports"
 HISTORY = "stdlib.git_history_host"
 JSON_DIRECT = "stdlib.json_direct"
 JSON_SERDE = "stdlib.json_serde"
+JSON_HOST = "stdlib.json_host"
 JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/json_scan",
              "json/json_raw", "json/json_pages", "json/json_stream", "json/json_value",
              "text/decimal_parse", "json/json_numbers", "json/json_parse", "json/json_typed",
@@ -70,6 +71,12 @@ RECORD_FORMATS = {
     FLOAT_TEXT: ("float_digits.rs", JSON_DECIMAL),
 }
 JSON_ENCODER = ("json/json", "runtime/record_values", "runtime/record_adapter", "json/json_encode")
+JSON_HOST_SUPPORT = {
+    "json_source_host.rs": "stdlib/modules/json/source.rv",
+    "json_pages_host.rs": "stdlib/modules/json/pages.rv",
+    "json_input.rs": "stdlib/modules/json/input.rv",
+    "json_output.rs": "stdlib/modules/json/output.rv",
+}
 JSON_SUPPORT = {
     "json_source_host.rs": "stdlib/modules/json/source.rv",
     "json_pages_host.rs": "stdlib/modules/json/pages.rv",
@@ -108,6 +115,7 @@ DEVICES = {
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
     FLOAT_TEXT: "float_text_device",
+    JSON_HOST: "json_host_device",
     BYTE_MATCHES: "byte_matches_device",
     INTEGER_TEXT: "integer_text_device",
     ONCE_VALUE: "once_value_device",
@@ -159,6 +167,7 @@ HOST = {
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
     FLOAT_TEXT: "tests/contracts/float_text_fixture.rv",
+    JSON_HOST: "tests/contracts/json_host_fixture.rv",
     BYTE_MATCHES: "tests/contracts/byte_matches_fixture.rv",
     INTEGER_TEXT: "tests/contracts/integer_text_fixture.rv",
     ONCE_VALUE: "tests/contracts/once_value_fixture.rv",
@@ -273,6 +282,8 @@ SOURCES = {
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
     FLOAT_TEXT: {"zmij.rs": "stdlib/float_text/lib.rv"},
+    JSON_HOST: {stem + ".rs": path for stem, path in contract_coverage.docs_api.sdk_packages.PACKAGE_SUPPORT.items()
+                if path.startswith("stdlib/json_host/")},
     BYTE_MATCHES: {"memchr.rs": "stdlib/byte_matches/lib.rv"},
     INTEGER_TEXT: {"itoa.rs": "stdlib/integer_text/lib.rv"},
     ONCE_VALUE: {"once_cell.rs": "stdlib/once_value/lib.rv"},
@@ -358,6 +369,12 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
+        if name == JSON_HOST:
+            paths.update(JSON_HOST_SUPPORT.values())
+            paths.update(f"core/{stem}.rv" for stem in JSON_SCAN)
+            for adapter, (_, parts) in RECORD_FORMATS.items():
+                paths.update(SOURCES[adapter].values())
+                paths.update(f"core/{stem}.rv" for stem in parts)
         if name in RECORD_FORMATS:
             paths.update(f"core/{stem}.rv" for stem in RECORD_FORMATS[name][1])
         if name == PKI:
@@ -400,6 +417,7 @@ def files(name):
     if name in (JSON_DIRECT, JSON_SERDE):
         kernels = {f"core/{stem}.rv" for stem in (*JSON_SCAN, *JSON_DECIMAL, *JSON_ENCODER)}
         if name == JSON_SERDE:
+            kernels.update(SOURCES[JSON_HOST].values())
             for adapter, (_, parts) in RECORD_FORMATS.items():
                 kernels.update(SOURCES[adapter].values())
                 kernels.update(f"core/{stem}.rv" for stem in parts)
@@ -497,20 +515,19 @@ def dependency(sdk, crate):
     return library
 
 
-def record_libraries(root, sdk, run):
-    """Use the host kit as a pair, or build only the optional test dependencies."""
-    crates = ("serde", "serde_json")
+def record_libraries(root, sdk, run, crates=("serde", "serde_json")):
+    """Use one coherent set of libraries from the host kit or the test build."""
     selected = {name: dependency(sdk, name) for name in crates}
     if any(selected.values()):
         if not all(selected.values()):
             raise ValueError("incomplete Serde host SDK")
         return [arg for name, file in selected.items() for arg in ("--extern", f"{name}={file}")]
 
-    # Direct-record SDKs ship neither library. Keep these two Cargo targets
-    # in the test cache and use only files reported for this invocation.
+    # Direct kits omit these libraries. Use the test cache and keep only
+    # files reported by this particular invocation.
     events = run("cargo", "build", "--offline", "--locked", "--config", root / "build/vendor.toml",
                  "--manifest-path", root / "stdlib/Cargo.toml", "--target-dir", root / "build/contracts/records",
-                 "--config", "profile.dev.opt-level=0", "-p", "serde", "-p", "serde_json",
+                 "--config", "profile.dev.opt-level=0", *(part for crate in crates for part in ("-p", crate)),
                  "--message-format=json-render-diagnostics")
     search = set()
     for event in map(json.loads, events.splitlines()):
@@ -561,7 +578,7 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == BYTE_INPUT:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/input_cursor.rv", "-o", "input_cursor.rs")
-    build_records = name == JSON_SERDE and not dependency(sdk, "serde_json")
+    build_records = name in (JSON_SERDE, JSON_HOST) and not dependency(sdk, "serde_json")
     # Direct kits omit Serde. Build its test-only dependencies against the
     # same frozen sources used to exercise each adapter independently.
     for adapter, (kernel, parts) in RECORD_FORMATS.items():
@@ -571,6 +588,18 @@ def build(work, root, driver, suite, timeout, env, measured):
             if build_records:
                 for target, path in SOURCES[adapter].items():
                     (work / target).write_text(lower(path), encoding="utf-8")
+    if name == JSON_HOST or build_records:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", "--inline", *(root / f"core/{stem}.rv" for stem in JSON_SCAN),
+            "-o", "json_host_scan.rs")
+        for file, source in JSON_HOST_SUPPORT.items():
+            (work / file).write_text(lower(source), encoding="utf-8")
+        if name == JSON_HOST:
+            # The device is the JSON crate. Link only its dependencies.
+            flags += record_libraries(contract_coverage.ROOT, sdk, run, ("serde", "itoa", "memchr", "zmij"))
+        else:
+            for file, source in SOURCES[JSON_HOST].items():
+                (work / file).write_text(lower(source), encoding="utf-8")
     if name == PKI:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/net/pki_names.rv",
@@ -676,7 +705,7 @@ def build(work, root, driver, suite, timeout, env, measured):
             flags += ["--cfg", 'feature="serde-records"']
             # The source snapshot contains RustV fixtures. The pinned Cargo
             # workspace and offline registry live beside the test runner.
-            flags += record_libraries(contract_coverage.ROOT, sdk, run)
+            flags += record_libraries(contract_coverage.ROOT, sdk, run, ("serde", "serde_json", "itoa"))
         child["RUSTV_CORE_DIR"] = str(work)
 
         def kernels(parts):
@@ -946,6 +975,8 @@ def build(work, root, driver, suite, timeout, env, measured):
         crate = "rustv_" + stem
         device = work / f"lib{crate}.rlib"
         features = ["--cfg", 'feature="full"'] if name == WINDOWS_FILES else []
+        if name == JSON_HOST:
+            features.extend(("--cfg", 'feature="full"', *flags))
         if name == PLATFORM:
             features.extend(("--extern", f"rustls={dependency(sdk, 'rustls')}"))
         if name in (AWS_LC, PKI, TLS_COMPARE):

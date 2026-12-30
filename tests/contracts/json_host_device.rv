@@ -1,0 +1,155 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+include!("serde_json.rs");
+
+// Some Serde formats distinguish explicit optional values from unit.
+struct Optional(bool);
+impl<'de> serde::Deserializer<'de> for Optional {
+    type Error = Error;
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, V visitor) -> Result<V::Value> {
+        if self.0 { visitor.visit_some(serde::de::value::BoolDeserializer::<Error>::new(true)) }
+        else { visitor.visit_none() }
+    }
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+        option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+// Keep the offset after a partial write and test I/O error propagation.
+struct Short(bool);
+impl std::io::Write for Short {
+    fn write(&mut self, &[u8] data) -> std::io::Result<usize> {
+        if self.0 { self.0=false; return ok(data.len().min(1)); }
+        err(std::io::ErrorKind::BrokenPipe.into())
+    }
+    fn flush(&mut self) -> std::io::Result<()> { ok(()) }
+}
+impl std::io::Read for Short {
+    fn read(&mut self, &mut [u8] _data) -> std::io::Result<usize> {
+        if self.0 { self.0=false; return err(std::io::ErrorKind::Interrupted.into()); }
+        err(std::io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+// Check precision, mutation and lookups through each supported index type.
+fn tree_trial(i64 n) {
+    use std::hash::{Hash,Hasher};
+    let id = n.to_string();
+    let mut object = Value::from(Map::new());
+    object[id.clone()] = Value::from(vec![n,n.wrapping_add(1)]);
+    assert!(object.is_object() && object[&id].is_array());
+    assert_eq!(object.get(&id).unwrap().get(0).unwrap().as_i64(),Some(n));
+    assert_eq!(object.get(id.clone()).unwrap()[0],n);
+    let old = object.get_mut(id.clone()).unwrap()[1].take();
+    assert_eq!(n.wrapping_add(1),old);
+    assert_eq!(object[&id][1].as_null(),Some(()));
+    object.get_mut(&id).unwrap()[1] = Value::from(Some(true));
+    let path = format!("/{id}/1");
+    assert!(object.pointer(&path).unwrap().is_boolean());
+    *object.pointer_mut(&path).unwrap() = Value::from("key");
+    assert!(object[&id][1].is_string());
+    assert_eq!(object[&id][1],"key");
+    assert!(object.pointer(&format!("/{id}/01")).is_none());
+    assert!(object.pointer_mut("/not-present").is_none());
+    assert!(object["missing"].is_null());
+    object["new"]["value"] = Value::from(());
+    let first = &object[&id][0];
+    assert!(first.is_number() && first.is_i64() && !first.is_f64());
+    assert_eq!(first.is_u64(),n>=0);
+    assert_eq!(first.as_u64(),u64::try_from(n).ok());
+    let number: Number = id.parse().unwrap();
+    assert!(number.is_i64() && !number.is_f64());
+    assert_eq!(number.is_u64(),n>=0);
+    assert_eq!(number.as_i128(),Some(i128::from(n)));
+    assert_eq!(number.as_u128(),u128::try_from(n).ok());
+    assert_eq!(Number::from_i128(i128::from(n)),Some(number.clone()));
+    assert_eq!(Value::from(number.clone()),Value::Number(number.clone()));
+    assert_eq!(number.to_string(),id);
+    assert!(format!("{number:?}").contains(&id));
+    assert!(format!("{object:?}").contains(&id));
+    assert!(Number::from_i128(i128::MIN).is_none() && Number::from_u128(u128::MAX).is_none());
+    let top = Value::Number(Number::from_u128(u128::from(u64::MAX)).unwrap());
+    assert_eq!(top.as_u64(),Some(u64::MAX));
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    object.hash(&mut hasher);
+    let _ = hasher.finish();
+    let real = Value::from(0.125f32);
+    assert!(real.is_f64() && real.as_number().unwrap().is_f64());
+    assert_eq!(real.as_f64(),Some(0.125));
+    assert!(Value::from(f64::NAN).is_null());
+    let pretty = to_string_pretty(&object).unwrap();
+    assert_eq!(format!("{object:#}"),pretty);
+    assert_eq!(object,pretty.parse::<Value>().unwrap());
+    let bytes = to_vec_pretty(&object).unwrap();
+    assert_eq!(from_reader::<_,Value>(bytes.as_slice()).unwrap(),object);
+    assert_eq!(to_value(0.125f32).unwrap(),real);
+    assert_eq!(from_value::<i64>(first.clone()).unwrap(),n);
+}
+
+// Exercise valid raw fragments, borrowed memory and paged input.
+fn raw_trial(i64 n) {
+    use crate::value::{RawValue,to_raw_value};
+    use serde::Deserialize;
+    use serde::de::value::*;
+    let doc = format!("[ {n}, -0.1e+01, \"a\\u0037\" ]");
+    let raw: &RawValue = from_str(&doc).unwrap();
+    assert_eq!(raw.get().as_ptr(),doc.as_ptr());
+    assert_eq!(format!("{raw}"),doc);
+    assert!(format!("{raw:?}").contains(&doc));
+    let owned: Box<RawValue> = from_reader(doc.as_bytes()).unwrap();
+    let copied = owned.clone();
+    assert_eq!(to_raw_value(&copied).unwrap().get(),doc);
+    assert_eq!(RawValue::from_string(format!(" {doc} ")).unwrap().get(),doc);
+    assert!(RawValue::from_string(format!("{doc} null")).is_err());
+    assert!(<&RawValue>::deserialize(U64Deserializer::<crate::Error>::new(1)).is_err());
+    assert!(Box::<RawValue>::deserialize(U64Deserializer::<crate::Error>::new(1)).is_err());
+    assert!(Value::deserialize(BytesDeserializer::<crate::Error>::new(b"bytes")).is_err());
+    assert_eq!(Value::deserialize(Optional(true)).unwrap(),true);
+    assert!(Value::deserialize(Optional(false)).unwrap().is_null());
+    assert_eq!(Value::deserialize(I128Deserializer::<crate::Error>::new(n.into())).unwrap(),n);
+    assert_eq!(Value::deserialize(U128Deserializer::<crate::Error>::new(1)).unwrap(),1);
+    assert_eq!(Value::deserialize(StringDeserializer::<crate::Error>::new(doc.clone())).unwrap(),doc);
+    assert_eq!(Value::deserialize(StrDeserializer::<crate::Error>::new(&doc)).unwrap(),doc);
+    assert_eq!(to_string(&0.25f32).unwrap(),"0.25");
+    assert_eq!(from_slice::<Value>(b"1.5").unwrap(),1.5);
+    assert_eq!(from_slice::<Value>(b"-1").unwrap(),-1);
+    assert_eq!(from_slice::<Value>(b"1").unwrap(),1u64);
+}
+
+// Keep terminal stream failures separate from clean exhaustion.
+fn stream_trial(i64 n) {
+    use serde::Deserialize;
+    use std::io::{ErrorKind,Write};
+    let input = format!(" {n} [1] \n[2,x]");
+    let mut reader = Deserializer::from_str(&input);
+    assert_eq!(i64::deserialize(&mut reader).unwrap(),n);
+    assert!(reader.end().is_err());
+    let mut cursor = reader.into_iter::<Value>();
+    assert_eq!(cursor.next().unwrap().unwrap()[0],1);
+    assert_eq!(cursor.byte_offset(),input.find(']').unwrap()+1);
+    let issue = cursor.next().unwrap().unwrap_err();
+    assert!(issue.is_syntax() && issue.line()==2 && issue.column()==4);
+    assert_eq!(issue.classify(),error::Category::Syntax);
+    assert!(cursor.next().is_none());
+    assert!(!issue.to_string().is_empty() && !format!("{issue:?}").is_empty());
+    assert!(from_slice::<Value>(b"[").unwrap_err().is_eof());
+    assert!(from_slice::<i32>(b"true").unwrap_err().is_data());
+    let issue = from_reader::<_,Value>(Short(true)).unwrap_err();
+    assert!(issue.is_io() && std::error::Error::source(&issue).is_some());
+    assert_eq!(std::io::Error::from(issue).kind(),ErrorKind::BrokenPipe);
+    let issue = to_writer(Short(true),&"abc").unwrap_err();
+    assert_eq!(issue.io_error_kind(),Some(ErrorKind::BrokenPipe));
+    let mut sink = Sink { target: Short(true),issue:none() };
+    sink.flush().unwrap();
+    assert!(<Error as serde::de::Error>::custom("example").is_data());
+    assert!(<Error as serde::ser::Error>::custom("example").is_data());
+}
+
+// Exercise the public adapter with both ordered and drawn integer inputs.
+pub async fn rv_json_trial(int n) -> std::result::Result<(),text> {
+    tree_trial(n as i64);
+    raw_trial(n as i64);
+    stream_trial(n as i64);
+    ok(())
+}

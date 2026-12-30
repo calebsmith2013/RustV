@@ -239,6 +239,14 @@ toolchain. An earlier native build can hide a missing prerequisite.
 
 ## Check native record profiles
 
+Run `make check-serde-sdk` to exercise the installed record kit and compare
+its native JSON host with the independently locked Gitbox reference. The
+comparison compiles one [test program](../tests/programs/formats/json_host.rv)
+against both package sets, using the offline mirror and a temporary Cargo
+workspace. It checks 16,384 records and 17 stream cases byte for byte.
+Use `python3 tools/contracts.py stdlib.json_host --stage 2 --sdk-coverage`
+for the host adapter, error paths, borrowing and I/O retries.
+
 Use `python3 tools/contracts.py stdlib.json_serde stdlib.state_files --stage 2`
 for split writes and the indented token state, including empty tagged
 containers. `make check-serde-sdk` checks verbatim raw payloads.

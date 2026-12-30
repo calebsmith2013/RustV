@@ -57,6 +57,20 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 
 ## Optional JSON host
 
+The optional `serde_json` package in `stdlib/json_host/` is a path dependency
+of `rustv_modules`. Its native RustV entry point bridges the Rust Serde ABI.
+Build `json_host_scan.rs` from the scanner sources without SDK storage or
+desktop messages. Both Make and the portable builder must translate the same
+ordered list. The separate Gitbox lock still needs the registry archive.
+Keep it as an independent reference for `tests/library/json_compat.py`.
+
+The stream cursor delegates primitive boundaries to `_stream_boundary` in
+`core/json/json_stream.rv`. For slice reads, keep offsets relative to the
+original allocation. For reader input, propagate the original I/O error
+across the text diagnostics channel. A short or interrupted write may need
+a retry. `to_value` widens a single-precision value to the tree's double
+precision while ordinary JSON output retains single-precision spelling.
+
 The streaming token writer in `core/json/json_pages.rv` accepts compact
 or indented output. An indent of zero stays compact. Otherwise it counts
 the next child's depth, including an optional variant wrapper. The Serde

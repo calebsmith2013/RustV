@@ -338,6 +338,11 @@ build/memchr.rs: stdlib/byte_matches/lib.rv
 PACKAGE_ADAPTERS += build/memchr.rs
 build/zmij.rs: stdlib/float_text/lib.rv
 PACKAGE_ADAPTERS += build/zmij.rs
+build/serde_json.rs: stdlib/json_host/lib.rv
+JSON_HOST_PARTS := error raw number value index macros de
+JSON_HOST_ADAPTERS := $(addprefix build/json_host_,$(addsuffix .rs,$(JSON_HOST_PARTS)))
+$(JSON_HOST_ADAPTERS): build/%.rs: stdlib/json_host/%.rv
+PACKAGE_ADAPTERS += build/serde_json.rs $(JSON_HOST_ADAPTERS)
 build/untrusted.rs: stdlib/byte_input/lib.rv
 PACKAGE_ADAPTERS += build/untrusted.rs
 build/aws-lc-sys.rs: stdlib/aws_lc_driver/lib.rv
@@ -595,6 +600,11 @@ JSON_SCAN_SOURCES := core/bytes/utf8_decode.rv core/json/json_string.rv core/jso
     core/desktop/desktop_messages.rv core/runtime/vault_json.rv core/runtime/service_json.rv \
     core/runtime/replay_input.rv core/runtime/replay_schema.rv core/runtime/replay_checks.rv \
     core/runtime/replay_output.rv core/runtime/replay_ticks.rv core/runtime/storage_output.rv core/runtime/worker_messages.rv
+# The native JSON host shares the scanner without SDK storage or application services.
+JSON_HOST_SOURCES := $(filter core/bytes/% core/json/% core/text/%,$(JSON_SCAN_SOURCES))
+build/json_host_scan.rs: $(JSON_HOST_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(JSON_HOST_SOURCES))
+
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
 
@@ -757,7 +767,7 @@ SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs b
 SDK_SUPPORT += build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/sqlite_build.rs build/git_build.rs
 SDK_SUPPORT += build/aws_lc_build.rs build/aws_lc_errors.rs build/input_cursor.rs
-SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/float_digits.rs
+SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/float_digits.rs build/json_host_scan.rs
 SDK_SUPPORT += build/pki_names.rs build/pki_pem.rs
 SDK_INPUTS += build/sqlite3.c
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
@@ -848,3 +858,4 @@ check-direct-sdk: direct-sdk
 
 check-serde-sdk: serde-sdk
 	python3 tests/library/json_snapshots.py $(SERDE_KIT)
+	python3 tests/library/json_compat.py $(SERDE_KIT)

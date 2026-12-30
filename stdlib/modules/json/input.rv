@@ -64,22 +64,37 @@ pub(super) struct Reader<'r> {
 // Keep the caller's allocation alive for borrowed strings and raw
 // values. The scanner owns a separate snapshot for its checked cursors.
 pub fn read_borrowed<'de, T: serde::Deserialize<'de>>(&'de [u8] bytes) -> result<T, text> {
-    let src = rv::rv__range_source(bytes.into(),0,bytes.len() as int,false);
-    let at = rv::rv__skip(src.clone(),0);
-    let mut reader = Reader::new(src,at);
-    reader.original = some(bytes);
-    let value = T::deserialize(&mut reader).map_err(|cause| {
-        if cause.located {
-            cause.detail
-        } else {
-            rv::rv__problem(reader.src.clone(),unwrap_or(cause.at,reader.at),cause.detail)
-        }
-    })?;
+    read_slice(bytes).map_err(|issue| issue.detail)
+}
+
+// Retain the distinction between scanner errors and errors reported by
+// a visitor. Both include the same line and column for text callers.
+pub(super) fn read_slice<'de, T: serde::Deserialize<'de>>(&'de [u8] bytes) -> result<T, Error> {
+    let mut reader = Reader::borrowed(bytes);
+    let value = T::deserialize(&mut reader).map_err(|cause| reader.position(cause))?;
     rv::rv__complete(reader.src,reader.at)?;
     ok(value)
 }
 
 impl<'r> Reader<'r> {
+    // The scanner owns its checked cursors and lends unchanged spellings
+    // from the caller's bytes.
+    pub(super) fn borrowed(&'r [u8] bytes) -> Self {
+        let src = rv::rv__range_source(bytes.into(),0,bytes.len() as int,false);
+        let at = rv::rv__skip(src.clone(),0);
+        let mut reader = Self::new(src,at);
+        reader.original = some(bytes);
+        reader
+    }
+
+    // Add a position to visitor errors exactly once, preserving their origin.
+    pub(super) fn position(&self, mut Error cause) -> Error {
+        if !cause.located {
+            cause.detail = rv::rv__problem(self.src.clone(),unwrap_or(cause.at,self.at),cause.detail);
+        }
+        cause
+    }
+
     // A decoded string is borrowable only if its spelling is unchanged.
     // The scanner has already checked the quotes and UTF-8 boundaries.
     fn spelling(&self, int start, int end, &str decoded) -> option<&'r str> {
@@ -666,6 +681,14 @@ impl Reader<'_> {
 pub(crate) fn read_pages<T: serde::de::DeserializeOwned>(
     &mut dyn BufRead input,
 ) -> result<T, text> {
+    read_paged(input).map_err(|issue| issue.detail)
+}
+
+// The host library retains structured failures from a paged input.
+#[cfg(feature = "full")]
+pub(super) fn read_paged<T: serde::de::DeserializeOwned>(
+    &mut dyn BufRead input,
+) -> result<T, Error> {
     let mut reader = Reader {
         src: rv::rv__source(String::new()),
         at: 0,
@@ -673,19 +696,9 @@ pub(crate) fn read_pages<T: serde::de::DeserializeOwned>(
         original: none(),
         pages: some(pages::Pages::new(input)),
     };
-    reader.space().map_err(|e| e.detail)?;
-    let value = T::deserialize(&mut reader).map_err(|error| {
-        if error.located {
-            error.detail
-        } else {
-            rv::rv__problem(
-                reader.src.clone(),
-                unwrap_or(error.at, reader.at),
-                error.detail,
-            )
-        }
-    })?;
-    reader.space().map_err(|e| e.detail)?;
+    reader.space()?;
+    let value = T::deserialize(&mut reader).map_err(|cause| reader.position(cause))?;
+    reader.space()?;
     rv::rv__complete(reader.src, reader.at)?;
     ok(value)
 }

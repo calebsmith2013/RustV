@@ -220,6 +220,13 @@ def source_inputs():
             if name == "memchr":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/byte_matches/lib.rv"]
+            if name == "json_host_scan":
+                assert options == ("emit-sync", "--inline")
+                from contract_adapters import JSON_SCAN
+                assert sources == [ROOT / f"core/{part}.rv" for part in JSON_SCAN]
+            if name == "serde_json":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/json_host/lib.rv"]
             if name == "float_digits":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/text/decimal_parse.rv", ROOT / "core/text/decimal_shortest.rv",

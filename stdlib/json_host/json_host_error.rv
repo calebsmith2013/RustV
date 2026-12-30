@@ -1,0 +1,99 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{fmt, io};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Category { Io, Syntax, Data, Eof }
+
+pub struct Error {
+    pub(crate) text message,
+    usize line,
+    usize column,
+    Category category,
+    option<io::Error> source,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    // Preserve a failing writer or reader, including its OS error code.
+    pub fn io(io::Error issue) -> Self {
+        Self { message: issue.to_string(), line: 0, column: 0, category: Category::Io, source: some(issue) }
+    }
+
+    // Separate the source position appended by the RustV scanner from
+    // the caller's message. Errors without a location keep their text.
+    pub(crate) fn parse(text message) -> Self {
+        let (line,column) = message.rsplit_once(" at line ")
+            .and_then(|(_,at)| at.split_once(" column "))
+            .and_then(|(row,col)| Some((row.parse().ok()?,col.parse().ok()?)))
+            .unwrap_or_default();
+        let category = if message.starts_with("EOF while parsing") {
+            Category::Eof
+        } else {
+            Category::Syntax
+        };
+        Self { message,line,column,category,source:none() }
+    }
+
+    // A failing Serde visitor can choose its own wording, including text
+    // that would also be a valid scanner diagnostic.
+    pub(crate) fn data(text message) -> Self {
+        Self { category:Category::Data, ..Self::parse(message) }
+    }
+    // Preserve the source of a failure across the host interface.
+    pub(crate) fn read(crate::input::Error issue) -> Self {
+        if issue.located { Self::parse(issue.detail) } else { Self::data(issue.detail) }
+    }
+    // Report the scanner's one-based source line when available.
+    pub fn line(&self) -> usize { self.line }
+    // Report the byte column on that line.
+    pub fn column(&self) -> usize { self.column }
+    // Distinguish I/O, syntax, data and truncated input.
+    pub fn classify(&self) -> Category { self.category }
+    // Did reading or writing fail?
+    pub fn is_io(&self) -> bool { self.category==Category::Io }
+    // Was the input syntactically invalid?
+    pub fn is_syntax(&self) -> bool { self.category==Category::Syntax }
+    // Did the target type reject this value?
+    pub fn is_data(&self) -> bool { self.category==Category::Data }
+    // Did input end inside a value?
+    pub fn is_eof(&self) -> bool { self.category==Category::Eof }
+    // Preserve the platform error kind for retry decisions.
+    pub fn io_error_kind(&self) -> option<io::ErrorKind> { self.source.as_ref().map(io::Error::kind) }
+}
+
+impl fmt::Display for Error {
+    // Report each scanner position once.
+    fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result { f.write_str(&self.message) }
+}
+impl fmt::Debug for Error {
+    // Keep category and description visible in error reports.
+    fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result {
+        f.debug_tuple("Error").field(&self.message).field(&self.category).finish()
+    }
+}
+impl std::error::Error for Error {
+    // Retain the cause for error chain reporting.
+    fn source(&self) -> option<&(dyn std::error::Error + 'static)> {
+        self.source.as_ref().map(|e| e as &(dyn std::error::Error + 'static))
+    }
+}
+impl serde::de::Error for Error {
+    // Propagate custom visitor diagnostics.
+    fn custom<T: fmt::Display>(T issue) -> Self { Self::data(issue.to_string()) }
+}
+impl serde::ser::Error for Error {
+    // Propagate custom serialization diagnostics.
+    fn custom<T: fmt::Display>(T issue) -> Self { Self::data(issue.to_string()) }
+}
+impl From<Error> for io::Error {
+    // Reuse the original error when a reader or writer failed.
+    fn from(Error issue) -> Self {
+        let kind = if issue.is_eof() { io::ErrorKind::UnexpectedEof } else { io::ErrorKind::InvalidData };
+        match issue.source {
+            some(source) => source,
+            none() => io::Error::new(kind,issue),
+        }
+    }
+}

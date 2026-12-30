@@ -413,6 +413,9 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
                "json_binding", "json_groups", "desktop_messages", "vault_json", "service_json",
                "replay_input", "replay_schema", "replay_checks", "replay_output", "replay_ticks",
                "storage_output", "worker_messages")
+    host_scan = scanner[:scanner.index("desktop_messages")]
+    translate("json_host_scan", [core_source(name) for name in host_scan if name not in ("storage", "storage_list")],
+              "emit-sync", "--inline")
     translate("json_scan", [core_source(name) for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal_parse", "decimal_shortest", "csv_float", "csv_input", "csv_output")

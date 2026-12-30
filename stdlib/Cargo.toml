@@ -1,7 +1,7 @@
 [workspace]
 # Keep independent engines and optional Serde dependencies out of
 # the default workspace build. The record profile selects the latter.
-exclude = ["lantern", "rustv-sdl", "integer_text", "byte_matches", "float_text"]
+exclude = ["lantern", "rustv-sdl", "integer_text", "byte_matches", "float_text", "json_host"]
 members = ["modules", "audio", "audio_device", "aws_lc_driver", "byte_input", "pki_types", "secret_memory", "tls_compare", "once_value", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
 resolver = "2"
 
@@ -49,7 +49,7 @@ rustls-pki-types = { path = "pki_types" }
 zeroize = { path = "secret_memory" }
 # Share initialization adapters between the SDK and browser builds.
 once_cell = { path = "once_value" }
-# RustV supplies the number formatters and searches for the optional JSON host.
+# Share the RustV scanner and writer with optional Serde clients.
 itoa = { path = "integer_text" }
 zmij = { path = "float_text" }
 memchr = { path = "byte_matches" }

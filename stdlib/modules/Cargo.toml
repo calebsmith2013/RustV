@@ -28,7 +28,7 @@ graphics = []
 # now use the same Rustls provider and platform adapters.
 portable-http = []
 # Only Rust hosts need a Serde implementation of each generated record.
-serde-records = ["dep:serde", "dep:serde_json", "rustv_std/serde-records"]
+serde-records = ["dep:itoa", "dep:serde", "dep:serde_json", "rustv_std/serde-records"]
 host-runtime = ["dep:tokio", "tokio/sync", "rustv_std/shared-runtime"]
 portable-data = [
     "serde-records",
@@ -52,7 +52,8 @@ rustv_std = { path = ".." }
 rustv_temp = { path = "../temporary" }
 tokio = { version = "1", features = ["time"], optional = true }
 rustls = { version = "=0.23.49", default-features = false, features = ["std", "prefer-post-quantum", "tls12"] }
+itoa = { path = "../integer_text", optional = true }
 serde = { version = "1", optional = true, features = ["derive"] }
-# Only native Rust hosts exchange serde_json::Value. The SDK codec is RustV.
-serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
+# Native hosts exchange values through the local RustV JSON adapter.
+serde_json = { path = "../json_host", features = ["float_roundtrip"], optional = true }
 rustv_git = { path = "../git_driver", optional = true }

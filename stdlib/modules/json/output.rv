@@ -16,11 +16,18 @@ pub(super) fn write<T: Serialize>(&mut dyn Write out, &T value) -> result<(), te
 
 // Keep field order, numeric precision and raw tokens while indenting.
 pub(super) fn write_style<T: Serialize>(&mut dyn Write out, &T value, bool pretty) -> result<(), text> {
+    write_mode(out, value, pretty, false)
+}
+
+// Tree conversion widens f32 and bounds integers. Plain typed output
+// keeps the original precision and the complete 128-bit integer range.
+pub(super) fn write_mode<T: Serialize>(&mut dyn Write out, &T value, bool pretty, bool tree) -> result<(), text> {
     value
         .serialize(Emit {
             out,
             key: false,
             raw: false,
+            tree,
             indent: if pretty { 1 } else { 0 },
         })
         .map_err(|e| e.to_string())
@@ -37,11 +44,13 @@ struct Emit<'a> {
     bool key,
     bool raw,
     int indent,
+    bool tree,
 }
 
 struct Group<'a> {
     &'a mut dyn Write out,
     rv::rv__PageGroup state,
+    bool tree,
 }
 
 impl<'a> Emit<'a> {
@@ -63,6 +72,7 @@ impl<'a> Emit<'a> {
         send(self.out, ok(head))?;
         ok(Group {
             out: self.out,
+            tree: self.tree,
             state,
         })
     }
@@ -78,6 +88,7 @@ impl Group<'_> {
             out: self.out,
             key,
             raw: false,
+            tree: self.tree,
             indent: if state.p_indent == 0 { 0 } else { state.p_indent + 1 },
         })
     }
@@ -117,14 +128,21 @@ impl<'a> ser::Serializer for Emit<'a> {
 
     // Keep the decimal spelling of a signed 128-bit integer.
     fn serialize_i128(self, i128 v) -> result<(), Error> {
-        self.atom(Atom::v_Wide(v.to_string()))
+        if self.tree && !self.key && (v < i64::MIN as i128 || v > u64::MAX as i128) {
+            return err(Error::custom("number out of range"));
+        }
+        self.atom(Atom::v_Wide(itoa::Buffer::new().format(v).to_owned()))
     }
     // Keep the decimal spelling of an unsigned 128-bit integer.
     fn serialize_u128(self, u128 v) -> result<(), Error> {
-        self.atom(Atom::v_Wide(v.to_string()))
+        if self.tree && !self.key && v > u64::MAX as u128 {
+            return err(Error::custom("number out of range"));
+        }
+        self.atom(Atom::v_Wide(itoa::Buffer::new().format(v).to_owned()))
     }
     // Pass single-precision bits to the RustV formatter.
     fn serialize_f32(self, f32 v) -> result<(), Error> {
+        if self.tree && !self.key { return self.serialize_f64(v as f64); }
         self.atom(Atom::v_Float(v.to_bits().into(), true))
     }
     // Pass double-precision bits to the RustV formatter.
@@ -321,6 +339,7 @@ impl ser::SerializeStruct for Record<'_> {
                     key: false,
                     raw: true,
                     indent: 0,
+                    tree: false,
                 })
             }
             Self::Raw(_) => err(Error::custom("invalid raw JSON field")),
