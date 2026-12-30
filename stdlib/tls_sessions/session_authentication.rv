@@ -9,6 +9,11 @@ impl Session {
         let (leaf,chain)=self.peer.split_first().ok_or(42u64)?;
         let now=UnixTime::now();
         match &self.config.trust {
+            Trust::Pinned(expected)=>{
+                let name=self.host.as_ref().ok_or(80u64)?;
+                let cert=EndEntityCert::try_from(leaf).map_err(|_|42u64)?;
+                cert.verify_pinned_server(expected.as_ref(),name,now).map_err(|_|42u64)
+            }
             Trust::Platform(verifier)=>{
                 let name=self.host.as_ref().ok_or(80u64)?;
                 verifier.verify_server_cert(leaf,chain,name,&self.status,now).map_err(|_|42u64)

@@ -99,6 +99,13 @@ fn valid(Cert<'_> cert,u64 depth,UnixTime time,KeyUsage usage) -> Result<bool,Er
 }
 
 impl EndEntityCert<'_> {
+    // Verify an explicitly pinned server certificate without trusting it as an issuer.
+    pub fn verify_pinned_server(&self,&[u8] expected,&super::ServerName<'_> name,UnixTime time) -> Result<(),Error> {
+        policy::rv__cert_pinned_server(self.fields,entire(self.data),entire(expected),time.as_secs(),
+                                        reader(self.data),reader(expected)).map_err(failure)?;
+        self.verify_is_valid_for_subject_name(name)
+    }
+
     // Assemble borrowed views for the RustV path search. No validation
     // state, budget or successful path is cached across handshakes.
     pub fn verify_for_usage<'p>(&'p self,&[&dyn SignatureVerificationAlgorithm] algorithms,

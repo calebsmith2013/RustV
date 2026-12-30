@@ -65,3 +65,30 @@ fn _cert_usage(_Certificate cert, int depth, int now, bool required, int size,
     _cert_role(cert.extensions.basic,depth,read)?;
     _cert_purpose(cert.extensions.purposes,required,size,read,purpose)
 }
+
+// TLS 1.2 ephemeral key exchange and TLS 1.3 both require a signing key.
+// An optional X.509 KeyUsage is a DER named bit list, not a byte string.
+// Only bit zero grants digitalSignature. Reject invalid or redundant bits.
+fn _cert_signing_key(_Der usage, fn(int) -> int read) -> result<unit,_CertError> {
+    if usage.tag==0 { return ok(()); }
+    let bits = _der_one(usage.body,usage.end,3,read)?;
+    let width = bits.end-bits.body;
+    if width<2 || width>3 { return err(_CertError::BadDer); }
+    let pad = read(bits.body);
+    if pad>7 || (width==3 && pad!=7) { return err(_CertError::BadDer); }
+    let last = read(bits.end-1);
+    if (last&((1<<pad)-1))!=0 || (last&(1<<pad))==0 { return err(_CertError::BadDer); }
+    if (read(bits.body+1)&128)==0 { return err(_CertError::WrongUsage); }
+    ok(())
+}
+
+// The application trusts this exact certificate, never its public key
+// alone or any child it signs. Keep ordinary leaf policy in force. The
+// caller must also check the host name and finish the authenticated handshake.
+fn _cert_pinned_server(_Certificate cert, _Der actual, _Der expected, int now,
+                       fn(int) -> int read, fn(int) -> int pinned) -> result<unit,_CertError> {
+    if !_der_equal(actual,expected,read,pinned) { return err(_CertError::Distrusted); }
+    let server = hex"2b06010505070301";
+    _cert_usage(cert,0,now,false,8,read,|i| byte_at(server,i))?;
+    _cert_signing_key(cert.extensions.usage,read)
+}

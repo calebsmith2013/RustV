@@ -215,3 +215,37 @@ fn test_cert_proof() -> result<unit> {
         ok(())
     })
 }
+
+// A pin replaces the issuer path only. Check the whole public certificate,
+// the validation time, the leaf role and both key purpose extensions.
+fn test_cert_pin() -> result<unit> {
+    trials(|n| {
+        let peer = embed_bytes("certs/peer.der");
+        let size = bytes.len(peer);
+        let read = |i: int| byte_at(peer,i);
+        let ok(leaf) = _cert_parse(size,false,read) else { return err("pin fixture"); };
+        let image = _Der(0,0,0,size);
+        let now = 1735689600+n%315532801;
+        test.equal(_cert_pinned_server(leaf,image,image,now,read,read),ok(()));
+        test.equal(_cert_pinned_server(leaf,image,image,now,read,
+            |i| if i==n%size { byte_at(peer,i)^1 } else { byte_at(peer,i) }),err(_CertError::Distrusted));
+        test.equal(_cert_pinned_server(leaf,image,_Der(0,0,0,size-1),now,read,read),err(_CertError::Distrusted));
+        test.equal(_cert_pinned_server(leaf,image,image,1735689599,read,read),err(_CertError::Future(1735689600)));
+        test.equal(_cert_pinned_server(leaf,image,image,2051222401,read,read),err(_CertError::Expired(2051222400)));
+        let issuer = embed_bytes("certs/issuer.der");
+        let ca = |i: int| byte_at(issuer,i);
+        let ok(parent) = _cert_parse(bytes.len(issuer),false,ca) else { return err("pin issuer"); };
+        let authority = _Der(0,0,0,bytes.len(issuer));
+        test.expect(is_err(_cert_pinned_server(parent,authority,authority,now,ca,ca)),"no CA leaf");
+        test.equal(_cert_signing_key(_Der(0,0,0,0),|i| 0),ok(()));
+        for good in [hex"03020780",hex"030205a0",hex"03020081",hex"0303078880"] {
+            test.equal(_cert_signing_key(_Der(4,0,0,bytes.len(good)),|i| byte_at(good,i)),ok(()));
+        }
+        test.equal(_cert_signing_key(_Der(4,0,0,4),|i| byte_at(hex"03020520",i)),err(_CertError::WrongUsage));
+        for bad in [hex"0300",hex"030100",hex"03020880",hex"03020781",hex"03020080",
+                    hex"03020000",hex"0303068080",hex"030407808080",hex"04020780"] {
+            test.expect(is_err(_cert_signing_key(_Der(4,0,0,bytes.len(bad)),|i| byte_at(bad,i))),"DER key usage");
+        }
+        ok(())
+    })
+}

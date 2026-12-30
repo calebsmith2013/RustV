@@ -15,6 +15,13 @@ identities authenticate on every connection.
 | Resumption and retries | [Cache](session_cache.rv), [tickets](../../core/net/session_tickets.rv) and [retry policy](../../core/net/session_retry.rv) |
 | Partial reads, writes and shutdown | [Session I/O](session_io.rv) and [socket polling](../../core/net/tls_io.rv) |
 
+`Config::pinned_server` takes an independently obtained DER server
+certificate. The exact certificate replaces the issuer path. RustV checks
+the leaf role, time, key usages, distrust list and subject alternative
+name. The peer still has to prove possession of its private key. These
+connections always perform a full handshake, including after rotation.
+Update the local pin before using a replacement certificate.
+
 The RustV policy runs with bounded handshake messages and opaque keys.
 Native RustV adapters retain the socket buffers, platform verifiers,
 monotonic clock, AWS-LC handles and host ABI. The server stores opaque

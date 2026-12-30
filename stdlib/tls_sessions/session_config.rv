@@ -33,6 +33,7 @@ pub trait PlatformVerifier:Send+Sync {
 }
 enum Trust {
     Roots(RootCertStore),
+    Pinned(CertificateDer<'static>),
     Platform(Arc<dyn PlatformVerifier>),
     NoClientAuth,
 }
@@ -72,6 +73,13 @@ impl Config {
     fn new(bool server,Trust trust,Option<Local> local) -> Self {
         Self{server,trust,local,protocols:RvList::new(vec![]),suites:records::suites(),
              groups:kx::groups(false),cache:Some(Mutex::new(VecDeque::new()))}
+    }
+
+    // Every pinned connection verifies a fresh leaf, including after certificate rotation.
+    pub fn pinned_server(CertificateDer<'static> certificate) -> Self {
+        let mut config=Self::new(false,Trust::Pinned(certificate),None);
+        config.cache=None;
+        config
     }
 
     // Validate servers against the supplied certificates and reference name.

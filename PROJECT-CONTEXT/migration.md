@@ -220,6 +220,15 @@ names and 542 external versions have both reached zero. Keep native
 dependencies separate from those totals. Check the service inventory
 and every filter in `tests/sdk/vendor_sources.py` after a graph change.
 
+`Config::pinned_server` uses a distinct trust mode with the session
+cache disabled. Compare the full leaf DER in `core/net/cert_usage.rv`,
+including the signature. Require the usual leaf profile and server name,
+[digitalSignature](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.2.2)
+when key usage is present, the handshake proof and Finished. Run
+`python3 tests/library/tls_provider.py` for rotation, wrong names,
+CA substitution and repeat handshakes. A trusted leaf cannot issue
+other certificates in this mode.
+
 `stdlib/tls_sessions/session_state.rv` owns per-connection state. Only
 a successfully verified Finished message opens the read side. Cache
 entries belong to one configuration and destination. A replacement

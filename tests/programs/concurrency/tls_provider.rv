@@ -100,6 +100,22 @@ fn changes(&[u8] ca) {
         handshake(&mut c,&mut s).map(|_|c)
     };
     let ip="127.0.0.1";
+    let leaf=std::fs::read("rsa.der").unwrap();
+    let pinned=Arc::new(Config::pinned_server(leaf.clone().into()));
+    for _ in 0..2 {
+        let channel=open(&pinned,&serving,ip).unwrap();
+        assert!(!channel.negotiated().unwrap().2);
+    }
+    assert!(open(&pinned,&serving,"invalid.test").is_err());
+    assert!(open(&pinned,&server("ec"),ip).is_err());
+    // A configured CA or a copy with only its signature bytes changed
+    // must not work as a direct leaf, even if the same key signed the handshake.
+    let mut changed=leaf;
+    *changed.last_mut().unwrap()^=1;
+    for other in [ca.to_vec(),changed,Vec::new()] {
+        let wrong=Arc::new(Config::pinned_server(other.into()));
+        assert!(open(&wrong,&serving,ip).is_err());
+    }
     assert!(!open(&config,&serving,ip).unwrap().negotiated().unwrap().2);
     assert!(open(&config,&serving,ip).unwrap().negotiated().unwrap().2);
     assert!(open(&config,&serving,"invalid.test").is_err());
