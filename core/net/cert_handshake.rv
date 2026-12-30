@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// TLS signature schemes in local preference order. A single ClientHello
+// can offer both versions. Validate the actual choice after negotiation.
+fn _cert_schemes() -> list<int> {
+    [0x0503,0x0403,0x0603,0x0807,0x0806,0x0805,0x0804,
+     0x0601,0x0501,0x0401,0x0904,0x0905,0x0906]
+}
+
+// One key profile per SubjectPublicKeyInfo. Use the signature scheme of
+// each fixed-format signer and rsa_pkcs1_sha256 for rsaEncryption keys.
+// Only the latter can choose from several algorithms when signing.
+fn _cert_key(int version, int scheme) -> option<int> {
+    if version!=0x0303 && version!=0x0304 { return none(); }
+    match scheme {
+        0x0403 | 0x0503 | 0x0603 | 0x0807 { some(scheme) }
+        0x0804 | 0x0805 | 0x0806 { some(0x0401) }
+        0x0401 | 0x0501 | 0x0601 { if version==0x0303 { some(0x0401) } else { none() } }
+        0x0904 | 0x0905 | 0x0906 { if version==0x0304 { some(scheme) } else { none() } }
+        _ { none() }
+    }
+}
+
+// Family 1 and 3 restrict ServerKeyExchange to the suite's RSA or
+// ECDSA family (also Ed25519 per RFC 8422). Use zero for client auth
+// and TLS 1.3. TLS 1.2 peers may use another curve with the same hash.
+fn _cert_scheme(int version, int family, int scheme, int key, bool signing) -> bool {
+    let expected=match _cert_key(version,scheme) {
+        some(profile) { profile }
+        none() { return false; }
+    };
+    let rsa=expected==0x0401;
+    if family!=0 && (version!=0x0303 || family!=(if rsa { 1 } else { 3 })) { return false; }
+    if key==expected { return true; }
+    if version!=0x0303 || signing || (expected&255)!=3 { return false; }
+    key==0x0403 || key==0x0503 || key==0x0603
+}
+
+// Prefer PSS even when a peer lists an older RSA format first.
+fn _cert_choose(int version, int family, int key, fn(int) -> bool offered) -> option<int> {
+    for scheme in _cert_schemes() {
+        if _cert_scheme(version,family,scheme,key,true) && offered(scheme) { return some(scheme); }
+    }
+    none()
+}
+
+// RFC 8446 section 4.4.3. The separator and role string are part of
+// the signed input. Only the supported transcript hash sizes are valid.
+fn _cert_proof(bool server, int size, fn(int) -> int digest) -> option<list<int>> {
+    if size!=32 && size!=48 { return none(); }
+    let label=if server { b"TLS 1.3, server CertificateVerify" } else { b"TLS 1.3, client CertificateVerify" };
+    let mut message=list<int>();
+    for i in 0..64 { push(message,32); }
+    for i in 0..33 { push(message,byte_at(label,i)); }
+    push(message,0);
+    for i in 0..size { push(message,digest(i)); }
+    some(message)
+}
+
+// TLS 1.2 signs both randoms followed by the exact encoded ECDHE
+// parameters. Retain their named group, length byte and original point.
+fn _cert_parameters(fn(int) -> int client, fn(int) -> int server, int size, fn(int) -> int params)
+        -> option<list<int>> {
+    if size<5 || size>259 || params(0)!=3 || params(3)!=size-4 { return none(); }
+    let mut message=list<int>();
+    for i in 0..32 { push(message,client(i)); }
+    for i in 0..32 { push(message,server(i)); }
+    for i in 0..size { push(message,params(i)); }
+    some(message)
+}

@@ -6,7 +6,7 @@ use super::{contents,encoded,reader,failure,policy,Error,SignatureVerificationAl
 use policy::{rv__CertSigned as Signed,rv__Profile as Choice};
 
 // Retain only the algorithm and key fields from a checked SPKI value.
-fn public_key(&[u8] spki) -> Result<(&[u8],&[u8]),Error> {
+pub(super) fn public_key(&[u8] spki) -> Result<(&[u8],&[u8]),Error> {
     let (id,public)=policy::rv__cert_spki(0,spki.len() as u64,reader(spki)).map_err(failure)?;
     Ok((contents(spki,id),contents(spki,public)))
 }

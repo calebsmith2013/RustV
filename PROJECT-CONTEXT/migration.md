@@ -230,6 +230,11 @@ Keep the constructor constant for static input.
 The [certificate adapter](../stdlib/certificate_checks/README.md) supplies
 `rustls-webpki` locally. That also removes the optional `ring` branch from
 the workspace lock. The SDK still needs `rustls` and native libraries.
+`core/net/cert_handshake.rv` defines the signature policy. Check that a
+local key matches the certificate before publishing an identity. Pass
+the TLS 1.2 suite family for server signatures and zero for client
+authentication and TLS 1.3. Check the peer's chosen scheme against the
+actual offer in the session as well. Rustls still drives live sessions.
 In `core/net/cert_*.rv` use checked offsets into the original signed bytes.
 Only application anchors can terminate a path. Share the path, signature
 and name comparison budgets across all branches. Keep DNS, IP and URI

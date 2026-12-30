@@ -19,6 +19,9 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 [`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`tls_material.rv`](tls_material.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
+[Handshake authentication](cert_handshake.rv) selects compatible keys
+and constructs the signed input for each peer role.
+
 [Traffic key schedules](tls_keys.rv) work with opaque provider handles
 for the TLS 1.2 PRF and TLS 1.3 HKDF.
 

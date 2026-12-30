@@ -12,6 +12,48 @@ static REVOKED:&[u8]=include_bytes!("revoked.der");
 static MESSAGE:&[u8]=b"certificate fixture";
 static SIGNATURE:&[u8]=include_bytes!("message.sig");
 
+// Generate a disposable Ed25519 signing identity from trial input.
+// Replacing public bytes in the fixture tests key binding separately
+// from certification. Its issuer's old signature is no longer valid.
+fn authentication(&EndEntityCert<'_> leaf,usize index) {
+    use ::aws_lc_rs::signature::{Ed25519KeyPair,KeyPair};
+    use pki_types::{PrivateKeyDer,PrivatePkcs8KeyDer};
+    use handshake::{Identity,parameters,proof,schemes,verify};
+    let (v12,v13,ed)=(0x0303,0x0304,0x0807);
+    verify(leaf,v12,3,ed,MESSAGE,SIGNATURE).unwrap();
+    assert!(verify(leaf,v12,1,ed,MESSAGE,SIGNATURE).is_err());
+    let mut data=vec![48,46,2,1,0,48,5,6,3,43,101,112,4,34,4,32];
+    data.extend((0..32).map(|i|(index as u8).wrapping_add(i)));
+    let pair=Ed25519KeyPair::from_pkcs8_maybe_unchecked(&data).unwrap();
+    let key=PrivateKeyDer::from(PrivatePkcs8KeyDer::from(data.as_slice()));
+    let mut peer=PEER.to_vec();
+    let (_,old)=signatures::public_key(leaf.spki()).unwrap();
+    let at=peer.windows(old.len()).position(|bytes|bytes==old).unwrap();
+    peer[at..at+old.len()].copy_from_slice(pair.public_key().as_ref());
+    let cert=CertificateDer::from(peer);
+    assert!(Identity::new(&leaf.der(),&key).is_err());
+    let invalid=PrivateKeyDer::from(PrivatePkcs8KeyDer::from(&data[..index%data.len()]));
+    assert!(Identity::new(&cert,&invalid).is_err());
+    let signer=Identity::new(&cert,&key).unwrap();
+    let parsed=EndEntityCert::try_from(&cert).unwrap();
+    assert_eq!(signer.choose(v13,0,&schemes()),Some(ed));
+    assert!(signer.choose(v13,0,&[0x0403]).is_none());
+    assert!(signer.sign(v13,0,0x0403,MESSAGE).is_err());
+    let digest=vec![index as u8;if index%2==0 {32} else {48}];
+    let client=proof(false,&digest).unwrap();
+    let server=proof(true,&digest).unwrap();
+    for (a,b) in [(&client,&server),(&server,&client)] {
+        let signature=signer.sign(v13,0,ed,a).unwrap();
+        verify(&parsed,v13,0,ed,a,&signature).unwrap();
+        assert!(verify(&parsed,v13,0,ed,b,&signature).is_err());
+    }
+    let args=parameters(&[5;32],&[9;32],&[3,0,29,32].into_iter().chain([index as u8;32])
+        .collect::<Vec<_>>()).unwrap();
+    let signature=signer.sign(v12,3,ed,&args).unwrap();
+    verify(&parsed,v12,3,ed,&args,&signature).unwrap();
+    assert!(verify(&parsed,v12,3,ed,&args[1..],&signature).is_err());
+}
+
 // Validate the typed DNS and IP paths and inspect the raw key separately.
 fn identities_and_keys(&EndEntityCert<'_> leaf,usize index) {
     for name in ["example.test","a.EXAMPLE.test.","192.0.2.42"] {
@@ -118,6 +160,7 @@ pub async fn rv_certificate_trial(int n) -> result<(),text> {
     assert_eq!(invalid.verify_for_usage(keys,&roots,&peers,now,usage,None,None).unwrap_err(),
                Error::InvalidSignatureForPublicKey);
     identities_and_keys(&leaf,index);
+    authentication(&leaf,index);
     check_lists(&leaf,&roots,&peers,now,index);
     ok(())
 }

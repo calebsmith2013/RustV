@@ -172,3 +172,7 @@ pub static ALL_VERIFICATION_ALGS: &[&dyn SignatureVerificationAlgorithm] = &[
     aws_lc_rs::ML_DSA_65,
     aws_lc_rs::ML_DSA_87,
 ];
+
+pub mod handshake {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/certificate_handshake.rs"));
+}

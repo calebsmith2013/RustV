@@ -260,6 +260,10 @@ the separately pinned upstream derive and JSON implementation.
 Run `python3 tools/contracts.py stdlib.cert_policy stdlib.certificate_checks --stage 2 --sdk-coverage`.
 The first suite measures RustV policy functions. The second compiles the
 borrowed interface with unsafe code forbidden and uses real AWS-LC signatures.
+Check role separation, version and curve restrictions and reject mismatched
+keys. `tests/contracts/certificate_device.rv` changes the leaf public key
+only to exercise signing with temporary test material. Keep it separate
+from the unmodified chain used for trust checks.
 The public DER files under `tests/contracts/stdlib/certs/` contain no keys
 for signing. At Unix time 1767225600, check the server at `example.test`
 using `root.der`, `issuer.der` and `peer.der`. `clear.der` allows the leaf.

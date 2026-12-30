@@ -1,0 +1,112 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Import a key against the expected leaf profile. Retain only a checked
+// provider handle. No private component crosses into the RustV policy.
+use super::{policy,profile,EndEntityCert};
+use ::aws_lc_rs::{rand::SystemRandom,signature::*,error::KeyRejected};
+use pki_types::{CertificateDer,PrivateKeyDer};
+
+enum Key {
+    Rsa(RsaKeyPair),
+    Ec(EcdsaKeyPair),
+    Ed(Ed25519KeyPair),
+    Ml(PqdsaKeyPair),
+}
+
+pub struct Identity {
+    id:u64,
+    key:Key,
+}
+
+impl Key {
+    // Each DER format has a dedicated parser and one expected key type.
+    fn load(u64 id,&PrivateKeyDer<'_> key) -> Result<Self,KeyRejected> {
+        let bytes=key.secret_der();
+        use PrivateKeyDer::*;
+        Ok(match (id,key) {
+            (0x0401,Pkcs1(_))=>Self::Rsa(RsaKeyPair::from_der(bytes)?),
+            (0x0401,Pkcs8(_))=>Self::Rsa(RsaKeyPair::from_pkcs8(bytes)?),
+            (0x0403|0x0503|0x0603,Pkcs8(_)|Sec1(_))=>{
+                let alg=match id {
+                    0x0403=>&ECDSA_P256_SHA256_ASN1_SIGNING,
+                    0x0503=>&ECDSA_P384_SHA384_ASN1_SIGNING,
+                    _=>&ECDSA_P521_SHA512_ASN1_SIGNING,
+                };
+                Self::Ec(if matches!(key,Sec1(_)) {
+                    EcdsaKeyPair::from_private_key_der(alg,bytes)?
+                } else {
+                    EcdsaKeyPair::from_pkcs8(alg,bytes)?
+                })
+            }
+            (0x0807,Pkcs8(_))=>Self::Ed(Ed25519KeyPair::from_pkcs8_maybe_unchecked(bytes)?),
+            (0x0904,Pkcs8(_))=>Self::Ml(PqdsaKeyPair::from_pkcs8(&ML_DSA_44_SIGNING,bytes)?),
+            (0x0905,Pkcs8(_))=>Self::Ml(PqdsaKeyPair::from_pkcs8(&ML_DSA_65_SIGNING,bytes)?),
+            (0x0906,Pkcs8(_))=>Self::Ml(PqdsaKeyPair::from_pkcs8(&ML_DSA_87_SIGNING,bytes)?),
+            _=>return Err(KeyRejected),
+        })
+    }
+
+    // Compare public bits in the same format as the certificate BIT STRING.
+    fn public(&self) -> &[u8] {
+        match self {
+            Self::Rsa(v)=>v.public_key(),
+            Self::Ec(v)=>v.public_key(),
+            Self::Ed(v)=>v.public_key(),
+            Self::Ml(v)=>v.public_key(),
+        }.as_ref()
+    }
+
+    // Pass the selected encoding and digest to the provider together.
+    fn sign(&self,u16 scheme,&[u8] msg) -> Result<Vec<u8>,KeyRejected> {
+        let rng=SystemRandom::new();
+        match self {
+            Self::Rsa(pair)=>{
+                let alg=match scheme {
+                    0x0804=>&RSA_PSS_SHA256,
+                    0x0805=>&RSA_PSS_SHA384,
+                    0x0806=>&RSA_PSS_SHA512,
+                    0x0401=>&RSA_PKCS1_SHA256,
+                    0x0501=>&RSA_PKCS1_SHA384,
+                    0x0601=>&RSA_PKCS1_SHA512,
+                    _=>return Err(KeyRejected),
+                };
+                let mut out=vec![0;pair.public_modulus_len()];
+                pair.sign(alg,&rng,msg,&mut out).map_err(|_|KeyRejected)?;
+                Ok(out)
+            }
+            Self::Ec(pair)=>Ok(pair.sign(&rng,msg).map_err(|_|KeyRejected)?.as_ref().to_vec()),
+            Self::Ed(pair)=>Ok(pair.sign(msg).as_ref().to_vec()),
+            Self::Ml(pair)=>{
+                let mut out=vec![0;pair.algorithm().signature_len()];
+                let written=pair.sign(msg,&mut out).map_err(|_|KeyRejected)?;
+                if written!=out.len() { return Err(KeyRejected); }
+                Ok(out)
+            }
+        }
+    }
+}
+
+impl Identity {
+    // Reject a mismatched key at configuration time, before any handshake.
+    pub fn new(&CertificateDer<'_> cert,&PrivateKeyDer<'_> key) -> Result<Self,KeyRejected> {
+        let leaf=EndEntityCert::try_from(cert).map_err(|_|KeyRejected)?;
+        let (id,bits)=profile(leaf.spki()).map_err(|_|KeyRejected)?;
+        let key=Key::load(id,key)?;
+        if key.public()!=bits { return Err(KeyRejected); }
+        Ok(Self{id,key})
+    }
+
+    // Choose only from the schemes offered by this peer.
+    pub fn choose(&self,u16 version,u8 family,&[u16] offered) -> Option<u16> {
+        policy::rv__cert_choose(version.into(),family.into(),self.id,|s|offered.contains(&(s as u16)))
+            .map(|s|s as u16)
+    }
+
+    // Recheck the choice even when a caller supplies a scheme directly.
+    pub fn sign(&self,u16 version,u8 family,u16 scheme,&[u8] message) -> Result<Vec<u8>,KeyRejected> {
+        if !policy::rv__cert_scheme(version.into(),family.into(),scheme.into(),self.id,true) {
+            return Err(KeyRejected);
+        }
+        self.key.sign(scheme,message)
+    }
+}
