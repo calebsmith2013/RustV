@@ -103,6 +103,32 @@ fn hpke() {
     }
 }
 
+// Connect independently implemented senders and receivers in both
+// directions, binding each role to the same ordered IANA profile.
+fn interoperate() {
+    use ::aws_lc_rs::hpke as local;
+    use rustls::crypto::hpke as reference;
+    let other=aws_lc_rs::hpke::ALL_SUPPORTED_SUITES;
+    assert_eq!(local::ALL_SUPPORTED_SUITES.len(),other.len());
+    for (local,peer) in local::ALL_SUPPORTED_SUITES.iter().zip(other) {
+        assert_eq!(format!("{:?}",local.suite()),format!("{:?}",peer.suite()));
+        let (public,key)=local.generate_key_pair().unwrap();
+        let (enc,mut seal)=peer.setup_sealer(b"peer",&reference::HpkePublicKey(public.0)).unwrap();
+        let mut open=local.setup_opener(&local::EncapsulatedSecret(enc.0),b"peer",&key).unwrap();
+        let (public,key)=peer.generate_key_pair().unwrap();
+        let (enc,mut send)=local.setup_sealer(b"local",&local::HpkePublicKey(public.0)).unwrap();
+        let mut receive=peer.setup_opener(&reference::EncapsulatedSecret(enc.0),b"local",&key).unwrap();
+        for i in 0..=256 {
+            let plain=vec![i as u8;i];
+            let aad=(i as u32).to_be_bytes();
+            let a=seal.seal(&aad,&plain).unwrap();
+            let b=send.seal(&aad,&plain).unwrap();
+            assert!(open.open(&aad,&a).unwrap()==plain);
+            assert!(receive.open(&aad,&b).unwrap()==plain);
+        }
+    }
+}
+
 // The peer helper creates a local CA and independent RSA and ECDSA identities.
 fn main() {
     let ca = std::fs::read("ca.der").unwrap();
@@ -112,5 +138,6 @@ fn main() {
         assert_eq!(handshakes(&ca,&cert,&key,kind),66);
     }
     hpke();
-    println!("132 TLS handshakes and 12 HPKE suites passed");
+    interoperate();
+    println!("132 TLS handshakes, 12 HPKE suites and 6168 cross-provider messages passed");
 }

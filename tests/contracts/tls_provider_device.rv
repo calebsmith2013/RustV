@@ -85,12 +85,45 @@ fn exchange(usize index) {
     assert!(a.as_ref()==b.as_ref());
 }
 
+// Exercise each profile, both role APIs and the sequence number rules.
+// An altered message must not consume the next valid inbound position.
+fn hpke_roundtrip(&[u8] data,usize index) {
+    use hpke::*;
+    let suite=ALL_SUPPORTED_SUITES[index%12];
+    assert_eq!(ALL_SUPPORTED_SUITES.len(),12);
+    assert!(!suite.fips());
+    let (public,private)=suite.generate_key_pair().unwrap();
+    let imported=HpkePrivateKey::from(private.secret_bytes().to_vec());
+    let (enc,mut sender)=suite.setup_sealer(b"test",&public).unwrap();
+    let mut receiver=suite.setup_opener(&enc,b"test",&imported).unwrap();
+    assert_eq!(format!("{sender:?}"),"HPKE context");
+    assert_eq!(format!("{receiver:?}"),"HPKE context");
+    for plain in [b"".as_slice(),data,b"next record"] {
+        let msg=sender.seal(b"header",plain).unwrap();
+        assert_eq!(msg.len(),plain.len()+16);
+        assert!(receiver.open(b"other",&msg).is_err());
+        assert!(receiver.open(b"header",&msg[..15]).is_err());
+        assert!(receiver.open(b"header",&msg).unwrap()==plain);
+        assert!(receiver.open(b"header",&msg).is_err());
+    }
+    let (single,ciphertext)=suite.seal(b"one",data,data,&public).unwrap();
+    assert!(suite.open(&single,b"two",data,&ciphertext,&private).is_err());
+    assert!(suite.open(&single,b"one",data,&ciphertext,&private).unwrap()==data);
+    let mut short=public.clone();
+    short.0.pop();
+    assert!(suite.setup_sealer(b"test",&short).is_err());
+    let mut invalid=enc;
+    invalid.0.clear();
+    assert!(suite.setup_opener(&invalid,b"test",&private).is_err());
+}
+
 // Keep the expensive key creation separate from input-dependent verification.
 pub async fn rv_provider_trial(int n) -> result<(),text> {
     let index = n as usize;
     let bytes:Vec<u8> = (0..index%503).map(|i| (i^index) as u8).collect();
     material(&bytes,index);
     exchange(index);
+    hpke_roundtrip(&bytes,index);
     records(&bytes,index);
     signatures(&bytes,index);
     ok(())

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 9180 base mode. The provider owns every secret buffer. The schedule
+// below only sees opaque handles and the public suite and label encodings.
+copy struct _HpkeProfile(int kem, int kdf, int aead, int digest, int key, int public_size);
+
+// Each of the four DHKEMs has one associated hash. The SDK uses the same
+// hash for its application key schedule and a full 128-bit tag.
+fn _hpke_profile(int kem, int aead) -> option<_HpkeProfile> {
+    let (kdf,digest,width) = match kem {
+        16 { (1,32,65) }
+        17 { (2,48,97) }
+        18 { (3,64,133) }
+        32 { (1,32,32) }
+        _ { return none(); }
+    };
+    let key = match aead {
+        1 { 16 }
+        2 | 3 { 32 }
+        _ { return none(); }
+    };
+    some(_HpkeProfile(kem,kdf,aead,digest,key,width))
+}
+
+// DHKEM uses uncompressed SEC1 public points. X25519 uses a raw string.
+fn _hpke_public(_HpkeProfile suite, int size, int first) -> bool {
+    size==suite.public_size && (suite.kem==32 || first==4)
+}
+
+// LabeledExtract omits the length. LabeledExpand starts with the desired
+// output length in two octets. All supported IDs and lengths fit in one.
+fn _hpke_header(_HpkeProfile suite, bool kem, int length) -> list<int> {
+    let mut prefix = list<int>();
+    if length!=0 { push(prefix,0); push(prefix,length); }
+    for i in 0..7 { push(prefix,byte_at(b"HPKE-v1",i)); }
+    if kem {
+        for i in 0..3 { push(prefix,byte_at(b"KEM",i)); }
+    } else {
+        for i in 0..4 { push(prefix,byte_at(b"HPKE",i)); }
+    }
+    push(prefix,0);
+    push(prefix,suite.kem);
+    if !kem {
+        push(prefix,0);
+        push(prefix,suite.kdf);
+        push(prefix,0);
+        push(prefix,suite.aead);
+    }
+    prefix
+}
+
+// Both roles bind the exact encapsulation first and the recipient's
+// serialized public key second. Mode zero uses an empty PSK and PSK id.
+fn _hpke_schedule<T>(_HpkeProfile suite, T dh, T enc, T recipient, T info,
+                     fn(bytes) -> T constant,
+                     fn(T,list<int>,bytes,T) -> option<T> extract,
+                     fn(T,list<int>,bytes,list<T>,int) -> option<T> expand) -> option<(T,T)> {
+    let empty = constant(b"");
+    let seed = extract(empty,_hpke_header(suite,true,0),b"eae_prk",dh)?;
+    let shared = expand(seed,_hpke_header(suite,true,suite.digest),b"shared_secret",
+                        [enc,recipient],suite.digest)?;
+    let header = _hpke_header(suite,false,0);
+    let psk_id = extract(empty,header,b"psk_id_hash",empty)?;
+    let info_id = extract(empty,header,b"info_hash",info)?;
+    let secret = extract(shared,header,b"secret",empty)?;
+    let context = [constant(hex"00"),psk_id,info_id];
+    let key = expand(secret,_hpke_header(suite,false,suite.key),b"key",context,suite.key)?;
+    let nonce = expand(secret,_hpke_header(suite,false,12),b"base_nonce",context,12)?;
+    some((key,nonce))
+}
+
+// Refuse a new operation before exhausting the 32-bit sequence space.
+// A sender reserves its position before sealing. A receiver advances
+// only after authenticating the message.
+fn _hpke_position(int sequence) -> option<(int,int,int,int)> {
+    if sequence>=0xffffffff { return none(); }
+    some((sequence>>24,(sequence>>16)&255,(sequence>>8)&255,sequence&255))
+}

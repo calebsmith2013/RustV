@@ -1,0 +1,126 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 9180 base-mode provider for the SDK's TLS interface.
+use super::{aead,agreement,hkdf,policy,Unspecified,Zeroizing};
+use std::{fmt,sync::Arc};
+
+#[allow(non_camel_case_types)]
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+#[repr(u16)]
+pub enum HpkeKem {
+    DHKEM_P256_HKDF_SHA256=16, DHKEM_P384_HKDF_SHA384=17,
+    DHKEM_P521_HKDF_SHA512=18, DHKEM_X25519_HKDF_SHA256=32,
+}
+#[allow(non_camel_case_types)]
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+#[repr(u16)]
+pub enum HpkeKdf { HKDF_SHA256=1, HKDF_SHA384=2, HKDF_SHA512=3 }
+#[allow(non_camel_case_types)]
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+#[repr(u16)]
+pub enum HpkeAead { AES_128_GCM=1, AES_256_GCM=2, CHACHA20_POLY_1305=3 }
+
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+pub struct HpkeSymmetricCipherSuite { pub kdf_id:HpkeKdf, pub aead_id:HpkeAead }
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+pub struct HpkeSuite { pub kem:HpkeKem, pub sym:HpkeSymmetricCipherSuite }
+
+#[derive(Debug,Clone)]
+pub struct HpkePublicKey(pub Vec<u8>);
+#[derive(Debug)]
+pub struct EncapsulatedSecret(pub Vec<u8>);
+pub struct HpkePrivateKey(Zeroizing<Vec<u8>>);
+pub struct HpkeKeyPair {
+    pub public_key:HpkePublicKey,
+    pub private_key:HpkePrivateKey,
+}
+
+impl HpkePrivateKey {
+    // Expose the private encoding only on explicit request.
+    pub fn secret_bytes(&self) -> &[u8] { &self.0 }
+}
+impl From<Vec<u8>> for HpkePrivateKey {
+    // Adopt the buffer and erase its entire capacity on release.
+    fn from(Vec<u8> bytes) -> Self { Self(Zeroizing::new(bytes)) }
+}
+
+pub trait HpkeSealer:fmt::Debug+Send+Sync {
+    // Seal exactly one message at the current sequence position.
+    fn seal(&mut self,&[u8] aad,&[u8] plaintext) -> Result<Vec<u8>,Unspecified>;
+}
+pub trait HpkeOpener:fmt::Debug+Send+Sync {
+    // Authenticate the associated data before publishing any plaintext.
+    fn open(&mut self,&[u8] aad,&[u8] ciphertext) -> Result<Vec<u8>,Unspecified>;
+}
+pub trait Hpke:fmt::Debug+Send+Sync {
+    // Generate a recipient key in the suite's own group.
+    fn generate_key_pair(&self) -> Result<(HpkePublicKey,HpkePrivateKey),Unspecified>;
+    // Select a fresh ephemeral key and derive the sender state.
+    fn setup_sealer(&self,&[u8] info,&HpkePublicKey public)
+            -> Result<(EncapsulatedSecret,Box<dyn HpkeSealer>),Unspecified>;
+    // Bind the same transcript with the recipient key.
+    fn setup_opener(&self,&EncapsulatedSecret enc,&[u8] info,&HpkePrivateKey private)
+            -> Result<Box<dyn HpkeOpener>,Unspecified>;
+    // Return the IANA identifiers in use for this suite.
+    fn suite(&self) -> HpkeSuite;
+
+    // Mainline AWS-LC is the only SDK profile.
+    fn fips(&self) -> bool { false }
+
+    // Single-message API with a fresh encapsulation on every call.
+    fn seal(&self,&[u8] info,&[u8] aad,&[u8] plaintext,&HpkePublicKey public)
+            -> Result<(EncapsulatedSecret,Vec<u8>),Unspecified> {
+        let (enc,mut sender)=self.setup_sealer(info,public)?;
+        Ok((enc,sender.seal(aad,plaintext)?))
+    }
+
+    // Single-message API indexed from zero.
+    fn open(&self,&EncapsulatedSecret enc,&[u8] info,&[u8] aad,&[u8] ciphertext,&HpkePrivateKey private)
+            -> Result<Vec<u8>,Unspecified> {
+        self.setup_opener(enc,info,private)?.open(aad,ciphertext)
+    }
+}
+
+#[derive(Debug)]
+struct Profile(HpkeKem,HpkeAead);
+pub static DH_KEM_P256_HKDF_SHA256_AES_128: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_P256_HKDF_SHA256,HpkeAead::AES_128_GCM);
+pub static DH_KEM_P256_HKDF_SHA256_AES_256: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_P256_HKDF_SHA256,HpkeAead::AES_256_GCM);
+pub static DH_KEM_P256_HKDF_SHA256_CHACHA20_POLY1305: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_P256_HKDF_SHA256,HpkeAead::CHACHA20_POLY_1305);
+pub static DH_KEM_P384_HKDF_SHA384_AES_128: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_P384_HKDF_SHA384,HpkeAead::AES_128_GCM);
+pub static DH_KEM_P384_HKDF_SHA384_AES_256: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_P384_HKDF_SHA384,HpkeAead::AES_256_GCM);
+pub static DH_KEM_P384_HKDF_SHA384_CHACHA20_POLY1305: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_P384_HKDF_SHA384,HpkeAead::CHACHA20_POLY_1305);
+pub static DH_KEM_P521_HKDF_SHA512_AES_128: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_P521_HKDF_SHA512,HpkeAead::AES_128_GCM);
+pub static DH_KEM_P521_HKDF_SHA512_AES_256: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_P521_HKDF_SHA512,HpkeAead::AES_256_GCM);
+pub static DH_KEM_P521_HKDF_SHA512_CHACHA20_POLY1305: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_P521_HKDF_SHA512,HpkeAead::CHACHA20_POLY_1305);
+pub static DH_KEM_X25519_HKDF_SHA256_AES_128: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_X25519_HKDF_SHA256,HpkeAead::AES_128_GCM);
+pub static DH_KEM_X25519_HKDF_SHA256_AES_256: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_X25519_HKDF_SHA256,HpkeAead::AES_256_GCM);
+pub static DH_KEM_X25519_HKDF_SHA256_CHACHA20_POLY1305: &dyn Hpke =
+    &Profile(HpkeKem::DHKEM_X25519_HKDF_SHA256,HpkeAead::CHACHA20_POLY_1305);
+
+pub static ALL_SUPPORTED_SUITES:&[&dyn Hpke]=&[
+    DH_KEM_P256_HKDF_SHA256_AES_128,
+    DH_KEM_P256_HKDF_SHA256_AES_256,
+    DH_KEM_P256_HKDF_SHA256_CHACHA20_POLY1305,
+    DH_KEM_P384_HKDF_SHA384_AES_128,
+    DH_KEM_P384_HKDF_SHA384_AES_256,
+    DH_KEM_P384_HKDF_SHA384_CHACHA20_POLY1305,
+    DH_KEM_P521_HKDF_SHA512_AES_128,
+    DH_KEM_P521_HKDF_SHA512_AES_256,
+    DH_KEM_P521_HKDF_SHA512_CHACHA20_POLY1305,
+    DH_KEM_X25519_HKDF_SHA256_AES_128,
+    DH_KEM_X25519_HKDF_SHA256_AES_256,
+    DH_KEM_X25519_HKDF_SHA256_CHACHA20_POLY1305,
+];
+include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_hpke_schedule.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_hpke_context.rs"));

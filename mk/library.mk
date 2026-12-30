@@ -590,7 +590,8 @@ CERT_POLICY := core/time/civil_calendar.rv $(sort $(wildcard core/net/cert_*.rv)
 build/cert_policy.rs: $(CERT_POLICY) core/net/distrusted_spki.bin build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(CERT_POLICY))
 
-build/tls_material.rs: core/net/tls_material.rv build/rustv0 $(GENERATOR_RULES)
+TLS_MATERIAL := core/net/tls_material.rv core/net/hpke_schedule.rv
+build/tls_material.rs: $(TLS_MATERIAL) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
 TLS_IO_SOURCES := core/net/tls_io.rv core/net/web_roots.rv core/net/trust_paths.rv

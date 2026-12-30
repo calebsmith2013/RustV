@@ -307,7 +307,7 @@ def source_inputs():
                 assert sources == [ROOT / f"stdlib/certificate_checks/{stem}.rv"]
             if name == "tls_material":
                 assert options == ("emit-sync", "--inline")
-                assert sources == [ROOT / "core/net/tls_material.rv"]
+                assert sources == [ROOT / "core/net/tls_material.rv", ROOT / "core/net/hpke_schedule.rv"]
             if name == "aws-lc-rs" or name.startswith("provider_"):
                 assert options == ("project", "lower")
                 stem = "lib" if name == "aws-lc-rs" else name

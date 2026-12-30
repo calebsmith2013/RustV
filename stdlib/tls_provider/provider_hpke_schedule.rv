@@ -1,0 +1,80 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A schedule can clone an opaque handle but never the secret it represents.
+// Input views expire before the agreement callback returns.
+#[derive(Clone)]
+enum Material<'a> {
+    Borrowed(&'a [u8]),
+    Constant(Arc<[u8]>),
+    Secret(Arc<Zeroizing<Vec<u8>>>),
+}
+impl AsRef<[u8]> for Material<'_> {
+    // Borrow only while calling a provider operation.
+    fn as_ref(&self) -> &[u8] {
+        match self { Self::Borrowed(v)=>v, Self::Constant(v)=>v, Self::Secret(v)=>v }
+    }
+}
+struct Output(usize);
+impl hkdf::KeyType for Output {
+    // The RustV profile selects the requested key, nonce or digest size.
+    fn len(&self) -> usize { self.0 }
+}
+impl Profile {
+    // Select matching native key generation and public point decoding.
+    fn group(&self) -> &'static agreement::Algorithm {
+        match self.0 {
+            HpkeKem::DHKEM_P256_HKDF_SHA256=>&agreement::ECDH_P256,
+            HpkeKem::DHKEM_P384_HKDF_SHA384=>&agreement::ECDH_P384,
+            HpkeKem::DHKEM_P521_HKDF_SHA512=>&agreement::ECDH_P521,
+            HpkeKem::DHKEM_X25519_HKDF_SHA256=>&agreement::X25519,
+        }
+    }
+
+    // Resolve the public suite once for a handshake.
+    fn profile(&self) -> policy::rv__HpkeProfile {
+        policy::rv__hpke_profile(self.0 as u64,self.1 as u64).expect("supported HPKE suite")
+    }
+
+    // A compressed point cannot stand in for an RFC 9180 public key.
+    fn validate(&self,&[u8] bytes) -> Result<(),Unspecified> {
+        let first=bytes.first().ok_or(Unspecified)?;
+        if policy::rv__hpke_public(self.profile(),bytes.len() as u64,*first as u64) {
+            Ok(())
+        } else { Err(Unspecified) }
+    }
+
+    // Run the same RustV schedule on each side. The provider wipes
+    // temporary key material if a later step fails.
+    fn channel(&self,&[u8] dh,&[u8] enc,&[u8] recipient,&[u8] info) -> Result<Channel,Unspecified> {
+        use Material::{Borrowed,Constant,Secret};
+        let hash=match self.suite().sym.kdf_id {
+            HpkeKdf::HKDF_SHA256=>hkdf::HKDF_SHA256,
+            HpkeKdf::HKDF_SHA384=>hkdf::HKDF_SHA384,
+            HpkeKdf::HKDF_SHA512=>hkdf::HKDF_SHA512,
+        };
+        let algorithm=match self.1 {
+            HpkeAead::AES_128_GCM=>&aead::AES_128_GCM,
+            HpkeAead::AES_256_GCM=>&aead::AES_256_GCM,
+            HpkeAead::CHACHA20_POLY_1305=>&aead::CHACHA20_POLY1305,
+        };
+        let (key,nonce)=policy::rv__hpke_schedule(self.profile(),Borrowed(dh),Borrowed(enc),
+            Borrowed(recipient),Borrowed(info),Constant,|salt,prefix,label,input| {
+                let header:Vec<u8>=prefix.into_vec().into_iter().map(|v|v as u8).collect();
+                let ikm=super::flatten(&[&header,&label,input.as_ref()]).ok()?;
+                let prk=hkdf::Salt::new(hash,salt.as_ref()).extract(&ikm);
+                Some(Secret(Arc::new(prk.into_material())))
+            },|seed,prefix,label,pieces,width| {
+                let header:Vec<u8>=prefix.into_vec().into_iter().map(|v|v as u8).collect();
+                let pieces=pieces.into_vec();
+                let mut info=vec![header.as_slice(),label.as_ref()];
+                info.extend(pieces.iter().map(AsRef::as_ref));
+                let prk=hkdf::Prk::new_less_safe(hash,seed.as_ref());
+                let mut out=Zeroizing::new(vec![0;width as usize]);
+                prk.expand(&info,Output(out.len())).ok()?.fill(&mut out).ok()?;
+                Some(Secret(Arc::new(out)))
+            }).ok_or(Unspecified)?;
+        let key=aead::UnboundKey::new(algorithm,key.as_ref())?;
+        let base=nonce.as_ref().try_into().map_err(|_|Unspecified)?;
+        Ok(Channel{key:aead::LessSafeKey::new(key),base:Zeroizing::new(base),sequence:0})
+    }
+}

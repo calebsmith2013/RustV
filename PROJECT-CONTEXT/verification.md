@@ -287,6 +287,10 @@ SDK's AWS-LC and zeroize libraries. Run `python3 tests/library/tls_provider.py`
 for TLS 1.2 and 1.3, full and resumed sessions, and the HPKE suites. Keep
 `python3 tests/library/tls_client.py` for independent OpenSSL peers.
 Both integration checks need the OpenSSL CLI to create local identities.
+The provider check also exchanges 257 messages in each direction per
+HPKE suite across the RustV and Rustls implementations. The trial adapter
+covers one-shot calls, input validation and authentication failures
+independently of the external TLS package.
 
 Run `make check-task-host` for the host and task pool integration tests.
 Run `python3 tools/contracts.py stdlib.shared_dispatch stdlib.shared_signals stdlib.shared_stream stdlib.shared_runtime --stage 2 --sdk-coverage`

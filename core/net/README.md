@@ -19,6 +19,9 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 [`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`tls_material.rv`](tls_material.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
+The [HPKE schedule](hpke_schedule.rv) coordinates the
+[TLS provider](../../stdlib/tls_provider/README.md) with opaque secret handles.
+
 The [certificate verifier](../../stdlib/certificate_checks/README.md) uses
 the [DER reader](cert_der.rv), [fields](cert_fields.rv), [UTC dates](cert_time.rv),
 [identities](cert_names.rv), [constraints](cert_constraints.rv), [usage](cert_usage.rv),

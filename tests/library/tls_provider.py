@@ -45,6 +45,7 @@ def check(work):
     app = work / ("provider.exe" if os.name == "nt" else "provider")
     subprocess.run(["rustc", "--edition=2021", "-Dwarnings", "-Funsafe-code", output,
                     "-L", f"dependency={sdk / 'stdlib-deps'}", "--extern", f"rustls={sdk / tls}",
+                    "--extern", f"aws_lc_rs={sdk / 'stdlib-deps/libaws_lc_rs.rlib'}",
                     "-o", app], check=True, timeout=180)
     if not shutil.which("openssl"):
         print("Provider compiled. OpenSSL CLI unavailable for generating test identities.")

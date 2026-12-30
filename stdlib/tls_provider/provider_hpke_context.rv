@@ -1,0 +1,99 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+struct Channel {
+    key:aead::LessSafeKey,
+    base:Zeroizing<[u8;12]>,
+    sequence:u64,
+}
+
+impl Channel {
+    // RFC 9180 uses a big-endian sequence padded to the width of the nonce.
+    fn nonce(&self) -> Result<aead::Nonce,Unspecified> {
+        let (a,b,c,d)=policy::rv__hpke_position(self.sequence).ok_or(Unspecified)?;
+        let mut value=*self.base;
+        for (out,mask) in value[8..].iter_mut().zip([a,b,c,d]) { *out^=mask as u8; }
+        Ok(aead::Nonce::assume_unique_for_key(value))
+    }
+}
+impl fmt::Debug for Channel {
+    // Omit key material, nonce and sequence metadata.
+    fn fmt(&self,&mut fmt::Formatter<'_> f) -> fmt::Result { f.write_str("HPKE context") }
+}
+
+impl HpkeSealer for Channel {
+    // Reserve the exact output before copying the message. Wipe any
+    // unwritten data on provider failure and never reuse a sealing nonce.
+    fn seal(&mut self,&[u8] aad,&[u8] plaintext) -> Result<Vec<u8>,Unspecified> {
+        let nonce=self.nonce()?;
+        let size=plaintext.len().checked_add(self.key.algorithm().tag_len()).ok_or(Unspecified)?;
+        let mut output=Zeroizing::new(Vec::new());
+        output.try_reserve_exact(size).map_err(|_|Unspecified)?;
+        output.extend_from_slice(plaintext);
+        let next=self.sequence+1;
+        // If the provider fails after consuming a nonce, the peer has
+        // no matching message. Retire the context in that case.
+        self.sequence=0xffffffff;
+        self.key.seal_in_place_append_tag(nonce,aead::Aad::from(aad),&mut *output)?;
+        self.sequence=next;
+        Ok(std::mem::take(&mut *output))
+    }
+}
+
+impl HpkeOpener for Channel {
+    // An authentication failure does not consume the expected message.
+    fn open(&mut self,&[u8] aad,&[u8] ciphertext) -> Result<Vec<u8>,Unspecified> {
+        let nonce=self.nonce()?;
+        let mut output=Zeroizing::new(ciphertext.to_vec());
+        let size=self.key.open_in_place(nonce,aead::Aad::from(aad),&mut output)?.len();
+        self.sequence+=1;
+        output.truncate(size);
+        Ok(std::mem::take(&mut *output))
+    }
+}
+
+impl Hpke for Profile {
+    // Export one fresh provider key with its original serialized point.
+    fn generate_key_pair(&self) -> Result<(HpkePublicKey,HpkePrivateKey),Unspecified> {
+        let group=self.group();
+        let key=agreement::PrivateKey::generate(group)?;
+        let public=key.compute_public_key()?.as_ref().to_vec();
+        Ok((HpkePublicKey(public),HpkePrivateKey(group.private_bytes(&key.1)?)))
+    }
+
+    // The ephemeral agreement key is consumed by this call.
+    fn setup_sealer(&self,&[u8] info,&HpkePublicKey public)
+            -> Result<(EncapsulatedSecret,Box<dyn HpkeSealer>),Unspecified> {
+        self.validate(&public.0)?;
+        let random=super::rand::SystemRandom::new();
+        let key=agreement::EphemeralPrivateKey::generate(self.group(),&random)?;
+        let enc=EncapsulatedSecret(key.compute_public_key()?.as_ref().to_vec());
+        let peer=agreement::UnparsedPublicKey::new(self.group(),&public.0);
+        let state=agreement::agree_ephemeral(key,&peer,Unspecified,
+            |dh|self.channel(dh,&enc.0,&public.0,info))?;
+        Ok((enc,Box::new(state)))
+    }
+
+    // Reconstruct the public key from the recipient's exact private encoding.
+    fn setup_opener(&self,&EncapsulatedSecret enc,&[u8] info,&HpkePrivateKey private)
+            -> Result<Box<dyn HpkeOpener>,Unspecified> {
+        self.validate(&enc.0)?;
+        let key=agreement::PrivateKey::from_private_key(self.group(),private.secret_bytes())
+            .map_err(|_|Unspecified)?;
+        let public=key.compute_public_key()?;
+        let peer=agreement::UnparsedPublicKey::new(self.group(),&enc.0);
+        let state=agreement::agree(&key,peer,Unspecified,
+            |dh|self.channel(dh,&enc.0,public.as_ref(),info))?;
+        Ok(Box::new(state))
+    }
+
+    // Describe the same combination consumed by the RustV key schedule.
+    fn suite(&self) -> HpkeSuite {
+        let kdf_id=match self.profile().p_kdf {
+            1=>HpkeKdf::HKDF_SHA256,
+            2=>HpkeKdf::HKDF_SHA384,
+            3=>HpkeKdf::HKDF_SHA512,
+            _=>unreachable!(),
+        };
+        HpkeSuite{kem:self.0,sym:HpkeSymmetricCipherSuite{kdf_id,aead_id:self.1}}
+    }
+}

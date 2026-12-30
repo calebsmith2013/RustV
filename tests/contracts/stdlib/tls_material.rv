@@ -76,3 +76,63 @@ fn test_tls_wire_lengths() -> result<unit> {
         ok(())
     })
 }
+
+// Simulate provider handles so the test can check the inputs at every
+// boundary without exposing a secret key from the native implementation.
+fn test_hpke_schedule() -> result<unit> {
+    trials(|n| {
+        let ciphers = [1,2,3];
+        let aead = ciphers[n%3];
+        let width = if aead==1 { 16 } else { 32 };
+        let at = draw(n,1)%4;
+        let suites = [(16,1,32,65),(17,2,48,97),(18,3,64,133),(32,1,32,32)];
+        let (kem,kdf,digest,size) = suites[at];
+        let profile = _HpkeProfile(kem,kdf,aead,digest,width,size);
+        test.equal(_hpke_profile(kem,aead),some(profile));
+        test.equal(_hpke_profile(0,aead),none());
+        test.equal(_hpke_profile(kem,4),none());
+        test.equal(_hpke_public(profile,size,4),true);
+        test.equal(_hpke_public(profile,size,3),kem==32);
+        test.equal(_hpke_public(profile,size-1,4),false);
+        let kem_id = [72,80,75,69,45,118,49,75,69,77,0,kem];
+        let suite_id = [72,80,75,69,45,118,49,72,80,75,69,0,kem,0,kdf,0,aead];
+        test.equal(_hpke_header(profile,true,0),kem_id);
+        test.equal(_hpke_header(profile,false,0),suite_id);
+        let output = _hpke_schedule(profile,1,2,3,4,|data| if data==b"" { 5 } else { 6 },
+            |salt,header,label,value| {
+                if label==b"eae_prk" {
+                    test.equal(header,kem_id);
+                    test.equal((salt,value),(5,1));
+                    return some(7);
+                }
+                test.equal(header,suite_id);
+                if label==b"psk_id_hash" { test.equal((salt,value),(5,5)); return some(9); }
+                if label==b"info_hash" { test.equal((salt,value),(5,4)); return some(10); }
+                test.equal((label,salt,value),(b"secret",8,5));
+                some(11)
+            },|key,header,label,context,count| {
+                test.equal(header[..2],[0,count]);
+                if label==b"shared_secret" {
+                    test.equal(header[2..],kem_id);
+                    test.equal((key,count),(7,digest));
+                    test.equal(context,[2,3]);
+                    return some(8);
+                }
+                test.equal(key,11);
+                test.equal(context,[6,9,10]);
+                test.equal(header[2..],suite_id);
+                if label==b"key" { test.equal(count,width); return some(12); }
+                test.equal((label,count),(b"base_nonce",12));
+                some(13)
+            });
+        test.equal(output,some((12,13)));
+        let stopped = _hpke_schedule(profile,1,2,3,4,|_| 0,
+            |_,_,_,_| none::<int>(),|_,_,_,_,_| some(1));
+        test.equal(stopped,none());
+        let seq = n%0xffffffff;
+        test.equal(_hpke_position(seq),some((seq>>24,(seq>>16)&255,(seq>>8)&255,seq&255)));
+        test.equal(_hpke_position(0xffffffff),none());
+        test.equal(_hpke_position(0xffffffffffffffff),none());
+        ok(())
+    })
+}

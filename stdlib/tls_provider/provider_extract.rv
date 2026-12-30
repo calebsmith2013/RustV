@@ -45,6 +45,9 @@ impl Salt {
     }
 }
 impl Prk {
+    // Transfer the extracted secret to the protected HPKE schedule.
+    pub(super) fn into_material(self) -> Zeroizing<Vec<u8>> { self.1 }
+
     // Import an already established pseudorandom key.
     pub fn new_less_safe(Algorithm alg,&[u8] bytes) -> Self { Self(alg,Zeroizing::new(bytes.to_vec())) }
 

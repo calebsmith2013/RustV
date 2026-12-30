@@ -250,6 +250,12 @@ the HKDF bound, distinct directional ML-KEM shares and the RSA profile.
 each operation its own context. Release both handles before calling the
 agreement consumer. Keep the PKCS#8 type, group and full input checks.
 The TLS stack selects algorithms and calls the local certificate adapter.
+The RustV base-mode HPKE schedule in `core/net/hpke_schedule.rv` binds
+the original encapsulation and recipient encoding in that order. Keep
+the KEM and suite prefixes separate. `provider_hpke_schedule.rv` passes
+borrowed inputs and shared, wipeable handles to this generic code.
+The local schedule and upstream TLS package currently coexist for
+interoperability checks. Keep the reference tests when changing providers.
 The source pin is in `tools/repack_aws_lc.py`. To reproduce the native
 archive see `stdlib/vendor/README.md`. The archive keeps the generated
 universal ABI and x64 Windows objects paired with the prefixed C sources.

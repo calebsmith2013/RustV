@@ -136,3 +136,8 @@ mod signed {
 pub mod signature {
     include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_signature.rs"));
 }
+
+#[forbid(unsafe_code)]
+pub mod hpke {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_hpke.rs"));
+}

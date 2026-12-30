@@ -249,7 +249,8 @@ for suite_name, required in {
                            "tests/contracts/stdlib/certs/peer.der", "tests/contracts/stdlib/certs/issuer.der",
                            "tests/contracts/stdlib/certs/revoked.der"},
     "stdlib.tls_provider": {"tests/contracts/tls_provider_fixture.rv", "tests/contracts/tls_provider_device.rv",
-                            "core/net/tls_material.rv", "tests/contracts/tls_records.rv", "tests/contracts/tls_signers.rv",
+                            "core/net/tls_material.rv", "core/net/hpke_schedule.rv",
+                            "tests/contracts/tls_records.rv", "tests/contracts/tls_signers.rv",
                             *contracts.contract_adapters.SOURCES["stdlib.tls_provider"].values()},
     "stdlib.tls_compare": {"tests/contracts/tls_compare_fixture.rv", "tests/contracts/tls_compare_device.rv",
                              "stdlib/tls_compare/lib.rv"},
@@ -524,7 +525,7 @@ assert "cert_policy.rs" in contract_coverage.STANDALONE_OUTPUTS
 for target, source in contracts.contract_adapters.SOURCES["stdlib.certificate_checks"].items():
     assert outputs[target] == [source]
     assert target in contract_coverage.STANDALONE_OUTPUTS
-assert outputs["tls_material.rs"] == ["core/net/tls_material.rv"]
+assert outputs["tls_material.rs"] == ["core/net/tls_material.rv", "core/net/hpke_schedule.rv"]
 assert "tls_material.rs" in contract_coverage.STANDALONE_OUTPUTS
 for target, source in contracts.contract_adapters.SOURCES["stdlib.tls_provider"].items():
     assert outputs[target] == [source]
@@ -2827,8 +2828,8 @@ impl<T: Writer> Writer for Buffer<T> {
     assert traits and traits <= set(adapters["sources"]["missing"])
     shared = {f"core/runtime/{stem}.rv/{name}" for stem in ("shared_dispatch", "shared_signals", "shared_stream")
               for name in contract_coverage.definitions(frozen / f"core/runtime/{stem}.rv")}
-    material = {"core/net/tls_material.rv/" + name
-                for name in contract_coverage.definitions(frozen / "core/net/tls_material.rv")}
+    material = {path + "/" + name for path in outputs["tls_material.rs"]
+                for name in contract_coverage.definitions(frozen / path)}
     assert material and material <= set(adapters["sources"]["missing"])
     certs = {path + "/" + name for path in contracts.contract_adapters.CERT_POLICY[1:]
              for name in contract_coverage.definitions(frozen / path)}
