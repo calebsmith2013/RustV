@@ -54,3 +54,49 @@ fn test_editor_completion_edits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_bound_roots() -> result<unit> {
+    trials(|n| {
+        let name = "Type"+int_text(n);
+        let local = |alias| if alias=="m" { some("math") } else { none() };
+        test.equal(editor_bound_roots(" m . "+name+" + +eq + lib.X + ","app",local),
+            (["m . "+name,"eq","lib.X"],[("math",name),("app","eq")]));
+        test.equal(editor_bound_roots("","app",local),([],[]));
+        ok(())
+    })
+}
+
+fn test_editor_trait_aliases() -> result<unit> {
+    trials(|n| {
+        let name = "Data"+int_text(n);
+        let (library,project) = editor_bound_aliases([
+            ("e",true,"extra"),("ext",true,"extra"),("net",false,"net"),
+            ("network",false,"net"),("socket",false,"net"),("t",false,"text"),("text",false,"text")
+        ]);
+        test.equal(map_get(library,"net"),some("network"));
+        test.equal(map_get(library,"text"),some("t"));
+        test.equal(map_get(project,"extra"),some("e"));
+        test.equal(editor_project_trait("app","app",name,false,project),some(name));
+        test.equal(editor_project_trait("app","",name,false,project),some(name));
+        test.equal(editor_project_trait("app","extra",name,true,project),some("e."+name));
+        test.equal(editor_project_trait("app","extra",name,false,project),none::<text>());
+        test.equal(editor_project_trait("app","other",name,true,project),none::<text>());
+        ok(())
+    })
+}
+
+fn test_editor_trait_choices() -> result<unit> {
+    trials(|n| {
+        let name = "Bound"+int_text(n);
+        let mut rows = [("other","Lost",true,"",""),("app","Self",false,"",""),
+                        ("extra",name,true,"local","hello"),("app","Set",false,"","")];
+        let choices = editor_bound_choices("app",["hash","lib.A","r.B","Set"],
+            [("e",true,"extra"),("r",false,"lib")],[("eq","unused"),("show","display")],
+            [("lib","A"),("lib","B"),("lib","C"),("other","Lost")],
+            |key| "trait "+key,|| list_pop(rows),|module,key| module=="app" && key=="Self");
+        test.equal(choices,[("show",editor_completion("show",14,"display","")),
+                            ("r.C",editor_completion("r.C",8,"trait lib.C","")),
+                            ("e."+name,editor_completion("e."+name,8,"local","hello"))]);
+        ok(())
+    })
+}

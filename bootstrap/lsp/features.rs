@@ -156,61 +156,87 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     let before = &source[..length as usize];
     let mut list = BTreeMap::new();
     if let Zone::v_Bounds(owner, bounds) = zone {
-        let direct = bounds.split('+').map(str::trim).filter(|word| !word.is_empty());
-        let roots = direct.clone().filter_map(|bound| {
-            if let Some((alias, name)) = bound.split_once('.') {
-                let (true, module) = doc.imports.get(alias.trim())? else { return None };
-                Some((module.clone(), name.trim().to_owned()))
-            } else {
-                Some((doc.namespace.clone(), bound.to_owned()))
-            }
-        }).collect();
-        let (known, mut active) = index.trait_bounds(roots);
-        active.extend(direct.clone());
-        let parent = owner.map(|name| (doc.namespace.clone(), name.to_owned()));
-        let mut excluded = index.excluded_traits(parent, &active);
-        excluded.extend(known);
         #[cfg(rv_scanner)]
-        let requirements = super::super::scanner::RvList::new(
-            active.iter().map(|word| (*word).to_owned()).collect(),
-        );
-        for &(name, detail) in super::super::constraints::BOUNDS {
-            // Completion also offers traits the user can import.
-            #[cfg(rv_scanner)]
-            let available = super::super::scanner::rv_suggest_builtin(
-                name.to_owned(), false, true, true, requirements.clone(),
+        {
+            let (direct, roots) = scanner::rv_editor_bound_roots(
+                bounds, doc.namespace.clone(),
+                |alias| doc.imports.get(&alias).and_then(|(local, module)| local.then(|| module.clone())),
             );
-            #[cfg(not(rv_scanner))]
-            let available = active.iter()
-                .all(|word| super::super::obligations::adds_bound(word, name));
-            if available {
-                completion(&mut list, name, 14, detail, "");
-            }
+            let (known, mut active) = index.trait_bounds(roots.into_vec());
+            active.extend(direct.as_slice().iter().map(String::as_str));
+            let parent = owner.map(|name| (doc.namespace.clone(), name));
+            let mut excluded = index.excluded_traits(parent, &active);
+            excluded.extend(known);
+            let pairs = |items: &[(&str, &str)]| scanner::RvList::new(
+                items.iter().map(|&(a, b)| (a.to_owned(), b.to_owned())).collect(),
+            );
+            let mut traits = index.files.values().flat_map(|file| {
+                file.definitions.iter().filter(|d| d.kind == 11).map(move |d| (file, d))
+            });
+            let choices = scanner::rv_editor_bound_choices(
+                doc.namespace.clone(), scanner::RvList::new(active.into_iter().map(str::to_owned).collect()),
+                scanner::RvList::new(doc.imports.iter().map(|(alias, (local, module))| {
+                    (alias.clone(), *local, module.clone())
+                }).collect()),
+                pairs(super::super::constraints::BOUNDS), pairs(&api.traits),
+                |key| api.types[&key].clone(),
+                || {
+                    let (file, d) = traits.next()?;
+                    Some((file.namespace.clone(), d.name.clone(), d.public, d.detail.clone(), d.docs.clone()))
+                },
+                |module, name| excluded.contains(&(module, name)),
+            );
+            list.extend(choices.into_vec());
         }
-        for &(module, name) in &api.traits {
-            if let Some((alias, _)) = doc.imports.iter()
-                .filter(|(_, (local, group))| !local && group == module)
-                .min_by_key(|(alias, _)| alias.as_str() == module)
-            {
-                let path = format!("{alias}.{name}");
-                let full = format!("{module}.{name}");
-                if !active.contains(path.as_str()) && !active.contains(full.as_str()) {
-                    completion(&mut list, &path, 8, &api.types[&full], "");
+        #[cfg(not(rv_scanner))]
+        {
+            let direct = bounds.split('+').map(str::trim).filter(|word| !word.is_empty());
+            let roots = direct.clone().filter_map(|bound| {
+                if let Some((alias, name)) = bound.split_once('.') {
+                    let (true, module) = doc.imports.get(alias.trim())? else { return None };
+                    Some((module.clone(), name.trim().to_owned()))
+                } else {
+                    Some((doc.namespace.clone(), bound.to_owned()))
+                }
+            }).collect();
+            let (known, mut active) = index.trait_bounds(roots);
+            active.extend(direct.clone());
+            let parent = owner.map(|name| (doc.namespace.clone(), name.to_owned()));
+            let mut excluded = index.excluded_traits(parent, &active);
+            excluded.extend(known);
+            for &(name, detail) in super::super::constraints::BOUNDS {
+                // Completion also offers traits the user can import.
+                let available = active.iter()
+                    .all(|word| super::super::obligations::adds_bound(word, name));
+                if available {
+                    completion(&mut list, name, 14, detail, "");
                 }
             }
-        }
-        for file in index.files.values() {
-            for d in file.definitions.iter().filter(|d| d.kind == 11) {
-                let name = if file.namespace == doc.namespace || file.namespace.is_empty() {
-                    d.name.clone()
-                } else if let Some((alias, _)) = doc.imports.iter().find(|(_, (local, module))| {
-                    *local && d.public && module == &file.namespace
-                }) {
-                    format!("{alias}.{}", d.name)
-                } else { continue };
-                let key = (file.namespace.clone(), d.name.clone());
-                if excluded.contains(&key) || active.contains(name.as_str()) { continue; }
-                completion(&mut list, &name, 8, &d.detail, &d.docs);
+            for &(module, name) in &api.traits {
+                if let Some((alias, _)) = doc.imports.iter()
+                    .filter(|(_, (local, group))| !local && group == module)
+                    .min_by_key(|(alias, _)| alias.as_str() == module)
+                {
+                    let path = format!("{alias}.{name}");
+                    let full = format!("{module}.{name}");
+                    if !active.contains(path.as_str()) && !active.contains(full.as_str()) {
+                        completion(&mut list, &path, 8, &api.types[&full], "");
+                    }
+                }
+            }
+            for file in index.files.values() {
+                for d in file.definitions.iter().filter(|d| d.kind == 11) {
+                    let name = if file.namespace == doc.namespace || file.namespace.is_empty() {
+                        d.name.clone()
+                    } else if let Some((alias, _)) = doc.imports.iter().find(|(_, (local, module))| {
+                        *local && d.public && module == &file.namespace
+                    }) {
+                        format!("{alias}.{}", d.name)
+                    } else { continue };
+                    let key = (file.namespace.clone(), d.name.clone());
+                    if excluded.contains(&key) || active.contains(name.as_str()) { continue; }
+                    completion(&mut list, &name, 8, &d.detail, &d.docs);
+                }
             }
         }
     } else if matches!(zone, Zone::v_Standard) {

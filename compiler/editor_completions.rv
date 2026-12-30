@@ -83,3 +83,75 @@ fn editor_completion_result(text prefix, mut fn() -> option<(text,text)> next) -
     }
     "["+text_join(rows,",")+"]"
 }
+
+// Preserve direct spellings for duplicate checks. Only local imports
+// participate in the project's inheritance graph.
+fn editor_bound_roots(text bounds, text namespace, fn(text) -> option<text> module)
+        -> (list<text>,list<(text,text)>) {
+    let mut direct = list<text>();
+    let mut roots = list<(text,text)>();
+    for part in text_split(bounds,"+") {
+        let bound = utf8.trim(part);
+        if bound=="" { continue; }
+        push(direct,bound);
+        if let ok(parts) = utf8.split_once(bound,".") {
+            if let some(owner) = module(utf8.trim(parts[0])) {
+                push(roots,(owner,utf8.trim(parts[1])));
+            }
+        } else { push(roots,(namespace,bound)); }
+    }
+    (direct,roots)
+}
+
+// Imports arrive in spelling order. Prefer the first explicit alias
+// over the standard module's implicit name. Local imports use the first.
+fn editor_bound_aliases(list<(text,bool,text)> imports) -> (map<text,text>,map<text,text>) {
+    let mut library = map<text,text>();
+    let mut project = map<text,text>();
+    for (alias,local,module) in imports {
+        if local {
+            if is_none(map_get(project,module)) { put(project,module,alias); }
+        } else if option_unwrap_or(map_get(library,module),module)==module {
+            put(library,module,alias);
+        }
+    }
+    (library,project)
+}
+
+// Traits in the current or unqualified namespace do not require an
+// import. A sibling module may only expose a public trait via its alias.
+fn editor_project_trait(text namespace, text module, text name,
+                        bool exported, map<text,text> aliases) -> option<text> {
+    if module==namespace || module=="" { return some(name); }
+    if !exported { return none(); }
+    some(map_get(aliases,module)?+"."+name)
+}
+
+// Preserve the order in which project traits shadow library suggestions.
+// Exclude aliases and canonical spellings of previously selected bounds.
+fn editor_bound_choices(text namespace, list<text> active, list<(text,bool,text)> imports,
+        list<(text,text)> builtins, list<(text,text)> traits, fn(text) -> text detail,
+        mut fn() -> option<(text,text,bool,text,text)> next,
+        fn(text,text) -> bool excluded) -> list<(text,text)> {
+    let (library,project) = editor_bound_aliases(imports);
+    let mut items = list<(text,text)>();
+    for (name,info) in builtins {
+        if suggest_builtin(name,false,true,true,active) {
+            push(items,(name,editor_completion(name,14,info,"")));
+        }
+    }
+    for (module,name) in traits {
+        let some(alias) = map_get(library,module) else { continue; };
+        let path = alias+"."+name;
+        let full = module+"."+name;
+        if !list_contains(active,path) && !list_contains(active,full) {
+            push(items,(path,editor_completion(path,8,detail(full),"")));
+        }
+    }
+    while let some((module,key,exported,info,docs)) = next() {
+        let some(name) = editor_project_trait(namespace,module,key,exported,project) else { continue; };
+        if excluded(module,key) || list_contains(active,name) { continue; }
+        push(items,(name,editor_completion(name,8,info,docs)));
+    }
+    items
+}
