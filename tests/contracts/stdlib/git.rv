@@ -9502,7 +9502,7 @@ fn test_git_install_submodule_ids() -> result<unit> {
         },|_| id)?;
         let some(next) = _status_index(some(image),|_| id) else { return err("new module index"); };
         test.equal((next[0].mode,next[0].oid,next[0].path),(0o160000,encoding.hex(target),name));
-        test.equal(is_none(_install_gitlink(update,none())),true);
+        test.equal(is_some(_install_gitlink(update,none())),true);
         test.equal(is_none(_install_gitlink(update,some((id,0o100644)))),true);
         for bad in [_StatusEntry(name,"abc",0o160000),_StatusEntry(name,"0000000000000000000000000000000000000000",0o160000),
                     _StatusEntry(b".gitmodules",id,0o160000),_StatusEntry(b"dir/.gitattributes",id,0o160000)] {
@@ -9510,7 +9510,7 @@ fn test_git_install_submodule_ids() -> result<unit> {
         }
         for rows in [[update,_StatusEntry(b"deps/pkg/inner",id,0o100644)],
                      [update,_StatusEntry(b".gitmodules",id,0o100644)]] {
-            test.equal(is_none(_install_plan(some(raw),files,rows,attrs,true,plain,|_,_| some(b""))),true);
+            test.equal(is_none(_install_plan(some(raw),files,rows,attrs,true,plain,|_,_| some(b"[broken"))),true);
         }
         ok(())
     })
@@ -9557,6 +9557,40 @@ fn test_git_retire_submodules() -> result<unit> {
             let entries = [_StatusEntry(conflict,id,0o100644)];
             test.equal(is_none(_install_plan(some(raw),files,entries,attrs,true,plain,|_,_| some(b""))),true);
         }
+        ok(())
+    })
+}
+
+fn test_git_add_submodules() -> result<unit> {
+    trials(|n| {
+        let id = "0ff1ce6789abcdef0123456789abcdef01234567";
+        let config = _StatusEntry(b".gitmodules","1234567890123456789012345678901234567890",0o100644);
+        let state = b"[submodule \"lib\"]\npath = deps/lib\nurl = ./never\n";
+        let module = _StatusEntry(b"deps/lib",id,0o160000);
+        let sibling = _StatusEntry(b"deps/next/item",id,0o160000);
+        let some(attrs) = _attribute_table([],[],[],b"",false,|_| none()) else { return err("attributes"); };
+        let plain = _InstallPolicy(false,false,true);
+        let some((plan,prior,moves)) = _install_plan(none(),[],[sibling,config,module],attrs,true,plain,
+            |oid,room| if oid==config.oid { some(state) } else { none() }) else { return err("new gitlink"); };
+        test.equal((list_len(plan.added),list_len(prior),moves.replacements),(3,0,0));
+        test.equal(moves.create,[b"deps",b"deps/lib",b"deps/next",b"deps/next/item"]);
+        test.equal(moves.missing,[b"deps"]);
+        test.equal(_install_module_folder(plan.added[0],plan.kept),false);
+        test.equal(_install_module_folder(plan.added[1],plan.kept),true);
+        let mut kept = plan.kept;
+        put(kept,b"deps/lib",b"row");
+        test.equal(_install_module_folder(plan.added[1],kept),false);
+        let image = _install_update(plan,none(),|key,mode,data| {
+            let size = if mode==0o160000 { n } else { bytes.len(data) };
+            ok([1,2,3,4,5,6,7,8,size])
+        },|_| id)?;
+        let some(next) = _status_index(some(image),|_| id) else { return err("new module index"); };
+        test.equal((next[1].mode,next[1].oid,next[1].path),(0o160000,id,module.path));
+        test.equal((next[2].mode,next[2].oid,next[2].path),(0o160000,id,sibling.path));
+        test.equal(is_none(_install_gitlink(config,none())),true);
+        test.equal(is_none(_install_plan(none(),[],[module,config],attrs,true,plain,|_,_| some(b"[broken"))),true);
+        test.equal(is_none(_install_plan(none(),[],[module,_StatusEntry(b"deps/lib/file",id,0o100644)],
+                                         attrs,true,plain,|_,_| some(b""))),true);
         ok(())
     })
 }

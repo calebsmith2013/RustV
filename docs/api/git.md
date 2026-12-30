@@ -471,6 +471,10 @@ Fetch and prepare an update only for the supplied origin address. A different co
 
 Apply a fetched fast-forward after rechecking the branch, upstream and worktree. A successful fast-forward reports `pulled`. A plan with no pending move returns its status. Ref changes during the operation can cause an error.
 
+On Linux, a fast-forward that adds a submodule can create an empty
+directory for it. The update records the child commit in the parent
+index without downloading the child repository.
+
 A fast-forward can remove a submodule from the parent index while leaving
 the child directory and its files in place. Inspect any remaining files
 before cleaning up. If the update needs to replace a submodule directory

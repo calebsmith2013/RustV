@@ -216,6 +216,13 @@ fn _install_path(bytes key) -> bool {
     true
 }
 
+// A newly added submodule has no child checkout to enter. Reserve its
+// directory exclusively, just like every missing parent. Existing child
+// directories are pinned separately for same-path commit ID updates.
+fn _install_module_folder(_InstallFile item, map<bytes,bytes> kept) -> bool {
+    item.mode==0o160000 && !map_contains(kept,item.name)
+}
+
 // Only missing subtrees need creation. Stop as soon as a parent
 // contains a tracked path or was included by an earlier sibling.
 // Byte order puts each directory before any of its descendants.
@@ -225,6 +232,10 @@ fn _install_directories(_InstallPlan plan, set<bytes> expanded) -> option<list<b
     for item in plan.added {
         let mut key = item.name;
         if !_install_path(key) { return none(); }
+        if _install_module_folder(item,plan.kept) {
+            set_insert(directories,key);
+            if set_len(directories)>128 { return none(); }
+        }
         while !_install_parent(key,tracked) {
             let slash = buf.rfind(key,b"/")?;
             key=key[..slash];
@@ -337,11 +348,13 @@ fn _install_image(bytes key, text id, int mode, int room, _Attributes attrs, _In
     some((_InstallFile(key,oid,mode,body),room-charge))
 }
 
-// Advancing a gitlink does not transfer a blob or update the nested
-// worktree. An existing directory must stay at this exact path.
+// Neither a new gitlink nor a changed commit ID transfers a blob. A
+// tracked file at the same path is a different kind of replacement.
 fn _install_gitlink(_StatusEntry item, option<(text,int)> previous) -> option<_InstallFile> {
-    let some((_,mode)) = previous else { return none(); };
-    if mode!=0o160000 || _install_rule_file(item.path) || _index_match(item.path,b".gitmodules",true) {
+    if let some((_,mode)) = previous {
+        if mode!=0o160000 { return none(); }
+    }
+    if item.mode!=0o160000 || _install_rule_file(item.path) || _index_match(item.path,b".gitmodules",true) {
         return none();
     }
     let ok(oid) = _ref_oid(item.oid) else { return none(); };
@@ -426,12 +439,12 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
     let mut added = list<_InstallFile>();
     let mut prior = list<_InstallFile>();
     let mut room = 16777216;
+    let mut modules = false;
     for key in map_keys(updates) {
         if _install_prefix(buf.concat(key,b"/"),paths) { return none(); }
         let (item,previous) = map_get(updates,key)?;
         if item.mode==0o160000 {
-            // Leave changes to the module declarations to the provider.
-            if map_contains(updates,b".gitmodules") || map_contains(original,b".gitmodules") { return none(); }
+            modules=true;
             push(added,_install_gitlink(item,previous)?);
             continue;
         }
@@ -447,6 +460,11 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         }
         room=remaining;
         push(added,file);
+    }
+    if modules {
+        for item in added {
+            if item.name==b".gitmodules" && !_clone_modules(item.data) { return none(); }
+        }
     }
     // A tracked leaf that becomes a parent is replaced, not deleted.
     // Keep replacements before deletions for the final absence check.

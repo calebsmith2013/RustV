@@ -2027,6 +2027,39 @@ def exercise(app, work):
                 assert not list(nested.iterdir())
             git(directory, "fsck", "--no-dangling")
 
+    # Adding a gitlink creates an empty directory without opening the
+    # child repository. A parent lock failure must leave no new paths.
+    def check_new_module():
+        source = work / "module-add"
+        git(work, "init", "-q", "-b", "main", source)
+        first = commit(source, "base")
+        dest = work / "module-new"
+        git(work, "clone", "-q", source, dest)
+        (source / ".gitmodules").write_bytes(b'[submodule "lib"]\npath = deps/lib\nurl = ./missing\n')
+        git(source, "add", ".gitmodules")
+        for child in ("deps/lib", "deps/next/item"):
+            git(source, "update-index", "--add", "--cacheinfo", "160000," + "12" * 20 + "," + child)
+        git(source, "commit", "-qm", "add modules")
+
+        def update():
+            return subprocess.check_output([app, "update", str(source)], cwd=dest,
+                                           env=env, text=True, timeout=30).strip()
+
+        lock = dest / ".git/index.lock"
+        lock.write_bytes(b"busy")
+        assert update().startswith("error ") and lock.read_bytes() == b"busy"
+        assert git(dest, "rev-parse", "HEAD") == first
+        assert not (dest / "deps").exists() and not (dest / ".gitmodules").exists()
+        lock.unlink()
+        assert update() == "pulled"
+        assert git(dest, "write-tree") == git(source, "rev-parse", "HEAD^{tree}")
+        for child in ("deps/lib", "deps/next/item"):
+            assert not list((dest / child).iterdir())
+            assert git(dest, "rev-parse", ":" + child) == "12" * 20
+
+    if sys.platform.startswith("linux"):
+        check_new_module()
+
     # A clean uninitialized submodule can hold untracked user data.
     # Dropping the gitlink must never recursively remove that directory.
     def check_retirement():

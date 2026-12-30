@@ -848,10 +848,11 @@ impl CheckoutEdits {
                 blocked.push(CheckoutDirectory::capture(root, dir, owner, device)?);
             }
         }
-        // Never create, modify or remove a nested checkout for an ID
-        // change. Keep its directory open through index publication.
+        // Same-path updates keep the existing directory open through
+        // publication. New child directories belong to CheckoutFolders.
         let mut modules = Vec::new();
         for item in added.as_slice().iter().filter(|item| item.p_mode == 0o160000) {
+            if moves.p_create.as_slice().contains(&item.p_name) { continue; }
             let relative = Path::new(stored_git_name(&item.p_name)?);
             let (held, _) = CheckoutParent::pin(root, relative).ok()?;
             modules.push((item.p_name.clone(), held));
@@ -985,7 +986,10 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
     let payload = rustv::rv__install_update(plan, original.clone(), |key, mode, data| {
         #[cfg(target_os = "linux")]
         if mode == 0o160000 {
-            let (_, dir) = edits.modules.iter().find(|(path, _)| *path == key)
+            let relative = Path::new(stored_git_name(&key).ok_or("invalid Git submodule path")?);
+            let dir = edits.modules.iter().find(|(path, _)| *path == key).map(|(_, dir)| dir)
+                .or_else(|| dirs.created.iter().map(|(_, _, child)| child)
+                    .find(|child| child.relative == relative))
                 .ok_or("missing Git submodule directory")?;
             let info = dir.handle.metadata().map_err(|e| e.to_string())?;
             return ok(checkout_stat(&info));
