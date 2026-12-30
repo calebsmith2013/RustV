@@ -231,6 +231,14 @@ Keep each source in `build_scanner_tool` in `bootstrap/launch.rs` separate. The 
 
 ## Native language server
 
+When editing import completions, compare `python3 tests/compiler/lsp.py
+build/rustv0 --target-only` with `python3 tests/compiler/lsp.py build/rustv2
+--catalog`. The Rust seed uses `fixes::import`. The staged compiler uses
+`editor_module_items`. Both must preserve line endings and skip locally
+bound names and modules already in scope through an alias. Retain the SDK
+owner for enum variants and fields so target warnings use the correct
+module even after import renaming.
+
 For a generic receiver, `Index::trait_bounds` in `bootstrap/lsp/index.rs` follows module-qualified supertraits and tracks visited declarations. Editor buffers may contain incomplete headers or cycles. Keep the traversal independent of a successful compile. `bootstrap/lsp/features.rs` uses the inherited bounds for member completion and filters redundant, conflicting or cyclic choices at a bound. Quick fixes compare canonical names from the compiler suggestion against local aliases. Preserve the spelling of unrelated bounds and avoid deleting comments. Run `python3 tests/compiler/lsp.py --catalog`.
 
 For a discarded block result the primary diagnostic stays on the closing brace. The related location identifies the exact semicolon. `fixes::semicolon` matches both positions and the current document URI before offering a one-character deletion. `tests/compiler/lsp.py` exercises UTF-16, CRLF, comments and stale requests.
@@ -278,4 +286,4 @@ The native driver starts the stdio server with `rustv lsp`. See [editor support]
 - `.vscode/extensions/rustv` is a dependency-free workspace extension. Keep the syntax grammar usable in restricted mode. Only start the server from PATH or a machine-level absolute path and only in trusted workspaces.
 - Run project commands only on explicit user actions in a trusted workspace. Use `ProcessExecution` with the same executable check as the server, fixed arguments and the active file's directory. Let the CLI discover the project. The extension host test uses a nested game with spaces and an ampersand in its path. It checks both preview modes, selected tests and server shutdown over loopback.
 
-Run `python3 tests/compiler/lsp.py build/rustv1` for protocol and diagnostic tests. Repeat with stage two. The Rust seed builds the compiler, but its language server lacks the self-hosted auto-import path. At `f4c79fb14`, `python3 tests/compiler/lsp.py build/rustv0` fails the `Webap` completion in `check_receivers`. Keep the full stdio catalog check on stages one and two while bringing the remaining editor logic into RustV. Run `make vsix` with `@vscode/vsce` on PATH, then `python3 tests/compiler/vscode.py build/rustv1 build/rustv-0.5.0.vsix` in a graphical environment. On Linux use `xvfb-run -a` for an isolated display. The test uses a temporary profile and a disposable copy of the modules example. Omit the VSIX to test the checkout. Set `RUSTV_EDITOR_ONLY=1` to exercise the language features without creating a Lantern project or launching a preview. Extension versions advance separately from the compiler version. Packaging does not publish an extension.
+Run `python3 tests/compiler/lsp.py build/rustv1` for protocol and diagnostic tests. Repeat with stage two. The seed checks module imports and target metadata separately. Its full run currently stops at the dotted `site.Status.nOt` enum completion in `check_receivers`. Keep the full stdio catalog check on stages one and two while bringing the remaining editor logic into RustV. Run `make vsix` with `@vscode/vsce` on PATH, then `python3 tests/compiler/vscode.py build/rustv1 build/rustv-0.5.0.vsix` in a graphical environment. On Linux use `xvfb-run -a` for an isolated display. The test uses a temporary profile and a disposable copy of the modules example. Omit the VSIX to test the checkout. Set `RUSTV_EDITOR_ONLY=1` to exercise the language features without creating a Lantern project or launching a preview. Extension versions advance separately from the compiler version. Packaging does not publish an extension.

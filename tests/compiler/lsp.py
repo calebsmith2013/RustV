@@ -17,6 +17,7 @@ parser.add_argument("driver", nargs="?", type=Path, default=root / "build/rustv"
 parser.add_argument("--catalog", action="store_true", help="compare all completions with the source exports")
 parser.add_argument("--web", action="store_true", help="replay member and enum lookups in the web examples")
 parser.add_argument("--typing", action="store_true", help="remove each web member and retype its prefix, reporting menu ranks")
+parser.add_argument("--target-only", action="store_true", help="verify target warnings and imports without the full editor suite")
 cli = parser.parse_args()
 driver = cli.driver.resolve()
 
@@ -531,6 +532,23 @@ fn bonus() -> int { return 2; }
             edit(4, src)
             local = choices("r.path", 3)["path"]
             assert "unavailable" not in local.get("documentation", ""), local
+            # The seed and the staged compiler use the same insertion
+            # point and must not propose an import for a hidden name.
+            src = "module example;\r\nfn main() { let n = bigdecimal.Rounding::HalfEven; }\r\n"
+            edit(5, src)
+            offered = choices("bigdecimal", 3)["bigdecimal"]
+            point = dict(line=0, character=len("module example;"))
+            assert offered["additionalTextEdits"] == [
+                dict(range=dict(start=point, end=point), newText="\r\nuse std bigdecimal;")
+            ], offered
+            src = "use std bigdecimal as b;\nfn main() { bigd }\n"
+            edit(6, src)
+            present = choices("bigd }", 4)["bigdecimal"]
+            assert present["detail"] == "Imported module" and "additionalTextEdits" not in present, present
+            src = "fn main() { let bigdecimal = 1; print(int_text(bigdecimal)); }"
+            edit(7, src)
+            local = choices("bigdecimal));", 3)["bigdecimal"]
+            assert local["kind"] == 6 and "additionalTextEdits" not in local, local
             shutdown()
             return
         if manual is not None:
@@ -1828,6 +1846,9 @@ with tempfile.TemporaryDirectory(prefix="RustV catalog ") as tmp:
     folder = Path(tmp).resolve()
     manual = folder / "manual"
     exercise(folder, target="playground")
+    if cli.target_only:
+        print("Target warnings, SDK metadata, shadowing and import positions passed")
+        sys.exit(0)
     exercise(folder, manual=manual)
     data = manual / "compiled/manual.js"
     data.parent.mkdir(parents=True)

@@ -15,7 +15,6 @@ fn array(rows: impl Iterator<Item = String>) -> String {
     format!("[{}]", rows.collect::<Vec<_>>().join(","))
 }
 
-#[cfg(rv_scanner)]
 fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail: &str, docs: &str) {
     completion_owner(list, name, kind, detail, docs, "");
 }
@@ -30,16 +29,24 @@ fn completion_owner(list: &mut BTreeMap<String, String>, name: &str, kind: u8,
 }
 
 #[cfg(not(rv_scanner))]
-fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail: &str, docs: &str) {
-    list.insert(
-        name.to_owned(),
-        format!(
-            "{{\"label\":{},\"kind\":{kind},\"detail\":{},\"documentation\":{}}}",
-            quote(name),
-            quote(detail),
-            quote(docs)
-        ),
-    );
+fn completion_owner(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail: &str, docs: &str, owner: &str) {
+    let data = if owner.is_empty() { String::new() } else {
+        format!(r#","data":{{"rustvSdkOwner":{}}}"#, quote(owner))
+    };
+    list.insert(name.to_owned(), format!(
+        r#"{{"label":{},"kind":{kind},"detail":{},"documentation":{}{data}}}"#,
+        quote(name), quote(detail), quote(docs),
+    ));
+}
+
+#[cfg(not(rv_scanner))]
+fn import_completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, signature: &str,
+                     docs: &str, module: &str, range: &str, insertion: &str) {
+    let detail = format!("{signature} (import std {module})");
+    list.insert(name.to_owned(), format!(
+        r#"{{"label":{},"kind":{kind},"detail":{},"documentation":{},"additionalTextEdits":[{{"range":{range},"newText":{}}}]}}"#,
+        quote(name), quote(&detail), quote(docs), quote(insertion),
+    ));
 }
 
 // In a type position a qualified name denotes a type, even when the
@@ -349,7 +356,13 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         #[cfg(rv_scanner)]
         return complete_variants(doc, index, api, i, "", &prefix).unwrap_or_else(|| "[]".into());
         #[cfg(not(rv_scanner))]
-        if let Some((ns, ty)) = index.variant_owner(doc, i) {
+        if let Some(Key::v_Api(owner)) = i.checked_sub(3).and_then(|at| index.resolve(doc, at)) {
+            if let Some(variants) = api.enums.get(&owner) {
+                for name in variants {
+                    completion_owner(&mut list, name, 20, &format!("{owner}::{name}"), api.warning(&owner), &owner);
+                }
+            }
+        } else if let Some((ns, ty)) = index.variant_owner(doc, i) {
             for file in index.files.values().filter(|f| f.namespace == ns) {
                 for def in &file.definitions {
                     if matches!(&def.key, Key::v_Variant(_, owner, _) if owner == &ty) {
@@ -447,11 +460,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     #[cfg(not(rv_scanner))]
                     library_members(api, alias, library_type_slot(doc, end), |name, kind, signature, docs| {
                         if !matches(name) { return; }
-                        let detail = format!("{signature} (import std {alias})");
-                        list.insert(name.to_owned(), format!(
-                            r#"{{"label":{},"kind":{kind},"detail":{},"documentation":{},"additionalTextEdits":[{{"range":{range},"newText":{}}}]}}"#,
-                            quote(name), quote(&detail), quote(docs), quote(&import.text)
-                        ));
+                        import_completion(&mut list, name, kind, signature, docs, alias, &range, &import.text);
                     });
                 }
             }
@@ -460,20 +469,10 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             #[cfg(not(rv_scanner))]
             let (receivers, library) = (index.receivers(doc, end), None::<String>);
             let known = library.as_ref().and_then(|name| api.fields.get_key_value(name));
-            #[cfg(rv_scanner)]
             let fields = known.or_else(|| standard_fields(api, index, doc, end));
-            #[cfg(not(rv_scanner))]
-            let fields = known.map(|(_, fields)| fields).or_else(|| standard_fields(api, index, doc, end));
-            #[cfg(rv_scanner)]
             if let Some((owner, fields)) = fields {
                 for (field, ty) in fields.iter().filter(|(field, _)| matches(field)) {
                     completion_owner(&mut list, field, 5, &format!("{ty} {field}"), api.warning(owner), owner);
-                }
-            }
-            #[cfg(not(rv_scanner))]
-            if let Some(fields) = fields {
-                for (field, ty) in fields {
-                    completion(&mut list, field, 5, &format!("{ty} {field}"), "");
                 }
             }
             let through_type = index.type_path(doc, end).is_some();
@@ -581,6 +580,19 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 },
             );
             list.extend(extra.into_vec());
+        }
+        #[cfg(not(rv_scanner))]
+        if !matches!(at.checked_sub(1).map(|i| doc.word(i)),
+            Some("use" | "as" | "let" | "fn" | "struct" | "enum" | "trait" | "const" | "module" | "type")) {
+            let prefix = prefix.to_ascii_lowercase();
+            for &(name, _) in STANDARD_MODULES {
+                if !name.starts_with(&prefix) || list.contains_key(name)
+                    || doc.imports.values().any(|(_, imported)| imported == name) { continue; }
+                let Some(edit) = super::fixes::import(doc, name) else { continue; };
+                if edit.span.start >= before.len() { continue; }
+                let range = doc.lines.range(&doc.text, edit.span.start, edit.span.end);
+                import_completion(&mut list, name, 9, "Standard module", api.warning(name), name, &range, &edit.text);
+            }
         }
     }
     #[cfg(rv_scanner)]
@@ -731,7 +743,7 @@ fn standard_fields<'a>(
     index: &Index,
     doc: &Document,
     end: usize,
-) -> Option<&'a BTreeMap<String, String>> {
+) -> Option<(&'a String, &'a BTreeMap<String, String>)> {
     // Resolve the final name for both core types and module paths. A
     // project function called space must still shadow the core operation.
     let standard = |i| match index.resolve(doc, i)? {
@@ -743,14 +755,14 @@ fn standard_fields<'a>(
         let i = binding.index;
         if doc.word(i + 1) == ":" {
             let name = if doc.word(i + 3) == "." { i + 4 } else { i + 2 };
-            return api.fields.get(&standard(name)?);
+            return api.fields.get_key_value(&standard(name)?);
         }
         if doc.word(i + 1) != "=" {
             let mut name = i.checked_sub(1)?;
             if doc.word(name) == ">" {
                 name = type_open(doc, name)?.checked_sub(1)?;
             }
-            return api.fields.get(&standard(name)?);
+            return api.fields.get_key_value(&standard(name)?);
         }
         last = doc.initializer_last(i)?;
     }
@@ -792,7 +804,7 @@ fn standard_fields<'a>(
             .or_else(|| ty.strip_prefix("option<"))?
             .strip_suffix('>')?;
     }
-    api.fields.get(ty.split('<').next()?)
+    api.fields.get_key_value(ty.split('<').next()?)
 }
 
 #[cfg(rv_scanner)]
@@ -1417,16 +1429,18 @@ pub(super) fn request(
                     detail
                 }
             } else if let Key::v_Api(name) = key {
-                if let Some(ty) = api.types.get(&name).filter(|_| {
+                if let Some(ty) = api.type_detail(&name).filter(|_| {
                     !api.entries.contains_key(&name) || i >= 2 && library_type_slot(doc, i - 2)
                 }) {
-                    let mut detail = ty.clone();
+                    let mut detail = ty;
                     if let Some(fields) = api.fields.get(&name) {
                         detail.push('\n');
                         for (field, ty) in fields {
                             detail.push_str(&format!("\n{ty} {field}"));
                         }
                     }
+                    let note = api.warning(&name);
+                    if !note.is_empty() { detail.push_str("\n\n"); detail.push_str(note); }
                     detail
                 } else {
                     let Some(item) = api.entries.get(&name) else {

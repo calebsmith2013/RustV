@@ -494,6 +494,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/resample.rs build/resample-stage2.rs
 	python3 tests/compiler/aliases.py
 	python3 tests/compiler/local_modules.py
+	python3 tests/compiler/lsp.py build/rustv0 --target-only
 	python3 tests/compiler/lsp.py --catalog
 	python3 tests/compiler/import_paths.py
 	python3 tests/compiler/type_parser.py
