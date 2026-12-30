@@ -152,7 +152,8 @@ fn editor_resolve(int i, fn(int) -> text word, fn(int) -> bool local, fn(text) -
         if exists(key) { return some(key); }
         return none();
     }
-    if i>=2 && previous=="." && !imported(word(i-2)) {
+    let chained=i>=3 && word(i-3)=="." && (i<4 || word(i-4)!=".");
+    if i>=2 && previous=="." && (chained || !imported(word(i-2))) {
         let call = word(i+1)=="(" || word(i+1)==":";
         let mut found = none::<EditorKey>();
         for pair in receivers(i-2) {

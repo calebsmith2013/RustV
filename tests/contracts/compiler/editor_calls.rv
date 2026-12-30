@@ -192,14 +192,23 @@ fn test_editor_field_callee() -> result<unit> {
 fn test_editor_field_output() -> result<unit> {
     trials(|n| {
         let ty = "Thing"+int_text(n);
-        test.equal(editor_field_output(ty,false,false,false),some(ty));
-        test.equal(editor_field_output(ty,false,true,false),none::<text>());
-        test.equal(editor_field_output(ty,true,false,false),none::<text>());
-        test.equal(editor_field_output("option<"+ty+">",false,false,false),some("option"));
-        test.equal(editor_field_output("option<"+ty+">",false,false,true),some(ty));
-        test.equal(editor_field_output("result<"+ty+"<bool>>",true,true,true),some(ty));
-        test.equal(editor_field_output("result<"+ty,false,false,true),none::<text>());
-        test.equal(editor_field_output(ty,false,false,true),none::<text>());
+        test.equal(editor_field_output(ty,false,false,""),some(ty));
+        test.equal(editor_field_output(ty,false,true,""),none::<text>());
+        test.equal(editor_field_output(ty,true,false,""),none::<text>());
+        test.equal(editor_field_output("option<"+ty+">",false,false,""),some("option"));
+        test.equal(editor_field_output("option<"+ty+">",false,false,"?"),some(ty));
+        test.equal(editor_field_output("result<"+ty+"<bool>>",true,true,"?"),some(ty));
+        test.equal(editor_field_output("result<"+ty,false,false,"?"),none::<text>());
+        test.equal(editor_field_output(ty,false,false,"?"),none::<text>());
+        test.equal(editor_field_output("result<list<option<"+ty+">>>",false,false,"?[?"),some(ty));
+        test.equal(editor_field_output("array<"+ty+", 4>",false,false,"["),some(ty));
+        test.equal(editor_field_output("map<Pair<A,B>, option<"+ty+">>",false,false,"v?"),some(ty));
+        test.equal(editor_field_output("map<"+ty+", text>",false,false,"k"),some(ty));
+        test.equal(editor_field_output("result<int,"+ty+">",false,false,"e"),some(ty));
+        test.equal(editor_field_output("result<int>",false,false,"e"),none::<text>());
+        test.equal(editor_field_output("array<result<"+ty+">, 2>",false,false,"[?"),some(ty));
+        test.equal(editor_field_output("list<"+ty+">",false,false,"?"),none::<text>());
+        test.equal(editor_field_output("option<"+ty+">",false,false,"["),none::<text>());
         ok(())
     })
 }
@@ -207,15 +216,24 @@ fn test_editor_field_output() -> result<unit> {
 fn test_editor_field_receiver() -> result<unit> {
     trials(|n| {
         let ty = "Record"+int_text(n);
-        let receiver = |tokens,end,binding,last| editor_field_receiver(end,binding,
+        let receiver = |tokens,end,binding,last| editor_field_receiver(end,|i| if i==end { binding } else { none() },
             |i| if i<list_len(tokens) { tokens[i] } else { "" },|i| last,
             |i| if i>=list_len(tokens) || tokens[i]=="shadow" { none::<text>() } else { some(tokens[i]) },
             |name| if name=="absent" { none::<(text,bool)>() }
                    else { some(("result<"+ty+">",name=="later")) });
         let missing = none::<int>();
         test.equal(receiver(["v",":","io",".",ty],0,some(0),missing),some(ty));
+        let aliases=["list","<","io",".",ty,">","xs","let","alias","=","xs",";","alias","[","0","]"];
+        let copy=editor_field_receiver(15,|at| if at==12 { some(8) } else if at==10 { some(6) } else { none() },
+            |i| if i<list_len(aliases) { aliases[i] } else { "" },|i| some(10),
+            |i| if i==4 { some(ty) } else { none() },|name| none());
+        test.equal(copy,some(ty));
+        let cycle=editor_field_receiver(0,|at| some(0),|i| if i==1 { "=" } else { "a" },
+            |i| some(0),|i| none(),|name| none());
+        test.equal(cycle,none::<text>());
         test.equal(receiver(["v",":",ty],0,some(0),missing),some(ty));
         test.equal(receiver([ty,"v"],1,some(1),missing),some(ty));
+        test.equal(receiver([ty,"v","data",".","v"],4,some(1),missing),none::<text>());
         test.equal(receiver([ty,"<","T",">","v"],4,some(4),missing),some(ty));
         test.equal(receiver(["<","T",">","v"],3,some(3),missing),none::<text>());
         test.equal(receiver([">","v"],1,some(1),missing),none::<text>());

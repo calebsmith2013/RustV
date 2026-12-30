@@ -68,6 +68,94 @@ def check_catalog(complete):
           f"and {sum(map(len, records.values()))} record fields over stdio")
 
 
+def check_receivers(complete):
+    """Exercise unsaved and incomplete expressions with the production SDK catalog."""
+    def at(source):
+        return complete(source.replace("@", "completion_point"))
+
+    assert set(at("use std webapp; fn f(){ webapp.Q@ }")) == {"query"}
+    module = at("// title\r\nfn f(){ let w = Webap@ }")["webapp"]
+    assert module["kind"] == 9 and module["additionalTextEdits"] == [
+        dict(range=dict(start=dict(line=1, character=0), end=dict(line=1, character=0)),
+             newText="use std webapp;\r\n")], module
+    shadow = at("fn f(){ let webapp=0; let w = webap@ }")["webapp"]
+    assert shadow["kind"] == 6 and "additionalTextEdits" not in shadow, shadow
+    assert "trim" in at("use std text; fn f(){ text.TR@ }")
+    assert "trim" in at('use std text; fn f(){ print(f"Title {text.tr@}"); }')
+    for source in ['print("text.tr@");', 'print("text.tr@', '// text.@', 'print(f"Title {name} text.tr@");']:
+        assert not at("use std text; fn f(){ " + source), source
+    assert "trim" in at("use std text; fn f(){ // note\n text.tr@ }")
+
+    source = 'fn f(){ print("🌙"); let value = int.pa@ }'
+    item = at(source)["parse_int"]
+    assert item["textEdit"] == {"range": {"start": position(source, "int.pa"),
+                                           "end": position(source, "@")}, "newText": "parse_int"}, item
+    assert list(at("fn f(){ int.@ }"))[:3] == ["parse_int", "to_int", "int_text"]
+    assert at("fn f(){ int.tE@ }")["int_text"]["filterText"] == "int.text"
+    assert "list_get" in at("fn f(){ list.ge@ }")
+    for source in ["fn f(){ let int=3; int.@ }", "fn f(){ let x: int.@ }",
+                   "fn f(){ value.int.@ }", "fn parse_int() {} fn f(){ int.pa@ }",
+                   "use std math as int; fn f(){ int.pa@ }"]:
+        assert "parse_int" not in at(source), source
+
+    record = "struct Row(int count); "
+    for source in ["fn f(Row r) { (r).@ }", "fn f(list<Row> rows) { rows[0].@ }",
+                   "fn f(array<Row,4> rows) { rows[0].@ }", "fn f(option<Row> r) { r?.@ }",
+                   "fn f(list<Row> rows) { let first=rows[0]; first.@ }",
+                   "fn f(list<Row> rows) { let first=list_first(rows)?; first.@ }",
+                   "fn f(Row row){ let rows=[row]; rows[0].@ }",
+                   "fn f(){ let rows=[Row(1),Row(2)]; rows[0].@ }",
+                   "fn f(Row row){ let value=some(row); value?.@ }",
+                   "fn f(Row row){ let saved=box(row); unbox(saved).@ }",
+                   'fn f(map<text,Row> rows){ map_get(rows,"test")?.@ }',
+                   'fn f(map<text,Row> rows){ for row in map_values(rows){ row.@ } }',
+                   "fn f(option<Row> r){ option_ok_or(r,0)?.@ }",
+                   "fn f(result<option<Row>> r){ if let ok(some(row))=r { row.@ } }",
+                   "fn f(option<Row> r){ match r {some(row) {row.@} none() {} } }",
+                   "fn f(result<int,Row> r){ match r {ok(v) {} err(row) {row.@} } }",
+                   "fn f(result<option<Row>> r){ match r {err(e) {} ok(some(row)) {row.@} _ {} } }",
+                   "fn f(option<Row> r){ if let some(row)=r { row.@ } }",
+                   "fn f(result<Row> r){ let ok(row)=r else{return;}; row.@ }",
+                   "fn f(list<option<Row>> rows){for let some(row) in rows { row.@ }}",
+                   "fn f(list<Row> rows) { for row in rows { row.@ } }",
+                   "fn f(list<Row> rows) { for i,row in rows { row.@ } }",
+                   "fn f(list<Row> rows) { [for row in rows if row.@ {row}] }",
+                   "struct Batch(list<Row> data); fn f(Batch b){ b.data[0].@ }",
+                   "type Batch = result<list<Row>>; fn f(Batch b){ b?[0].@ }",
+                   "fn make()->result<Row>{loop{}} fn f(){let r=make()?; r.@ }",
+                   "fn make()->result<list<Row>>{loop{}} fn f(){make()?[0].@ }",
+                   "impl Row { fn next(self)->result<Self>{loop{}} } fn f(Row r){r.next()?.@ }"]:
+        assert at(record + source).get("count", {}).get("kind") == 5, source
+    for source in ["fn f(Row r){ r?.@ }", "fn f(list<Row> rows){ rows[0..1].@ }",
+                   "fn f(result<Row> r){ r.@ }", "fn f(option<Row> r){ if let ok(row)=r { row.@ } }",
+                   "fn list_get(list<Row> rows,int i)->option<int>{none()} fn f(list<Row> rows){list_get(rows,0)?.@}",
+                   "fn f(option<Row> r){ r[0].@ }",
+                   "fn f(result<Row> r){ match r {ok(row) {} err(row) {row.@} } }",
+                   "fn f(option<Row> r){ match r {some(row) {} none() {row.@} } }",
+                   "fn f(map<Row,text> rows) {map_get(rows,0)?.@}",
+                   "fn f(Row r){ (1,r).@ }", "fn make()->result<Row>{loop{}} fn f(){make().@ }"]:
+        assert "count" not in at(record + source), source
+
+    for source in ["fn f(h.Request req){ let other=req; other.@ }",
+                   "fn f(list<h.Request> reqs){ let copy=reqs; let req=copy[0]; req.@ }",
+                   "fn f(list<h.Request> reqs){ for req in reqs { req.@ } }",
+                   "fn f(option<h.Request> req){ req?.@ }",
+                   "fn f(list<h.Request> reqs){let req=list_get(reqs,0)?; req.@}",
+                   "fn f(result<h.Request> r){if let ok(req)=r {req.@}}",
+                   "fn f(map<int,h.Request> rows){map_get(rows,1)?.@}",
+                   "fn f(option<h.Request> r){match r {none() {} some(req) {req.@}}}",
+                   "fn make()->result<h.Request>{loop{}} fn f(){ make()?.@ }",
+                   "struct Row(h.Request request); fn f(Row row){ row.request.@ }",
+                   "type Request = h.Request; fn f(Request req){ req.@ }"]:
+        assert {"path", "body", "query", "method"} <= at("use std http as h; " + source).keys(), source
+    assert not at("use std http; fn f(http.Request req){ let alias=req; { let alias=3; alias.@ } }")
+    assert "count" in at("use std http; " + record + "fn f(Row http){ http.@ }")
+    wrapped = "use std http; " + record + "struct Wrapper(Row request, Row http, int other); "
+    assert set(at(wrapped + "fn f(http.Request request, Wrapper obj){ obj.request.@ }")) == {"count"}
+    assert set(at(wrapped + "fn f(Wrapper obj){ obj.http.@ }")) == {"count"}
+    assert not at(wrapped + "fn f(http.Request other, Wrapper obj){ obj.other.@ }")
+
+
 def exercise(folder, *, manual=None, description=""):
     main = folder / "main.rv"
     day = folder / "day.rv"
@@ -169,6 +257,7 @@ fn bonus() -> int { return 2; }
         caps = ask("initialize", dict(processId=os.getpid(), rootUri=folder.as_uri(), capabilities={}))["capabilities"]
         assert caps["positionEncoding"] == "utf-16" and caps["documentFormattingProvider"]
         assert caps["inlayHintProvider"] is True
+        assert caps["experimental"]["rustvCaseInsensitiveCompletion"] is True
         assert caps["renameProvider"]["prepareProvider"] and caps["workspaceSymbolProvider"]
         send("initialized", {})
         # Even before opening a document the initialized project is searchable.
@@ -268,7 +357,7 @@ fn main() { let ch: task.Channel = loop {}; }
                                ("count(n)", "Compile the host")):
                 hover = ask("textDocument/hover", dict(textDocument=doc, position=position(sample, word, 1)))
                 assert hover and part in hover["contents"]["value"], (word, hover)
-            if cli.catalog and not manual.exists():
+            if not manual.exists():
                 version = 4
 
                 def complete(text):
@@ -278,7 +367,16 @@ fn main() { let ch: task.Channel = loop {}; }
                     edit(version, sample)
                     return members("completion_point")
 
-                check_catalog(complete)
+                check_receivers(complete)
+                for sample in ("struct Row(int count); fn f(list<Row> rows){ print(rows[0].count); }",
+                               "use std http; struct Row(int count); struct Wrap(Row http); "
+                               "fn f(Wrap w){ print(w.http.count); }"):
+                    version += 1
+                    edit(version, sample)
+                    target = ask("textDocument/definition", dict(textDocument=doc, position=position(sample, ".count", 2)))
+                    assert target["range"]["start"] == position(sample, "count"), target
+                if cli.catalog:
+                    check_catalog(complete)
             shutdown()
             return
         result = diagnostics(1)
@@ -324,6 +422,17 @@ fn main() { let ch: task.Channel = loop {}; }
         assert [c["label"] for c in feature("completion", "day.score", 4)] == ["points"]
         send("textDocument/didClose", dict(textDocument=dict(uri=day.as_uri())))
         assert diagnostics(None, day.as_uri()) == [] and diagnostics(1) == []
+        assert [c["label"] for c in feature("completion", "day.score", 4)] == ["score"]
+        # A same-sized external edit must not reuse a stale document, even
+        # on filesystems with coarse timestamps or a restored mtime.
+        stamp = day.stat()
+        try:
+            day.write_text(module.replace("fn score", "fn total"), encoding="utf-8")
+            os.utime(day, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            assert [c["label"] for c in feature("completion", "day.score", 4)] == ["total"]
+        finally:
+            day.write_text(module, encoding="utf-8")
+        assert [c["label"] for c in feature("completion", "day.score", 4)] == ["score"]
         edit(2, 'fn broken() { "')
         edit(3, src.replace("day.score(total)", "day.score(false)"))
         edit(2, "invalid")  # Out-of-order changes must not overwrite newer text.

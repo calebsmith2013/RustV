@@ -18,7 +18,7 @@ fn array(rows: impl Iterator<Item = String>) -> String {
 #[cfg(rv_scanner)]
 fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail: &str, docs: &str) {
     let item = scanner::rv_editor_completion(
-        name.to_owned(), kind as u64, detail.to_owned(), docs.to_owned(),
+        name.to_owned(), kind as u64, detail.to_owned(), docs.to_owned(), String::new(),
     );
     list.insert(name.to_owned(), item);
 }
@@ -150,6 +150,15 @@ fn completion_context(source: &str) -> (String, u64, Zone) {
 fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
     let source = &doc.text[..offset];
     #[cfg(rv_scanner)]
+    {
+        let prior = doc.starts.partition_point(|&n| n < offset).checked_sub(1);
+        let start = prior.map_or(0, |i| doc.starts[i]);
+        let token = prior.map_or("", |i| doc.word(i));
+        if !scanner::rv_editor_code_at(source[start..].to_owned(), token.to_owned()) {
+            return "[]".to_owned();
+        }
+    }
+    #[cfg(rv_scanner)]
     let (prefix, length, zone) = scanner::rv_editor_completion_context(source.to_owned());
     #[cfg(not(rv_scanner))]
     let (prefix, length, zone) = completion_context(source);
@@ -260,7 +269,9 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         }
     } else if let Zone::v_Member(alias, bound, implementation) = zone {
         let alias = alias.as_str();
-        if let Some((local, module)) = doc.imports.get(alias) {
+        let owner = doc.starts.partition_point(|&n| n < before.len()).checked_sub(2);
+        let shadowed = owner.is_some_and(|i| doc.binding_at(alias, i).is_some());
+        if let Some((local, module)) = doc.imports.get(alias).filter(|_| !shadowed) {
             if *local {
                 for file in index.files.values().filter(|d| &d.namespace == module) {
                     for d in &file.definitions {
@@ -291,12 +302,8 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     });
                 }
             }
-        } else if let Some(end) = doc
-            .starts
-            .partition_point(|&n| n < before.len())
-            .checked_sub(2)
-        {
-            if doc.binding_at(alias, end).is_none()
+        } else if let Some(end) = owner {
+            if !shadowed
                 && !alias.is_empty()
                 && !index.files.values().any(|f| {
                     f.definitions
@@ -304,6 +311,23 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                         .any(|d| d.kind != 13 && d.name == alias)
                 })
             {
+                #[cfg(rv_scanner)]
+                if !bound && !implementation && !library_type_slot(doc, end)
+                    && doc.word(end) == alias
+                    && scanner::rv_editor_core_owner(before.to_owned(), alias.to_owned())
+                {
+                    let range = doc.lines.range(&doc.text, doc.starts[end], offset);
+                    let mut entries = api.entries.iter().filter(|(name, _)| !name.contains('.'));
+                    return scanner::rv_editor_core_result(
+                        alias.to_owned(), prefix, range,
+                        || entries.next().map(|(name, item)| (name.clone(), item.signature.clone(), item.summary.clone())),
+                        |name| doc.binding_at(&name, end).is_some() || doc.imports.contains_key(&name)
+                            || index.files.values().any(|file| {
+                                (file.namespace == doc.namespace || file.namespace.is_empty())
+                                    && file.definitions.iter().any(|d| matches!(d.key, Key::v_Item(..)) && d.name == name)
+                            }),
+                    );
+                }
                 if let Some(import) = super::fixes::import(doc, alias) {
                     let range = doc
                         .lines
@@ -324,13 +348,19 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                     });
                 }
             }
-            if let Some(fields) = standard_fields(api, index, doc, end) {
+            #[cfg(rv_scanner)]
+            let (receivers, library) = index.member_receivers(doc, end);
+            #[cfg(not(rv_scanner))]
+            let (receivers, library) = (index.receivers(doc, end), None::<String>);
+            if let Some(fields) = library.as_ref().and_then(|name| api.fields.get(name))
+                .or_else(|| standard_fields(api, index, doc, end))
+            {
                 for (field, ty) in fields {
                     completion(&mut list, field, 5, &format!("{ty} {field}"), "");
                 }
             }
             let through_type = index.type_path(doc, end).is_some();
-            for (ns, owner) in index.receivers(doc, end) {
+            for (ns, owner) in receivers {
                 if !through_type {
                     for (file, def) in index.inherited(&ns, &owner) {
                         if doc.namespace == file.namespace || index.public(file, def) {
@@ -352,10 +382,17 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             }
         }
     } else {
-        for (name, _) in &doc.imports {
+        // Don't render hundreds of signatures and doc comments that the
+        // same prefix check would immediately discard from the result.
+        #[cfg(rv_scanner)]
+        let matches = |name: &str| prefix.is_empty()
+            || scanner::rv_editor_completion_matches(name.to_owned(), prefix.clone());
+        #[cfg(not(rv_scanner))]
+        let matches = |_: &str| true;
+        for name in doc.imports.keys().filter(|name| matches(name)) {
             completion(&mut list, name, 9, "Imported module", "");
         }
-        for (key, item) in api.entries.iter().filter(|(k, _)| !k.contains('.')) {
+        for (key, item) in api.entries.iter().filter(|(k, _)| !k.contains('.') && matches(k)) {
             completion(&mut list, key, 3, &item.signature, &item.summary);
         }
         let Zone::v_Scope(annotation) = zone else { unreachable!() };
@@ -388,7 +425,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             .filter(|d| d.namespace == doc.namespace || d.namespace.is_empty())
         {
             for d in &file.definitions {
-                if matches!(d.key, Key::v_Item(..)) {
+                if matches!(d.key, Key::v_Item(..)) && matches(&d.name) {
                     completion(
                         &mut list,
                         &d.name,
@@ -400,12 +437,24 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             }
         }
         for d in &doc.definitions {
-            if d.kind == 13 && doc.visible(d, i) {
+            if d.kind == 13 && matches(&d.name) && doc.visible(d, i) {
                 completion(&mut list, &d.name, 6, &d.detail, &d.docs);
             }
         }
         let at = doc.starts.partition_point(|&n| n < before.len());
         argument_names(&mut list, index, api, doc, at);
+        #[cfg(rv_scanner)]
+        {
+            let extra = scanner::rv_editor_module_items(
+                prefix.clone(), scanner::RvList::new(STANDARD_MODULES.iter().map(|(m, _)| m.to_string()).collect()),
+                at.checked_sub(1).map_or("", |i| doc.word(i)).to_owned(),
+                !doc.namespace.is_empty(), doc.word(2) == ";", doc.text.clone(),
+                doc.offset(0) as u64, doc.end(2) as u64, length,
+                |pos| doc.lines.range(&doc.text, pos as usize, pos as usize),
+                |name| list.contains_key(&name) || doc.imports.values().any(|(_, module)| module == &name),
+            );
+            list.extend(extra.into_vec());
+        }
     }
     #[cfg(rv_scanner)]
     {
@@ -415,7 +464,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     #[cfg(not(rv_scanner))]
     array(
         list.into_iter()
-            .filter(|(s, _)| s.starts_with(&prefix))
+            .filter(|(s, _)| s.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(&prefix)))
             .map(|(_, v)| v),
     )
 }
@@ -532,9 +581,9 @@ fn standard_fields<'a>(
     doc: &Document,
     end: usize,
 ) -> Option<&'a BTreeMap<String, String>> {
-    let binding = doc.binding_at(doc.word(end), end).map(|def| def.index as u64);
     let name = scanner::rv_editor_field_receiver(
-        end as u64, binding,
+        end as u64,
+        |i| doc.binding_at(doc.word(i as usize), i as usize).map(|def| def.index as u64),
         |i| doc.word(i as usize).to_owned(),
         |i| doc.initializer_last(i as usize).map(|last| last as u64),
         |i| match index.resolve(doc, i as usize)? {

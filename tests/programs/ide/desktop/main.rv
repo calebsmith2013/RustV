@@ -1886,7 +1886,7 @@ fn retry_completions(mut Studio s) -> result<Studio> {
     }
     s=dispatch(s,"suggest-close","")?;
     // Reopening with a partial name must match the same candidates as
-    // narrowing the full list. The server normally respects case.
+    // narrowing the full list, regardless of capitalization.
     replace_range(id,end,end,"TR");
     s=pump(s,100)?;
     s=dispatch(s,"suggest-close","")?;
@@ -1912,6 +1912,71 @@ fn retry_completions(mut Studio s) -> result<Studio> {
     s=dispatch(s,"escape","")?;
     s=pump(s,140)?;
     if visible("suggest-busy") || suggesting(s.server) || focused()!=id { return err("Esc lost focus or let a canceled response through."); }
+    ok(s)
+}
+
+fn receiver_checks(mut Studio s) -> result<Studio> {
+    let id="doc:main.rv";
+    let tail=";\n}\n";
+    let start="use std http as h;\nfn load() -> result<h.Request> { loop {} }\n"+
+        "fn run() -> result<unit> {\n    let query = load()?";
+    set_value(id,start+tail);
+    let at=text.char_count(start);
+    select_range(id,at,at);
+    s=pump(s,160)?;
+    replace_range(id,at,at,".");
+    s=wait_suggestions(s)?;
+    let request=option_ok_or(s.server.help.menu,"Missing completion after propagation.")?;
+    let labels=[for i in request.matches { request.items[i].label }];
+    if !list_contains(labels,"query") || !list_contains(labels,"path") || request.enter {
+        return err("Missing automatic request fields after load()?.");
+    }
+    replace_range(id,at+1,at+1,"QU");
+    s=wait_suggestions(s)?;
+    let filtered=option_ok_or(s.server.help.menu,"Missing filtered request fields.")?;
+    if list_len(filtered.matches)!=1 || filtered.items[filtered.matches[0]].label!="query" {
+        return err("Expected only the query field.");
+    }
+    s=dispatch(s,"suggest-apply","")?;
+    if value(id)!=start+".query"+tail { return err("Propagation was lost while inserting a field."); }
+    let _=tab_history(id,"undo");
+    s=pump(s,100)?;
+    if value(id)!=start+".QU"+tail { return err("Undo changed more than the field name."); }
+    let prefix="fn main() {\n    print(\"🌙\"); let number = ";
+    set_value(id,prefix+"int.pa"+tail);
+    let caret=text.char_count(prefix)+6;
+    select_range(id,caret,caret);
+    s=pump(s,220)?;
+    s=dispatch(s,"suggest-close","")?;
+    s=language_action(s,"complete")?;
+    let first=s.server.query.id;
+    s=wait_suggestions(s)?;
+    let menu=option_ok_or(s.server.help.menu,"Missing direct core edit.")?;
+    if first==0 || menu.request.id!=first || menu.request.receiver!="int" ||
+        menu.items[menu.matches[0]].label!="parse_int" { return err("A core edit needed a second lookup."); }
+    s=dispatch(s,"suggest-apply","")?;
+    if value(id)!=prefix+"parse_int"+tail { return err("Wrong Unicode core replacement range."); }
+    print("ok  propagated SDK records, undo and one-request conversions after Unicode");
+    let before="// entry\nfn main() {\n    let page = ";
+    let draft=before+"Webap";
+    set_value(id,draft+tail);
+    let end=text.char_count(draft);
+    select_range(id,end,end);
+    s=pump(s,180)?;
+    s=wait_suggestions(dispatch(s,"complete","")?)?;
+    let modules=option_ok_or(s.server.help.menu,"No unimported standard module suggested.")?;
+    let item=modules.items[modules.matches[0]];
+    if !s.server.filter_prefix || item.label!="webapp" || list_len(item.imports)!=1 {
+        return err("Expected a case-insensitive standard module and its import.");
+    }
+    s=dispatch(s,"suggest-apply","")?;
+    if value(id)!="// entry\nuse std webapp;\nfn main() {\n    let page = webapp"+tail {
+        return err("Wrong insertion point for a standard module.");
+    }
+    let _=tab_history(id,"undo");
+    s=pump(s,100)?;
+    if value(id)!=draft+tail { return err("Undo failed to restore the draft and remove the import."); }
+    print("ok  case-insensitive module completion, header preservation and atomic undo");
     ok(s)
 }
 
@@ -1975,6 +2040,7 @@ fn completion_checks(mut Studio s) -> result<Studio> {
     if suggesting(s.server) || !text_contains(value(id),"print(") { return err("Escape changed the call."); }
     s=completion_context_checks(s)?;
     s=retry_completions(s)?;
+    s=receiver_checks(s)?;
     set_value(id,"fn main() { let count = 2; print(int_text(count)); }\n");
     s=pump(s,240)?;
     s=wait_quick(dispatch(s,"inferred","")?)?;

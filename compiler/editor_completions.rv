@@ -8,6 +8,64 @@ eq enum EditorZone {
     Member(text,bool,bool), Scope(bool)
 }
 
+// The index gives us the last token before the caret. Only inspect
+// the suffix from there, including trivia and any unfinished string.
+// Interpolated expressions have their own tokens inside the literal.
+fn editor_code_at(text tail, text token) -> bool {
+    if token=="@}" || utf8.starts_with(token,"@:") { return false; }
+    if utf8.starts_with(token,"\"") && !utf8.starts_with(tail,"\"") { return false; }
+    let mut quoted=false;
+    let mut comment=false;
+    let mut i=if token=="@end" { 1 } else { 0 };
+    while i<utf8.byte_len(tail) {
+        let c=text_byte_at(tail,i);
+        if comment {
+            if c==10 { comment=false; }
+        } else if quoted && c==92 { i+=1; }
+        else if c==34 { quoted=!quoted; }
+        else if !quoted && c==47 && text_byte_at(tail,i+1)==47 { comment=true; }
+        i+=1;
+    }
+    !quoted && !comment
+}
+
+// A bare type followed by a dot is a useful way to browse core functions.
+// Never rewrite a qualified member, annotation or a shadowed identifier.
+fn editor_core_owner(text before, text name) -> bool {
+    if !list_contains(["int","i64","u8","u16","u32","i8","i16","i32","f32","bool",
+                       "list","map","set","array","path"],name) { return false; }
+    let some(left)=utf8.strip_suffix(before,name+".") else { return false; };
+    let context=utf8.trim_end(left);
+    if utf8.ends_with(context,".") || utf8.ends_with(context,":") || utf8.ends_with(context,"->") { return false; }
+    true
+}
+
+// LSP textEdit replaces the type and dot, so accepting int.pa cannot
+// produce int.parse_int. Keep parse_ and to_ before the other operations.
+fn editor_core_result(text owner, text prefix, text range,
+                      mut fn() -> option<(text,text,text)> next, fn(text) -> bool shadowed) -> text {
+    let key=utf8.ascii_lower(prefix);
+    let mut conversions=list<text>();
+    let mut functions=list<text>();
+    while let some((name,detail,docs))=next() {
+        let conversion=name=="parse_"+owner || name=="to_"+owner;
+        if !conversion && !utf8.starts_with(name,owner+"_") { continue; }
+        let mut filter=name;
+        if !utf8.starts_with(name,key) {
+            let some(short)=utf8.strip_prefix(name,owner+"_") else { continue; };
+            if !utf8.starts_with(short,key) { continue; }
+            filter=short;
+        }
+        if shadowed(name) { continue; }
+        let extra=",\"filterText\":"+editor_quote(owner+"."+filter)+
+            ",\"textEdit\":{\"range\":"+range+",\"newText\":"+editor_quote(name)+"}";
+        let entry=editor_completion(name,3,detail,docs,extra);
+        if conversion { push(conversions,entry); } else { push(functions,entry); }
+    }
+    list_extend(conversions,functions);
+    "["+text_join(conversions,",")+"]"
+}
+
 // Move only over ASCII identifier bytes. A non-ASCII scalar immediately
 // before the token must remain entirely in the preceding text.
 fn editor_completion_word(text source) -> int {
@@ -33,7 +91,13 @@ fn editor_completion_zone(text before) -> EditorZone {
         let start = editor_completion_word(path);
         let prior = path[..start];
         let bound = is_some(editor_bound_slot(prior));
-        let (_,keyword) = editor_bound_words(prior);
+        // A chained field can share the spelling of an imported
+        // module. Only a bare name can start a qualified path.
+        let leading=utf8.trim_end(prior);
+        if utf8.ends_with(leading,".") && !utf8.ends_with(leading,"..") {
+            return EditorZone::Member("",false,false);
+        }
+        let keyword=leading[editor_completion_word(leading)..];
         return EditorZone::Member(path[start..],bound,keyword=="impl");
     }
     let annotation = utf8.ends_with(context,":") || utf8.ends_with(context,"<") || utf8.ends_with(context,"->");
@@ -74,12 +138,39 @@ fn editor_import_completion(text name, int kind, text signature, text docs, text
         ",\"newText\":"+editor_quote(insertion)+"}]}"
 }
 
+// Compute the edit location once for all missing modules. Existing
+// names win over an auto-import, including variables in this scope.
+fn editor_module_items(text prefix, list<text> modules, text previous, bool module, bool terminated,
+                       text source, int first, int after, int cursor, fn(int) -> text range,
+                       fn(text) -> bool visible) -> list<(text,text)> {
+    if list_contains(["use","as","let","fn","struct","enum","trait","const","module","type"],previous) { return []; }
+    let some((at,before,suffix))=editor_import_layout(module,terminated,source,first,after) else { return []; };
+    if at>=cursor { return []; }
+    let span=range(at);
+    let query=utf8.ascii_lower(prefix);
+    let mut items=list<(text,text)>();
+    for name in modules {
+        if !utf8.starts_with(name,query) || visible(name) { continue; }
+        let line=before+"use std "+name+";"+suffix;
+        push(items,(name,editor_import_completion(name,9,"Standard module","",name,span,line)));
+    }
+    items
+}
+
+// Use the same predicate before rendering project documentation and
+// when collecting all remaining choices in shadow-resolved order.
+fn editor_completion_matches(text name, text prefix) -> bool {
+    if prefix=="" { return true; }
+    if utf8.byte_len(prefix)>utf8.byte_len(name) { return false; }
+    utf8.starts_with(utf8.ascii_lower(name),utf8.ascii_lower(prefix))
+}
+
 // Consume the sorted, shadow-resolved choices once in label order.
 fn editor_completion_result(text prefix, mut fn() -> option<(text,text)> next) -> text {
     let mut rows = list<text>();
     while let some(pair) = next() {
         let (name,item) = pair;
-        if utf8.starts_with(name,prefix) { push(rows,item); }
+        if editor_completion_matches(name,prefix) { push(rows,item); }
     }
     "["+text_join(rows,",")+"]"
 }

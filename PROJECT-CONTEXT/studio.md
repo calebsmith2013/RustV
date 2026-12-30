@@ -72,9 +72,10 @@ both the editor and terminal on a desktop keyboard.
   Yield between expensive paints only while waiting for a reply. Linked
   previews need GTK to finish adjusting both columns before layout checks.
 - `line_prefix` reads only the current line up to the caret. Convert the
-  column to UTF-16 there. Query the start of the identifier because the
-  server filters prefixes by case. Ctrl+Space promotes an existing request or
-  list. Enter stays passive on automatic lists. Reuse only the active
+  column to UTF-16 there. When initialization advertises
+  `experimental.rustvCaseInsensitiveCompletion`, send the caret position
+  so the server can filter before serializing. Older SDKs need the start of
+  the identifier. Ctrl+Space promotes an existing request or list. Enter stays passive on automatic lists. Reuse only the active
   document’s popover controls after dismissal. `after_layout` tracks
   the caret during animated scrolling. A visible GTK popover can stay
   unmapped off screen, so check mapping before intercepting keys. See
@@ -82,12 +83,14 @@ both the editor and terminal on a desktop keyboard.
   `continued_word` verifies both sides of the edit on
   replies and acceptance, including extra imports. Skip repeat lookups
   only while the exact failed prefix continues in the same source.
-- For `int.` and similar bare types, check for real members first.
-  An empty response permits a second completion at the start of the type.
-  Only offer visible SDK functions if the name still denotes the type or
-  core constructor. Run `G_DEBUG=fatal-criticals make check-ide-desktop`.
-  See `tests/programs/ide/protocol.rv` and `retry_completions` in the
-  desktop tests.
+- For `int.` and similar bare types, accept only a core function whose
+  replacement starts at the receiver and ends at the requested UTF-16
+  position. Use the original snapshot for offsets if the user kept typing.
+  Older SDKs need a second query at the receiver after an empty response.
+  Keep that fallback limited to visible core functions on an unshadowed
+  type or constructor. Run `G_DEBUG=fatal-criticals make check-ide-desktop`.
+  See `tests/programs/ide/protocol.rv`, `receiver_checks` and
+  `retry_completions` in the desktop tests.
 - The Types group requests `textDocument/inlayHint` on demand and turns
   UTF-16 endpoints into checked Quick Open destinations in `locator.rv`.
   See `completion_checks` in the desktop suite.

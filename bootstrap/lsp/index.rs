@@ -815,7 +815,14 @@ impl Document {
                             first = last + 2;
                         }
                     }
-                    let at = self.initializer_end(i + 1, &closing, true);
+                    let mut at = self.initializer_end(i + 1, &closing, true);
+                    let mut pos = i + 1;
+                    while pos < at {
+                        let token = self.word(pos);
+                        if token == "if" && self.word(pos - 1) != "in" { at = pos + 1; break; }
+                        if matches!(token, "(" | "[") { pos = closing[pos]; }
+                        pos += 1;
+                    }
                     for binding in &self.definitions[before..] {
                         self.visible_from.insert(binding.index, at);
                     }
@@ -993,10 +1000,6 @@ pub(super) struct Index {
 }
 
 impl Index {
-    pub fn new(path: &Path, open: &BTreeMap<PathBuf, Open>) -> Self {
-        Self::refresh(path, open, &mut BTreeMap::new())
-    }
-
     pub fn refresh(
         path: &Path,
         open: &BTreeMap<PathBuf, Open>,
@@ -1148,7 +1151,8 @@ impl Index {
             i as u64, |i| doc.word(i as usize).to_owned(),
             |i| super::features::type_arguments_start(doc, i as usize).map(|n| n as u64),
         )?;
-        let key = self.declared_type(doc, pos as usize, 0)?;
+        let Key::v_Item(ns, name) = self.declared_type(doc, pos as usize, 0, String::new())? else { return None };
+        let key = (ns, name);
         scanner::rv_editor_variant_owner(doc.namespace.clone(), key, |ns, ty| {
             let (_, owner) = self.find(&Key::v_Item(ns, ty))?;
             Some((owner.kind as u64, owner.public))
@@ -1242,7 +1246,8 @@ impl Index {
     pub fn resolve(&self, doc: &Document, i: usize) -> Option<Key> {
         scanner::rv_editor_resolve(
             i as u64, |i| doc.word(i as usize).to_owned(),
-            |i| doc.local_imports.contains_key(&(i as usize)), |name| doc.imports.contains_key(&name),
+            |i| doc.local_imports.contains_key(&(i as usize)),
+            |name| doc.imports.contains_key(&name) && doc.binding_at(&name, i.saturating_sub(2)).is_none(),
             |i| doc.key(i as usize), |i| self.variant_owner(doc, i as usize),
             |i| scanner::RvList::new(self.receivers(doc, i as usize)),
             |ns, owner, name| self.method(ns, owner, &name), |key| self.find(&key).is_some(),
@@ -1356,20 +1361,24 @@ fn record_label(doc: &Document, i: usize) -> Option<usize> {
 // calls. Limit traversal through aliases and bindings in a malformed buffer.
 impl Index {
     #[cfg(rv_scanner)]
-    fn declared_type(&self, doc: &Document, pos: usize, depth: usize) -> Option<TraitName> {
+    fn declared_type(&self, doc: &Document, pos: usize, depth: usize, steps: String) -> Option<Key> {
+        let (pos, steps) = scanner::rv_editor_project_type(
+            pos as u64, steps, |i| doc.word(i as usize).to_owned(),
+        );
         let name = scanner::rv_editor_declared_name(
-            depth as u64, doc.namespace.clone(), pos as u64, |i| doc.word(i as usize).to_owned(),
-            |alias| match doc.imports.get(&alias) {
-                Some((true, ns)) => Some(ns.clone()),
-                _ => None,
-            },
+            depth as u64, doc.namespace.clone(), pos, |i| doc.word(i as usize).to_owned(),
+            |alias| doc.imports.get(&alias).cloned(),
         )?;
-        let (file, item) = self.find(&Key::v_Item(name.0.clone(), name.1.clone()))?;
+        if matches!(name, Key::v_Api(_)) {
+            return steps.is_empty().then_some(name);
+        }
+        let (file, item) = self.find(&name)?;
         scanner::rv_editor_declared_type(
             name, depth as u64, item.kind as u64, item.index as u64, item.limit as u64,
             |i| file.word(i as usize).to_owned(),
-            |i, level| self.declared_type(file, i as usize, level as usize),
-            |level| self.return_type(file, item, level as usize),
+            |i, level| self.declared_type(file, i as usize, level as usize, steps.clone()),
+            |level| self.return_type(file, item, level as usize, steps.clone()),
+            steps.clone(),
         )
     }
 
@@ -1396,15 +1405,16 @@ impl Index {
     }
 
     #[cfg(rv_scanner)]
-    fn return_type(&self, doc: &Document, item: &Definition, depth: usize) -> Option<TraitName> {
+    fn return_type(&self, doc: &Document, item: &Definition, depth: usize, steps: String) -> Option<Key> {
         scanner::rv_editor_return_type(
             depth as u64, item.index as u64, item.limit as u64,
             |i| doc.word(i as usize).to_owned(),
             || match &item.key {
-                Key::v_Method(ns, owner, _) => Some((ns.clone(), owner.clone())),
+                Key::v_Method(ns, owner, _) => Some(Key::v_Item(ns.clone(), owner.clone())),
                 _ => None,
             },
-            |i, level| self.declared_type(doc, i as usize, level as usize),
+            |i, level| self.declared_type(doc, i as usize, level as usize, steps.clone()),
+            steps.clone(),
         )
     }
 
@@ -1546,11 +1556,23 @@ impl Index {
 
     #[cfg(rv_scanner)]
     pub fn receivers(&self, doc: &Document, end: usize) -> Vec<TraitName> {
+        self.member_receivers(doc, end).0
+    }
+
+    // Keep SDK record identity when a project function, alias or field
+    // names a library type. Only project items take part in trait lookup.
+    #[cfg(rv_scanner)]
+    pub fn member_receivers(&self, doc: &Document, end: usize) -> (Vec<TraitName>, Option<String>) {
+        let concrete = match self.receiver(doc, end, 0, String::new()) {
+            Some(Key::v_Item(ns, owner)) => Some((ns, owner)),
+            Some(Key::v_Api(name)) => return (vec![], Some(name)),
+            _ => None,
+        };
         let is_trait = |ns, name| {
             self.find(&Key::v_Item(ns, name)).is_some_and(|(_, d)| d.kind == 11)
         };
-        scanner::rv_editor_receivers(
-            self.receiver(doc, end, 0), is_trait,
+        let receivers = scanner::rv_editor_receivers(
+            concrete, is_trait,
             || doc.binding_at(doc.word(end), end).map(|d| d.index as u64),
             doc.definitions.len() as u64,
             |i| {
@@ -1563,7 +1585,8 @@ impl Index {
                 is_trait(ns.clone(), name.clone()).then_some((ns, name))
             },
             |roots| scanner::RvList::new(self.trait_bounds(roots.into_vec()).0),
-        ).into_vec()
+        ).into_vec();
+        (receivers, None)
     }
 
     #[cfg(not(rv_scanner))]
@@ -1602,27 +1625,28 @@ impl Index {
     }
 
     #[cfg(rv_scanner)]
-    fn receiver(&self, doc: &Document, end: usize, depth: usize) -> Option<TraitName> {
+    fn receiver(&self, doc: &Document, end: usize, depth: usize, steps: String) -> Option<Key> {
         scanner::rv_editor_receiver(
             end as u64, depth as u64, doc.namespace.clone(),
             |i| doc.word(i as usize).to_owned(),
             |i| super::features::type_arguments_start(doc, i as usize).map(|n| n as u64),
             |i| self.type_path(doc, i as usize),
             |name| doc.imports.contains_key(&name),
-            |i, level| self.declared_type(doc, i as usize, level as usize),
-            |i, level| self.receiver(doc, i as usize, level as usize),
-            |module, owner, name, level| {
+            |i, level, path| self.declared_type(doc, i as usize, level as usize, path),
+            |i, level, path| self.receiver(doc, i as usize, level as usize, path),
+            |module, owner, name, level, path| {
                 let key = self.method(module.clone(), owner.clone(), &name);
                 let (file, item) = self.find(&key)?;
                 scanner::rv_editor_method_return(
                     module, owner, item.limit as u64,
                     |i| file.word(i as usize).to_owned(),
-                    || self.return_type(file, item, level as usize),
+                    || self.return_type(file, item, level as usize, path.clone()),
+                    path.clone(),
                 )
             },
-            |module, owner, name, level| {
+            |module, owner, name, level, path| {
                 let (file, field) = self.find(&Key::v_Field(module, owner, name))?;
-                self.type_before(file, field.index, level as usize)
+                self.type_before(file, field.index, level as usize, path)
             },
             |i| {
                 let binding = doc.binding_at(doc.word(i as usize), i as usize)?;
@@ -1631,7 +1655,9 @@ impl Index {
                 Some((binding.index as u64, local, owner))
             },
             |i| doc.initializer_last(i as usize).map(|j| j as u64),
-            |i, level| self.type_before(doc, i as usize, level as usize),
+            |i, level, path| self.type_before(doc, i as usize, level as usize, path),
+            |i| matches!(self.resolve(doc, i as usize), Some(Key::v_Api(_))),
+            steps,
         )
     }
 
@@ -1698,9 +1724,9 @@ impl Index {
     }
 
     #[cfg(rv_scanner)]
-    fn type_before(&self, doc: &Document, i: usize, depth: usize) -> Option<TraitName> {
+    fn type_before(&self, doc: &Document, i: usize, depth: usize, steps: String) -> Option<Key> {
         let pos = scanner::rv_editor_type_before(i as u64, |n| doc.word(n as usize).to_owned())?;
-        self.declared_type(doc, pos as usize, depth)
+        self.declared_type(doc, pos as usize, depth, steps)
     }
 
     #[cfg(not(rv_scanner))]

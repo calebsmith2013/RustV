@@ -46,10 +46,9 @@ fn language_action(mut Studio s, text action, text extra="", text receiver="") -
     let (line,col,offset) = cursor(id);
     let prefix=line_prefix(id);
     let mut column=col;
-    if action=="members" || action=="complete" || action=="rename" {
-        // The server filters prefixes case-sensitively. Ask at the
-        // identifier's start so reopening art.ve offers the same Vec2
-        // as filtering the list that appeared after the dot.
+    if action=="rename" || receiver!="" || !lsp.filter_prefix && (action=="members" || action=="complete") {
+        // Older SDKs require a request at the identifier start to match
+        // art.ve to Vec2. Let newer SDKs filter before serializing.
         let word=current_word(prefix,col)?;
         column=word.start;
         if receiver!="" {

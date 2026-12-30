@@ -139,7 +139,7 @@ fn test_automatic_language_triggers() {
     for value in ["pr","🚲 my_value","foo2","let Title"] {
         test.equal(suggestion_trigger(value,text.char_count(value),true,false),"words");
     }
-    for value in ["text.","text.tr","Shade::","Shade::Li","point().","list[0]."] {
+    for value in ["text.","text.tr","Shade::","Shade::Li","point().","list[0].","make()?.","find()?[0].qu"] {
         test.equal(suggestion_trigger(value,text.char_count(value),false,true),"members");
         test.equal(suggestion_trigger(value,text.char_count(value),true,false),"");
     }
@@ -170,5 +170,30 @@ fn test_browse_inferred_types() -> result<unit> {
     let loc=locate_in(source,rows[0],browse_query("",false)?,0)?;
     test.equal(text.slice_chars(source,loc.start,loc.end),some("count"));
     test.expect(is_err(locate_in(text_replace(source,"count","total"),rows[0],browse_query("",false)?,0)),"Renamed after reply");
+    ok(())
+}
+
+fn test_core_completion_edits() -> result<unit> {
+    let input="fn main() {\n    print(\"🌙\"); int.te";
+    let word=current_word(input,text.char_count(input))?;
+    let end=position(input,1,text.char_count("    print(\"🌙\"); int."))?;
+    let start=Point(1,end.character-4);
+    let name="int_text";
+    let item=|a,b,body| ok("{\"label\":\"int_text\",\"kind\":3,\"detail\":\"int_text(int value) -> text\",\"textEdit\":"+
+        json.encode_record(Replacement(Span(a,b),body))?+"}");
+    let raw=item(start,end,name)?;
+    let data=json.parse("["+raw+"]")?;
+    let direct=core_edits(data,input,word,"int",word.start)?;
+    test.equal(list_len(direct),1);
+    test.equal(direct[0].label,name);
+    let typed=json.parse("["+item(start,Point(1,end.character+2),name)?+"]")?;
+    test.equal(list_len(core_edits(typed,input,word,"int",word.start+2)?),1);
+    test.equal(list_len(core_edits(typed,input,word,"int",word.start)?),0);
+    test.equal(list_len(completion_items(data,"")?),0);
+    test.equal(list_len(core_edits(data,input,word,"list",word.start)?),0);
+    for changed in [item(Point(1,start.character-1),end,name)?,item(start,end,"other")?,
+        raw+","+item(start,Point(1,end.character+1),name)?] {
+        test.equal(list_len(core_edits(json.parse("["+changed+"]")?,input,word,"int",word.start)?),0);
+    }
     ok(())
 }

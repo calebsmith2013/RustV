@@ -2,9 +2,9 @@
 use std text as utf8;
 
 // Completion items share the JSON writer used for all editor replies.
-fn editor_completion(text name, int kind, text detail, text docs) -> text {
+fn editor_completion(text name, int kind, text detail, text docs, text extra="") -> text {
     "{\"label\":"+editor_quote(name)+",\"kind\":"+int_text(kind)+",\"detail\":"+editor_quote(detail)+
-        ",\"documentation\":"+editor_quote(docs)+"}"
+        ",\"documentation\":"+editor_quote(docs)+extra+"}"
 }
 
 // Distinguish a qualified type from a constructor of the same name.
@@ -287,57 +287,74 @@ fn editor_field_callee(mut int end, fn(int) -> text word) -> option<int> {
     some(before)
 }
 
-// Awaiting and optional propagation are separate operations. Strip only
-// the outer result or option consumed by an actual question mark.
-fn editor_field_output(text output, bool pending, bool awaited, bool unwrap) -> option<text> {
+// Match explicit propagation and indexing against the SDK return type.
+// Only the first argument of an array is a type.
+fn editor_field_output(text output, bool pending, bool awaited, text steps) -> option<text> {
     if pending!=awaited { return none(); }
-    let mut ty = output;
-    if unwrap {
-        let rest = match utf8.strip_prefix(ty,"result<") {
-            some(inner) { inner }
-            none() { utf8.strip_prefix(ty,"option<")? }
-        };
-        ty=utf8.strip_suffix(rest,">")?;
+    let mut ty=output;
+    for i in 0..utf8.byte_len(steps) {
+        let ok(parts)=utf8.split_once(ty,"<") else { return none(); };
+        if !editor_layer(parts[0],steps[i..i+1]) { return none(); }
+        ty=utf8.strip_suffix(parts[1],">")?;
+        if parts[0]=="array" || parts[0]=="result" || parts[0]=="map" {
+            let second=steps[i..i+1]=="v" || steps[i..i+1]=="e";
+            let mut found=false;
+            let mut depth=0;
+            for j in 0..utf8.byte_len(ty) {
+                let c=text_byte_at(ty,j);
+                if c==60 || c==40 || c==91 { depth+=1; }
+                if (c==62 || c==41 || c==93) && depth>0 { depth-=1; }
+                if c==44 && depth==0 {
+                    ty=if second { utf8.trim(ty[j+1..]) } else { utf8.trim(ty[..j]) };
+                    found=true;
+                    break;
+                }
+            }
+            if second && !found { return none(); }
+        }
     }
-    if let ok(parts) = utf8.split_once(ty,"<") { return some(parts[0]); }
+    if let ok(parts)=utf8.split_once(ty,"<") { return some(parts[0]); }
     some(ty)
 }
 
-// Resolve explicit types before following an initializer. Only names
-// resolved to library symbols can lead to library field completions.
-fn editor_field_receiver(int end, option<int> binding, fn(int) -> text word,
+// Resolve explicit types and follow copies of earlier bindings in the
+// same document. Each hop rechecks the scope at the original expression.
+// Only names resolved to library symbols can produce library fields.
+fn editor_field_receiver(mut int end, fn(int) -> option<int> binding, fn(int) -> text word,
         fn(int) -> option<int> initializer, fn(int) -> option<text> standard,
         fn(text) -> option<(text,bool)> signature) -> option<text> {
-    let mut last = end;
-    if let some(i) = binding {
-        let token = word(i+1);
-        if token==":" {
-            return standard(if word(i+3)=="." { i+4 } else { i+2 });
-        }
-        if token!="=" {
-            if i==0 { return none(); }
-            let mut name = i-1;
-            if word(name)==">" {
-                let open = editor_type_open(name,word)?;
-                if open==0 { return none(); }
-                name=open-1;
+    let mut steps="";
+    for _ in 0..33 {
+        let (last,path)=editor_projection(end,steps,word,|i| is_some(standard(i)))?;
+        steps=path;
+        // A field in a chain is resolved by its owner. It cannot
+        // inherit the type of a same-named variable in this block.
+        if last>0 && word(last-1)=="." && (last<2 || word(last-2)!=".") { return none(); }
+        if let some(i)=binding(last) {
+            let token=word(i+1);
+            if token=="=" {
+                end=initializer(i)?;
+                continue;
             }
-            return standard(name);
+            if let some((source,inner))=editor_binding_source(i,last,word) {
+                end=source;
+                steps=inner+steps;
+                continue;
+            }
+            let at=if token==":" { i+2 } else { editor_type_before(i,word)? };
+            let (name,rest)=editor_project_type(at,steps,word);
+            if rest!="" { return none(); }
+            return standard(if word(name+1)=="." { name+2 } else { name });
         }
-        last=initializer(i)?;
+        let mut call=editor_field_callee(last,word)?;
+        let awaited=word(call)=="await_rust";
+        if awaited {
+            if last<2 { return none(); }
+            let inner=if word(last-1)=="," { last-2 } else { last-1 };
+            call=editor_field_callee(inner,word)?;
+        }
+        let (output,pending)=signature(standard(call)?)?;
+        return editor_field_output(output,pending,awaited,steps);
     }
-    let unwrap = word(last)=="?";
-    if unwrap {
-        if last==0 { return none(); }
-        last-=1;
-    }
-    let mut call = editor_field_callee(last,word)?;
-    let awaited = word(call)=="await_rust";
-    if awaited {
-        last-=1;
-        if word(last)=="," { last-=1; }
-        call=editor_field_callee(last,word)?;
-    }
-    let (output,pending) = signature(standard(call)?)?;
-    editor_field_output(output,pending,awaited,unwrap)
+    none()
 }

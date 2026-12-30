@@ -239,7 +239,7 @@ fn filter_menu(mut Service server, CompletionMenu previous, Word word) -> Servic
     server
 }
 
-fn offer_completions(mut Studio s, Inquiry request, json.Value data) -> result<Studio> {
+fn offer_completions(mut Studio s, mut Inquiry request, json.Value data) -> result<Studio> {
     let some(word)=matching_menu(s.editor,request) else { return ok(s); };
     let mut items=list<Completion>();
     if request.receiver!="" {
@@ -247,11 +247,18 @@ fn offer_completions(mut Studio s, Inquiry request, json.Value data) -> result<S
     } else {
         // continued_word already proved that only this ASCII prefix
         // grew. Retain all choices for the originally requested prefix.
-        let length=request.offset-word.start;
-        items=completion_items(data,word.prefix[..length])?;
-        if list_len(items)==0 && list_len(json.array(data)?)==0 {
+        let records=json.array(data)?;
+        if list_len(records)>0 && is_some(json.get(records[0],"textEdit")) {
+            request.receiver=core_receiver(request.snapshot[0],word);
+            let end=if s.server.filter_prefix { request.offset } else { word.start };
+            items=core_edits(data,request.snapshot[0],word,request.receiver,end)?;
+        } else if list_len(records)==0 && !s.server.filter_prefix {
+            // Older SDKs need a separate scope lookup for conversions.
             let receiver=core_receiver(request.snapshot[0],word);
             if receiver!="" { return language_action(s,request.command,"",receiver); }
+        } else {
+            let length=request.offset-word.start;
+            items=completion_items(data,word.prefix[..length])?;
         }
     }
     if list_len(items)==0 {

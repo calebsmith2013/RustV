@@ -1,24 +1,246 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// The operators after a receiver select layers of its declared type.
+// '?' is propagation. Pattern bindings distinguish option from result.
+fn editor_layer(text name, text step) -> bool {
+    match step {
+        "?" { name=="result" || name=="option" }
+        "[" { name=="list" || name=="array" }
+        "o" { name=="option" }
+        "r" | "e" { name=="result" }
+        "k" | "v" { name=="map" }
+        "b" { name=="box" }
+        _ { false }
+    }
+}
+
+// Follow a known core operation back to its first argument. The caller
+// checks the callee's actual binding before using this relationship.
+fn editor_core_argument(text name, text steps) -> option<text> {
+    match name {
+        "unbox" { return some("b"+steps); }
+        "option_unwrap_or" { return some("o"+steps); }
+        "list_remove" { return some("["+steps); }
+        _ {}
+    }
+    if steps=="" { return none(); }
+    let first=steps[..1];
+    let rest=steps[1..];
+    if name=="err" && first=="e" || name=="ok" && (first=="?" || first=="r") ||
+       name=="some" && editor_layer("option",first) || name=="box" && first=="b" { return some(rest); }
+    if name=="option_ok_or" && (first=="r" || first=="?") { return some("o"+rest); }
+    if first=="[" {
+        if name=="map_values" { return some("v"+rest); }
+        if name=="map_keys" { return some("k"+rest); }
+    }
+    if !editor_layer("option",first) { return none(); }
+    if name=="map_first_key" || name=="map_last_key" { return some("k"+rest); }
+    if list_contains(["map_get","map_get_before","map_set","map_take"],name) { return some("v"+rest); }
+    if name=="list_get_range" { return some(rest); }
+    if list_contains(["list_get","list_first","list_last","list_pop","array_get"],name) { return some("["+rest); }
+    none()
+}
+
+// Read the operations between a value and the dot in evaluation order.
+// Carry them through bindings and calls until the declared type is known.
+fn editor_projection(mut int end, mut text steps, fn(int) -> text word, fn(int) -> bool builtin) -> option<(int,text)> {
+    for _ in 0..33 {
+        if utf8.byte_len(steps)>32 { return none(); }
+        let close=word(end);
+        if close=="?" {
+            if end==0 { return none(); }
+            steps="?"+steps;
+            end-=1;
+            continue;
+        }
+        if close!="]" && close!=")" { return some((end,steps)); }
+        if end==0 { return none(); }
+        let mut start=end;
+        let mut first=end-1;
+        let mut depth=1;
+        let mut slice=false;
+        let mut comma=false;
+        while depth>0 {
+            if start==0 { return none(); }
+            start-=1;
+            match word(start) {
+                ")" | "]" | "}" { depth+=1; }
+                "(" | "[" | "{" { depth-=1; }
+                "," { if depth==1 && start>0 { first=start-1; comma=true; } }
+                ".." | "..=" { if depth==1 { slice=true; } }
+                "." { if depth==1 && word(start+1)=="." { slice=true; } }
+                _ {}
+            }
+        }
+        let prev=if start>0 { word(start-1) } else { "" };
+        let postfix=list_contains([")","]",">","?"],prev) ||
+            letter(text_byte_at(prev,0)) && !list_contains(["return","if","while","in","match"],prev);
+        if close=="]" {
+            if word(start)!="[" || end==start+1 { return none(); }
+            if !postfix {
+                // Literal lists are homogeneous. Avoid inferring from an
+                // empty collection or a comprehension's binding header.
+                if !utf8.starts_with(steps,"[") || first<=start || word(start+1)=="for" { return none(); }
+                steps=steps[1..];
+                end=first;
+            } else {
+                if comma { return none(); }
+                if !slice { steps="["+steps; }
+                end=start-1;
+            }
+            continue;
+        }
+        if word(start)!="(" { return none(); }
+        if postfix {
+            if first>start && (start<2 || word(start-2)!=".") {
+                if let some(next)=editor_core_argument(prev,steps) {
+                    if builtin(start-1) {
+                        steps=next;
+                        end=first;
+                        continue;
+                    }
+                }
+            }
+            return some((end,steps));
+        }
+        if comma || end==start+1 { return none(); }
+        end-=1;
+    }
+    none()
+}
+
+// Leave operations on a named alias or callee to its definition. A
+// different container cannot consume them. Do not strip arbitrary <T>.
+fn editor_project_type(mut int at, text steps, fn(int) -> text word) -> (int,text) {
+    let mut i=0;
+    while i<utf8.byte_len(steps) && word(at+1)=="<" && editor_layer(word(at),steps[i..i+1]) {
+        let second=steps[i..i+1]=="v" || steps[i..i+1]=="e";
+        at+=2;
+        if second {
+            let mut depth=0;
+            loop {
+                let token=word(at);
+                if token=="" || token==";" || token=="{" || token=="}" { return (at,steps[i..]); }
+                if token=="<" || token=="(" || token=="[" { depth+=1; }
+                if token==">" || token==")" || token=="]" {
+                    if depth==0 { return (at,steps[i..]); }
+                    depth-=1;
+                }
+                at+=1;
+                if token=="," && depth==0 { break; }
+            }
+        }
+        i+=1;
+    }
+    (at,steps[i..])
+}
+
+// Find the value matched by an arm. Skip earlier arms and their nested
+// blocks. An incomplete header must not resolve against a previous match.
+fn editor_match_source(mut int before, fn(int) -> text word) -> option<int> {
+    let mut depth=0;
+    while before>0 {
+        before-=1;
+        let token=word(before);
+        if token=="}" { depth+=1; }
+        if token=="{" {
+            if depth==0 { break; }
+            depth-=1;
+        }
+        if depth==0 && token==";" { return none(); }
+    }
+    if before<2 || word(before)!="{" { return none(); }
+    let end=before-1;
+    match word(end) { "match" | ";" | "{" | "}" { return none(); } _ {} }
+    let mut i=end;
+    while i>0 {
+        i-=1;
+        match word(i) {
+            "match" { return some(end); }
+            "{" | "}" | ";" { return none(); }
+            _ {}
+        }
+    }
+    none()
+}
+
+// A loop or a single-value pattern can bind the contents of a container.
+// Walk only to the guard or body, skipping calls inside the initializer.
+fn editor_binding_source(int at, int end, fn(int) -> text word) -> option<(int,text)> {
+    if at==0 { return none(); }
+    let mut steps="";
+    let mut from=at+2;
+    if word(at+1)=="in" {
+        let indexed=at>=3 && word(at-1)=="," && word(at-3)=="for";
+        if word(at-1)!="for" && !indexed { return none(); }
+        steps="[";
+    } else {
+        let mut open=at;
+        let mut close=at;
+        while open>=2 && word(open-1)=="(" && word(close+1)==")" {
+            if utf8.byte_len(steps)>=32 { return none(); }
+            let step=match word(open-2) {
+                "some" { "o" }
+                "ok" { "r" }
+                "err" { "e" }
+                _ { return none(); }
+            };
+            steps=step+steps;
+            open-=2;
+            close+=1;
+        }
+        if steps=="" || open==0 { return none(); }
+        if word(open-1)=="{" || word(open-1)=="}" {
+            return some((editor_match_source(open,word)?,steps));
+        }
+        if word(open-1)!="let" { return none(); }
+        if open>=2 && word(open-2)=="for" && word(close+1)=="in" { steps="["+steps; }
+        else if word(close+1)!="=" { return none(); }
+        from=close+2;
+    }
+    let mut depth=0;
+    for i in from..end {
+        match word(i) {
+            "{" | "if" | "else" | "&&" {
+                if depth==0 && i>from { return some((i-1,steps)); }
+                if depth==0 || word(i)=="{" { return none(); }
+            }
+            "(" | "[" { depth+=1; }
+            ")" | "]" {
+                if depth==0 { return none(); }
+                depth-=1;
+            }
+            ";" | "}" { return none(); }
+            ".." | "..=" { if depth==0 { return none(); } }
+            _ {}
+        }
+    }
+    none()
+}
 
 // An incomplete alias may lead back to itself. Apply the same depth
 // budget to calls, bindings and transitions between source files.
-fn editor_declared_name(int depth, text namespace, int at, fn(int) -> text word, fn(text) -> option<text> local)
-        -> option<(text,text)> {
+fn editor_declared_name(int depth, text namespace, int at, fn(int) -> text word,
+                        fn(text) -> option<(bool,text)> imported) -> option<EditorKey> {
     if depth>32 { return none(); }
-    let name = word(at);
+    let name=word(at);
     if word(at+1)=="." {
-        if let some(module) = local(name) { return some((module,word(at+2))); }
+        if let some((local,module))=imported(name) {
+            if local { return some(EditorKey::Item(module,word(at+2))); }
+            return some(EditorKey::Api(module+"."+word(at+2)));
+        }
     }
-    some((namespace,name))
+    some(EditorKey::Item(namespace,name))
 }
 
 // Look for '=' only inside the alias that was found. Resolve it in its
 // own document, which can import a different module under the same name.
-fn editor_declared_type((text,text) key, int depth, int kind, int first, int limit, fn(int) -> text word,
-                        fn(int,int) -> option<(text,text)> declared, fn(int) -> option<(text,text)> output)
-        -> option<(text,text)> {
+fn editor_declared_type(EditorKey key, int depth, int kind, int first, int limit, fn(int) -> text word,
+                        fn(int,int) -> option<EditorKey> declared, fn(int) -> option<EditorKey> output,
+                        text steps="") -> option<EditorKey> {
     match kind {
-        10 | 23 { some(key) }
+        10 | 23 { if steps=="" { return some(key); } none() }
         26 {
             for i in first..limit {
                 if word(i)=="=" { return declared(i+1,depth+1); }
@@ -33,13 +255,14 @@ fn editor_declared_type((text,text) key, int depth, int kind, int first, int lim
 // Use the last arrow in the signature. Earlier arrows can belong to
 // callback arguments. A method can refer to its declaring type by Self.
 fn editor_return_type(int depth, int first, int limit, fn(int) -> text word,
-                      fn() -> option<(text,text)> owner, fn(int,int) -> option<(text,text)> declared)
-        -> option<(text,text)> {
+                      fn() -> option<EditorKey> owner, fn(int,int) -> option<EditorKey> declared,
+                      text steps="") -> option<EditorKey> {
     let mut i = limit;
     while i>first {
         i-=1;
         if word(i)!="-" || word(i+1)!=">" { continue; }
-        if word(i+2)=="Self" {
+        let (ty,rest)=editor_project_type(i+2,steps,word);
+        if rest=="" && word(ty)=="Self" {
             if let some(item) = owner() { return some(item); }
         }
         return declared(i+2,depth+1);
@@ -126,14 +349,14 @@ fn editor_receiver_end(int index, fn(int) -> text word, fn(int) -> option<int> a
 // Prefer the result of a completed method chain over its initial value.
 // Do not follow a partial initializer past the current use of a binding.
 fn editor_binding_type(int at, int end, int depth, fn(int) -> text word,
-                       fn(int) -> option<int> last, fn(int,int) -> option<(text,text)> declared,
-                       fn(int,int) -> option<(text,text)> receiver, fn(int,int) -> option<(text,text)> before)
-        -> option<(text,text)> {
+                       fn(int) -> option<int> last, fn(int,int) -> option<EditorKey> declared,
+                       fn(int,int) -> option<EditorKey> receiver, fn(int,int) -> option<EditorKey> before)
+        -> option<EditorKey> {
     if word(at+1)==":" { return declared(at+2,depth); }
     if word(at+1)=="=" && at>0 && (word(at-1)=="let" || word(at-1)=="mut") {
         let start = at+2;
         if let some(i) = last(at) {
-            if i>=start && i<end && (word(i)==")" || (i>start && word(i-1)==".")) {
+            if i>=start && i<end && (list_contains([")","]","?"],word(i)) || (i>start && word(i-1)==".")) {
                 return receiver(i,depth+1);
             }
         }
@@ -145,8 +368,8 @@ fn editor_binding_type(int at, int end, int depth, fn(int) -> text word,
 
 // A trait's Self result follows its concrete receiver.
 fn editor_method_return(text namespace, text owner, int limit, fn(int) -> text word,
-                        fn() -> option<(text,text)> output) -> option<(text,text)> {
-    if limit>0 && word(limit-1)=="Self" { return some((namespace,owner)); }
+                        fn() -> option<EditorKey> output, text steps="") -> option<EditorKey> {
+    if steps=="" && limit>0 && word(limit-1)=="Self" { return some(EditorKey::Item(namespace,owner)); }
     output()
 }
 
@@ -154,22 +377,33 @@ fn editor_method_return(text namespace, text owner, int limit, fn(int) -> text w
 // modules before asking for a receiver to the left of the dot.
 fn editor_receiver(int index, int depth, text namespace, fn(int) -> text word,
                    fn(int) -> option<int> arguments, fn(int) -> option<(text,text)> direct, fn(text) -> bool imported,
-                   fn(int,int) -> option<(text,text)> declared, fn(int,int) -> option<(text,text)> receiver,
-                   fn(text,text,text,int) -> option<(text,text)> method,
-                   fn(text,text,text,int) -> option<(text,text)> field,
+                   fn(int,int,text) -> option<EditorKey> declared, fn(int,int,text) -> option<EditorKey> receiver,
+                   fn(text,text,text,int,text) -> option<EditorKey> method,
+                   fn(text,text,text,int,text) -> option<EditorKey> field,
                    fn(int) -> option<(int,bool,option<text>)> binding,
-                   fn(int) -> option<int> last, fn(int,int) -> option<(text,text)> before)
-        -> option<(text,text)> {
+                   fn(int) -> option<int> last, fn(int,int,text) -> option<EditorKey> before,
+                   fn(int) -> bool builtin, text pending="") -> option<EditorKey> {
     if depth>32 { return none(); }
-    if let some(item) = direct(index) { return some(item); }
-    let (end,call) = editor_receiver_end(index,word,arguments)?;
-    if end>=2 && word(end-1)=="." {
-        if imported(word(end-2)) { return declared(end-2,if call { depth } else { depth+1 }); }
-        let (ns,owner) = receiver(end-2,depth+1)?;
-        if call { return method(ns,owner,word(end),depth); }
-        return field(ns,owner,word(end),depth+1);
+    let (value,steps)=editor_projection(index,pending,word,builtin)?;
+    if steps=="" {
+        if let some((ns,name)) = direct(value) { return some(EditorKey::Item(ns,name)); }
     }
-    let some((at,local,owner)) = binding(end) else { return declared(end,depth); };
-    if local { return some((namespace,owner?)); }
-    editor_binding_type(at,end,depth,word,last,declared,receiver,before)
+    let (end,call) = editor_receiver_end(value,word,arguments)?;
+    if end>=2 && word(end-1)=="." {
+        let bare=end<3 || word(end-3)!="." || end>=4 && word(end-4)==".";
+        if bare && imported(word(end-2)) && is_none(binding(end-2)) {
+            return declared(end-2,if call { depth } else { depth+1 },steps);
+        }
+        let EditorKey::Item(ns,owner) = receiver(end-2,depth+1,"")? else { return none(); };
+        if call { return method(ns,owner,word(end),depth,steps); }
+        return field(ns,owner,word(end),depth+1,steps);
+    }
+    let some((at,local,owner)) = binding(end) else { return declared(end,depth,steps); };
+    if local {
+        if steps!="" { return none(); }
+        return some(EditorKey::Item(namespace,owner?));
+    }
+    if let some((source,path))=editor_binding_source(at,end,word) { return receiver(source,depth+1,path+steps); }
+    editor_binding_type(at,end,depth,word,last,|i,d| declared(i,d,steps),
+        |i,d| receiver(i,d,steps),|i,d| before(i,d,steps))
 }

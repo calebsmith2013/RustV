@@ -15,20 +15,24 @@ fn editor_mention(text first, text token) -> bool {
 }
 
 // Keep leading comments, the module declaration and the original line ending.
-fn editor_use(text name, bool available, bool imported, bool module, bool terminated,
-              text source, int first, int after) -> option<(int,text)> {
-    if !available || imported { return none(); }
+fn editor_import_layout(bool module, bool terminated, text source, int first, int after) -> option<(int,text,text)> {
     let newline = if is_some(utf8.find(source,"\r\n")) { "\r\n" } else { "\n" };
-    let statement = "use std "+name+";";
     if !module {
         let line = match utf8.rfind(source[..first],"\n") {
             some(i) { i+1 }
             none() { 0 }
         };
-        return some((line,statement+newline));
+        return some((line,"",newline));
     }
     if !terminated { return none(); }
-    some((after,newline+statement))
+    some((after,newline,""))
+}
+
+fn editor_use(text name, bool available, bool imported, bool module, bool terminated,
+              text source, int first, int after) -> option<(int,text)> {
+    if !available || imported { return none(); }
+    let (at,before,suffix)=editor_import_layout(module,terminated,source,first,after)?;
+    some((at,before+"use std "+name+";"+suffix))
 }
 
 // Both the editor and CLI use the compiler's exact wording. Replace only

@@ -10,6 +10,8 @@ fn test_editor_suggestions() -> result<unit> {
         test.equal(editor_mention("snow 雪 `"+name+"`",name),true);
         test.equal(editor_mention("prefix"+name+" "+name+"0",name),false);
         let plain = "use std "+name+";";
+        test.equal(editor_import_layout(true,true,"module x;\r\n",0,9),some((9,"\r\n","")));
+        test.equal(editor_import_layout(false,false,"// first\n  fn",11,0),some((9,"","\n")));
         test.equal(editor_use(name,true,false,false,false,"  foo",2,0),some((0,plain+"\n")));
         test.equal(editor_use(name,true,false,false,false,"// 魚\r\n  foo",10,0),some((8,plain+"\r\n")));
         test.equal(editor_use(name,true,false,true,true,"module a;",0,9),some((9,"\n"+plain)));

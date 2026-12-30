@@ -64,6 +64,7 @@ const CAPABILITIES: &str = r#"{"capabilities":{
     "codeActionProvider":{"codeActionKinds":["quickfix"]},
     "documentSymbolProvider":true,"documentFormattingProvider":true,
     "completionProvider":{"triggerCharacters":[".",":"]},
+    "experimental":{"rustvCaseInsensitiveCompletion":true},
     "signatureHelpProvider":{"triggerCharacters":["(",","]}
 }}"#;
 
@@ -169,11 +170,16 @@ fn feature(
     open: &Buffers,
     api: &catalog::Catalog,
     hints: &mut hints::Hints,
+    documents: &mut BTreeMap<PathBuf, index::Document>,
 ) -> Result<String> {
     let (_, _, path) = file(params)?;
-    let index = index::Index::new(&path, open);
-    let doc = index.files.get(&path).ok_or("cannot read source")?;
-    features::request(method, params, doc, &index, api, hints)
+    // Reuse only the last project's unchanged documents. Refresh checks
+    // the current overlays and disk contents, then qualifies names again.
+    let index = index::Index::refresh(&path, open, documents);
+    let result = index.files.get(&path).ok_or_else(|| "cannot read source".to_owned())
+        .and_then(|doc| features::request(method, params, doc, &index, api, hints));
+    *documents = index.files;
+    result
 }
 
 #[cfg(rv_scanner)]
@@ -186,6 +192,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
     let mut shutdown = false;
     let mut catalog = None;
     let mut hints = hints::Hints::default();
+    let mut documents = BTreeMap::new();
     let checker = check::Checker::start(target)?;
     while let Some(data) = protocol::read(&mut input)? {
         let request = json::parse(&data).ok();
@@ -203,7 +210,10 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
             Action::v_Notify(method) => {
                 match change(&mut open, &method, &params) {
                     Ok(true) => {
-                        if open.is_empty() { hints = hints::Hints::default(); }
+                        if open.is_empty() {
+                            hints = hints::Hints::default();
+                            documents.clear();
+                        }
                         checker.update(&open);
                     }
                     Ok(false) => (),
@@ -230,7 +240,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
             }),
             Action::v_Feature(method) => {
                 let api = catalog.get_or_insert_with(catalog::load);
-                feature(&method, &params, &open, api, &mut hints)
+                feature(&method, &params, &open, api, &mut hints, &mut documents)
             }
         };
         protocol::send(&rv_editor_reply(id, result))?;
@@ -247,6 +257,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
     let mut shutdown = false;
     let mut catalog = None;
     let mut hints = hints::Hints::default();
+    let mut documents = BTreeMap::new();
     let checker = check::Checker::start(target)?;
     while let Some(data) = protocol::read(&mut input)? {
         let Ok(request) = json::parse(&data) else {
@@ -289,6 +300,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
                     Ok(true) => {
                         if open.is_empty() {
                             hints = hints::Hints::default();
+                            documents.clear();
                         }
                         checker.update(&open);
                     }
@@ -336,7 +348,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
             | "textDocument/signatureHelp"
             | "textDocument/formatting" => {
                 let api = catalog.get_or_insert_with(catalog::load);
-                feature(method, params, &open, api, &mut hints)
+                feature(method, params, &open, api, &mut hints, &mut documents)
             }
             _ => {
                 error(&id, -32601, "Method not found")?;

@@ -2760,7 +2760,7 @@ Integrity	compiler.editor_calls	test_editor_call_angles	compiler.editor_type_ope
 Integrity	compiler.editor_calls	test_editor_call_arguments	compiler.editor_call_site	Find enclosing arguments across callbacks, nested calls and collection expressions.
 Integrity	compiler.editor_calls	test_editor_record_fields	compiler.editor_label compiler.editor_record_label	Resolve labels without mistaking paths and nested expressions for record fields.
 Integrity	compiler.editor_calls	test_editor_parameter_help	compiler.editor_signature	Render signature help using the named parameter or the nearest valid positional index.
-Integrity	compiler.editor_fixes	test_editor_suggestions	compiler.editor_mention compiler.editor_suggestion compiler.editor_use	Require exact token hints, preserve import locations and limit replacements to the suggested member.
+Integrity	compiler.editor_fixes	test_editor_suggestions	compiler.editor_mention compiler.editor_suggestion compiler.editor_use compiler.editor_import_layout	Require exact token hints, preserve import locations and limit replacements to the suggested member.
 Integrity	compiler.editor_fixes	test_editor_hints	compiler.editor_hint compiler.editor_quick_fix	Screen diagnostics for automatic fixes and quote explicit workspace actions.
 Integrity	compiler.editor_fixes	test_editor_semicolon	compiler.editor_semicolon	Match the URI, message and exact range of a discarded final semicolon.
 Integrity	compiler.editor_fixes	test_editor_apply	compiler.editor_edit_boundary compiler.editor_apply	Apply ordered edits as a single operation and refuse overlaps and invalid byte ranges.
@@ -2796,6 +2796,7 @@ Integrity	compiler.editor_traits	test_editor_trait_roots	compiler.editor_trait_s
 Integrity	compiler.editor_types	test_editor_declared_types	compiler.editor_declared_name compiler.editor_declared_type compiler.editor_return_type	Follow local aliases and the last return arrow without escaping the current signature.
 Integrity	compiler.editor_types	test_editor_type_paths	compiler.editor_method_owner compiler.editor_type_path compiler.editor_type_before	Respect private types, generic paths and the nearest method owner.
 Integrity	compiler.editor_types	test_editor_binding_types	compiler.editor_receiver_end compiler.editor_binding_type compiler.editor_method_return	Distinguish calls, fields and partial initializers while propagating Self from a method.
+Integrity	compiler.editor_types	test_editor_projection	compiler.editor_projection compiler.editor_layer compiler.editor_project_type compiler.editor_match_source compiler.editor_binding_source compiler.editor_core_argument	Trace checked result and option access, collection elements and loop sources through incomplete expressions.
 Integrity	compiler.editor_types	test_editor_receiver	compiler.editor_receiver	Resolve member chains with a finite depth limit and prefer imported names to local receivers.
 Integrity	compiler.editor_names	test_editor_binding_at	compiler.editor_binding_at compiler.editor_associated	Select the last visible binding and check whether a method takes a receiver.
 Integrity	compiler.editor_names	test_editor_import_names	compiler.editor_explicit_alias compiler.editor_document_key	Separate imported APIs from local items, explicit aliases and bindings.
@@ -2814,9 +2815,12 @@ Integrity	compiler.editor_calls	test_editor_argument_items	compiler.editor_param
 Integrity	compiler.editor_calls	test_editor_field_callee	compiler.editor_field_callee	Locate generic and nested calls before library field access
 Integrity	compiler.editor_calls	test_editor_field_output	compiler.editor_field_output	Check async calls and option or result propagation before field completion
 Integrity	compiler.editor_calls	test_editor_field_receiver	compiler.editor_field_receiver	Resolve library fields on declared and inferred receivers without bypassing local names
+Integrity	compiler.editor_completions	test_editor_code_at	compiler.editor_code_at	Skip comment and literal text while keeping interpolated expressions available to completion.
+Integrity	compiler.editor_completions	test_editor_module_items	compiler.editor_module_items	Offer unimported modules without overlapping the typed word or shadowing an existing symbol.
+Integrity	compiler.editor_completions	test_editor_core_result	compiler.editor_core_owner compiler.editor_core_result	Complete bare core type expressions with an explicit replacement range and shadow checks.
 Integrity	compiler.editor_completions	test_editor_completion_context	compiler.editor_completion_word compiler.editor_completion_zone compiler.editor_completion_context	Classify declarations, imports, paths and bounds at the typed prefix
 Integrity	compiler.editor_completions	test_editor_completion_words	compiler.editor_scope_words	Keep constructor signatures in expressions and suggest types in annotations
-Integrity	compiler.editor_completions	test_editor_completion_edits	compiler.editor_import_completion compiler.editor_completion_result	Escape auto-import edits and preserve sorted matching completion entries
+Integrity	compiler.editor_completions	test_editor_completion_edits	compiler.editor_import_completion compiler.editor_completion_matches compiler.editor_completion_result	Escape auto-import edits and preserve sorted matching completion entries
 Integrity	compiler.editor_completions	test_editor_bound_roots	compiler.editor_bound_roots	Resolve local trait roots separately from active source spellings
 Integrity	compiler.editor_completions	test_editor_trait_aliases	compiler.editor_bound_aliases compiler.editor_project_trait	Prefer explicit standard aliases and respect project trait visibility
 Integrity	compiler.editor_completions	test_editor_trait_choices	compiler.editor_bound_choices	Exclude active, inherited and conflicting suggestions across namespaces

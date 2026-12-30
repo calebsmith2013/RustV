@@ -15,6 +15,8 @@ fn test_editor_completion_context() -> result<unit> {
         test.equal(editor_completion_zone("impl\tmath."),EditorZone::Member("math",false,true));
         test.equal(editor_completion_zone("trait T: cmp."),EditorZone::Member("cmp",true,false));
         test.equal(editor_completion_zone("call()."),EditorZone::Member("",false,false));
+        test.equal(editor_completion_zone("obj . webapp."),EditorZone::Member("",false,false));
+        test.equal(editor_completion_zone("0..webapp."),EditorZone::Member("webapp",false,false));
         for tail in ["field: ","list<","fn f() -> "] {
             test.equal(editor_completion_zone(tail),EditorZone::Scope(true));
         }
@@ -48,8 +50,14 @@ fn test_editor_completion_edits() -> result<unit> {
         test.equal(entry,"{\"label\":\""+name+"\",\"kind\":3,\"detail\":\""+detail+
             "\",\"documentation\":\"a\\\"b\",\"additionalTextEdits\":[{\"range\":"+range+
             ",\"newText\":\"use std text;\\n\"}]}");
+        test.equal(editor_completion_matches(name,"To"),true);
+        test.equal(editor_completion_matches(name,name+"a"),false);
+        test.equal(editor_completion_matches("other","to"),false);
+        test.equal(editor_completion_matches(name,""),true);
         let mut choices = [("too","2"),(name,entry),("a","0")];
         test.equal(editor_completion_result("to",|| list_pop(choices)),"["+entry+",2]");
+        let mut mixed=[("Too","2"),(name,entry),("ato","3")];
+        test.equal(editor_completion_result("tO",|| list_pop(mixed)),"["+entry+",2]");
         test.equal(editor_completion_result("",|| none::<(text,text)>()),"[]");
         ok(())
     })
@@ -97,6 +105,63 @@ fn test_editor_trait_choices() -> result<unit> {
         test.equal(choices,[("show",editor_completion("show",14,"display","")),
                             ("r.C",editor_completion("r.C",8,"trait lib.C","")),
                             ("e."+name,editor_completion("e."+name,8,"local","hello"))]);
+        ok(())
+    })
+}
+
+fn test_editor_core_result() -> result<unit> {
+    trials(|n| {
+        let name="int_value"+int_text(n);
+        let candidates=[(name,name+"()",""),("to_int","to_int()",""),("parse_int","parse_int()","docs"),("point","point()","")];
+        let mut items=candidates;
+        let result=editor_core_result("int","PA","{}",|| list_pop(items),|key| false);
+        test.equal(result,"[{\"label\":\"parse_int\",\"kind\":3,\"detail\":\"parse_int()\",\"documentation\":\"docs\",\"filterText\":\"int.parse_int\",\"textEdit\":{\"range\":{},\"newText\":\"parse_int\"}}]");
+        items=candidates;
+        test.equal(editor_core_result("int","value","{}",|| list_pop(items),|key| key==name),"[]");
+        items=candidates;
+        let values=editor_core_result("int","Val","{}",|| list_pop(items),|key| false);
+        test.expect(text_contains(values,"\"filterText\":\"int.value"+int_text(n)+"\""),"Member suffix");
+        for source in ["int.","🌙; let x = int.","call(int."] {
+            test.expect(editor_core_owner(source,"int"),"bare core type");
+        }
+        for source in ["let x: int.","item.int.","int .","fn x() -> int."] {
+            test.expect(!editor_core_owner(source,"int"),"ordinary members and annotations");
+        }
+        test.expect(!editor_core_owner(name+".",name),"normal project receiver");
+        ok(())
+    })
+}
+
+fn test_editor_code_at() -> result<unit> {
+    trials(|n| {
+        let note="// text."+int_text(n);
+        for tail in [note,"x "+note,"\""+note,"\"a\\\"b","\"done\" "+note] {
+            test.expect(!editor_code_at(tail,""),"comment or unfinished literal");
+        }
+        for tail in ["x",note+"\n","\"a\\\"b\" ","\"//\"","\"done\" "+note+"\n"] {
+            test.expect(editor_code_at(tail,""),"code or finished literal");
+        }
+        test.expect(!editor_code_at("text.","\"text.member\""),"literal part of an interpolation");
+        test.expect(editor_code_at("\" ","@end"),"after closing quotes");
+        test.expect(!editor_code_at("}","@}"),"outside an interpolation");
+        ok(())
+    })
+}
+
+fn test_editor_module_items() -> result<unit> {
+    trials(|n| {
+        let name="web"+int_text(n);
+        let candidates=[name,"webapp","http"];
+        let items=|previous,caret| editor_module_items("WE",candidates,previous,false,false,"// title\r\nfn f()",10,0,caret,
+            |at| int_text(at),|key| key=="webapp");
+        let found=items("=",16);
+        test.equal(list_len(found),1);
+        test.equal(found[0].0,name);
+        test.expect(text_contains(found[0].1,"use std "+name+";\\r\\n"),"Preserve source line endings");
+        test.expect(text_contains(found[0].1,"\"range\":10"),"Preserve leading comment");
+        test.equal(list_len(items("let",16)),0);
+        test.equal(list_len(items("=",10)),0);
+        test.equal(list_len(editor_module_items("",candidates,"=",true,false,"",0,0,5,|position| "",|key| false)),0);
         ok(())
     })
 }

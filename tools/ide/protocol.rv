@@ -120,10 +120,12 @@ fn jint(json.Value value, text key) -> option<int> {
 
 fn completion_text(json.Value item, text key) -> option<text> { json.text(json.get(item,key)?) }
 
-fn completion_items(json.Value response, text typed) -> result<list<Completion>> {
+fn completion_items(json.Value response, text typed, bool core=false) -> result<list<Completion>> {
     let mut items = list<Completion>();
     let prefix=text.ascii_lower(typed);
     for record in json.array(response)? {
+        // A textEdit cannot be treated as an ordinary insert at the caret.
+        if !core && is_some(json.get(record,"textEdit")) { continue; }
         let some(label) = completion_text(record,"label") else { continue; };
         if prefix!="" && !text.starts_with(text.ascii_lower(label),prefix) { continue; }
         let detail = option_unwrap_or(completion_text(record,"detail"),"");
@@ -159,8 +161,8 @@ fn core_receiver(text source, Word word) -> text {
 // such as int may itself denote a local binding. A constructor like map
 // carries its core signature instead of kind 25 (type). Local functions
 // start with "fn " and must not be offered as SDK conversions.
-fn core_candidates(list<Completion> scope, text owner) -> list<Completion> {
-    let mut visible=false;
+fn core_candidates(list<Completion> scope, text owner, bool verified=false) -> list<Completion> {
+    let mut visible=verified;
     let mut conversions=list<Completion>();
     let mut functions=list<Completion>();
     for item in scope {
@@ -174,6 +176,30 @@ fn core_candidates(list<Completion> scope, text owner) -> list<Completion> {
     if !visible { return []; }
     list_extend(conversions,functions);
     conversions
+}
+
+// Only accept the server's single-span core replacements, with the
+// advertised function name and the exact UTF-16 range of the bare type.
+// The range stops at the original request, even when typing continued.
+fn core_edits(json.Value data, text source, Word word, text owner, int requested) -> result<list<Completion>> {
+    if owner=="" || owner!=core_receiver(source,word) { return ok([]); }
+    let mut span=none::<(int,int,int,int)>();
+    for record in json.array(data)? {
+        let some(value)=json.get(record,"textEdit") else { return ok([]); };
+        let edit: Replacement=json.from_value(value)?;
+        if completion_text(record,"label")!=some(edit.newText) { return ok([]); }
+        let start=edit.range.start;
+        let end=edit.range.end;
+        let coords=(start.line,start.character,end.line,end.character);
+        if let some(first)=span {
+            if first!=coords { return ok([]); }
+        } else {
+            let (a,b)=offsets(source,edit.range)?;
+            if b!=requested || a+text.byte_len(owner)+1!=word.start { return ok([]); }
+            span=some(coords);
+        }
+    }
+    ok(core_candidates(completion_items(data,"",true)?,owner,true))
 }
 
 fn completion_match(text label, text prefix, text owner) -> option<int> {
@@ -204,7 +230,7 @@ fn continued_word(text snapshot, int initial, text source, int offset) -> option
 fn member_dot(text source, int offset) -> bool {
     if offset==0 || !text.starts_with(text.drop_chars(source,offset-1),".") { return false; }
     let before=text.take_chars(source,offset-1);
-    if text.ends_with(before,")") || text.ends_with(before,"]") { return true; }
+    if text.ends_with(before,")") || text.ends_with(before,"]") || text.ends_with(before,"?") { return true; }
     let ok(owner)=current_word(before,offset-1) else { return false; };
     named_prefix(owner.prefix)
 }
