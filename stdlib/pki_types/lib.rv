@@ -1,0 +1,26 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the public PKI types shared by the TLS stack and its verifier.
+#[allow(unused,nonstandard_style)]
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/pki_names.rs"));
+}
+#[allow(unused,nonstandard_style)]
+mod armor {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/pki_pem.rs"));
+}
+mod names {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/pki_server.rs"));
+}
+pub use names::*;
+pub mod alg_id {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/pki_alg_id.rs"));
+}
+pub use alg_id::AlgorithmIdentifier;
+pub mod pem {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/pki_bundle.rs"));
+}
+mod containers {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/pki_containers.rs"));
+}
+pub use containers::*;

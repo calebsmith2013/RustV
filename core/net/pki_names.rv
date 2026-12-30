@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RustV host-name and key container classification for the TLS adapter.
+// The provider still parses the complete key and verifies certificates.
+
+// Track the final label separately. A numeric or hexadecimal last label
+// makes a name ambiguous with an address, even after a trailing dot.
+fn _dns_numeric(int start, int end, fn(int) -> int read) -> bool {
+    let mut first = start;
+    let mut base = 10;
+    if end-start>=2 && read(start)==48 && (read(start+1)|32)==120 {
+        first+=2;
+        base=16;
+    }
+    for i in first..end {
+        let c = read(i);
+        if c>=48 && c<=57 { continue; }
+        if base==10 || (c|32)<97 || (c|32)>102 { return false; }
+    }
+    true
+}
+
+// Return the borrowed end, excluding exactly one absolute DNS terminator.
+// The wire limit includes the final dot when one is present.
+fn _dns_end(int size, fn(int) -> int read) -> option<int> {
+    if size==0 || size>253 { return none(); }
+    let end = if read(size-1)==46 { size-1 } else { size };
+    let mut start = 0;
+    for i in 0..end {
+        let c = read(i);
+        if c==46 {
+            if i==start || read(i-1)==45 { return none(); }
+            start=i+1;
+            continue;
+        }
+        if i-start>=63 || (c==45 && i==start) { return none(); }
+        let letter = (c|32)>=97 && (c|32)<=122;
+        if !letter && (c<48 || c>57) && c!=95 && c!=45 { return none(); }
+    }
+    if start==end || read(end-1)==45 || _dns_numeric(start,end,read) { return none(); }
+    some(end)
+}
+
+// Distinguish the three supported DER container prefixes without copying
+// any key material. Read returns 256 beyond the borrowed byte string.
+fn _key_container(fn(int) -> int read) -> int {
+    if read(0)!=48 { return 0; }
+    let width = read(1);
+    if width>255 { return 0; }
+    let first = if width<128 { 2 } else { width-126 };
+    if read(first)!=2 || read(first+1)!=1 { return 0; }
+    let version = read(first+2);
+    if read(first+3)==48 { return 8; }
+    if version==0 { return 1; }
+    if version==1 { return 2; }
+    0
+}

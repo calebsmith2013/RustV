@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn pki_trial(bytes payload, int value) -> result<unit>;
+
+fn test_pki_types() -> result<unit> {
+    trials(|n| {
+        test.equal(pki_trial(b"",n),ok(()));
+        test.equal(pki_trial(hex"ff0041524853",n),ok(()));
+        ok(())
+    })
+}

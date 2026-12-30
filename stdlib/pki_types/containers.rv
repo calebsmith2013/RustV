@@ -1,0 +1,461 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Borrowed and owned containers for the TLS public interface. Parsing a
+// container never implies that a certificate, signature or key is valid.
+use std::{borrow::Cow, fmt, hash::{Hash,Hasher}, ops::Deref, time::{Duration,SystemTime}};
+use zeroize::Zeroize;
+use super::{AlgorithmIdentifier,pem::{self,Label,PemObject,SectionKind},policy};
+
+#[derive(Clone,Eq,PartialEq)]
+pub struct Der<'a>(Cow<'a,[u8]>);
+
+impl<'a> Der<'a> {
+    // Static certificates can be embedded without an allocation.
+    pub const fn from_slice(&'a [u8] data) -> Self { Self(Cow::Borrowed(data)) }
+}
+impl<'a> From<&'a [u8]> for Der<'a> {
+    // Keep the lifetime of a borrowed input.
+    fn from(&'a [u8] data) -> Self { Self::from_slice(data) }
+}
+impl From<Vec<u8>> for Der<'static> {
+    // Preserve the caller's allocation.
+    fn from(Vec<u8> data) -> Self { Self(Cow::Owned(data)) }
+}
+impl AsRef<[u8]> for Der<'_> {
+    // Return the payload without its ownership tag.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl Deref for Der<'_> {
+    type Target = [u8];
+    // Support direct slice operations.
+    fn deref(&self) -> &[u8] { self.as_ref() }
+}
+impl Hash for Der<'_> {
+    // Existing trust-anchor caches hash the raw bytes without a length.
+    fn hash<H: Hasher>(&self, &mut H state) { state.write(self.as_ref()); }
+}
+impl fmt::Debug for Der<'_> {
+    // Preserve the public hexadecimal representation, including empty DER.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        if !self.is_empty() { out.write_str("0x")?; }
+        for byte in self.iter() { write!(out,"{byte:02x}")?; }
+        ok(())
+    }
+}
+
+#[derive(Debug,Clone,Eq,PartialEq,Hash)]
+pub struct TrustAnchor<'a> {
+    pub subject: Der<'a>,
+    pub subject_public_key_info: Der<'a>,
+    pub name_constraints: option<Der<'a>>,
+}
+impl TrustAnchor<'_> {
+    // Detach a root and its optional constraints from their input file.
+    pub fn to_owned(&self) -> TrustAnchor<'static> {
+        TrustAnchor{
+            subject:self.subject.to_vec().into(),
+            subject_public_key_info:self.subject_public_key_info.to_vec().into(),
+            name_constraints:self.name_constraints.as_ref().map(|value| value.to_vec().into()),
+        }
+    }
+}
+
+#[derive(Clone,Eq,Debug,Hash,PartialEq)]
+pub struct CertificateDer<'a>(Der<'a>);
+
+impl Label for CertificateDer<'static> {
+    const KIND: SectionKind = SectionKind::Certificate;
+}
+impl<'a> From<&'a [u8]> for CertificateDer<'a> {
+    // Share the encoded input.
+    fn from(&'a [u8] data) -> Self { Self(data.into()) }
+}
+impl From<Vec<u8>> for CertificateDer<'_> {
+    // Adopt an owned buffer.
+    fn from(Vec<u8> data) -> Self { Self(data.into()) }
+}
+impl AsRef<[u8]> for CertificateDer<'_> {
+    // Expose only the encoded bytes.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl Deref for CertificateDer<'_> {
+    type Target = [u8];
+    // Forward slice operations.
+    fn deref(&self) -> &[u8] { self.as_ref() }
+}
+impl CertificateDer<'_> {
+    // Reuse an owned encoding or copy a borrowed one.
+    pub fn into_owned(self) -> CertificateDer<'static> { self.0.0.into_owned().into() }
+}
+
+#[derive(Clone,Eq,Debug,Hash,PartialEq)]
+pub struct CertificateRevocationListDer<'a>(Der<'a>);
+
+impl Label for CertificateRevocationListDer<'static> {
+    const KIND: SectionKind = SectionKind::Crl;
+}
+impl<'a> From<&'a [u8]> for CertificateRevocationListDer<'a> {
+    // Share the encoded input.
+    fn from(&'a [u8] data) -> Self { Self(data.into()) }
+}
+impl From<Vec<u8>> for CertificateRevocationListDer<'_> {
+    // Adopt an owned buffer.
+    fn from(Vec<u8> data) -> Self { Self(data.into()) }
+}
+impl AsRef<[u8]> for CertificateRevocationListDer<'_> {
+    // Expose only the encoded bytes.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl Deref for CertificateRevocationListDer<'_> {
+    type Target = [u8];
+    // Forward slice operations.
+    fn deref(&self) -> &[u8] { self.as_ref() }
+}
+
+#[derive(Clone,Eq,Debug,Hash,PartialEq)]
+pub struct CertificateSigningRequestDer<'a>(Der<'a>);
+
+impl Label for CertificateSigningRequestDer<'static> {
+    const KIND: SectionKind = SectionKind::Csr;
+}
+impl<'a> From<&'a [u8]> for CertificateSigningRequestDer<'a> {
+    // Share the encoded input.
+    fn from(&'a [u8] data) -> Self { Self(data.into()) }
+}
+impl From<Vec<u8>> for CertificateSigningRequestDer<'_> {
+    // Adopt an owned buffer.
+    fn from(Vec<u8> data) -> Self { Self(data.into()) }
+}
+impl AsRef<[u8]> for CertificateSigningRequestDer<'_> {
+    // Expose only the encoded bytes.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl Deref for CertificateSigningRequestDer<'_> {
+    type Target = [u8];
+    // Forward slice operations.
+    fn deref(&self) -> &[u8] { self.as_ref() }
+}
+
+#[derive(Clone,Eq,Debug,Hash,PartialEq)]
+pub struct SubjectPublicKeyInfoDer<'a>(Der<'a>);
+
+impl Label for SubjectPublicKeyInfoDer<'static> {
+    const KIND: SectionKind = SectionKind::PublicKey;
+}
+impl<'a> From<&'a [u8]> for SubjectPublicKeyInfoDer<'a> {
+    // Share the encoded input.
+    fn from(&'a [u8] data) -> Self { Self(data.into()) }
+}
+impl From<Vec<u8>> for SubjectPublicKeyInfoDer<'_> {
+    // Adopt an owned buffer.
+    fn from(Vec<u8> data) -> Self { Self(data.into()) }
+}
+impl AsRef<[u8]> for SubjectPublicKeyInfoDer<'_> {
+    // Expose only the encoded bytes.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl Deref for SubjectPublicKeyInfoDer<'_> {
+    type Target = [u8];
+    // Forward slice operations.
+    fn deref(&self) -> &[u8] { self.as_ref() }
+}
+impl SubjectPublicKeyInfoDer<'_> {
+    // Reuse an owned encoding or copy a borrowed one.
+    pub fn into_owned(self) -> SubjectPublicKeyInfoDer<'static> { self.0.0.into_owned().into() }
+}
+
+#[derive(Clone,Eq,Hash,PartialEq)]
+pub struct EchConfigListBytes<'a>(Der<'a>);
+
+impl Label for EchConfigListBytes<'static> {
+    const KIND: SectionKind = SectionKind::EchConfigList;
+}
+impl<'a> From<&'a [u8]> for EchConfigListBytes<'a> {
+    // Share the encoded input.
+    fn from(&'a [u8] data) -> Self { Self(data.into()) }
+}
+impl From<Vec<u8>> for EchConfigListBytes<'_> {
+    // Adopt an owned buffer.
+    fn from(Vec<u8> data) -> Self { Self(data.into()) }
+}
+impl AsRef<[u8]> for EchConfigListBytes<'_> {
+    // Expose only the encoded bytes.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl Deref for EchConfigListBytes<'_> {
+    type Target = [u8];
+    // Forward slice operations.
+    fn deref(&self) -> &[u8] { self.as_ref() }
+}
+impl EchConfigListBytes<'_> {
+    // Reuse an owned encoding or copy a borrowed one.
+    pub fn into_owned(self) -> EchConfigListBytes<'static> { self.0.0.into_owned().into() }
+}
+impl fmt::Debug for EchConfigListBytes<'_> {
+    // ECH diagnostics contain the hexadecimal encoding without a type name.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result { self.0.fmt(out) }
+}
+
+#[derive(Eq,PartialEq)]
+pub struct PrivatePkcs1KeyDer<'a>(Der<'a>);
+
+impl Label for PrivatePkcs1KeyDer<'static> {
+    const KIND: SectionKind = SectionKind::RsaPrivateKey;
+}
+impl<'a> From<&'a [u8]> for PrivatePkcs1KeyDer<'a> {
+    // Share the encoded input.
+    fn from(&'a [u8] data) -> Self { Self(data.into()) }
+}
+impl From<Vec<u8>> for PrivatePkcs1KeyDer<'_> {
+    // Adopt an owned buffer.
+    fn from(Vec<u8> data) -> Self { Self(data.into()) }
+}
+impl PrivatePkcs1KeyDer<'_> {
+    // Copy secret bytes only on explicit request.
+    pub fn clone_key(&self) -> PrivatePkcs1KeyDer<'static> { self.0.to_vec().into() }
+    // Provide the original encoding to the signing provider.
+    pub fn secret_pkcs1_der(&self) -> &[u8] { &self.0 }
+}
+impl Zeroize for PrivatePkcs1KeyDer<'static> {
+    // Wipe owned memory. Borrowed static data is immutable.
+    fn zeroize(&mut self) {
+        if let Cow::Owned(data) = &mut self.0.0 { data.zeroize(); }
+    }
+}
+impl fmt::Debug for PrivatePkcs1KeyDer<'_> {
+    // Exclude key material from diagnostics.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.debug_tuple("PrivatePkcs1KeyDer").field(&"[secret key elided]").finish()
+    }
+}
+impl<'a> From<PrivatePkcs1KeyDer<'a>> for PrivateKeyDer<'a> {
+    // Carry the known container type without parsing again.
+    fn from(PrivatePkcs1KeyDer<'a> key) -> Self { Self::Pkcs1(key) }
+}
+
+#[derive(Eq,PartialEq)]
+pub struct PrivatePkcs8KeyDer<'a>(Der<'a>);
+
+impl Label for PrivatePkcs8KeyDer<'static> {
+    const KIND: SectionKind = SectionKind::PrivateKey;
+}
+impl<'a> From<&'a [u8]> for PrivatePkcs8KeyDer<'a> {
+    // Share the encoded input.
+    fn from(&'a [u8] data) -> Self { Self(data.into()) }
+}
+impl From<Vec<u8>> for PrivatePkcs8KeyDer<'_> {
+    // Adopt an owned buffer.
+    fn from(Vec<u8> data) -> Self { Self(data.into()) }
+}
+impl PrivatePkcs8KeyDer<'_> {
+    // Copy secret bytes only on explicit request.
+    pub fn clone_key(&self) -> PrivatePkcs8KeyDer<'static> { self.0.to_vec().into() }
+    // Provide the original encoding to the signing provider.
+    pub fn secret_pkcs8_der(&self) -> &[u8] { &self.0 }
+}
+impl Zeroize for PrivatePkcs8KeyDer<'static> {
+    // Wipe owned memory. Borrowed static data is immutable.
+    fn zeroize(&mut self) {
+        if let Cow::Owned(data) = &mut self.0.0 { data.zeroize(); }
+    }
+}
+impl fmt::Debug for PrivatePkcs8KeyDer<'_> {
+    // Exclude key material from diagnostics.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.debug_tuple("PrivatePkcs8KeyDer").field(&"[secret key elided]").finish()
+    }
+}
+impl<'a> From<PrivatePkcs8KeyDer<'a>> for PrivateKeyDer<'a> {
+    // Carry the known container type without parsing again.
+    fn from(PrivatePkcs8KeyDer<'a> key) -> Self { Self::Pkcs8(key) }
+}
+
+#[derive(Eq,PartialEq)]
+pub struct PrivateSec1KeyDer<'a>(Der<'a>);
+
+impl Label for PrivateSec1KeyDer<'static> {
+    const KIND: SectionKind = SectionKind::EcPrivateKey;
+}
+impl<'a> From<&'a [u8]> for PrivateSec1KeyDer<'a> {
+    // Share the encoded input.
+    fn from(&'a [u8] data) -> Self { Self(data.into()) }
+}
+impl From<Vec<u8>> for PrivateSec1KeyDer<'_> {
+    // Adopt an owned buffer.
+    fn from(Vec<u8> data) -> Self { Self(data.into()) }
+}
+impl PrivateSec1KeyDer<'_> {
+    // Copy secret bytes only on explicit request.
+    pub fn clone_key(&self) -> PrivateSec1KeyDer<'static> { self.0.to_vec().into() }
+    // Provide the original encoding to the signing provider.
+    pub fn secret_sec1_der(&self) -> &[u8] { &self.0 }
+}
+impl Zeroize for PrivateSec1KeyDer<'static> {
+    // Wipe owned memory. Borrowed static data is immutable.
+    fn zeroize(&mut self) {
+        if let Cow::Owned(data) = &mut self.0.0 { data.zeroize(); }
+    }
+}
+impl fmt::Debug for PrivateSec1KeyDer<'_> {
+    // Exclude key material from diagnostics.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.debug_tuple("PrivateSec1KeyDer").field(&"[secret key elided]").finish()
+    }
+}
+impl<'a> From<PrivateSec1KeyDer<'a>> for PrivateKeyDer<'a> {
+    // Carry the known container type without parsing again.
+    fn from(PrivateSec1KeyDer<'a> key) -> Self { Self::Sec1(key) }
+}
+
+#[deprecated(since="1.7.0",note="Prefer SubjectPublicKeyInfoDer instead")]
+pub type SubjectPublicKeyInfo<'a> = SubjectPublicKeyInfoDer<'a>;
+
+impl<'a> CertificateDer<'a> {
+    // Embed a certificate directly in a static chain.
+    pub const fn from_slice(&'a [u8] bytes) -> Self { Self(Der::from_slice(bytes)) }
+}
+impl EchConfigListBytes<'static> {
+    // Pick up an ECH list and a PKCS#8 key in either order. A duplicate
+    // replaces the earlier section until both required items are present.
+    pub fn config_and_key_from_iter(
+        impl Iterator<Item=result<(SectionKind,Vec<u8>),pem::Error>> items
+    ) -> result<(Self,PrivatePkcs8KeyDer<'static>),pem::Error> {
+        let mut key = none();
+        let mut ech = none();
+        for part in items {
+            let (kind,bytes) = part?;
+            match kind {
+                SectionKind::EchConfigList => ech=some(Self::from(bytes)),
+                SectionKind::PrivateKey => key=some(PrivatePkcs8KeyDer::from(bytes)),
+                _ => continue,
+            }
+            if key.is_some() && ech.is_some() { return ok((ech.unwrap(),key.unwrap())); }
+        }
+        err(pem::Error::NoItemsFound)
+    }
+}
+
+#[derive(Debug,Eq,PartialEq)]
+#[non_exhaustive]
+pub enum PrivateKeyDer<'a> {
+    Pkcs1(PrivatePkcs1KeyDer<'a>),
+    Sec1(PrivateSec1KeyDer<'a>),
+    Pkcs8(PrivatePkcs8KeyDer<'a>),
+}
+
+impl PrivateKeyDer<'_> {
+    // Return an independent allocation with the same type.
+    pub fn clone_key(&self) -> PrivateKeyDer<'static> {
+        match self {
+            Self::Pkcs1(key) => key.clone_key().into(),
+            Self::Pkcs8(key) => key.clone_key().into(),
+            Self::Sec1(key) => key.clone_key().into(),
+        }
+    }
+    // Pass through the selected provider's key encoding.
+    pub fn secret_der(&self) -> &[u8] {
+        match self {
+            Self::Pkcs1(key) => key.secret_pkcs1_der(),
+            Self::Pkcs8(key) => key.secret_pkcs8_der(),
+            Self::Sec1(key) => key.secret_sec1_der(),
+        }
+    }
+}
+impl Zeroize for PrivateKeyDer<'static> {
+    // Use the container's wipe operation.
+    fn zeroize(&mut self) {
+        match self {
+            Self::Pkcs1(key) => key.zeroize(),
+            Self::Pkcs8(key) => key.zeroize(),
+            Self::Sec1(key) => key.zeroize(),
+        }
+    }
+}
+impl PemObject for PrivateKeyDer<'static> {
+    // An explicit PEM label takes precedence over prefix classification.
+    fn from_pem(SectionKind kind, Vec<u8> der) -> option<Self> {
+        match kind {
+            SectionKind::RsaPrivateKey => some(Self::Pkcs1(der.into())),
+            SectionKind::PrivateKey => some(Self::Pkcs8(der.into())),
+            SectionKind::EcPrivateKey => some(Self::Sec1(der.into())),
+            _ => none(),
+        }
+    }
+}
+
+// Classify a key using the minimal prefix. Validation belongs to the
+// selected signing provider. End of input is outside the byte range.
+fn container(&[u8] key) -> int {
+    policy::rv__key_container(|i| key.get(i as usize).map_or(256,|byte| *byte as int))
+}
+const UNKNOWN: &str = "unknown or invalid key format";
+
+impl<'a> TryFrom<&'a [u8]> for PrivateKeyDer<'a> {
+    type Error = &'static str;
+    // Keep a borrowed key in its original buffer.
+    fn try_from(&'a [u8] key) -> result<Self,Self::Error> {
+        match container(key) {
+            1 => ok(Self::Pkcs1(key.into())),
+            2 => ok(Self::Sec1(key.into())),
+            8 => ok(Self::Pkcs8(key.into())),
+            _ => err(UNKNOWN),
+        }
+    }
+}
+impl TryFrom<Vec<u8>> for PrivateKeyDer<'_> {
+    type Error = &'static str;
+    // Move the key to the correct container without copying it.
+    fn try_from(Vec<u8> key) -> result<Self,Self::Error> {
+        match container(&key) {
+            1 => ok(Self::Pkcs1(key.into())),
+            2 => ok(Self::Sec1(key.into())),
+            8 => ok(Self::Pkcs8(key.into())),
+            _ => err(UNKNOWN),
+        }
+    }
+}
+
+#[derive(Clone,Copy,Debug,Eq,Hash,Ord,PartialEq,PartialOrd)]
+pub struct UnixTime(u64);
+impl UnixTime {
+    // Query the host clock for the TLS time provider.
+    pub fn now() -> Self {
+        Self::since_unix_epoch(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap())
+    }
+    // TLS operates on whole seconds.
+    pub const fn since_unix_epoch(Duration time) -> Self { Self(time.as_secs()) }
+    // Return the count without converting back to a host timestamp.
+    pub const fn as_secs(&self) -> u64 { self.0 }
+}
+
+#[derive(Clone,Copy,Debug,Eq,Ord,PartialEq,PartialOrd)]
+pub enum FipsStatus {
+    Unvalidated,
+    Pending,
+    #[non_exhaustive]
+    Certified { certificate: &'static str },
+}
+
+impl FipsStatus {
+    // Wrap a certificate identifier supplied by the actual provider.
+    pub const fn certified(&'static str certificate) -> Self { Self::Certified{certificate} }
+}
+
+#[derive(Debug,Clone,Copy)]
+pub struct InvalidSignature;
+
+pub trait SignatureVerificationAlgorithm: Send + Sync + fmt::Debug {
+    // Forward signature checks to the algorithm selected by the verifier.
+    fn verify_signature(&self, &[u8] public_key, &[u8] message,
+                        &[u8] signature) -> result<(),InvalidSignature>;
+    // Identify the provider's key encoding.
+    fn public_key_alg_id(&self) -> AlgorithmIdentifier;
+    // Identify the matching signature encoding.
+    fn signature_alg_id(&self) -> AlgorithmIdentifier;
+    // A legacy boolean does not establish certification.
+    fn fips_status(&self) -> FipsStatus {
+        if self.fips() { FipsStatus::Pending } else { FipsStatus::Unvalidated }
+    }
+    // Only the provider can declare its own status.
+    fn fips(&self) -> bool { false }
+}

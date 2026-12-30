@@ -30,3 +30,23 @@ pub fn init() {
 
 // The SDK uses the mainline provider.
 pub const fn fips_version() -> u32 { 0 }
+
+unsafe extern "C" {
+    // This entry point is present in the pinned provider and its public
+    // C header, but omitted from its generated Rust declarations.
+    #[link_name = "aws_lc_0_48_0_EVP_DecodeBase64"]
+    fn EVP_DecodeBase64(*mut u8 out, *mut usize written, usize limit,
+                         *const u8 input, usize size) -> i32;
+}
+
+// Decode complete quartets with the same provider for certificates
+// and secret keys. Both buffers remain live and disjoint until return.
+pub fn decode_base64(&[u8] encoded, &mut [u8] output) -> option<usize> {
+    if encoded.is_empty() { return some(0); }
+    if encoded.len()%4!=0 || output.len()<encoded.len()/4*3 { return none(); }
+    let mut written = 0;
+    let status = unsafe {
+        EVP_DecodeBase64(output.as_mut_ptr(),&mut written,output.len(),encoded.as_ptr(),encoded.len())
+    };
+    if status==1 && written<=output.len() { some(written) } else { none() }
+}

@@ -4240,6 +4240,13 @@ of the constant constructor uses runtime probes. `tests/sdk/direct_records.py bu
 checks that the SDK contains the local reader. `python3 tests/sdk/vendor_sources.py`
 checks the source inventory and package graph.
 
+Check the PKI adapter with `python3 tools/contracts.py stdlib.pki_names stdlib.pki_pem stdlib.pki_types stdlib.aws_lc --stage 2 --sdk-coverage`.
+`tests/contracts/pki_device.rv` exercises owned and borrowed bytes, cache
+keys, DNS and IP conversions, private key wiping, interrupted readers and
+unread suffixes. The constant constructors stay constant in the shipped
+adapter. The measured copy uses runtime probes. Include `stdlib.net_tls`
+and `stdlib.https` to cover the consumers.
+
 The SQLite fixture measures the standalone SQL text copy token even when
 there is no system library. Lower the real command SDK driver for the linked
 test, overwrite the parameter before stepping and check empty strings and

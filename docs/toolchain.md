@@ -839,6 +839,8 @@ For a source build, put CMake on `PATH` or set `CMAKE` to the executable. MSVC b
 
 Programs using the RustV crypto and TLS APIs need no changes. The local `aws-lc-sys` package implements the bindings used by the SDK. Native integrations that need additional features of the upstream package must supply their own dependency and use compatible symbol prefixes.
 
+The SDK also supplies the `untrusted` reader and `rustls-pki-types` containers used by its TLS stack. Use the types re-exported by the SDK's `rustls::pki_types` for native callers. The SDK targets the hosted TLS feature set. Its PEM reader limits both a single line and the encoded contents of a section to 256 MiB.
+
 `rustv1 build program.rv -o program` emits the application as Rust and invokes rustc. Runtime, Lantern and standard module implementations are already compiled. Programs pay for native code generation, applicable generic instantiations and linking. A standard-only build can run offline with the SDK and matching host Rust toolchain. Playback uses a separate precompiled library so a WAV converter can run without opening a sound device.
 
 `make sdk` writes `build/rustv-sdk.tar.gz`. Extract the archive into one directory and run its `rustv1` there or by absolute path. Keep the archive's directory structure together. `sdk.version` records the exact rustc revision, host and library hashes. Build a new SDK for each supported host/toolchain pair. Compiled applications can be moved independently and use the target's normal system libraries.

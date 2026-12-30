@@ -47,6 +47,7 @@ SYSTEM_GIT = "stdlib.git_system"
 SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
+PKI = "stdlib.pki_types"
 SQLITE_DRIVER = "stdlib/sqlite_driver/lib.rv"
 GIT_EXPORTS = "stdlib.git_exports"
 HISTORY = "stdlib.git_history_host"
@@ -95,6 +96,7 @@ DEVICES = {
     PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
+    PKI: "pki_device",
     WIN_HOST: "windows_host_device", CONNECT: "connect_device",
 }
 PRIVATE_IO = ("core/io/io_prefix.rv", "core/io/io_send.rv")
@@ -139,6 +141,7 @@ HOST = {
     SYSTEM_SQLITE: "tests/contracts/sqlite_system_fixture.rv",
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
+    PKI: "tests/contracts/pki_fixture.rv",
     GIT_EXPORTS: "tests/contracts/git_export_fixture.rv",
     HISTORY: "tests/contracts/git_history_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
@@ -246,6 +249,11 @@ SOURCES = {
     SYSTEM_SQLITE: {"sqlite_system.rs": "stdlib/sqlite_driver/system.rv"},
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
+    PKI: {"rustls-pki-types.rs": "stdlib/pki_types/lib.rv",
+          "pki_server.rs": "stdlib/pki_types/server.rv",
+          "pki_alg_id.rs": "stdlib/pki_types/alg_id.rv",
+          "pki_containers.rs": "stdlib/pki_types/containers.rv",
+          "pki_bundle.rs": "stdlib/pki_types/bundle.rv"},
     GIT_TRANSPORT: {"git_lfs.rs": "stdlib/modules/git/lfs.rv",
                     "git_names.rs": "stdlib/modules/git/git.rv",
                     "git_engine.rs": "stdlib/modules/git/git_public.rv"},
@@ -321,6 +329,8 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
+        if name == PKI:
+            paths.update(("core/net/pki_names.rv", "core/net/pki_pem.rv", "core/url/url_address.rv"))
         if name == WIN_HOST:
             paths.update(f"core/{stem}.rv" for group in WIN_POLICIES.values() for stem in group)
         if name == WATCH:
@@ -516,6 +526,11 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == BYTE_INPUT:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/input_cursor.rv", "-o", "input_cursor.rs")
+    if name == PKI:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", "--inline", root / "core/net/pki_names.rv",
+            root / "core/url/url_address.rv", "-o", "pki_names.rs")
+        run(driver, "emit-sync", "--inline", root / "core/net/pki_pem.rv", "-o", "pki_pem.rs")
     if name == SYSTEM_SQLITE:
         # Measure the standalone binding directly. The shared driver
         # already has an independent set of probes in the full SDK.
@@ -704,6 +719,10 @@ def build(work, root, driver, suite, timeout, env, measured):
             (work / file).write_text(lower(source), encoding="utf-8")
     for file, source in SOURCES[name].items():
         code = lower(source)
+        if name == PKI and measured:
+            # The measured copy calls the runtime probe even for constructors
+            # normally usable in constant expressions.
+            code = code.replace("pub const fn ", "pub fn ")
         if name == BYTE_INPUT and measured:
             # Only this instrumented copy needs a runtime probe on the constructor.
             if code.count("pub const fn from(") != 1:
@@ -875,8 +894,10 @@ def build(work, root, driver, suite, timeout, env, measured):
         features = ["--cfg", 'feature="full"'] if name == WINDOWS_FILES else []
         if name == PLATFORM:
             features.extend(("--extern", f"rustls={dependency(sdk, 'rustls')}"))
-        if name == AWS_LC:
+        if name in (AWS_LC, PKI):
             features.extend(("--extern", f"aws_lc_sys={dependency(sdk, 'aws_lc_sys')}"))
+        if name == PKI:
+            features.extend(("--extern", f"zeroize={dependency(sdk, 'zeroize')}"))
         if name == SYSTEM_SQLITE:
             from ctypes.util import find_library
             import sys

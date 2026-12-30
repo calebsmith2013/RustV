@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_pki_names() -> result<unit> {
+    trials(|n| {
+        let label = text.repeat("Z",n%63+1);
+        let long = text.repeat("a",63);
+        let limit = long+"."+long+"."+long+"."+text.repeat("b",61);
+        for name in ["a","_","_tcp.foo","s-0.Host","2x","0xG","_.0xazz","0x-1","foo.abc_","2.3.a",label,limit] {
+            let size = text.byte_len(name);
+            test.equal(_dns_end(size,|i| text_byte_at(name,i)),some(size));
+            let absolute = name+".";
+            let stripped = _dns_end(size+1,|i| text_byte_at(absolute,i));
+            test.equal(stripped,if size<253 { some(size) } else { none() });
+        }
+        for name in ["",".","..","a..b","a..","-.b","a-.x","a.-h","a.b-","a?","[]","*","x/","hi!",
+                "a\0b","雪","a.0X","a.0xaF","ab.0","1.2.3.","127.0.0.1","a:5","_."+long+"a",long+"A.x"] {
+            test.equal(_dns_end(text.byte_len(name),|i| text_byte_at(name,i)),none());
+        }
+        ok(())
+    })
+}
+
+fn test_key_container() -> result<unit> {
+    trials(|n| {
+        let long = n%128;
+        test.equal(_key_container(|i| {
+            if i==0 { return 48; }
+            if i==1 { return 128+long; }
+            if i==long+2 { return 2; }
+            if i==long+3 { return 1; }
+            if i==long+4 { return n%256; }
+            if i==long+5 { return 48; }
+            256
+        }),8);
+        for (value,kind) in [(b"",0),(hex"30",0),(hex"307f",0),(hex"300202",0),
+                (hex"30020200",0),(hex"30030201",0),(hex"3003020102",0),
+                (hex"3003020100",1),(hex"3003020101",2),(hex"300402010130",8)] {
+            test.equal(_key_container(|i| byte_at(value,i)),kind);
+        }
+        ok(())
+    })
+}

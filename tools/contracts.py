@@ -57,6 +57,9 @@ EXTRA_MODULE_SUITES = {
     "stdlib.aws_lc_build": ("crypto",),
     "stdlib.input_cursor": ("bytes",),
     contract_adapters.BYTE_INPUT: ("bytes",),
+    "stdlib.pki_names": ("net",),
+    "stdlib.pki_pem": ("net",),
+    contract_adapters.PKI: ("net",),
     contract_adapters.GIT_EXPORTS: ("git",),
     contract_adapters.FILE_WORKERS: ("encoding",),
     contract_adapters.TEXTURE: ("raster",),
@@ -185,6 +188,8 @@ TARGET_SOURCES = {
     "stdlib.git_build": ("git_build",),
     "stdlib.aws_lc_build": ("aws_lc_build", "aws_lc_errors"),
     "stdlib.input_cursor": ("input_cursor",),
+    "stdlib.pki_names": ("pki_names",),
+    "stdlib.pki_pem": ("pki_pem",),
     "stdlib.sqlite": ("native_tools", "sqlite_build"),
 }
 # Link pure sources for helpers which normally run behind platform
@@ -1756,6 +1761,7 @@ def source_coverage(root, suites, measurement):
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_SQLITE].values(),
                      *contract_adapters.SOURCES[contract_adapters.AWS_LC].values(),
                      *contract_adapters.SOURCES[contract_adapters.BYTE_INPUT].values(),
+                     *contract_adapters.SOURCES[contract_adapters.PKI].values(),
                      *contract_coverage.CODEC_ADAPTERS.values(),
                      *contract_coverage.METRIC_ADAPTERS.values(), *contract_coverage.SYSTEM_ADAPTERS.values()}
     for path in source_files(root):

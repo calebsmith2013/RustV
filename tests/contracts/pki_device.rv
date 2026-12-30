@@ -1,0 +1,229 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the real provider for the PEM decoder. The adapter copy shares
+// no probes with the installed TLS stack.
+mod adapter { include!("rustls-pki-types.rs"); }
+use adapter::*;
+use adapter::pem::{self,PemObject,SectionKind};
+use std::{hash::{DefaultHasher,Hash,Hasher},net,time::Duration};
+use zeroize::Zeroize;
+
+// Ownership must not alter cache keys.
+fn hash(impl Hash value) -> int {
+    let mut state = DefaultHasher::new();
+    value.hash(&mut state);
+    state.finish()
+}
+
+// Compare constant and runtime validation, including owned names and
+// both address families. A final dot is normalized only for DNS names.
+fn names(int n) {
+    let input = "RuStV.Test.";
+    let literal = DnsName::try_from_str(input).unwrap();
+    assert_eq!(literal.as_ref(),"RuStV.Test");
+    assert_eq!(literal.borrow(),literal.to_lowercase_owned());
+    assert_eq!(hash(literal.to_owned()),hash(literal.to_lowercase_owned()));
+    assert_eq!(literal.clone().into_owned(),DnsName::try_from(input.to_string()).unwrap());
+    assert_eq!(literal,DnsName::try_from(input.as_bytes()).unwrap());
+    assert_eq!(literal,DnsName::try_from("rustv.test").unwrap());
+    let server = ServerName::from(literal);
+    assert_eq!(server,ServerName::try_from(input).unwrap().to_owned());
+    assert_eq!(server,ServerName::try_from(input.as_bytes()).unwrap());
+    assert_eq!(server,ServerName::try_from(input.to_string()).unwrap());
+    assert_eq!(server.to_str(),"RuStV.Test");
+    assert!(format!("{server:?}").contains("RuStV.Test"));
+    for bad in ["",".","hi.-x","_..b","abc.0xab","a.123","ab!.","x-","1.2.3.4."] {
+        assert_eq!(DnsName::try_from_str(bad).unwrap_err().to_string(),"invalid dns name");
+        assert!(DnsName::try_from(bad).is_err());
+    }
+    assert!(ServerName::try_from(&[255][..]).is_err());
+    assert!(DnsName::try_from(&[255][..]).is_err());
+    assert!(Ipv4Addr::try_from("00.1.2.3").unwrap_err().to_string().contains("IPv4"));
+    assert!(Ipv6Addr::try_from("1:::2").unwrap_err().to_string().contains("IPv6"));
+    let v4 = net::Ipv4Addr::new(192,0,2,n as u8);
+    let v6 = net::Ipv6Addr::new(0x2001,0xdb8,0,0,0,0,0,n as u16);
+    let left = Ipv4Addr::from(v4.octets());
+    let right = Ipv6Addr::from(v6.segments());
+    assert_eq!(left.as_ref(),&v4.octets());
+    assert_eq!(right.as_ref(),&v6.octets());
+    assert_eq!(net::Ipv4Addr::from(left),v4);
+    assert_eq!(net::Ipv6Addr::from(right),v6);
+    assert_eq!(ServerName::from(left),ServerName::from(v4));
+    assert_eq!(ServerName::from(right),ServerName::from(v6));
+    for addr in [net::IpAddr::V4(v4),net::IpAddr::V6(v6)] {
+        let parsed = IpAddr::try_from(addr.to_string().as_str()).unwrap();
+        assert_eq!(IpAddr::from(addr),parsed);
+        assert_eq!(net::IpAddr::from(parsed),addr);
+        let owned = ServerName::from(parsed);
+        assert_eq!(owned,ServerName::from(addr));
+        assert_eq!(owned.to_str(),addr.to_string());
+        assert_eq!(owned,ServerName::try_from(addr.to_string()).unwrap().to_owned());
+        assert_eq!(owned,ServerName::try_from(addr.to_string().as_str()).unwrap());
+    }
+}
+
+// Compare public buffers and ensure explicit secret copies are independent.
+fn containers(&[u8] data) {
+    let from = Der::from(data);
+    assert_eq!(from,Der::from_slice(data));
+    assert_eq!(from.as_ptr(),data.as_ptr());
+    assert_eq!(hash(&from),hash(Der::from(data.to_vec())));
+    let root = TrustAnchor{subject:from.clone(),subject_public_key_info:from.clone(),name_constraints:some(from)};
+    assert_eq!(root,root.to_owned());
+    let cert = CertificateDer::from_slice(data);
+    assert_eq!(cert.as_ptr(),data.as_ptr());
+    assert_eq!(cert.into_owned(),CertificateDer::from(data));
+    assert_eq!(SubjectPublicKeyInfoDer::from(data).into_owned().as_ref(),data);
+    assert_eq!(EchConfigListBytes::from(data).into_owned().as_ref(),data);
+    let item = CertificateDer::from(data);
+    assert_eq!(item,CertificateDer::from(data.to_vec()));
+    assert_eq!(&*item,data);
+    assert_eq!(item.as_ref(),data);
+    assert_eq!(item.as_ptr(),data.as_ptr());
+    assert_eq!(format!("{item:?}"),format!("{:?}",CertificateDer::from(data.to_vec())));
+    let item = CertificateRevocationListDer::from(data);
+    assert_eq!(item,CertificateRevocationListDer::from(data.to_vec()));
+    assert_eq!(&*item,data);
+    assert_eq!(item.as_ref(),data);
+    assert_eq!(item.as_ptr(),data.as_ptr());
+    assert_eq!(format!("{item:?}"),format!("{:?}",CertificateRevocationListDer::from(data.to_vec())));
+    let item = CertificateSigningRequestDer::from(data);
+    assert_eq!(item,CertificateSigningRequestDer::from(data.to_vec()));
+    assert_eq!(&*item,data);
+    assert_eq!(item.as_ref(),data);
+    assert_eq!(item.as_ptr(),data.as_ptr());
+    assert_eq!(format!("{item:?}"),format!("{:?}",CertificateSigningRequestDer::from(data.to_vec())));
+    let item = SubjectPublicKeyInfoDer::from(data);
+    assert_eq!(item,SubjectPublicKeyInfoDer::from(data.to_vec()));
+    assert_eq!(&*item,data);
+    assert_eq!(item.as_ref(),data);
+    assert_eq!(item.as_ptr(),data.as_ptr());
+    assert_eq!(format!("{item:?}"),format!("{:?}",SubjectPublicKeyInfoDer::from(data.to_vec())));
+    let item = EchConfigListBytes::from(data);
+    assert_eq!(item,EchConfigListBytes::from(data.to_vec()));
+    assert_eq!(&*item,data);
+    assert_eq!(item.as_ref(),data);
+    assert_eq!(item.as_ptr(),data.as_ptr());
+    assert_eq!(format!("{item:?}"),format!("{:?}",EchConfigListBytes::from(data.to_vec())));
+    for payload in [&b"\x30\x03\x02\x01\x00"[..],b"\x30\x03\x02\x01\x01",b"\x30\x04\x02\x01\x00\x30"] {
+        let key = PrivateKeyDer::try_from(payload).unwrap();
+        assert_eq!(key.secret_der().as_ptr(),payload.as_ptr());
+        assert_eq!(key,PrivateKeyDer::try_from(payload.to_vec()).unwrap());
+        assert!(format!("{key:?}").contains("[secret key elided]"));
+        let mut copy = key.clone_key();
+        assert_eq!(key,copy);
+        copy.zeroize();
+        assert!(copy.secret_der().is_empty());
+        assert_eq!(key.secret_der(),payload);
+    }
+    assert!(PrivateKeyDer::try_from(Vec::new()).is_err());
+    assert!(PrivateKeyDer::try_from(&[][..]).is_err());
+}
+
+// Reject every signature in this test double. Exercise the provider
+// interface and both default status methods without any real key.
+#[derive(Debug)]
+struct Reject;
+impl SignatureVerificationAlgorithm for Reject {
+    // A negative result must survive dispatch.
+    fn verify_signature(&self, &[u8] _key, &[u8] _msg, &[u8] _sig) -> result<(),InvalidSignature> {
+        err(InvalidSignature)
+    }
+    // Use an existing identifier for the test double.
+    fn public_key_alg_id(&self) -> AlgorithmIdentifier { alg_id::ED25519 }
+    // This key and signature use the same identifier.
+    fn signature_alg_id(&self) -> AlgorithmIdentifier { self.public_key_alg_id() }
+}
+
+// Check metadata without relying on a particular wall-clock second.
+fn provider(int n) {
+    let now = UnixTime::now();
+    assert!(now.as_secs()>0);
+    assert_eq!(UnixTime::since_unix_epoch(Duration::new(n,17)).as_secs(),n);
+    assert!(!Reject.fips());
+    assert_eq!(Reject.fips_status(),FipsStatus::Unvalidated);
+    assert!(FipsStatus::certified("example")>FipsStatus::Pending);
+    assert!(Reject.verify_signature(&[],&[],&[]).is_err());
+    let id = AlgorithmIdentifier::from_slice(&[6,3,43,101,112]);
+    assert_eq!(id,Reject.signature_alg_id());
+    assert_eq!(format!("{id:?}"),"0x06032b6570");
+    assert_eq!(id.as_ref(),&*id);
+    use adapter::alg_id::*;
+    let values = [
+        ECDSA_P256,ECDSA_P256K1,ECDSA_P384,ECDSA_P521,ECDSA_SHA256,ECDSA_SHA384,ECDSA_SHA512,
+        ED25519,ED448,ML_DSA_44,ML_DSA_65,ML_DSA_87,RSA_ENCRYPTION,RSA_PKCS1_SHA256,
+        RSA_PKCS1_SHA384,RSA_PKCS1_SHA512,RSA_PSS_SHA256,RSA_PSS_SHA384,RSA_PSS_SHA512,
+    ];
+    for (i,item) in values.iter().enumerate() {
+        assert_eq!(item[0],6);
+        assert!(!values[..i].contains(item));
+    }
+}
+
+// Exercise stream retry and the terminal error rule on the same input.
+struct Interrupt(u8);
+impl std::io::Read for Interrupt {
+    // Interrupt once, then return a persistent I/O error.
+    fn read(&mut self, &mut [u8] _buf) -> std::io::Result<usize> {
+        self.0+=1;
+        if self.0==1 { return err(std::io::ErrorKind::Interrupted.into()); }
+        err(std::io::ErrorKind::InvalidData.into())
+    }
+}
+
+// Check filtering, continued parsing after malformed data and exact
+// byte consumption under all three input conventions.
+fn bundles(int n) {
+    type Item = (SectionKind,Vec<u8>);
+    let payload = b"other\n-----BEGIN OTHER-----\r?\r-----END OTHER-----\n-----BEGIN CERTIFICATE-----\r\n AP8 \r\n-----END CERTIFICATE-----\r\nrest";
+    let mut parts = Item::pem_slice_iter(payload);
+    assert_eq!(parts.next().unwrap().unwrap(),(SectionKind::Certificate,vec![0,255]));
+    assert_eq!(parts.remainder(),b"\nrest");
+    assert!(parts.next().is_none());
+    assert!(parts.remainder().is_empty());
+    let mut source = &payload[..];
+    let (_,der) = pem::from_buf(&mut source).unwrap().unwrap();
+    assert_eq!(&der,&[0,255]);
+    assert_eq!(source,b"\nrest");
+    let buf = std::io::BufReader::with_capacity(1+n as usize%16,&payload[..]);
+    let mut certs = pem::ReadIter::<_,CertificateDer>::new(buf);
+    assert_eq!(certs.next().unwrap().unwrap().as_ref(),&[0,255]);
+    assert!(certs.next().is_none());
+    assert_eq!(CertificateDer::from_pem_slice(payload).unwrap().as_ref(),&[0,255]);
+    assert_eq!(CertificateDer::from_pem_reader(&payload[..]).unwrap().as_ref(),&[0,255]);
+    assert!(PrivateKeyDer::from_pem_slice(payload).is_err());
+    assert!(CertificateDer::from_pem_file("").unwrap_err().to_string().contains("I/O error"));
+    let mut broken = Item::pem_reader_iter(Interrupt(0));
+    assert!(matches!(broken.next(),Some(Err(pem::Error::Io(_)))));
+    assert!(broken.next().is_none());
+    let bad = b"-----BEGIN PRIVATE KEY-----\nAQ=!\n-----END PRIVATE KEY-----\n-----BEGIN PUBLIC KEY-----\nAA==\n-----END PUBLIC KEY-----";
+    let mut resume = Item::pem_slice_iter(bad);
+    assert!(resume.next().unwrap().unwrap_err().to_string().contains("InvalidCharacter(33)"));
+    assert_eq!(resume.next().unwrap().unwrap(),(SectionKind::PublicKey,vec![0]));
+    assert!(Item::from_pem_slice(b"-----BEGIN INVALID----\n").unwrap_err().to_string().contains("illegal"));
+    assert!(Item::from_pem_slice(b"-----BEGIN \xff-----").unwrap_err().to_string().contains("[255]"));
+    assert!(Item::from_pem_slice(b"").unwrap_err().to_string().contains("no items"));
+    assert!(pem::Error::SectionTooLarge.to_string().contains("256 MB"));
+    for bad in ["A","AA=","AA?","QQ==QQ=="] {
+        let text = format!("-----BEGIN PRIVATE KEY-----\n{bad}\n-----END PRIVATE KEY-----");
+        assert!(matches!(Item::from_pem_slice(text.as_bytes()),Err(pem::Error::Base64Decode(_))));
+    }
+    for label in ["PRIVATE KEY","EC PRIVATE KEY","RSA PRIVATE KEY"] {
+        let key = format!("-----BEGIN {label}-----\nYQ==\n-----END {label}-----");
+        assert_eq!(PrivateKeyDer::from_pem_slice(key.as_bytes()).unwrap().secret_der(),b"a");
+    }
+    let ech = b"-----BEGIN ECHCONFIG-----\nAP8=\n-----END ECHCONFIG-----\n-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----";
+    let (list,key) = EchConfigListBytes::config_and_key_from_iter(Item::pem_slice_iter(ech)).unwrap();
+    assert_eq!(list.as_ref(),&[0,255]);
+    assert_eq!(key.secret_pkcs8_der(),b"a");
+    assert!(EchConfigListBytes::config_and_key_from_iter(Item::pem_slice_iter(payload)).is_err());
+}
+
+// Run the host interface over both empty and non-empty DER data.
+pub async fn rv_pki_trial(std::sync::Arc<[u8]> data, int value) -> result<(),text> {
+    names(value);
+    containers(&data);
+    provider(value);
+    bundles(value);
+    ok(())
+}

@@ -190,6 +190,8 @@ with tempfile.TemporaryDirectory() as td:
     verifier = {"rustls-platform-verifier", "rustls-platform-verifier-android",
                 "rustls-native-certs", "openssl-probe", "security-framework", "schannel",
                 "webpki-root-certs", "webpki-roots"}
+    assert "rustls-pki-types" not in resolved
+    assert not list((ROOT / "stdlib/vendor").glob("rustls-pki-types-*.crate"))
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)

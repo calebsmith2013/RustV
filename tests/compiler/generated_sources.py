@@ -198,6 +198,16 @@ def source_inputs():
         callbacks = {"host_canvas", "host_engine"}
 
         def record(name, sources, *options):
+            if name == "pki_names":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/net/pki_names.rv", ROOT / "core/url/url_address.rv"]
+            if name == "pki_pem":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/net/pki_pem.rv"]
+            if name in ("pki_server", "pki_bundle", "pki_alg_id", "pki_containers", "rustls-pki-types"):
+                leaf = "lib" if name == "rustls-pki-types" else name.removeprefix("pki_")
+                assert options == ("project", "lower")
+                assert sources == [ROOT / ("stdlib/pki_types/" + leaf + ".rv")]
             if name == "input_cursor":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/bytes/input_cursor.rv"]

@@ -57,6 +57,19 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 
 ## Native TLS provider
 
+`stdlib/pki_types` supplies the Rust-facing PKI data types used by
+`rustls` and `rustls-webpki`. `core/net/pki_names.rv` decides DNS
+boundaries and classifies key container prefixes. The constant DNS
+constructor must keep the same decisions and cannot call the runtime
+reader. Share the RustV URL address parsers for IP identities.
+`core/net/pki_pem.rv` drives the stream and slice readers, including
+error recovery and padding. Decode both public and secret sections with
+the existing AWS-LC decoder. The additional declaration in
+`stdlib/aws_lc_driver/lib.rv` must match the pinned `openssl/base64.h`
+and symbol prefix. Preserve key redaction and memory wiping. The package
+now consumes `zeroize` directly. Container selection never establishes
+trust or replaces provider key validation.
+
 The local `untrusted` adapter in `stdlib/byte_input/lib.rv` provides the
 borrowed `Input` and `Reader` interfaces for `rustls-webpki`. Keep advances,
 end checks and lookahead in `core/bytes/input_cursor.rv`. A short read

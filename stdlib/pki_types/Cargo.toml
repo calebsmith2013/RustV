@@ -1,0 +1,21 @@
+[package]
+name = "rustls-pki-types"
+version = "1.16.0+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[features]
+default = ["alloc"]
+alloc = []
+std = ["alloc"]
+
+[dependencies]
+aws-lc-sys = { path = "../aws_lc_driver" }
+zeroize = "1.9.2"
+
+[lints.rust]
+unsafe_code = "forbid"

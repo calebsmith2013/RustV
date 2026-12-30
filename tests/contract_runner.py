@@ -205,6 +205,10 @@ for suite_name, required in {
     "stdlib.host_url": {"tests/contracts/url_fixture.rv", "stdlib/host_url/lib.rv"},
     "stdlib.byte_input": {"tests/contracts/byte_input_fixture.rv", "tests/contracts/byte_input_device.rv",
                           "stdlib/byte_input/lib.rv", "core/bytes/input_cursor.rv"},
+    "stdlib.pki_types": {"tests/contracts/pki_fixture.rv", "tests/contracts/pki_device.rv",
+                         "core/net/pki_names.rv", "core/net/pki_pem.rv", "core/url/url_address.rv",
+                         "stdlib/pki_types/lib.rv", "stdlib/pki_types/alg_id.rv", "stdlib/pki_types/bundle.rv",
+                         "stdlib/pki_types/containers.rv", "stdlib/pki_types/server.rv"},
     "stdlib.windows_host": {"tests/contracts/windows_host_fixture.rv", "tests/contracts/windows_host_device.rv",
                             "stdlib/modules/platform/windows_arguments.rv", "stdlib/modules/fs/fs_lexical.rv",
                             "stdlib/modules/fs/glob.rv", "stdlib/modules/fs/fs_paths.rv",
@@ -408,6 +412,16 @@ assert outputs["aws_lc_errors.rs"] == ["core/system/aws_lc_errors.rv"]
 assert outputs["input_cursor.rs"] == ["core/bytes/input_cursor.rv"]
 assert outputs["untrusted.rs"] == ["stdlib/byte_input/lib.rv"]
 assert {"input_cursor.rs", "untrusted.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert outputs["pki_names.rs"] == ["core/net/pki_names.rv", "core/url/url_address.rv"]
+assert outputs["pki_pem.rs"] == ["core/net/pki_pem.rv"]
+assert outputs["rustls-pki-types.rs"] == ["stdlib/pki_types/lib.rv"]
+for leaf in ("server", "alg_id", "bundle", "containers"):
+    assert outputs[f"pki_{leaf}.rs"] == [f"stdlib/pki_types/{leaf}.rv"]
+    assert f"pki_{leaf}.rs" in contract_coverage.STANDALONE_OUTPUTS
+assert {"rustls-pki-types.rs", "pki_names.rs", "pki_pem.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+addresses = set(contract_coverage.definitions(ROOT / "stdlib/pki_types/server.rv"))
+assert {"Ipv4Addr.From.u8.4.from", "Ipv4Addr.From.net.Ipv4Addr.from",
+        "Ipv6Addr.From.u16.8.from", "Ipv6Addr.From.net.Ipv6Addr.from"} <= addresses
 assert outputs["aws-lc-sys.rs"] == ["stdlib/aws_lc_driver/lib.rv"]
 assert outputs["aws-lc-sys_build.rs"] == ["tools/aws_lc_build.rv"]
 assert {"aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
@@ -2357,9 +2371,14 @@ impl<T: Writer> Writer for Buffer<T> {
     # Standalone provider files have their own probes. Registering a
     # probe must never count as executing the provider.
     for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.aws_lc", "stdlib.byte_input",
+                  "stdlib.pki_types",
                   "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
+            if provider == "stdlib/pki_types/lib.rv":
+                # Only includes and re-exports. The four submodules own the probes.
+                assert not bodies
+                continue
             assert bodies and bodies <= set(sources["missing"])
     recipe = {"core/database/sqlite_build.rv/" + name for name in (
         "_sqlite_engine_defines", "_sqlite_engine_options", "_sqlite_engine_outputs")}
@@ -2635,8 +2654,11 @@ impl<T: Writer> Writer for Buffer<T> {
     cursor_helpers = {"core/bytes/input_cursor.rv/" + name
                       for name in contract_coverage.definitions(frozen / "core/bytes/input_cursor.rv")}
     assert cursor_helpers and cursor_helpers <= set(adapters["sources"]["missing"])
+    pki_helpers = {f"core/net/{stem}.rv/{name}" for stem in ("pki_names", "pki_pem")
+                   for name in contract_coverage.definitions(frozen / f"core/net/{stem}.rv")}
+    assert pki_helpers and pki_helpers <= set(adapters["sources"]["missing"])
     assert set(adapters["library"]["untouched"]) == (
-        archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers)
+        archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers | pki_helpers)
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.

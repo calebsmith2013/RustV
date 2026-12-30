@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// PEM framing for streams and borrowed certificate bundles. The adapter
+// keeps file handles and buffers. No part of the input needs to be UTF-8.
+
+// Consume a single newline byte. Preserve the remainder of a CRLF pair
+// for the next call so a slice iterator can return its exact suffix.
+fn _pem_break(int size, fn(int) -> int read) -> int {
+    for i in 0..size {
+        let c = read(i);
+        if c==13 || c==10 { return i; }
+    }
+    size
+}
+
+// Match a literal marker without allocating a second copy of the line.
+fn _pem_marker(int start, text word, fn(int) -> int read) -> bool {
+    let mut i = 0;
+    loop {
+        let expected = text_byte_at(word,i);
+        if expected==256 { return true; }
+        if read(start+i)!=expected { return false; }
+        i+=1;
+    }
+}
+
+enum _PemStep { Skip, Begin(int), BadStart, End, Append, TooLarge }
+
+// Only the matching label may terminate a section. A new start replaces
+// the pending label. Enforce the existing 256 MiB bound before appending.
+fn _pem_step(int size, int buffered, option<int> label_size, fn(int) -> int read,
+             fn(int) -> int label) -> _PemStep {
+    if _pem_marker(0,"-----BEGIN ",read) {
+        let mut end = size;
+        let mut dashes = 0;
+        let mut pos = size;
+        while pos>11 {
+            pos-=1;
+            let c = read(pos);
+            if c==45 {
+                end=pos;
+                dashes+=1;
+            } else if c!=32 && c!=10 && c!=13 { break; }
+        }
+        if dashes!=5 { return _PemStep::BadStart; }
+        return _PemStep::Begin(end);
+    }
+    let some(width) = label_size else { return _PemStep::Skip; };
+    if _pem_marker(0,"-----END ",read) && _pem_marker(9+width,"-----",read) {
+        let mut i = 0;
+        while i<width && read(i+9)==label(i) { i+=1; }
+        if i==width { return _PemStep::End; }
+    }
+    if buffered>268435456 || size>268435456-buffered { return _PemStep::TooLarge; }
+    _PemStep::Append
+}
+
+// Whitespace and the encoded length are public. Decode the alphabet
+// through the TLS crypto provider for both private and public sections.
+fn _pem_space(int value) -> bool {
+    value==32 || (value>=9 && value<=13)
+}
+
+// An unpadded final pair or triple needs padding at the provider ABI.
+// Never repair a partial explicit pad or a single trailing sextet.
+fn _pem_fill(int size, fn(int) -> int read) -> option<int> {
+    let tail = size%4;
+    if tail==0 { return some(0); }
+    if tail==1 { return none(); }
+    for i in size-tail..size {
+        if read(i)==61 { return none(); }
+    }
+    some(4-tail)
+}
+
+// Reproduce the verifier's error categories only after a decode fails.
+// A malformed character is reported before an earlier unfinished group
+// unless its padding error was already detected in a full block.
+fn _pem_failure(int size, fn(int) -> int read) -> text {
+    let mut padded = size;
+    for i in 0..size {
+        let c = read(i);
+        if c!=61 && c!=43 && c!=47 && (c<48 || c>57) &&
+            (c<65 || c>90) && (c<97 || c>122) {
+            return "InvalidCharacter("+int_text(c)+")";
+        }
+        if i%8==0 && padded<i { return "PrematurePadding"; }
+        if c==61 && padded==size { padded=i; }
+    }
+    if padded<size && (size-1)/4>padded/4 { return "PrematurePadding"; }
+    "InvalidTrailingPadding"
+}

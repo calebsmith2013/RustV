@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+// A begin offset is always at least eleven.
+fn pem_action(_PemStep step) -> int {
+    match step {
+        _PemStep::Skip { 0 }
+        _PemStep::BadStart { 1 }
+        _PemStep::End { 2 }
+        _PemStep::Append { 3 }
+        _PemStep::TooLarge { 4 }
+        _PemStep::Begin(end) { end }
+    }
+}
+
+fn test_pem_lines() -> result<unit> {
+    trials(|n| {
+        let b = n%256;
+        test.equal(_pem_break(3,|i| if i==1 { b } else { 0 }),if b==13 || b==10 { 1 } else { 3 });
+        test.equal(_pem_break(0,|i| i),0);
+        test.equal(_pem_space(b),b==32 || (b>=9 && b<=13));
+        for (line,want) in [("",0),("-----",0),
+             ("-----BEGIN A-----",12),("-----BEGIN -----",11),
+             ("-----BEGIN X -----  \r\n",13),("-----BEGIN A----",1),
+             ("-----BEGIN A------",1),("-----BEGIN A-----\t",1)] {
+            test.equal(pem_action(_pem_step(text.byte_len(line),0,none(),|i| text_byte_at(line,i),|i| 256)),want);
+        }
+        for (line,want) in [("-----END A-----",2),("-----END A-----Z",2),
+                ("-----END A----",3),("-----END B-----",3),
+                ("-----BEGIN B-----",12),("AA==",3)] {
+            test.equal(pem_action(_pem_step(text.byte_len(line),0,some(1),|i| text_byte_at(line,i),|i| 65)),want);
+        }
+        test.equal(pem_action(_pem_step(0,268435457,some(0),|i| 256,|i| i)),4);
+        test.equal(pem_action(_pem_step(4,268435453,some(0),|i| 65,|i| i)),4);
+        test.equal(pem_action(_pem_step(4,268435452,some(0),|i| 65,|i| i)),3);
+        ok(())
+    })
+}
+
+fn test_pem_padding() -> result<unit> {
+    trials(|n| {
+        test.equal(_pem_fill(n%252*4,|i| 0),some(0));
+        for (line,pad) in [("AA==",some(0)),("A",none()),("AA",some(2)),("AA=",none()),
+                            ("A=A",none()),("AAABAAA",some(1)),("AAAB=Z",none())] {
+            test.equal(_pem_fill(text.byte_len(line),|i| text_byte_at(line,i)),pad);
+        }
+        for (line,message) in [("AA~/","InvalidCharacter(126)"),("Zab+?","InvalidCharacter(63)"),
+              ("z/0Aa","InvalidTrailingPadding"),("AA=9","InvalidTrailingPadding"),
+              ("AA==AA==","PrematurePadding"),("0=+/=/z/7","PrematurePadding"),
+              ("////0~=","InvalidCharacter(126)"),("==+/+0+/!","InvalidCharacter(33)")] {
+            test.equal(_pem_failure(text.byte_len(line),|i| text_byte_at(line,i)),message);
+        }
+        ok(())
+    })
+}

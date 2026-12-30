@@ -1,0 +1,318 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Rust-facing name types. Borrow validated names, and use the same
+// address parser as the RustV URL implementation.
+use std::{borrow::Cow,fmt,hash::{Hash,Hasher},net};
+
+#[derive(Debug,Clone,Copy,Eq,Hash,PartialEq)]
+pub struct Ipv4Addr([u8;4]);
+#[derive(Debug,Clone,Copy,Eq,Hash,PartialEq)]
+pub struct Ipv6Addr([u8;16]);
+
+#[derive(Debug,Clone,Copy,Eq,Hash,PartialEq)]
+pub enum IpAddr { V4(Ipv4Addr), V6(Ipv6Addr) }
+
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+enum AddrKind { Ipv4, Ipv6 }
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+pub struct AddrParseError(AddrKind);
+
+impl fmt::Display for AddrParseError {
+    // Identify the target format without echoing the supplied address.
+    fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result {
+        f.write_str(match self.0 {
+            AddrKind::Ipv4 => "invalid IPv4 address syntax",
+            AddrKind::Ipv6 => "invalid IPv6 address syntax",
+        })
+    }
+}
+impl std::error::Error for AddrParseError {}
+
+impl TryFrom<&str> for IpAddr {
+    type Error = AddrParseError;
+    // Try dotted decimal first. The IPv6 parser accepts embedded tails.
+    fn try_from(&str host) -> result<Self,Self::Error> {
+        if let ok(ip) = Ipv4Addr::try_from(host) { return ok(Self::V4(ip)); }
+        Ipv6Addr::try_from(host).map(Self::V6)
+    }
+}
+
+impl TryFrom<&str> for Ipv4Addr {
+    type Error = AddrParseError;
+    // Reject long input before cloning the short address for RustV.
+    fn try_from(&str host) -> result<Self,Self::Error> {
+        let invalid = AddrParseError(AddrKind::Ipv4);
+        if host.len()>15 { return err(invalid); }
+        let parts = super::policy::rv__ipv4(host.into()).ok_or(invalid)?;
+        ok(Self(std::array::from_fn(|i| parts.as_slice()[i] as u8)))
+    }
+}
+
+impl TryFrom<&str> for Ipv6Addr {
+    type Error = AddrParseError;
+    // Convert the eight words of the expanded address to network order.
+    fn try_from(&str host) -> result<Self,Self::Error> {
+        let invalid = AddrParseError(AddrKind::Ipv6);
+        if host.len()>45 { return err(invalid); }
+        let parts = super::policy::rv__ipv6(host.into()).ok_or(invalid)?;
+        let words: [u16;8] = std::array::from_fn(|i| parts.as_slice()[i] as u16);
+        ok(Self::from(words))
+    }
+}
+
+impl From<[u8;4]> for Ipv4Addr {
+    // Accept four network-order octets.
+    fn from([u8;4] value) -> Self { Self(value) }
+}
+
+impl From<[u16;8]> for Ipv6Addr {
+    // Convert host-order words without depending on machine endianness.
+    fn from([u16;8] value) -> Self { Self(net::Ipv6Addr::from(value).octets()) }
+}
+
+impl From<net::IpAddr> for IpAddr {
+    // Preserve the address family, even for IPv4-mapped IPv6.
+    fn from(net::IpAddr value) -> Self {
+        match value {
+            net::IpAddr::V4(addr) => addr.into(),
+            net::IpAddr::V6(addr) => addr.into(),
+        }
+    }
+}
+impl From<IpAddr> for net::IpAddr {
+    // Restore the host representation for socket and display operations.
+    fn from(IpAddr value) -> Self {
+        match value {
+            IpAddr::V4(ip) => Self::V4(ip.into()),
+            IpAddr::V6(ip) => Self::V6(ip.into()),
+        }
+    }
+}
+impl From<net::Ipv4Addr> for IpAddr {
+    // Tag an address from the standard host network API.
+    fn from(net::Ipv4Addr value) -> Self { Self::V4(value.into()) }
+}
+impl From<net::Ipv4Addr> for Ipv4Addr {
+    // Copy the network-order octets.
+    fn from(net::Ipv4Addr value) -> Self { Self(value.octets()) }
+}
+impl From<Ipv4Addr> for net::Ipv4Addr {
+    // Preserve every address byte.
+    fn from(Ipv4Addr value) -> Self { Self::from(value.0) }
+}
+impl AsRef<[u8;4]> for Ipv4Addr {
+    // Lend the octets to the certificate verifier.
+    fn as_ref(&self) -> &[u8;4] { &self.0 }
+}
+
+impl From<net::Ipv6Addr> for IpAddr {
+    // Tag an address from the standard host network API.
+    fn from(net::Ipv6Addr value) -> Self { Self::V6(value.into()) }
+}
+impl From<net::Ipv6Addr> for Ipv6Addr {
+    // Copy the network-order octets.
+    fn from(net::Ipv6Addr value) -> Self { Self(value.octets()) }
+}
+impl From<Ipv6Addr> for net::Ipv6Addr {
+    // Preserve every address byte.
+    fn from(Ipv6Addr value) -> Self { Self::from(value.0) }
+}
+impl AsRef<[u8;16]> for Ipv6Addr {
+    // Lend the octets to the certificate verifier.
+    fn as_ref(&self) -> &[u8;16] { &self.0 }
+}
+
+#[derive(Debug)]
+pub struct InvalidDnsNameError;
+
+impl fmt::Display for InvalidDnsNameError {
+    // Keep the host error independent of the name.
+    fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result { f.write_str("invalid dns name") }
+}
+impl std::error::Error for InvalidDnsNameError {}
+
+#[derive(Clone,Debug,Eq)]
+pub struct DnsName<'a>(Cow<'a,str>);
+
+// Existing TLS callers can parse borrowed and owned strings.
+fn dns_end(&str host) -> result<usize,InvalidDnsNameError> {
+    super::policy::rv__dns_end(host.len() as int,|i| host.as_bytes()[i as usize] as int)
+        .map(|i| i as usize).ok_or(InvalidDnsNameError)
+}
+
+impl<'a> DnsName<'a> {
+    // Hosts can also validate literal names in constant expressions.
+    // This constant-only path cannot call the runtime byte callback.
+    pub const fn try_from_str(&str value) -> result<DnsName<'_>,InvalidDnsNameError> {
+        let raw = value.as_bytes();
+        let size = raw.len();
+        if size==0 || size>253 { return err(InvalidDnsNameError); }
+        let end = if raw[size-1]==46 { size-1 } else { size };
+        let mut start = 0;
+        let mut i = 0;
+        while i<end {
+            let c = raw[i];
+            if c==46 {
+                if i==start || raw[i-1]==45 { return err(InvalidDnsNameError); }
+                start=i+1;
+            } else if i-start>=63 || (c==45 && i==start) ||
+                !(c.is_ascii_alphanumeric() || c==45 || c==95) {
+                return err(InvalidDnsNameError);
+            }
+            i+=1;
+        }
+        if start==end || raw[end-1]==45 { return err(InvalidDnsNameError); }
+        let hex = end-start>=2 && raw[start]==48 && raw[start+1].to_ascii_lowercase()==120;
+        if hex { start+=2; }
+        while start<end {
+            let c = raw[start];
+            if !c.is_ascii_digit() && !(hex && c.is_ascii_hexdigit()) {
+                return ok(DnsName(Cow::Borrowed(value.split_at(end).0)));
+            }
+            start+=1;
+        }
+        err(InvalidDnsNameError)
+    }
+
+    // Borrow the normalized spelling without allocating.
+    pub fn borrow(&'a self) -> Self { Self(Cow::Borrowed(self.as_ref())) }
+
+    // Prepare a case-insensitive owned cache key.
+    pub fn to_lowercase_owned(&self) -> DnsName<'static> {
+        DnsName(Cow::Owned(self.as_ref().to_ascii_lowercase()))
+    }
+
+    // Copy the spelling into a session that can outlive the source.
+    pub fn to_owned(&self) -> DnsName<'static> { DnsName(Cow::Owned(self.as_ref().to_owned())) }
+
+    // Reuse an owned allocation when the caller gives up the original.
+    pub fn into_owned(self) -> DnsName<'static> { DnsName(Cow::Owned(self.0.into_owned())) }
+}
+
+impl<'a> TryFrom<&'a str> for DnsName<'a> {
+    type Error = InvalidDnsNameError;
+    // Exclude the optional trailing dot from a borrowed view.
+    fn try_from(&'a str host) -> result<Self,Self::Error> {
+        ok(Self(Cow::Borrowed(&host[..dns_end(host)?])))
+    }
+}
+impl<'a> TryFrom<&'a [u8]> for DnsName<'a> {
+    type Error = InvalidDnsNameError;
+    // A DNS name on the wire must also be valid text.
+    fn try_from(&'a [u8] raw) -> result<Self,Self::Error> {
+        Self::try_from(std::str::from_utf8(raw).map_err(|_| InvalidDnsNameError)?)
+    }
+}
+impl TryFrom<text> for DnsName<'static> {
+    type Error = InvalidDnsNameError;
+    // Normalize in place when supplied a string.
+    fn try_from(mut text host) -> result<Self,Self::Error> {
+        host.truncate(dns_end(&host)?);
+        ok(Self(Cow::Owned(host)))
+    }
+}
+impl AsRef<str> for DnsName<'_> {
+    // Preserve original case for display.
+    fn as_ref(&self) -> &str { &self.0 }
+}
+impl PartialEq for DnsName<'_> {
+    // Compare both ownership forms with DNS case folding.
+    fn eq(&self, &Self other) -> bool { self.as_ref().eq_ignore_ascii_case(other.as_ref()) }
+}
+impl Hash for DnsName<'_> {
+    // Match the borrowed and owned per-character hashes.
+    fn hash<H: Hasher>(&self, &mut H state) {
+        for c in self.as_ref().chars() { c.to_ascii_lowercase().hash(state); }
+    }
+}
+
+#[non_exhaustive]
+#[derive(Clone,Eq,Hash,PartialEq)]
+pub enum ServerName<'a> { DnsName(DnsName<'a>), IpAddress(IpAddr) }
+
+impl ServerName<'_> {
+    // Own the name for the entire session.
+    pub fn to_owned(&self) -> ServerName<'static> {
+        match self {
+            ServerName::DnsName(host) => ServerName::DnsName(host.to_owned()),
+            ServerName::IpAddress(ip) => ServerName::IpAddress(*ip),
+        }
+    }
+
+    // Borrow a DNS spelling or render an IP address.
+    pub fn to_str(&self) -> Cow<'_,str> {
+        match self {
+            Self::DnsName(name) => Cow::Borrowed(name.as_ref()),
+            Self::IpAddress(ip) => Cow::Owned(net::IpAddr::from(*ip).to_string()),
+        }
+    }
+}
+impl fmt::Debug for ServerName<'_> {
+    // Expose which identity form the caller selected.
+    fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result {
+        match self {
+            Self::DnsName(name) => fmt::Debug::fmt(name,f),
+            Self::IpAddress(ip) => f.debug_tuple("IpAddress").field(ip).finish(),
+        }
+    }
+}
+
+impl<'a> TryFrom<&'a str> for ServerName<'a> {
+    type Error = InvalidDnsNameError;
+    // A rejected DNS spelling can still be a numeric address.
+    fn try_from(&'a str value) -> result<Self,Self::Error> {
+        if let ok(host) = DnsName::try_from(value) { return ok(host.into()); }
+        IpAddr::try_from(value).map(Self::IpAddress).map_err(|_| InvalidDnsNameError)
+    }
+}
+impl<'a> TryFrom<&'a [u8]> for ServerName<'a> {
+    type Error = InvalidDnsNameError;
+    // Keep the borrowed lifetime across UTF-8 validation.
+    fn try_from(&'a [u8] raw) -> result<Self,Self::Error> {
+        Self::try_from(std::str::from_utf8(raw).map_err(|_| InvalidDnsNameError)?)
+    }
+}
+impl TryFrom<text> for ServerName<'static> {
+    type Error = InvalidDnsNameError;
+    // Move the source string into the validated DNS variant.
+    fn try_from(mut text value) -> result<Self,Self::Error> {
+        if let ok(end) = dns_end(&value) {
+            value.truncate(end);
+            return ok(Self::DnsName(DnsName(Cow::Owned(value))));
+        }
+        IpAddr::try_from(value.as_str()).map(Self::IpAddress).map_err(|_| InvalidDnsNameError)
+    }
+}
+impl<'a> From<DnsName<'a>> for ServerName<'a> {
+    // Preserve the validated spelling and lifetime.
+    fn from(DnsName<'a> value) -> Self { Self::DnsName(value) }
+}
+impl From<IpAddr> for ServerName<'_> {
+    // An IP literal selects IP verification without a DNS name.
+    fn from(IpAddr ip) -> Self { Self::IpAddress(ip) }
+}
+
+impl From<Ipv4Addr> for ServerName<'_> {
+    // An IP literal selects IP verification without a DNS name.
+    fn from(Ipv4Addr ip) -> Self { Self::IpAddress(IpAddr::V4(ip)) }
+}
+
+impl From<Ipv6Addr> for ServerName<'_> {
+    // An IP literal selects IP verification without a DNS name.
+    fn from(Ipv6Addr ip) -> Self { Self::IpAddress(IpAddr::V6(ip)) }
+}
+
+impl From<net::IpAddr> for ServerName<'_> {
+    // An IP literal selects IP verification without a DNS name.
+    fn from(net::IpAddr ip) -> Self { Self::IpAddress(ip.into()) }
+}
+
+impl From<net::Ipv4Addr> for ServerName<'_> {
+    // An IP literal selects IP verification without a DNS name.
+    fn from(net::Ipv4Addr ip) -> Self { Self::IpAddress(ip.into()) }
+}
+
+impl From<net::Ipv6Addr> for ServerName<'_> {
+    // An IP literal selects IP verification without a DNS name.
+    fn from(net::Ipv6Addr ip) -> Self { Self::IpAddress(ip.into()) }
+}

@@ -26,6 +26,8 @@ assert not any(Path(entry).name.startswith(("liblibgit2_sys", "liblibssh2_sys", 
 for file in ("libgit2.tar.xz", "libssh2.tar.xz", "zlib.tar.xz", "libgit2-worktree-mode.patch",
              "libgit2-known-hosts.patch", "libgit2-COPYING", "libssh2-COPYING", "zlib-LICENSE", "NOTICE.txt", "SHA256SUMS"):
     assert (ROOT / "build/sources/git-engine" / file).is_file(), file
+assert any(Path(entry).name == "librustls_pki_types.rlib" for entry in FILES)
+assert not any("librustls_pki_types-" in entry for entry in FILES)
 assert any(Path(entry).name == "libuntrusted.rlib" for entry in FILES)
 assert not any("libuntrusted-" in entry for entry in FILES)
 assert any(Path(entry).name == "libaws_lc_sys.rlib" for entry in FILES)

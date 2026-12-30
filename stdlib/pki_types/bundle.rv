@@ -1,0 +1,238 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the TLS host interface for parsing PEM documents. Slice and
+// stream iterators share the byte policy and the provider's decoder.
+use std::{fmt, fs::File, io, marker::PhantomData, path::Path};
+use zeroize::{Zeroize, Zeroizing};
+use super::armor;
+use super::armor::rv__PemStep as Step;
+
+#[derive(Clone,Copy,Debug,PartialEq)]
+#[non_exhaustive]
+pub enum SectionKind {
+    Certificate, PublicKey, RsaPrivateKey, PrivateKey, EcPrivateKey, Crl, Csr, EchConfigList,
+}
+
+impl TryFrom<&[u8]> for SectionKind {
+    type Error = ();
+    // Unknown sections are consumed without decoding their contents.
+    fn try_from(&[u8] label) -> result<Self,()> {
+        match label {
+            b"CERTIFICATE" => ok(Self::Certificate),
+            b"CERTIFICATE REQUEST" => ok(Self::Csr),
+            b"X509 CRL" => ok(Self::Crl),
+            b"PUBLIC KEY" => ok(Self::PublicKey),
+            b"PRIVATE KEY" => ok(Self::PrivateKey),
+            b"RSA PRIVATE KEY" => ok(Self::RsaPrivateKey),
+            b"EC PRIVATE KEY" => ok(Self::EcPrivateKey),
+            b"ECHCONFIG" => ok(Self::EchConfigList),
+            _ => err(()),
+        }
+    }
+}
+
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Error {
+    MissingSectionEnd { end_marker: Vec<u8> },
+    IllegalSectionStart { line: Vec<u8> },
+    Base64Decode(String),
+    Io(io::Error),
+    NoItemsFound,
+    SectionTooLarge,
+}
+
+impl std::error::Error for Error {}
+impl fmt::Display for Error {
+    // Retain the TLS loader's diagnostics, including non-UTF8 labels.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        match self {
+            Self::NoItemsFound => out.write_str("no items found"),
+            Self::Io(reason) => write!(out,"I/O error: {reason}"),
+            Self::Base64Decode(reason) => write!(out,"base64 decode error: {reason}"),
+            Self::MissingSectionEnd{end_marker} => write!(out,"missing section end marker: {end_marker:?}"),
+            Self::IllegalSectionStart{line} => write!(out,"illegal section start: {line:?}"),
+            Self::SectionTooLarge => out.write_str("PEM section exceeds maximum allowed size of 256 MB"),
+        }
+    }
+}
+
+type Section = (SectionKind,Vec<u8>);
+
+// Collapse public whitespace, complete an unpadded group if needed and
+// pass the whole section to the decoder. Retain the original input length
+// to report a failure without exposing the decoded key.
+fn decode(&mut Vec<u8> body) -> result<Vec<u8>,Error> {
+    body.retain(|b| !armor::rv__pem_space(*b as int));
+    let size = body.len() as int;
+    let fill = armor::rv__pem_fill(size,|i| body[i as usize] as int);
+    if let some(padding) = fill {
+        body.resize(body.len()+padding as usize,b'=');
+        let mut out = vec![0;body.len()/4*3];
+        if let some(used) = aws_lc_sys::decode_base64(body,&mut out) {
+            out.truncate(used);
+            return ok(out);
+        }
+        out.zeroize();
+    }
+    err(Error::Base64Decode(armor::rv__pem_failure(size,|i| body[i as usize] as int)))
+}
+
+// Stop after a single CR or LF, even across buffer boundaries. Slice
+// callers omit the delimiter from the reported line. Streams include it.
+fn next_line(&mut dyn io::BufRead reader, &mut Vec<u8> line, bool sliced) -> result<bool,Error> {
+    line.as_mut_slice().zeroize();
+    line.clear();
+    loop {
+        let raw = match reader.fill_buf() {
+            ok(data) => data,
+            err(reason) if reason.kind()==io::ErrorKind::Interrupted => continue,
+            err(reason) => return err(Error::Io(reason)),
+        };
+        if raw.is_empty() { return ok(!line.is_empty()); }
+        let stop = armor::rv__pem_break(raw.len() as int,|i| raw[i as usize] as int) as usize;
+        let has_break = stop<raw.len();
+        let end = stop+usize::from(has_break && !sliced);
+        if line.len().saturating_add(end)>268435456 {
+            reader.consume(stop+usize::from(has_break));
+            return err(Error::SectionTooLarge);
+        }
+        line.extend_from_slice(&raw[..end]);
+        reader.consume(stop+usize::from(has_break));
+        if has_break { return ok(true); }
+    }
+}
+
+// Parse one recognized section. Accept binary labels, and skip an
+// unknown section only after consuming its matching end marker.
+fn section(&mut dyn io::BufRead reader, bool sliced) -> result<option<Section>,Error> {
+    let mut line = Zeroizing::new(Vec::new());
+    let mut body = Zeroizing::new(Vec::new());
+    let mut active: option<Vec<u8>> = none();
+    while next_line(reader,&mut line,sliced)? {
+        let width = active.as_ref().map(|label| label.len() as int);
+        let action = armor::rv__pem_step(line.len() as int,body.len() as int,width,
+            |i| line.get(i as usize).map_or(256,|b| *b as int),
+            |i| active.as_ref().unwrap()[i as usize] as int);
+        match action {
+            Step::v_Skip => {}
+            Step::v_BadStart => return err(Error::IllegalSectionStart{line:line.to_vec()}),
+            Step::v_Begin(end) => active=some(line[11..end as usize].to_vec()),
+            Step::v_Append => body.extend_from_slice(&line),
+            Step::v_TooLarge => return err(Error::SectionTooLarge),
+            Step::v_End => {
+                let label = active.take().unwrap();
+                if let ok(kind) = SectionKind::try_from(label.as_slice()) {
+                    return ok(some((kind,decode(&mut body)?)));
+                }
+                body=Zeroizing::new(Vec::new());
+            }
+        }
+    }
+    match active {
+        some(end_marker) => err(Error::MissingSectionEnd{end_marker}),
+        none() => ok(none()),
+    }
+}
+
+// Read a single section and leave the remaining bytes in the buffer.
+pub fn from_buf(&mut dyn io::BufRead input) -> result<option<Section>,Error> {
+    section(input,false)
+}
+
+pub trait PemObject: Sized {
+    // Select a decoded section or continue scanning the bundle.
+    fn from_pem(SectionKind kind, Vec<u8> der) -> option<Self>;
+
+    // Select the first matching item from memory.
+    fn from_pem_slice(&[u8] input) -> result<Self,Error> {
+        Self::pem_slice_iter(input).next().unwrap_or(err(Error::NoItemsFound))
+    }
+    // Borrow the unread suffix for subsequent decoders.
+    fn pem_slice_iter(&[u8] input) -> SliceIter<'_,Self> { SliceIter::new(input) }
+
+    // Open the file and read the first matching item.
+    fn from_pem_file(impl AsRef<Path> name) -> result<Self,Error> {
+        Self::pem_file_iter(name)?.next().unwrap_or(err(Error::NoItemsFound))
+    }
+    // Propagate open errors before constructing the reader.
+    fn pem_file_iter(impl AsRef<Path> name) -> result<ReadIter<io::BufReader<File>,Self>,Error> {
+        let file = File::open(name).map_err(Error::Io)?;
+        ok(Self::pem_reader_iter(file))
+    }
+    // Read up to the first matching item.
+    fn from_pem_reader(impl io::Read input) -> result<Self,Error> {
+        Self::pem_reader_iter(input).next().unwrap_or(err(Error::NoItemsFound))
+    }
+    // Add buffering to an arbitrary reader.
+    fn pem_reader_iter<R: io::Read>(R input) -> ReadIter<io::BufReader<R>,Self> {
+        ReadIter::new(io::BufReader::new(input))
+    }
+}
+
+impl PemObject for Section {
+    // Retain every supported label when the caller asks for raw sections.
+    fn from_pem(SectionKind kind, Vec<u8> der) -> option<Self> { some((kind,der)) }
+}
+
+// Single-label containers can share the same selector.
+pub(crate) trait Label: From<Vec<u8>> {
+    const KIND: SectionKind;
+}
+
+impl<T: Label> PemObject for T {
+    // Convert without copying the decoded allocation.
+    fn from_pem(SectionKind kind, Vec<u8> der) -> option<Self> {
+        if kind==T::KIND { some(T::from(der)) } else { none() }
+    }
+}
+
+// Stop on EOF or a parse error. The caller can resume after a bad section.
+fn select<T: PemObject>(&mut dyn io::BufRead reader, bool sliced) -> option<result<T,Error>> {
+    loop {
+        match section(reader,sliced) {
+            err(reason) => return some(err(reason)),
+            ok(none()) => return none(),
+            ok(some((kind,der))) => {
+                if let some(item) = T::from_pem(kind,der) { return some(ok(item)); }
+            }
+        }
+    }
+}
+
+pub struct SliceIter<'a,T> {
+    tail: &'a [u8],
+    target: PhantomData<T>,
+}
+
+impl<'a,T: PemObject> SliceIter<'a,T> {
+    // Keep a cursor directly into the supplied bytes.
+    pub fn new(&'a [u8] input) -> Self { Self{tail:input,target:PhantomData} }
+    // Return the unconsumed bytes, including a pending LF after a CR.
+    pub fn remainder(&self) -> &'a [u8] { self.tail }
+}
+impl<T: PemObject> Iterator for SliceIter<'_,T> {
+    type Item = result<T,Error>;
+    // Advance the borrowed slice in place.
+    fn next(&mut self) -> option<Self::Item> { select(&mut self.tail,true) }
+}
+
+pub struct ReadIter<R,T> {
+    input: R,
+    failed: bool,
+    target: PhantomData<T>,
+}
+impl<R: io::BufRead,T: PemObject> ReadIter<R,T> {
+    // Accept an already buffered input without adding another buffer.
+    pub fn new(R input) -> Self { Self{input,failed:false,target:PhantomData} }
+}
+impl<R: io::BufRead,T: PemObject> Iterator for ReadIter<R,T> {
+    type Item = result<T,Error>;
+    // Do not retry a stream after a terminal I/O failure.
+    fn next(&mut self) -> option<Self::Item> {
+        if self.failed { return none(); }
+        let item = select(&mut self.input,false);
+        self.failed=matches!(item,Some(Err(Error::Io(_))));
+        item
+    }
+}
