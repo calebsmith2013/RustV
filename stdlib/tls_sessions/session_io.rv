@@ -4,9 +4,13 @@ impl Session {
     // Retain exactly the suffix not accepted by the underlying writer.
     pub fn write_tls(&mut self,&mut impl Write socket) -> io::Result<usize> {
         let (first,last)=self.outgoing.as_slices();
-        let data=if first.is_empty() { last } else { first };
-        let n=socket.write(data)?;
-        if n>data.len() { return Err(io::ErrorKind::InvalidData.into()); }
+        // The ring may wrap between two bytes of the same record.
+        // A writer without scatter/gather support accepts the first slice.
+        let parts=[io::IoSlice::new(first),io::IoSlice::new(last)];
+        let chunks=if last.is_empty() { &parts[..1] }
+            else if first.is_empty() { &parts[1..] } else { &parts[..] };
+        let n=socket.write_vectored(chunks)?;
+        if n>self.outgoing.len() { return Err(io::ErrorKind::InvalidData.into()); }
         self.outgoing.drain(..n);
         Ok(n)
     }

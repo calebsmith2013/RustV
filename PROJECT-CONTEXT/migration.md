@@ -197,6 +197,11 @@ entries belong to one configuration and destination. A replacement
 identity gets a new cache. Bound client identities skip resumption.
 TLS 1.3 consumes each ticket once and requires fresh key exchange.
 The server stores session IDs locally and never accepts early data.
+Pass both slices of wrapped ciphertext to the transport in queue order.
+The async `Socket` adapter sends a single slice directly and forwards two
+slices to the transport's vectored writer. `tests/contracts/session_device.rv`
+checks a blocked write, an impossible byte count and a short write across
+the wrap. Run `python3 tools/contracts.py stdlib.tls_sessions stdlib.net_tls --stage 2 --sdk-coverage`.
 Use the temporary peer in `tests/contracts/tls_peer.rv` to exercise the
 framed TLS 1.2 path. Read an application record before a following
 close alert even if both share a transport read. Otherwise a TDS

@@ -18,6 +18,55 @@ impl PlatformVerifier for CheckStatus {
     }
 }
 
+// A transport that accepts only a prefix of a wrapped queue. Refuse
+// the first write, then test a count beyond both slices before accepting.
+struct PrefixSink {
+    usize limit,
+    Vec<u8> bytes,
+}
+
+impl Write for PrefixSink {
+    fn write(&mut self,&[u8] _data) -> io::Result<usize> {
+        panic!("lost second slice of wrapped TLS output")
+    }
+
+    fn write_vectored(&mut self,&[io::IoSlice<'_>] parts) -> io::Result<usize> {
+        assert_eq!(parts.len(),2);
+        if self.limit==0 { return Err(io::ErrorKind::WouldBlock.into()); }
+        let (left,right)=(&parts[0],&parts[1]);
+        if self.limit>left.len()+right.len() { return Ok(self.limit); }
+        self.bytes.extend_from_slice(left);
+        self.bytes.extend_from_slice(&right[..self.limit-left.len()]);
+        Ok(self.limit)
+    }
+
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+
+fn wrapped_output(&mut Session sender,usize width) {
+    let mut queue=VecDeque::with_capacity(2*width+3);
+    let capacity=queue.capacity();
+    queue.extend((0..capacity).map(|i|i as u8));
+    queue.drain(..capacity-width);
+    queue.extend((0..width+2).map(|i|!(i as u8)));
+    let expected:Vec<_>=queue.iter().copied().collect();
+    let split=queue.as_slices().0.len();
+    assert_eq!(split,width);
+    sender.outgoing=queue;
+    let mut sink=PrefixSink{limit:0,bytes:vec![]};
+    assert_eq!(sender.write_tls(&mut sink).unwrap_err().kind(),io::ErrorKind::WouldBlock);
+    sink.limit=expected.len()+1;
+    assert_eq!(sender.write_tls(&mut sink).unwrap_err().kind(),io::ErrorKind::InvalidData);
+    assert!(sender.outgoing.iter().eq(expected.iter()));
+    sink.limit=split+1;
+    assert_eq!(sender.write_tls(&mut sink).unwrap(),split+1);
+    assert_eq!(sink.bytes,&expected[..split+1]);
+    assert!(sender.outgoing.iter().eq(expected[split+1..].iter()));
+    sender.write_tls(&mut sink.bytes).unwrap();
+    assert_eq!(sink.bytes,expected);
+    assert!(!sender.wants_write());
+}
+
 // Fragment both the record and handshake headers at varying offsets.
 fn pass(&mut Session sender,&mut Session receiver,usize width) -> Result<(),Error> {
     let mut packet=vec![];
@@ -63,6 +112,7 @@ pub async fn rv_session_trial(Arc<[u8]> issuer,Arc<[u8]> certificate,Arc<[u8]> k
     let (chain,key)=identity();
     let server=Arc::new(Config::server(chain,key,None).unwrap().with_status(b"response".to_vec()).unwrap()
         .with_protocols(protocols()).unwrap().with_algorithms(&[suite],&[23]).unwrap());
+    wrapped_output(&mut Session::server(server.clone()).unwrap(),width);
     for round in 0..2 {
         let mut c=Session::client(client.clone(),host()).unwrap();
         let mut s=Session::server(server.clone()).unwrap();
