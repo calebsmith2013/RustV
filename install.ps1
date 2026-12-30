@@ -36,6 +36,31 @@ $Target = Join-Path $Parent "$Version-windows-$Arch"
 $Asset = "rustv-windows-$Arch-portable-sdk.zip"
 $Marker = Join-Path $Target '.rustv-install'
 
+# Recently run SDK executables can briefly keep their directory busy.
+# Retry just the final rename, without replacing another installation.
+function Publish-RustVKit([string]$Source, [string]$Destination) {
+    $Delay = 100
+    while ($true) {
+        try {
+            [System.IO.Directory]::Move($Source, $Destination)
+            return
+        } catch {
+            $Cause = $_.Exception.GetBaseException()
+            $Code = $Cause.HResult -band 0xffff
+            # Access denied, sharing violation or lock violation.
+            if (($Cause -isnot [System.IO.IOException] -and
+                 $Cause -isnot [System.UnauthorizedAccessException]) -or
+                $Code -notin 5, 32, 33 -or $Delay -gt 1600 -or
+                (Test-Path -LiteralPath $Destination) -or
+                -not (Test-Path -LiteralPath $Source -PathType Container)) {
+                throw
+            }
+            Start-Sleep -Milliseconds $Delay
+            $Delay *= 2
+        }
+    }
+}
+
 function Test-RustVInstallation([string]$Directory) {
     foreach ($Name in 'rustv1.exe', 'toolchain\rust\bin\rustc.exe', 'toolchain\rust\bin\cargo.exe', 'site\index.html') {
         if (-not (Test-Path -LiteralPath (Join-Path $Directory $Name) -PathType Leaf)) {
@@ -109,7 +134,7 @@ if (Test-Path -LiteralPath $Target) {
         Test-RustVInstallation $Kit
         Install-RustVLantern $Kit
         Set-Content -LiteralPath (Join-Path $Kit '.rustv-install') -Value $Asset -Encoding ASCII
-        [System.IO.Directory]::Move($Kit, $Target)
+        Publish-RustVKit $Kit $Target
     } finally {
         Remove-Item -LiteralPath $Work -Recurse -Force
     }

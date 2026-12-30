@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Check the Unix installer's network download options without network access."""
+"""Check download options and publishing a verified kit without network access."""
 
 import hashlib
 import io
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -15,6 +16,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class InstallerDownload(unittest.TestCase):
+    def test_powershell_publication(self):
+        shell = shutil.which("pwsh") or shutil.which("powershell.exe")
+        if not shell:
+            self.skipTest("PowerShell unavailable")
+        with tempfile.TemporaryDirectory() as work:
+            subprocess.run([shell, "-NoProfile", "-NonInteractive", "-File",
+                            ROOT / "tests/sdk/installer_publish.ps1", ROOT / "install.ps1", work],
+                           check=True, timeout=60)
+
     @unittest.skipIf(os.name == "nt", "Unix installer")
     def test_curl_ignores_user_configuration(self):
         with tempfile.TemporaryDirectory() as temp:

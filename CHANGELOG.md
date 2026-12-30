@@ -551,6 +551,7 @@
 
 ### Fixed
 
+- The Windows installer retries the final rename of a verified SDK when Windows temporarily denies access or reports a file lock. It preserves an existing destination.
 - GitHub now displays the [RustV introduction](README.md) on the repository homepage. The [checks guide](.github/CHECKS.md) still links to local verification and the workflow files. The adapter, service client and test directories now explain their local verification commands.
 - The offline manual includes the public [AWS-LC source notice](stdlib/aws_lc_driver/NOTICE.txt) linked from the toolchain guide. This fixes a documentation build failure affecting `make developer-kit-manual`.
 - Linux service and developer SDKs honor `SSL_CERT_DIR` for HTTPS, including directories with non-UTF-8 names. Explicit paths replace default roots. Unset `SSL_CERT_DIR` for applications intended to trust only `SSL_CERT_FILE`.

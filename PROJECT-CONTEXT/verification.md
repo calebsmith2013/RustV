@@ -174,6 +174,14 @@ If a hosted Apple Silicon job ends before obtaining a runner, check the job anno
 
 The 0.0.8 release suite includes 72 native and compiled WebAssembly programs in `tests/sdk/language_programs.py`. The [sensor program](../examples/sensor_peaks.rv) also runs as a synchronous module in `python3 tests/stages/arrays.py`, which checks the guide output and the diagnostic for a short batch. `make check-examples` and `make check-standard` cover the README samples and byte viewer boundaries.
 
+The Windows installer retries the final directory rename for Win32
+errors 5, 32 and 33. The [x64 installation failure](https://github.com/ktheindifferent/RustV/actions/runs/52711231664/job/163133704435)
+happened after executing the staged tools. Repeating only the rename
+keeps the checks and optional component installation single-shot. Run
+`python3 tests/sdk/installer_download.py` with PowerShell available to
+check transient failures, the 3.1 second retry budget, permanent failures
+and a competing destination. The offline upgrade test exercises real kits.
+
 For the [server example](../examples/server.rv), use `python3 tests/library/local_http.py build/rustv0 build/rustv1 build/rustv2` and repeat with the installed portable driver. `tests/sdk/portable_release.py` checks GET, HEAD, a missing route and shutdown on both drivers in every kit. It also links every top-level `examples/*.rv` with `--sdk-only`. The fast checker knows signatures for `std http` even in a portable kit without that module. `tests/library/http_server.py` covers the separate full SDK API.
 
 The [six-host run at `0cef5dd`](https://github.com/ktheindifferent/RustV/actions/runs/49796226891) passed on 2026-12-16 on x86-64 and ARM64 Linux, Windows and macOS. It used `targets=all`, `language_only=true` and `macos_26=true` for [Apple Silicon](https://github.com/ktheindifferent/RustV/actions/runs/49796226891/job/153416291322). Each installed SDK passed the offline upgrade from 0.0.4, checksum rejection, reinstall and editor checks. All 71 language and library fixtures matched their expected output on both native and compiled WebAssembly targets. Each host also passed the [Lantern component](../tests/sdk/lantern_component.py) replay and 2,048-pixel comparison.
