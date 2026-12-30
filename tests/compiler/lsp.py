@@ -350,6 +350,7 @@ fn bonus() -> int { return 2; }
         assert caps["inlayHintProvider"] is True
         assert caps["experimental"]["rustvCaseInsensitiveCompletion"] is True
         assert caps["experimental"]["rustvCheckEdit"] is True
+        assert caps["experimental"]["rustvSdkReferences"] is True
         assert caps["renameProvider"]["prepareProvider"] and caps["workspaceSymbolProvider"]
         send("initialized", {})
         # Even before opening a document the initialized project is searchable.
@@ -1484,7 +1485,37 @@ fn main() {
         assert len(edits[uri]) == 2 and len(edits) == 1, edits
         edit(126, sample.replace("west.load", "east.load"))
         assert diagnostics(126)
-        edit(127, 'fn main() { let n =')
+        sample = """use std webapp as site;
+use std http as net;
+use local west.config as hidden;
+fn demo(net.Request request) {
+    let marker = "🌻 net.html_reply()"; site.query(request.query); // site.single
+    let ok(parts) = site.query("") else { return; }; site.single(parts, "a"); hidden.load(1); net.unknown();
+    net.html_reply(200, body);
+}
+fn local(int site) { site.query(code); }
+"""
+        edit(127, sample)
+        def sdk_names(start, end, error=None):
+            return ask("rustv/sdkReferences", dict(textDocument=doc, range=dict(start=start, end=end)), error=error)
+        start = position(sample, "net.Request")
+        end = position(sample, "", len(sample))
+        names = sdk_names(start, end)
+        assert names == dict(names=["http.Request", "webapp.query", "webapp.single", "http.html_reply"], more=False), names
+        assert sdk_names(position(sample, "🌻"), position(sample, "site.single(parts", 8)) == dict(
+            names=["webapp.query"], more=False)
+        assert sdk_names(position(sample, "fn local"), end) == dict(names=[], more=False)
+        assert sdk_names(start, start) == dict(names=[], more=False)
+        sdk_names({}, end, error=-32602)
+        names = ["trim", "trim_start", "trim_end", "ascii_lower", "drop_chars",
+                 "char_count", "take_chars", "byte_len", "starts_with"]
+        sample = "use std text as t; fn main() { " + "".join(f"t.{name}();" for name in names) + " }"
+        edit(128, sample)
+        limited = sdk_names(position(sample, ""), position(sample, "", len(sample)))
+        assert limited == dict(names=["text." + name for name in names[:8]], more=True), limited
+        edit(129, " " * 65537)
+        sdk_names(dict(line=0, character=0), dict(line=0, character=65537), error=-32602)
+        edit(130, 'fn main() { let n =')
         shutdown()
     finally:
         if proc.poll() is None:

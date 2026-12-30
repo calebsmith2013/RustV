@@ -143,7 +143,13 @@ both the editor and terminal on a desktop keyboard.
   skip obsolete results and never print replies or stderr in Output.
   `mcp.rv` resolves import aliases and checks the advertised query and
   guide schemas. Preserve prefix search for older SDKs. Validate imports
-  and public fields before attachment. Construct setting snapshots only from
+  and public fields before attachment. Ctrl+M on a code block requests
+  `rustv/sdkReferences`. Match the reply to both editor selection endpoints
+  and the current text. Only the resolved SDK names enter MCP. Commas use
+  `rustv_api.names` when advertised. Verify both ordered response lists
+  before exposing Select all. A miss or invalid query must not retain
+  selectable rows. See `mcp_block_checks` and `test_exact_mcp_batch`.
+  Construct setting snapshots only from
   a valid name, presence state and template flag. `mcp_actions.rv` can
   hand a snapshot to chat drafts without changing provider permissions.
   Preserve the inline `@name` until the original, unchanged draft receives

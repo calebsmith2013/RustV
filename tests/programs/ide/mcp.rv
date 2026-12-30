@@ -188,3 +188,49 @@ fn test_mcp_selection() -> result<unit> {
     test.expect(is_err(mcp_toggle(full,api,a)),"Combined byte limit");
     ok(())
 }
+
+fn test_mcp_names_in_source() -> result<unit> {
+    let source="first\n🌱 abc\nxyz\n";
+    let reversed=mcp_span(source,"abc\nxy",2,14,8)?;
+    test.equal(reversed.start.line,1);
+    test.equal(reversed.start.character,3);
+    test.equal(reversed.end.line,2);
+    test.equal(reversed.end.character,2);
+    let forward=mcp_span(source,"🌱 a",2,6,9)?;
+    test.equal(forward.start.character,0);
+    test.equal(forward.end.character,4);
+    test.equal(mcp_span(source,"abc\n",2,8,12)?.end.character,0);
+    test.expect(is_err(mcp_span(source,text.repeat("a",65537),1,0,65537)),"Oversized selection");
+    let names=mcp_found_names(json.parse("{\"names\":[\"http.Request\",\"webapp.query\"],\"more\":false}")?)?;
+    test.equal(names.0,"http.Request, webapp.query");
+    for reply in ["{\"names\":[\"http,body\"],\"more\":false}","{\"names\":[\"wrong\"],\"more\":true}",
+        "{\"names\":[\"t\",\"t\"],\"more\":false}","{\"names\":[\"http.reply()\"],\"more\":false}"] {
+        test.expect(is_err(mcp_found_names(json.parse(reply)?)),"Only a bounded, canonical list");
+    }
+    ok(())
+}
+
+fn test_exact_mcp_batch() -> result<unit> {
+    let query=McpQuery("rustv_api","http.Request, webapp.query, http.Request, bad.Missing",0);
+    let names=["http.Request","webapp.query","bad.Missing"];
+    test.equal(mcp_names(query.input)?,names);
+    for invalid in ["","a,","a, b()","a..b, c","a = secret, b","t.,a","one,b,c,d,e,f,g,h,i"] {
+        test.expect(is_err(mcp_names(invalid)),"Invalid list   "+invalid);
+    }
+    test.expect(is_err(mcp_request(11,query,false,true)),"No exact search on an older SDK");
+    let packet=json.parse(mcp_request(13,query,false,true,true)?)?;
+    test.equal(json.from_value::<list<text>>(option_ok_or(json.pointer(packet,"/params/arguments/names"),"No names.")?)?,names);
+    test.expect(is_none(json.pointer(packet,"/params/arguments/query")) && is_none(json.pointer(packet,"/params/arguments/offset")),"Exact query only");
+    let a="{\"name\":\"http.Request\",\"signature\":\"Request\",\"fields\":[],\"importLine\":\"use std http;\"}";
+    let b="{\"name\":\"webapp.query\",\"signature\":\"query\",\"fields\":[],\"importLine\":\"use std webapp;\"}";
+    let reply=|items,missing| json.parse("{\"isError\":false,\"structuredContent\":{\"matches\":["+items+"],\"missing\":["+missing+"]}}");
+    let misses="\"bad.Missing\"";
+    let page=mcp_page(reply(a+","+b,misses)?,query,true)?;
+    test.equal([for hit in page.items { hit.title }],["http.Request","webapp.query"]);
+    test.equal(page.items[1].body,"use std webapp;\n\nquery");
+    test.expect(is_none(page.more) && page.total==2,"One exact page");
+    for result in [reply(a+","+a,misses)?,reply(b+","+a,misses)?,reply(a+","+b,"")?,reply(a+","+b,"\"unexpected\"")?] {
+        test.expect(is_err(mcp_page(result,query,true)),"No stale, duplicate or incomplete exact matches");
+    }
+    ok(())
+}

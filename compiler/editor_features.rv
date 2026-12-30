@@ -102,3 +102,39 @@ fn editor_cursor(DriverValue params, int maximum, fn(int,int) -> int offset) -> 
     let (line,column) = editor_location(editor_field(params,"position")?,maximum)?;
     ok(offset(line,column))
 }
+
+// One exact MCP lookup accepts at most eight names. Resolve in source
+// order and stop at the ninth distinct hit. Never include source text,
+// unrelated bindings or private identifiers in the reply.
+fn editor_sdk_references(int first, int last, fn(int) -> option<text> candidate,
+                          fn(int) -> text word, fn(int,text) -> bool resolved) -> text {
+    let mut names=list<text>();
+    let mut more="false";
+    for i in first..last {
+        let some(name)=candidate(i) else { continue; };
+        // A confirmed name only needs one snapshot. A shadowed or
+        // otherwise unresolved candidate may be valid at a later site.
+        if list_contains(names,name) { continue; }
+        if i>0 && (name=="ok" || name=="err" || name=="some" || name=="none") {
+            let prior=word(i-1);
+            if prior=="let" || prior=="for" { continue; }
+            if prior=="{" || prior=="}" || prior=="|" {
+                let mut depth=1;
+                let mut pattern=false;
+                for j in i+2..i+66 {
+                    let token=word(j);
+                    if token=="" { break; }
+                    if token=="(" { depth+=1; }
+                    if token==")" { depth-=1; }
+                    if depth==0 { pattern=editor_pattern_site(prior,word(j+1)); break; }
+                }
+                if pattern { continue; }
+            }
+        }
+        if !resolved(i,name) { continue; }
+        if list_len(names)==8 { more="true"; break; }
+        push(names,name);
+    }
+    let labels=[for name in names { editor_quote(name) }];
+    "{\"names\":["+text_join(labels,",")+"],\"more\":"+more+"}"
+}

@@ -33,7 +33,7 @@ fn source_actions(text id, text syntax) {
         push(items,("complete","Code suggestions","Ctrl+Space"));
         push(items,("signature","Signature help","Ctrl+Shift+Space"));
         push(items,("hover","Inspect symbol","Ctrl+K"));
-        push(items,("lookup-sdk","Look up name in RustV MCP",""));
+        push(items,("lookup-sdk","Look up SDK names in RustV MCP",""));
         push(items,("definition","Go to definition","F12"));
         push(items,("peek","Peek definition","Alt+F12"));
         push(items,("references","Find references","Shift+F12"));

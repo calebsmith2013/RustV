@@ -2789,6 +2789,7 @@ Integrity	compiler.reference_index	test_reference_json	compiler.reference_json	E
 Integrity	compiler.editor_features	test_editor_references	compiler.editor_references compiler.editor_reference_declaration compiler.editor_highlights	Keep highlights ordered and exclude declarations unless the request explicitly includes them.
 Integrity	compiler.editor_features	test_editor_local_hover	compiler.editor_hover_local compiler.editor_hover	Show inferred types for locals and preserve host verification notes as plaintext.
 Integrity	compiler.editor_features	test_editor_api_hover	compiler.editor_hover_api	Choose the record or function in context and show target and playground availability.
+Integrity	compiler.editor_features	test_editor_sdk_references	compiler.editor_sdk_references	Keep the first eight distinct SDK names in selection order and indicate omitted matches.
 Integrity	compiler.editor_features	test_editor_feature_positions	compiler.editor_document_symbols compiler.editor_format compiler.editor_cursor	Keep a stable outline, skip unchanged edits and validate cursor positions.
 Integrity	compiler.editor_actions	test_editor_action_keys	compiler.editor_action_key compiler.editor_action_kinds	Check both positions and the exact diagnostic source and honor the requested action kinds.
 Integrity	compiler.editor_actions	test_editor_action_selection	compiler.editor_action_candidates	Match only published messages and spans, even when a client changes the code or omits related notes.

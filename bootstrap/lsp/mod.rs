@@ -87,7 +87,7 @@ const CAPABILITIES: &str = r#"{"capabilities":{
     "codeActionProvider":{"codeActionKinds":["quickfix"]},
     "documentSymbolProvider":true,"documentFormattingProvider":true,
     "completionProvider":{"triggerCharacters":[".",":"]},
-    "experimental":{"rustvCaseInsensitiveCompletion":true,"rustvCheckEdit":true},
+    "experimental":{"rustvCaseInsensitiveCompletion":true,"rustvCheckEdit":true,"rustvSdkReferences":true},
     "signatureHelpProvider":{"triggerCharacters":["(",","]}
 }}"#;
 
@@ -375,6 +375,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
             | "textDocument/rename"
             | "textDocument/documentHighlight"
             | "textDocument/inlayHint"
+            | "rustv/sdkReferences"
             | "textDocument/hover"
             | "textDocument/definition"
             | "textDocument/references"

@@ -11,12 +11,12 @@ use std time;
 const CATALOG_QUERY=2;
 struct Tracked(text name, int version, int due);
 struct Inquiry(int id, text command, text file, int offset, list<text> snapshot, text receiver);
-struct Service(int job, bool ready, bool filter_prefix, bool check_edit, int version, int next_check, list<Tracked> files,
+struct Service(int job, bool ready, bool filter_prefix, bool check_edit, bool sdk_references, int version, int next_check, list<Tracked> files,
                list<Diagnostic> diagnostics, ProblemView problems, Inquiry query, option<DesignSources> design, Suggestions help);
 
 fn no_query() -> Inquiry { Inquiry(0,"","",0,[],"") }
 
-fn no_server() -> Service { Service(0,false,false,false,0,0,[],[],empty_problems(),no_query(),none(),no_suggestions()) }
+fn no_server() -> Service { Service(0,false,false,false,false,0,0,[],[],empty_problems(),no_query(),none(),no_suggestions()) }
 
 fn underline_issues(Workspace w, list<Diagnostic> issues) {
     for file in w.docs {
@@ -49,7 +49,7 @@ fn init_service(path driver, Project p) -> result<Service> {
     let uri = json.encode_record(file_uri(p.root)?)?;
     let params = "{\"capabilities\":{},\"rootUri\":"+uri+"}";
     let id = start_job(driver,["lsp","--stdio"],p.root,[],"rpc",lsp_message("initialize",params,1))?;
-    ok(Service(id,false,false,false,CATALOG_QUERY,0,[],[],empty_problems(),no_query(),none(),no_suggestions()))
+    ok(Service(id,false,false,false,false,CATALOG_QUERY,0,[],[],empty_problems(),no_query(),none(),no_suggestions()))
 }
 
 fn restart_service(mut Studio s) -> Studio {
@@ -187,6 +187,9 @@ fn server_message(mut Studio s, text raw) -> result<Studio> {
         if let some(support)=json.pointer(packet,"/result/capabilities/experimental/rustvCheckEdit") {
             s.server.check_edit=json.bool(support)==some(true);
         }
+        if let some(support)=json.pointer(packet,"/result/capabilities/experimental/rustvSdkReferences") {
+            s.server.sdk_references=json.bool(support)==some(true);
+        }
         s.server.next_check = time.monotonic_ms();
         s.server.problems.serial+=1;
         return ok(s);
@@ -225,6 +228,12 @@ fn server_message(mut Studio s, text raw) -> result<Studio> {
             match offer_completions(s,request,data) {
                 ok(updated) { return ok(updated); }
                 err(why) { if request.command!="members" { status(why,true); } return ok(s); }
+            }
+        }
+        if request.command=="sdk-names" {
+            match mcp_selection_reply(s,request,data) {
+                ok(next) { return ok(next); }
+                err(why) { status(why,true); return ok(s); }
             }
         }
         if request.command=="attach-project" {

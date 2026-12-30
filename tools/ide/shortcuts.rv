@@ -9,7 +9,7 @@ fn bindings() -> list<Binding> {
     [
         Binding("Studio","Alt+Home","home","Project home and recent projects"),
         Binding("Studio","Ctrl+Shift+P","commands","Command palette"),
-        Binding("Studio","Ctrl+M","mcp","RustV MCP tools and SDK guides"),
+        Binding("Studio","Ctrl+M","mcp","RustV MCP tools and SDK names in the selection"),
         Binding("Studio","F1","help","Keyboard shortcuts"),
         Binding("Studio","Ctrl+,","preferences","Studio settings"),
         Binding("Studio","Ctrl+\\","toggle-explorer","Toggle Explorer"),

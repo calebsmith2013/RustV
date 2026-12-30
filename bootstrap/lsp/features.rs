@@ -1045,6 +1045,67 @@ fn quick_fix(
     ))
 }
 
+// Use the same overlay, imports and bindings as hover. Only resolve
+// complete tokens that could name a public catalog entry. In particular,
+// avoid trying to infer the receiver of every arbitrary method call.
+fn sdk_references(params: &Value, doc: &Document, index: &Index, api: &Catalog) -> Result<String> {
+    #[cfg(rv_scanner)]
+    let (start, end) = {
+        let range = scanner::rv_editor_hint_range(params.clone(), usize::MAX as u64, |line, col| {
+            let pos = Position { line: line as usize, character: col as usize };
+            doc.lines.offset(&doc.text, pos) as u64
+        })?;
+        let (start, end) = range.unwrap_or_default();
+        (start as usize, end as usize)
+    };
+    #[cfg(not(rv_scanner))]
+    let (start, end) = {
+        let range = params.field("range")?;
+        let offset = |name| -> Result<usize> {
+            Ok(doc.lines.offset(&doc.text, Position::read(range.field(name)?)?))
+        };
+        (offset("start")?, offset("end")?)
+    };
+    if end.saturating_sub(start) > 65536 {
+        return Err("select up to 64 KiB for an SDK lookup".into());
+    }
+    let first = doc.starts.partition_point(|&at| at < start);
+    let last = doc.starts.partition_point(|&at| at < end);
+    let candidate = |i: usize| -> Option<String> {
+        let word = doc.word(i);
+        let name = if i >= 2 && doc.word(i - 1) == "." {
+            let (local, module) = doc.imports.get(doc.word(i - 2))?;
+            if *local { return None; }
+            let name = format!("{module}.{word}");
+            if !api.entries.contains_key(&name) && !api.types.contains_key(&name) { return None; }
+            name
+        } else {
+            if doc.word(i + 1) != "(" || !api.entries.contains_key(word) { return None; }
+            word.to_owned()
+        };
+        (doc.end(i) <= end).then_some(name)
+    };
+    let resolved = |i, name: &str| matches!(reference_key(index, doc, i), Some(Key::v_Api(key)) if key == name);
+    #[cfg(rv_scanner)]
+    return Ok(scanner::rv_editor_sdk_references(first as u64, last.max(first) as u64,
+        |i| candidate(i as usize), |i| doc.word(i as usize).to_owned(),
+        |i, name| resolved(i as usize, &name)));
+    #[cfg(not(rv_scanner))]
+    {
+        let mut names = Vec::new();
+        let mut more = false;
+        for i in first..last {
+            let Some(name) = candidate(i) else { continue; };
+            if i > 0 && matches!(doc.word(i - 1), "let" | "for") { continue; }
+            if names.contains(&name) || !resolved(i, &name) { continue; }
+            if names.len() == 8 { more = true; break; }
+            names.push(name);
+        }
+        let names = array(names.iter().map(|name| quote(name)));
+        Ok(format!(r#"{{"names":{names},"more":{more}}}"#))
+    }
+}
+
 pub(super) fn request(
     method: &str,
     params: &Value,
@@ -1053,6 +1114,9 @@ pub(super) fn request(
     api: &Catalog,
     hints: &mut super::hints::Hints,
 ) -> Result<String> {
+    if method == "rustv/sdkReferences" {
+        return sdk_references(params, doc, index, api);
+    }
     if method == "textDocument/inlayHint" {
         return hints.inlay(index, doc, params);
     }

@@ -32,6 +32,8 @@ fn mcp_controls() {
     row("mcp-content","mcp-search",6);
     widget("mcp-search","mcp-query","search","Search names","finder-entry",true);
     control_name("mcp-query","Search SDK names");
+    button("mcp-search","mcp-select-all","Select all","compact outline keep","list-add",
+        "Select every exact match for review   Ctrl+Shift+Space");
     for name in ["webapp.","http.","text."] { button("mcp-search","mcp-prefix:"+name,name,"compact quiet keep"); }
     column("mcp-content","mcp-gate",10,"mcp-gate",true);
     label("mcp-gate","mcp-gate-title","Compare environment settings","title");
@@ -83,7 +85,7 @@ fn mcp_controls() {
     button("mcp-footer","mcp-attach","Attach","primary compact","mail-attachment","Add to this chat draft   Ctrl+L");
     sheet_keys("mcp-sheet",[("<Control>1","mcp-tool:rustv_api"),("<Control>2","mcp-tool:rustv_syntax"),
         ("<Control>3","mcp-tool:project_environment"),("<Control>4","mcp-selection"),
-        ("<Control>space","mcp-mark"),("<Control>l","mcp-attach"),
+        ("<Control>space","mcp-mark"),("<Control><Shift>space","mcp-select-all"),("<Control>l","mcp-attach"),
         ("<Control>Return","mcp-attach"),("<Control>r","mcp-reconnect"),("<Control>d","mcp-disconnect"),
         ("<Alt>Up","mcp-up"),("<Alt>Down","mcp-down")]);
 }
@@ -125,6 +127,7 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
     let selected=list_len(panel.picks);
     let api=!review && query.tool=="rustv_api";
     let guide=!review && query.tool=="rustv_syntax";
+    let exact=!review && mcp_exact(query);
     let gate=mcp_gate(panel);
     let busy=mcp_waiting(panel);
     let ready=panel.job!=0 && panel.sequence>=2 && panel.pending!=2;
@@ -151,7 +154,7 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
     show("mcp-search",!review && !gate && !guide);
     enable("mcp-allow",project);
     for name in ["webapp.","http.","text."] {
-        show("mcp-prefix:"+name,api);
+        show("mcp-prefix:"+name,api && !exact);
         class("mcp-prefix:"+name,"active",api && query.input==name);
     }
     let item=mcp_selected(panel);
@@ -176,7 +179,8 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
         return;
     }
     let ranked=api && panel.features.ranked;
-    tip("mcp-query",if ranked { "Search SDK names with up to six words. Try http.Request or webapp query." }
+    tip("mcp-query",if api && panel.features.exact { "Search by keywords or list exact names separated by commas, up to eight." }
+        else if ranked { "Search SDK names with up to six words. Try http.Request or webapp query." }
         else if api { "This SDK accepts case-sensitive call prefixes." } else { "Search setting names by prefix." });
     let groups=mcp_topics(panel.features.topics);
     let page=if review { McpPage([for pick in panel.picks { mcp_review_item(pick) }],selected,none()) }
@@ -185,6 +189,9 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
     let at=if guide { mcp_guide_index(query.input,groups) } else { option_unwrap_or(panel.review,panel.selected) };
     let offset=if review { 0 } else { query.offset };
     let total=if guide { count } else { page.total };
+    show("mcp-select-all",exact && project && active && !panel.project);
+    let unpicked=[for row in page.items if is_none(mcp_picked(panel.picks,query.tool,row.title)) { row.title }];
+    enable("mcp-select-all",list_len(unpicked)>0);
     let summary=if count==0 { if busy { "Searching…" } else { "No results" } }
         else { f"{offset+at+1} of {total}" };
     set_value("mcp-count",summary);
@@ -206,7 +213,7 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
             else if api { "text-editor-symbolic" } else { "preferences-system-symbolic" });
         class(id+"-face","accent",marked);
         class(id,"chosen",at==i);
-        let (first,last)=if ranked { mcp_highlight(name,query.input) }
+        let (first,last)=if exact { (0,0) } else if ranked { mcp_highlight(name,query.input) }
             else { (0,if !guide && !review { text.byte_len(query.input) } else { 0 }) };
         highlight_label(id+"-name",first,last);
         tip(id,name+"\n"+detail);
@@ -232,19 +239,32 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
         code_preview("mcp-source",if api || guide || review { "rustv" } else { "" },entry.body,guide || review);
     } else {
         let empty=if panel.job==0 { "Use Reconnect to try again." }
-            else if text.char_count(query.input)>128 { "Shorten the search to 128 characters." }
+            else if !mcp_search_limit(query) { "Shorten the search or the list of SDK names." }
             else if panel.problem!="" { "Check the message below or retry with Ctrl+R." }
             else if busy { "Waiting for the local RustV SDK…" }
+            else if panel.notice!="" && query.input=="" { "No SDK names found. Try an API name or keyword." }
+            else if exact { "No exact matches. Check the spelling and case of each name." }
             else if ranked { "Try a name like http.Request or words like webapp query." }
             else if api { "Try a prefix such as webapp. or http." }
             else { "No matching setting names" };
         set_value("mcp-empty",empty);
     }
+    let mut missing=list<text>();
+    if exact && !busy && panel.problem=="" {
+        if let ok(names)=mcp_names(query.input) {
+            let found=[for row in page.items { row.title }];
+            missing=[for name in names if !list_contains(found,name) { name }];
+        }
+    }
     if review { mcp_info("Only selected snapshots will be attached"); }
     else if panel.problem!="" { mcp_info(panel.problem,true); }
     else if busy { mcp_info("Reading from the local SDK…"); }
     else if panel.project { mcp_info("No values   ·   Attach shares only the selected name and status"); }
+    else if list_len(missing)>0 { mcp_info("No exact match   ·   "+text_join(missing,", "),true); }
+    else if panel.notice!="" { mcp_info(panel.notice); }
     else if batch { mcp_info("Review selected snapshots   ·   Ctrl+4"); }
+    else if exact { mcp_info("Exact matches   ·   Ctrl+Shift+Space selects all"); }
+    else if api && panel.features.exact && query.input=="" { mcp_info("Search by name or list APIs   ·   http.Request, webapp.query"); }
     else if ranked && query.input=="" { mcp_info("Search by name or keywords   ·   Try http.Request or webapp query"); }
     else { mcp_info(if project { "Attach adds a snapshot to your draft   ·   Ctrl+L" } else { "Open a project to attach results." }); }
 }

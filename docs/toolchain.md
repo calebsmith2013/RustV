@@ -716,6 +716,8 @@ Keep the SDK together when configuring the editor. The self-hosted compiler read
 
 Type a dot after a module name, a record or one of its fields to see available members. Type `::` after an enum name, including an explicit type such as `Status::<int>`, to list its variants. Completion ignores ASCII case. A list of `http.Request` values offers request fields after `requests[0].` or `list_get(requests, 0)?.`. Choosing `webapp` after `webap` in an expression or `trim` after `text.` can add the missing import for you. Choose `parse_int` after `int.pa` to replace the entire expression. At the start of an argument, completion suggests unused parameter names from the function or method and inserts the colon.
 
+Clients that detect `capabilities.experimental.rustvSdkReferences` can call `rustv/sdkReferences` with `textDocument.uri` and a UTF-16 `range`. The response contains `names` and a Boolean `more`. It lists up to eight distinct catalog names in source order for an exact `rustv_api` lookup. The range is limited to 64 KiB of UTF-8. For an open tab, the server uses its unsaved text. The request returns names only and makes no MCP calls itself.
+
 Clients that detect `capabilities.experimental.rustvCheckEdit` can call `rustv/checkEdit` before applying a change. Send the open document’s URI and version and the full proposed text. For example, the request parameters for version 3 of a file are
 
 ```json

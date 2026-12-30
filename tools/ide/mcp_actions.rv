@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std json;
 use std text;
 use std time;
 
@@ -47,11 +48,58 @@ fn editor_sdk_name(Studio s, bool use_caret) -> text {
     mcp_qualified(source,name)
 }
 
-fn open_mcp(Studio s, bool use_caret=false) -> Studio {
-    browse_mcp(s,editor_sdk_name(s,use_caret),none())
+// The selection stays in Studio and its language server. MCP receives
+// only the installed names resolved from that exact selection.
+fn mcp_from_selection(mut Studio s, text snippet, int first) -> result<Studio> {
+    let file=s.editor.file;
+    let id="doc:"+file;
+    let (_,_,caret)=cursor(id);
+    let anchor=selection_anchor(id);
+    let source=value(id);
+    let range=mcp_span(source,snippet,first,anchor,caret)?;
+    let mut server=sync_overlays(dismiss_suggestions(s.server),s.editor,time.monotonic_ms(),true)?;
+    let doc=text_document_id(analysis_uri(s.editor.project,server.design,file)?)?;
+    let params="{\"textDocument\":"+doc+",\"range\":"+json.encode_record(range)?+"}";
+    server.version+=1;
+    server.query=Inquiry(server.version,"sdk-names",file,caret,[source,focused()],int_text(anchor));
+    job_write(server.job,lsp_message("rustv/sdkReferences",params,server.version),false)?;
+    s.server=server;
+    status("Looking up SDK names in the selection…");
+    ok(s)
 }
 
-fn browse_mcp(mut Studio s, text prefix, option<McpMarker> marker) -> Studio {
+fn mcp_selection_reply(Studio s, Inquiry request, json.Value data) -> result<Studio> {
+    let id="doc:"+s.editor.file;
+    if !shows_code(s.editor) || s.editor.file!=request.file || list_len(request.snapshot)!=2 { return ok(s); }
+    let (_,_,caret)=cursor(id);
+    if caret!=request.offset || int_text(selection_anchor(id))!=request.receiver ||
+        value(id)!=request.snapshot[0] || request.snapshot[1]==id && focused()!=id {
+        status("The selection changed. Use Ctrl+M again.");
+        return ok(s);
+    }
+    let (prefix,notice)=mcp_found_names(data)?;
+    status(notice);
+    ok(browse_mcp(s,prefix,none(),notice))
+}
+
+fn open_mcp(Studio s, bool use_caret=false) -> Studio {
+    let prefix=editor_sdk_name(s,use_caret);
+    let w=s.editor;
+    let id="doc:"+w.file;
+    if prefix=="" && (use_caret || focused()==id) && shows_code(w) && language(w.file)=="rustv" &&
+        s.server.ready && s.server.sdk_references && !reviewing(s) && is_none(s.book.draft) {
+        let (snippet,first,_)=selection(id);
+        if text.trim(snippet)!="" {
+            match mcp_from_selection(s,snippet,first) {
+                ok(next) { return next; }
+                err(why) { status(why,true); return s; }
+            }
+        }
+    }
+    browse_mcp(s,prefix,none())
+}
+
+fn browse_mcp(mut Studio s, text prefix, option<McpMarker> marker, text notice="") -> Studio {
     if reviewing(s) || is_some(s.book.draft) { return s; }
     s=stop_mentions(s);
     s.server=dismiss_suggestions(s.server);
@@ -60,6 +108,7 @@ fn browse_mcp(mut Studio s, text prefix, option<McpMarker> marker) -> Studio {
     let mut panel=mcp_connect(s.driver,s.editor.project,McpQuery("rustv_api",prefix,0),false,s.idle_sdk);
     s.idle_sdk=none();
     panel.marker=marker;
+    panel.notice=notice;
     s=show_mcp(s,panel);
     present_sheet("mcp-sheet");
     focus("mcp-query");
@@ -70,6 +119,7 @@ fn mcp_refresh(Studio s, McpPanel panel, McpQuery query, bool project) -> Studio
     mcp_stop(panel);
     let mut next=mcp_connect(s.driver,s.editor.project,query,project);
     next.marker=panel.marker;
+    if query==panel.query { next.notice=panel.notice; }
     next.picks=panel.picks;
     show_mcp(s,next)
 }
@@ -124,6 +174,22 @@ fn mcp_mark(Studio s, mut McpPanel panel) -> result<Studio> {
     ok(show_mcp(s,panel))
 }
 
+// Add just the missing SDK snapshots. Apply all membership and size
+// checks to a temporary list before touching the visible selection.
+fn mcp_select_results(Studio s, mut McpPanel panel) -> result<Studio> {
+    if s.editor.project.target=="" || panel.project || is_some(panel.review) || !mcp_exact(panel.query) {
+        return ok(s);
+    }
+    let _=mcp_current(panel)?;
+    let page=option_ok_or(panel.page,"Wait for the current lookup.")?;
+    for item in page.items {
+        if is_none(mcp_picked(panel.picks,panel.query.tool,item.title)) {
+            panel.picks=mcp_toggle(panel.picks,panel.query,item)?;
+        }
+    }
+    ok(show_mcp(s,panel))
+}
+
 fn mcp_move(text action, int at, int count) -> option<int> {
     if count==0 { return none(); }
     if let some(index)=text.strip_prefix(action,"mcp-pick:") {
@@ -141,8 +207,9 @@ fn mcp_action(mut Studio s, text action) -> Studio {
     let query=panel.query;
     if action=="mcp-disconnect" { return release_sdk(close_mcp(s)); }
     if action=="mcp-close" || action=="escape" { return close_mcp(s); }
-    if action=="mcp-mark" {
-        match mcp_mark(s,panel) {
+    if action=="mcp-mark" || action=="mcp-select-all" {
+        let updates=if action=="mcp-mark" { mcp_mark(s,panel) } else { mcp_select_results(s,panel) };
+        match updates {
             ok(next) { return next; }
             err(why) { mcp_info(why,true); return s; }
         }
@@ -243,6 +310,7 @@ fn mcp_action(mut Studio s, text action) -> Studio {
     if !guide && (action=="filter:mcp-query" || action=="mcp-query") {
         let prefix=text.trim(value("mcp-query"));
         if action!="mcp-query" && prefix==query.input { return s; }
+        if prefix=="" { panel.notice=""; }
         return show_mcp(s,mcp_lookup(panel,McpQuery(query.tool,prefix,0),if action=="mcp-query" { 0 } else { 170 }));
     }
     let page=option_unwrap_or(panel.page,McpPage([],0,none()));

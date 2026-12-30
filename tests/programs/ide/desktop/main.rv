@@ -709,6 +709,7 @@ fn studio_main() -> result<unit> {
     present();
     s=proposal_check_tests(s,tmp.path)?;
     s=lint_checks(s,tmp.path)?;
+    s=mcp_block_checks(s,tmp.path)?;
     s=mcp_checks(s,tmp.path)?;
     edit_outcome_checks(s)?;
     let console = new_project(driver,"Console",fs.join(tmp.path,"Console app"))?;
@@ -2065,6 +2066,95 @@ fn wait_mcp(mut Studio s) -> result<Studio> {
         if !mcp_waiting(panel) && panel.job!=0 && is_some(panel.page) { return ok(s); }
         if time.monotonic_ms()>deadline { return err("MCP lookup timed out. "+value("mcp-status")); }
     }
+}
+
+fn wait_sdk_selection(mut Studio s) -> result<Studio> {
+    let stop=time.monotonic_ms()+20000;
+    while is_none(s.mcp) && s.server.query.command=="sdk-names" {
+        s=pump(s,35)?;
+        if time.monotonic_ms()>stop { return err("SDK references did not settle."); }
+    }
+    ok(s)
+}
+
+fn mcp_block_checks(mut Studio s, path tmp) -> result<Studio> {
+    let folder=fs.join(tmp,"Selected SDK");
+    fs.create_dirs(folder)?;
+    let original="fn main() {}\n";
+    fs.replace_text(fs.join(folder,"main.rv"),original)?;
+    s=load_studio(s,project(folder)?)?;
+    let id="doc:main.rv";
+    let header="use std http as net;\nuse std webapp as site;\n// 🍃\n";
+    let body="fn reply(net.Request req) {\n    let local_only = \"net.asset\";\n"+
+        "    let values=site.query(req.query)?;\n    // net.html_reply(200, markup)\n"+
+        "    site.single(values, \"name\")?;\n    site.query(\"repeat\");\n}\n";
+    let source=header+body;
+    let from=text.char_count(header);
+    let last=text.char_count(source);
+    s=dispatch(s,"edit-mode","")?;
+    set_value(id,source);
+    focus(id);
+    select_range(id,from,last);
+    let stop=time.monotonic_ms()+20000;
+    while !s.server.ready || list_len(s.server.files)==0 {
+        s=pump(s,65)?;
+        if time.monotonic_ms()>stop { return err("SDK selection service unavailable."); }
+    }
+    s=pump(s,160)?;
+    s=dispatch(s,"lookup-sdk","")?;
+    if s.server.query.command!="sdk-names" { return err("The editor did not request SDK references."); }
+    select_range(id,from+1,last);
+    s=wait_sdk_selection(s)?;
+    if is_some(s.mcp) { return err("Received SDK names for a stale selection."); }
+    focus(id);
+    select_range(id,0,from);
+    s=wait_mcp(wait_sdk_selection(dispatch(s,"lookup-sdk","")?)?)?;
+    if value("mcp-item")!="" || !text_contains(value("mcp-info"),"No SDK names") {
+        return err("A block with no SDK names selected an unrelated result.");
+    }
+    s=dispatch(s,"mcp-close","")?;
+    focus(id);
+    select_range(id,last,from);
+    s=pump(s,90)?;
+    s=wait_mcp(wait_sdk_selection(dispatch(s,"mcp","")?)?)?;
+    let first=unbox(option_ok_or(s.mcp,"Missing SDK list.")?);
+    if first.query.input!="http.Request, webapp.query, webapp.single" || first.project ||
+        !first.features.exact || !visible("mcp-select-all") || value("mcp-item")!="http.Request" ||
+        !text_contains(value("mcp-source"),"text query") || !text_contains(value("mcp-info"),"3 SDK names") {
+        return err("Incomplete SDK selection. "+first.query.input+"   "+value("mcp-info"));
+    }
+    s=dispatch(s,"mcp-mark","")?;
+    s=dispatch(s,"mcp-select-all","")?;
+    s=dispatch(s,"mcp-select-all","")?;
+    if value("mcp-attach")!="Attach 3" { return err("A batch duplicated or removed an existing match."); }
+    set_value("mcp-query","http.Request, bad.Missing");
+    s=wait_mcp(dispatch(s,"mcp-query","")?)?;
+    if !text_contains(value("mcp-info"),"bad.Missing") || value("mcp-item")!="http.Request" {
+        return err("SDK lookup lost a miss or a match.");
+    }
+    set_value("mcp-query","http.Request, literal()");
+    s=dispatch(s,"mcp-query","")?;
+    s=pump(s,180)?;
+    let invalid=unbox(option_ok_or(s.mcp,"Missing SDK browser.")?);
+    if invalid.job!=first.job || invalid.problem=="" || visible("mcp-select-all") {
+        return err("Invalid SDK input disconnected or reused an old row.");
+    }
+    set_value("mcp-query","http.Request, webapp.single");
+    s=wait_mcp(dispatch(s,"mcp-query","")?)?;
+    let refs=mcp_snapshots(unbox(option_ok_or(s.mcp,"No SDK snapshots.")?).picks);
+    if list_len(refs)!=3 || !text_contains(refs[1].name,"webapp.query") ||
+        !text_contains(refs[2].name,"webapp.single") || text_contains(mcp_excerpt(refs),"local_only") {
+        return err("SDK context lost order or included private source.");
+    }
+    s=dispatch(s,"mcp-attach","")?;
+    if s.chat.refs!=refs || includes_sdk(s.chat.refs) || s.chat.job!=0 ||
+        value(id)!=source || fs.read_text_bounded(fs.join(folder,"main.rv"),2048)?!=original {
+        return err("SDK lookup changed the source or the draft scope.");
+    }
+    set_value(id,original);
+    s=pump(s,100)?;
+    print("ok  selected RustV SDK names, stale range, exact matches, misses and ordered unsent references");
+    ok(s)
 }
 
 fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {

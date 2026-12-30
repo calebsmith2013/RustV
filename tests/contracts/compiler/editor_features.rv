@@ -76,3 +76,22 @@ fn test_editor_feature_positions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_sdk_references() -> result<unit> {
+    trials(|n| {
+        let count=n%11;
+        let label=|i| "m.k"+int_text(i);
+        let candidate=|i| if i%3==0 { none::<text>() } else { some(label(i/3)) };
+        let names=[for i in 0..count if i<8 { editor_quote(label(i)) }];
+        let more=if count>8 { "true" } else { "false" };
+        test.equal(editor_sdk_references(0,count*3,candidate,|_| "",|_,_| true),
+            "{\"names\":["+text_join(names,",")+"],\"more\":"+more+"}");
+        let words=["let","ok","(","a",")","=","x","{","ok","(","(","a",",","b",")",")","{","}","err","(","x",")","if","x"];
+        let token=|i| option_unwrap_or(list_get(words,i),"");
+        let calls=|i| if list_contains([1,8,18],i) { some(token(i)) } else { none::<text>() };
+        test.equal(editor_sdk_references(0,list_len(words),calls,token,|_,_| true),"{\"names\":[],\"more\":false}");
+        test.equal(editor_sdk_references(1,6,|_| some("ok"),|_| "=",|i,_| i==4),
+            "{\"names\":[\"ok\"],\"more\":false}");
+        ok(())
+    })
+}

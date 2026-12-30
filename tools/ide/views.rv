@@ -587,7 +587,7 @@ fn status_bar() {
     button("footer","toggle-wrap","Wrap","service quiet","","Toggle word wrap   Alt+Z");
     label("footer","language","","muted");
     button("footer","position","","service","","Go to line, column or range   Ctrl+G");
-    button("footer","mcp","MCP","service quiet","network-wired","RustV MCP tools   Ctrl+M\nBrowse SDK signatures and guides or attach a result to a chat");
+    button("footer","mcp","MCP","service quiet","network-wired","RustV MCP tools   Ctrl+M\nLook up SDK names in a selection or browse signatures and guides");
     widget("footer","suggest-busy","spinner","","accent",false);
     tip("suggest-busy","Waiting for RustV suggestions   ·   Esc to cancel");
     show("suggest-busy",false);

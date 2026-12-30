@@ -427,7 +427,11 @@ File references use the latest open buffer, including unsaved changes. Selected 
 
 ### Browse the RustV SDK with MCP
 
-Press **Ctrl+M** or click **MCP** in the bottom bar or Assistant. Studio opens the [local Model Context Protocol server](toolchain.md#connect-a-local-assistant) in your RustV SDK. You can use it without an AI account. In a RustV tab, select a name or right-click a call and choose **Look up name in RustV MCP**.
+Press **Ctrl+M** or click **MCP** in the bottom bar or Assistant. Studio opens the [local Model Context Protocol server](toolchain.md#connect-a-local-assistant) in your RustV SDK. You can use it without an AI account. In a RustV tab, select a name or right-click a call and choose **Look up SDK names in RustV MCP**.
+
+Select a block of RustV code and press **Ctrl+M**. The language server resolves SDK names in the selection, including import aliases. Only the resolved names go to the local MCP server. The selector handles up to 64 KiB of code and shows the first eight distinct SDK names in source order. If there are more, narrow the selection. Choose **Select all** (**Ctrl+Shift+Space**) to keep the matches for a draft, then **Ctrl+4** to review them.
+
+You can also paste exact names, such as `http.Request, webapp.query, webapp.single`, into **API**. Commas start an exact, case-sensitive lookup for up to eight names. Studio lists missing names below the results. **Select all** keeps existing selections and adds each match once.
 
 - **API** (**Ctrl+1**) searches installed calls and types. Try `webapp query` or `trim`. Studio ignores case during search and puts the exact spelling first, so `http.Request` finds the record before the `http.request` function. Studio follows import aliases when you look up a name in code. Older SDKs support call prefixes such as `webapp.ro`. Use **Up** and **Down** to select a match, or **Page Up** and **Page Down** to browse pages.
 - **Guides** (**Ctrl+2**) lists examples available in your SDK, including imports, errors, projects, tests, configuration, web requests and collections.

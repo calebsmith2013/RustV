@@ -51,7 +51,7 @@ fn editor_command(text method, bool request, bool initialized, bool shutdown) ->
         "textDocument/prepareRename" | "textDocument/rename" | "textDocument/documentHighlight" |
         "textDocument/inlayHint" | "textDocument/hover" | "textDocument/definition" |
         "textDocument/references" | "textDocument/documentSymbol" | "textDocument/completion" |
-        "textDocument/signatureHelp" | "textDocument/formatting" { EditorAction::Feature(method) }
+        "textDocument/signatureHelp" | "textDocument/formatting" | "rustv/sdkReferences" { EditorAction::Feature(method) }
         _ { EditorAction::Reject(32601,"Method not found") }
     }
 }

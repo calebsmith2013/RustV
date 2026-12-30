@@ -11,12 +11,13 @@ const MCP_VERSION="2025-11-25";
 const MCP_LIMIT=262144;
 
 eq struct McpQuery(text tool, text input, int offset);
-struct McpFeatures(bool ranked, list<text> topics);
+struct McpFeatures(bool ranked, bool exact, list<text> topics);
 struct McpItem(text title, text detail, text body);
 eq struct McpPick(text tool, text name, Reference snapshot);
 struct McpPage(list<McpItem> items, int total, option<int> more);
 json struct McpSearch(text prefix, int offset, int limit);
 json struct McpLookup(text query, int offset, int limit);
+json struct McpNames(list<text> names);
 json struct McpTopic(text topic);
 json struct McpCall(text name, json.Value arguments);
 json struct McpServer(text command, list<text> args);
@@ -154,15 +155,75 @@ fn mcp_discover() -> text {
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
 }
 
-fn mcp_ranked(McpQuery query, bool supported) -> bool {
-    supported && query.tool=="rustv_api" && text.trim(query.input)!=""
+// A comma separates fully qualified names. Never split pasted source,
+// expressions or prose into arguments for a tool.
+fn mcp_exact(McpQuery query) -> bool {
+    query.tool=="rustv_api" && text_contains(query.input,",")
 }
 
-fn mcp_request(int id, McpQuery query, bool project, bool ranked=false) -> result<text> {
+fn mcp_search_limit(McpQuery query) -> bool {
+    if mcp_exact(query) { return text.byte_len(query.input)<=1040; }
+    text.char_count(query.input)<=128
+}
+
+fn mcp_names(text input) -> result<list<text>> {
+    if text.byte_len(input)>1040 { return err("Use up to eight SDK names of at most 128 bytes each."); }
+    let parts=text_split(input,",");
+    if list_len(parts)>8 { return err("Use up to eight SDK names separated by commas."); }
+    let mut names=list<text>();
+    for part in parts {
+        let name=text.trim(part);
+        let words=text_split(name,".");
+        if name=="" || text.byte_len(name)>128 || list_len(words)>2 ||
+            !dotenv.valid_name(words[0]) || list_len(words)==2 && !dotenv.valid_name(words[1]) {
+            return err("Use exact names separated by commas, such as http.Request, webapp.query");
+        }
+        if !list_contains(names,name) { push(names,name); }
+    }
+    ok(names)
+}
+
+// GTK selects by character and reports the first line starting at one.
+// LSP uses zero-based lines and UTF-16 columns, including a trailing LF.
+fn mcp_span(text source, text snippet, int first, int anchor, int caret) -> result<Span> {
+    if first==0 || snippet=="" { return err("Select RustV code first."); }
+    if text.byte_len(snippet)>65536 { return err("Select up to 64 KiB of RustV code."); }
+    let start=if anchor<caret { anchor } else { caret };
+    let prefix=text.last_segment(text.take_chars(source,start),"\n");
+    let a=line_position(prefix,first-1,text.char_count(prefix))?;
+    let lines=text_split(snippet,"\n");
+    let last=list_len(lines)-1;
+    let mut b=line_position(lines[last],first-1+last,text.char_count(lines[last]))?;
+    if last==0 { b.character+=a.character; }
+    ok(Span(a,b))
+}
+
+fn mcp_found_names(json.Value data) -> result<(text,text)> {
+    let bad="Unexpected SDK names from the language server.";
+    let names=json.from_value::<list<text>>(option_ok_or(json.get(data,"names"),bad)?)?;
+    let count=list_len(names);
+    let more=option_ok_or(mcp_flag(data,"/more"),bad)?;
+    if count>8 || more && count!=8 { return err(bad); }
+    if count==0 { return ok(("","No SDK names in the selection. Search by name or keyword.")); }
+    let prefix=text_join(names,", ");
+    if mcp_names(prefix)?!=names { return err(bad); }
+    ok((prefix,if more { "First 8 SDK names   ·   Narrow the selection to see others" }
+        else if count==1 { "SDK name from the selected code" } else { f"{count} SDK names from the selection" }))
+}
+
+fn mcp_ranked(McpQuery query, bool supported) -> bool {
+    supported && query.tool=="rustv_api" && text.trim(query.input)!="" && !mcp_exact(query)
+}
+
+fn mcp_request(int id, McpQuery query, bool project, bool ranked=false, bool exact=false) -> result<text> {
     let allowed=query.tool=="rustv_api" || query.tool=="rustv_syntax" || project && query.tool=="project_environment";
     if !allowed { return err("This tool is outside the active RustV MCP session."); }
-    if text.char_count(query.input)>128 { return err("Search with up to 128 characters."); }
-    let mut arguments=if mcp_ranked(query,ranked) { json.value(McpLookup(query.input,query.offset,MCP_PAGE))? }
+    if !mcp_search_limit(query) { return err("Use up to 128 characters per search or eight exact names."); }
+    let mut arguments=if mcp_exact(query) {
+        if !exact { return err("This SDK cannot look up a list. Search one name at a time."); }
+        if query.offset!=0 { return err("Exact lists have only one page."); }
+        json.value(McpNames(mcp_names(query.input)?))?
+    } else if mcp_ranked(query,ranked) { json.value(McpLookup(query.input,query.offset,MCP_PAGE))? }
         else { json.value(McpSearch(query.input,query.offset,MCP_PAGE))? };
     if query.tool=="rustv_syntax" {
         if !list_contains([for section in mcp_topics(["web","collections"]) { section.0 }],query.input) { return err("Choose a RustV guide."); }
@@ -190,7 +251,7 @@ fn mcp_welcome(json.Value reply) -> result<text> {
 fn mcp_flag(json.Value record, text key) -> option<bool> { json.bool(json.pointer(record,key)?) }
 
 fn mcp_tools(json.Value reply, bool project) -> result<McpFeatures> {
-    let mut features=McpFeatures(false,[]);
+    let mut features=McpFeatures(false,false,[]);
     let mut tools=list<text>();
     let listed=option_ok_or(json.get(reply,"tools"),"Missing MCP tool list.")?;
     for record in json.array(listed)? {
@@ -204,6 +265,9 @@ fn mcp_tools(json.Value reply, bool project) -> result<McpFeatures> {
         if list_contains(tools,name) { return err("Duplicate RustV MCP tool."); }
         if name=="rustv_api" {
             features.ranked=jtext(record,"/inputSchema/properties/query/type")==some("string");
+            features.exact=jtext(record,"/inputSchema/properties/names/type")==some("array") &&
+                jtext(record,"/inputSchema/properties/names/items/type")==some("string") &&
+                jint(record,"/inputSchema/properties/names/maxItems")==some(8);
         } else if name=="rustv_syntax" {
             if let some(topics)=json.pointer(record,"/inputSchema/properties/topic/enum") {
                 for raw in json.array(topics)? {
@@ -267,6 +331,28 @@ fn mcp_api_item(json.Value record, text name, bool ranked) -> result<McpItem> {
     ok(McpItem(name,signature,body))
 }
 
+// Every requested name must appear exactly once, in its own ordered
+// matches or missing list. An unrelated response must not become a chip.
+fn mcp_exact_page(json.Value data, McpQuery query) -> result<McpPage> {
+    let bad="SDK results do not match the requested names.";
+    if query.offset!=0 { return err(bad); }
+    let names=mcp_names(query.input)?;
+    let hits=json.array(option_ok_or(json.get(data,"matches"),bad)?)?;
+    let misses=json.array(option_ok_or(json.get(data,"missing"),bad)?)?;
+    if list_len(hits)+list_len(misses)!=list_len(names) { return err(bad); }
+    let mut items=list<McpItem>();
+    let mut absent=0;
+    for name in names {
+        let at=list_len(items);
+        if at<list_len(hits) && jtext(hits[at],"/name")==some(name) {
+            push(items,mcp_api_item(hits[at],name,true)?);
+        } else if absent<list_len(misses) && json.text(misses[absent])==some(name) {
+            absent+=1;
+        } else { return err(bad); }
+    }
+    ok(McpPage(items,list_len(items),none()))
+}
+
 fn mcp_page(json.Value result, McpQuery query, bool ranked=false) -> result<McpPage> {
     let bad="Malformed data from RustV MCP.";
     if mcp_flag(result,"/isError")!=some(false) {
@@ -275,6 +361,7 @@ fn mcp_page(json.Value result, McpQuery query, bool ranked=false) -> result<McpP
     }
     // Ignore free-form fallback content, including all environment text.
     let data=option_ok_or(json.get(result,"structuredContent"),bad)?;
+    if mcp_exact(query) { return mcp_exact_page(data,query); }
     if query.tool=="rustv_syntax" {
         if jtext(data,"/topic")!=some(query.input) { return err(bad); }
         let guide=option_ok_or(jtext(data,"/guide"),bad)?;
