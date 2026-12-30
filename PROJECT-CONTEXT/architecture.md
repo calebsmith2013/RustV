@@ -95,7 +95,7 @@ During declaration discovery, `json sparse struct` has the same JSON capabilitie
 
 ## Embedded files
 
-`compiler/embedded_files.rv` checks quoted paths, file counts and byte limits. A cached slot belongs to one canonical parent directory and one spelling. Test the cache before charging the 512-file or 32 MiB limits. Recheck a binary slot when it first becomes a text input. `bootstrap/assets.rs` owns canonicalization, file reads and the original data for build receipts. Run `python3 tests/compiler/assets.py build/rustv2` and `python3 tools/contracts.py compiler.embedded_files --stage 2`.
+`compiler/embedded_files.rv` checks quoted paths, file counts and byte limits. A cached slot belongs to one canonical parent directory and one spelling. Test the cache before charging the 512-file or 32 MiB limits. Recheck a binary slot when it first becomes a text input. `asset_definition` appends one backing value per slot and only the required accessors. Browser paths take precedence over inline bytes, except for self-contained bundles. Native builds use `asset_filename` both for staging and for the generated include. `bootstrap/assets.rs` owns canonicalization, file reads and the original data for build receipts. Run `python3 tests/compiler/assets.py build/rustv2` and `python3 tools/contracts.py compiler.embedded_files --stage 2`.
 
 ## Formatting source
 

@@ -2,6 +2,7 @@
 //! Compile-time assets. Read each file once so the freshness receipt and
 //! backend consume exactly the same bytes, even during an editor save.
 use super::Result;
+#[cfg(not(rv_scanner))]
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -234,6 +235,16 @@ impl Assets {
     // Application builds stage binary files to keep large assets out of
     // the Rust parser. The generated names give no host paths to the game.
     pub(super) fn append(&self, code: &mut String, inline: bool) {
+        #[cfg(rv_scanner)]
+        for (id, file) in self.files.iter().enumerate() {
+            let web_path = (cfg!(target_arch = "wasm32") && !self.bundled)
+                .then(|| format!("{:?}", file.source.with_file_name(&file.name)));
+            *code = super::scanner::rv_asset_definition(
+                std::mem::take(code), id as u64, file.bytes, file.text, inline || self.bundled,
+                web_path, file.data.len() as u64, |i| u64::from(file.data[i as usize]),
+            );
+        }
+        #[cfg(not(rv_scanner))]
         for (id, file) in self.files.iter().enumerate() {
             write!(code, "\nfn __rustv_data_{id}() -> &'static [u8] {{ ").unwrap();
             if cfg!(target_arch = "wasm32") && !self.bundled {
@@ -284,7 +295,11 @@ impl Assets {
             return Ok(());
         }
         for (id, file) in self.files.iter().enumerate() {
-            std::fs::write(directory.join(format!("asset-{id}")), &file.data)
+            #[cfg(rv_scanner)]
+            let name = super::scanner::rv_asset_filename(id as u64);
+            #[cfg(not(rv_scanner))]
+            let name = format!("asset-{id}");
+            std::fs::write(directory.join(name), &file.data)
                 .map_err(|e| format!("cannot stage asset {:?}: {e}", file.name))?;
         }
         let root = directory.canonicalize().map_err(|e| e.to_string())?;

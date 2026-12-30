@@ -47,3 +47,50 @@ fn asset_access(int id, bool string, fn() -> bool valid, fn() -> text label) -> 
     let kind=if string { "text" } else { "bytes" };
     ok("__rustv_"+kind+"_"+int_text(id)+"()")
 }
+
+// Keep the staging name independent of the user's file name. Never
+// include a local build directory in generated modules.
+fn asset_filename(int id) -> text { "asset-"+int_text(id) }
+
+// On the web the host passes a quoted virtual path. A module or bundle
+// must stand alone, so escape raw bytes directly into the output buffer.
+fn asset_body(mut text code, int id, bool inline_data, option<text> web_path,
+              int count, fn(int) -> int read) -> text {
+    if let some(path)=web_path {
+        text_append(code,"include_bytes!("+path+")");
+    } else if inline_data {
+        let digits="0123456789abcdef";
+        text_append(code,"b\"");
+        let mut i=0;
+        while i<count {
+            let b=read(i);
+            text_append(code,"\\x");
+            text_push_codepoint(code,text_byte_at(digits,b/16));
+            text_push_codepoint(code,text_byte_at(digits,b%16));
+            i+=1;
+        }
+        text_append(code,"\"");
+    } else {
+        text_append(code,"include_bytes!(concat!(env!(\"RUSTV_EMBED_DIR\"), \"/"+asset_filename(id)+"\"))");
+    }
+    code
+}
+
+fn asset_definition(mut text code, int id, bool binary, bool string, bool inline_data,
+                    option<text> web_path, int count, fn(int) -> int read) -> text {
+    let suffix=int_text(id)+"()";
+    let data="__rustv_data_"+suffix;
+    text_append(code,"\nfn "+data+" -> &'static [u8] { ");
+    code=asset_body(code,id,inline_data,web_path,count,read);
+    text_append(code," }\n");
+    if binary {
+        text_append(code,"fn __rustv_bytes_"+suffix+" -> std::sync::Arc<[u8]> {\n");
+        text_append(code,"    static VALUE: std::sync::OnceLock<std::sync::Arc<[u8]>> = std::sync::OnceLock::new();\n");
+        text_append(code,"    VALUE.get_or_init(|| std::sync::Arc::from("+data+")).clone()\n}\n");
+    }
+    if string {
+        text_append(code,"fn __rustv_text_"+suffix+" -> String {\n");
+        text_append(code,"    std::str::from_utf8("+data+").expect(\"embedded UTF-8\").to_owned()\n}\n");
+    }
+    code
+}

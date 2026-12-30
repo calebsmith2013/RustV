@@ -53,3 +53,32 @@ fn test_asset_slots() -> result<unit> {
         ok(())
     })
 }
+
+fn test_asset_output() -> result<unit> {
+    trials(|n| {
+        let id=n%512;
+        let tag=int_text(id);
+        let read=|i| i%256;
+        test.equal(asset_filename(id),"asset-"+tag);
+        test.equal(asset_body("",id,true,none(),0,read),"b\"\"");
+        test.equal(asset_body("begin ",id,true,none(),4,|i| [0,10,175,255][i]),
+                   "begin b\"\\x00\\x0a\\xaf\\xff\"");
+        test.equal(asset_body("",id,false,none(),4,read),
+                   "include_bytes!(concat!(env!(\"RUSTV_EMBED_DIR\"), \"/asset-"+tag+"\"))");
+        let path="\"icons/雪\"";
+        for embed in [false,true] {
+            test.equal(asset_body("",id,embed,some(path),4,read),"include_bytes!("+path+")");
+        }
+        for flags in [(true,false),(false,true),(true,true)] {
+            let (binary,string)=flags;
+            let code=asset_definition("// prefix",id,binary,string,true,none(),1,read);
+            let data="__rustv_data_"+tag+"()";
+            test.equal(text_contains(code,"// prefix\nfn "+data+" -> &'static [u8] { b\"\\x00\" }\n"),true);
+            test.equal(text_contains(code,"fn __rustv_bytes_"+tag+"()"),binary);
+            test.equal(text_contains(code,"std::sync::Arc::from("+data+")"),binary);
+            test.equal(text_contains(code,"fn __rustv_text_"+tag+"()"),string);
+            test.equal(text_contains(code,"std::str::from_utf8("+data+")"),string);
+        }
+        ok(())
+    })
+}
