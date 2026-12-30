@@ -240,6 +240,12 @@ Check `session_hello.rv` against the client's original offer. TLS 1.3
 must echo its session ID and an earlier retry locks the selected suite.
 `session_extensions.rv` distinguishes missing values from malformed
 empty extensions. Parse server names with the DNS parser before use.
+`session_tickets.rv` measures age in milliseconds. The PSK binder covers
+the original encoded ClientHello excluding the binders vector and its
+two-byte length. Keep the final handshake and extension lengths. After
+a retry start with `message_hash` of the first ClientHello and append the
+original retry before computing the new binder. Check the matching share
+and ticket index in `session_retry.rv` before deriving the traffic keys.
 
 `core/net/cert_handshake.rv` defines the signature policy. Check that a
 local key matches the certificate before publishing an identity. Pass

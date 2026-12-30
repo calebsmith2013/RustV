@@ -19,6 +19,9 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 [`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`tls_material.rv`](tls_material.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
+[Session tickets](session_tickets.rv) and [retry checks](session_retry.rv)
+bind a resumed or repeated handshake to the original client offer.
+
 [Hello messages](session_hello.rv) and [extension checks](session_extensions.rv)
 negotiate TLS versions, check key shares and select application protocols.
 

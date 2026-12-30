@@ -265,6 +265,9 @@ The same suite checks hello parsing, retry and downgrade handling, ALPN
 and supported groups. For independent examples, compare the full
 [reference messages](https://www.rfc-editor.org/rfc/rfc8448.html). Use
 the complete ClientHello payload after the binder is appended.
+In the resumed session the prefix for the binder is 477 of 512 bytes.
+Check the new ticket's 30-second lifetime and verify that the retry
+example keeps the original fields while switching to group 23.
 
 Run `python3 tools/contracts.py stdlib.cert_policy stdlib.certificate_checks --stage 2 --sdk-coverage`.
 The first suite measures RustV policy functions. The second compiles the

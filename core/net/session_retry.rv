@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// HelloRetryRequest replaces the first ClientHello in the handshake
+// hash with a synthetic message_hash. It never authorizes application data.
+use std bytes;
+
+eq struct _Retry(int group, bytes cookie);
+
+// Only a supported but previously unsent group may be requested. The
+// cookie retains its length prefix so the client can echo it exactly.
+fn _hs_again(_ClientHello client, _ServerHello reply) -> result<_Retry,int> {
+    if reply.random!=_hs_retry() { return err(10); }
+    _hs_selected(client,reply,none())?;
+    let groups=_hs_offered(client.fields,10)?;
+    let shares=_hs_shares(client.fields,groups)?;
+    let mut group=0;
+    let mut cookie=b"";
+    for field in reply.fields {
+        match field.kind {
+            43 {}
+            44 {
+                _hs_tail(field.data,0,2,1)?;
+                cookie=field.data;
+            }
+            51 {
+                if bytes.len(field.data)!=2 { return err(50); }
+                group=_hs_read(field.data,0,2)?;
+                if group==0 || !_hs_has(groups,group) || is_some(_hs_find(shares,group)) { return err(47); }
+            }
+            _ { return err(110); }
+        }
+    }
+    if group==0 && bytes.len(cookie)==0 { return err(47); }
+    ok(_Retry(group,cookie))
+}
+
+// Keep the relative order of the original fields. Rebuild the PSK
+// extension separately, after updating the ticket age and transcript.
+fn _hs_second(_ClientHello client, _Retry retry, bytes share) -> result<_ClientHello,int> {
+    if (retry.group==0)!=(bytes.len(share)==0) { return err(80); }
+    let mut fields=list<_Extension>();
+    for field in client.fields {
+        match field.kind {
+            21 | 41 | 42 | 44 { continue; }
+            51 {
+                if retry.group!=0 {
+                    let keys=_hs_pack([_Extension(retry.group,share)])?;
+                    push(fields,_Extension(51,keys));
+                    continue;
+                }
+            }
+            _ {}
+        }
+        push(fields,field);
+    }
+    if bytes.len(retry.cookie)>0 { push(fields,_Extension(44,retry.cookie)); }
+    ok(_ClientHello(client.legacy,client.random,client.session,client.suites,client.compression,fields))
+}
+
+// Fields allowed to change are checked separately below. All others
+// must match in order, including unknown extensions.
+fn _hs_fixed(list<_Extension> original) -> result<list<_Extension>,int> {
+    let mut fields=list<_Extension>();
+    for field in original {
+        match field.kind {
+            21 {
+                if is_some(bytes.find_not(field.data,0,0)) { return err(47); }
+            }
+            41 | 42 | 44 | 51 {}
+            _ { push(fields,field); }
+        }
+    }
+    ok(fields)
+}
+
+// A peer may drop PSKs incompatible with the selected hash. It may
+// neither add identities nor reorder retained ones. Proofs and ticket
+// ages are new and require a fresh binder check on the new transcript.
+fn _hs_retained(list<_Psk> old, list<_Psk> current) -> bool {
+    let mut pos=0;
+    for key in current {
+        while pos<list_len(old) && old[pos].identity!=key.identity { pos+=1; }
+        if pos==list_len(old) { return false; }
+        pos+=1;
+    }
+    true
+}
+
+// On the server, reject changes before accepting the new share.
+fn _hs_repeat(_ClientHello first, _ClientHello second, _Retry request) -> result<unit,int> {
+    if first.legacy!=second.legacy || first.random!=second.random || first.session!=second.session ||
+       first.suites!=second.suites || first.compression!=second.compression { return err(47); }
+    if _hs_fixed(first.fields)?!=_hs_fixed(second.fields)? { return err(47); }
+    if is_some(_hs_find(second.fields,42)) { return err(47); }
+    let expected=if bytes.len(request.cookie)==0 { none::<bytes>() } else { some(request.cookie) };
+    if _hs_find(second.fields,44)!=expected { return err(47); }
+    if request.group==0 {
+        if _hs_find(first.fields,51)!=_hs_find(second.fields,51) { return err(47); }
+    } else {
+        let shares=_hs_shares(second.fields,[request.group])?;
+        if list_len(shares)!=1 { return err(47); }
+    }
+    let old=_hs_psks(first.fields)?;
+    let current=_hs_psks(second.fields)?;
+    if !_hs_retained(old.keys,current.keys) { return err(47); }
+    ok(())
+}
+
+// After a retry the handshake hash commits to both complete hellos.
+fn _hs_rehash(bytes digest) -> result<bytes,int> {
+    if bytes.len(digest)!=32 && bytes.len(digest)!=48 { return err(80); }
+    _hs_message(254,digest)
+}
+
+// TLS 1.3 ServerHello selects a single offered share and optionally
+// the index of a bound ticket. The client never offers PSK-only mode.
+fn _hs_reply(_ClientHello client, _ServerHello server) -> result<(_Extension,option<int>),int> {
+    let mut selected=none::<int>();
+    for field in server.fields {
+        match field.kind {
+            43 | 51 {}
+            41 {
+                if bytes.len(field.data)!=2 { return err(50); }
+                let index=_hs_read(field.data,0,2)?;
+                let offer=_hs_psks(client.fields)?;
+                if !offer.dhe || index>=list_len(offer.keys) { return err(47); }
+                selected=some(index);
+            }
+            _ { return err(110); }
+        }
+    }
+    let some(value)=_hs_find(server.fields,51) else { return err(109); };
+    let share=_hs_share(value)?;
+    let groups=_hs_offered(client.fields,10)?;
+    if is_none(_hs_find(_hs_shares(client.fields,groups)?,share.kind)) { return err(47); }
+    ok((share,selected))
+}

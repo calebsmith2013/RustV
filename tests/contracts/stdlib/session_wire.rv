@@ -222,3 +222,102 @@ fn test_session_shares() -> result<unit> {
         ok(())
     })
 }
+
+// Verify ticket ages at both boundaries, including wrapping age_add
+// and a replay clock that has moved behind the original receipt time.
+fn test_session_tickets() -> result<unit> {
+    trials(|n| {
+        let add=n&0xffffffff;
+        let ticket=_Ticket(31,add,b"nonce",b"opaque");
+        let encoded=wire_value(_hs_ticket(ticket))?;
+        let body=encoded[4..bytes.len(encoded)];
+        test.equal(_hs_new_ticket(body),ok(ticket));
+        test.equal(_hs_age(ticket,10,31009),some((add+30999)&0xffffffff));
+        test.equal(_hs_age(ticket,10,31010),none::<int>());
+        test.equal(_hs_age(ticket,10,9),none::<int>());
+        test.equal(_hs_ticket(_Ticket(604801,1,b"",b"ticket")),err(80));
+        test.equal(_hs_ticket(_Ticket(10,1,b"",b"")),err(80));
+        let extended=hex"ffffffff00000001000001410008002a000400000001";
+        test.equal(_hs_new_ticket(extended),ok(_Ticket(604800,1,b"",b"A")));
+        let bad=hex"0000000100000001000001410005002a000100";
+        test.equal(_hs_new_ticket(bad),err(50));
+        test.equal(_hs_ticket12(hex"0000001200021234"),ok((18,hex"1234")));
+        let cut=n%bytes.len(body);
+        if let ok(_) = _hs_new_ticket(body[0..cut]) { return err("short ticket"); }
+        ok(())
+    })
+}
+
+fn test_session_binders() -> result<unit> {
+    trials(|n| {
+        let binder=hex"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        let key=_Psk(b"key",n&0xffffffff,binder);
+        let psk=wire_value(_hs_psk(key))?;
+        let modes=_Extension(45,hex"0101");
+        let early=_Extension(42,b"");
+        test.equal(_hs_psks([modes,early,psk]),ok(_PskOffer(true,true,[key],35)));
+        test.equal(_hs_psks([modes]),ok(_PskOffer(true,false,[],0)));
+        test.equal(_hs_psks([modes,psk,early]),err(47));
+        test.equal(_hs_psks([psk]),err(109));
+        test.equal(_hs_psks([early]),err(47));
+        test.equal(_hs_psks([_Extension(42,hex"00")]),err(50));
+        test.equal(_hs_psk(_Psk(b"key",0,binder[0..n%32])),err(80));
+        let extra=bytes.join([psk.data[0..11],hex"0042",psk.data[13..46],psk.data[13..46]],b"");
+        test.equal(_hs_psks([modes,_Extension(41,extra)]),err(47));
+        let message=wire_value(_hs_message(1,psk.data))?;
+        test.equal(_hs_truncated(message,35),ok(message[0..15]));
+        test.equal(_hs_truncated(message,34),err(50));
+        test.equal(_hs_truncated(message[0..48],35),err(50));
+        let second=_Psk(b"another",0,binder);
+        test.equal(_hs_retained([key,second],[second]),true);
+        test.equal(_hs_retained([key,second],[second,key]),false);
+        test.equal(_hs_retained([key],[key,key]),false);
+        ok(())
+    })
+}
+
+// Retry exchanges may replace one key share and echo a cookie. They
+// cannot renegotiate the version, session, other extensions or names.
+fn test_session_retry() -> result<unit> {
+    trials(|n| {
+        let random=hex"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        let key=wire_value(_hs_number(n%65536,2))?;
+        let cookie=wire_value(_hs_vector(key,2))?;
+        let versions=_Extension(43,hex"020304");
+        let groups=_Extension(10,hex"00040017001d");
+        let shares=_Extension(51,hex"0005001d00012a");
+        let first=_ClientHello(0x0303,random,b"id",[0x1301],hex"00",[versions,groups,shares]);
+        let change=_Extension(51,hex"0017");
+        let echo=_Extension(44,cookie);
+        let version=_Extension(43,hex"0304");
+        let again=|fields| _hs_again(first,_ServerHello(_hs_retry(),b"id",0x1301,fields));
+        let retry=_Retry(23,cookie);
+        test.equal(again([version,change,echo]),ok(retry));
+        test.equal(again([version,echo]),ok(_Retry(0,cookie)));
+        test.equal(again([version]),err(47));
+        test.equal(again([version,_Extension(51,hex"001d")]),err(47));
+        test.equal(again([version,_Extension(51,hex"0018")]),err(47));
+        test.equal(again([version,_Extension(51,hex"18")]),err(50));
+        test.equal(again([version,_Extension(41,hex"0000")]),err(110));
+        let second=wire_value(_hs_second(first,retry,key))?;
+        test.equal(_hs_repeat(first,second,retry),ok(()));
+        test.equal(_hs_repeat(first,first,retry),err(47));
+        let changed=_ClientHello(0x0303,random,b"bad",[0x1301],hex"00",second.fields);
+        test.equal(_hs_repeat(first,changed,retry),err(47));
+        let different=_ClientHello(0x0303,random,b"id",[0x1301],hex"00",[groups,versions,shares,echo]);
+        test.equal(_hs_repeat(first,different,retry),err(47));
+        let same=wire_value(_hs_second(first,_Retry(0,cookie),b""))?;
+        test.equal(_hs_repeat(first,same,_Retry(0,cookie)),ok(()));
+        test.equal(_hs_fixed([_Extension(21,hex"0001")]),err(47));
+        test.equal(_hs_fixed([_Extension(21,hex"0000"),groups]),ok([groups]));
+        let share=_Extension(51,bytes.concat(hex"00170002",key));
+        let reply=|fields| _hs_reply(second,_ServerHello(random,b"id",0x1301,fields));
+        test.equal(reply([version,share]),ok((_Extension(23,key),none::<int>())));
+        test.equal(reply([version]),err(109));
+        test.equal(reply([version,share,_Extension(41,hex"0000")]),err(47));
+        test.equal(reply([version,share,echo]),err(110));
+        test.equal(_hs_rehash(random),ok(bytes.concat(hex"fe000020",random)));
+        test.equal(_hs_rehash(key),err(80));
+        ok(())
+    })
+}
