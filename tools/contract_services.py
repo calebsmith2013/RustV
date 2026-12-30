@@ -29,6 +29,7 @@ def inputs(root):
     """Include shared provider sources, build steps and executable checks in the proof."""
     for part in ("openssl/tls", "openssl/stream", "openssl/crypto", "hash/crypto_keys", "net/socket_io"):
         yield root / f"stdlib/modules/{part}.rv"
+    yield root / "core/net/trust_paths.rv"
     yield from (root / "tests/programs/service_clients").glob("*.rv")
     for file in ("tests/sdk/service_clients.py", "tests/sdk/service_provider.py", "tools/build_service_clients.py",
                  "tools/contract_services.py", "tools/contract_coverage.py", "bootstrap/native_package.rs"):

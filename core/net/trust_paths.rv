@@ -29,13 +29,20 @@ fn _trust_locations(text system) -> (list<text>,list<text>) {
 
 // An explicit file, even an inaccessible one, or any nonempty directory
 // replaces all defaults. Native paths stay opaque, including non-UTF8 names.
-fn _trust_sources(text system, option<path> file, list<path> dirs,
-                  fn(path) -> bool exists) -> (option<path>,list<path>) {
+fn _trust_overrides(option<path> file, list<path> dirs) -> option<(option<path>,list<path>)> {
     let mut folders = list<path>();
     for dir in dirs {
         if dir != path("") { push(folders,dir); }
     }
-    if is_some(file) || list_len(folders) != 0 { return (file,folders); }
+    if is_some(file) || list_len(folders) != 0 { return some((file,folders)); }
+    none()
+}
+
+// The hosted SDK falls back to the distribution's installed anchors.
+fn _trust_sources(text system, option<path> file, list<path> dirs,
+                  fn(path) -> bool exists) -> (option<path>,list<path>) {
+    if let some(selected) = _trust_overrides(file,dirs) { return selected; }
+    let mut folders = list<path>();
     let (bundles,locations) = _trust_locations(system);
     let mut selected: option<path> = none();
     for name in bundles {
@@ -52,23 +59,33 @@ fn _trust_sources(text system, option<path> file, list<path> dirs,
     (selected,folders)
 }
 
-// Visit regular files once per device and inode, follow links but never
-// recurse, then remove duplicate DER records across separate bundles.
-fn _trust_records(option<path> bundle, list<path> dirs, fn(path) -> list<path> entries,
-                  fn(path) -> option<(int,int)> identity, mut fn(path) -> list<bytes> read)
-                  -> list<bytes> {
+// Visit regular files once per device and inode, following links without
+// recursing. Both Linux HTTPS providers consume the same explicit paths.
+fn _trust_files(option<path> bundle, list<path> dirs, fn(path) -> list<path> entries,
+                fn(path) -> option<(int,int)> identity) -> list<path> {
     let mut paths = list<path>();
     if let some(file) = bundle { push(paths,file); }
     for dir in dirs {
         for child in entries(dir) { push(paths,child); }
     }
     let mut files = set<(int,int)>();
-    let mut seen = set<bytes>();
-    let mut records = list<bytes>();
+    let mut selected = list<path>();
     for item in paths {
         let some(id) = identity(item) else { continue; };
         if set_contains(files,id) { continue; }
         set_insert(files,id);
+        push(selected,item);
+    }
+    selected
+}
+
+// Remove duplicate DER records across separate bundles.
+fn _trust_records(option<path> bundle, list<path> dirs, fn(path) -> list<path> entries,
+                  fn(path) -> option<(int,int)> identity, mut fn(path) -> list<bytes> read)
+                  -> list<bytes> {
+    let mut seen = set<bytes>();
+    let mut records = list<bytes>();
+    for item in _trust_files(bundle,dirs,entries,identity) {
         for record in read(item) {
             if !set_contains(seen,record) {
                 set_insert(seen,record);

@@ -216,9 +216,17 @@ fn test_https_distinct_roots() -> result<unit> {
     trials(|n| {
         let first = path("bundle");
         let alias = path("beefcafe.0");
+        test.equal(_trust_overrides(none(),[path(""),path("")]),none());
+        test.equal(_trust_overrides(some(path("")),[path("")]),some((some(path("")),list<path>())));
+        test.equal(_trust_overrides(some(first),[path(""),alias]),some((some(first),[alias])));
         let other = path("private root.pem");
         let extra = path("additional");
         let mut reads = list<path>();
+        test.equal(_trust_files(some(first),[path("roots")],|_| [alias,extra,other],|file| {
+            if file==other { return none(); }
+            if file==extra { return some((3,n)); }
+            some((2,n))
+        }),[first,extra]);
         let roots = _trust_records(some(first),[path("a"),path("b")],|dir| {
             if dir==path("a") { [alias,path("dangling"),extra] } else { [other,first] }
         },|file| {

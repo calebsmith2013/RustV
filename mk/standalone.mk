@@ -47,7 +47,10 @@ ifeq ($(RUSTV_SERVICE_SDK),1)
 STANDALONE_MODULES := $(sort $(STANDALONE_MODULES) crypto mssql mysql postgres vault)
 STANDALONE_GENERATED := $(filter-out net_command http_command hash_command,$(STANDALONE_GENERATED))
 STANDALONE_GENERATED += net http hash hash_compare crypto mssql mysql postgres vault \
-    openssl_crypto openssl_tls openssl_stream openssl_identity
+    openssl_crypto openssl_tls openssl_stream openssl_identity trust_paths
+build/trust_paths.rs: core/net/trust_paths.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $<)
+
 # Provider sources are required only by this profile. A full SDK uses its
 # own TLS and cryptography providers on all supported platforms.
 build/openssl_%.rs: stdlib/modules/openssl/%.rv build/rustv-native $(GENERATOR_RULES)

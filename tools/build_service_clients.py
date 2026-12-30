@@ -37,6 +37,9 @@ def provider(name, target, transform):
     """Compile just the OpenSSL extensions required by this client."""
     target.mkdir(parents=True, exist_ok=True)
     crate, entry, sources = ADAPTERS[name]
+    if "openssl/tls" in sources:
+        subprocess.run([BUILD / "rustv1", "emit-sync", "--inline", ROOT / "core/net/trust_paths.rv",
+                        "-o", target / "trust_paths.rs"], check=True)
     for part in sources:
         filename = part.removeprefix("net/").replace("/", "_")
         lower(ROOT / f"stdlib/modules/{part}.rv", target / f"{filename}.rs")

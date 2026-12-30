@@ -310,7 +310,7 @@ def files(name):
         if name == PLATFORM:
             paths.update((APPLE_AUTHORITY, WINDOWS_AUTHORITY, TRUST_PEER))
         if name == PROVIDERS:
-            paths.add(PROVIDER_IO)
+            paths.update((PROVIDER_IO, "core/net/trust_paths.rv"))
         if name == SYSTEM_SQLITE:
             paths.add(SQLITE_DRIVER)
         if name == AWS_LC:
@@ -501,6 +501,7 @@ def build(work, root, driver, suite, timeout, env, measured):
         # Reuse its real asynchronous I/O traits without double-counting them.
         child["RUSTV_CORE_DIR"] = str(work)
         (work / "socket_io.rs").write_text(lower(PROVIDER_IO), encoding="utf-8")
+        run(driver, "emit-sync", "--inline", root / "core/net/trust_paths.rv", "-o", "trust_paths.rs")
     if name == AWS_LC:
         # Use the installed SDK's prefixed symbols and the same error projection.
         child["RUSTV_CORE_DIR"] = child["OUT_DIR"] = str(work)

@@ -1038,10 +1038,16 @@ Use the host name on the service certificate. The kit requires TLS 1.2
 or newer and checks the peer name against the certificate's alternative names.
 For a [private database](databases.md#choose-a-connection), pass the DER
 authority to `db.remote`. A supplied authority is the only trust anchor
-for that connection. For HTTPS you can set `SSL_CERT_FILE` to a PEM bundle
-before starting the application. This replaces the default file for HTTPS
-requests in that process. Raw TLS and secure WebSockets use the system
-bundle by default. Restart the process after updating that bundle.
+for that connection.
+
+Before starting an HTTPS application, you can set `SSL_CERT_FILE` to a
+PEM bundle, `SSL_CERT_DIR` to a colon-separated list of trusted directories,
+or both. The service kit now reads regular files in these directories,
+including symlink targets. It skips subdirectories. A file setting or
+any nonempty directory path replaces OpenSSL's default bundle for HTTPS.
+Unset `SSL_CERT_DIR` if only the file should be trusted. Raw TLS and secure
+WebSockets use the system bundle by default. Restart the process after
+changing trust settings.
 
 Build with `make compiler` and `build/rustv` to use hosted extensions.
 The full, command and service kits have separate output directories.

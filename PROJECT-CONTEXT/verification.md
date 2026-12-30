@@ -4206,6 +4206,12 @@ in `tools/contracts.py` together. `tests/contract_runner.py` checks that
 registration alone still leaves them missing from execution counts.
 `tests/contracts/openssl_device.rv` shares the service SDK's socket traits
 and uses the local HTTPS fixture. Only its child sees `SSL_CERT_FILE`.
+`make check-service-sdk` exercises the installed OpenSSL client against
+`tests/sdk/http_component.py`. The service and full SDKs share explicit
+path selection and file identity in `core/net/trust_paths.rv`. Keep the
+service default on OpenSSL's system file and the directory override
+private to HTTPS. Regenerate the trust policy for the provider fixture
+and pinned LDAP peer whenever their shared TLS adapter changes.
 `tests/contracts/git_system_device.rv` includes the lowered `ready` body in
 separate modules to isolate its cached results, including failures. The
 optional linked check needs the Linux libgit2 1.9 shared library. Run `python3 tools/contracts.py stdlib.git_build --stage 2 --sdk-coverage` to measure the offline build recipe and `python3 tests/sdk/vendor_sources.py` to check its archive and patched source pins. Run `python3 tests/sdk/git_layout.py` against the actual prepared headers.

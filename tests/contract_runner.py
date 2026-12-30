@@ -260,6 +260,7 @@ for suite_name, required in {
     "stdlib.service_providers": {"tests/contracts/openssl_fixture.rv", "tests/contracts/openssl_device.rv",
                                  "stdlib/modules/net/socket_io.rv", "stdlib/modules/openssl/crypto.rv",
                                  "stdlib/modules/hash/crypto_keys.rv",
+                                 "core/net/trust_paths.rv",
                                  "stdlib/modules/openssl/identity.rv", "stdlib/modules/openssl/stream.rv",
                                  "stdlib/modules/openssl/tls.rv"},
     "stdlib.git_history_host": {"tests/contracts/git_history_fixture.rv",

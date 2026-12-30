@@ -8,6 +8,12 @@ use std::ptr::null_mut;
 use std::sync::{Arc, OnceLock};
 use std::io;
 
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod trust {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/trust_paths.rs"));
+}
+
 #[repr(C)]
 struct SslCtx { [u8;0] opaque }
 #[repr(C)]
@@ -264,17 +270,37 @@ impl Config {
         ok(())
     }
 
-    // HTTPS respects the process's CA file. Verified TCP, SQL and WSS use
-    // the system file compiled into OpenSSL unless given a private root.
+    // Load only selected HTTPS bundles. A missing, empty or unreadable
+    // override must never cause a retry against the system default.
     fn system(&mut self) -> result<(),text> {
-        use std::os::unix::ffi::OsStrExt;
-        let file = if self.http { std::env::var_os("SSL_CERT_FILE") } else { none() };
-        let path = file.as_ref().map(|v| CString::new(v.as_bytes()))
-            .transpose().map_err(|_| "invalid TLS certificate file")?;
-        let name = match path.as_ref() {
-            some(path) => path.as_ptr(),
-            none() => unsafe { X509_get_default_cert_file() },
-        };
+        use std::{env, fs, os::unix::{ffi::OsStrExt,fs::MetadataExt}, path::PathBuf};
+        use trust::RvList;
+        if self.http {
+            let file = env::var_os("SSL_CERT_FILE").map(PathBuf::from);
+            let dirs = env::var_os("SSL_CERT_DIR")
+                .map(|raw| env::split_paths(&raw).collect()).unwrap_or_default();
+            if let some((bundle,folders)) = trust::rv__trust_overrides(file,RvList::new(dirs)) {
+                let files = trust::rv__trust_files(bundle,folders,
+                    |dir| RvList::new(fs::read_dir(dir).into_iter().flatten()
+                        .filter_map(|entry| entry.ok().map(|item| item.path())).collect()),
+                    |path| fs::metadata(path).ok().filter(|meta| meta.is_file())
+                        .map(|meta| (meta.dev(),meta.ino())));
+                let mut loaded = false;
+                for file in files.as_slice() {
+                    let path = CString::new(file.as_os_str().as_bytes())
+                        .map_err(|_| "invalid TLS certificate file")?;
+                    unsafe {
+                        ERR_clear_error();
+                        loaded |= SSL_CTX_load_verify_file(self.raw,path.as_ptr())==1;
+                        ERR_clear_error();
+                    }
+                }
+                if !loaded { return err("TLS trust store unavailable".into()); }
+                return ok(());
+            }
+        }
+        // TCP, databases and WSS continue to use OpenSSL's system file.
+        let name = unsafe { X509_get_default_cert_file() };
         if name.is_null() || unsafe { SSL_CTX_load_verify_file(self.raw,name) }!=1 {
             return err("TLS trust store unavailable".into());
         }
