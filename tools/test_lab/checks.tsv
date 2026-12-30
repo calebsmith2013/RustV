@@ -550,6 +550,9 @@ Limits	compiler.catalog	test_catalog_callback_bounds	compiler.catalog_callbacks 
 Limits	compiler.catalog	test_catalog_targets	compiler.catalog_target	Check the target byte range and stop each truncated lookup before it reads the next byte
 Limits	compiler.catalog	test_catalog_rows	compiler.catalog_columns compiler.catalog_pivot	Keep column offsets and pivot ranges inside their row and skip blank or commented lines
 Limits	compiler.catalog	test_catalog_search	compiler.catalog_search	Require a shrinking search interval and bounded comparisons on both successful and unsuccessful searches
+Integrity	compiler.catalog	test_catalog_entry_columns	compiler.catalog_declaration compiler.catalog_type_item compiler.catalog_call_name	Keep comparison markers outside the slot list and preserve qualified type and package completion labels
+Limits	compiler.catalog	test_catalog_header_parameters	compiler.catalog_prefix compiler.catalog_parameters	Reject every cut inside a declaration and keep inferred parameters after explicit names in first-use order
+Integrity	compiler.catalog	test_catalog_header_fields	compiler.catalog_fields	Separate final labels from nested types and preserve writable callback positions until an early exit
 Input	compiler.reads	test_compiler_borrowed_reads	compiler.read_json compiler.read_pair	Reject a missing operand before emitting a borrowed pair or JSON lookup
 Limits	compiler.reads	test_compiler_joins_and_comparisons	compiler.read_join compiler.read_comparison	Check the literal join size limit and skip the comparison shortcut when the next operand calls a function
 Limits	compiler.reads	test_compiler_value_transfers	compiler.local_list compiler.return_end compiler.final_input compiler.rebind_argument	Bound the end of a list or call after truncation and move a value only for a complete assignment

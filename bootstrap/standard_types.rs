@@ -42,36 +42,32 @@ pub(super) struct LibraryType {
     slots: usize,
 }
 
-#[cfg(rv_scanner)]
-fn catalog_slots<'a>(
-    row: &'a str,
-    mut emit: impl FnMut(super::super::scanner::rv_CatalogPart, usize, &'a str),
-) -> usize {
-    super::super::scanner::rv_catalog_slots(
-        row.len() as u64,
-        |at| u64::from(row.as_bytes()[at as usize]),
-        |kind, slot, start, end| emit(kind, slot as usize, &row[start as usize..end as usize]),
-    ) as usize
-}
-
 pub(super) fn library_type(module: &str, name: &str) -> Option<&'static LibraryType> {
     TYPES.find(module, name, |(module, name, declaration)| {
-        let (declaration, comparison) = declaration.split_once('\t')
-            .map_or((declaration, None), |(params, kind)| (params, Some(kind)));
         #[cfg(rv_scanner)]
         {
-            use super::super::scanner::rv_CatalogPart as Part;
+            use scanner::rv_CatalogPart as Part;
             let mut defaults = Vec::new();
             let mut bounds = Vec::new();
-            let slots = catalog_slots(declaration, |part, index, word| match part {
-                Part::v_Name => {}
-                Part::v_Bound => bounds.push((index, word.to_owned())),
-                Part::v_Default => defaults.push(word),
-            });
-            LibraryType { name: format!("{module}.{name}"), bounds, defaults, comparison, slots }
+            let (slots, end) = scanner::rv_catalog_declaration(
+                declaration.len() as u64,
+                |at| declaration.as_bytes()[at as usize].into(),
+                |part, index, a, b| {
+                    let word = &declaration[a as usize..b as usize];
+                    match part {
+                        Part::v_Name => {}
+                        Part::v_Bound => bounds.push((index as usize, word.to_owned())),
+                        Part::v_Default => defaults.push(word),
+                    }
+                },
+            );
+            let comparison = declaration.get(end as usize + 1..);
+            LibraryType { name: format!("{module}.{name}"), bounds, defaults, comparison, slots: slots as usize }
         }
         #[cfg(not(rv_scanner))]
         {
+            let (declaration, comparison) = declaration.split_once('\t')
+                .map_or((declaration, None), |(params, kind)| (params, Some(kind)));
             let mut entry = LibraryType {
                 name: format!("{module}.{name}"), bounds: vec![], defaults: vec![], comparison, slots: 0,
             };
@@ -155,7 +151,14 @@ fn catalog_missing(kind: CatalogName, owner: &str, name: &str, best: Option<&str
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(rv_scanner, not(target_arch = "wasm32")))]
+pub(crate) fn editor_types() -> impl Iterator<Item = (String, String)> {
+    TYPES.iter().map(|(module, name, params)| {
+        scanner::rv_catalog_type_item(module.into(), name.into(), params.into())
+    })
+}
+
+#[cfg(all(not(rv_scanner), not(target_arch = "wasm32")))]
 pub(crate) fn editor_types() -> impl Iterator<Item = (String, String)> {
     TYPES.iter().map(|(module, name, params)| {
         let (params, comparison) = params.split_once('\t').unwrap_or((params, ""));
@@ -173,13 +176,16 @@ pub(crate) fn editor_types() -> impl Iterator<Item = (String, String)> {
 
 pub(super) fn fields(name: &str) -> Option<&'static [(&'static str, Shape)]> {
     let record = record(name)?;
-    // A known record with no public fields must reject any projection.
-    // Returning None would leave field resolution to the backend.
-    if record.fields.is_empty() { return Some(&[]); }
+    // A known record without public fields must reject any projection.
+    #[cfg(rv_scanner)]
+    return Some(record.parsed.get_or_init(|| {
+        let mut fields = Vec::new();
+        read_types(record.fields, true, |label, shape, _| fields.push((label, shape)));
+        fields
+    }));
+    #[cfg(not(rv_scanner))]
     Some(record.parsed.get_or_init(|| {
-        #[cfg(rv_scanner)]
-        let (variables, _) = catalog_parameters(None, record.fields);
-        #[cfg(not(rv_scanner))]
+        if record.fields.is_empty() { return Vec::new(); }
         let variables = {
             let mut variables = vec![];
             collect_parameters(record.fields, &mut variables);
@@ -203,13 +209,22 @@ struct Signature {
     module: &'static str,
     name: &'static str,
     types: &'static str,
-    parsed: OnceLock<Header>,
     #[cfg(rv_scanner)]
-    callbacks: OnceLock<CallbackLayout>,
+    parsed: OnceLock<CatalogCall>,
+    #[cfg(not(rv_scanner))]
+    parsed: OnceLock<Header>,
     #[cfg(not(rv_scanner))]
     callbacks: OnceLock<Vec<(usize, usize)>>,
 }
 
+#[cfg(rv_scanner)]
+fn columns(types: &str) -> (Option<&str>, &str) {
+    let start = scanner::rv_catalog_prefix(types.len() as u64, |i| types.as_bytes()[i as usize].into()) as usize;
+    let declared = (start > 0).then(|| &types[1..start - 2]);
+    (declared, &types[start..])
+}
+
+#[cfg(not(rv_scanner))]
 fn columns(types: &str) -> (Option<&str>, &str) {
     match types.strip_prefix('<').and_then(|s| s.split_once(">\t")) {
         Some((names, rest)) => (Some(names), rest),
@@ -217,7 +232,14 @@ fn columns(types: &str) -> (Option<&str>, &str) {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(rv_scanner, not(target_arch = "wasm32")))]
+pub(crate) fn editor_signatures() -> impl Iterator<Item = (String, &'static str)> {
+    SIGNATURES.iter().map(|(module, name, types)| {
+        (scanner::rv_catalog_call_name(module.into(), name.into()), columns(types).1)
+    })
+}
+
+#[cfg(all(not(rv_scanner), not(target_arch = "wasm32")))]
 pub(crate) fn editor_signatures() -> impl Iterator<Item = (String, &'static str)> {
     SIGNATURES.iter().map(|(module, name, types)| {
         let module = module.strip_prefix("sdk/").unwrap_or(module);
@@ -240,42 +262,98 @@ pub(crate) fn editor_signature_types(name: &str) -> Option<(Option<&'static str>
 // catalog spelling, including qualifiers and generic arguments.
 #[cfg(all(rv_scanner, not(target_arch = "wasm32")))]
 pub(crate) fn editor_field_type(owner: &str, field: &str) -> Option<(&'static str, bool)> {
-    let ty = record(owner)?.fields.split('\t').find_map(|entry| {
-        let (ty, name) = entry.rsplit_once(' ')?;
-        (name == field).then_some(ty)
-    })?;
+    let row = record(owner)?.fields;
+    let mut found = None;
+    scanner::rv_catalog_fields(row.len() as u64, 0, true, |i| row.as_bytes()[i as usize].into(), |cell| {
+        if &row[cell.p_label as usize..cell.p_limit as usize] != field { return true; }
+        found = Some(&row[cell.p_first as usize..cell.p_end as usize]);
+        false
+    });
+    let ty = found?;
     let single = owner.split_once('.').and_then(|(group, name)| library_type(group, name))
         .is_some_and(|info| info.slots == 1);
     Some((ty, single))
 }
 
 #[cfg(rv_scanner)]
-fn catalog_parameters<'a>(
-    declared: Option<&'a str>,
-    fields: &'a str,
-) -> (Vec<&'a str>, Vec<(usize, String)>) {
-    use super::super::scanner::{rv_catalog_signature, rv_CatalogPart as Part};
-    let mut names = Vec::new();
+fn read_types(
+    row: &'static str,
+    record: bool,
+    mut accept: impl FnMut(&'static str, Shape, bool),
+) -> (usize, Vec<(usize, String)>) {
+    use scanner::rv_CatalogPart as Part;
+    let byte = |at: u64| u64::from(row.as_bytes()[at as usize]);
+    let mut variables = Vec::new();
     let mut bounds = Vec::new();
-    if let Some(declaration) = declared {
-        catalog_slots(declaration, |part, index, word| match part {
-            Part::v_Name => names.push(word),
-            Part::v_Bound => bounds.push((index, word.to_owned())),
+    let first = scanner::rv_catalog_parameters(row.len() as u64, record, byte, |part, slot, a, b| {
+        let word = &row[a as usize..b as usize];
+        match part {
+            Part::v_Name => variables.push(word),
+            Part::v_Bound => bounds.push((slot as usize, word.to_owned())),
             Part::v_Default => {}
-        });
+        }
+    });
+    scanner::rv_catalog_fields(row.len() as u64, first, record, byte, |field| {
+        let ty = &row[field.p_first as usize..field.p_end as usize];
+        let name = &row[field.p_label as usize..field.p_limit as usize];
+        let shape = super::super::lex(ty, &mut Vec::new())
+            .map(|tokens| Shape::read(&tokens, &variables, None))
+            .unwrap_or_default();
+        accept(name, shape, field.p_writable);
+        true
+    });
+    (variables.len(), bounds)
+}
+
+#[cfg(rv_scanner)]
+struct CatalogCall {
+    header: Header,
+    slots: Vec<(usize, usize)>,
+    actions: Vec<(usize, usize)>,
+}
+
+#[cfg(rv_scanner)]
+impl Signature {
+    // Publish the header and both callback layouts together. A concurrent
+    // query cannot see a header without its matching positions.
+    fn call(&'static self) -> &'static CatalogCall {
+        self.parsed.get_or_init(|| {
+            let mut output = None;
+            let mut params = Vec::new();
+            let mut inputs = Vec::new();
+            let (variables, bounds) = read_types(self.types, false, |_, shape, writable| {
+                if output.is_none() {
+                    output = Some(shape);
+                } else {
+                    let parts = match &shape {
+                        Shape::Composite("fn", parts) => parts.len() as u64,
+                        _ => 0,
+                    };
+                    inputs.push((parts, writable));
+                    params.push(shape);
+                }
+            });
+            let mut call = CatalogCall {
+                header: Header {
+                    lengths: Vec::new(), parameter_names: Vec::new(), variables, bounds,
+                    applications: Vec::new(), member: None, params, output: output.unwrap_or_default(),
+                },
+                slots: Vec::new(),
+                actions: Vec::new(),
+            };
+            scanner::rv_catalog_callbacks(
+                self.name.as_bytes()[0] as u64,
+                inputs.len() as u64,
+                |index| inputs[index as usize],
+                |index, arity, writable| {
+                    let pair = (index as usize, arity as usize);
+                    call.slots.push(pair);
+                    if writable { call.actions.push(pair); }
+                },
+            );
+            call
+        })
     }
-    let explicit = names.len();
-    rv_catalog_signature(
-        fields.len() as u64,
-        |at| u64::from(fields.as_bytes()[at as usize]),
-        |at| {
-            let name = &fields[at as usize..at as usize + 1];
-            if !names[..explicit].contains(&name) {
-                names.push(name);
-            }
-        },
-    );
-    (names, bounds)
 }
 
 #[cfg(not(rv_scanner))]
@@ -288,13 +366,11 @@ fn collect_parameters<'a>(types: &'a str, variables: &mut Vec<&'a str>) {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn parse(types: &str) -> Header {
     // The public catalog uses single capital letters for generic slots.
     // A source parameter list takes precedence over the order of use.
     let (declared, types) = columns(types);
-    #[cfg(rv_scanner)]
-    let (variables, bounds) = catalog_parameters(declared, types);
-    #[cfg(not(rv_scanner))]
     let (variables, bounds) = {
         let mut variables = vec![];
         let mut bounds = vec![];
@@ -413,12 +489,17 @@ fn signature(target: &str) -> Option<&'static Signature> {
 
 fn find_signature(module: &str, name: &str) -> Option<&'static Signature> {
     SIGNATURES.find(module, name, |(module, name, types)| Signature {
-        module, name, types, parsed: OnceLock::new(), callbacks: OnceLock::new(),
+        module, name, types, parsed: OnceLock::new(),
+        #[cfg(not(rv_scanner))]
+        callbacks: OnceLock::new(),
     })
 }
 
 impl Signature {
     fn header(&'static self) -> &'static Header {
+        #[cfg(rv_scanner)]
+        return &self.call().header;
+        #[cfg(not(rv_scanner))]
         self.parsed.get_or_init(|| parse(self.types))
     }
 }
@@ -441,43 +522,6 @@ pub(crate) fn explicit_parameters(target: &str) -> Option<(&'static str, &'stati
     Some((entry.module, entry.name, declared.split(',').count()))
 }
 
-// Gather immutable and writable slots in one pass through a signature.
-// Keep owned function fields out of both lists.
-#[cfg(rv_scanner)]
-#[derive(Default)]
-struct CallbackLayout {
-    slots: Vec<(usize, usize)>,
-    actions: Vec<(usize, usize)>,
-}
-
-#[cfg(rv_scanner)]
-impl Signature {
-    fn callback_layout(&'static self) -> &'static CallbackLayout {
-        self.callbacks.get_or_init(|| {
-            let inputs = &self.header().params;
-            let mut fields = columns(self.types).1.split('\t').skip(1);
-            let mut layout = CallbackLayout::default();
-            super::super::scanner::rv_catalog_callbacks(
-                self.name.as_bytes()[0] as u64,
-                inputs.len() as u64,
-                |index| {
-                    let field = fields.next().expect("input type from the catalog");
-                    match &inputs[index as usize] {
-                        Shape::Composite("fn", parts) => (parts.len() as u64, field.starts_with("mut fn(")),
-                        _ => (0, false),
-                    }
-                },
-                |index, arity, writable| {
-                    let pair = (index as usize, arity as usize);
-                    layout.slots.push(pair);
-                    if writable { layout.actions.push(pair); }
-                },
-            );
-            layout
-        })
-    }
-}
-
 // RustV modules lower stateful callbacks to RvAction. The host's retry
 // functions and Lantern use their own async callback conventions.
 pub(crate) fn action_arity(target: &str, position: usize) -> Option<usize> {
@@ -488,7 +532,7 @@ pub(crate) fn action_arity(target: &str, position: usize) -> Option<usize> {
     if !entry.types.contains("mut fn(") { return None; }
     #[cfg(rv_scanner)]
     {
-        entry.callback_layout().actions.iter().find_map(|&(i, count)| (i == position).then_some(count))
+        entry.call().actions.iter().find_map(|&(i, count)| (i == position).then_some(count))
     }
     #[cfg(not(rv_scanner))]
     {
@@ -504,7 +548,7 @@ pub(crate) fn operation_layout(target: &str) -> Option<OperationLayout> {
     let entry = signature(target)?;
     let inputs = &entry.header().params;
     #[cfg(rv_scanner)]
-    let callbacks = &entry.callback_layout().slots;
+    let callbacks = &entry.call().slots;
     #[cfg(not(rv_scanner))]
     let callbacks = entry.callbacks.get_or_init(|| {
         // Function fields of record constructors are owned values. Passing

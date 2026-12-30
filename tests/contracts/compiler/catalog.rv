@@ -269,3 +269,104 @@ fn test_catalog_search() -> result<unit> {
         ok(())
     })
 }
+
+fn test_catalog_entry_columns() -> result<unit> {
+    trials(|n| {
+        let name="Type"+int_text(n);
+        let key="sdk."+name;
+        let bound=if n%2==0 { "ord" } else { "eq" };
+        let row="A:"+bound+",B=text";
+        let data=row+"\t"+bound;
+        let mut seen=list<(int,text)>();
+        let (count,end)=catalog_declaration(utf8.byte_len(data),|i| text_byte_at(data,i),
+            |kind,index,a,b| { push(seen,(index,data[a..b])); });
+        test.equal((count,end),(2,utf8.byte_len(row)));
+        test.equal(seen,[(0,"A"),(0,bound),(1,"B"),(1,"text")]);
+        let label=if bound=="ord" { "ord " } else { "" };
+        test.equal(catalog_type_item("sdk",name,data),(key,label+key+"<A: "+bound+", B = text>"));
+        for value in ["-","T",""] {
+            let length=utf8.byte_len(value);
+            let pair=catalog_declaration(length,|i| text_byte_at(value,i),|p,j,a,b| {});
+            test.equal(pair,(if value=="T" { 1 } else { 0 },length));
+        }
+        test.equal(catalog_type_item("sdk",name,"-"),(key,key));
+        test.equal(catalog_type_item("sdk",name,"-\tord"),(key,"ord "+key));
+        test.equal(catalog_call_name("core",name),name);
+        test.equal(catalog_call_name("sdk/queue",name),"queue."+name);
+        test.equal(catalog_call_name("io",name),"io."+name);
+        ok(())
+    })
+}
+
+fn test_catalog_header_parameters() -> result<unit> {
+    trials(|n| {
+        let param=["A","B","Z"][n%3];
+        let header="<Row:ord+hash,"+param+",t>\t";
+        let row=header+"list<X>\tfn("+param+", X) -> Y\tlist<Z>";
+        let mut names=list<(int,text)>();
+        let mut bounds=list<text>();
+        let first=catalog_parameters(utf8.byte_len(row),false,|i| text_byte_at(row,i),
+            |part,index,a,b| {
+                if part==CatalogPart::Name { push(names,(index,row[a..b])); }
+                else { push(bounds,row[a..b]); }
+            });
+        let mut expected=[(0,"Row"),(1,param),(2,"t"),(3,"X"),(4,"Y")];
+        if param!="Z" { push(expected,(5,"Z")); }
+        test.equal((first,names,bounds),(utf8.byte_len(header),expected,["ord","hash"]));
+        let value="list<"+param+">\tint";
+        for record in [true,false] {
+            let mut implicit=list<text>();
+            test.equal(catalog_parameters(utf8.byte_len(value),record,|i| text_byte_at(value,i),
+                |p,index,a,b| { push(implicit,value[a..b]); }),0);
+            test.equal(implicit,[param]);
+        }
+        for cut in 0..utf8.byte_len(header) {
+            let prefix=catalog_prefix(cut,|i| {
+                test.expect(i<cut,"read past truncated declaration");
+                text_byte_at(header,i)
+            });
+            test.equal(prefix,0);
+        }
+        test.equal(catalog_prefix(5,|i| text_byte_at("<X> >",i)),0);
+        ok(())
+    })
+}
+
+fn test_catalog_header_fields() -> result<unit> {
+    trials(|n| {
+        let arg=["int","fn(X, Y) -> int","list<X>","(text, int)"][n%4];
+        let raw=[arg,"mut fn() -> unit","mut "+arg,"fn(int) -> T","mutable","mut format","mut fn_",
+                 "mux name","melt","mut f","mut fit","mut fna","mut","m"];
+        let row=text_join(raw,"\t");
+        let mut got=list<(text,bool)>();
+        catalog_fields(utf8.byte_len(row),0,false,|i| text_byte_at(row,i),|cell| {
+            push(got,(row[cell.first..cell.end],cell.writable));
+            test.equal(cell.label,cell.limit);
+            true
+        });
+        test.equal(list_len(got),list_len(raw));
+        for i in 0..list_len(raw) {
+            let expected=option_unwrap_or(utf8.strip_prefix(raw[i],"mut "),raw[i]);
+            test.equal(got[i],(expected,utf8.starts_with(raw[i],"mut fn(")));
+        }
+        let label="field"+int_text(n);
+        let source=arg+" "+label+"\tbad\tfn(A, B) -> Z extra";
+        let mut fields=list<(text,text)>();
+        catalog_fields(utf8.byte_len(source),0,true,|i| text_byte_at(source,i),|cell| {
+            push(fields,(source[cell.first..cell.end],source[cell.label..cell.limit]));
+            true
+        });
+        test.equal(fields,[(arg,label),("fn(A, B) -> Z","extra")]);
+        for record in [false,true] {
+            let mut visits=0;
+            let limit=utf8.byte_len(arg)+utf8.byte_len(label)+1;
+            catalog_fields(utf8.byte_len(source),0,record,|i| {
+                test.expect(i<=limit,"read after early exit");
+                text_byte_at(source,i)
+            },|field| { visits+=1; false });
+            test.equal(visits,1);
+        }
+        catalog_fields(0,0,true,|i| 0,|cell| { test.expect(false,"empty record"); false });
+        ok(())
+    })
+}

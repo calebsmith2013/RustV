@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // library_types.api and standard.api share a compact parameter list.
 // Emit byte ranges so names and default types can borrow the catalog.
 eq enum CatalogPart { Name, Bound, Default }
@@ -28,6 +30,103 @@ fn catalog_slots(int size, fn(int) -> int byte,
     }
     emit(part,slot,start,size);
     slot + 1
+}
+
+// A comparison column follows the declaration. Its absence differs
+// from a recorded "none". All ranges borrow the original catalog.
+fn catalog_declaration(int size, fn(int) -> int byte,
+                       mut fn(CatalogPart,int,int,int) -> unit emit) -> (int,int) {
+    let mut end = 0;
+    while end<size && byte(end)!=9 { end+=1; }
+    (catalog_slots(end,byte,emit),end)
+}
+
+// A declaration is present only when its closing bracket ends the
+// first column. The result points at the first byte of the return type.
+fn catalog_prefix(int size, fn(int) -> int byte) -> int {
+    if size<3 || byte(0)!=60 { return 0; }
+    for i in 1..size-1 {
+        if byte(i)==62 && byte(i+1)==9 { return i+2; }
+    }
+    0
+}
+
+// Keep declarations first, then append each previously unseen capital.
+// Do not compare an implicit letter against multi-byte parameter names.
+fn catalog_parameters(int size, bool record, fn(int) -> int byte,
+                      mut fn(CatalogPart,int,int,int) -> unit emit) -> int {
+    let mut start = 0;
+    let mut declared = 0;
+    let mut slots = 0;
+    if !record {
+        start=catalog_prefix(size,byte);
+        if start>0 {
+            slots=catalog_slots(start-3,|i| byte(i+1),|part,slot,a,b| {
+                if part==CatalogPart::Name && b==a+1 {
+                    let code=byte(a+1);
+                    if catalog_constructor(code) { declared|=1 << (code-65); }
+                }
+                emit(part,slot,a+1,b+1);
+            });
+        }
+    }
+    catalog_signature(size-start,|i| byte(start+i),|i| {
+        let pos=start+i;
+        if (declared & (1 << (byte(pos)-65)))==0 {
+            emit(CatalogPart::Name,slots,pos,pos+1);
+            slots+=1;
+        }
+    });
+    start
+}
+
+// Types may contain spaces and nested functions. A record field's last
+// space precedes its label. A signature starts with its return type.
+// Keep writable callback flags with their input while reading each type.
+eq struct CatalogField(int first, int end, int label, int limit, bool writable);
+
+fn catalog_fields(int size, mut int start, bool record, fn(int) -> int byte,
+                  mut fn(CatalogField) -> bool visit) {
+    while start<size {
+        let mut limit=start;
+        let mut space=start;
+        while limit<size && byte(limit)!=9 {
+            if byte(limit)==32 { space=limit; }
+            limit+=1;
+        }
+        if record {
+            if space>start && !visit(CatalogField(start,space,space+1,limit,false)) { return; }
+        } else {
+            let mut first=start;
+            let mut writable=false;
+            if limit-start>=4 && byte(start)==109 && byte(start+1)==117 &&
+               byte(start+2)==116 && byte(start+3)==32 {
+                first+=4;
+                writable=limit-first>=3 && byte(first)==102 && byte(first+1)==110 && byte(first+2)==40;
+            }
+            if !visit(CatalogField(first,limit,limit,limit,writable)) { return; }
+        }
+        if limit==size { return; }
+        start=limit+1;
+    }
+}
+
+fn catalog_type_item(text owner, text name, text row) -> (text,text) {
+    let path=owner+"."+name;
+    let parts=text_split(row,"\t");
+    let mut detail=path;
+    if parts[0]!="-" {
+        let slots=text_replace(text_replace(text_replace(parts[0],",",", "),":",": "),"="," = ");
+        detail+="<"+slots+">";
+    }
+    if list_len(parts)>1 && parts[1]=="ord" { detail="ord "+detail; }
+    (path,detail)
+}
+
+fn catalog_call_name(text group, text name) -> text {
+    let owner=option_unwrap_or(utf8.strip_prefix(group,"sdk/"),group);
+    if owner=="core" { return name; }
+    owner+"."+name
 }
 
 // Native handles can omit comparison support from the catalog. Only
