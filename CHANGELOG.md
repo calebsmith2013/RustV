@@ -10,6 +10,7 @@
 ### Added
 
 - The [RustV Runtime Exception](RUNTIME-EXCEPTION.md) lets authors license independent applications on their own terms. Read the [application guide](docs/toolchain.md#licensing-your-application), [contributor terms](CONTRIBUTORS.md) and [component credits](CREDITS.md).
+- The [AI training preference](AI-TRAINING.md) asks model developers to exclude repository material from training. The published manual stays open for crawling and retrieval.
 - Read [Gregorian and ISO week dates](docs/api/calendar.md), find upcoming [cron times](docs/api/cron.md), compare [semantic versions](docs/api/semver.md) and select versions that satisfy Cargo or npm ranges.
 - Convert [identifier case](docs/api/case.md), [format counts and durations](docs/api/humanize.md), [rank fuzzy matches](docs/api/fuzzy.md) and [compare and merge text](docs/api/diff.md) with unified patches and three-way conflict resolution.
 - Compute with [exact decimals](docs/api/bigdecimal.md), encode [CBOR](docs/api/cbor.md), combine [CRC checksums](docs/api/crc.md) and read or write [tar archives](docs/api/tar.md) in memory.

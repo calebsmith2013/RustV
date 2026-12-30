@@ -415,6 +415,8 @@ assert "connect-src 'none'" in player and "RustV · Playground" in player
 assert all("private" not in key.split("/") for key in manual["sources"])
 with zipfile.ZipFile(BUILD / "rustv-docs.zip") as archive:
     assert archive.testzip() is None and "index.html" in archive.namelist()
+    # Keep the public manual open even on a domain dedicated to the docs.
+    assert {"robots.txt", "AI-TRAINING.md"}.isdisjoint(archive.namelist())
     assert archive.read("LICENSE.txt") == (ROOT / "LICENSE").read_bytes()
     for name in ("RUNTIME-EXCEPTION.md", "CREDITS.md"):
         assert archive.read(name) == (ROOT / name).read_bytes()

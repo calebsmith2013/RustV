@@ -20,3 +20,12 @@ at the source and in applicable distribution paths.
 Run `python3 tests/sdk/project_terms.py` to check the terms, entry points
 and repository links. See [the toolchain guide](../docs/toolchain.md#licensing-your-application)
 for the application and runtime distinction.
+
+## Repository training preference
+
+[AI-TRAINING.md](../AI-TRAINING.md) states the source repository opt-out.
+The [robots rules](../robots.txt) apply only at a source mirror's origin
+root. A repository file cannot configure github.com. Keep the Pages manual
+open for crawling and retrieval. Do not copy these rules into `build/site`,
+application templates or the offline manual. Test the two training agents
+and the four independent search and user agents with the command above.

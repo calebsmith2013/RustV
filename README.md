@@ -31,7 +31,7 @@ The [core library](core/README.md) contains RustV implementations. The [SDK dire
 
 **Your application, your license.** The [RustV Runtime Exception](RUNTIME-EXCEPTION.md) in this development version lets you distribute independent applications under your own terms, including proprietary licenses. Keep the applicable notices and check the licenses of [separate components](CREDITS.md), including game engines. See [licensing your application](docs/toolchain.md#licensing-your-application).
 
-[Contributing](CONTRIBUTING.md) · [Contributor terms](CONTRIBUTORS.md) · [Credits](CREDITS.md)
+[Contributing](CONTRIBUTING.md) · [Contributor terms](CONTRIBUTORS.md) · [Credits](CREDITS.md) · [AI training opt-out](AI-TRAINING.md)
 
 ## Try RustV
 
