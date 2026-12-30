@@ -199,7 +199,7 @@ The CLI uses the same source index as the editor. `bootstrap/lsp/project.rs` tra
 
 ## Project API documentation
 
-`rustv doc` uses `lsp/documentation.rs` and `lsp/reference.rs` to generate HTML or JSON from the same project selection and public signatures as the language server. Keep `rustv docs` for the SDK manual. Use relative source paths and deterministic ordering. Render text from user files as escaped data. Only links to collected declarations belong in the page. `--check` and stdout modes leave the project untouched.
+`rustv doc` uses `lsp/documentation.rs` and `lsp/reference.rs` to generate HTML or JSON from the same project selection and public signatures as the language server. Keep `rustv docs` for the SDK manual. Use relative source paths and deterministic ordering. Render text from user files as escaped data. Only links to collected declarations belong in the page. `compiler/reference_page.rv` groups declarations and renders the navigation, signatures and descriptions. Resolve local imports before bare names. Never link words in a quoted default. `bootstrap/lsp/reference.rs` retains the shared document frame and independent seed renderer. Test `compiler.reference_page` and `tests/stages/project_docs.py`. `--check` and stdout modes leave the project untouched.
 
 Collect trait links from `Document::implementations` and `Document::parents` after selecting visible declarations. Empty implementations can live in a different file from the type. Resolve the alias at the header, then check both endpoints against the reference. HTML and JSON use the same sorted links. `--check` must detect removing an empty public implementation even when no signatures change.
 

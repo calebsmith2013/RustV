@@ -2775,3 +2775,7 @@ Integrity	compiler.editor_search	test_editor_search_inputs	compiler.editor_searc
 Integrity	compiler.editor_search	test_editor_workspace_symbols	compiler.editor_qualified compiler.editor_symbol_owner compiler.editor_symbols	Rank prefix matches first and qualify modules, records, members and project items.
 Integrity	compiler.editor_search	test_editor_hint_bindings	compiler.editor_hint_bindings	Validate checker fields in order and discard stale bindings.
 Integrity	compiler.editor_search	test_editor_inlay_ranges	compiler.editor_hint_range compiler.editor_inlay	Validate both UTF-16 positions and format end-exclusive type hints in source order.
+Integrity	compiler.reference_page	test_reference_targets	compiler.reference_escape compiler.reference_link compiler.reference_import compiler.reference_target	Escape project text and resolve local, qualified and imported declarations in scope.
+Integrity	compiler.reference_page	test_reference_signatures	compiler.reference_string_end compiler.reference_signature compiler.reference_notes	Link only complete inline references and preserve quoted defaults, Unicode and punctuation.
+Integrity	compiler.reference_page	test_reference_articles	compiler.reference_related compiler.reference_article	Pair navigation entries with escaped declaration details and visible trait links.
+Integrity	compiler.reference_page	test_reference_page	compiler.reference_page	Preserve declaration order by module, module summaries, singular counts and empty pages.

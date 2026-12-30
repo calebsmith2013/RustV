@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The HTML reference is readable and navigable offline without JavaScript.
 //! Project data is escaped text. The search script only filters existing rows.
-use super::documentation::{qualify, Item, HEADER};
+#[cfg(rv_scanner)]
+use super::super::scanner;
+#[cfg(not(rv_scanner))]
+use super::documentation::qualify;
+use super::documentation::{Item, HEADER};
+#[cfg(not(rv_scanner))]
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(not(rv_scanner))]
 use std::fmt::Write;
 
+#[cfg(not(rv_scanner))]
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -13,12 +20,15 @@ fn escape(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+#[cfg(not(rv_scanner))]
 fn link(id: &str, label: &str) -> String {
     format!("<a href=\"#{}\">{}</a>", escape(id), escape(label))
 }
 
+#[cfg(not(rv_scanner))]
 type Targets<'a> = BTreeSet<&'a str>;
 
+#[cfg(not(rv_scanner))]
 fn target(item: &Item<'_>, names: &Targets<'_>, name: &str) -> Option<String> {
     if name == "Self" && names.contains(item.owner.as_str()) {
         return Some(item.owner.clone());
@@ -38,6 +48,7 @@ fn target(item: &Item<'_>, names: &Targets<'_>, name: &str) -> Option<String> {
 
 // Keep punctuation and whitespace intact. A quoted string in a default
 // argument must not turn into a link to a type with the same spelling.
+#[cfg(not(rv_scanner))]
 fn signature(item: &Item<'_>, types: &Targets<'_>) -> String {
     let mut text = item.def.detail.as_str();
     let mut html = String::new();
@@ -82,6 +93,7 @@ fn signature(item: &Item<'_>, types: &Targets<'_>) -> String {
     html
 }
 
+#[cfg(not(rv_scanner))]
 fn notes(item: &Item<'_>, names: &Targets<'_>) -> String {
     let mut text = item.def.docs.as_str();
     let mut result = String::new();
@@ -103,12 +115,56 @@ fn notes(item: &Item<'_>, names: &Targets<'_>) -> String {
     result
 }
 
-pub(super) fn html(
+#[cfg(rv_scanner)]
+fn contents(
     name: &str,
     private: bool,
     items: &[Item<'_>],
     summaries: &super::documentation::Modules,
-) -> String {
+) -> (String, String, String, String, String) {
+    let rows = items.iter().map(|item| scanner::rv_ReferenceItem {
+        p_id: item.id.clone(),
+        p_qualified: item.qualified.clone(),
+        p_owner: item.owner.clone(),
+        p_namespace: item.doc.namespace.clone(),
+        p_name: item.def.name.clone(),
+        p_declaration: item.def.detail.clone(),
+        p_notes: item.def.docs.clone(),
+        p_kind: item.kind.to_owned(),
+        p_symbol: item.def.kind as u64,
+        p_visible: item.public,
+        p_contract: item.contract.clone(),
+        p_file: item.file.clone(),
+        p_line: item.line as u64,
+    }).collect();
+    scanner::rv_reference_page(
+        name.to_owned(),
+        private,
+        scanner::RvList::new(rows),
+        |i, alias| {
+            let (true, ns) = items[i as usize].doc.imports.get(&alias)? else { return None };
+            Some(ns.clone())
+        },
+        |i, kind| {
+            let links = &items[i as usize].links;
+            let names = match kind {
+                0 => &links.implements,
+                1 => &links.implemented_by,
+                _ => &links.required_by,
+            };
+            scanner::RvList::new(names.iter().cloned().collect())
+        },
+        |ns| summaries.get(&ns).cloned().unwrap_or_default(),
+    )
+}
+
+#[cfg(not(rv_scanner))]
+fn contents(
+    name: &str,
+    private: bool,
+    items: &[Item<'_>],
+    summaries: &super::documentation::Modules,
+) -> (String, &'static str, &'static str, String, String) {
     let names: Targets = items.iter().map(|i| i.id.as_str()).collect();
     let types: Targets = items
         .iter()
@@ -204,6 +260,17 @@ pub(super) fn html(
     if items.is_empty() {
         body.push_str("<p>No declarations in this view. Try <code>rustv doc --private</code> to include module helpers.</p>");
     }
+    (title, scope, label, nav, body)
+}
+
+pub(super) fn html(
+    name: &str,
+    private: bool,
+    items: &[Item<'_>],
+    summaries: &super::documentation::Modules,
+) -> String {
+    let count = items.len();
+    let (title, scope, label, nav, body) = contents(name, private, items, summaries);
     let css = include_str!("reference.css");
     let script = include_str!("reference.js");
     format!(

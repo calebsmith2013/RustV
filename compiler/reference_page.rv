@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Both reference formats share indexed declarations. Text from the
+// project remains data, including file names, examples and defaults.
+struct ReferenceItem(text id, text qualified, text owner, text namespace, text name,
+                     text declaration, text notes, text kind, int symbol, bool visible,
+                     text contract, text file, int line);
+
+// Escape ampersands first to leave the newly inserted entities intact.
+fn reference_escape(text value) -> text {
+    let body = text_replace(text_replace(value,"&","&amp;"),"<","&lt;");
+    text_replace(text_replace(text_replace(body,">","&gt;"),"\"","&quot;"),"'","&#39;")
+}
+
+// All declaration links are local anchors.
+fn reference_link(text id, text label) -> text {
+    "<a href=\"#"+reference_escape(id)+"\">"+reference_escape(label)+"</a>"
+}
+
+// Only explicit local imports contribute a qualified name. A type
+// withheld from this view may still be identified by a tooltip.
+fn reference_import(text name, fn(text) -> option<text> local) -> option<text> {
+    let ok(parts) = utf8.split_once(name,".") else { return none(); };
+    some(editor_qualified(local(parts[0])?,parts[1]))
+}
+
+// Honor an explicit alias before searching the declaration's own module.
+fn reference_target(text owner, text namespace, text name, set<text> names,
+                    option<text> imported) -> option<text> {
+    if name=="Self" && set_contains(names,owner) { return some(owner); }
+    if let some(target) = imported {
+        if set_contains(names,target) { return some(target); }
+        return none();
+    }
+    let local = editor_qualified(namespace,name);
+    if set_contains(names,local) { return some(local); }
+    if set_contains(names,name) { return some(name); }
+    none()
+}
+
+// The contents of a quoted parameter default cannot reference a type.
+fn reference_string_end(text signature, mut int at) -> int {
+    let mut slash = false;
+    while at<utf8.byte_len(signature) {
+        let c = text_byte_at(signature,at);
+        at+=1;
+        if !slash && c==34 { break; }
+        slash=!slash && c==92;
+    }
+    at
+}
+
+// Treat dotted identifiers as one token. Copy punctuation in complete
+// UTF-8 runs and keep the declaration's own name out of its links.
+fn reference_signature(ReferenceItem item, set<text> types, fn(text) -> option<text> local) -> text {
+    let source = item.declaration;
+    let size = utf8.byte_len(source);
+    let mut html = "";
+    let mut at = 0;
+    while at<size {
+        let c = text_byte_at(source,at);
+        let start = at;
+        at+=1;
+        if c==34 {
+            at=reference_string_end(source,at);
+        } else if word_byte(c) {
+            while word_byte(text_byte_at(source,at)) || text_byte_at(source,at)==46 { at+=1; }
+            let word = source[start..at];
+            let imported = reference_import(word,local);
+            if let some(id) = reference_target(item.owner,item.namespace,word,types,imported) {
+                if id!=item.id {
+                    text_append(html,reference_link(id,word));
+                    continue;
+                }
+            }
+            if let some(title) = imported {
+                text_append(html,"<span title=\""+reference_escape(title)+"\">"+
+                    reference_escape(word)+"</span>");
+                continue;
+            }
+        } else {
+            while at<size && !word_byte(text_byte_at(source,at)) && text_byte_at(source,at)!=34 { at+=1; }
+        }
+        text_append(html,reference_escape(source[start..at]));
+    }
+    html
+}
+
+// Only closed pairs of backticks mark inline code. An unmatched opening
+// delimiter stays in the trailing text along with the rest of the note.
+fn reference_notes(ReferenceItem item, set<text> names, fn(text) -> option<text> local) -> text {
+    let source = item.notes;
+    let mut start = 0;
+    let mut first = none::<int>();
+    let mut html = "";
+    for at in 0..utf8.byte_len(source) {
+        if text_byte_at(source,at)!=96 { continue; }
+        let some(open) = first else { first=some(at); continue; };
+        let code = source[open+1..at];
+        text_append(html,reference_escape(source[start..open]));
+        text_append(html,"<code>");
+        let target = reference_target(item.owner,item.namespace,code,names,reference_import(code,local));
+        if let some(id) = target {
+            text_append(html,reference_link(id,code));
+        } else { text_append(html,reference_escape(code)); }
+        text_append(html,"</code>");
+        start=at+1;
+        first=none();
+    }
+    text_append(html,reference_escape(source[start..]));
+    html
+}
+
+// Direct parents are already linked in a trait signature.
+fn reference_related(text label, list<text> names) -> text {
+    if list_len(names)==0 { return ""; }
+    let links = [for name in names { reference_link(name,name) }];
+    "<p>"+label+" <code>"+text_join(links,", ")+"</code></p>"
+}
+
+// Emit a navigation entry and its matching declaration together.
+fn reference_article(ReferenceItem item, set<text> names, set<text> types,
+                     fn(text) -> option<text> local, fn(int) -> list<text> related) -> (text,text) {
+    let id = reference_escape(item.id);
+    let title = reference_escape(item.qualified);
+    let member = if item.owner=="" { "" } else { "member" };
+    let short = option_unwrap_or(utf8.strip_prefix(item.qualified,item.namespace+"."),item.qualified);
+    let nav = "<a class=\""+member+"\" href=\"#"+id+"\">"+reference_escape(short)+"</a>\n";
+    let access = if item.visible { "" } else { "private " };
+    let mut body = "<article id=\""+id+"\"><small>"+reference_escape(item.file)+" · line "+
+        int_text(item.line)+"</small><span class=\"kind\">"+access+reference_escape(item.kind)+"</span>"+
+        "<h4><a href=\"#"+id+"\"><code>"+title+"</code></a></h4><pre><code>"+
+        reference_signature(item,types,local)+"</code></pre>\n";
+    if item.contract!="" {
+        let target = editor_qualified(item.contract,item.name);
+        let label = if set_contains(names,target) { reference_link(target,target) } else { reference_escape(target) };
+        text_append(body,"<p>Implements <code>"+label+"</code></p>");
+    }
+    text_append(body,reference_related("Implements",related(0)));
+    text_append(body,reference_related("Implemented by",related(1)));
+    text_append(body,reference_related("Required by",related(2)));
+    if item.notes!="" {
+        text_append(body,"<p class=\"notes\">"+reference_notes(item,names,local)+"</p>\n");
+    }
+    text_append(body,"</article>\n");
+    (nav,body)
+}
+
+// Sort modules while retaining declaration order within each module.
+// The host supplies only the static frame and the shared style and script.
+fn reference_page(text project, bool private, list<ReferenceItem> items,
+                  fn(int,text) -> option<text> local, fn(int,int) -> list<text> related,
+                  fn(text) -> text summary) -> (text,text,text,text,text) {
+    let mut names = set<text>();
+    let mut types = set<text>();
+    let mut order = list<(text,int)>();
+    for i in 0..list_len(items) {
+        let item = items[i];
+        set_insert(names,item.id);
+        match item.symbol {
+            10 | 11 | 23 | 26 { set_insert(types,item.id); }
+            _ {}
+        }
+        push(order,(item.namespace,i));
+    }
+    list_sort(order);
+    let mut nav = "";
+    let mut body = "";
+    let mut last = none::<text>();
+    for (ns,i) in order {
+        if last!=some(ns) {
+            if is_some(last) { text_append(nav,"</div>"); text_append(body,"</section>\n"); }
+            let heading = if ns=="" { "Project root" } else { reference_escape(ns) };
+            text_append(nav,"<div><h3>"+heading+"</h3>");
+            text_append(body,"<section><h2>"+heading+"</h2>");
+            if ns!="" {
+                text_append(body,"<code>use local "+heading+";</code>");
+                let description = summary(ns);
+                if description!="" {
+                    text_append(body,"<p class=\"notes\">"+reference_escape(description)+"</p>");
+                }
+            }
+            last=some(ns);
+        }
+        let (link,article) = reference_article(items[i],names,types,|alias| local(i,alias),|kind| related(i,kind));
+        text_append(nav,link);
+        text_append(body,article);
+    }
+    if is_some(last) {
+        text_append(nav,"</div>");
+        text_append(body,"</section>\n");
+    } else {
+        text_append(body,"<p>No declarations in this view. Try <code>rustv doc --private</code> to include module helpers.</p>");
+    }
+    let scope = if private { "Including private declarations" } else { "Public declarations" };
+    let label = if list_len(items)==1 { "declaration" } else { "declarations" };
+    (reference_escape(project),scope,label,nav,body)
+}

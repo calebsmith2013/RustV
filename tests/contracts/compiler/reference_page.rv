@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_reference_targets() -> result<unit> {
+    trials(|n| {
+        let tag = "T"+int_text(n);
+        let raw = "&<>\"'λ";
+        let escaped = "&amp;&lt;&gt;&quot;&#39;λ";
+        test.equal(reference_escape(raw),escaped);
+        test.equal(reference_link(raw,tag),"<a href=\"#"+escaped+"\">"+tag+"</a>");
+        let local = |key| if key=="cfg" { some("a.b") } else { none::<text>() };
+        test.equal(reference_import("cfg."+tag,local),some("a.b."+tag));
+        test.equal(reference_import("no."+tag,local),none::<text>());
+        test.equal(reference_import(tag,local),none::<text>());
+        let mut names = set<text>();
+        for name in [tag,"a."+tag,"a.b."+tag] { set_insert(names,name); }
+        let resolve = |word,alias| reference_target(tag,"a",word,names,alias);
+        test.equal(resolve("Self",none::<text>()),some(tag));
+        test.equal(resolve("cfg."+tag,some("a.b."+tag)),some("a.b."+tag));
+        test.equal(resolve(tag,some("hidden")),none::<text>());
+        test.equal(resolve(tag,none::<text>()),some("a."+tag));
+        test.equal(reference_target("","b",tag,names,none::<text>()),some(tag));
+        test.equal(resolve("missing",none::<text>()),none::<text>());
+        ok(())
+    })
+}
+
+fn test_reference_signatures() -> result<unit> {
+    trials(|n| {
+        let tag = "T"+int_text(n);
+        let alias = |key| if key=="x" { some("other") } else { none::<text>() };
+        let mut types = set<text>();
+        set_insert(types,"a."+tag);
+        set_insert(types,"other.Return");
+        set_insert(types,"a.self_name");
+        let prefix = "fn self_name(Self a, x.Other b, text q = ";
+        let quoted = "\"λ \\\"Self\\\" > "+tag+"\"";
+        test.equal(reference_string_end(quoted+" tail",1),utf8.byte_len(quoted));
+        test.equal(reference_string_end("\"unfinished",1),11);
+        let signature = prefix+quoted+") -> x.Return";
+        let docs = "λ `Self` < `x.Return` & `missing` `unclosed";
+        let item = ReferenceItem("a.self_name","a.self_name","a."+tag,"a","self_name",signature,
+                                 docs,"method",6,true,"","m.rv",1);
+        let this = reference_link("a."+tag,"Self");
+        let ret = reference_link("other.Return","x.Return");
+        test.equal(reference_signature(item,types,alias),"fn self_name("+this+
+            " a, <span title=\"other.Other\">x.Other</span> b, text q = "+reference_escape(quoted)+") -&gt; "+ret);
+        test.equal(reference_notes(item,types,alias),"λ <code>"+this+"</code> &lt; <code>"+ret+
+            "</code> &amp; <code>missing</code> `unclosed");
+        ok(())
+    })
+}
+
+fn test_reference_articles() -> result<unit> {
+    trials(|n| {
+        let tag = "T"+int_text(n);
+        let mut names = set<text>();
+        set_insert(names,"a.Ord.cmp");
+        let related = |i| if i==0 { [tag] } else { list<text>() };
+        let alias = |word| none::<text>();
+        let item = |contract| ReferenceItem("a.T.cmp","a.T.cmp","a.T","a","cmp",
+            "fn cmp()",tag,"method",6,false,contract,"m&n.rv",n);
+        test.equal(reference_related("Required by",[]),"");
+        let relation = "<p>Implements <code>"+reference_link(tag,tag)+"</code></p>";
+        test.equal(reference_related("Implements",[tag]),relation);
+        let (nav,body) = reference_article(item("a.Ord"),names,set<text>(),alias,related);
+        test.equal(nav,"<a class=\"member\" href=\"#a.T.cmp\">T.cmp</a>\n");
+        test.equal(body,"<article id=\"a.T.cmp\"><small>m&amp;n.rv · line "+int_text(n)+
+            "</small><span class=\"kind\">private method</span><h4><a href=\"#a.T.cmp\"><code>a.T.cmp</code></a>"+
+            "</h4><pre><code>fn cmp()</code></pre>\n<p>Implements <code>"+
+            reference_link("a.Ord.cmp","a.Ord.cmp")+"</code></p>"+relation+
+            "<p class=\"notes\">"+tag+"</p>\n</article>\n");
+        let (_,hidden) = reference_article(item("outside"),names,set<text>(),alias,related);
+        test.equal(text_contains(hidden,"<p>Implements <code>outside.cmp</code></p>"),true);
+        ok(())
+    })
+}
+
+fn test_reference_page() -> result<unit> {
+    trials(|n| {
+        let tag = "T"+int_text(n);
+        let decl = |ns,name,symbol| {
+            let id = editor_qualified(ns,name);
+            ReferenceItem(id,id,"",ns,name,name,"","item",symbol,true,"","lib.rv",1)
+        };
+        let page = |private,items| reference_page("A&B",private,items,|i,a| none::<text>(),
+            |i,k| list<text>(),|ns| if ns=="a" { "first <module>" } else { "" });
+        let (name,scope,label,empty,notice) = page(false,list<ReferenceItem>());
+        test.equal((name,scope,label,empty),("A&amp;B","Public declarations","declarations",""));
+        test.equal(text_contains(notice,"rustv doc --private"),true);
+        let root = decl("","start",12);
+        let (_,all,one,_,_) = page(true,[root]);
+        test.equal((all,one),("Including private declarations","declaration"));
+        let (_,_,_,nav,body) = page(false,[decl("z",tag,10),decl("a","B",11),root,
+                                           decl("a","A",23),decl("z","C",26)]);
+        test.equal(utf8.starts_with(nav,"<div><h3>Project root</h3>"),true);
+        test.equal(text_contains(nav,"#a.B\">B</a>\n<a class=\"\" href=\"#a.A\">A</a>"),true);
+        test.equal(text_contains(body,"<code>use local a;</code><p class=\"notes\">first &lt;module&gt;</p>"),true);
+        test.equal(text_contains(body,"<code>use local z;</code><article"),true);
+        ok(())
+    })
+}
