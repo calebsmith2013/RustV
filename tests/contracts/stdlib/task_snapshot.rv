@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_empty_task_snapshot() -> result<unit> {
+    trials(|n| {
+        let done = n%2==0;
+        let state = if done { "true" } else { "false" };
+        let mut reads = 0;
+        let wire = task_snapshot(n,done,n,|| {
+            reads+=1;
+            none()
+        });
+        test.equal(reads,1);
+        test.equal(wire,"{\"schema\":1,\"pid\":"+int_text(n)+",\"finished\":"+state+
+            ",\"omitted\":"+int_text(n)+",\"tasks\":[]}\n");
+        ok(())
+    })
+}
+
+fn test_task_snapshot_rows() -> result<unit> {
+    trials(|n| {
+        let site = LiveSite("test/🌲\".rv",n,7,"emit\n\\x");
+        let running = LiveTask(1,none(),none(),none());
+        let request = LiveWait("input\r\t",n,none(),none());
+        let blocked = LiveTask(5,some(1),some(site),some(request));
+        let channel = LiveWait("task.send",n,some(site),some((0,n)));
+        let sending = LiveTask(7,some(0),none(),some(channel));
+        let mut cursor = 0;
+        let wire = task_snapshot(12,false,2,|| {
+            cursor+=1;
+            match cursor {
+                1 { some(running) }
+                2 { some(blocked) }
+                3 { some(sending) }
+                _ { none() }
+            }
+        });
+        test.equal(cursor,4);
+        let number = int_text(n);
+        let location = "{\"file\":\"test/🌲\\\".rv\",\"line\":"+number+
+            ",\"column\":7,\"function\":\"emit\\n\\\\x\"}";
+        test.equal(wire,"{\"schema\":1,\"pid\":12,\"finished\":false,\"omitted\":2,\"tasks\":["+
+            "{\"id\":1,\"parent\":null,\"spawn\":null,\"wait\":null},"+
+            "{\"id\":5,\"parent\":1,\"spawn\":"+location+
+            ",\"wait\":{\"operation\":\"input\\r\\t\",\"milliseconds\":"+number+",\"site\":null}},"+
+            "{\"id\":7,\"parent\":0,\"spawn\":null,\"wait\":{\"operation\":\"task.send\",\"milliseconds\":"+
+            number+",\"site\":"+location+",\"queued\":0,\"capacity\":"+number+"}}]}\n");
+        ok(())
+    })
+}

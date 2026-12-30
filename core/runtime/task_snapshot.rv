@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The inspector captures one bounded sample. Do all JSON work after
+// releasing the registry lock and preserve the original task order.
+struct LiveSite(text file, int line, int column, text function);
+struct LiveWait(text operation, int milliseconds, option<LiveSite> site, option<(int,int)> queue);
+struct LiveTask(int id, option<int> parent, option<LiveSite> spawn, option<LiveWait> wait);
+
+// Use the same escaping as the compiler and language server.
+fn _snapshot_quote(text data) -> text {
+    driver_quote(|i| text_byte_at(data,i), |i,j| data[i..j])
+}
+
+// Keep unknown locations distinct from numeric zero coordinates.
+fn _snapshot_site(option<LiveSite> location) -> text {
+    let some(site) = location else { return "null"; };
+    text_join(["{\"file\":",_snapshot_quote(site.file),",\"line\":",int_text(site.line),
+               ",\"column\":",int_text(site.column),",\"function\":",_snapshot_quote(site.function),"}"],"")
+}
+
+// Only channel operations report a queue. A zero capacity is meaningful.
+fn _snapshot_wait(option<LiveWait> waiting) -> text {
+    let some(wait) = waiting else { return "null"; };
+    let queue = match wait.queue {
+        some((used,capacity)) {
+            text_join([",\"queued\":",int_text(used),",\"capacity\":",int_text(capacity)],"")
+        }
+        none() { "" }
+    };
+    text_join(["{\"operation\":",_snapshot_quote(wait.operation),",\"milliseconds\":",
+               int_text(wait.milliseconds),",\"site\":",_snapshot_site(wait.site),queue,"}"],"")
+}
+
+// Preserve schema 1 for both the live file and the terminal sample.
+fn task_snapshot(int pid, bool finished, int omitted, mut fn() -> option<LiveTask> next) -> text {
+    let done = if finished { "true" } else { "false" };
+    let mut output = text_join(["{\"schema\":1,\"pid\":",int_text(pid),",\"finished\":",done,
+                                ",\"omitted\":",int_text(omitted),",\"tasks\":["],"");
+    let mut separator = "";
+    loop {
+        let some(task) = next() else { break; };
+        let parent = match task.parent {
+            some(id) { int_text(id) }
+            none() { "null" }
+        };
+        text_append(output, text_join([separator,"{\"id\":",int_text(task.id),",\"parent\":",parent,
+                    ",\"spawn\":",_snapshot_site(task.spawn),",\"wait\":",_snapshot_wait(task.wait),"}"],""));
+        separator = ",";
+    }
+    text_append(output,"]}\n");
+    output
+}

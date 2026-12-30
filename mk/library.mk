@@ -622,9 +622,9 @@ TEXTURE_PNG := core/compression/deflate.rv core/compression/inflate.rv core/rast
 build/texture_png.rs: $(TEXTURE_PNG) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(TEXTURE_PNG))
 
-GLB_READER := compiler/driver_json.rv core/runtime/glb_file.rv core/runtime/glb_mesh.rv core/runtime/glb_vertex.rv
-build/glb_reader.rs: $(GLB_READER) build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-sync --inline $(GLB_READER))
+RUNTIME_DOCUMENTS := compiler/driver_json.rv core/runtime/task_snapshot.rv core/runtime/glb_file.rv core/runtime/glb_mesh.rv core/runtime/glb_vertex.rv
+build/runtime_documents.rs: $(RUNTIME_DOCUMENTS) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(RUNTIME_DOCUMENTS))
 
 build/blocking_jobs.rs: core/runtime/blocking_jobs.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)
@@ -854,7 +854,7 @@ SDK_SUPPORT += build/tls_session.rs
 SDK_SUPPORT += build/cert_policy.rs
 SDK_SUPPORT += build/tls_material.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
-    build/texture_pixels.rs build/texture_png.rs build/glb_reader.rs build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
+    build/texture_pixels.rs build/texture_png.rs build/runtime_documents.rs build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs build/gitbox_storage.rs $(GITBOX_HOST_RS)
 define collect_sdk
 @set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \

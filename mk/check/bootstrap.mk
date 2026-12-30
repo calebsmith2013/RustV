@@ -430,6 +430,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/task_replay.rs build/task_replay-stage2.rs
 	build/rustv2 project lower stdlib/modules/test/adapter.rv >build/test_host-stage2.rs
 	cmp build/test_host.rs build/test_host-stage2.rs
+	build/rustv2 emit-sync --inline $(RUNTIME_DOCUMENTS) -o build/runtime_documents-stage2.rs
+	cmp build/runtime_documents.rs build/runtime_documents-stage2.rs
 	build/rustv2 emit-sync --inline core/runtime/ready_tasks.rv -o build/ready_tasks-stage2.rs
 	cmp build/ready_tasks.rs build/ready_tasks-stage2.rs
 	build/rustv2 emit-sync --inline core/runtime/timer_queue.rv -o build/timer_queue-stage2.rs

@@ -38,3 +38,29 @@ fn snapshot_publication() {
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+// A sample must be independent of later registry mutations. In particular
+// all waits observed at one instant report the same age for the same start.
+#[test]
+fn detached_task_sample() {
+    use super::{Duration,Instant,Registry,Waiting};
+    let mut live = Registry::default();
+    let parent = live.insert(none(),none());
+    let child = live.insert(some(parent),none());
+    let start = Instant::now();
+    for id in [parent,child] {
+        live.tasks.get_mut(&id).unwrap().wait = some(Waiting {
+            site:none(), start, operation:"read", queue:some((2,3)), sequence:1,
+        });
+    }
+    let mut saved = live.sample();
+    saved.at = start+Duration::from_millis(17);
+    live.tasks.clear();
+    live.finished = true;
+    let wire = saved.snapshot();
+    assert!(wire.contains("\"finished\":false"));
+    assert!(wire.contains("\"id\":2,\"parent\":1"));
+    assert_eq!(wire.matches("\"milliseconds\":17").count(),2);
+    assert_eq!(wire.matches("\"queued\":2,\"capacity\":3").count(),2);
+    assert!(live.sample().snapshot().ends_with("\"finished\":true,\"omitted\":0,\"tasks\":[]}\n"));
+}

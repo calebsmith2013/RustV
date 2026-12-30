@@ -1,25 +1,17 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 #[allow(unused, nonstandard_style)]
-mod asset_reader {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/glb_reader.rs"));
+mod runtime_documents {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_documents.rs"));
 }
 
-// Traces and embedded GLB documents share the compiler's JSON codec.
+// The runtime uses the compiler's JSON codec for tasks and GLB documents.
 mod json {
-    use super::asset_reader as reader;
+    use super::runtime_documents as reader;
 
     // Return 256 at end of input so every possible byte stays distinct.
     fn byte(&[u8] data, int i) -> int {
         data.get(i as usize).map_or(256, |&b| b as int)
-    }
-
-    // Quote trace text with the compiler's JSON escaping and copy unescaped spans.
-    pub(super) fn quote(&str source) -> text {
-        reader::rv_driver_quote(
-            |i| byte(source.as_bytes(), i),
-            |i, j| source[i as usize..j as usize].to_owned(),
-        )
     }
 
     // Borrow the validated JSON range. Only saved values own strings.
@@ -36,7 +28,7 @@ mod json {
 pub mod glb {
     use std::sync::Arc;
 
-    use super::asset_reader as reader;
+    use super::runtime_documents as reader;
 
     pub struct Model {
         Vec<u8> bytes,

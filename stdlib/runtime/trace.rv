@@ -195,6 +195,7 @@ struct Waiting {
     int sequence,
 }
 
+#[derive(Clone, Copy)]
 struct Task {
     option<int> parent,
     option<Location> spawn,
@@ -230,60 +231,46 @@ impl Registry {
         self.sequence
     }
 
-    // Serialize the current task, parent and wait information as JSON.
-    fn snapshot(&self) -> text {
-        // Format an optional source location for the snapshot.
-        fn site(option<Location> location) -> text {
-            let some(s) = location else {
-                return "null".into();
-            };
-            format!(
-                r#"{{"file":{},"line":{},"column":{},"function":{}}}"#,
-                crate::json::quote(s.file),
-                s.line,
-                s.column,
-                crate::json::quote(s.function)
-            )
+    // Copy handles to static source labels and one timestamp under the
+    // lock. Formatting the document never holds up a spawn or wakeup.
+    fn sample(&self) -> Sample {
+        Sample {
+            at: Instant::now(),
+            tasks: self.tasks.iter().map(|(&id,&task)| (id,task)).collect(),
+            dropped: self.dropped,
+            finished: self.finished,
         }
-        let mut text = format!(
-            r#"{{"schema":1,"pid":{},"finished":{},"omitted":{},"tasks":["#,
-            std::process::id(),
-            self.finished,
-            self.dropped
-        );
-        for (i, (id, task)) in self.tasks.iter().enumerate() {
-            if i != 0 {
-                push(text, ',');
-            }
-            let parent = task
-                .parent
-                .map_or_else(|| "null".to_owned(), |v| v.to_string());
-            write!(
-                text,
-                r#"{{"id":{id},"parent":{parent},"spawn":{},"wait":"#,
-                site(task.spawn)
-            )
-            .unwrap();
-            if let some(wait) = task.wait {
-                write!(
-                    text,
-                    r#"{{"operation":{},"milliseconds":{},"site":{}"#,
-                    crate::json::quote(wait.operation),
-                    wait.start.elapsed().as_millis(),
-                    site(wait.site)
-                )
-                .unwrap();
-                if let some((queued, capacity)) = wait.queue {
-                    write!(text, r#","queued":{queued},"capacity":{capacity}"#).unwrap();
-                }
-                push(text, '}');
-            } else {
-                text.push_str("null");
-            }
-            push(text, '}');
+    }
+}
+
+struct Sample {
+    Instant at,
+    Vec<(int,Task)> tasks,
+    usize dropped,
+    bool finished,
+}
+
+impl Sample {
+    // Lend one immutable row at a time to the RustV schema writer.
+    fn snapshot(self) -> text {
+        use crate::runtime_documents::{rv_LiveSite,rv_LiveWait,rv_LiveTask,rv_task_snapshot};
+
+        // Locations are static and can safely outlive the sampled task.
+        fn site(&Site s) -> rv_LiveSite {
+            rv_LiveSite(s.file.into(),s.line as int,s.column as int,s.function.into())
         }
-        text.push_str("]}\n");
-        text
+
+        let mut rows = self.tasks.into_iter();
+        let at = self.at;
+        rv_task_snapshot(std::process::id() as int,self.finished,self.dropped as int,|| {
+            let (id,task) = rows.next()?;
+            let wait = task.wait.map(|w| {
+                let elapsed = at.saturating_duration_since(w.start).as_millis();
+                rv_LiveWait(w.operation.into(),elapsed.min(u64::MAX as u128) as int,
+                    w.site.map(site),w.queue.map(|(used,max)| (used as int,max as int)))
+            });
+            some(rv_LiveTask(id,task.parent,task.spawn.map(site),wait))
+        })
     }
 }
 
@@ -425,18 +412,16 @@ pub fn start() -> Session {
     };
     let mut registry = Registry::default();
     registry.insert(none(), none());
-    publish(&path, registry.snapshot(), true)
+    publish(&path, registry.sample().snapshot(), true)
         .unwrap_or_else(|e| panic!("cannot create task snapshot {}: {e}", path.display()));
     let live = LIVE.get_or_init(|| Mutex::new(registry));
     let writer = std::thread::Builder::new()
         .name("rustv-task-snapshot".into())
         .spawn(move || loop {
             std::thread::park_timeout(Duration::from_millis(25));
-            let (snapshot, done) = {
-                let registry = live.lock().unwrap();
-                (registry.snapshot(), registry.finished)
-            };
-            if let err(e) = publish(&path, snapshot, false) {
+            let sample = live.lock().unwrap().sample();
+            let done = sample.finished;
+            if let err(e) = publish(&path, sample.snapshot(), false) {
                 eprintln!("cannot update task snapshot {}: {e}", path.display());
                 break;
             }

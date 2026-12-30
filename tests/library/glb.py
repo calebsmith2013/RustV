@@ -64,7 +64,7 @@ def verify(exe, path):
     print(f"{path.name}: {len(actual)//12} vertex positions matched byte for byte")
 
 
-subprocess.run(["make", "-s", "build/glb_reader.rs", "build/runtime_glb_adapter.rs",
+subprocess.run(["make", "-s", "build/runtime_documents.rs", "build/runtime_glb_adapter.rs",
                 "build/texture_pixels.rs", "build/runtime_texture_adapter.rs",
                 "build/texture_png.rs", "build/runtime_png_adapter.rs",
                 "build/tests/media/glb_positions.rs"], cwd=root, check=True)

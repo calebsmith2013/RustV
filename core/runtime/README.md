@@ -16,6 +16,10 @@ The GLB reader checks [file chunks and images](glb_file.rv), validates
 from the original file. The [runtime adapter](../../stdlib/runtime/glb_adapter.rv)
 keeps the byte buffer alive.
 
+The [task inspector](task_snapshot.rv) writes live and final samples using
+the same JSON codec. The [runtime](../../stdlib/runtime/trace.rv) copies the
+bounded task table under its lock and formats the sample after releasing it.
+
 [Record values](record_values.rv) preserve the shape and numeric widths
 of typed values crossing format boundaries. The SDK also uses helpers
 here for tasks, service requests, storage and process I/O. The

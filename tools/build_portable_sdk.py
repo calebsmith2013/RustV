@@ -153,8 +153,9 @@ def generate_runtime(translate, prepare_importer):
     translate("texture_png", [core_source(name) for name in (
         "deflate", "inflate", "raster_binary", "raster_png_blocks", "texture_png", "texture_write",
     )], "emit-sync", "--inline")
-    translate("glb_reader", [ROOT / "compiler/driver_json.rv", core_source("glb_file"),
-                             core_source("glb_mesh"), core_source("glb_vertex")], "emit-sync", "--inline")
+    translate("runtime_documents", [ROOT / "compiler/driver_json.rv", core_source("task_snapshot"),
+                                    core_source("glb_file"), core_source("glb_mesh"), core_source("glb_vertex")],
+              "emit-sync", "--inline")
     translate("ready_tasks", [core_source("ready_tasks")], "emit-sync", "--inline")
     translate("timer_queue", [core_source("timer_queue")], "emit-sync", "--inline")
     translate("blocking_jobs", [core_source("blocking_jobs")], "emit-sync", "--inline")

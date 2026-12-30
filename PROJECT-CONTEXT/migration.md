@@ -642,9 +642,9 @@ entries are ready.
 
 ## Standard library ports
 
-The GLB model loader compiles `compiler/driver_json.rv` together with
-`core/runtime/glb_{file,mesh,vertex}.rv` as `glb_reader.rs` in the full,
-standalone and portable runtimes. Keep the wire reader independent of the
+The task inspector and GLB loader compile `compiler/driver_json.rv`,
+`core/runtime/task_snapshot.rv` and `core/runtime/glb_{file,mesh,vertex}.rv`
+as `runtime_documents.rs` in the full, standalone and portable runtimes. Keep the wire reader independent of the
 compiler scanner. `stdlib/runtime/glb_adapter.rv` lends the immutable file
 bytes and validates the JSON range as UTF-8. Task traces also call the
 same RustV JSON formatter through `json::quote`. Check accessor sizes against

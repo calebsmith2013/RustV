@@ -530,6 +530,13 @@ For stale token positions, return the ordinary no-transfer sentinel before any i
 
 ### Task snapshot display
 
+`core/runtime/task_snapshot.rv` writes schema 1. Take one monotonic sample
+of all wait ages and copy the bounded table before unlocking. Let workers
+resume before formatting or publishing the file. A missing queue differs
+from a channel with zero capacity. Keep the final newline for file readers.
+Run `python3 tools/contracts.py stdlib.task_snapshot stdlib.task_inspection`
+and the runtime's `detached_task_sample` test.
+
 `compiler/task_report.rv` owns display of process totals, source labels,
 parentage and waits. `bootstrap/launch.rs` keeps the standalone seed,
 bounded file access, JSON validation and escaping of dynamic labels.
