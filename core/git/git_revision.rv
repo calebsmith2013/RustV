@@ -20,12 +20,17 @@ fn _revision_plan(text expression) -> _RevisionRead<_RevisionPlan> {
     while at<end {
         let c = byte_at(data,at);
         if c==94 || c==126 { break; }
-        if c<=32 || c==58 { return _RevisionRead::Retry; }
+        if c==58 || (c==64 && at+1<end && byte_at(data,at+1)==123) {
+            return _RevisionRead::Retry;
+        }
+        // No expansion of a reference name can remove a forbidden
+        // byte. Even a describe suffix needs a valid reference spelling.
+        if c<=32 || c==127 { return _RevisionRead::Missing; }
         at+=1;
     }
     if at==0 { return _RevisionRead::Retry; }
     let name = expression[..at];
-    if text_contains(name,"@{") || text_contains(name,"..") { return _RevisionRead::Retry; }
+    if text_contains(name,"..") { return _RevisionRead::Missing; }
     let mut parents = list<(int,int)>();
     let mut run = 0;
     let mut tag = false;
@@ -245,10 +250,10 @@ fn _selector_branch(text name, fn(text) -> result<option<(text,_RefTarget)>> rea
 }
 
 // Once the selection is an object, only a parent or peel operator
-// can follow. Keep unsupported continuations on the full parser.
+// can follow. A second selector requires a reference.
 fn _selector_object(text id, text rest) -> _RevisionRead<text> {
     if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") {
-        return _RevisionRead::Retry;
+        return _RevisionRead::Missing;
     }
     _RevisionRead::Found(id+rest)
 }
@@ -272,22 +277,23 @@ fn _revision_selector(text expression, fn(text) -> option<int> date,
     if size>4096 { return _RevisionRead::Retry; }
     let ok(pair) = utf8.split_once(expression,"@{") else { return _RevisionRead::Found(expression); };
     let name = pair[0];
-    if text_contains(name,"~") || text_contains(name,"^") { return _RevisionRead::Retry; }
+    if text_contains(name,"~") || text_contains(name,"^") { return _RevisionRead::Missing; }
     let mut cursor = utf8.byte_len(name);
     let mut selected = none::<(text,_RefTarget)>();
     while cursor<size && text_byte_at(expression,cursor)==64 {
-        if cursor+1>=size || text_byte_at(expression,cursor+1)!=123 { return _RevisionRead::Retry; }
+        if cursor+1>=size || text_byte_at(expression,cursor+1)!=123 { return _RevisionRead::Missing; }
         let start = cursor+2;
         cursor=start;
         while cursor<size && text_byte_at(expression,cursor)!=125 { cursor+=1; }
-        if cursor==size { return _RevisionRead::Retry; }
+        if cursor==size { return _RevisionRead::Missing; }
         let kind = expression[start..cursor];
         cursor+=1;
         let first = is_none(selected);
         if let some(digits) = utf8.strip_prefix(kind,"-") {
-            if !first || name!="" || digits=="" || utf8.starts_with(digits,"+") { return _RevisionRead::Retry; }
+            if !first || name!="" || digits=="" || utf8.starts_with(digits,"+") { return _RevisionRead::Missing; }
             let some(position) = utf8.parse_u64(digits) else { return _RevisionRead::Retry; };
-            if position==0 || position>2147483647 || is_err(read("HEAD")) { return _RevisionRead::Retry; }
+            if position==0 { return _RevisionRead::Missing; }
+            if position>2147483647 || is_err(read("HEAD")) { return _RevisionRead::Retry; }
             let some(entry) = history("HEAD",position,true) else { return _RevisionRead::Retry; };
             let some(from) = entry else { return _RevisionRead::Missing; };
             // Previous checkouts try names before even a full hexadecimal ID.

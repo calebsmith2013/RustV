@@ -7459,6 +7459,32 @@ fn test_git_reference_walk() -> result<unit> {
     })
 }
 
+fn test_git_invalid_selectors() -> result<unit> {
+    trials(|n| {
+        let name = "release"+int_text(n);
+        let branch = "refs/heads/"+name;
+        let target = encoding.bytes(text.repeat("x",20));
+        let read = |key| {
+            if key=="HEAD" || key==branch { return ok(some((branch,_RefTarget(target,none())))); }
+            ok(none())
+        };
+        let choose = |expr| _revision_selector(expr,|word| text.parse_u64(word),read,
+            |key| ok(some(encoding.bytes(branch))),|log,pos,moved| some(some(if moved { name } else { encoding.hex(target) })));
+        for suffix in ["^@{u}","^0@{0}","~@{1}","@{","@{-1}","@{0}@{u}","@{0}@{1}","@{0}name",
+                       "@{1}suffix","@{u}@","@{u}@x","@{u}@{-1}","@{u}rest"] {
+            test.equal(choose(name+suffix),_RevisionRead::Missing);
+        }
+        for expr in ["@{-}","@{-+1}","@{-0}","@{-1}@{-1}","HEAD@{1}@{0}"] {
+            test.equal(choose(expr),_RevisionRead::Missing);
+        }
+        test.equal(choose("@{-1}@{u}@{0}~"),_RevisionRead::Found(encoding.hex(target)+"~"));
+        test.equal(choose(name+"@{0}^{tree}"),_RevisionRead::Found(encoding.hex(target)+"^{tree}"));
+        test.equal(choose(name+"@{unparsed}"),_RevisionRead::Retry);
+        test.equal(_revision_plan(name+"@{one week ago}"),_RevisionRead::Retry);
+        ok(())
+    })
+}
+
 fn test_git_invalid_peels() -> result<unit> {
     trials(|n| {
         let base = "topic"+int_text(n);
@@ -7471,12 +7497,12 @@ fn test_git_invalid_peels() -> result<unit> {
         for suffix in ["^{}^{tag}","^0^{tag}","~0^{tag}","^{commit}^{tag}","^{tree}^{tag}",
                        "^{blob}^","^{blob}~","^{blob}^{tree}","^{tree}^{blob}","^{commit}^{blob}",
                        "^{tree}^{commit}","^{tree}~1","^n","~1suffix","^{unknown}","^2147483648",
-                       "^{","^{}more","^0-","^{Commit}","^{}^{tree}~"] {
+                       "^{","^{}more","^0-","^{Commit}","^{}^{tree}~","..other"," x","\t","\x7f","..a-3-g1234"," b-1-gabca"] {
             let name = base+suffix;
             test.equal(_revision_plan(name),_RevisionRead::Missing);
             test.equal(read(name),_RevisionRead::Missing);
         }
-        for suffix in ["^{/search}","@{noon}","~2147483647~1","..other"] {
+        for suffix in ["^{/search}","@{noon}","~2147483647~1"] {
             test.equal(_revision_plan(base+suffix),_RevisionRead::Retry);
             test.equal(read(base+suffix),_RevisionRead::Retry);
         }
