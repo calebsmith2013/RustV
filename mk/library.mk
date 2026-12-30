@@ -201,6 +201,9 @@ build/buffer_window.rs: core/bytes/buffer_window.rv build/rustv0 $(GENERATOR_RUL
 build/async_entry.rs: core/runtime/async_entry.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
+build/identifier_ranges.rs: core/unicode/identifier_ranges.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
+
 build/input_cursor.rs: core/bytes/input_cursor.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)
 
@@ -353,6 +356,8 @@ build/pkg_bytes.rs: stdlib/async_bytes/lib.rv
 PACKAGE_ADAPTERS += build/pkg_bytes.rs
 build/tokio-macros.rs: stdlib/async_macros/lib.rv
 PACKAGE_ADAPTERS += build/tokio-macros.rs
+build/unicode-ident.rs: stdlib/identifier/lib.rv
+PACKAGE_ADAPTERS += build/unicode-ident.rs
 build/untrusted.rs: stdlib/byte_input/lib.rv
 PACKAGE_ADAPTERS += build/untrusted.rs
 build/aws-lc-sys.rs: stdlib/aws_lc_driver/lib.rv
@@ -776,8 +781,9 @@ SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs b
     build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/sqlite_build.rs build/git_build.rs
+SDK_INPUTS += core/unicode/unicode_identifiers.bin
 SDK_SUPPORT += build/aws_lc_build.rs build/aws_lc_errors.rs build/input_cursor.rs
-SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/async_entry.rs build/buffer_window.rs build/float_digits.rs build/json_host_scan.rs
+SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/identifier_ranges.rs build/async_entry.rs build/buffer_window.rs build/float_digits.rs build/json_host_scan.rs
 SDK_SUPPORT += build/pki_names.rs build/pki_pem.rs
 SDK_INPUTS += build/sqlite3.c
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
@@ -869,3 +875,4 @@ check-direct-sdk: direct-sdk
 check-serde-sdk: serde-sdk
 	python3 tests/library/json_snapshots.py $(SERDE_KIT)
 	python3 tests/library/json_compat.py $(SERDE_KIT)
+	python3 tests/library/identifier_properties.py

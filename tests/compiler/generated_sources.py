@@ -246,6 +246,12 @@ def source_inputs():
             if name == "tokio-macros":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/async_macros/lib.rv"]
+            if name == "identifier_ranges":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/unicode/identifier_ranges.rv"]
+            if name == "unicode-ident":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/identifier/lib.rv"]
             if name == "input_cursor":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/bytes/input_cursor.rv"]

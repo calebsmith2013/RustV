@@ -47,6 +47,7 @@ SYSTEM_GIT = "stdlib.git_system"
 SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
+IDENTIFIER = "stdlib.identifier"
 ASYNC_MACROS = "stdlib.async_macros"
 ASYNC_BYTES = "stdlib.async_bytes"
 FLOAT_TEXT = "stdlib.float_text"
@@ -68,6 +69,7 @@ JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/js
              "json/json_access", "json/json_compact", "json/json_binding", "json/json_groups")
 JSON_DECIMAL = ("text/decimal_parse", "text/decimal_shortest", "csv/csv_float")
 RECORD_FORMATS = {
+    IDENTIFIER: ("identifier_ranges.rs", ("unicode/identifier_ranges",)),
     INTEGER_TEXT: ("integer_digits.rs", ("json/integer_digits",)),
     BYTE_MATCHES: ("matching_bytes.rs", ("bytes/byte_search", "bytes/matching_bytes")),
     FLOAT_TEXT: ("float_digits.rs", JSON_DECIMAL),
@@ -116,6 +118,7 @@ DEVICES = {
     PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
+    IDENTIFIER: "identifier_device",
     ASYNC_MACROS: "async_macros_device",
     ASYNC_BYTES: "async_bytes_device",
     FLOAT_TEXT: "float_text_device",
@@ -170,6 +173,7 @@ HOST = {
     SYSTEM_SQLITE: "tests/contracts/sqlite_system_fixture.rv",
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
+    IDENTIFIER: "tests/contracts/identifier_fixture.rv",
     ASYNC_MACROS: "tests/contracts/async_macros_fixture.rv",
     ASYNC_BYTES: "tests/contracts/async_bytes_fixture.rv",
     FLOAT_TEXT: "tests/contracts/float_text_fixture.rv",
@@ -287,6 +291,7 @@ SOURCES = {
     SYSTEM_SQLITE: {"sqlite_system.rs": "stdlib/sqlite_driver/system.rv"},
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
+    IDENTIFIER: {"unicode-ident.rs": "stdlib/identifier/lib.rv"},
     ASYNC_MACROS: {"tokio-macros.rs": "stdlib/async_macros/lib.rv"},
     ASYNC_BYTES: {"pkg_bytes.rs": "stdlib/async_bytes/lib.rv"},
     FLOAT_TEXT: {"zmij.rs": "stdlib/float_text/lib.rv"},
@@ -377,12 +382,15 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
+        if name == IDENTIFIER:
+            paths.add("core/unicode/unicode_identifiers.bin")
         if name == ASYNC_MACROS:
             paths.update(("core/runtime/async_entry.rv","tests/contracts/async_expansion.rv"))
         if name == ASYNC_BYTES:
             paths.add("core/bytes/buffer_window.rv")
         if name == JSON_HOST:
             paths.update(JSON_HOST_SUPPORT.values())
+            paths.add("core/unicode/unicode_identifiers.bin")
             paths.update(f"core/{stem}.rv" for stem in JSON_SCAN)
             for adapter, (_, parts) in RECORD_FORMATS.items():
                 paths.update(SOURCES[adapter].values())
@@ -430,6 +438,7 @@ def files(name):
         kernels = {f"core/{stem}.rv" for stem in (*JSON_SCAN, *JSON_DECIMAL, *JSON_ENCODER)}
         if name == JSON_SERDE:
             kernels.update(SOURCES[JSON_HOST].values())
+            kernels.add("core/unicode/unicode_identifiers.bin")
             for adapter, (_, parts) in RECORD_FORMATS.items():
                 kernels.update(SOURCES[adapter].values())
                 kernels.update(f"core/{stem}.rv" for stem in parts)
@@ -590,6 +599,8 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == BYTE_INPUT:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/input_cursor.rv", "-o", "input_cursor.rs")
+    if name == IDENTIFIER:
+        child["CARGO_MANIFEST_DIR"] = str(root / "stdlib/identifier")
     if name == ASYNC_MACROS:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/runtime/async_entry.rv", "-o", "async_entry.rs")

@@ -54,6 +54,26 @@ def trie(data, size=1):
     return result
 
 
+def identifiers(ucd):
+    # Pack four scalars per byte and share identical pages of 256 scalars.
+    # A little-endian word per page gives its absolute offset in 64-byte units.
+    masks = {"XID_Start": 2, "XID_Continue": 1}
+    data = bytearray(LIMIT // 4)
+    for points, fields in records(ucd, "DerivedCoreProperties"):
+        if mask := masks.get(fields[0]):
+            for cp in points:
+                data[cp >> 2] |= mask << (2 * (cp & 3))
+    result = bytearray((LIMIT // 256) * 2)
+    offsets = {}
+    for index in range(LIMIT // 256):
+        page = bytes(data[index * 64:(index + 1) * 64])
+        if page not in offsets:
+            offsets[page] = len(result) // 64
+            result.extend(page)
+        struct.pack_into("<H", result, index * 2, offsets[page])
+    return result
+
+
 def graphemes(ucd):
     # Low four bits give Grapheme_Cluster_Break. Bits 4..5 give
     # Indic_Conjunct_Break, and bit 6 marks Extended_Pictographic.
@@ -287,6 +307,7 @@ def normalization(ucd):
 
 def tables(ucd):
     yield "graphemes", graphemes(ucd)
+    yield "identifiers", identifiers(ucd)
     yield "words", words(ucd)
     yield "widths", widths(ucd)
     yield "case", casing(ucd)

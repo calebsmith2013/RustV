@@ -1,0 +1,26 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+mod adapter { include!("unicode-ident.rs"); }
+use adapter::{is_xid_start,is_xid_continue,UNICODE_VERSION};
+
+// Check both planes and characters that only continue identifiers.
+pub async fn rv_identifier_trial(int seed) -> result<(),text> {
+    assert_eq!(UNICODE_VERSION,(18,0,0));
+    for ch in ['a','Z','Ω','π','ह','水','\u{10400}'] {
+        assert!(is_xid_start(ch) && is_xid_continue(ch));
+    }
+    for ch in ['0','9','_','\u{301}','\u{b7}','\u{e0100}'] {
+        assert!(!is_xid_start(ch) && is_xid_continue(ch));
+    }
+    for ch in ['\0',' ','-','\u{d7ff}','\u{e000}','\u{1f680}','\u{10ffff}'] {
+        assert!(!is_xid_start(ch) && !is_xid_continue(ch));
+    }
+    let base = seed % 0x110000;
+    for step in 0..128 {
+        let point = ((base+step*7919)%0x110000) as u32;
+        if let Some(ch) = char::from_u32(point) {
+            assert!(!is_xid_start(ch) || is_xid_continue(ch));
+        }
+    }
+    ok(())
+}

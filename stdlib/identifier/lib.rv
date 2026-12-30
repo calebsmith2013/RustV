@@ -1,0 +1,25 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the two char-based queries used by the Rust token readers.
+#[allow(unused, nonstandard_style)]
+mod lookup {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/identifier_ranges.rs"));
+}
+
+const TABLE: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"), "/../../core/unicode/unicode_identifiers.bin"
+));
+
+pub const UNICODE_VERSION: (u8,u8,u8) = (18,0,0);
+
+// A scalar that may begin an identifier.
+#[inline]
+pub fn is_xid_start(ch: char) -> bool {
+    lookup::rv__identifier_accepts(ch as u64,true,|index| TABLE[index as usize] as u64)
+}
+
+// A scalar that may follow the initial character.
+#[inline]
+pub fn is_xid_continue(ch: char) -> bool {
+    lookup::rv__identifier_accepts(ch as u64,false,|index| TABLE[index as usize] as u64)
+}

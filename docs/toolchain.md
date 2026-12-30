@@ -876,6 +876,11 @@ The available runtime features still depend on how Tokio was built.
 For example, `start_paused` requires Tokio's `test-util` feature, which
 the data kit omits.
 
+The native token readers in the data and web builds use
+[RustV's Unicode 18 identifier tables](../stdlib/identifier/README.md).
+This covers identifier recognition in Rust dependencies. RustV source
+continues to follow the RustV grammar.
+
 ### JSON in native Serde hosts
 
 `make serde-sdk` and portable kits built with `--data-libs` supply a [local `serde_json` adapter](../stdlib/json_host/README.md). RustV programs can continue to use [`json`](api/json.md) with the default kit. Native callers can read from strings, slices and readers, write compact or indented JSON to strings, vectors and writers, and convert to and from `Value`. The adapter supports `json!`, `RawValue` and iterating over consecutive values in a string or slice.

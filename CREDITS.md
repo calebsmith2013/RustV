@@ -12,6 +12,7 @@ of another. Check the lockfile and notices for the build you distribute.
 
 | RustV work | Upstream projects |
 | --- | --- |
+| Unicode identifiers | [Unicode Character Database](https://www.unicode.org/ucd/), [unicode-ident](https://github.com/dtolnay/unicode-ident) |
 | JSON records and native visitors | [Serde](https://serde.rs/), [serde_json](https://github.com/serde-rs/json) |
 | Decimal text and delimiter search | [itoa](https://github.com/dtolnay/itoa), [zmij](https://github.com/dtolnay/zmij), [memchr](https://github.com/BurntSushi/memchr) |
 | Asynchronous I/O and buffered parsing | [bytes](https://github.com/tokio-rs/bytes), [Tokio](https://tokio.rs/), [tokio-macros](https://github.com/tokio-rs/tokio/tree/master/tokio-macros), [combine](https://github.com/Marwes/combine) |

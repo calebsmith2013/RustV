@@ -55,6 +55,16 @@ for these inputs. Only change a pin after reviewing the corresponding
 Rust reference independently. Run the six `rust_import*.py` commands
 in [the suite](../mk/check/suites.mk) for a focused check.
 
+## Identifier properties
+
+The standard and web lockfiles resolve `unicode-ident` locally. The
+bootstrap Rust importer retains the registry package to avoid a cycle
+through `build/rustv0` and provide an independent compatibility check.
+`core/unicode/identifier_ranges.rv` reads Unicode 18 XID bits from
+`unicode_identifiers.bin`. Generate it alongside the other Unicode
+tables. The bridge passes a byte reader over static storage so each
+lookup can run without allocation. The language grammar is unchanged.
+
 ## Async I/O buffers
 
 The optional Tokio macro crate now uses `core/runtime/async_entry.rv` and

@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Unicode 18 XID_Start (bit 1) and XID_Continue (bit 0). Read through
+// a callback so compiler plugins can query a static table without copying.
+// See tools/unicode_tables.py and core/unicode/LICENSE.unicode.txt.
+
+// Return zero for non-scalars. The ASCII path needs no table access.
+fn _identifier_flags(int scalar, fn(int) -> int read) -> int {
+    if scalar < 128 {
+        if (scalar >= 65 && scalar <= 90) || (scalar >= 97 && scalar <= 122) { return 3; }
+        if scalar == 95 || (scalar >= 48 && scalar <= 57) { return 1; }
+        return 0;
+    }
+    if scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff) { return 0; }
+    let slot = (scalar >> 8) * 2;
+    let page = read(slot) | (read(slot + 1) << 8);
+    let quartet = read(page * 64 + ((scalar >> 2) & 63));
+    (quartet >> ((scalar & 3) * 2)) & 3
+}
+
+// Distinguish the beginning of an identifier from a later scalar.
+fn _identifier_accepts(int scalar, bool initial, fn(int) -> int read) -> bool {
+    let flags = _identifier_flags(scalar, |index| read(index));
+    if initial { return (flags & 2) != 0; }
+    (flags & 1) != 0
+}

@@ -26,4 +26,5 @@ shared-runtime = []
 [patch.crates-io]
 once_cell = { path = "../stdlib/once_value" }
 bytes = { path = "../stdlib/async_bytes" }
+unicode-ident = { path = "../stdlib/identifier" }
 memchr = { path = "../stdlib/byte_matches" }

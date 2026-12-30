@@ -237,6 +237,15 @@ modules through `playground/wasm/wasm.rv`, `stdlib/modules/url/adapter.rv` and
 Run `make docs` in a fresh checkout after setting up the documentation
 toolchain. An earlier native build can hide a missing prerequisite.
 
+## Check Unicode identifier properties
+
+`make check-serde-sdk` includes `python3 tests/library/identifier_properties.py`.
+It compares both properties on every scalar with the pinned bootstrap
+importer version. Keep `tools/unicode_tables.py`, the package's Unicode
+version constant and the reference version in sync when upgrading.
+Run `python3 tools/contracts.py stdlib.identifier_ranges stdlib.identifier --stage 2`
+for packing, invalid scalar and native adapter cases.
+
 ## Check asynchronous buffers
 
 Run `python3 tools/contracts.py stdlib.async_entry stdlib.async_macros --stage 2 --sdk-coverage`

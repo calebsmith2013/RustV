@@ -1,0 +1,12 @@
+[package]
+name = "unicode-ident"
+version = "1.0.27+rustv"
+edition = "2021"
+license = "GPL-3.0-only AND Unicode-3.0"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[lints.rust]
+unsafe_code = "forbid"

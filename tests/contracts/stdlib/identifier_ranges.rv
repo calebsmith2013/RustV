@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_identifier_ranges() -> result<unit> {
+    trials(|n| {
+        for code in 0..128 {
+            let letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+            let follow = letter || code == 95 || (code >= 48 && code <= 57);
+            test.equal(_identifier_accepts(code,true,|_| 255),letter);
+            test.equal(_identifier_accepts(code,false,|_| 255),follow);
+        }
+        test.equal(_identifier_flags(0xd800+n%2048,|_| 255),0);
+        test.equal(_identifier_flags(0x110000+n%512,|_| 255),0);
+        test.equal(_identifier_flags(0xffffffffffffffff,|_| 255),0);
+        test.equal(_identifier_flags(0x10ffff,|_| 0),0);
+        test.equal(_identifier_flags(0xe000,|_| 255),3);
+
+        // A synthetic page above 255 catches a dropped high byte.
+        let scalar = 0x10000+n%0x100000;
+        let slot = (scalar/256)*2;
+        let at = 0x512*64 + (scalar%256)/4;
+        let packed = n%256;
+        let actual = _identifier_flags(scalar,|i| {
+            if i == slot { return 0x12; }
+            if i == slot+1 { return 5; }
+            if i == at { return packed; }
+            0
+        });
+        test.equal(actual,(packed >> (2*(scalar%4))) & 3);
+        ok(())
+    })
+}

@@ -215,6 +215,9 @@ with tempfile.TemporaryDirectory() as td:
     assert not (ROOT / "stdlib/vendor/bytes-1.12.2.crate").exists()
     assert "tokio-macros" not in resolved
     assert not (ROOT / "stdlib/vendor/tokio-macros-2.7.2.crate").exists()
+    assert "unicode-ident" not in resolved
+    assert not any(p["name"] == "unicode-ident" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
+    assert any(p["name"] == "unicode-ident" for p in vendor_sdk.packages(ROOT / "tools/rust-import/Cargo.lock"))
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)

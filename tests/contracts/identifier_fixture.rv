@@ -1,0 +1,21 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    pub use rustv_identifier_device::rv_identifier_trial;
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_identifier()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_identifier");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_identifier");
+        std::process::ExitCode::SUCCESS
+    }))
+}

@@ -1,7 +1,7 @@
 [workspace]
 # Keep independent engines and optional Serde dependencies out of
 # the default workspace build. The record profile selects the latter.
-exclude = ["lantern", "rustv-sdl", "integer_text", "byte_matches", "float_text", "json_host", "async_bytes", "async_macros"]
+exclude = ["lantern", "rustv-sdl", "integer_text", "byte_matches", "float_text", "json_host", "async_bytes", "async_macros", "identifier"]
 members = ["modules", "audio", "audio_device", "aws_lc_driver", "byte_input", "pki_types", "secret_memory", "tls_compare", "once_value", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
 resolver = "2"
 
@@ -55,6 +55,7 @@ zmij = { path = "float_text" }
 memchr = { path = "byte_matches" }
 # Keep Tokio and the optional web parser on the same RustV buffer interface.
 bytes = { path = "async_bytes" }
+unicode-ident = { path = "identifier" }
 tokio-macros = { path = "async_macros" }
 # The TLS handshake uses the same byte comparison provider as the SDK.
 subtle = { path = "tls_compare" }
