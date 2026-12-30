@@ -88,12 +88,19 @@ fn helper_in_tests() { print("not measured"); }
         main: {3: 3, 4: 3, 5: 2, 7: 3, 8: 1, 10: 2, 13: 0, 14: 0},
         module: {4: 2, 5: 2, 6: 2},
     }
+    baseline = None
     for driver in STAGES:
         result = invoke(driver, package, "--coverage", "--lcov", report, "--min-coverage", "81")
         assert "4 passed" in result and "Total  9/11 lines (81.82%)" in result, result
         assert "lib.rv  6/8  missed 13-14" in result and "other" not in result, result
         assert not any(row.startswith("covered  ") for row in result.splitlines())
         assert records(report) == expected, (report.read_text(), expected)
+        summary = result.split("RustV line coverage", 1)[1], report.read_bytes()
+        if baseline is None:
+            baseline = summary
+        assert summary == baseline, summary
+        invoke(driver, package, "--min-coverage", "101", error="percentage from 0 to 100")
+        invoke(driver, package, "--min-branch-coverage", "-1", error="percentage from 0 to 100")
         result = invoke(driver, package, "--coverage-by-test", "--lcov", report)
         assert sorted(row for row in result.splitlines() if row.startswith("covered  ")) == [
             "covered  branch.test_inline  branch.rv  4-6",

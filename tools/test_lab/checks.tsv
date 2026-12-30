@@ -652,6 +652,9 @@ Integrity	compiler.test_cases	test_case_harness	compiler.case_arm compiler.case_
 Limits	compiler.test_cases	test_case_options	compiler.case_options compiler.case_iterations	Validate test and benchmark switches, iteration bounds, coverage, virtual time and workspace selection in command order
 Integrity	compiler.test_cases	test_case_sequence	compiler.case_execute compiler.case_heading compiler.case_sequence	Choose when to list or run cases and continue collecting hits and samples after an assertion failure
 Limits	compiler.test_cases	test_case_publication	compiler.case_sequence compiler.case_publish	Preserve the first collection error, publish complete coverage on assertion failure and save only successful benchmarks
+Limits	compiler.test_reports	test_report_limits	compiler.report_minimum compiler.report_below compiler.report_intervals compiler.report_arm_label	Check percentages at full integer width, merge ordered line runs and label branch outcomes
+Integrity	compiler.test_reports	test_report_file	compiler.report_coverage_file	Emit per-file hits, trial outcomes, examples, missed decisions and LCOV source records
+Integrity	compiler.test_reports	test_report_totals	compiler.report_coverage_totals	Print and save complete coverage before enforcing branch and line thresholds in order
 Limits	compiler.test_clock	test_clock_options	compiler.clock_options	Check repeat limits and require exactly one recording or replay file for traced tests
 Integrity	compiler.test_clock	test_clock_file	compiler.clock_cases compiler.clock_record	Read LF and CRLF traces, enforce byte ceilings and reject duplicate or missing cases
 Limits	compiler.test_clock	test_clock_rounds	compiler.clock_rounds	Stop at the first failing replay or process error and report the correct round

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_report_limits() -> result<unit> {
+    trials(|n| {
+        let threshold = n%101;
+        test.equal(report_minimum(none()),ok(none()));
+        test.equal(report_minimum(some("+"+int_text(threshold))),ok(some(threshold)));
+        for bad in ["", " 2", "-1", "101", "18446744073709551616"] {
+            test.equal(report_minimum(some(bad)),err("choose a minimum coverage percentage from 0 to 100"));
+        }
+        let total = n%100000+1;
+        let count = n%total;
+        test.equal(report_below(count,total,threshold),count*100<total*threshold);
+        let largest = 18446744073709551615;
+        test.expect(!report_below(largest,largest,100),"upper bound");
+        test.expect(report_below(largest-1,largest,100),"one line short");
+        test.expect(report_below(9223372036854775807,largest,50),"odd denominator");
+        test.expect(!report_below(9223372036854775808,largest,50),"rounded up");
+        test.equal(report_intervals([]),"");
+        test.equal(report_intervals([1,2,3,8,10,11,12,largest]),"1-3, 8, 10-12, 18446744073709551615");
+        test.equal(report_arm_label("if",0),"if true");
+        test.equal(report_arm_label("if",1),"if false");
+        test.equal(report_arm_label("?",0),"? continue");
+        test.equal(report_arm_label("?",1),"? propagate");
+        test.equal(report_arm_label("match",threshold),"match arm "+int_text(threshold+1));
+        ok(())
+    })
+}
+
+fn test_report_file() -> result<unit> {
+    trials(|n| {
+        let file = "α"+int_text(n)+".rv";
+        let prior = TestTotals(8,12,3,7);
+        let lines = [(1,3),(2,0),(3,0),(5,1)];
+        let decisions = [TestDecision(1,3,"if",[(2,true),(0,false)]),
+                         TestDecision(2,5,"?",[(0,false),(0,false)]),
+                         TestDecision(5,8,"match",[(1,false)])];
+        let mut rows = list<text>();
+        let mut output = "";
+        let counts = report_coverage_file(prior,file,lines,decisions,true,true,|s| { push(rows,s); },
+                                          || ok("/"+file),|data| { output+=data; })?;
+        test.equal((counts.covered,counts.lines,counts.taken,counts.branches),(10,16,5,12));
+        test.equal(rows,["  "+file+"  2/4  missed 2-3","    1:3  missed if false",
+                         "    2:5  missed ? continue","    2:5  missed ? propagate",
+                         "    5:8  example only match arm 1  2,0","    trial outcomes 1/5"]);
+        test.equal(output,"SF:/"+file+"\nDA:1,3\nDA:2,0\nDA:3,0\nDA:5,1\n"+
+                   "BRDA:1,0,0,2\nBRDA:1,0,1,0\nBRDA:2,1,0,-\nBRDA:2,1,1,-\nBRDA:5,2,0,1\n"+
+                   "BRF:5\nBRH:2\nLF:4\nLH:2\nend_of_record\n");
+        let mut log = list<text>();
+        let empty = report_coverage_file(prior,file,[],[],false,true,|s| { push(log,s); },
+                                         || err("unused"),|s| {})?;
+        test.equal(empty.lines,12);
+        let plain = report_coverage_file(prior,file,[(1,2)],[decisions[2]],false,false,
+                                         |s| { push(log,s); },|| err("unused"),|s| {})?;
+        test.equal(plain.taken,4);
+        test.equal(log,["  "+file+"  1/1"]);
+        for path in ["a\rb","a\nb"] {
+            let broken = report_coverage_file(prior,file,lines,[],false,true,|s| {},|| ok(path),|s| {});
+            test.expect(is_err(broken),"single line source path");
+        }
+        test.expect(is_err(report_coverage_file(prior,file,[],decisions,true,true,|s| {},
+                            || err("absolute path"),|s| {})),"source path failure");
+        ok(())
+    })
+}
+
+fn test_report_totals() -> result<unit> {
+    trials(|n| {
+        let mut printed = list<text>();
+        let mut saves = 0;
+        let counts = TestTotals(2,3,4,5);
+        let run = report_coverage_totals(counts,some(67),some(81),
+            |a,b| if b==3 { "66.67" } else { "80.00" },|s| { push(printed,s); },
+            || { saves+=1; ok(()) });
+        test.equal(run,err("branch coverage below the required 81%"));
+        test.equal(saves,1);
+        test.equal(printed,["Total  2/3 lines (66.67%)","Total  4/5 branches (80.00%)"]);
+        let file = TestTotals(2,3,0,0);
+        test.equal(report_coverage_totals(file,some(67),some(100),|a,b| "",|s| {},|| ok(())),
+                   err("coverage below the required 67%"));
+        test.equal(report_coverage_totals(file,some(66),none(),|a,b| "",|s| {},|| ok(())),ok(()));
+        test.equal(report_coverage_totals(counts,none(),some(80),|a,b| "",|s| {},|| ok(())),ok(()));
+        let reason = "cannot save "+int_text(n);
+        test.equal(report_coverage_totals(file,some(100),none(),|a,b| "",|s| {},|| err(reason)),err(reason));
+        test.equal(report_coverage_totals(TestTotals(0,0,0,0),none(),none(),|a,b| "",|s| {},|| err(reason)),
+                   err("no executable RustV lines outside the test cases"));
+        ok(())
+    })
+}

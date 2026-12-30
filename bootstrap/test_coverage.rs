@@ -26,6 +26,7 @@ struct Decision {
     arms: Vec<Line>,
 }
 
+#[cfg(not(rv_scanner))]
 impl Decision {
     fn label(&self, index: usize) -> String {
         match (self.kind, index) {
@@ -122,6 +123,11 @@ impl Coverage {
         threshold: Option<OsString>,
         branch_threshold: Option<OsString>,
     ) -> Result<Self> {
+        #[cfg(rv_scanner)]
+        let parse = |threshold: Option<OsString>| super::scanner::rv_report_minimum(
+            threshold.map(|v| v.into_string().unwrap_or_default()),
+        );
+        #[cfg(not(rv_scanner))]
         let parse = |threshold: Option<OsString>| {
             threshold
                 .map(|value| {
@@ -281,6 +287,52 @@ impl Coverage {
         Ok(())
     }
 
+    fn save_report(&self, report: &str) -> Result<()> {
+        if let Some(output) = &self.lcov {
+            check_report(output)?;
+            let work = launch::Work::new(output.parent().unwrap_or(Path::new(".")))?;
+            let staged = work.0.join("coverage.info");
+            fs::write(&staged, report)
+                .and_then(|_| fs::rename(&staged, output))
+                .map_err(|e| format!("cannot save {}: {e}", output.display()))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(rv_scanner)]
+    pub(super) fn report(&self, root: &Path) -> Result<()> {
+        use super::scanner::{self, RvList, rv_TestDecision, rv_TestTotals};
+        let mut report = String::new();
+        let mut totals = rv_TestTotals(0, 0, 0, 0);
+        println!("RustV line coverage");
+        for (file, source) in &self.files {
+            let name = file.strip_prefix(root).unwrap_or(file).display().to_string();
+            let lines = source.lines.iter()
+                .map(|(&line, row)| (line as u64, row.tests as u64)).collect();
+            let decisions = source.decisions.values().map(|decision| {
+                let arms = decision.arms.iter().map(|arm| (arm.tests as u64, arm.in_trial)).collect();
+                rv_TestDecision(decision.line as u64, decision.column as u64, decision.kind.into(), RvList::new(arms))
+            }).collect();
+            totals = scanner::rv_report_coverage_file(
+                totals, name, RvList::new(lines), RvList::new(decisions), self.trials, self.lcov.is_some(),
+                |line| println!("{line}"),
+                || std::path::absolute(file).map_err(|e| e.to_string())?
+                    .into_os_string().into_string().map_err(|_| "LCOV requires single-line UTF-8 source paths".into()),
+                |rows| {
+                    report.push_str(HEADER);
+                    report.push_str(&rows);
+                },
+            )?;
+        }
+        scanner::rv_report_coverage_totals(
+            totals, self.minimum, self.branch_minimum,
+            |n, total| format!("{:.2}", n as f64 * 100.0 / total as f64),
+            |line| println!("{line}"),
+            || self.save_report(&report),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn report(&self, root: &Path) -> Result<()> {
         let mut report = String::new();
         let (mut covered, mut total) = (0usize, 0usize);
@@ -381,14 +433,7 @@ impl Coverage {
                 taken as f64 * 100.0 / branches as f64
             );
         }
-        if let Some(output) = &self.lcov {
-            check_report(output)?;
-            let work = launch::Work::new(output.parent().unwrap_or(Path::new(".")))?;
-            let staged = work.0.join("coverage.info");
-            fs::write(&staged, report)
-                .and_then(|_| fs::rename(&staged, output))
-                .map_err(|e| format!("cannot save {}: {e}", output.display()))?;
-        }
+        self.save_report(&report)?;
         if let Some(required) = self.branch_minimum {
             if (taken as u128) * 100 < (branches as u128) * required as u128 {
                 return Err(format!("branch coverage below the required {required}%"));
@@ -403,6 +448,12 @@ impl Coverage {
     }
 }
 
+#[cfg(rv_scanner)]
+fn ranges(numbers: &[usize]) -> String {
+    super::scanner::rv_report_intervals(super::scanner::RvList::new(numbers.iter().map(|&n| n as u64).collect()))
+}
+
+#[cfg(not(rv_scanner))]
 fn ranges(numbers: &[usize]) -> String {
     let mut parts = Vec::new();
     let mut rest = numbers;

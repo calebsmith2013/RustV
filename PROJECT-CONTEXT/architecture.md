@@ -121,6 +121,17 @@ guards the script insertion point and does not authenticate the SDK. With `RUSTV
 
 `compiler/source_format.rv` consumes the original source and the scan of the masked outer strings. Read spellings from the original text, using both boundaries already reported by `compiler_tokens`. Resolve a following offset before slicing so even a multiline call borrows the source. Keep a type nesting stack separate from the delimiter stack so shifts in parenthesized array lengths still join. Defer empty rows until the next nonempty line. `format_options` retains path indices so native names survive without UTF-8 conversion. `format_files` must prepare every edit before publishing check diagnostics or saving anything. Each save still rechecks the source on disk. `test_format_document` distinguishes an ordinary bitwise or from a parameter list and checks continuation indentation after assignments and before method calls. `bootstrap/format.rs` compares tokens again before writing any file and keeps the seed formatter independent. Run `python3 tests/compiler/format.py build/rustv2` and `python3 tests/stages/bit_updates.py` for formatting and shift coverage.
 
+## Test coverage reports
+
+`compiler/test_reports.rv` formats coverage one source at a time. Decision
+and arm numbers follow the native ordered source map. For LCOV, use a dash
+only when every arm of a decision was missed. Keep property trial output
+out of LCOV. `report_below` rounds the required hit count up using integer
+quotients and remainders so displaying a rounded percentage never changes
+a threshold. `bootstrap/test_coverage.rs` keeps the original paths, checks
+the output again and renames the completed report. Compare the three
+stages with `python3 tests/stages/test_coverage.py`.
+
 ## Test and benchmark discovery
 
 `compiler/test_cases.rv` walks scanner tokens for the native runner and preview. It only fetches full spellings around possible declarations and advances a shared byte cursor for one-based lines. Preserve token ownership for preview fixtures and report duplicate names against the existing case table across files. `case_options` validates test and benchmark modes after shared value switches have been removed. An omitted iteration count selects 100 for `test --bench` and lets `bench` select its own plan. `case_execute` permits empty matches within one workspace member. `case_sequence` continues after failed assertions and retains the first collection error. `case_publish` orders complete coverage before a suite failure and benchmark history after success. Keep the operating system status, process launch and elapsed time in `bootstrap/testing.rs`. Check `python3 tests/stages/test_cases.py`, `python3 tests/stages/test_coverage.py` and `python3 tests/stages/benchmark.py`. `case_harness` emits the test application from sorted, validated case names and compiler symbols. Keep paths out of generated dispatch. `compiler/test_clock.rv` parses time traces and controls replay order. `bootstrap/test_time.rs` still owns bounded file reads and fresh processes. Run `python3 tests/stages/task_deadlines.py` to replay real traces. `bootstrap/testing.rs` keeps the independent seed. Check `python3 tests/compiler/test_runner.py build/rustv2` and `python3 tools/contracts.py compiler.test_cases --stage 2`.
