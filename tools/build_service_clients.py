@@ -28,7 +28,6 @@ def lower(source, output, transform=None):
 # RustV module as their caller, preserving the original source for each probe.
 HELPERS = {"saml_sp": ("xml.rv", "signature.rv", "profile.rv", "verify.rv")}
 ADAPTERS = {
-    "directory_auth": ("rustv_pinned_peer", "peer", ("openssl/tls", "openssl/stream", "net/socket_io")),
     "saml_sp": ("rustv_saml_sign", "sign", ("openssl/crypto", "hash/crypto_keys")),
 }
 
@@ -37,11 +36,8 @@ def provider(name, target, transform):
     """Compile just the OpenSSL extensions required by this client."""
     target.mkdir(parents=True, exist_ok=True)
     crate, entry, sources = ADAPTERS[name]
-    if "openssl/tls" in sources:
-        subprocess.run([BUILD / "rustv1", "emit-sync", "--inline", ROOT / "core/net/trust_paths.rv",
-                        "-o", target / "trust_paths.rs"], check=True)
     for part in sources:
-        filename = part.removeprefix("net/").replace("/", "_")
+        filename = part.replace("/", "_")
         lower(ROOT / f"stdlib/modules/{part}.rv", target / f"{filename}.rs")
     source = target / f"{entry}.rs"
     lower(SOURCE / name / f"{entry}.rv", source, transform)

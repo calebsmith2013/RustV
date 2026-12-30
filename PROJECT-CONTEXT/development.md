@@ -111,8 +111,9 @@ are in progress. Goal 23 includes the 16 new RustV modules and four
 extensions from [PR #63](library.md#portable-modules-added-for-010) and
 the five optional [service clients](../stdlib/service_clients/README.md)
 from PR #64. The portable modules and all 12 client entry points use
-RustV. No client adds a Cargo dependency. LDAP certificate pinning and
-SAML signatures still use native OpenSSL adapters. The [TLS session](../stdlib/tls_sessions/README.md) migration brings
+RustV. No client adds a Cargo dependency. LDAP uses the SDK TLS provider for
+certificate pins. Only SAML signing and verification retain a separate
+native OpenSSL adapter. The [TLS session](../stdlib/tls_sessions/README.md) migration brings
 `stdlib/Cargo.lock` to zero external Rust packages. The SDK still uses
 host adapters and the AWS-LC, SQLite and Git engines.
 Keep the remaining native code and separately locked tools visible when

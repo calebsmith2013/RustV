@@ -345,6 +345,32 @@ def directory_bind(folder):
     legacy = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     legacy.maximum_version = ssl.TLSVersion.TLSv1_2
     legacy.load_cert_chain(home / "loopback.crt", home / "loopback.key")
+    # Issue different certificates for the same key and IP. A key match
+    # cannot authorize a rotated leaf, an expired leaf or the wrong purpose.
+    rejected = {"wrong-name": different_name, "wrong-leaf": context}
+    state = home / "issuer"
+    state.mkdir()
+    (state / "index").touch()
+    (state / "serial").write_text("20\n")
+    (state / "index.attr").write_text("unique_subject = no\n")
+    for scenario, purpose, usage, extra in (
+            ("rotated", "serverAuth", "digitalSignature", []),
+            ("client-purpose", "clientAuth", "digitalSignature", []),
+            ("wrong-usage", "serverAuth", "keyEncipherment", []),
+            ("expired", "serverAuth", "digitalSignature",
+             ["-startdate", "20090101000000Z", "-enddate", "20100101000000Z"])):
+        (state / "ca.cnf").write_text(
+            "[ca]\ndefault_ca=test\n[test]\ndatabase=issuer/index\nserial=issuer/serial\n"
+            "certificate=root.crt\nprivate_key=root.key\nnew_certs_dir=issuer\ndefault_days=1\n"
+            "default_md=sha256\npolicy=subject\nunique_subject=no\nx509_extensions=leaf\n"
+            "[subject]\ncommonName=supplied\n[leaf]\nbasicConstraints=CA:FALSE\n"
+            f"subjectAltName=IP:127.0.0.1\nextendedKeyUsage={purpose}\nkeyUsage={usage}\n")
+        subprocess.run(["openssl", "ca", "-config", "issuer/ca.cnf", "-batch", "-notext", *extra,
+                        "-in", "loopback.csr", "-out", scenario + ".crt"], check=True, cwd=home,
+                       stderr=subprocess.PIPE)
+        provider = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        provider.load_cert_chain(home / (scenario + ".crt"), home / "loopback.key")
+        rejected[scenario] = provider
     leaf = home / "loopback.crt"
     account = dict(action="bind", principal="cn=Demo,dc=example", password="example" * 30,
                    login="Name(*)\\\0☃", attribute="uid", base="dc=example", ca=str(ca), peer="")
@@ -403,7 +429,7 @@ def directory_bind(folder):
             pass
 
     def session(peer, scenario, config):
-        if config["action"] == "verify" or scenario in ("wrong-leaf", "wrong-name"):
+        if config["action"] == "verify" or scenario in rejected:
             no_request(peer)
             return
         credentials = field(2, b"\x03") + string(config["principal"]) + field(128, config["password"].encode())
@@ -464,12 +490,12 @@ def directory_bind(folder):
                     return
                 sock.sendall(result(1, 120, extra=field(138, oid)))
             try:
-                server = {"wrong-name": different_name, "tls12": legacy}.get(scenario, context)
+                server = legacy if scenario == "tls12" else rejected.get(scenario, context)
                 tls = server.wrap_socket(sock, server_side=True)
-            except ssl.SSLError:
+            except (ssl.SSLError, ConnectionResetError):
                 # The client can withhold its last handshake flight after it has
                 # checked the server certificate but before sending any bind.
-                assert scenario in ("untrusted", "wrong-leaf", "wrong-name")
+                assert scenario == "untrusted" or scenario in rejected
                 return
             with tls:
                 assert scenario != "untrusted"
@@ -524,8 +550,12 @@ def directory_bind(folder):
     run("pinned", accepted, ca="", peer=str(leaf))
     run("wrong-leaf", pinned, ca="", peer=str(ca))
     run("wrong-name", pinned, ca="", peer=str(wrong / "loopback.crt"))
+    run("rotated", pinned, ca="", peer=str(leaf))
+    for scenario in ("expired", "client-purpose", "wrong-usage"):
+        run(scenario, pinned, ca="", peer=str(home / (scenario + ".crt")))
     run("tls12", accepted, ca="", peer=str(leaf))
-    print(f"Local LDAP passed 21 sessions and {len(bad)} input checks")
+    run("pinned-verify", "ok", action="verify", ca="", peer=str(leaf))
+    print(f"Local LDAP passed 26 sessions and {len(bad)} input checks")
 
 
 def check(folder):

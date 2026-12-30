@@ -305,7 +305,7 @@ with tempfile.TemporaryDirectory() as td:
         "rustv": ["directory_auth.bind", "directory_auth.verify"], "other": []}
     assert functions["saml_sp"] == {
         "rustv": ["saml_sp.finish", "saml_sp.login", "saml_sp.logout", "saml_sp.metadata"], "other": []}
-    assert clients["native_adapters"] == ["directory_auth/peer.rv", "saml_sp/sign.rv"]
+    assert clients["native_adapters"] == ["saml_sp/sign.rv"]
     assert clients["resolved"] == clients["direct"] == {}
     assert not list((ROOT / "stdlib/service_clients").rglob("Cargo.*"))
     first = {"direct": {"a": ["lib"]}, "resolved": {"a": ["1"], "b": ["1"]}}

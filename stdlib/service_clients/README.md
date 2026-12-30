@@ -12,7 +12,7 @@ make check-service-clients
 build/clients-sdk/rustv1 build --sdk-only path/to/application -o application
 ```
 
-All five packages build from the regular host SDK with no additional Cargo downloads. The directory and SAML providers link against OpenSSL 3. The protocol checks also use the OpenSSL command line and Python's standard library. The separate host SDK lives in `build/clients-sdk`. Use the same Rust toolchain for SDK and application builds. Applications only need the imports they use. Build with `--sdk-only` to reject application Cargo imports. The prebuilt release kits do not include these clients.
+All five packages build from the regular host SDK with no additional Cargo downloads. Only SAML signatures require the additional OpenSSL 3 provider. The protocol checks also use the OpenSSL command line and Python's standard library. The separate host SDK lives in `build/clients-sdk`. Use the same Rust toolchain for SDK and application builds. Applications only need the imports they use. Build with `--sdk-only` to reject application Cargo imports. The prebuilt release kits do not include these clients.
 
 The packages are synchronous. Run network and expensive password operations on a worker where blocking would delay other tasks. The [client tests](../../tests/programs/service_clients/clients.rv) exercise every call. The [protocol tests](../../tests/sdk/service_clients.py) use temporary certificates, local processes and loopback sockets.
 
@@ -59,11 +59,12 @@ Decode verified claims into the application's own record and enforce issuer, sub
 
 Import `use sdk directory_auth;`. Supply a server endpoint with a port. Use `ldaps://` for implicit TLS or `ldap://` for required StartTLS. Supply empty strings for both trust paths to use the [SDK TLS trust roots](../../docs/api/net.md).
 When migrating a `ca` setting, supply one PEM certificate for the directory.
-It replaces the SDK roots. Use `peer` only with LDAPS on Unix and leave
-`ca` empty in that case. Supply the exact server certificate in PEM format.
-The native TLS adapter uses OpenSSL 3 to verify the name, purpose and
-certificate validity before checking the exact certificate. Use the
-server's DNS name or IP address from its subject alternative names.
+It replaces the SDK roots. Use `peer` only with LDAPS and leave `ca`
+empty in that case. Supply the exact server certificate in PEM format
+through a trusted channel. Use the server's DNS name or IP address from
+its subject alternative names. The [SDK checks the pin](../../docs/api/net.md#pin-one-server-certificate)
+and the certificate's validity and purpose on every connection. Replace
+the file when the server certificate changes, even if its key stays the same.
 
 - `verify(url, ca, peer)` completes the TLS handshake and returns true. It sends no credentials.
 - `bind(url, principal, password, login, attribute, base, ca, peer)` returns empty text for rejected credentials or an ambiguous profile. Connection and protocol failures return errors. A successful bind returns a JSON object with `fullname` and `email`. With an empty base both fields are empty and there is no search. Otherwise the client performs an escaped, single-attribute lookup of the login under the base DN and reads `cn` and `mail` from one matching entry. Select the attribute and base in trusted configuration.

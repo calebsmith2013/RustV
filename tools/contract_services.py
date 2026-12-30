@@ -16,7 +16,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CLIENTS = ("directory_auth", "jwt_hs256", "mail_smtp", "password_bcrypt", "saml_sp")
 # Additional source files must still fail the main inventory until measured.
 SOURCES = frozenset(f"stdlib/service_clients/{name}/lib.rv" for name in CLIENTS) | {
-    "stdlib/service_clients/directory_auth/peer.rv",
     "stdlib/service_clients/saml_sp/xml.rv",
     "stdlib/service_clients/saml_sp/signature.rv",
     "stdlib/service_clients/saml_sp/profile.rv",
@@ -27,9 +26,12 @@ SOURCES = frozenset(f"stdlib/service_clients/{name}/lib.rv" for name in CLIENTS)
 
 def inputs(root):
     """Include shared provider sources, build steps and executable checks in the proof."""
-    for part in ("openssl/tls", "openssl/stream", "openssl/crypto", "hash/crypto_keys", "net/socket_io"):
+    for part in ("openssl/crypto", "hash/crypto_keys", "net/net_host", "net/socket_io"):
         yield root / f"stdlib/modules/{part}.rv"
-    yield root / "core/net/trust_paths.rv"
+    yield root / "core/net/net_tls.rv"
+    yield root / "core/net/distrusted_spki.bin"
+    yield from (root / "core/net").glob("cert_*.rv")
+    yield from (root / "stdlib/tls_sessions").glob("session_*.rv")
     yield from (root / "tests/programs/service_clients").glob("*.rv")
     for file in ("tests/sdk/service_clients.py", "tests/sdk/service_provider.py", "tools/build_service_clients.py",
                  "tools/contract_services.py", "tools/contract_coverage.py", "bootstrap/native_package.rs"):

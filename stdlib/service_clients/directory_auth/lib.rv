@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // LDAPv3 simple authentication over verified TLS. Only successful binds
 // may issue a single equality search. Never return protocol diagnostics.
-use host;
 use std bytes as buf;
 use std encoding;
 use std fs;
@@ -20,21 +19,9 @@ const _LIMIT = 8388608;
 const _TLS_OID = "1.3.6.1.4.1.1466.20037";
 
 struct _Target(text address, text hostname, bool implicit);
-struct _Channel(net.Connection stream, option<host.Pinned> peer);
-struct _Window(bytes pending, int offset);
-struct _Response(int tag, bytes content, _Window rest);
+struct _Response(int tag, bytes content);
 struct _Field(int tag, bytes value, int next);
 json struct _Profile(text email, text fullname);
-
-// A directly trusted end entity still needs name, validity and purpose
-// verification. Only the TLS provider can check the live leaf against it.
-host fn pin(text hostname, bytes expected) -> result<host.Pinned>;
-// Advance the TLS handshake and return outgoing bytes and the completion flag.
-host fn handshake(host.Pinned session, bytes input) -> result<(bytes,bool)>;
-// Process incoming TLS records and return the resulting byte streams.
-host fn open_record(host.Pinned session, bytes input) -> result<(bytes,bytes)>;
-// Protect application bytes for transmission on the established session.
-host fn seal_record(host.Pinned session, bytes data) -> result<bytes>;
 
 // Only a DNS name or literal address belongs in the endpoint. Credentials,
 // base DN, filter, scope and extensions never come from an LDAP URL.
@@ -218,70 +205,22 @@ fn _wait(int deadline) -> result<int> {
     ok(deadline-now)
 }
 
-// Treat both timeout and clean transport EOF as incomplete messages.
-fn _wire(net.Connection stream, int deadline) -> result<bytes> {
-    let some(chunk) = net.tcp_read(stream,16384,_wait(deadline)?)? else { return err(_OFFLINE); };
-    if buf.len(chunk)==0 { return err(_OFFLINE); }
-    ok(chunk)
-}
-
-// The pinned provider uses the same socket and deadline as ordinary TLS.
-fn _pinned(net.Connection stream, host.Pinned session, int deadline) -> result<unit> {
-    let mut input = b"";
-    loop {
-        let (wire,done) = handshake(session,input)?;
-        if buf.len(wire)>0 { net.tcp_write(stream,wire,_wait(deadline)?)?; }
-        if done { return ok(()); }
-        input = _wire(stream,deadline)?;
-    }
-}
-
-// Flush any protocol traffic before waiting for another encrypted fragment.
-fn _record(net.Connection stream, host.Pinned session, int deadline) -> result<bytes> {
-    let mut input = b"";
-    loop {
-        let (data,wire) = open_record(session,input)?;
-        if buf.len(wire)>0 { net.tcp_write(stream,wire,_wait(deadline)?)?; }
-        if buf.len(data)>0 { return ok(data); }
-        input = _wire(stream,deadline)?;
-    }
-}
-
-// A decrypted record can span several messages. Keep its unread suffix for
-// the caller. Ordinary TLS has the same behavior in the SDK read cursor.
-fn _exact(_Channel channel, _Window previous, int count, int deadline) -> result<(bytes,_Window)> {
-    if count==0 { return ok((b"",previous)); }
-    let some(session) = channel.peer else {
-        let some(data) = net.tcp_read_exact(channel.stream,count,_wait(deadline)?)?
-            else { return err(_OFFLINE); };
-        if buf.len(data)!=count { return err(_OFFLINE); }
-        return ok((data,previous));
-    };
-    let mut pending = previous.pending;
-    let mut at = previous.offset;
-    let mut chunks = list<bytes>();
-    let mut needed = count;
-    while needed>0 {
-        if at==buf.len(pending) {
-            pending = _record(channel.stream,session,deadline)?;
-            at = 0;
-        }
-        let available = buf.len(pending)-at;
-        let n = if available>needed { needed } else { available };
-        push(chunks,pending[at..at+n]);
-        needed -= n;
-        at += n;
-    }
-    ok((buf.join(chunks,b""),_Window(pending,at)))
+// The SDK keeps all unread bytes, including the start of the next LDAP
+// message. A short read or a timeout cannot complete a BER field.
+fn _exact(net.Connection stream, int count, int deadline) -> result<bytes> {
+    if count==0 { return ok(b""); }
+    let some(data) = net.tcp_read_exact(stream,count,_wait(deadline)?)? else { return err(_OFFLINE); };
+    if buf.len(data)!=count { return err(_OFFLINE); }
+    ok(data)
 }
 
 // Check every message ID. Accept at most one trailing controls sequence,
 // and ignore controls because this client never requests any.
-fn _response(_Channel channel, _Window previous, int id, int deadline) -> result<_Response> {
-    let (header,first) = _exact(channel,previous,2,deadline)?;
+fn _response(net.Connection stream, int id, int deadline) -> result<_Response> {
+    let header = _exact(stream,2,deadline)?;
     if header[0]!=48 { return err(_OFFLINE); }
-    let (tail,second) = _exact(channel,first,_width(header[1])?,deadline)?;
-    let (data,rest) = _exact(channel,second,_length(header[1],tail)?,deadline)?;
+    let tail = _exact(stream,_width(header[1])?,deadline)?;
+    let data = _exact(stream,_length(header[1],tail)?,deadline)?;
     let number = _expect(data,0,2)?;
     if buf.len(number.value)!=1 || number.value[0]!=id { return err(_OFFLINE); }
     let operation = _take(data,number.next)?;
@@ -289,51 +228,30 @@ fn _response(_Channel channel, _Window previous, int id, int deadline) -> result
         let controls = _expect(data,operation.next,160)?;
         if controls.next!=buf.len(data) { return err(_OFFLINE); }
     }
-    ok(_Response(operation.tag,operation.value,rest))
-}
-
-// Send a complete request over exactly one channel, in order.
-fn _send(_Channel channel, bytes data, int deadline) -> result<unit> {
-    let some(session) = channel.peer else {
-        return net.tcp_write(channel.stream,data,_wait(deadline)?);
-    };
-    let mut at = 0;
-    while at<buf.len(data) {
-        let end = if buf.len(data)-at>16384 { at+16384 } else { buf.len(data) };
-        let wire = seal_record(session,data[at..end])?;
-        net.tcp_write(channel.stream,wire,_wait(deadline)?)?;
-        at = end;
-    }
-    ok(())
+    ok(_Response(operation.tag,operation.value))
 }
 
 // No bind data can be written until the StartTLS success and handshake.
 fn _upgrade(net.Connection stream, int deadline) -> result<unit> {
-    let plain = _Channel(stream,none());
     let request = _request(1,119,_field(128,encoding.bytes(_TLS_OID))?)?;
-    _send(plain,request,deadline)?;
-    let response = _response(plain,_Window(b"",0),1,deadline)?;
+    net.tcp_write(stream,request,_wait(deadline)?)?;
+    let response = _response(stream,1,deadline)?;
     if _result(response,120)?!=0 { return err(_OFFLINE); }
     ok(())
 }
 
 // Consume or close the plaintext stream on every path.
-fn _connect(text endpoint, text ca, text peer) -> result<_Channel> {
+fn _connect(text endpoint, text ca, text peer) -> result<net.Connection> {
     let server = _target(endpoint)?;
     let deadline = time.monotonic_ms()+_WAIT;
-    if peer!="" {
-        if ca!="" || !server.implicit { return err("Invalid directory trust settings"); }
+    let pinned = peer!="";
+    if pinned && (ca!="" || !server.implicit) { return err("Invalid directory trust settings"); }
+    let trust = if pinned {
         let ok(leaf) = _certificate(peer) else { return err(_PIN); };
-        let ok(session) = pin(server.hostname,leaf) else { return err(_PIN); };
-        let ok(stream) = net.tcp_connect(server.address,_wait(deadline)?) else { return err(_PIN); };
-        if is_err(_pinned(stream,session,deadline)) {
-            net.tcp_close(stream);
-            return err(_PIN);
-        }
-        return ok(_Channel(stream,some(session)));
-    }
-    let root = if ca=="" { none() } else { some(_certificate(ca)?) };
-    let ok(raw) = net.tcp_connect(server.address,_wait(deadline)?) else { return err(_OFFLINE); };
+        some(leaf)
+    } else if ca!="" { some(_certificate(ca)?) } else { none() };
+    let failure = if pinned { _PIN } else { _OFFLINE };
+    let ok(raw) = net.tcp_connect(server.address,_wait(deadline)?) else { return err(failure); };
     if !server.implicit && is_err(_upgrade(raw,deadline)) {
         net.tcp_close(raw);
         return err(_OFFLINE);
@@ -342,18 +260,17 @@ fn _connect(text endpoint, text ca, text peer) -> result<_Channel> {
         net.tcp_close(raw);
         return err("Directory connection timed out");
     };
-    let ok(stream) = net.tcp_start_tls(raw,server.hostname,root,remaining) else { return err(_OFFLINE); };
-    ok(_Channel(stream,none()))
+    let upgraded = if pinned {
+        net.tcp_start_tls_pinned(raw,server.hostname,option_unwrap_or(trust,b""),remaining)
+    } else { net.tcp_start_tls(raw,server.hostname,trust,remaining) };
+    let ok(stream) = upgraded else { return err(failure); };
+    ok(stream)
 }
 
-// Disconnect without returning transport diagnostics to callers.
-fn _close(_Channel channel) -> unit {
-    if let some(session) = channel.peer {
-        if let ok(wire) = seal_record(session,b"") {
-            let _ = net.tcp_write(channel.stream,wire,500);
-        }
-    }
-    net.tcp_close(channel.stream);
+// Send a best-effort close notification and release the shared socket.
+fn _close(net.Connection stream) -> unit {
+    let _ = net.tcp_finish(stream,500);
+    net.tcp_close(stream);
 }
 
 // Verify the server without sending any credentials, search or bind.
@@ -364,19 +281,18 @@ fn verify(text url, text ca, text peer) -> result<bool> {
 }
 
 // Emit an UnbindRequest after a completed operation. There is no response.
-fn _unbind(_Channel channel) -> unit {
-    let _ = _send(channel,b"\x30\x05\x02\x01\x04\x42\x00",time.monotonic_ms()+500);
+fn _unbind(net.Connection channel) -> unit {
+    let _ = net.tcp_write(channel,b"\x30\x05\x02\x01\x04\x42\x00",500);
 }
 
 // A profile is usable only after the directory completes the search and
 // exactly one entry was received. Never follow referrals with credentials.
-fn _search(_Channel channel, _Window previous, bytes request) -> result<text> {
+fn _search(net.Connection channel, bytes request) -> result<text> {
     let deadline = time.monotonic_ms()+_WAIT;
-    _send(channel,request,deadline)?;
-    let mut window = previous;
+    net.tcp_write(channel,request,_wait(deadline)?)?;
     let mut match_profile = none::<_Profile>();
     loop {
-        let message = _response(channel,window,3,deadline)?;
+        let message = _response(channel,3,deadline)?;
         if message.tag==101 {
             if _result(message,101)?!=0 { return err(_SEARCH); }
             let some(profile) = match_profile else { return ok(""); };
@@ -385,21 +301,20 @@ fn _search(_Channel channel, _Window previous, bytes request) -> result<text> {
         if message.tag!=100 { return err(_SEARCH); }
         if is_some(match_profile) { return ok(""); }
         match_profile = some(_profile(message.content)?);
-        window = message.rest;
     }
 }
 
 // Bind with LDAP version 3. Distinguish invalidCredentials from all
 // operational errors and keep both credential fields out of diagnostics.
-fn _bind(_Channel channel, bytes request, option<bytes> query) -> result<text> {
+fn _bind(net.Connection channel, bytes request, option<bytes> query) -> result<text> {
     let deadline = time.monotonic_ms()+_WAIT;
-    _send(channel,request,deadline)?;
-    let answer = _response(channel,_Window(b"",0),2,deadline)?;
+    net.tcp_write(channel,request,_wait(deadline)?)?;
+    let answer = _response(channel,2,deadline)?;
     let code = _result(answer,97)?;
     if code==49 { return ok(""); }
     if code!=0 { return err(_OFFLINE); }
     let some(search) = query else { return json.encode_record(_Profile("","")); };
-    let ok(profile) = _search(channel,answer.rest,search) else { return err(_SEARCH); };
+    let ok(profile) = _search(channel,search) else { return err(_SEARCH); };
     ok(profile)
 }
 

@@ -1152,7 +1152,7 @@ order and the original kit's digests. No new package features are selected.
 ### Opt-in host service clients
 
 [Service clients](../stdlib/service_clients/README.md) use the SDK's
-existing libraries plus two OpenSSL 3 adapters. `make sdk-service-clients`
+existing libraries plus one OpenSSL 3 adapter for SAML. `make sdk-service-clients`
 compiles the RustV sources and stages just those artifacts alongside a
 copy of the driver and base SDK. No independent Cargo lock is needed.
 See the [client ports](migration.md#optional-service-clients) for the

@@ -458,14 +458,14 @@ error. Keep `bootstrap/standard.api` identical when porting each client.
 
 `directory_auth` encodes LDAPv3 requests, binds and performs at most one
 profile search. Encode the equality assertion directly as BER so special
-characters in the supplied login remain data. A separate native RustV
-`peer.rv` reuses the service TLS provider for Unix end-entity trust.
-A trust anchor alone can accept a different certificate signed by the
-same authority. Compare the full verified leaf before exposing application
-data. `tests/sdk/service_clients.py` checks the distinction on loopback,
-including StartTLS, wrong message IDs and multi-record replies. Run
-`make check-service-clients`. The coverage inventory names this adapter
-separately from the provider bodies already measured in the service SDK.
+characters in the supplied login remain data. Use `net.tcp_start_tls_pinned` for
+an explicit LDAPS leaf and `net.tcp_start_tls` for issuer trust. Both
+paths share a deadline and `net.tcp_read_exact` keeps the unread suffix
+of a TLS record. The LDAP client has no native adapter or platform gate.
+`tests/sdk/service_clients.py` checks that a wrong pin, rotation with the
+same key, expired credentials and invalid certificate purposes never
+receive a bind. Run `make check-service-clients` for these checks plus
+StartTLS, wrong message IDs and multi-record replies.
 
 `mail_smtp` builds the envelope, MIME text, SMTP conversation and AUTH
 exchange in RustV. Only the post-TLS EHLO grants capabilities. Map the
