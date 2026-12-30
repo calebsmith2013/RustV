@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Decimal conversion for the full range of native JSON integers. The
+// largest unsigned 128-bit number needs 39 digits. Leave room for a sign.
+
+// Carry the remainder across two half-words so the dividend always
+// fits in an int, even when both input words are full.
+fn _div_decimal(int high, int low) -> (int,int,int) {
+    let upper = ((high%10)<<32) | (low>>32);
+    let lower = ((upper%10)<<32) | (low & 0xffffffff);
+    (high/10,((upper/10)<<32) | (lower/10),lower%10)
+}
+
+// Write backwards into a fixed array. Return the start of the used
+// suffix so the caller can borrow it without moving or counting digits.
+fn _integer_digits(mut int high, mut int low, bool negative) -> (array<u8,40>,int) {
+    let signed = negative && (high!=0 || low!=0);
+    let mut digits = array[0u8;40];
+    let mut at = 40;
+    while high!=0 {
+        let (next,rest,digit) = _div_decimal(high,low);
+        at -= 1;
+        digits[at] = option_unwrap_or(to_u8(48+digit),0u8);
+        high = next;
+        low = rest;
+    }
+    while low>=10 {
+        at -= 1;
+        digits[at] = option_unwrap_or(to_u8(48+low%10),0u8);
+        low /= 10;
+    }
+    at -= 1;
+    digits[at] = option_unwrap_or(to_u8(48+low),0u8);
+    if signed {
+        at -= 1;
+        digits[at] = 45u8;
+    }
+    (digits,at)
+}

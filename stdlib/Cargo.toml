@@ -1,6 +1,7 @@
 [workspace]
-# These SDK sources are independent repositories with their own lockfiles.
-exclude = ["lantern", "rustv-sdl"]
+# Keep independent engines and optional Serde dependencies out of
+# the default workspace build. The record profile selects the latter.
+exclude = ["lantern", "rustv-sdl", "integer_text"]
 members = ["modules", "audio", "audio_device", "aws_lc_driver", "byte_input", "pki_types", "secret_memory", "tls_compare", "once_value", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
 resolver = "2"
 
@@ -48,5 +49,7 @@ rustls-pki-types = { path = "pki_types" }
 zeroize = { path = "secret_memory" }
 # Share initialization adapters between the SDK and browser builds.
 once_cell = { path = "once_value" }
+# RustV supplies the integer formatter for the optional JSON host.
+itoa = { path = "integer_text" }
 # The TLS handshake uses the same byte comparison provider as the SDK.
 subtle = { path = "tls_compare" }

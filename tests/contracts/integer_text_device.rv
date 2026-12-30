@@ -1,0 +1,19 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+mod adapter { include!("itoa.rs"); }
+
+// Compare each supported integer width with the host, reusing one
+// buffer for short and long values and the minimum signed integers.
+pub async fn rv_integer_trial(int high, int low) -> result<(),text> {
+    let value = ((high as u128) << 64) | low as u128;
+    let mut buffer = adapter::Buffer::default();
+    macro_rules! check {
+        ($($t:ty),*) => {
+            $(for v in [<$t>::MIN, <$t>::MAX, value as $t, 0, 1] {
+                assert_eq!(buffer.format(v), v.to_string());
+            })*
+        };
+    }
+    check!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+    ok(())
+}

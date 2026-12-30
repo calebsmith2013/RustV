@@ -186,6 +186,9 @@ build/pki_names.rs: core/net/pki_names.rv core/url/url_address.rv build/rustv0 $
 build/pki_pem.rs: core/net/pki_pem.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)
 
+build/integer_digits.rs: core/json/integer_digits.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $<)
+
 build/input_cursor.rs: core/bytes/input_cursor.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)
 
@@ -323,6 +326,8 @@ build/subtle.rs: stdlib/tls_compare/lib.rv
 PACKAGE_ADAPTERS += build/subtle.rs
 build/once_cell.rs: stdlib/once_value/lib.rv
 PACKAGE_ADAPTERS += build/once_cell.rs
+build/itoa.rs: stdlib/integer_text/lib.rv
+PACKAGE_ADAPTERS += build/itoa.rs
 build/untrusted.rs: stdlib/byte_input/lib.rv
 PACKAGE_ADAPTERS += build/untrusted.rs
 build/aws-lc-sys.rs: stdlib/aws_lc_driver/lib.rv
@@ -742,6 +747,7 @@ SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs b
 SDK_SUPPORT += build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/sqlite_build.rs build/git_build.rs
 SDK_SUPPORT += build/aws_lc_build.rs build/aws_lc_errors.rs build/input_cursor.rs
+SDK_SUPPORT += build/integer_digits.rs
 SDK_SUPPORT += build/pki_names.rs build/pki_pem.rs
 SDK_INPUTS += build/sqlite3.c
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \

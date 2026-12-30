@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Compare the used suffix, including any sign, with known decimal text.
+fn expect_digits(int high, int low, bool negative, text want) -> unit {
+    let (digits,at) = _integer_digits(high,low,negative);
+    for i in at..40 {
+        test.equal(option_unwrap_or(to_int(digits[i]),0),text_byte_at(want,i-at));
+    }
+    test.equal(text_byte_at(want,40-at),256);
+}
+
+fn test_integer_digits() -> result<unit> {
+    trials(|n| {
+        let max = 0xffffffffffffffff;
+        expect_digits(0,0,true,"0");
+        expect_digits(0,n,false,int_text(n));
+        expect_digits(0,max-n,true,if n==max { "0" } else { "-"+int_text(max-n) });
+        expect_digits(1,0,false,"18446744073709551616");
+        expect_digits(0x8000000000000000,0,true,"-170141183460469231731687303715884105728");
+        expect_digits(max,max,false,"340282366920938463463374607431768211455");
+        test.equal(_div_decimal(5,0),(0,9223372036854775808,0));
+        ok(())
+    })
+}

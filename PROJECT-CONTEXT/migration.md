@@ -55,6 +55,15 @@ for these inputs. Only change a pin after reviewing the corresponding
 Rust reference independently. Run the six `rust_import*.py` commands
 in [the suite](../mk/check/suites.mk) for a focused check.
 
+## Optional JSON host
+
+The optional Serde host uses `core/json/integer_digits.rv` and
+`stdlib/integer_text/lib.rv` for decimal integers. Split a 128-bit
+magnitude into two RustV words. Carry across the lower word in halves
+to bound each dividend. Keep this dependency outside the default
+workspace. Direct record kits should contain neither Serde nor `itoa`.
+The standalone Gitbox client still pins its own formatter version.
+
 ## Native TLS provider
 
 `stdlib/once_value/lib.rv` supplies the hosted `once_cell` interfaces

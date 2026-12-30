@@ -231,6 +231,11 @@ toolchain. An earlier native build can hide a missing prerequisite.
 
 ## Check native record profiles
 
+Run `python3 tools/contracts.py stdlib.integer_digits stdlib.integer_text stdlib.json_serde --stage 2 --sdk-coverage`
+to check the decimal kernel, all native integer widths and Serde's
+JSON adapter. Run with direct records to exercise the test-only Cargo
+build using a frozen copy of the formatter.
+
 Run `make check-standalone-sdk` for native commands with no third-party
 runtime crates. `tests/sdk/standalone.py` starts with just the compiler,
 its two manifests and the four base libraries from `mk/standalone.mk`.

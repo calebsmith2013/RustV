@@ -1,0 +1,47 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native callers borrow a stack buffer until the next format call.
+#[allow(unused, nonstandard_style)]
+mod decimal {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/integer_digits.rs"));
+}
+
+#[derive(Clone, Copy)]
+pub struct Buffer {
+    [u8; 40] digits,
+}
+
+impl Buffer {
+    // No allocation or dynamic setup is needed.
+    pub const fn new() -> Self { Self { digits: [0; 40] } }
+
+    // Split a magnitude into RustV words and borrow its decimal suffix.
+    pub fn format<I: Integer>(&mut self, I value) -> &str {
+        let (number, negative) = value.parts();
+        let (digits, first) = decimal::rv__integer_digits((number >> 64) as u64, number as u64, negative);
+        self.digits = digits.0;
+        std::str::from_utf8(&self.digits[first as usize..]).expect("decimal ASCII")
+    }
+}
+
+impl Default for Buffer {
+    // Match a fresh output buffer.
+    fn default() -> Self { Self::new() }
+}
+
+pub trait Integer: Copy {
+    // Widen before taking the magnitude of a signed minimum.
+    fn parts(self) -> (u128, bool);
+}
+
+macro_rules! integers {
+    ($wide:ty, $convert:expr, $($t:ty),*) => {
+        $(impl Integer for $t {
+            // Widen without losing the top bit of an unsigned value.
+            fn parts(self) -> (u128, bool) { ($convert)(self as $wide) }
+        })*
+    };
+}
+
+integers!(u128, |v: u128| (v, false), u8, u16, u32, u64, u128, usize);
+integers!(i128, |v: i128| (v.unsigned_abs(), v < 0), i8, i16, i32, i64, i128, isize);

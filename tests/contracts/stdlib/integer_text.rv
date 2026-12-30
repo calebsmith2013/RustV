@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn integer_trial(int high, int low) -> result<unit>;
+
+fn test_integer_text() -> result<unit> {
+    trials(|n| {
+        test.equal(integer_trial(n,0),ok(()));
+        test.equal(integer_trial(0xffffffffffffffff-n,n),ok(()));
+        ok(())
+    })
+}

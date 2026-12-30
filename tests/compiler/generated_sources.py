@@ -208,6 +208,12 @@ def source_inputs():
                 leaf = "lib" if name == "rustls-pki-types" else name.removeprefix("pki_")
                 assert options == ("project", "lower")
                 assert sources == [ROOT / ("stdlib/pki_types/" + leaf + ".rv")]
+            if name == "integer_digits":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/json/integer_digits.rv"]
+            if name == "itoa":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/integer_text/lib.rv"]
             if name == "input_cursor":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/bytes/input_cursor.rv"]

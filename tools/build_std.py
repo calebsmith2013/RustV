@@ -97,11 +97,11 @@ saw_provider = False
 compiled = set()
 host = sdk_packages.HostLibraries(direct)
 binding_paths = {path: name for name, path in bindings.items()}
-# Cargo must resolve the TLS adapters to the same local implementations
+# Cargo must resolve these adapters to the same local implementations
 # that we ship and measure. A registry package with the same name is not
 # an equivalent input.
-tls_sources = {name.replace("-", "_"): root / sdk_packages.PACKAGE_SUPPORT[name]
-               for name in ("rustls-pki-types", "untrusted", "zeroize", "subtle", "once_cell")}
+local_sources = {name.replace("-", "_"): root / sdk_packages.PACKAGE_SUPPORT[name]
+               for name in ("rustls-pki-types", "untrusted", "zeroize", "subtle", "once_cell", "itoa")}
 for line in subprocess.check_output(command, text=True, env=env).splitlines():
     event = json.loads(line)
     if event["reason"] == "compiler-artifact":
@@ -113,8 +113,8 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
             if not (manifest.is_relative_to(root / "stdlib") or manifest == root / "native/Cargo.toml"):
                 raise RuntimeError(f"unexpected SDK dependency source: {manifest}")
         target = event["target"]["name"]
-        if target in tls_sources and manifest != tls_sources[target].with_name("Cargo.toml"):
-            raise RuntimeError(f"Cargo compiled an unexpected TLS adapter for {target}: {manifest}")
+        if target in local_sources and manifest != local_sources[target].with_name("Cargo.toml"):
+            raise RuntimeError(f"Cargo compiled an unexpected adapter for {target}: {manifest}")
         if event["target"]["name"] == "aws_lc_sys":
             if manifest != root / "stdlib/aws_lc_driver/Cargo.toml":
                 raise RuntimeError("Cargo compiled an unexpected AWS-LC adapter")
