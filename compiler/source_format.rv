@@ -258,3 +258,45 @@ fn format_document(text source, int count, fn(int) -> int start,
     }
     ok(out)
 }
+
+// Preserve native paths as indices. A non-UTF-8 path is never a flag.
+fn format_options(int count, fn(int) -> option<text> argument)
+                  -> result<(bool,bool,list<int>)> {
+    let mut check=false;
+    let mut stdout=false;
+    let mut paths=list<int>();
+    for i in 0..count {
+        let flag=option_unwrap_or(argument(i),"");
+        if flag=="--check" { check=true; }
+        else if flag=="--stdout" { stdout=true; }
+        else if text_byte_at(flag,0)==45 {
+            return err("usage: rustv fmt [--check | --stdout] [PROJECT | SOURCE...]");
+        } else { push(paths,i); }
+    }
+    ok((check,stdout,paths))
+}
+
+enum FormatOutput { Preview(text), Difference(int), Save(int,text,text) }
+
+// Plan every edit before the first write or check diagnostic. A bad
+// final source must leave all earlier files alone. The writer receives
+// the original bytes as well, to recheck them before replacement.
+fn format_files(bool check, bool stdout, int count,
+                fn(int) -> result<(text,text)> prepare,
+                mut fn(FormatOutput) -> result<unit> deliver) -> result<unit> {
+    if stdout && (check || count!=1) {
+        return err("fmt --stdout expects one source and no --check");
+    }
+    let mut edits=list<FormatOutput>();
+    for i in 0..count {
+        let (before,after)=prepare(i)?;
+        if stdout { return deliver(FormatOutput::Preview(after)); }
+        if before==after { continue; }
+        if check { push(edits,FormatOutput::Difference(i)); }
+        else { push(edits,FormatOutput::Save(i,before,after)); }
+    }
+    let changed=list_len(edits)>0;
+    for edit in edits { deliver(edit)?; }
+    if check && changed { return err("run rustv fmt to apply formatting"); }
+    ok(())
+}

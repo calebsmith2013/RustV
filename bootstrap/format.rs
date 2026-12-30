@@ -373,19 +373,32 @@ pub(super) fn save(path: &Path, original: &str, formatted: &str) -> Result<()> {
 }
 
 pub(super) fn run(args: &[OsString]) -> Result<()> {
-    let mut check = false;
-    let mut stdout = false;
-    let mut paths = vec![];
-    for arg in args {
-        match arg.to_str() {
-            Some("--check") => check = true,
-            Some("--stdout") => stdout = true,
-            Some(flag) if flag.starts_with('-') => {
-                return Err("usage: rustv fmt [--check | --stdout] [PROJECT | SOURCE...]".into())
+    #[cfg(rv_scanner)]
+    let (check, stdout, paths) = {
+        let (check, stdout, positions) = super::scanner::rv_format_options(
+            args.len() as u64, |i| args[i as usize].to_str().map(str::to_owned),
+        )?;
+        let paths: Vec<_> = positions.into_vec().into_iter()
+            .map(|i| args[i as usize].clone()).collect();
+        (check, stdout, paths)
+    };
+    #[cfg(not(rv_scanner))]
+    let (check, stdout, paths) = {
+        let mut check = false;
+        let mut stdout = false;
+        let mut paths = vec![];
+        for arg in args {
+            match arg.to_str() {
+                Some("--check") => check = true,
+                Some("--stdout") => stdout = true,
+                Some(flag) if flag.starts_with('-') => {
+                    return Err("usage: rustv fmt [--check | --stdout] [PROJECT | SOURCE...]".into())
+                }
+                _ => paths.push(arg.clone()),
             }
-            _ => paths.push(arg.clone()),
         }
-    }
+        (check, stdout, paths)
+    };
     let files: Vec<_> = if let Some(p) = workspace::resolve(&paths)? {
         let mut own = p.files[..p.owned].to_vec();
         own.extend(p.tests()?);
@@ -393,36 +406,59 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     } else {
         paths.into_iter().map(PathBuf::from).collect()
     };
-    if stdout && (check || files.len() != 1) {
-        return Err("fmt --stdout expects one source and no --check".into());
-    }
-    let mut edits = Vec::new();
-    for file in files {
+    let prepare = |file: &Path| -> Result<(String, String)> {
         if file.extension().is_none_or(|s| s != "rv")
             || !file.symlink_metadata().is_ok_and(|m| m.is_file())
         {
             return Err(format!("expected a regular .rv source: {}", file.display()));
         }
-        let before = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let before = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
         let after = format(&before).map_err(|e| format!("{}: {e}", file.display()))?;
-        if stdout {
-            print!("{after}");
-            return Ok(());
-        }
-        if before != after {
-            edits.push((file, before, after));
-        }
+        Ok((before, after))
+    };
+    #[cfg(rv_scanner)]
+    {
+        use super::scanner::{rv_format_files, rv_FormatOutput as Output};
+        rv_format_files(check, stdout, files.len() as u64, |i| prepare(&files[i as usize]), |action| {
+            match action {
+                Output::v_Preview(text) => print!("{text}"),
+                Output::v_Difference(i) => println!("Would format {}", files[i as usize].display()),
+                Output::v_Save(i, before, after) => {
+                    let file = &files[i as usize];
+                    save(file, &before, &after)?;
+                    println!("Formatted {}", file.display());
+                }
+            }
+            Ok(())
+        })
     }
-    for (file, before, after) in &edits {
-        if check {
-            println!("Would format {}", file.display());
-        } else {
-            save(file, before, after)?;
-            println!("Formatted {}", file.display());
+    #[cfg(not(rv_scanner))]
+    {
+        if stdout && (check || files.len() != 1) {
+            return Err("fmt --stdout expects one source and no --check".into());
         }
+        let mut edits = Vec::new();
+        for file in files {
+            let (before, after) = prepare(&file)?;
+            if stdout {
+                print!("{after}");
+                return Ok(());
+            }
+            if before != after {
+                edits.push((file, before, after));
+            }
+        }
+        for (file, before, after) in &edits {
+            if check {
+                println!("Would format {}", file.display());
+            } else {
+                save(file, before, after)?;
+                println!("Formatted {}", file.display());
+            }
+        }
+        if check && !edits.is_empty() {
+            return Err("run rustv fmt to apply formatting".into());
+        }
+        Ok(())
     }
-    if check && !edits.is_empty() {
-        return Err("run rustv fmt to apply formatting".into());
-    }
-    Ok(())
 }

@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory(prefix="RustV format ") as tmp:
     hidden = work / ".other.rv"
     hidden.write_text("not valid !!!")
     run("fmt", error="unclosed delimiter")
+    assert not run("fmt", "--check", main, nested, error="unclosed delimiter")
     assert main.read_text() == raw
     nested.write_text('fn test_text(){print("it\\\"s 🦀");}')
     assert run("fmt", "--check", error="run rustv fmt").count("Would format") == 3
@@ -79,5 +80,16 @@ with tempfile.TemporaryDirectory(prefix="RustV format ") as tmp:
     run("fmt", copy)
     run("fmt", "--check", copy)
     assert copy.read_text() == "fn add(int left,\n    int right) -> int {\n    return left +\n        right;\n}\n"
+    # Two inputs pointing to one file make the second snapshot stale.
+    # It must fail the same way as a file edited while formatting.
+    copy.write_text("fn changed(){return;}")
+    assert run("fmt", copy, copy, error="changed during formatting").count("Formatted") == 1
+    assert copy.read_text() == "fn changed() {\n    return;\n}\n"
+    if sys.platform.startswith("linux"):
+        native = work / os.fsdecode(b"-source-\xff.rv")
+        native.write_text("fn name(){}")
+        assert run("fmt", "--stdout", native) == "fn name() {}\n"
+        run("fmt", native)
+        assert native.read_text() == "fn name() {}\n"
     assert not list(work.glob(".rustv-*"))
     print(driver.name, "checked formatting, idempotence, comments, UTF-8, CRLF and package ownership")

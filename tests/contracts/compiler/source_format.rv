@@ -113,3 +113,45 @@ fn test_format_document() -> result<unit> {
         ok(())
     })
 }
+
+fn test_format_outputs() -> result<unit> {
+    trials(|n| {
+        let path="input"+int_text(n)+".rv";
+        let flags=[some("--check"),some(path),none(),some("--check"),some("--stdout")];
+        test.equal(format_options(5,|i| flags[i]),ok((true,true,[1,2])));
+        test.equal(format_options(1,|i| some("-unknown")),err("usage: rustv fmt [--check | --stdout] [PROJECT | SOURCE...]"));
+        let change=|i| ok((int_text(i),if i==1 { "1" } else { path }));
+        let mut rows=list<text>();
+        let misuse="fmt --stdout expects one source and no --check";
+        test.equal(format_files(true,true,1,change,|item| err("unexpected")),err(misuse));
+        test.equal(format_files(false,true,2,change,|item| err("unexpected")),err(misuse));
+        test.equal(format_files(false,true,1,change,|item| {
+            let FormatOutput::Preview(value)=item else { return err("expected preview"); };
+            push(rows,"show "+value);
+            ok(())
+        }),ok(()));
+        test.equal(format_files(true,false,3,change,|item| {
+            let FormatOutput::Difference(i)=item else { return err("expected difference"); };
+            push(rows,"check "+int_text(i));
+            ok(())
+        }),err("run rustv fmt to apply formatting"));
+        test.equal(format_files(false,false,3,change,|item| {
+            let FormatOutput::Save(i,original,replacement)=item else { return err("expected save"); };
+            test.equal(int_text(i),original);
+            test.equal(replacement,path);
+            push(rows,"save "+original);
+            ok(())
+        }),ok(()));
+        test.equal(rows,["show "+path,"check 0","check 2","save 0","save 2"]);
+        let mut writes=0;
+        test.equal(format_files(false,false,3,|i| {
+            if i==2 { return err("last source"); }
+            ok(("before","after"))
+        },|item| { writes+=1; ok(()) }),err("last source"));
+        test.equal(writes,0);
+        test.equal(format_files(true,false,3,|i| ok(("x","x")),|item| err("unchanged")),ok(()));
+        test.equal(format_files(false,false,4,change,|item| { writes+=1; err("changed on disk") }),err("changed on disk"));
+        test.equal(writes,1);
+        ok(())
+    })
+}
