@@ -136,3 +136,51 @@ fn test_hpke_schedule() -> result<unit> {
         ok(())
     })
 }
+
+// Wire lengths come from the negotiated group and direction. Exercise
+// valid and malformed headers without creating native secret keys.
+fn test_tls_groups() -> result<unit> {
+    trials(|n| {
+        let order=[0x11ec,0x11eb,0x11ed,24,29,23,0x0201,0x0202];
+        test.equal(_tls_groups(true),order);
+        test.equal(_tls_groups(false),[0x11ec,24,29,23]);
+        test.equal(_tls_group(0xffff),none());
+        let cases=[(29,25519,768,32,1184,1088),(23,256,768,65,1184,1088),(24,384,1024,97,1568,1568),
+                   (24,384,0,97,0,0),(29,25519,0,32,0,0),(23,256,0,65,0,0),
+                   (0,0,768,0,1184,1088),(0,0,1024,0,1568,1568)];
+        let i=n%8;
+        let (part,curve,kem,point,client,server)=cases[i];
+        let id=order[i];
+        let group=_TlsGroup(id,part,curve,kem,i==0);
+        test.equal(_tls_group(id),some(group));
+        test.equal(_tls_group_usable(group,0x0304),true);
+        test.equal(_tls_group_usable(group,0x0303),kem==0);
+        test.equal(_tls_group_usable(group,0x0302),false);
+        test.equal(_tls_selected(group,id),some(group));
+        test.equal(_tls_selected(group,0),none());
+        test.equal(_tls_selected(group,0xffff),none());
+        test.equal(_tls_selected(group,part),_tls_group(part));
+        for reply in [false,true] {
+            let width=if reply { server } else { client };
+            let size=point+width;
+            let start=if i==0 { width } else { 0 };
+            let expected=(start,point,if i==0 { 0 } else { point },width);
+            let prefix=|offset| if offset==start { 4 } else { 0 };
+            test.equal(_tls_share_layout(group,reply,size,prefix),some(expected));
+            for wrong in [0,draw(n,1)%size,size-1,size+1,0xffffffffffffffff] {
+                test.equal(_tls_share_layout(group,reply,wrong,prefix),none());
+            }
+            test.equal(is_some(_tls_share_layout(group,reply,size,|_| 2)),point<=32);
+        }
+        // Distinct marker values expose either a swap or a missing half.
+        let marker=|p| some(int_text(p));
+        let combine=|a: text,b: text| a+"/"+b;
+        let expected_value=if i==0 { "768/25519" } else if i<3 { int_text(curve)+"/"+int_text(kem) }
+                   else { int_text(curve+kem) };
+        test.equal(_tls_exchange(group,marker,marker,combine),some(expected_value));
+        let unavailable=|_: int| none::<text>();
+        test.equal(is_some(_tls_exchange(group,unavailable,marker,combine)),curve==0);
+        test.equal(is_some(_tls_exchange(group,marker,unavailable,combine)),kem==0);
+        ok(())
+    })
+}

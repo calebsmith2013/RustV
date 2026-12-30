@@ -1,0 +1,157 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep TLS negotiation and share layouts in core/net/tls_groups.rv.
+// The adapter owns the one-use native key handles and wipeable buffers.
+use super::{agreement as ec,kem,policy,rand::SystemRandom,Unspecified,Zeroizing};
+use std::{cell::Cell,sync::Arc};
+
+#[derive(Debug,Clone,Copy,PartialEq)]
+pub struct Group(policy::rv__TlsGroup);
+
+pub struct Offer {
+    group:Group,
+    public:Vec<u8>,
+    curve:Option<ec::EphemeralPrivateKey>,
+    private:Option<kem::DecapsulationKey>,
+}
+
+#[derive(Clone)]
+pub struct Secret(Arc<Zeroizing<Vec<u8>>>);
+
+#[derive(Clone)]
+pub struct Reply {
+    pub public:Vec<u8>,
+    pub secret:Secret,
+}
+
+impl Secret {
+    // Borrow only as long as the consuming key schedule needs the output.
+    pub fn secret_bytes(&self) -> &[u8] { &self.0 }
+}
+
+impl Reply {
+    // Reserve exactly the combined secret length before copying either half.
+    // Never use a growing Vec for intermediate shared secrets.
+    fn join(Self first,Self second) -> Self {
+        let a=first.secret.secret_bytes();
+        let b=second.secret.secret_bytes();
+        let mut value=Zeroizing::new(Vec::with_capacity(a.len()+b.len()));
+        value.extend_from_slice(a);
+        value.extend_from_slice(b);
+        let mut public=first.public;
+        public.extend_from_slice(&second.public);
+        Self{public,secret:Secret(Arc::new(value))}
+    }
+
+    // Wrap a native shared secret immediately, even if the other half
+    // of a hybrid exchange has yet to be checked.
+    fn new(Vec<u8> public,&[u8] value) -> Self {
+        Self{public,secret:Secret(Arc::new(Zeroizing::new(value.to_vec())))}
+    }
+}
+
+// Resolve provider parameters only for groups known to the RustV policy.
+fn curve(u64 id) -> Option<&'static ec::Algorithm> {
+    match id {
+        25519=>Some(&ec::X25519),256=>Some(&ec::ECDH_P256),384=>Some(&ec::ECDH_P384),
+        _=>None,
+    }
+}
+
+// No parameter set can be inferred from a peer-supplied length.
+fn algorithm(u64 bits) -> Option<&'static kem::Algorithm> {
+    match bits { 768=>Some(&kem::ML_KEM_768),1024=>Some(&kem::ML_KEM_1024),_=>None }
+}
+
+// Consume the private key whether agreement succeeds or fails.
+fn agree(u64 id,ec::EphemeralPrivateKey key,&[u8] peer,Vec<u8> public) -> Option<Reply> {
+    let point=ec::UnparsedPublicKey::new(curve(id)?,peer);
+    ec::agree_ephemeral(key,&point,Unspecified,|v|Ok(Reply::new(public,v))).ok()
+}
+
+// Preserve the order used in supported_groups and for the first key share.
+pub fn groups(bool all) -> Vec<Group> {
+    policy::rv__tls_groups(all).into_shared().iter()
+        .map(|id|Group::new(*id as u16).expect("configured TLS group")).collect()
+}
+
+impl Group {
+    // Reject unrecognized wire values before selecting any provider.
+    pub fn new(u16 id) -> Option<Self> {
+        policy::rv__tls_group(id as u64).map(Self)
+    }
+
+    // Keep wire values round-trippable independently of Rust enum layout.
+    pub fn id(self) -> u16 { self.0.p_id as u16 }
+
+    // Only groups valid for the negotiated version can be selected.
+    pub fn usable(self,u16 version) -> bool {
+        policy::rv__tls_group_usable(self.0,version as u64)
+    }
+
+    // Validate both slices before passing either to the provider.
+    fn split(self,bool reply,&[u8] wire) -> Result<(&[u8],&[u8]),Unspecified> {
+        let (a,n,b,m)=policy::rv__tls_share_layout(self.0,reply,wire.len() as u64,
+            |i|wire[i as usize] as u64).ok_or(Unspecified)?;
+        Ok((&wire[a as usize..(a+n) as usize],&wire[b as usize..(b+m) as usize]))
+    }
+
+    // Create the client's public offer. The handles never leave this module.
+    pub fn start(self) -> Result<Offer,Unspecified> {
+        let ecdh=Cell::new(None);
+        let private=Cell::new(None);
+        let public=policy::rv__tls_exchange(self.0,|id|{
+            let key=ec::EphemeralPrivateKey::generate(curve(id)?,&SystemRandom::new()).ok()?;
+            let bytes=key.compute_public_key().ok()?.as_ref().to_vec();
+            ecdh.set(Some(key));
+            Some(bytes)
+        },|bits|{
+            let key=kem::DecapsulationKey::generate(algorithm(bits)?).ok()?;
+            let bytes=key.encapsulation_key().ok()?.key_bytes().ok()?.as_ref().to_vec();
+            private.set(Some(key));
+            Some(bytes)
+        },|mut a,b|{ a.extend_from_slice(&b);a }).ok_or(Unspecified)?;
+        Ok(Offer{group:self,public,curve:ecdh.into_inner(),private:private.into_inner()})
+    }
+
+    // Respond to a client offer for the selected group.
+    pub fn accept(self,&[u8] peer) -> Result<Reply,Unspecified> {
+        let (point,input)=self.split(false,peer)?;
+        policy::rv__tls_exchange(self.0,|id|{
+            let key=ec::EphemeralPrivateKey::generate(curve(id)?,&SystemRandom::new()).ok()?;
+            let public=key.compute_public_key().ok()?.as_ref().to_vec();
+            agree(id,key,point,public)
+        },|bits|{
+            let key=kem::EncapsulationKey::new(algorithm(bits)?,input).ok()?;
+            let (reply,value)=key.encapsulate().ok()?;
+            Some(Reply::new(reply.as_ref().to_vec(),value.as_ref()))
+        },Reply::join).ok_or(Unspecified)
+    }
+}
+
+impl Offer {
+    // Borrow only the public share for encoding into ClientHello.
+    pub fn public(&self) -> &[u8] { &self.public }
+
+    // A hybrid may supply a second, conventional share in the same hello.
+    pub fn component(&self) -> Option<(u16,&[u8])> {
+        let id=self.group.0.p_classical as u16;
+        if id==0 || id==self.group.id() { return None; }
+        Some((id,self.group.split(false,&self.public).ok()?.0))
+    }
+
+    // The caller must also check that the selected id was advertised.
+    // Consuming the offer prevents completing both shares with one key.
+    pub fn complete(self,u16 selected,&[u8] peer) -> Result<Secret,Unspecified> {
+        let group=Group(policy::rv__tls_selected(self.group.0,selected as u64).ok_or(Unspecified)?);
+        let (point,reply)=group.split(true,peer)?;
+        let ecdh=Cell::new(self.curve);
+        let private=Cell::new(self.private);
+        let answer=policy::rv__tls_exchange(group.0,
+            |id|agree(id,ecdh.take()?,point,Vec::new()),|_|{
+                let value=private.take()?.decapsulate(kem::Ciphertext::from(reply)).ok()?;
+                Some(Reply::new(Vec::new(),value.as_ref()))
+            },Reply::join).ok_or(Unspecified)?;
+        Ok(answer.secret)
+    }
+}

@@ -291,6 +291,8 @@ The provider check also exchanges 257 messages in each direction per
 HPKE suite across the RustV and Rustls implementations. The trial adapter
 covers one-shot calls, input validation and authentication failures
 independently of the external TLS package.
+The same provider check pairs the local client and server with Rustls
+over all eight groups and each hybrid's separate ECDHE component.
 
 Run `make check-task-host` for the host and task pool integration tests.
 Run `python3 tools/contracts.py stdlib.shared_dispatch stdlib.shared_signals stdlib.shared_stream stdlib.shared_runtime --stage 2 --sdk-coverage`

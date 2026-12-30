@@ -129,6 +129,43 @@ fn interoperate() {
     }
 }
 
+// Compare the negotiated wire ids and both directions of every exchange.
+// Never put a shared secret into an assertion's diagnostic output.
+fn exchange_groups() {
+    use ::aws_lc_rs::kx;
+    let groups=kx::groups(true);
+    assert_eq!(groups.len(),ALL_KX_GROUPS.len());
+    for (all,peers) in [(true,ALL_KX_GROUPS),(false,aws_lc_rs::DEFAULT_KX_GROUPS)] {
+        let ids=kx::groups(all).iter().map(|g|g.id()).collect::<Vec<_>>();
+        assert_eq!(ids,peers.iter().map(|g|u16::from(g.name())).collect::<Vec<_>>());
+    }
+    for (group,peer) in groups.iter().zip(ALL_KX_GROUPS) {
+        for version in [rustls::ProtocolVersion::TLSv1_2,rustls::ProtocolVersion::TLSv1_3] {
+            assert_eq!(group.usable(u16::from(version)),peer.usable_for_version(version));
+        }
+        let first=group.start().unwrap();
+        let second=peer.start_and_complete(first.public()).unwrap();
+        let value=first.complete(group.id(),&second.pub_key).unwrap();
+        assert!(value.secret_bytes()==second.secret.secret_bytes());
+        let first=peer.start().unwrap();
+        let second=group.accept(first.pub_key()).unwrap();
+        let value=first.complete(&second.public).unwrap();
+        assert!(value.secret_bytes()==second.secret.secret_bytes());
+        let first=group.start().unwrap();
+        let other=peer.start().unwrap();
+        assert_eq!(first.component().map(|p|p.0),other.hybrid_component().map(|p|u16::from(p.0)));
+        if let Some((id,point))=first.component() {
+            let fallback=ALL_KX_GROUPS.iter().find(|p|u16::from(p.name())==id).unwrap();
+            let second=fallback.start_and_complete(point).unwrap();
+            let value=first.complete(id,&second.pub_key).unwrap();
+            assert!(value.secret_bytes()==second.secret.secret_bytes());
+            let second=kx::Group::new(id).unwrap().accept(other.hybrid_component().unwrap().1).unwrap();
+            let value=other.complete_hybrid_component(&second.public).unwrap();
+            assert!(value.secret_bytes()==second.secret.secret_bytes());
+        }
+    }
+}
+
 // The peer helper creates a local CA and independent RSA and ECDSA identities.
 fn main() {
     let ca = std::fs::read("ca.der").unwrap();
@@ -138,6 +175,7 @@ fn main() {
         assert_eq!(handshakes(&ca,&cert,&key,kind),66);
     }
     hpke();
+    exchange_groups();
     interoperate();
-    println!("132 TLS handshakes, 12 HPKE suites and 6168 cross-provider messages passed");
+    println!("132 TLS handshakes, 8 exchange groups, 12 HPKE suites and 6168 cross-provider messages passed");
 }

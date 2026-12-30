@@ -249,7 +249,7 @@ for suite_name, required in {
                            "tests/contracts/stdlib/certs/peer.der", "tests/contracts/stdlib/certs/issuer.der",
                            "tests/contracts/stdlib/certs/revoked.der"},
     "stdlib.tls_provider": {"tests/contracts/tls_provider_fixture.rv", "tests/contracts/tls_provider_device.rv",
-                            "core/net/tls_material.rv", "core/net/hpke_schedule.rv",
+                            "core/net/tls_material.rv", "core/net/hpke_schedule.rv", "core/net/tls_groups.rv",
                             "tests/contracts/tls_records.rv", "tests/contracts/tls_signers.rv",
                             *contracts.contract_adapters.SOURCES["stdlib.tls_provider"].values()},
     "stdlib.tls_compare": {"tests/contracts/tls_compare_fixture.rv", "tests/contracts/tls_compare_device.rv",
@@ -525,7 +525,7 @@ assert "cert_policy.rs" in contract_coverage.STANDALONE_OUTPUTS
 for target, source in contracts.contract_adapters.SOURCES["stdlib.certificate_checks"].items():
     assert outputs[target] == [source]
     assert target in contract_coverage.STANDALONE_OUTPUTS
-assert outputs["tls_material.rs"] == ["core/net/tls_material.rv", "core/net/hpke_schedule.rv"]
+assert outputs["tls_material.rs"] == ["core/net/tls_material.rv", "core/net/hpke_schedule.rv", "core/net/tls_groups.rv"]
 assert "tls_material.rs" in contract_coverage.STANDALONE_OUTPUTS
 for target, source in contracts.contract_adapters.SOURCES["stdlib.tls_provider"].items():
     assert outputs[target] == [source]

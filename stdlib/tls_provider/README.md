@@ -18,8 +18,15 @@ provider and makes no FIPS validation claim.
 | Records and QUIC | [AEAD](provider_aead.rv), [header protection](provider_quic.rv) |
 | Session tickets | [IV](provider_iv.rv), [cipher](provider_cipher.rv) |
 | Key exchange and HPKE | [Handle lifetime](provider_keys.rv), [agreement](provider_agreement.rv), [curves](provider_curves.rv), [encoding](provider_encoding.rv), [ML-KEM](provider_kem.rv) |
+| TLS key shares | [Group policy and wire format](../../core/net/tls_groups.rv), [one-use key handles](provider_groups.rv) |
 | Base-mode HPKE | [Profiles](provider_hpke.rv), [schedule](../../core/net/hpke_schedule.rv), [secret handles](provider_hpke_schedule.rv), [message contexts](provider_hpke_context.rv) |
 | Certificates and handshake signatures | [Key selection](provider_signature.rv), [RSA](provider_rsa.rv), [signing and verification](provider_signed.rv) |
+
+The [named groups](https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml)
+include P-256, P-384, X25519, ML-KEM-768, ML-KEM-1024 and their
+three TLS hybrids. A client can advertise a hybrid's classical share
+separately. Both choices consume the same offer. The handshake must
+verify that the server selected an advertised group.
 
 The [RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html) base-mode
 interface supports P-256, P-384, P-521 and X25519 with AES-128-GCM,

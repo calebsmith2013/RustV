@@ -256,6 +256,11 @@ the KEM and suite prefixes separate. `provider_hpke_schedule.rv` passes
 borrowed inputs and shared, wipeable handles to this generic code.
 The local schedule and upstream TLS package currently coexist for
 interoperability checks. Keep the reference tests when changing providers.
+The provider's `kx` API delegates the group list, version checks,
+component selection, lengths and ordering to `core/net/tls_groups.rv`.
+X25519MLKEM768 sends the KEM first. The two NIST hybrids use the
+opposite order. Group choice still needs the handshake's advertised
+list and retry checks. The current handshake uses Rustls.
 The source pin is in `tools/repack_aws_lc.py`. To reproduce the native
 archive see `stdlib/vendor/README.md`. The archive keeps the generated
 universal ABI and x64 Windows objects paired with the prefixed C sources.

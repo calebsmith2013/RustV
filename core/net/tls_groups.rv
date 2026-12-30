@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// TLS NamedGroup ids identify entire exchanges. A hybrid's classical
+// component can also be offered on its own in the same ClientHello.
+copy struct _TlsGroup(int id, int classical, int curve, int kem, bool kem_first);
+
+// Provider parameter sizes are distinct from the IANA code points.
+fn _tls_group(int id) -> option<_TlsGroup> {
+    let (classical,curve,kem) = match id {
+        0x0017 { (23,256,0) }
+        0x0018 { (24,384,0) }
+        0x001d { (29,25519,0) }
+        0x0201 { (0,0,768) }
+        0x0202 { (0,0,1024) }
+        0x11eb { (23,256,768) }
+        0x11ec { (29,25519,768) }
+        0x11ed { (24,384,1024) }
+        _ { return none(); }
+    };
+    some(_TlsGroup(id,classical,curve,kem,id==0x11ec))
+}
+
+// The default offer keeps X25519MLKEM768 first. Standalone ML-KEM and
+// the two NIST hybrids require an explicit choice by the application.
+fn _tls_groups(bool all) -> list<int> {
+    if all { return [0x11ec,0x11eb,0x11ed,24,29,23,0x0201,0x0202]; }
+    [0x11ec,24,29,23]
+}
+
+// TLS 1.2 uses only the conventional ECDHE groups.
+fn _tls_group_usable(_TlsGroup group, int version) -> bool {
+    version==0x0304 || version==0x0303 && group.kem==0
+}
+
+// Return the classical offset and width followed by the KEM offset and
+// width. Check the entire message before calling either native operation.
+// P-256 and P-384 take an uncompressed point, including their hybrids.
+fn _tls_share_layout(_TlsGroup group, bool reply, int size, fn(int) -> int at)
+        -> option<(int,int,int,int)> {
+    let width=_tls_curve_bytes(group.curve);
+    let point=if width==0 || group.curve==25519 { width } else { width*2+1 };
+    let kem=_tls_kem_width(group.kem,reply);
+    if size!=point+kem { return none(); }
+    let start=if group.kem_first { kem } else { 0 };
+    if point!=0 && !_tls_point(group.curve,point,at(start),false) { return none(); }
+    some((start,point,if group.kem_first { 0 } else { point },kem))
+}
+
+// Client offers, server replies and shared secrets all use the same order.
+// The generic values are opaque provider handles. Failure of either
+// operation ends the exchange, even if a component could work alone.
+fn _tls_exchange<T>(_TlsGroup group, fn(int) -> option<T> curve, fn(int) -> option<T> kem,
+                    fn(T,T) -> T combine) -> option<T> {
+    if group.curve==0 { return kem(group.kem); }
+    let ec=curve(group.curve)?;
+    if group.kem==0 { return some(ec); }
+    let pq=kem(group.kem)?;
+    if group.kem_first { return some(combine(pq,ec)); }
+    some(combine(ec,pq))
+}
+
+// An independently selected classical key share reuses the client's
+// one-use agreement key. It cannot complete a different curve or KEM.
+fn _tls_selected(_TlsGroup offered, int selected) -> option<_TlsGroup> {
+    if selected==offered.id { return some(offered); }
+    if selected!=0 && selected==offered.classical { return _tls_group(selected); }
+    none()
+}

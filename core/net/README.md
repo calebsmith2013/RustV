@@ -19,6 +19,9 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 [`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`tls_material.rv`](tls_material.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
+[TLS group selection](tls_groups.rv) checks the lengths and ordering of
+both components of a hybrid key share before calling the provider.
+
 The [HPKE schedule](hpke_schedule.rv) coordinates the
 [TLS provider](../../stdlib/tls_provider/README.md) with opaque secret handles.
 

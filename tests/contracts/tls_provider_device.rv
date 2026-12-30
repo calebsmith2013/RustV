@@ -117,12 +117,41 @@ fn hpke_roundtrip(&[u8] data,usize index) {
     assert!(suite.setup_opener(&invalid,b"test",&private).is_err());
 }
 
+// Check both role APIs, explicit hybrid selection and wrong-size shares.
+// Rejected offers cannot be retried with another group.
+fn group_roundtrip(usize index) {
+    let groups=kx::groups(true);
+    assert_eq!(groups.len(),8);
+    let group=groups[index%8];
+    let id=group.id();
+    assert_eq!(kx::Group::new(id),Some(group));
+    assert!(kx::Group::new(0xffff).is_none());
+    assert!(group.usable(0x0304));
+    let offer=group.start().unwrap();
+    let wire=offer.public();
+    assert!(group.accept(&wire[1..]).is_err());
+    let reply=group.accept(wire).unwrap();
+    let value=offer.complete(id,&reply.public).unwrap();
+    assert!(value.secret_bytes()==reply.secret.secret_bytes());
+    assert!(group.start().unwrap().complete(id,&reply.public[1..]).is_err());
+    assert!(group.start().unwrap().complete(0,&reply.public).is_err());
+    let offer=group.start().unwrap();
+    if let Some((classical,point))=offer.component() {
+        let single=kx::Group::new(classical).unwrap();
+        assert!(single.usable(0x0303));
+        let reply=single.accept(point).unwrap();
+        let value=offer.complete(classical,&reply.public).unwrap();
+        assert!(value.secret_bytes()==reply.secret.secret_bytes());
+    }
+}
+
 // Keep the expensive key creation separate from input-dependent verification.
 pub async fn rv_provider_trial(int n) -> result<(),text> {
     let index = n as usize;
     let bytes:Vec<u8> = (0..index%503).map(|i| (i^index) as u8).collect();
     material(&bytes,index);
     exchange(index);
+    group_roundtrip(index);
     hpke_roundtrip(&bytes,index);
     records(&bytes,index);
     signatures(&bytes,index);
