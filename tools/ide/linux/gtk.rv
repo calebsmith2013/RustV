@@ -352,6 +352,7 @@ unsafe extern "C" {
 
 #[link(name="libgtksourceview-4.so.0", kind="dylib", modifiers="+verbatim")]
 unsafe extern "C" {
+    pub fn gtk_source_buffer_ensure_highlight(buffer: Obj, start: *const Iter, end: *const Iter);
     pub fn gtk_source_buffer_iter_has_context_class(buffer: Obj, pos: *const Iter, name: Str) -> i32;
     pub fn gtk_source_search_settings_new() -> Obj;
     pub fn gtk_source_search_settings_set_search_text(settings: Obj, value: Str);

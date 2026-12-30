@@ -11,6 +11,11 @@ fn test_language_coordinates() -> result<unit> {
         test.equal(point.character,units);
         test.equal(source_offset(source,point)?,col+7);
     }
+    test.equal(caret_byte("abc",3),some(3));
+    test.equal(caret_byte("abc",4),none());
+    test.equal(caret_byte("x🌙y",2),some(5));
+    test.equal(caret_byte("x🌙y",4),none());
+    test.expect(is_err(line_position("🌙",2,2)),"caret beyond the line");
     test.equal(source_offset(source,Point(2,0))?,text.char_count(source));
     test.expect(is_err(source_offset(source,Point(1,1))),"inside surrogate pair");
     test.expect(is_err(source_offset(source,Point(3,0))),"outside buffer");
@@ -33,7 +38,7 @@ fn test_completion_with_import() -> result<unit> {
     let source = "text.trail";
     let word = current_word(source,7)?;
     test.equal(word.prefix,"tr");
-    let items = completion_items(data,word)?;
+    let items = completion_items(data,word.prefix)?;
     test.equal(list_len(items),1);
     let edited = complete_word(source,word,items[0])?;
     test.equal(edited.updated,"use std text;\ntext.trim");
@@ -41,7 +46,39 @@ fn test_completion_with_import() -> result<unit> {
     ok(())
 }
 
+fn test_core_function_suggestions() -> result<unit> {
+    let items=completion_items(json.parse("["+
+        "{\"label\":\"int\",\"kind\":25},"+
+        "{\"label\":\"map\",\"kind\":3,\"detail\":\"map() -> map<K, V>\"},"+
+        "{\"label\":\"int_text\",\"kind\":3,\"detail\":\"int_text(int value) -> text\"},"+
+        "{\"label\":\"parse_int\",\"kind\":3,\"detail\":\"parse_int(text value) -> result<int>\"},"+
+        "{\"label\":\"to_int\",\"kind\":3,\"detail\":\"to_int(T value) -> option<int>\"},"+
+        "{\"label\":\"int_shadow\",\"kind\":3,\"detail\":\"fn int_shadow()\"},"+
+        "{\"label\":\"int_alias\",\"kind\":3,\"detail\":\"int_alias()\",\"insertText\":\"other\"},"+
+        "{\"label\":\"map_get\",\"kind\":3,\"detail\":\"map_get(map<K, V> items, K key) -> option<V>\"}]")?,"")?;
+    test.equal([for item in core_candidates(items,"int") { item.label }],["parse_int","to_int","int_text"]);
+    test.equal([for item in core_candidates(items,"map") { item.label }],["map_get"]);
+    let mut local=items;
+    local[0].kind=6;
+    test.equal(list_len(core_candidates(local,"int")),0);
+    test.equal(completion_match("int_text","te","int"),some(4));
+    test.equal(completion_match("int_text","te",""),none());
+    test.equal(completion_match("parse_int","pa","int"),some(0));
+    test.equal(completion_match("parse_int","at","int"),none());
+    for code in ["int.","🌙 let dog = int.te","convert(int.pa"] {
+        let word=current_word(code,text.char_count(code))?;
+        test.equal(core_receiver(code,word),"int");
+    }
+    for code in ["paint.","code.int.","other. int.","let x: int.","int::","3.","text.","list[0]."] {
+        let word=current_word(code,text.char_count(code))?;
+        test.equal(core_receiver(code,word),"");
+    }
+    ok(())
+}
+
 fn test_typing_during_completion() -> result<unit> {
+    let unicode=current_word("🦊éwide_34末",6)?;
+    test.equal((unicode.prefix,unicode.start,unicode.end),("wide",2,9));
     let source="🌙 text. + n";
     test.expect(member_dot(source,7),"member receiver");
     test.expect(member_dot("r2.",3),"receiver may end in a digit");

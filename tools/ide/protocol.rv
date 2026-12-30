@@ -35,9 +35,14 @@ fn member_from_uri(Project p, text uri) -> option<text> {
 
 fn position(text source, int line, int col) -> result<Point> {
     let rows = text_split(source,"\n");
-    if line>=list_len(rows) || col>text.char_count(rows[line]) { return err("Position outside the source."); }
+    if line>=list_len(rows) { return err("Position outside the source."); }
+    line_position(rows[line],line,col)
+}
+
+fn line_position(text row, int line, int col) -> result<Point> {
+    if col>text.char_count(row) { return err("Position outside the source."); }
     let mut units = col;
-    for scalar in text.iter_codepoints(text.take_chars(rows[line],col)) {
+    for scalar in text.iter_codepoints(text.take_chars(row,col)) {
         if scalar>65535 { units+=1; }
     }
     ok(Point(line,units))
@@ -69,19 +74,25 @@ fn identifier_part(int c) -> bool {
     (c>=65 && c<=90) || (c>=97 && c<=122) || (c>=48 && c<=57) || c==95
 }
 
+fn caret_byte(text source, int offset) -> option<int> {
+    if offset>text.byte_len(source) { return none(); }
+    if text.char_count(source)==text.byte_len(source) { return some(offset); }
+    text.char_offset(source,offset)
+}
+
 fn current_word(text source, int offset) -> result<Word> {
-    let parts = option_ok_or(text.split_at_char(source,offset),"Invalid completion offset.")?;
-    let mut length = 0;
-    for c in text.iter_codepoints(parts.first) {
-        if identifier_part(c) { length+=1; } else { length=0; }
+    let caret=option_ok_or(caret_byte(source,offset),"Invalid completion offset.")?;
+    // Identifier bytes are ASCII. Only walk the adjacent name and keep
+    // GTK offsets in characters, even after non-BMP text on the same line.
+    let mut start=caret;
+    while start>0 {
+        let at=start-1;
+        if !identifier_part(text_byte_at(source,at)) { break; }
+        start=at;
     }
-    let mut end = offset;
-    for c in text.iter_codepoints(parts.second) {
-        if !identifier_part(c) { break; }
-        end+=1;
-    }
-    let start = offset-length;
-    ok(Word(text.drop_chars(parts.first,start),start,end))
+    let mut end=caret;
+    while end<text.byte_len(source) && identifier_part(text_byte_at(source,end)) { end+=1; }
+    ok(Word(source[start..caret],offset-(caret-start),offset+(end-caret)))
 }
 
 fn complete_word(text source, Word word, Completion item) -> result<Edit> {
@@ -107,22 +118,68 @@ fn jint(json.Value value, text key) -> option<int> {
     json.int(json.pointer(value,key)?)
 }
 
-fn completion_items(json.Value response, Word word) -> result<list<Completion>> {
+fn completion_text(json.Value item, text key) -> option<text> { json.text(json.get(item,key)?) }
+
+fn completion_items(json.Value response, text typed) -> result<list<Completion>> {
     let mut items = list<Completion>();
+    let prefix=text.ascii_lower(typed);
     for record in json.array(response)? {
-        let some(label) = jtext(record,"/label") else { continue; };
-        if !text.starts_with(text.ascii_lower(label),text.ascii_lower(word.prefix)) { continue; }
-        let detail = option_unwrap_or(jtext(record,"/detail"),"");
-        let insert = option_unwrap_or(jtext(record,"/insertText"),label);
+        let some(label) = completion_text(record,"label") else { continue; };
+        if prefix!="" && !text.starts_with(text.ascii_lower(label),prefix) { continue; }
+        let detail = option_unwrap_or(completion_text(record,"detail"),"");
+        let insert = option_unwrap_or(completion_text(record,"insertText"),label);
         let mut imports = list<Replacement>();
         if let some(extra) = json.get(record,"additionalTextEdits") {
             imports = json.from_value(extra)?;
         }
-        let kind=option_unwrap_or(jint(record,"/kind"),0);
-        let summary=option_unwrap_or(jtext(record,"/documentation"),"");
+        let kind=if let some(raw)=json.get(record,"kind") { option_unwrap_or(json.int(raw),0) } else { 0 };
+        let summary=option_unwrap_or(completion_text(record,"documentation"),"");
         push(items,Completion(label,detail,insert,imports,kind,summary));
     }
     ok(items)
+}
+
+// int. is a common way to look for a conversion. RustV spells these
+// as parse_int, to_int and int_text. Only consider a bare type in an
+// expression, and only after the server found no real members.
+fn core_receiver(text source, Word word) -> text {
+    if word.start<2 { return ""; }
+    let before=text.take_chars(source,word.start);
+    if !text.ends_with(before,".") { return ""; }
+    let ok(owner)=current_word(before,word.start-1) else { return ""; };
+    if !list_contains(["int","i64","u8","u16","u32","i8","i16","i32","f32","bool","list","map","set","array","path"],owner.prefix) {
+        return "";
+    }
+    let left=text.trim_end(text.take_chars(before,owner.start));
+    if text.ends_with(left,".") || text.ends_with(left,":") || text.ends_with(left,"->") { return ""; }
+    owner.prefix
+}
+
+// Use the server's scope at the start of the expression. An identifier
+// such as int may itself denote a local binding. A constructor like map
+// carries its core signature instead of kind 25 (type). Local functions
+// start with "fn " and must not be offered as SDK conversions.
+fn core_candidates(list<Completion> scope, text owner) -> list<Completion> {
+    let mut visible=false;
+    let mut conversions=list<Completion>();
+    let mut functions=list<Completion>();
+    for item in scope {
+        let core=item.kind==3 && item.label==item.insert && list_len(item.imports)==0 &&
+            text.starts_with(item.detail,item.label+"(");
+        if item.label==owner { visible=item.kind==25 || core; }
+        if !core { continue; }
+        if item.label=="parse_"+owner || item.label=="to_"+owner { push(conversions,item); }
+        if text.starts_with(item.label,owner+"_") { push(functions,item); }
+    }
+    if !visible { return []; }
+    list_extend(conversions,functions);
+    conversions
+}
+
+fn completion_match(text label, text prefix, text owner) -> option<int> {
+    if prefix=="" || text.starts_with(text.ascii_lower(label),prefix) { return some(0); }
+    if owner!="" && text.starts_with(label,owner+"_"+prefix) { return some(text.byte_len(owner)+1); }
+    none()
 }
 
 // A completion can arrive while the user keeps typing. Only the
@@ -130,9 +187,15 @@ fn completion_items(json.Value response, Word word) -> result<list<Completion>> 
 // and any import positions returned with the original response.
 fn continued_word(text snapshot, int initial, text source, int offset) -> option<Word> {
     if offset<initial { return none(); }
-    let some(old)=text.split_at_char(snapshot,initial) else { return none(); };
-    let some(now)=text.split_at_char(source,offset) else { return none(); };
-    if !text.starts_with(now.first,old.first) || now.second!=old.second { return none(); }
+    if offset==initial {
+        if snapshot!=source { return none(); }
+    } else {
+        // Only ASCII identifier characters can extend the request. Check
+        // both unchanged sides without splitting the live buffer in two.
+        if text.byte_len(source)!=text.byte_len(snapshot)+(offset-initial) { return none(); }
+        let at=caret_byte(snapshot,initial)?;
+        if !text.starts_with(source,snapshot[..at]) || !text.ends_with(source,snapshot[at..]) { return none(); }
+    }
     let ok(word)=current_word(source,offset) else { return none(); };
     if word.start>initial { return none(); }
     some(word)

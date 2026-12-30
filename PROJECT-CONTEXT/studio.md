@@ -60,13 +60,37 @@ both the editor and terminal on a desktop keyboard.
   spans. Recheck all affected buffers and disk versions at Apply. The
   designer uses a separate temporary package for analysis because its
   sources are compiled independently from the generated app.
-- `completions.rv` debounces RustV word, member and call triggers from
-  `linux/editor.rv`. GTK checks comment and string context before signaling.
-  Keep automatic lists passive on Enter. `continued_word` checks the source
-  on replies and acceptance, including additional imports. The Types group
-  requests `textDocument/inlayHint` on demand and turns UTF-16 endpoints
-  into checked Quick Open destinations in `locator.rv`. See the protocol
-  tests and `completion_checks` in the desktop suite.
+- In `linux/editor.rv`, refresh the syntax class next to the edit before
+  signaling a typed character or single Backspace. Highlighting normally
+  waits for idle and can lag behind a quote or comment. Insert and delete
+  signals precede `changed`. Arm the request there so `schedule` dirties
+  the overlay before `service_events` can send it. `completions.rv` starts
+  requests immediately for members, calls and two-character prefixes.
+  Keep one trigger through initialization. A hover on the first open
+  file warms the server’s SDK catalog outside the interactive query slot.
+  `waiting_for_help` requests a short poll interval in `rv_next_event`.
+  Yield between expensive paints only while waiting for a reply. Linked
+  previews need GTK to finish adjusting both columns before layout checks.
+- `line_prefix` reads only the current line up to the caret. Convert the
+  column to UTF-16 there. Query the start of the identifier because the
+  server filters prefixes by case. Ctrl+Space promotes an existing request or
+  list. Enter stays passive on automatic lists. Reuse only the active
+  document’s popover controls after dismissal. `after_layout` tracks
+  the caret during animated scrolling. A visible GTK popover can stay
+  unmapped off screen, so check mapping before intercepting keys. See
+  `completion_context_checks` for a fast reply during a long jump.
+  `continued_word` verifies both sides of the edit on
+  replies and acceptance, including extra imports. Skip repeat lookups
+  only while the exact failed prefix continues in the same source.
+- For `int.` and similar bare types, check for real members first.
+  An empty response permits a second completion at the start of the type.
+  Only offer visible SDK functions if the name still denotes the type or
+  core constructor. Run `G_DEBUG=fatal-criticals make check-ide-desktop`.
+  See `tests/programs/ide/protocol.rv` and `retry_completions` in the
+  desktop tests.
+- The Types group requests `textDocument/inlayHint` on demand and turns
+  UTF-16 endpoints into checked Quick Open destinations in `locator.rv`.
+  See `completion_checks` in the desktop suite.
 - `palette.rv` displays `commands.rv` actions and terminal choices in
   a sheet so provider events can keep draining. Keep the displayed
   action order stable. On an empty query, rank recent choices and safe
@@ -84,6 +108,8 @@ both the editor and terminal on a desktop keyboard.
   buffers, including hidden tabs. Preserve the caret until Open and add
   references only on Attach. `quick_checks` and `large_review_checks`
   in the desktop suite cover navigation and actual on-screen positions.
+  The preview can load before the scroll finishes. `wait_preview_row`
+  waits for the destination in Quick Open or both comparison panes.
 - `problems.rv` retains the compiler message and range used for Quick
   Fix. Resolve related locations through `editor_member`. Never forward a
   foreign URI. `problem_panel.rv` groups by file and position, renders

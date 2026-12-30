@@ -22,7 +22,7 @@ fn jump_to(Workspace w, Location location) -> result<Workspace> {
     ok(next)
 }
 
-fn language_action(mut Studio s, text action, text extra="") -> result<Studio> {
+fn language_action(mut Studio s, text action, text extra="", text receiver="") -> result<Studio> {
     if action=="restart-server" { return ok(restart_service(s)); }
     let w = s.editor;
     if !shows_code(w) || language(w.file)!="rustv" { return err("Open a RustV source file first."); }
@@ -44,11 +44,21 @@ fn language_action(mut Studio s, text action, text extra="") -> result<Studio> {
     if action=="complete" { focus(id); }
     let source = value(id);
     let (line,col,offset) = cursor(id);
-    let mut point = position(source,line,col)?;
-    if action=="rename" {
-        let word=current_word(source,offset)?;
-        point=position(source,line,col-(offset-word.start))?;
+    let prefix=line_prefix(id);
+    let mut column=col;
+    if action=="members" || action=="complete" || action=="rename" {
+        // The server filters prefixes case-sensitively. Ask at the
+        // identifier's start so reopening art.ve offers the same Vec2
+        // as filtering the list that appeared after the dot.
+        let word=current_word(prefix,col)?;
+        column=word.start;
+        if receiver!="" {
+            // The caller has already checked the full expression.
+            if !text.ends_with(text.take_chars(prefix,column),receiver+".") { return ok(s); }
+            column-=text.byte_len(receiver)+1;
+        }
     }
+    let point=line_position(prefix,line,column)?;
     let doc = text_document_id(analysis_uri(w.project,lsp.design,w.file)?)?;
     let options = match action {
         "inferred" {
@@ -64,7 +74,7 @@ fn language_action(mut Studio s, text action, text extra="") -> result<Studio> {
     let params = "{\"textDocument\":"+doc+",\"position\":"+json.encode_record(point)?+options+extra+"}";
     s.server = lsp;
     s.server.version+=1;
-    s.server.query = Inquiry(s.server.version,action,w.file,offset,[source]);
+    s.server.query = Inquiry(s.server.version,action,w.file,offset,[source],receiver);
     job_write(lsp.job,lsp_message("textDocument/"+method,params,s.server.version),false)?;
     ok(s)
 }
@@ -107,7 +117,7 @@ fn request_symbols(mut Studio s, bool attach) -> result<Studio> {
     server.version+=1;
     let snapshot=if w.file=="" { list<text>() } else { [value("doc:"+w.file)] };
     let command=if attach { "attach-project" } else { "project-symbol" };
-    server.query=Inquiry(server.version,command,w.file,0,snapshot);
+    server.query=Inquiry(server.version,command,w.file,0,snapshot,"");
     job_write(server.job,lsp_message("workspace/symbol","{\"query\":\"\"}",server.version),false)?;
     status("Finding RustV symbols…");
     s.server=server;

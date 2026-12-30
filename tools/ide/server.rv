@@ -6,12 +6,15 @@ use std json;
 use std text;
 use std time;
 
+// The one-time catalog warmup after initialize (request 1) must
+// never own the user's interactive query slot.
+const CATALOG_QUERY=2;
 struct Tracked(text name, int version, int due);
-struct Inquiry(int id, text command, text file, int offset, list<text> snapshot);
+struct Inquiry(int id, text command, text file, int offset, list<text> snapshot, text receiver);
 struct Service(int job, bool ready, int version, int next_check, list<Tracked> files,
                list<Diagnostic> diagnostics, ProblemView problems, Inquiry query, option<DesignSources> design, Suggestions help);
 
-fn no_query() -> Inquiry { Inquiry(0,"","",0,[]) }
+fn no_query() -> Inquiry { Inquiry(0,"","",0,[],"") }
 
 fn no_server() -> Service { Service(0,false,0,0,[],[],empty_problems(),no_query(),none(),no_suggestions()) }
 
@@ -38,6 +41,7 @@ fn underline_issues(Workspace w, list<Diagnostic> issues) {
 
 fn stop_server(Service server) {
     let _=dismiss_suggestions(server);
+    remove_widget("suggestions");
     if server.job!=0 { stop_job(server.job); }
 }
 
@@ -45,7 +49,7 @@ fn init_service(path driver, Project p) -> result<Service> {
     let uri = json.encode_record(file_uri(p.root)?)?;
     let params = "{\"capabilities\":{},\"rootUri\":"+uri+"}";
     let id = start_job(driver,["lsp","--stdio"],p.root,[],"rpc",lsp_message("initialize",params,1))?;
-    ok(Service(id,false,1,0,[],[],empty_problems(),no_query(),none(),no_suggestions()))
+    ok(Service(id,false,CATALOG_QUERY,0,[],[],empty_problems(),no_query(),none(),no_suggestions()))
 }
 
 fn restart_service(mut Studio s) -> Studio {
@@ -72,7 +76,7 @@ fn due_soon(mut Service lsp, int at) -> Service {
 }
 
 fn schedule(mut Service lsp, text action, text data) -> Service {
-    if lsp.job==0 { return lsp; }
+    if lsp.job==0 || list_contains(["word-start","member-start","call-start","call-stop"],action) { return lsp; }
     let now = time.monotonic_ms();
     if action=="changed" {
         let some(name) = text.strip_prefix(data,"doc:") else { return lsp; };
@@ -119,8 +123,15 @@ fn sync_overlays(mut Service lsp, Workspace w, int now, bool flush) -> result<Se
     for doc in w.docs {
         if language(doc.name)!="rustv" || is_some(track_index(lsp,doc.name)) { continue; }
         let uri = analysis_uri(w.project,lsp.design,doc.name)?;
+        let first=lsp.version==CATALOG_QUERY;
         lsp.version+=1;
         job_write(lsp.job,open_packet(uri,lsp.version,value("doc:"+doc.name))?,false)?;
+        if first {
+            // The first feature request loads the SDK manual. A single
+            // hover warms it without downloading every symbol in a project.
+            let params="{\"textDocument\":"+text_document_id(uri)?+",\"position\":{\"line\":0,\"character\":0}}";
+            job_write(lsp.job,lsp_message("textDocument/hover",params,CATALOG_QUERY),false)?;
+        }
         push(lsp.files,Tracked(doc.name,lsp.version,0));
         if list_len(lsp.diagnostics)>0 { lsp.problems.mark=true; }
     }
@@ -236,7 +247,7 @@ fn offline(mut Studio s, text why) -> Studio {
 
 fn service_events(mut Studio s, int now) -> Studio {
     if s.server.job==0 { return s; }
-    if s.server.help.due!=0 && now>=s.server.help.due { s=request_suggestion(s); }
+    if s.server.ready && s.server.help.pending { s=request_suggestion(s); }
     if s.server.ready && s.server.next_check!=0 && now>=s.server.next_check {
         match sync_overlays(s.server,s.editor,now,false) {
             ok(lsp) { s.server=lsp; }
@@ -254,6 +265,9 @@ fn service_events(mut Studio s, int now) -> Studio {
                 err(why) { return offline(s,why); }
             }
         }
+    }
+    if s.server.help.progress!=0 || completion_request(s.server.query) {
+        s.server=suggestion_progress(s.server,now);
     }
     sync_problems(s)
 }

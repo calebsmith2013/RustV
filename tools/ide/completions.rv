@@ -3,44 +3,62 @@
 // user extends its prefix, and validate the source again on acceptance.
 use std json;
 use std text;
-use std time;
 
+const SUGGESTION_ROWS=7;
 struct CompletionMenu(Inquiry request, list<Completion> items, list<int> matches,
                       int offset, int selected, int rows, bool enter);
-struct Suggestions(text trigger, int due, option<CompletionMenu> menu, bool parameter);
+struct Suggestions(text trigger, bool pending, option<CompletionMenu> menu, bool parameter, int progress, option<Inquiry> unmatched);
 
-fn no_suggestions() -> Suggestions { Suggestions("",0,none(),false) }
+fn no_suggestions() -> Suggestions { Suggestions("",false,none(),false,0,none()) }
 
 fn completion_request(Inquiry query) -> bool { query.command=="complete" || query.command=="members" }
 
+fn waiting_for_help(Service server) -> bool {
+    server.help.pending || completion_request(server.query) || server.query.command=="call"
+}
+
 fn dismiss_suggestions(mut Service lsp) -> Service {
-    if is_some(lsp.help.menu) { remove_widget("suggestions"); }
+    if is_some(lsp.help.menu) { show("suggestions",false); }
     if lsp.help.parameter { remove_widget("call-tip"); }
+    if lsp.help.progress!=0 { show("suggest-busy",false); }
     lsp.help=no_suggestions();
     if completion_request(lsp.query) || lsp.query.command=="call" { lsp.query=no_query(); }
     lsp
 }
 
+// Only expose a spinner if the server is taking longer than a normal
+// keystroke. Leave the status message and the user's focus alone.
+fn suggestion_progress(mut Service server, int now) -> Service {
+    if completion_request(server.query) {
+        if server.help.progress==0 { server.help.progress=now+200; }
+        if now>=server.help.progress && !visible("suggest-busy") { show("suggest-busy",true); }
+    } else if server.help.progress!=0 {
+        show("suggest-busy",false);
+        server.help.progress=0;
+    }
+    server
+}
+
 fn suggesting(Service server) -> bool {
-    is_some(server.help.menu) || server.help.parameter || server.help.due!=0 ||
+    is_some(server.help.menu) || server.help.parameter || server.help.trigger!="" ||
         completion_request(server.query) || server.query.command=="call"
 }
 
 fn queue_suggestion(mut Studio s, text id, text action) -> Studio {
-    if !s.server.ready || id!="doc:"+s.editor.file || !shows_code(s.editor) || focused()!=id { return s; }
+    if s.server.job==0 || id!="doc:"+s.editor.file || !shows_code(s.editor) || focused()!=id { return s; }
     let options=language_options(s.view.saved);
     if action=="word-start" {
-        if !options.words || is_some(s.server.help.menu) || completion_request(s.server.query) ||
-            s.server.help.trigger=="member-start" { return s; }
+        if !options.words && !automatic_members(s.view.saved) || s.server.help.trigger!="" { return s; }
     } else {
         s.server=dismiss_suggestions(s.server);
         if action=="call-stop" || action=="member-start" && !automatic_members(s.view.saved) ||
             action=="call-start" && !options.calls { return s; }
     }
-    // Never replace a pending navigation, rename or explicit query.
-    if s.server.query.id!=0 && s.server.query.command!="call" { return s; }
+    // GTK reports insert-text and delete-range before changed. Wait
+    // for changed to mark the overlay dirty before sending any query.
+    let query=s.server.query;
+    if query.id!=0 && !completion_request(query) && query.command!="call" { return s; }
     s.server.help.trigger=action;
-    s.server.help.due=time.monotonic_ms()+if action=="call-start" { 55 } else { 145 };
     s
 }
 
@@ -48,19 +66,25 @@ fn request_suggestion(mut Studio s) -> Studio {
     let id="doc:"+s.editor.file;
     let trigger=s.server.help.trigger;
     s.server.help.trigger="";
-    s.server.help.due=0;
+    s.server.help.pending=false;
     if !shows_code(s.editor) || focused()!=id || s.server.query.id!=0 || s.editor.file=="" { return s; }
     let (_,_,at)=cursor(id);
     if selection_anchor(id)!=at { return s; }
-    let source=value(id);
+    if trigger=="complete" {
+        match language_action(s,"complete") {
+            ok(next) { return next; }
+            err(why) { status(why,true); return s; }
+        }
+    }
+    let prefix=line_prefix(id);
     let options=language_options(s.view.saved);
     if trigger=="call-start" {
-        let left=text.trim_end(text.take_chars(source,at));
+        let left=text.trim_end(prefix);
         if !options.calls || !(text.ends_with(left,"(") || text.ends_with(left,",")) { return s; }
         let ok(next)=language_action(s,"call") else { return s; };
         return next;
     }
-    if suggestion_trigger(source,at,options.words,automatic_members(s.view.saved))=="" { return s; }
+    if suggestion_trigger(prefix,text.char_count(prefix),options.words,automatic_members(s.view.saved))=="" { return s; }
     let ok(next)=language_action(s,"members") else { return s; };
     next
 }
@@ -100,12 +124,16 @@ fn completion_kind(int kind) -> text {
     "·"
 }
 
-fn suggestion_view(text id, int rows) {
+// Retain one popover's controls for the active document. Never reuse
+// the candidates or edit ranges after dismissal. GTK ignores the hidden
+// popover for keyboard input and drops its children when a tab closes.
+fn suggestion_view(text id) {
+    if widget_parent("suggestions")==id { return; }
+    remove_widget("suggestions");
     widget(id,"suggestions","popover","","completion",false);
     column("suggestions","suggest-box",2,"suggest-box");
-    let span=width("window");
-    size("suggest-box",if span<875 { 325i32 } else { 407i32 },-1i32);
-    for i in 0..rows {
+    label("suggest-box","suggest-replace","","small muted description");
+    for i in 0..SUGGESTION_ROWS {
         let action=f"suggest-pick:{i}";
         action_row("suggest-box",action,"keep suggestion","",false,8);
         label(action+"#line",action+"-kind","","type-badge");
@@ -127,15 +155,21 @@ fn suggestion_view(text id, int rows) {
 fn render_suggestions(CompletionMenu menu, Word word) {
     let count=list_len(menu.matches);
     let start=(menu.selected/menu.rows)*menu.rows;
-    for i in 0..menu.rows {
+    let prefix=text.ascii_lower(word.prefix);
+    let receiver=menu.request.receiver;
+    show("suggest-replace",receiver!="");
+    if receiver!="" { set_value("suggest-replace",f"Core functions   ·   Replaces {receiver}.{word.prefix}"); }
+    for i in 0..SUGGESTION_ROWS {
         let id=f"suggest-pick:{i}";
         let at=start+i;
-        show(id,at<count);
-        if at>=count { continue; }
+        let used=i<menu.rows && at<count;
+        show(id,used);
+        if !used { continue; }
         let item=menu.items[menu.matches[at]];
         set_value(id+"-kind",completion_kind(item.kind));
         set_value(id+"-name",item.label);
-        highlight_label(id+"-name",0,text.byte_len(word.prefix));
+        let from=option_unwrap_or(completion_match(item.label,prefix,menu.request.receiver),0);
+        highlight_label(id+"-name",from,from+text.byte_len(word.prefix));
         show(id+"-import",list_len(item.imports)>0);
         class(id,"chosen",menu.selected==at);
         tip(id,text.trim(item.detail+"\n"+item.summary));
@@ -161,16 +195,33 @@ fn matching_menu(Workspace w, Inquiry query) -> option<Word> {
     continued_word(query.snapshot[0],query.offset,value(id),at)
 }
 
+// A longer prefix cannot match if a shorter one already had no
+// candidates. Remember the precise failed prefix, not the shorter
+// query that might have been sent while the user was still typing.
+fn no_matches(mut Service server, mut Inquiry request, Word word) -> Service {
+    if request.command=="complete" { status("No completions at this position"); }
+    server=dismiss_suggestions(server);
+    if word.prefix!="" {
+        let offset=word.start+text.char_count(word.prefix);
+        if offset!=request.offset {
+            request.offset=offset;
+            request.snapshot=[value("doc:"+request.file)];
+        }
+        server.help.unmatched=some(request);
+    }
+    server
+}
+
 fn filter_menu(mut Service server, CompletionMenu previous, Word word) -> Service {
     let prefix=text.ascii_lower(word.prefix);
     let mut menu=previous;
     menu.offset=word.start+text.char_count(word.prefix);
     menu.matches=[];
     for i,item in menu.items {
-        if text.starts_with(text.ascii_lower(item.label),prefix) { push(menu.matches,i); }
+        if is_some(completion_match(item.label,prefix,menu.request.receiver)) { push(menu.matches,i); }
     }
-    if list_len(menu.matches)==0 { return dismiss_suggestions(server); }
-    if menu.request.command=="members" && list_len(menu.matches)==1 {
+    if list_len(menu.matches)==0 { return no_matches(server,menu.request,word); }
+    if menu.request.receiver=="" && menu.request.command=="members" && list_len(menu.matches)==1 {
         let only=menu.items[menu.matches[0]];
         if only.insert==word.prefix && list_len(only.imports)==0 && word.end==menu.offset {
             return dismiss_suggestions(server);
@@ -179,7 +230,10 @@ fn filter_menu(mut Service server, CompletionMenu previous, Word word) -> Servic
     if server.help.parameter { remove_widget("call-tip"); server.help.parameter=false; }
     menu.selected=0;
     menu.enter=menu.request.command=="complete";
-    if is_none(server.help.menu) { suggestion_view("doc:"+menu.request.file,menu.rows); }
+    if is_none(server.help.menu) {
+        suggestion_view("doc:"+menu.request.file);
+        size("suggest-box",if width("window")<875 { 325i32 } else { 407i32 },-1i32);
+    }
     render_suggestions(menu,word);
     server.help.menu=some(menu);
     server
@@ -187,13 +241,24 @@ fn filter_menu(mut Service server, CompletionMenu previous, Word word) -> Servic
 
 fn offer_completions(mut Studio s, Inquiry request, json.Value data) -> result<Studio> {
     let some(word)=matching_menu(s.editor,request) else { return ok(s); };
-    let original=current_word(request.snapshot[0],request.offset)?;
-    let items=completion_items(data,original)?;
+    let mut items=list<Completion>();
+    if request.receiver!="" {
+        items=core_candidates(completion_items(data,"")?,request.receiver);
+    } else {
+        // continued_word already proved that only this ASCII prefix
+        // grew. Retain all choices for the originally requested prefix.
+        let length=request.offset-word.start;
+        items=completion_items(data,word.prefix[..length])?;
+        if list_len(items)==0 && list_len(json.array(data)?)==0 {
+            let receiver=core_receiver(request.snapshot[0],word);
+            if receiver!="" { return language_action(s,request.command,"",receiver); }
+        }
+    }
     if list_len(items)==0 {
-        if request.command=="complete" { status("No completions at this position"); }
+        s.server=no_matches(s.server,request,word);
         return ok(s);
     }
-    let rows=if height("window")<740 { 5 } else { 7 };
+    let rows=if height("window")<740 { 5 } else { SUGGESTION_ROWS };
     let menu=CompletionMenu(request,items,[],0,0,rows,false);
     s.server=filter_menu(s.server,menu,word);
     ok(s)
@@ -201,18 +266,72 @@ fn offer_completions(mut Studio s, Inquiry request, json.Value data) -> result<S
 
 fn update_suggestions(mut Studio s, text action, text data) -> Studio {
     let help=s.server.help;
-    if !suggesting(s.server) { return s; }
-    if action=="modified" || action=="composed" { return s; }
-    if action=="changed" && data=="doc:"+s.editor.file {
-        if help.due!=0 && help.trigger!="call-start" { s.server.help.due=time.monotonic_ms()+145; }
-        let some(menu)=help.menu else { return s; };
-        if let some(word)=matching_menu(s.editor,menu.request) {
-            s.server=filter_menu(s.server,menu,word);
+    if action=="modified" || action=="composed" || action=="complete" { return s; }
+    if let some(miss)=help.unmatched {
+        if action=="changed" && data=="doc:"+s.editor.file && help.trigger=="word-start" &&
+            is_some(matching_menu(s.editor,miss)) {
+            s.server.help.trigger="";
             return s;
         }
+        s.server.help.unmatched=none();
+    }
+    if !suggesting(s.server) { return s; }
+    if action=="changed" && data=="doc:"+s.editor.file {
+        if let some(menu)=help.menu {
+            if let some(word)=matching_menu(s.editor,menu.request) {
+                s.server.help.trigger="";
+                s.server=filter_menu(s.server,menu,word);
+                return s;
+            }
+            s.server=dismiss_suggestions(s.server);
+        } else if completion_request(s.server.query) {
+            // A reply can narrow to a longer prefix, but it cannot
+            // answer a new word or a backspace past its starting point.
+            if is_some(matching_menu(s.editor,s.server.query)) {
+                s.server.help.trigger="";
+                return s;
+            }
+            s.server=dismiss_suggestions(s.server);
+        } else if s.server.query.command=="call" {
+            s.server.query=no_query();
+        }
+        if help.trigger!="" {
+            // The source now includes the edit. Reuse one pending
+            // trigger until the server is ready to read the overlay.
+            s.server.help.trigger=help.trigger;
+            s.server.help.pending=true;
+        }
+        return s;
     }
     s.server=dismiss_suggestions(s.server);
     s
+}
+
+// Ctrl+Space can make the automatic list explicit without closing
+// it, losing the highlighted item or sending the same query twice.
+fn explicit_suggestions(mut Studio s) -> result<Studio> {
+    if let some(current)=s.server.help.menu {
+        if is_some(matching_menu(s.editor,current.request)) {
+            let mut menu=current;
+            menu.request.command="complete";
+            menu.enter=true;
+            s.server.help.menu=some(menu);
+            show("suggest-return",true);
+            return ok(s);
+        }
+    }
+    if completion_request(s.server.query) && is_some(matching_menu(s.editor,s.server.query)) {
+        s.server.query.command="complete";
+        return ok(s);
+    }
+    s.server=dismiss_suggestions(s.server);
+    if s.server.job!=0 && !s.server.ready && shows_code(s.editor) && language(s.editor.file)=="rustv" {
+        focus("doc:"+s.editor.file);
+        s.server.help.trigger="complete";
+        s.server.help.pending=true;
+        return ok(s);
+    }
+    language_action(s,"complete")
 }
 
 fn navigate_suggestions(mut Studio s, text action) -> result<Studio> {
@@ -236,15 +355,21 @@ fn navigate_suggestions(mut Studio s, text action) -> result<Studio> {
         let item=menu.items[menu.matches[menu.selected]];
         let source=value(id);
         s.server=dismiss_suggestions(s.server);
-        match complete_word(source,word,item) {
+        let mut target=word;
+        if menu.request.receiver!="" {
+            if core_receiver(source,word)!=menu.request.receiver { return ok(s); }
+            target.start-=text.byte_len(menu.request.receiver)+1;
+        }
+        match complete_word(source,target,item) {
             ok(edit) {
                 if edit.updated!=source {
-                    if list_len(item.imports)==0 { replace_range(id,word.start,word.end,item.insert); }
-                    else {
-                        let extra=item.imports[0];
+                    let mut spans=list<(int,int,text)>();
+                    for extra in item.imports {
                         let (a,b)=offsets(source,extra.range)?;
-                        replace_spans(id,[(a,b,extra.newText),(word.start,word.end,item.insert)]);
+                        push(spans,(a,b,extra.newText));
                     }
+                    push(spans,(target.start,target.end,item.insert));
+                    replace_spans(id,spans);
                 }
                 select_range(id,edit.cursor,edit.cursor);
                 status(if item.detail=="" { item.label } else { item.detail });

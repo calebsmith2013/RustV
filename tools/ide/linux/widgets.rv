@@ -244,11 +244,12 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
     if lookup("call-tip").is_some() && (matches!(value,0xff50..=0xff57|0xff08|0xffff|0xff0d|0xff8d|0xff09|0xfe20) || state & !1!=0) {
         send("suggest-close","");
     }
-    if let Some(menu)=lookup("suggestions") {
-        // Keep the selected SDK completion alive until Studio has
-        // extracted its qualified name for the MCP browser.
-        if state==4 && value==0x6d && lookup(&menu.parent).is_some_and(|n|n.widget==focus) {
-            send("lookup-sdk","");
+    // An off-screen menu must never consume Tab, Enter or arrow keys.
+    if let Some(menu)=lookup("suggestions").filter(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 }) {
+        // Keep the selection for Ctrl+M (SDK lookup) and Ctrl+Space
+        // (make the current list explicit).
+        if state==4 && matches!(value,0x6d|0x20) && lookup(&menu.parent).is_some_and(|n|n.widget==focus) {
+            send(if value==0x6d { "lookup-sdk" } else { "complete" },"");
             return 1;
         }
         if lookup(&menu.parent).is_some_and(|n|n.widget==focus) && state==0 {
@@ -567,10 +568,10 @@ pub async fn rv_present_sheet(text id) {
 
 unsafe extern "C" fn heartbeat(Obj _data) -> i32 { 1 }
 
-pub async fn rv_next_event(int period) -> (text,text) {
+pub async fn rv_next_event(int period, bool urgent) -> (text,text) {
     // Only poll work that does not have a GTK event source. A keystroke,
     // click, frame clock or resize always wakes the main context directly.
-    let desired=period.clamp(4,250) as u32;
+    let desired=if urgent { 6 } else { period.clamp(4,250) as u32 };
     TIMER.with(|timer| {
         let (current,id)=timer.get();
         if current!=desired {
@@ -583,9 +584,15 @@ pub async fn rv_next_event(int period) -> (text,text) {
     // Dispatch a shortcut before GTK sends later keystrokes to the
     // previous focus. Draining the full event queue first can insert
     // the search query or chat message into the active source buffer.
+    // While waiting for completions or signature help, let Studio
+    // read a ready reply between expensive paints. Otherwise allow
+    // GTK to finish linked scroll adjustments before after_layout.
+    let budget=std::time::Duration::from_millis(desired.into());
+    let started=std::time::Instant::now();
     for turn in 0..64 {
         if EVENTS.with_borrow(|q|!q.is_empty()) { break; }
         if unsafe { g_main_context_iteration(NIL,(turn==0).into()) } == 0 { break; }
+        if urgent && started.elapsed()>=budget { break; }
     }
     crate::follow::sync();
     crate::editor::after_layout();
@@ -966,8 +973,16 @@ fn forget_nodes(Vec<text> names) {
     });
 }
 
+pub async fn rv_widget_parent(text id) -> text {
+    lookup(&id).map(|node|node.parent).unwrap_or_default()
+}
+
 pub async fn rv_visible(text id) -> bool {
-    lookup(&id).is_some_and(|node| unsafe { gtk_widget_get_visible(node.slot)!=0 })
+    lookup(&id).is_some_and(|node| unsafe {
+        // GTK can mark a popover visible without displaying it.
+        if node.kind=="popover" { gtk_widget_get_mapped(node.widget)!=0 }
+        else { gtk_widget_get_visible(node.slot)!=0 }
+    })
 }
 
 pub async fn rv_show(text id, bool visible) {

@@ -16,7 +16,7 @@ fn pump(mut Studio s, int duration) -> result<Studio> {
     let until = time.monotonic_ms()+duration;
     let mut view=0;
     loop {
-        let (action,data) = next_event(12);
+        let (action,data) = next_event(12,waiting_for_help(s.server));
         if action!="" {
             s = dispatch(s,action,data)?;
             s.server = schedule(s.server,action,data);
@@ -30,6 +30,20 @@ fn pump(mut Studio s, int duration) -> result<Studio> {
         if time.monotonic_ms()>=until {
             if action=="" { return ok(s); }
             if now>until+10000 { return err("Event queue did not settle after "+action+"."); }
+        }
+    }
+}
+
+// GTK may still be fitting the text or scrolling after the preview
+// has loaded. Check the destination on both sides of a linked view.
+fn wait_preview_row(mut Studio s, text id, int row, text linked="") -> result<Studio> {
+    let deadline=time.monotonic_ms()+4000;
+    loop {
+        s=pump(s,48)?;
+        if row_visible(id,row) && (linked=="" || row_visible(linked,row)) { return ok(s); }
+        if time.monotonic_ms()>deadline {
+            let missing=if row_visible(id,row) { linked } else { id };
+            return err(f"Preview {missing} did not reveal line {row+1}.");
         }
     }
 }
@@ -1687,13 +1701,217 @@ fn wait_archive(mut Studio s) -> result<Studio> {
 
 fn wait_suggestions(mut Studio s) -> result<Studio> {
     let limit=time.monotonic_ms()+16000;
-    while is_none(s.server.help.menu) {
-        s=pump(s,45)?;
+    loop {
+        // Process the edit first. A Backspace may still have the old
+        // menu while its delete-range and changed callbacks are queued.
+        s=pump(s,60)?;
+        if let some(menu)=s.server.help.menu {
+            if visible("suggestions") && is_some(matching_menu(s.editor,menu.request)) { return ok(s); }
+        }
         if s.server.job==0 || time.monotonic_ms()>limit {
             return err("No member suggestions. "+value("logs"));
         }
     }
-    pump(s,80)
+}
+
+fn no_type_replacement(mut Studio s, text left, text suffix) -> result<Studio> {
+    let id="doc:main.rv";
+    let offset=text.char_count(left+suffix);
+    let source=left+suffix+";\n}";
+    set_value(id,source);
+    select_range(id,offset,offset);
+    s=pump(s,100)?;
+    s=dispatch(s,"complete","")?;
+    let limit=time.monotonic_ms()+12000;
+    while s.server.query.id!=0 {
+        s=pump(s,25)?;
+        if time.monotonic_ms()>limit { return err("The completion query did not finish."); }
+    }
+    if is_some(s.server.help.menu) || value(id)!=source || !s.server.ready {
+        return err("A core replacement hid an in-scope binding or alias.");
+    }
+    ok(s)
+}
+
+fn completion_context_checks(mut Studio s) -> result<Studio> {
+    let id="doc:main.rv";
+    let left="use std text;\nfn main() { ";
+    let at=text.char_count(left);
+    for prefix in ["// ","\"","/* "] {
+        set_value(id,left+"\n}\n");
+        select_range(id,at,at);
+        s=pump(s,120)?;
+        // No idle turn between changing the syntax and typing the dot.
+        replace_range(id,at,at,prefix+"text");
+        let end=at+text.char_count(prefix)+4;
+        replace_range(id,end,end,".");
+        s=pump(s,310)?;
+        if suggesting(s.server) { return err("Suggestions inside a string or comment."); }
+        // Likewise, stale highlighting must not suppress a real member.
+        replace_range(id,at,at+text.char_count(prefix),"");
+        select_range(id,at+5,at+5);
+        replace_range(id,at+5,at+5,"t");
+        s=wait_suggestions(s)?;
+        s=dispatch(s,"suggest-close","")?;
+    }
+    // The query column is UTF-16 within the line. The edit still uses
+    // character offsets within the full buffer, including the suffix.
+    let lead="use std text;\nfn main() {\n";
+    let row="    let moon = \"🌙\"; print(text.TR";
+    let tail="(moon));\n}";
+    set_value(id,lead+row+tail);
+    let caret=text.char_count(lead+row);
+    select_range(id,caret,caret);
+    s=pump(s,130)?;
+    if line_prefix(id)!=row { return err("Completion included a neighboring line or the suffix."); }
+    s=wait_suggestions(dispatch(s,"complete","")?)?;
+    s=dispatch(s,"suggest-apply","")?;
+    if value(id)!=lead+"    let moon = \"🌙\"; print(text.trim"+tail {
+        return err("A non-BMP character shifted the query or the replacement.");
+    }
+    // Deliver a result before the scroll animation moves the new caret
+    // on screen. A popover can remain hidden even after the line arrives.
+    let prefix=lead+text.repeat("// filler\n",350)+"    let dog = text.";
+    let source=prefix+"\n}\n";
+    let end=text.char_count(prefix);
+    set_value(id,source);
+    select_range(id,0,0);
+    s=pump(s,250)?;
+    let reply=json.parse("[{\"label\":\"trim\",\"kind\":3}]")?;
+    let request=Inquiry(0,"complete","main.rv",end,[source],"");
+    select_range(id,end,end);
+    s=offer_completions(s,request,reply)?;
+    let deadline=time.monotonic_ms()+5000;
+    loop {
+        s=pump(s,45)?;
+        if row_visible(id,352) && visible("suggestions") { break; }
+        if time.monotonic_ms()>deadline { return err("A fast completion disappeared during the jump."); }
+    }
+    dispatch(s,"suggest-close","")
+}
+
+fn retry_completions(mut Studio s) -> result<Studio> {
+    let id="doc:main.rv";
+    let left="fn main() {\n    let dog = ";
+    let after=";\n}\n";
+    let at=text.char_count(left)+3;
+    s=no_type_replacement(s,"fn main() { let int = 3; let dog = ","int.")?;
+    s=no_type_replacement(s,"use std math as int;\n"+left,"int.parse_")?;
+    set_value(id,left+"int"+after);
+    select_range(id,at,at);
+    s=pump(s,130)?;
+    replace_range(id,at,at,".");
+    s=wait_suggestions(s)?;
+    let initial=option_ok_or(s.server.help.menu,"Missing core functions.")?;
+    if initial.enter || initial.request.receiver!="int" || initial.items[initial.matches[0]].label!="parse_int" ||
+        !visible("suggest-replace") || !text_contains(value("suggest-replace"),"int.") { return err("The type replacement is unclear."); }
+    replace_range(id,at+1,at+1,"t");
+    replace_range(id,at+2,at+2,"e");
+    s=pump(s,90)?;
+    let only=option_ok_or(s.server.help.menu,"The int.text shorthand did not narrow.")?;
+    if list_len(only.matches)!=1 || only.items[only.matches[0]].label!="int_text" {
+        return err("The core function filter lost the matching suffix.");
+    }
+    s=dispatch(s,"suggest-apply","")?;
+    if value(id)!=left+"int_text"+after || focused()!=id { return err("The type and dot were not replaced."); }
+    let _=tab_history(id,"undo");
+    s=pump(s,90)?;
+    if value(id)!=left+"int.te"+after { return err("One undo must restore the entire type expression."); }
+    let saved=s.view.saved;
+    s.view.saved.assistance=some(LanguageOptions(false,true,false));
+    s.view.saved.members=some(true);
+    let code="use std text;\n"+left+"text.";
+    let end=text.char_count(code);
+    set_value(id,code+after);
+    select_range(id,end,end);
+    s=pump(s,140)?;
+    // A pasted receiver and a dismissed dot list both leave the user
+    // here. One letter should be enough, even with word lists disabled.
+    replace_range(id,end,end,"t");
+    s=wait_suggestions(s)?;
+    let some(first)=s.server.help.menu else { return err("No member retry after the separator."); };
+    if first.request.receiver!="" || list_len(first.matches)<2 || visible("suggest-replace") || !visible("suggestions") {
+        return err("The menu did not switch back to ordinary text members.");
+    }
+    replace_range(id,end+1,end+1,"z");
+    s=pump(s,80)?;
+    if is_some(s.server.help.menu) || visible("suggestions") { return err("Unmatched prefix kept stale suggestions."); }
+    let miss=option_ok_or(s.server.help.unmatched,"Failed to remember the unsuccessful prefix.")?;
+    replace_range(id,end+2,end+2,"q");
+    s=pump(s,100)?;
+    let extended=option_ok_or(s.server.help.unmatched,"Lost the unsuccessful prefix.")?;
+    if suggesting(s.server) || extended.id!=miss.id || extended.offset!=end+2 {
+        return err("Extending an unmatched prefix should not query the server.");
+    }
+    replace_range(id,end+2,end+3,"");
+    s=pump(s,80)?;
+    replace_range(id,end+1,end+2,"");
+    s=wait_suggestions(s)?;
+    let retry=option_ok_or(s.server.help.menu,"Backspace failed to recover the menu.")?;
+    if list_len(first.matches)!=list_len(retry.matches) || retry.enter { return err("Retry lost member choices."); }
+    s=dispatch(s,"suggest-down","")?;
+    s=dispatch(s,"suggest-apply","")?;
+    s=pump(s,260)?;
+    if value(id)!=code+"trim"+after || suggesting(s.server) { return err("Replacing a single letter reopened the menu."); }
+    let _=tab_history(id,"undo");
+    s=pump(s,120)?;
+    if value(id)!=code+"t"+after { return err("Undo lost the original single letter."); }
+    select_range(id,end+1,end+1);
+    s=wait_suggestions(dispatch(s,"complete","")?)?;
+    replace_range(id,end,end+1,"");
+    s=wait_suggestions(s)?;
+    let expanded=option_ok_or(s.server.help.menu,"Backspace past the request prefix lost members.")?;
+    if list_len(expanded.matches)<=list_len(retry.matches) { return err("Backspace failed to broaden the list."); }
+    s=dispatch(s,"suggest-close","")?;
+    s.view.saved=saved;
+    // Do not wait for an idle gap. Keep a single pending trigger as
+    // more characters arrive before initialization has finished.
+    s.server.ready=false;
+    s=dispatch(s,"word-start",id)?;
+    if s.server.help.pending { return err("Queried before the overlay change."); }
+    s=dispatch(s,"changed",id)?;
+    if !s.server.help.pending { return err("Waiting for idle after the change."); }
+    s=dispatch(s,"word-start",id)?;
+    s=dispatch(s,"changed",id)?;
+    s=service_events(s,time.monotonic_ms());
+    if !s.server.help.pending || s.server.query.id!=0 { return err("Lost the pending suggestion during initialization."); }
+    s.server.ready=true;
+    s=wait_suggestions(s)?;
+    let automatic=option_ok_or(s.server.help.menu,"No suggestions after initialization.")?;
+    s=dispatch(s,"complete","")?;
+    let explicit=option_ok_or(s.server.help.menu,"Ctrl+Space discarded the current list.")?;
+    if !explicit.enter || automatic.request.id!=explicit.request.id || s.server.query.id!=0 {
+        return err("Ctrl+Space sent a duplicate request for an existing menu.");
+    }
+    s=dispatch(s,"suggest-close","")?;
+    // Reopening with a partial name must match the same candidates as
+    // narrowing the full list. The server normally respects case.
+    replace_range(id,end,end,"TR");
+    s=pump(s,100)?;
+    s=dispatch(s,"suggest-close","")?;
+    s.server.ready=false;
+    s=dispatch(s,"complete","")?;
+    if !s.server.help.pending || s.server.query.id!=0 { return err("Lost early Ctrl+Space."); }
+    s.server.ready=true;
+    s=wait_suggestions(s)?;
+    let reopened=option_ok_or(s.server.help.menu,"No suggestions after Ctrl+Space.")?;
+    if !reopened.enter || reopened.items[reopened.matches[0]].label!="trim" {
+        return err("Reopening text.TR lost trim or Enter.");
+    }
+    s=dispatch(s,"suggest-close","")?;
+    s=language_action(s,"members")?;
+    let pending=s.server.query.id;
+    s.server=suggestion_progress(s.server,1000);
+    if visible("suggest-busy") { return err("A fast request flashed a progress indicator."); }
+    s.server=suggestion_progress(s.server,1500);
+    s=dispatch(s,"complete","")?;
+    if !visible("suggest-busy") || pending!=s.server.query.id || s.server.query.command!="complete" {
+        return err("The slow completion was duplicated or did not report progress.");
+    }
+    s=dispatch(s,"escape","")?;
+    s=pump(s,140)?;
+    if visible("suggest-busy") || suggesting(s.server) || focused()!=id { return err("Esc lost focus or let a canceled response through."); }
+    ok(s)
 }
 
 fn completion_checks(mut Studio s) -> result<Studio> {
@@ -1719,11 +1937,13 @@ fn completion_checks(mut Studio s) -> result<Studio> {
     s=dispatch(s,"suggest-up","")?;
     s=dispatch(s,"suggest-apply","")?;
     let updated="use std text;\nfn main() { text.trim }\n";
-    if value(id)!=updated || is_some(s.server.help.menu) { return err("Missing import or incorrect completion."); }
+    if value(id)!=updated || is_some(s.server.help.menu) || visible("suggestions") {
+        return err("Missing import, incorrect completion or menu left open.");
+    }
     s=pump(s,200)?;
     s=wait_suggestions(dispatch(s,"complete","")?)?;
     s=dispatch(s,"suggest-close","")?;
-    if value(id)!=updated { return err("Dismissing a suggestion modified the source."); }
+    if value(id)!=updated || visible("suggestions") { return err("Dismissing a suggestion left the menu open or modified the source."); }
     select_range(id,14,0);
     s=dispatch(s,"move-down","")?;
     if value(id)!="fn main() { text.trim }\nuse std text;\n" || selection_anchor(id)!=text.char_count(updated) {
@@ -1752,6 +1972,8 @@ fn completion_checks(mut Studio s) -> result<Studio> {
     if value("call-active")!="text message" || focused()!=id { return err("Wrong active argument or focus."); }
     s=dispatch(s,"escape","")?;
     if suggesting(s.server) || !text_contains(value(id),"print(") { return err("Escape changed the call."); }
+    s=completion_context_checks(s)?;
+    s=retry_completions(s)?;
     set_value(id,"fn main() { let count = 2; print(int_text(count)); }\n");
     s=pump(s,240)?;
     s=wait_quick(dispatch(s,"inferred","")?)?;
@@ -3036,8 +3258,7 @@ fn large_review_checks(mut Studio s, path tmp) -> result<Studio> {
     for pos in [148,12,198] {
         set_value("go-query",f"palette.css:{pos}");
         s=wait_quick(dispatch(s,"filter:go-query","")?)?;
-        s=pump(s,280)?;
-        if !row_visible("go-source",pos-1) { return err("Quick Open did not reveal a distant result."); }
+        s=wait_preview_row(s,"go-source",pos-1)?;
     }
     s=dispatch(s,"go-close","")?;
     s=dispatch(s,"project-replace","")?;
@@ -3725,10 +3946,7 @@ fn paired_checks(mut Studio s, path tmp) -> result<Studio> {
     if left!="row 63" { return err("Search missed a folded line."); }
     s=dispatch(s,"dual-hide","")?;
     s=pump(dispatch(s,"dual-fold","")?,130)?;
-    s=pump(dispatch(s,"dual-fold","")?,275)?;
-    if !row_visible("dual-left",102) || !row_visible("dual-right",102) {
-        return err("Expanded comparison lost the change at the end of the file.");
-    }
+    s=wait_preview_row(dispatch(s,"dual-fold","")?,"dual-left",102,"dual-right")?;
     s=pump(dispatch(s,"dual-fold","")?,130)?;
     s=dispatch(s,"dual-expand","5")?;
     s=dispatch(s,"dual-next","")?;
@@ -3759,9 +3977,10 @@ fn paged_pair_checks(mut Studio s, path tmp) -> result<Studio> {
     fs.replace_text(file,right)?;
     s=await_pair(dispatch(s,"disk-review","")?)?;
     s=dispatch(s,"dual-next","")?;
-    s=pump(dispatch(s,"dual-fold","")?,280)?;
-    if value("dual-range")!="Page 3 of 3" || !row_visible("dual-left",32) ||
-        !text_contains(value("dual-right"),"final comment") { return err("The last page lost the last change."); }
+    s=wait_preview_row(dispatch(s,"dual-fold","")?,"dual-left",32)?;
+    if value("dual-range")!="Page 3 of 3" || !text_contains(value("dual-right"),"final comment") {
+        return err("The last page lost the last change.");
+    }
     s=dispatch(s,"dual-prior-page","")?;
     if value("dual-range")!="Page 2 of 3" || !text_contains(value("dual-left"),"row 766.") {
         return err("Previous page missed the boundary line.");

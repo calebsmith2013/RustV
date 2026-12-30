@@ -402,7 +402,8 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
     if action=="assistant-mcp" { return ok(open_mcp(s)); }
     if action=="lint" || action=="problem-lint" { return ok(run_lint(s)); }
     if problem_command(s.editor,action) { return problem_action(s,action); }
-    if list_contains(["complete","definition","hover","format","signature","restart-server"],action) { return language_action(s,action); }
+    if action=="complete" { return explicit_suggestions(s); }
+    if list_contains(["definition","hover","format","signature","restart-server"],action) { return language_action(s,action); }
     if action=="escape" && shows_preview(s.editor) && text.starts_with(s.runner.view,"web:") && focus_within("preview") {
         let close=browser_escape();
         if close!="" { return browser_action(s,close,""); }
@@ -640,7 +641,7 @@ fn launch_studio() -> result<unit> {
     let mut period=12;
     let mut polled=0;
     loop {
-        let (action,data) = next_event(period);
+        let (action,data) = next_event(period,waiting_for_help(s.server));
         if action=="close-window" && is_some(s.settings) {
             s=settings_action(s,"settings-close");
         } else if action=="close-window" && is_some(s.prompts.panel) {
@@ -674,7 +675,7 @@ fn launch_studio() -> result<unit> {
         s = update_studio(s,now);
         if now>=update { s=update_layout(s); update=now+120; }
         let typing=s.server.job!=0 && (!s.server.ready || s.server.next_check!=0 ||
-            s.server.query.id!=0 || s.server.help.due!=0);
+            s.server.query.id!=0 || s.server.help.pending);
         let pending=(if let some(mcp)=s.mcp { mcp_waiting(unbox(mcp)) } else { false }) || lint_active(s.lint) || s.search.due!=0 || is_some(s.search.job) || s.archive.due!=0 || is_some(s.archive.job)
             || is_some(s.models.loading) || is_some(s.quick) || is_some(s.prompts.job) || (if let some(slot)=s.pair { is_some(unbox(slot).job) } else { false })
             || is_some(s.pending) || is_some(s.picker) || is_some(s.replacing) || s.editor.side=="review" && list_len(s.book.pending)>0;

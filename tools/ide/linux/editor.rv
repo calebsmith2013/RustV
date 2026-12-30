@@ -30,6 +30,13 @@ pub unsafe fn configure(&str directory) {
 // Suppress only our callbacks, never GtkSourceBuffer's own undo signals.
 thread_local! {
     static BATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // Completions and other grouped replacements still need ordinary
+    // changed/modified signals. Their internal delete is not a Backspace.
+    static REPLACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn editing_spans() -> bool {
+    BATCH.with(|flag|flag.get()) || REPLACING.with(|flag|flag.get())
 }
 
 unsafe extern "C" fn changed(Obj _buffer, Obj data) {
@@ -44,11 +51,23 @@ unsafe extern "C" fn modified(Obj _buffer, Obj data) {
     send("modified",unsafe { event_id(data) });
 }
 
+// GtkSourceView normally highlights on idle. Fast input can otherwise
+// consult the tags from before a quote or // was typed. Request just
+// the character next to the edit, not a pass over the whole document.
+unsafe fn in_code(Obj buffer, *const Iter previous, *const Iter at, bool after_quote) -> bool {
+    unsafe {
+        gtk_source_buffer_ensure_highlight(buffer,previous,at);
+        let site=if after_quote { at } else { previous };
+        gtk_source_buffer_iter_has_context_class(buffer,site,c"comment".as_ptr())==0 &&
+            gtk_source_buffer_iter_has_context_class(buffer,site,c"string".as_ptr())==0
+    }
+}
+
 // Only signal single typed characters in RustV code. Avoid copying a
 // buffer into the application just to check the trigger on every key.
 unsafe extern "C" fn inserted(Obj buffer, *const Iter at, Str raw, i32 size, Obj data) {
     unsafe {
-        if size!=1 || BATCH.with(|flag|flag.get()) { return; }
+        if size!=1 || editing_spans() { return; }
         let mut prev=*at;
         if gtk_text_iter_backward_char(&mut prev)==0 { return; }
         let prior=char::from_u32(gtk_text_iter_get_char(&prev)).unwrap_or_default();
@@ -57,15 +76,33 @@ unsafe extern "C" fn inserted(Obj buffer, *const Iter at, Str raw, i32 size, Obj
             b':' if prior==':'=>"member-start",
             b'('|b','=>"call-start",
             b')'|b';'|b'\n'|b'}'=>"call-stop",
-            b'a'..=b'z'|b'A'..=b'Z'|b'0'..=b'9'|b'_' if prior=='_' || prior.is_ascii_alphanumeric()=>"word-start",
+            // Retry on the first letter after a separator too. The dot
+            // menu may have been closed or the receiver pasted.
+            b'a'..=b'z'|b'A'..=b'Z'|b'0'..=b'9'|b'_' if prior=='_' || prior=='.' || prior==':' ||
+                prior.is_ascii_alphanumeric()=>"word-start",
             _=>return,
         };
         // The quote that just closed a string still has the string
         // class. Check the position of the comma in that case.
-        let site=if prior=='"' { at } else { &prev };
-        if gtk_source_buffer_iter_has_context_class(buffer,site,c"comment".as_ptr())==0 &&
-            gtk_source_buffer_iter_has_context_class(buffer,site,c"string".as_ptr())==0 {
-            send(action,event_id(data));
+        if in_code(buffer,&prev,at,prior=='"') { send(action,event_id(data)); }
+    }
+}
+
+// Retrying after a single Backspace lets the list recover from a
+// typo or a prefix shorter than the one sent to the language server.
+// Leave replacements, selected text and edits away from the caret alone.
+unsafe extern "C" fn erased(Obj buffer, *const Iter start, *const Iter end, Obj data) {
+    unsafe {
+        if editing_spans() || gtk_text_buffer_get_has_selection(buffer)!=0 ||
+            gtk_text_iter_get_offset(end)!=gtk_text_iter_get_offset(start)+1 { return; }
+        let mut caret=Iter::default();
+        gtk_text_buffer_get_iter_at_mark(buffer,&mut caret,gtk_text_buffer_get_insert(buffer));
+        if gtk_text_iter_get_offset(&caret)!=gtk_text_iter_get_offset(end) { return; }
+        let mut prev=*start;
+        if gtk_text_iter_backward_char(&mut prev)==0 { return; }
+        let prior=char::from_u32(gtk_text_iter_get_char(&prev)).unwrap_or_default();
+        if (prior.is_ascii_alphanumeric() || matches!(prior,'_'|'.'|':')) && in_code(buffer,&prev,start,false) {
+            send("word-start",event_id(data));
         }
     }
 }
@@ -98,7 +135,9 @@ unsafe extern "C" fn source_click(Obj view, Obj event, Obj _data) -> i32 {
 }
 
 unsafe extern "C" fn outside(Obj _view, Obj _event, Obj data) -> i32 {
-    if ["suggestions","call-tip"].iter().any(|id|lookup(id).is_some_and(|n|n.parent==unsafe { event_id(data) })) {
+    if ["suggestions","call-tip"].iter().any(|id|lookup(id).is_some_and(|n|unsafe {
+        n.parent==event_id(data) && gtk_widget_get_visible(n.widget)!=0
+    })) {
         send("suggest-close","");
     }
     0
@@ -176,6 +215,7 @@ pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
             gtk_source_view_set_smart_home_end(view,1);
             if language=="rustv" {
                 connect(buffer,c"insert-text",inserted as *const (),id);
+                connect(buffer,c"delete-range",erased as *const (),id);
                 gtk_widget_set_has_tooltip(view,1);
                 connect(view,c"query-tooltip",problem_hint as *const (),id);
                 for signal in [c"scroll-event",c"button-press-event",c"focus-out-event"] {
@@ -413,9 +453,7 @@ pub async fn rv_mark_saved(text id) {
 
 // GTK_TEXT_WINDOW_WIDGET coordinates include the source gutter. Keep
 // keyboard focus on the editor while the non-modal menu follows typing.
-pub async fn rv_anchor_menu(text id) {
-    let menu=lookup(&id).expect("missing menu");
-    let view=view_for(&menu.parent);
+unsafe fn caret_target(Obj view) -> (i32,[i32;4]) {
     unsafe {
         let buffer=gtk_text_view_get_buffer(view);
         let mut pos=Iter::default();
@@ -424,9 +462,47 @@ pub async fn rv_anchor_menu(text id) {
         gtk_text_view_get_iter_location(view,&pos,&mut rect);
         let (mut x,mut y)=(0,0);
         gtk_text_view_buffer_to_window_coords(view,1,rect[0],rect[1],&mut x,&mut y);
-        gtk_popover_set_pointing_to(menu.widget,&[x,y,rect[2].max(1),rect[3]]);
-        gtk_widget_set_visible(menu.widget,1);
+        (gtk_text_iter_get_offset(&pos),[x,y,rect[2].max(1),rect[3]])
     }
+}
+
+// A fast reply can beat GTK's animated scroll. A popover pointing
+// outside its text view stays unmapped even after the caret arrives.
+// Track the original mark through layout without retaining widgets.
+thread_local! {
+    static MENU_TARGET: std::cell::RefCell<Option<(String,i32,[i32;4])>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub async fn rv_anchor_menu(text id) {
+    let menu=lookup(&id).expect("missing menu");
+    let view=view_for(&menu.parent);
+    unsafe {
+        let (offset,target)=caret_target(view);
+        gtk_popover_set_pointing_to(menu.widget,&target);
+        gtk_widget_set_visible(menu.widget,1);
+        if matches!(id.as_str(),"suggestions"|"call-tip") {
+            MENU_TARGET.with_borrow_mut(|slot| *slot=Some((id,offset,target)));
+        }
+    }
+}
+
+fn follow_menu() {
+    MENU_TARGET.with_borrow_mut(|slot| unsafe {
+        let Some((id,offset,last))=slot.as_mut() else { return; };
+        let Some(menu)=lookup(id) else { *slot=None; return; };
+        let Some(view)=lookup(&menu.parent) else { *slot=None; return; };
+        if gtk_widget_get_visible(menu.widget)==0 || gtk_widget_get_mapped(view.widget)==0 {
+            *slot=None;
+            return;
+        }
+        let (at,rect)=caret_target(view.widget);
+        if at!=*offset { *slot=None; return; }
+        if rect!=*last {
+            *last=rect;
+            gtk_popover_set_pointing_to(menu.widget,&rect);
+        }
+    });
 }
 
 // GTK knows the actual wrapped line height, including the selected
@@ -566,6 +642,7 @@ fn locate_preview() {
 
 pub fn after_layout() {
     locate_preview();
+    follow_menu();
     CARET.with_borrow_mut(|slot| unsafe {
         let Some((id,offset,old,start))=slot.as_ref() else { return; };
         let Some(node)=lookup(id) else { *slot=None; return; };
@@ -587,6 +664,18 @@ pub async fn rv_cursor(text id) -> (int,int,int) {
         gtk_text_buffer_get_iter_at_mark(buffer,&mut iter,gtk_text_buffer_get_insert(buffer));
         (gtk_text_iter_get_line(&iter) as int,gtk_text_iter_get_line_offset(&iter) as int,
             gtk_text_iter_get_offset(&iter) as int)
+    }
+}
+
+// The buffer already indexes lines. Copy only the text needed to
+// identify a typed prefix and convert its column to UTF-16.
+pub async fn rv_line_prefix(text id) -> text {
+    let (mut first,mut at)=(Iter::default(),Iter::default());
+    unsafe {
+        let buffer=buffer_for(&id);
+        gtk_text_buffer_get_iter_at_mark(buffer,&mut at,gtk_text_buffer_get_insert(buffer));
+        gtk_text_buffer_get_iter_at_line(buffer,&mut first,gtk_text_iter_get_line(&at));
+        take(gtk_text_buffer_get_text(buffer,&first,&at,1))
     }
 }
 
@@ -683,7 +772,11 @@ pub async fn rv_replace_range(text id, int start, int end, text value) {
 // GtkTextBuffer keeps the cursor, marks and scroll position in the
 // unaffected text. Group all replacements into a single undo action.
 pub async fn rv_replace_spans(text id, RvList<(int,int,text)> edits) {
-    apply_spans(buffer_for(&id),edits,false);
+    REPLACING.with(|flag| {
+        let previous=flag.replace(true);
+        apply_spans(buffer_for(&id),edits,false);
+        flag.set(previous);
+    });
 }
 
 pub async fn rv_project_spans(text id, RvList<(int,int,text)> edits, bool clean) {

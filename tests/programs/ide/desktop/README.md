@@ -15,6 +15,10 @@ workflow prints a success line.
   from the expanded list after a disk change.
 - **Language server.** Check name and member suggestions, import insertion,
   normal Enter behavior, active arguments and inferred types in unsaved code.
+  Exercise rapid input near comments, Ctrl+Space during startup, cancellation,
+  case-insensitive retries, Backspace after a typo and one-step undo of
+  `int.` conversions. Keep local bindings and aliases intact. Check a UTF-16
+  column after an emoji and a menu arriving mid-scroll on a long jump.
 - **MCP.** Look up a completion, retry with a working SDK, page and change
   prefixes, inspect a guide, opt in to project setting names and verify
   a result reaches the chosen draft without starting a provider. Cancel
