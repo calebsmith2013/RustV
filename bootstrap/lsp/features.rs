@@ -585,6 +585,7 @@ fn standard_fields<'a>(
         end as u64,
         |i| doc.binding_at(doc.word(i as usize), i as usize).map(|def| def.index as u64),
         |i| doc.word(i as usize).to_owned(),
+        |i| type_arguments_start(doc, i as usize).map(|start| start as u64),
         |i| doc.initializer_last(i as usize).map(|last| last as u64),
         |i| match index.resolve(doc, i as usize)? {
             Key::v_Api(name) => Some(name),

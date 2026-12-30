@@ -346,6 +346,58 @@ fn editor_receiver_end(int index, fn(int) -> text word, fn(int) -> option<int> a
     some((end,true))
 }
 
+// SDK fields require a call here. Share the balanced argument walk
+// with project fields and discard plain names or incomplete lists.
+fn editor_field_callee(int end, fn(int) -> text word, fn(int) -> option<int> arguments) -> option<int> {
+    let (start,called)=editor_receiver_end(end,word,arguments)?;
+    if called { return some(start); }
+    none()
+}
+
+// Resolve explicit types and follow copies of earlier bindings in the
+// same document. Each hop rechecks the scope at the original expression.
+// Only names resolved to library symbols can produce library fields.
+fn editor_field_receiver(mut int end, fn(int) -> option<int> binding, fn(int) -> text word,
+        fn(int) -> option<int> arguments, fn(int) -> option<int> initializer,
+        fn(int) -> option<text> standard,
+        fn(text) -> option<(text,bool)> signature) -> option<text> {
+    let mut steps="";
+    for _ in 0..33 {
+        let (last,path)=editor_projection(end,steps,word,|i| is_some(standard(i)))?;
+        steps=path;
+        // A field in a chain is resolved by its owner. It cannot
+        // inherit the type of a same-named variable in this block.
+        if last>0 && word(last-1)=="." && (last<2 || word(last-2)!=".") { return none(); }
+        if let some(i)=binding(last) {
+            let token=word(i+1);
+            if token=="=" {
+                end=initializer(i)?;
+                continue;
+            }
+            if let some((source,inner))=editor_binding_source(i,last,word) {
+                end=source;
+                steps=inner+steps;
+                continue;
+            }
+            let at=if token==":" { i+2 } else { editor_type_before(i,word)? };
+            let (name,rest)=editor_project_type(at,steps,word);
+            if rest!="" { return none(); }
+            return standard(if word(name+1)=="." { name+2 } else { name });
+        }
+        let mut call=editor_field_callee(last,word,arguments)?;
+        let awaited=word(call)=="await_rust";
+        if awaited {
+            // A callee followed by a balanced argument list ends at
+            // index two or later, even with an empty argument list.
+            let inner=if word(last-1)=="," { last-2 } else { last-1 };
+            call=editor_field_callee(inner,word,arguments)?;
+        }
+        let (output,pending)=signature(standard(call)?)?;
+        return editor_field_output(output,pending,awaited,steps);
+    }
+    none()
+}
+
 // Prefer the result of a completed method chain over its initial value.
 // Do not follow a partial initializer past the current use of a binding.
 fn editor_binding_type(int at, int end, int depth, fn(int) -> text word,

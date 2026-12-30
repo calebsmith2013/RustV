@@ -552,6 +552,7 @@
 
 ### Fixed
 
+- The compiler can check the editor's call and field helpers independently again. Project and library field queries share the same walk over nested argument lists.
 - The Windows installer retries the final rename of a verified SDK when Windows temporarily denies access or reports a file lock. It preserves an existing destination.
 - GitHub now displays the [RustV introduction](README.md) on the repository homepage. The [checks guide](.github/CHECKS.md) still links to local verification and the workflow files. The adapter, service client and test directories now explain their local verification commands. Source comments describe the new data types, parsers and service bindings.
 - The offline manual includes the public [AWS-LC source notice](stdlib/aws_lc_driver/NOTICE.txt) linked from the toolchain guide. This fixes a documentation build failure affecting `make developer-kit-manual`.

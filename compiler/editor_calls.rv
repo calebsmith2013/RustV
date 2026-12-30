@@ -267,26 +267,6 @@ fn editor_argument_items(list<text> params, int positional, list<text> labels)
     items
 }
 
-// Recover the callable before a completed argument list. A nested
-// argument may contain its own calls or a generic argument list.
-fn editor_field_callee(mut int end, fn(int) -> text word) -> option<int> {
-    if word(end)!=")" { return none(); }
-    let mut depth = 1;
-    while depth>0 {
-        if end==0 { return none(); }
-        end-=1;
-        match word(end) {
-            ")" { depth+=1; }
-            "(" { depth-=1; }
-            _ {}
-        }
-    }
-    if end==0 { return none(); }
-    let before = end-1;
-    if word(before)==">" { return some(editor_arguments(before,word)?-1); }
-    some(before)
-}
-
 // Match explicit propagation and indexing against the SDK return type.
 // Only the first argument of an array is a type.
 fn editor_field_output(text output, bool pending, bool awaited, text steps) -> option<text> {
@@ -315,46 +295,4 @@ fn editor_field_output(text output, bool pending, bool awaited, text steps) -> o
     }
     if let ok(parts)=utf8.split_once(ty,"<") { return some(parts[0]); }
     some(ty)
-}
-
-// Resolve explicit types and follow copies of earlier bindings in the
-// same document. Each hop rechecks the scope at the original expression.
-// Only names resolved to library symbols can produce library fields.
-fn editor_field_receiver(mut int end, fn(int) -> option<int> binding, fn(int) -> text word,
-        fn(int) -> option<int> initializer, fn(int) -> option<text> standard,
-        fn(text) -> option<(text,bool)> signature) -> option<text> {
-    let mut steps="";
-    for _ in 0..33 {
-        let (last,path)=editor_projection(end,steps,word,|i| is_some(standard(i)))?;
-        steps=path;
-        // A field in a chain is resolved by its owner. It cannot
-        // inherit the type of a same-named variable in this block.
-        if last>0 && word(last-1)=="." && (last<2 || word(last-2)!=".") { return none(); }
-        if let some(i)=binding(last) {
-            let token=word(i+1);
-            if token=="=" {
-                end=initializer(i)?;
-                continue;
-            }
-            if let some((source,inner))=editor_binding_source(i,last,word) {
-                end=source;
-                steps=inner+steps;
-                continue;
-            }
-            let at=if token==":" { i+2 } else { editor_type_before(i,word)? };
-            let (name,rest)=editor_project_type(at,steps,word);
-            if rest!="" { return none(); }
-            return standard(if word(name+1)=="." { name+2 } else { name });
-        }
-        let mut call=editor_field_callee(last,word)?;
-        let awaited=word(call)=="await_rust";
-        if awaited {
-            if last<2 { return none(); }
-            let inner=if word(last-1)=="," { last-2 } else { last-1 };
-            call=editor_field_callee(inner,word)?;
-        }
-        let (output,pending)=signature(standard(call)?)?;
-        return editor_field_output(output,pending,awaited,steps);
-    }
-    none()
 }
