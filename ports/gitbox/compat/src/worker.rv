@@ -93,7 +93,7 @@ fn cache_worker() -> io::Result<PathBuf> {
         err(error) if error.kind() == io::ErrorKind::NotFound => (),
         err(error) => return err(error),
     }
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    let mut file = super::rustv_temp::NamedFile::new_in(dir)?;
     file.write_all(WORKER)?;
     #[cfg(unix)]
     {
@@ -103,10 +103,10 @@ fn cache_worker() -> io::Result<PathBuf> {
     }
     file.as_file().sync_all()?;
     // Close the write handle before another process can execute the published inode.
-    match file.into_temp_path().persist_noclobber(&path) {
+    match file.persist_executable_noclobber(&path) {
         ok(_) => (),
-        err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => verify(&path)?,
-        err(e) => return err(e.error),
+        err(e) if e.kind() == io::ErrorKind::AlreadyExists => verify(&path)?,
+        err(e) => return err(e),
     }
     ok(path)
 }

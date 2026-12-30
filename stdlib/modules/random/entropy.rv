@@ -10,7 +10,7 @@ pub use self::fill_linux as fill;
 // Use the shared Linux or Android reader for the entire buffer.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn fill_linux(&mut [u8] buffer) -> io::Result<()> {
-    crate::unix::random(buffer)
+    super::unix::random(buffer)
 }
 
 #[cfg(target_os = "macos")]

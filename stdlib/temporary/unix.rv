@@ -5,7 +5,7 @@ use std::io;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use {
-    crate::id,
+    super::id,
     std::{env::consts::ARCH, ffi::c_long},
 };
 #[cfg(any(target_os = "linux", target_os = "android"))]

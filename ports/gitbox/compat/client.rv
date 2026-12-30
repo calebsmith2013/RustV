@@ -10,6 +10,11 @@ pub mod research;
 mod research_policy;
 #[allow(dead_code)]
 mod shards;
+// The package owns its temporary entries, including before the worker
+// starts. Share the native SDK sources with the standalone build.
+#[path = "rustv_temp.rs"]
+#[allow(dead_code, unused_imports)]
+mod rustv_temp;
 mod worker;
 
 // Keep the standalone client usable without an installed compiler.
@@ -27,10 +32,10 @@ fn sample_receipt(&std::path::Path path) -> std::io::Result<std::fs::File> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
 }
 
-// Keep the adapter tests independent of the RustV temporary directory kit.
+// Allocate an independently guarded directory for each receipt test.
 #[cfg(all(test, target_os = "linux"))]
-fn receipt_sandbox() -> std::io::Result<tempfile::TempDir> {
-    tempfile::tempdir()
+fn receipt_sandbox() -> std::io::Result<rustv_temp::Entry> {
+    rustv_temp::Entry::scratch()
 }
 
 // Return the expected nonblocking bit for the Linux descriptor check.

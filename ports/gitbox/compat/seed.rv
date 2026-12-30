@@ -47,6 +47,27 @@ fn lower(&Path native, &Path source, &Path target) -> io::Result<()> {
     fs::write(target, output.stdout)
 }
 
+// Export the same guarded file and directory implementation as the SDK.
+// A prebuilt worker must be installable before any RustV code can run.
+fn temporary_sources(&Path root, &Path seed, &Path native, &Path src) -> io::Result<()> {
+    let entries = [
+        ("stdlib/temporary/lib.rv", "rustv_temp"),
+        ("stdlib/temporary/anonymous.rv", "rustv_temp_anonymous"),
+        ("stdlib/temporary/identity.rv", "rustv_temp_identity"),
+        ("stdlib/temporary/named.rv", "rustv_temp_named"),
+        ("stdlib/temporary/unix.rv", "rustv_temp_unix"),
+        ("stdlib/modules/random/entropy.rv", "rustv_temp_entropy"),
+        ("stdlib/modules/random/getentropy.rv", "rustv_temp_getentropy"),
+        ("native/system/publish.rv", "rustv_temp_publish"),
+        ("tests/programs/temporary/handles.rv", "rustv_temp_tests"),
+    ];
+    for (input, output) in entries {
+        lower(native, &root.join(input), &src.join(format!("{output}.rs")))?;
+    }
+    run(Command::new(seed).current_dir(root).args(["emit-sync", "core/fs/file_identity.rv",
+        "core/fs/temporary_unix.rv", "core/fs/unix_open.rv"]).arg("-o").arg(src.join("file_identity.rs")))
+}
+
 // Package a conventional Rust dependency for callers outside the checkout.
 // This is also the exact source compiled by the in-tree compatibility tests.
 fn generate(&Path root, &Path seed, &Path native, &Path dest) -> io::Result<()> {
@@ -56,6 +77,7 @@ fn generate(&Path root, &Path seed, &Path native, &Path dest) -> io::Result<()> 
     let tests = dest.join("tests");
     fs::create_dir_all(&src)?;
     fs::create_dir_all(&tests)?;
+    temporary_sources(root, seed, native, &src)?;
     let manifest = fs::read_to_string(client.join("Cargo.toml"))?;
     let (package, _) = manifest.split_once("# Source checkout only")
         .ok_or_else(|| io::Error::other("missing source targets in the Gitbox manifest"))?;
@@ -94,6 +116,8 @@ fn main() -> io::Result<()> {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo supplies a private output directory"));
     let root = Path::new("../../..").canonicalize()?;
     for path in ["bootstrap", "compiler", "core", "tools/native", "VERSION",
+        "stdlib/temporary", "stdlib/modules/random/entropy.rv", "stdlib/modules/random/getentropy.rv",
+        "native/system/publish.rv", "tests/programs/temporary/handles.rv",
         "stdlib/modules/bindings.list", "ports/gitbox/storage/host", "ports/gitbox/compat/src",
         "ports/gitbox/compat/tests", "ports/gitbox/compat/client.rv", "ports/gitbox/compat/build.rv",
         "ports/gitbox/compat/Cargo.lock", "ports/gitbox/compat/Cargo.toml", "ports/gitbox/LICENSE"] {
@@ -111,8 +135,8 @@ fn main() -> io::Result<()> {
     for name in ["cli","exports","public_api"] {
         fs::copy(client.join(format!("tests/{name}.rs")), src.join(format!("gitbox_test_{name}.rs")))?;
     }
-    println!("cargo:rustc-env=RUSTV_CORE_DIR={}", src.display());
     let build = executable(&out, "build-client");
-    run(backend().args(["--edition=2024","-Copt-level=1"]).arg(client.join("build.rs")).arg("-o").arg(&build))?;
+    run(backend().env("CARGO_MANIFEST_DIR", &client).args(["--edition=2024","-Copt-level=1"])
+        .arg(client.join("build.rs")).arg("-o").arg(&build))?;
     run(&mut Command::new(build))
 }

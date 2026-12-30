@@ -25,6 +25,10 @@ GITBOX_RUSTV_BIN="$PWD/build/gitbox" cargo test --locked --manifest-path build/m
 The example assumes `make build/gitbox` has built a worker for this host.
 The export includes the Rust modules, manifest, lock, worker build and
 all three test targets. Keep the whole exported directory together.
+The export also contains RustV's temporary file and directory guards.
+The client closes its writer before publishing the cached worker. If
+another process wins the race, the client checks the entire executable
+before using it.
 The source checkout uses the Cargo targets under `bootstrap/` until the
 compiled modules exist.
 

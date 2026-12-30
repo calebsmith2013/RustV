@@ -2,6 +2,9 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 #[path = "../src/digests.rs"]
 mod digests;
+#[path = "../src/rustv_temp.rs"]
+#[allow(dead_code, unused_imports)]
+mod rustv_temp;
 use gitbox::{
     archive, filter_receipt as receipt, parquet_export as pq, parquet_shard as shard, research,
 };
@@ -37,7 +40,7 @@ fn metadata() -> pq::ParquetMetadata<'static> {
 
 #[test]
 fn committed_archive_dataset_filter_and_shard_interoperate() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = rustv_temp::Entry::scratch().unwrap();
     let repo = dir.path().join("repo");
     fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "-q"]);
@@ -186,7 +189,7 @@ fn committed_archive_dataset_filter_and_shard_interoperate() {
 #[test]
 fn archive_accepts_non_utf8_filesystem_paths() {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-    let dir = tempfile::tempdir().unwrap();
+    let dir = rustv_temp::Entry::scratch().unwrap();
     let repo = dir.path().join(OsString::from_vec(list![b'r', 0xff]));
     fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "-q"]);
@@ -209,7 +212,7 @@ fn archive_accepts_non_utf8_filesystem_paths() {
 #[test]
 fn verified_shard_index_rechecks_the_worker_snapshot() {
     use digests::rustv as hashes;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = rustv_temp::Entry::scratch().unwrap();
     let repo = dir.path().join("repo");
     fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "-q"]);
@@ -322,4 +325,45 @@ fn verified_shard_index_rechecks_the_worker_snapshot() {
             .is_empty()
     );
     assert!(stable().is_err());
+}
+
+// Several first calls may try to publish the same executable. Every
+// caller must be able to start it immediately, and all losers must
+// remove their staging files. A later mismatch must remain untouched.
+#[test]
+fn competing_worker_installations_share_one_verified_executable() {
+    let sandbox = rustv_temp::Entry::scratch().unwrap();
+    let cache = sandbox.path();
+    let run = || Command::new(env!("CARGO_BIN_EXE_gitbox"))
+        .env("XDG_CACHE_HOME",cache)
+        .env("GITBOX_DONATE_URL","https://example.test/project")
+        .arg("donate")
+        .output().unwrap();
+    let start = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                start.wait();
+                let result = run();
+                assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
+                assert!(String::from_utf8_lossy(&result.stdout).contains("https://example.test/project"));
+            });
+        }
+    });
+    let dir = cache.join("gitbox").join("rust-consumer");
+    let mut names = fs::read_dir(&dir).unwrap();
+    let worker = names.next().unwrap().unwrap().path();
+    assert!(names.next().is_none());
+    let size = worker.metadata().unwrap().len();
+    assert!(size>0);
+    fs::remove_file(&worker).unwrap();
+    let changed = fs::File::create_new(&worker).unwrap();
+    changed.set_len(size).unwrap();
+    drop(changed);
+    let result = run();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("contents differ"));
+    let mut first = [1u8];
+    std::io::Read::read_exact(&mut fs::File::open(&worker).unwrap(),&mut first).unwrap();
+    assert_eq!(first,[0u8]);
 }

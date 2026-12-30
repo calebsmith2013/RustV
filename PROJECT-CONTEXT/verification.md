@@ -2117,6 +2117,11 @@ For sharding, build `make build/gitbox` and run
 The standalone client receives file identities from the worker's checksum
 pass. Run `make check-gitbox-storage-sources` to compare its three shared
 modules with the native RustV output under `build/gitbox_host_*.rs`.
+The standalone client also packages `file_identity.rs`, the temporary
+file adapters and their unit tests. Its build script supplies the
+generated source directory to Cargo, including in the checkout build.
+`tests/exports.rv` starts four clients against an empty cache and checks
+that a later same-size replacement blocks execution.
 The same check compares the remaining adapters and external tests with
 the importer. For the independent package, run `make gitbox-client` with a
 fresh destination and repeat the Cargo test using

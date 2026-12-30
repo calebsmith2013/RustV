@@ -11,6 +11,8 @@ use std::{
 };
 
 fn main() {
+    // The generated kit and its SDK entry points use the same source root.
+    println!("cargo:rustc-env=RUSTV_CORE_DIR={}/src", env!("CARGO_MANIFEST_DIR"));
     for name in [
         "RUSTV",
         "RUSTV_SDK",

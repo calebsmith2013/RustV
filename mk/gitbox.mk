@@ -39,12 +39,15 @@ gitbox-client: build/gitbox-client build/rustv0 build/rustv-native
 	build/gitbox-client --export build/rustv0 build/rustv-native "$(GITBOX_CLIENT_OUT)"
 
 check-gitbox-storage-sources: $(GITBOX_HOST_RS) build/gitbox_storage.rs build/gitbox_client.rs \
-    build/gitbox_digests.rs build/gitbox-client
+    build/gitbox_digests.rs build/gitbox-client temporary-sources
 	@set -eu; tmp=$$(mktemp -d build/.gitbox-client.XXXXXXXX); \
 	trap 'rm -rf "$$tmp"' EXIT; trap 'exit 1' HUP INT TERM; \
 	build/gitbox-client --export build/rustv0 build/rustv-native "$$tmp/client"; \
 	cmp build/gitbox_digests.rs "$$tmp/client/src/digests.rs"; \
 	cmp build/gitbox_client.rs "$$tmp/client/src/lib.rs"; \
+	for src in build/file_identity.rs $(TEMP_HOST) build/rustv_temp_tests.rs; do \
+		cmp "$$src" "$$tmp/client/src/$${src##*/}"; \
+	done; \
 	for module in $(GITBOX_CLIENT_MODULES); do \
 		cmp build/gitbox_host_$$module.rs "$$tmp/client/src/$$module.rs"; \
 	done; \

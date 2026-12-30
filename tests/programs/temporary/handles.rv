@@ -188,7 +188,7 @@ fn parent_need_not_be_utf8() {
     assert!(parent.read_dir().unwrap().next().is_none());
 }
 
-use crate::NamedFile;
+use super::NamedFile;
 use std::io::Write;
 
 // Transfer data through both default constructors and close the guard

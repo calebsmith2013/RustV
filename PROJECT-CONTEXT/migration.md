@@ -1082,14 +1082,13 @@ headers with `cc -std=c11 -fsyntax-only tests/programs/packages/temporary_unix.c
 
 `anonymous` chooses an unnamed file or a guarded fallback for Linux
 desktop sessions, document extraction and Git LFS. The standard library
-has no `tempfile` dependency on any target. The Rust consumer in
-`ports/gitbox/compat` still uses it for the worker cache and integration
-tests. Keep its archive while that lockfile requires it. The same lockfile
-retains `rustix`, `linux-raw-sys` and its own `errno` version. The SDK
-resolves none of those. `python3 tests/sdk/vendor_sources.py` checks the
-SDK lock and verifies the shared archive inventory. Check
-`git grep -l '^name = "tempfile"' -- '*Cargo.lock'` and
-`python3 tools/stdlib_progress.py`.
+and the [Gitbox Rust client](../ports/gitbox/compat/README.md) share
+the same file policy, entropy sources and entry guards. A worker cache
+collision still requires byte-for-byte verification. The standalone
+client includes those sources in its export, so `tempfile` and seven
+unused archives leave the source mirror. Keep module imports relative
+to the kit in both locations. Run `make check-gitbox-storage-sources`
+and `python3 tests/sdk/vendor_sources.py`.
 
 Run `python3 tests/stages/file_ops.py` after building all three stages and
 [check the package guards](library.md#temporary-files-and-directories).

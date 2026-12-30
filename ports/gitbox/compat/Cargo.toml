@@ -11,7 +11,6 @@ build = "../../../bootstrap/gitbox.rs"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tempfile = "3"
 
 # Hash the entire worker even in local tests. Cargo otherwise builds
 # the streaming code in the build script without optimizations.
