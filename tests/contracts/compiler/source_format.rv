@@ -47,7 +47,7 @@ fn test_format_spaces() -> result<unit> {
     trials(|n| {
         let name="Thing"+int_text(n);
         for (words,want) in [(["list"],true),(["::","item"],false),([":",":"],true),
-                             (["x",":"],false),(["fn","next"],true),([name],false)] {
+                             (["x",":"],false),([":",name],false),(["fn","next"],true),([name],false)] {
             test.equal(format_generic(list_len(words),false,|i| words[i]),want);
         }
         test.equal(format_generic(0,true,|i| ""),false);
@@ -100,6 +100,10 @@ fn test_format_document() -> result<unit> {
         test.equal(run("Pair::{left:x,right:y}"),ok("Pair::{left: x, right: y}\n"));
         test.equal(run("call(\nx,\ny\n)"),ok("call(\n    x,\n    y\n)\n"));
         test.equal(run("list<list<int>>()"),ok("list<list<int>>()\n"));
+        test.equal(run("let v:Thing<T>=a;"),ok("let v: Thing<T> = a;\n"));
+        test.equal(run("x|y"),ok("x | y\n"));
+        test.equal(run("x=\ny"),ok("x =\n    y\n"));
+        test.equal(run("let x=one\n.and(a)"),ok("let x = one\n    .and(a)\n"));
         test.equal(run("let f=|x|x-1;"),ok("let f = |x| x - 1;\n"));
         test.equal(run("x>>=2; let y=1<<2;"),ok("x >>= 2;\nlet y = 1 << 2;\n"));
         test.equal(run("x(\ny,\nz)"),ok("x(\n    y,\n    z\n)\n"));
