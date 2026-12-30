@@ -321,3 +321,50 @@ fn test_session_retry() -> result<unit> {
         ok(())
     })
 }
+
+// Reconstruct the offer from the complete outgoing bytes and negotiate
+// both versions. Keep status stapling on the original leaf only.
+fn test_session_choices() -> result<unit> {
+    trials(|n| {
+        let random=hex"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        let share=wire_value(_hs_number(n&65535,2))?;
+        let start=wire_value(_hs_start(random,b"id",true,true,[0x1301,0x1302,0xc02f],[23,29],
+                  [0x0804,0x0403],[_Extension(29,share)],b"server.test",[b"http/1.1"],some(b"")))?;
+        let sent=wire_value(_hs_offer(start))?;
+        let client=wire_value(_hs_client(sent[4..bytes.len(sent)]))?;
+        test.equal(client,start);
+        let peer=wire_value(_hs_offers(client,true))?;
+        test.equal(peer.name,b"server.test");
+        test.equal(peer.status && peer.extended && peer.secure && peer.psks.dhe,true);
+        test.equal(_hs_cipher(client.suites,[0x1302,0x1301],none()),ok(0x1301));
+        test.equal(_hs_cipher(client.suites,[0x1301],some(0x1302)),err(47));
+        test.equal(_hs_cipher(client.suites,[0x1303],none()),err(40));
+        test.equal(_hs_group([23,29],peer,true),ok((29,false)));
+        test.equal(_hs_group([23],peer,true),ok((23,true)));
+        test.equal(_hs_group([24],peer,true),err(40));
+        test.equal(_hs_group([23,29],peer,false),ok((23,false)));
+        let retry=wire_value(_hs_modern(_hs_retry(),b"id",0x1301,23,b"",none()))?;
+        let request=wire_value(_hs_server(retry[4..bytes.len(retry)]))?;
+        test.equal(_hs_again(client,request),ok(_Retry(23,b"")));
+        let resume=wire_value(_hs_resume(start,_Psk(b"ticket",0,random)))?;
+        test.equal(_hs_resume(resume,_Psk(b"ticket",0,random)),err(80));
+        let hello=wire_value(_hs_modern(random,b"id",0x1301,29,share,some(0)))?;
+        let server=wire_value(_hs_server(hello[4..bytes.len(hello)]))?;
+        test.equal(_hs_reply(resume,server),ok((_Extension(29,share),some(0))));
+        test.equal(_hs_reply(client,server),err(47));
+        let extensions=wire_value(_hs_acknowledge(true,b"http/1.1"))?;
+        test.equal(_hs_accepted(client,extensions,true,false),ok(b"http/1.1"));
+        let old=wire_value(_hs_offers(client,false))?;
+        let response=wire_value(_hs_legacy(random,b"sid",0xc02f,old,b"http/1.1",false,true))?;
+        let legacy=wire_value(_hs_server(response[4..bytes.len(response)]))?;
+        test.equal(_hs_accepted(client,legacy.fields,false,false),ok(b"http/1.1"));
+        test.equal(_hs_find(legacy.fields,5),some(b""));
+        test.equal(_hs_status_request(hex"010001000000"),err(50));
+        test.equal(_hs_status_request(hex"02"),ok(false));
+        let encoded=wire_value(_hs_certificates(true,[share,b"ca"],share))?;
+        test.equal(_hs_credentials(true,true,encoded),ok(_Credentials([share,b"ca"],share)));
+        test.equal(_hs_certificates(true,[],share),err(80));
+        test.equal(_hs_certificates(false,[share],share),err(80));
+        ok(())
+    })
+}

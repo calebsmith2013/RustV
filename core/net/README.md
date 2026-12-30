@@ -25,6 +25,9 @@ control which messages the session can process before authentication.
 [Session tickets](session_tickets.rv) and [retry checks](session_retry.rv)
 bind a resumed or repeated handshake to the original client offer.
 
+[Negotiation](session_negotiation.rv) selects a compatible cipher suite
+and prefers a group with a usable key share.
+
 [Hello messages](session_hello.rv) and [extension checks](session_extensions.rv)
 negotiate TLS versions, check key shares and select application protocols.
 

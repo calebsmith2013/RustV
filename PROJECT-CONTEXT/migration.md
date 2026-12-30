@@ -247,6 +247,10 @@ Check `session_hello.rv` against the client's original offer. TLS 1.3
 must echo its session ID and an earlier retry locks the selected suite.
 `session_extensions.rv` distinguishes missing values from malformed
 empty extensions. Parse server names with the DNS parser before use.
+Keep local signing and version constraints on the list of eligible
+suites before applying the client order in `session_negotiation.rv`.
+A TLS 1.3 server staples OCSP on its leaf certificate. TLS 1.2 uses
+a separate CertificateStatus message before ServerKeyExchange.
 `session_tickets.rv` measures age in milliseconds. The PSK binder covers
 the original encoded ClientHello excluding the binders vector and its
 two-byte length. Keep the final handshake and extension lengths. After

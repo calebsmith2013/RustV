@@ -272,6 +272,9 @@ the complete ClientHello payload after the binder is appended.
 In the resumed session the prefix for the binder is 477 of 512 bytes.
 Check the new ticket's 30-second lifetime and verify that the retry
 example keeps the original fields while switching to group 23.
+`test_session_choices` reconstructs the offer and replies from the
+transmitted messages. Check the negotiated protocol and accepted key
+share against the parsed values in both versions.
 
 Run `python3 tools/contracts.py stdlib.cert_policy stdlib.certificate_checks --stage 2 --sdk-coverage`.
 The first suite measures RustV policy functions. The second compiles the

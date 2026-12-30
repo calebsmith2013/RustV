@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The application provides local choices and keys. Keep negotiation,
+// extension syntax and selection order independent of the crypto provider.
+use std bytes;
+
+eq struct _Offers(bytes name, list<int> groups, list<_Extension> shares,
+                  list<int> signatures, list<bytes> protocols, bool status,
+                  bool extended, bool secure, _PskOffer psks);
+
+// A dual-version client offers the same signature profiles to both
+// versions. Only the selected version determines their permitted use.
+fn _hs_start(bytes random, bytes session, bool legacy, bool modern,
+             list<int> suites, list<int> groups, list<int> signatures, list<_Extension> shares,
+             bytes hostname, list<bytes> protocols, option<bytes> ticket) -> result<_ClientHello,int> {
+    if !legacy && !modern { return err(80); }
+    let mut fields=list<_Extension>();
+    if bytes.len(hostname)>0 { push(fields,_hs_sni(hostname)?); }
+    push(fields,_Extension(5,hex"0100000000"));
+    push(fields,_Extension(10,_hs_numbers(groups,2)?));
+    if legacy { push(fields,_Extension(11,hex"0100")); }
+    push(fields,_Extension(13,_hs_numbers(signatures,2)?));
+    if list_len(protocols)>0 { push(fields,_hs_alpn(protocols)?); }
+    let mut codes=suites;
+    if legacy {
+        push(codes,0x00ff);
+        push(fields,_Extension(23,b""));
+        if let some(value)=ticket { push(fields,_Extension(35,value)); }
+    }
+    if modern {
+        let versions=if legacy { hex"0403040303" } else { hex"020304" };
+        push(fields,_Extension(43,versions));
+        push(fields,_Extension(45,hex"0101"));
+        push(fields,_Extension(51,_hs_pack(shares)?));
+    }
+    ok(_ClientHello(0x0303,random,session,codes,hex"00",fields))
+}
+
+// A PSK extension must come last, including on the second offer.
+fn _hs_resume(mut _ClientHello hello, _Psk key) -> result<_ClientHello,int> {
+    if is_some(_hs_find(hello.fields,41)) { return err(80); }
+    push(hello.fields,_hs_psk(key)?);
+    ok(hello)
+}
+
+// Validate the OCSP request's two nested vectors. Unknown status types
+// do not trigger a stapled response.
+fn _hs_status_request(bytes data) -> result<bool,int> {
+    if bytes.len(data)==0 { return err(50); }
+    if data[0]!=1 { return ok(false); }
+    let (ids,end)=_hs_take(data,1,2,0)?;
+    _hs_authorities(ids)?;
+    _hs_tail(data,end,2,0)?;
+    ok(true)
+}
+
+// Unrecognized offers do not silently grant a server permission to send
+// extensions. Reject stale cookies because this server issues none.
+fn _hs_offers(_ClientHello hello, bool modern) -> result<_Offers,int> {
+    let fields=hello.fields;
+    let schemes=_hs_offered(fields,13)?;
+    let groups=_hs_offered(fields,10)?;
+    if list_len(groups)==0 || list_len(schemes)==0 { return err(109); }
+    let mut secure=_hs_has(hello.suites,0x00ff);
+    let mut extended=false;
+    let mut status=false;
+    for field in fields {
+        match field.kind {
+            5 { status=_hs_status_request(field.data)?; }
+            11 { if !modern { _hs_points(field.data)?; } }
+            21 { if is_some(bytes.find_not(field.data,0,0)) { return err(47); } }
+            23 {
+                if bytes.len(field.data)!=0 { return err(50); }
+                extended=true;
+            }
+            44 { if modern { return err(47); } }
+            47 { _hs_authorities(_hs_tail(field.data,0,2,3)?)?; }
+            50 { _hs_codes(_hs_tail(field.data,0,2,2)?)?; }
+            0xff01 {
+                if field.data!=hex"00" { return err(40); }
+                secure=true;
+            }
+            _ {}
+        }
+    }
+    let shares=if modern { _hs_shares(fields,groups)? } else { list<_Extension>() };
+    let psks=if modern { _hs_psks(fields)? } else { _PskOffer(false,false,[],0) };
+    ok(_Offers(_hs_name(fields)?,groups,shares,schemes,_hs_protocols(fields)?,
+               status,extended,secure,psks))
+}
+
+// The server honors client cipher order within the set of compatible
+// suites. A retry pins the original selection.
+fn _hs_cipher(list<int> offered, list<int> eligible, option<int> previous) -> result<int,int> {
+    for id in offered {
+        if _hs_has(eligible,id) {
+            if let some(old)=previous {
+                if old!=id { return err(47); }
+            }
+            return ok(id);
+        }
+    }
+    err(40)
+}
+
+// Prefer the first mutually supported group with an existing share.
+// Only request another flight if no offered share can be used.
+fn _hs_group(list<int> local, _Offers peer, bool modern) -> result<(int,bool),int> {
+    let mut retry=0;
+    for group in local {
+        if !_hs_has(peer.groups,group) { continue; }
+        if !modern || is_some(_hs_find(peer.shares,group)) { return ok((group,false)); }
+        if retry==0 { retry=group; }
+    }
+    if retry==0 { return err(40); }
+    ok((retry,true))
+}
+
+// A retry requests one new key share. A normal answer sends the public
+// reply and, only after verifying its binder, an optional identity index.
+fn _hs_modern(bytes random, bytes session, int suite, int group, bytes reply, option<int> identity)
+        -> result<bytes,int> {
+    let mut fields=[_Extension(43,hex"0304")];
+    let code=_hs_number(group,2)?;
+    if random==_hs_retry() {
+        if bytes.len(reply)!=0 || is_some(identity) { return err(80); }
+        push(fields,_Extension(51,code));
+    } else {
+        if bytes.len(reply)==0 { return err(80); }
+        push(fields,_Extension(51,bytes.concat(code,_hs_vector(reply,2)?)));
+        if let some(index)=identity { push(fields,_Extension(41,_hs_number(index,2)?)); }
+    }
+    _hs_answer(_ServerHello(random,session,suite,fields))
+}
+
+// EncryptedExtensions carries the server's authenticated ALPN and SNI
+// acknowledgements. These appear in ServerHello in TLS 1.2.
+fn _hs_acknowledge(bool name, bytes protocol) -> result<list<_Extension>,int> {
+    let mut fields=list<_Extension>();
+    if name { push(fields,_Extension(0,b"")); }
+    if bytes.len(protocol)>0 { push(fields,_hs_alpn([protocol])?); }
+    ok(fields)
+}
+
+// TLS 1.2 extended master secrets must be negotiated on both the original
+// and resumed sessions. A resumed session never sends a fresh OCSP staple.
+fn _hs_legacy(bytes random, bytes session, int suite, _Offers peer, bytes protocol,
+              bool resumed, bool staple) -> result<bytes,int> {
+    let mut fields=_hs_acknowledge(bytes.len(peer.name)>0 && !resumed,protocol)?;
+    if peer.secure { push(fields,_Extension(0xff01,hex"00")); }
+    if peer.extended { push(fields,_Extension(23,b"")); }
+    if !resumed && peer.status && staple { push(fields,_Extension(5,b"")); }
+    _hs_answer(_ServerHello(random,session,suite,fields))
+}

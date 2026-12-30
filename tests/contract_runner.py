@@ -248,7 +248,8 @@ for suite_name, required in {
     "stdlib.session_flow": {"core/net/session_flow.rv", "core/net/session_limits.rv"},
     "stdlib.session_wire": {"core/net/session_wire.rv", "core/net/session_credentials.rv",
                             "core/net/session_hello.rv", "core/net/session_extensions.rv",
-                            "core/net/session_tickets.rv", "core/net/session_retry.rv"},
+                            "core/net/session_tickets.rv", "core/net/session_retry.rv",
+                            "core/net/session_negotiation.rv"},
     "stdlib.cert_policy": {"core/net/distrusted_spki.bin", *contracts.contract_adapters.CERT_POLICY,
                            "tests/contracts/stdlib/certs/peer.der", "tests/contracts/stdlib/certs/issuer.der",
                            "tests/contracts/stdlib/certs/revoked.der"},
@@ -2841,7 +2842,7 @@ impl<T: Writer> Writer for Buffer<T> {
             for name in contract_coverage.definitions(frozen / f"core/net/{stem}.rv")}
     assert flow and flow <= set(adapters["sources"]["missing"])
     wire = {f"core/net/{stem}.rv/{name}" for stem in ("session_wire", "session_credentials", "session_hello", "session_extensions",
-                            "session_tickets", "session_retry")
+                            "session_tickets", "session_retry", "session_negotiation")
             for name in contract_coverage.definitions(frozen / f"core/net/{stem}.rv")}
     assert wire and wire <= set(adapters["sources"]["missing"])
     certs = {path + "/" + name for path in contracts.contract_adapters.CERT_POLICY[1:]

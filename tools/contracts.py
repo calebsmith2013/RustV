@@ -229,7 +229,7 @@ TARGET_SOURCES = {
     "stdlib.cert_policy": tuple(Path(path).stem for path in contract_adapters.CERT_POLICY[1:]),
     "stdlib.session_flow": ("session_flow", "session_limits"),
     "stdlib.session_wire": ("session_wire", "session_credentials", "session_hello", "session_extensions",
-                            "session_tickets", "session_retry"),
+                            "session_tickets", "session_retry", "session_negotiation"),
     "stdlib.tls_material": ("tls_material", "hpke_schedule", "tls_groups", "tls_frames", "tls_keys"),
     "stdlib.pin_fields": ("pin_fields",),
     "stdlib.identifier_ranges": ("identifier_ranges",),
