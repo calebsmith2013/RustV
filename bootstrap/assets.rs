@@ -5,7 +5,9 @@ use super::Result;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(rv_scanner))]
 const MAX_FILES: usize = 512;
+#[cfg(not(rv_scanner))]
 const MAX_SIZE: usize = 32 * 1024 * 1024;
 
 #[derive(Default)]
@@ -24,6 +26,13 @@ struct File {
     text: bool,
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn relative(literal: &str) -> Result<&str> {
+    let (start, end) = super::scanner::rv_asset_relative(literal.into())?;
+    Ok(&literal[start as usize..end as usize])
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn relative(literal: &str) -> Result<&str> {
     let name = literal
         .strip_prefix('"')
@@ -45,6 +54,14 @@ pub(super) fn relative(literal: &str) -> Result<&str> {
 /// partial manifest builds need paths even for sources they are not compiling.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn embedded_path(call: &[String]) -> Option<&str> {
+    #[cfg(rv_scanner)]
+    {
+        let [name, open, file] = call else { return None; };
+        super::scanner::rv_asset_call(
+            name.as_bytes().first().map_or(256, |&c| u64::from(c)), open == "(", || name.clone(),
+        ).then(|| relative(file).ok()).flatten()
+    }
+    #[cfg(not(rv_scanner))]
     match call {
         [name, open, file]
             if matches!(name.as_str(), "embed_text" | "embed_bytes") && open == "(" =>
@@ -123,41 +140,67 @@ impl Assets {
             .map_err(|e| e.to_string())?;
         #[cfg(not(target_arch = "wasm32"))]
         let source = origin.as_deref().unwrap_or(source);
-        let id = match self
+        let cached = self
             .files
             .iter()
-            .position(|f| f.source.parent() == source.parent() && f.name == name)
+            .position(|f| f.source.parent() == source.parent() && f.name == name);
+        #[cfg(rv_scanner)]
         {
-            Some(i) => i,
-            None if self.bundled => return Err(format!("missing bundled asset {name:?}")),
-            None => {
-                if self.files.len() == MAX_FILES {
-                    return Err("a program can embed at most 512 assets".into());
+            let label = || format!("{name:?}");
+            let id = super::scanner::rv_asset_slot(
+                cached.map(|i| i as u64), self.bundled, self.files.len() as u64, self.size as u64,
+                label, |room| {
+                    let (path, data) = read(source, name, room as usize)?;
+                    self.size += data.len();
+                    self.files.push(File {
+                        source: source.to_owned(), name: name.into(), path, data,
+                        text: false, bytes: false,
+                    });
+                    Ok(())
+                },
+            )?;
+            let file = &mut self.files[id as usize];
+            let call = super::scanner::rv_asset_access(
+                id, text, || file.text || std::str::from_utf8(&file.data).is_ok(), label,
+            )?;
+            file.text |= text;
+            file.bytes |= !text;
+            Ok(call)
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            let id = match cached {
+                Some(i) => i,
+                None if self.bundled => return Err(format!("missing bundled asset {name:?}")),
+                None => {
+                    if self.files.len() == MAX_FILES {
+                        return Err("a program can embed at most 512 assets".into());
+                    }
+                    let (path, data) = read(source, name, MAX_SIZE - self.size)
+                        .map_err(|e| format!("cannot embed {name:?}: {e}"))?;
+                    self.size += data.len();
+                    self.files.push(File {
+                        source: source.to_owned(),
+                        name: name.into(),
+                        path,
+                        data,
+                        text: false,
+                        bytes: false,
+                    });
+                    self.files.len() - 1
                 }
-                let (path, data) = read(source, name, MAX_SIZE - self.size)
-                    .map_err(|e| format!("cannot embed {name:?}: {e}"))?;
-                self.size += data.len();
-                self.files.push(File {
-                    source: source.to_owned(),
-                    name: name.into(),
-                    path,
-                    data,
-                    text: false,
-                    bytes: false,
-                });
-                self.files.len() - 1
+            };
+            let file = &mut self.files[id];
+            if text {
+                if !file.text && std::str::from_utf8(&file.data).is_err() {
+                    return Err(format!("embed_text requires UTF-8 in {name:?}"));
+                }
+                file.text = true;
+                Ok(format!("__rustv_text_{id}()"))
+            } else {
+                file.bytes = true;
+                Ok(format!("__rustv_bytes_{id}()"))
             }
-        };
-        let file = &mut self.files[id];
-        if text {
-            if !file.text && std::str::from_utf8(&file.data).is_err() {
-                return Err(format!("embed_text requires UTF-8 in {name:?}"));
-            }
-            file.text = true;
-            Ok(format!("__rustv_text_{id}()"))
-        } else {
-            file.bytes = true;
-            Ok(format!("__rustv_bytes_{id}()"))
         }
     }
 

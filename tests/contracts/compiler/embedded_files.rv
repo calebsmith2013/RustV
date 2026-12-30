@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_asset_paths() -> result<unit> {
+    trials(|n| {
+        let name="art/雪 "+int_text(n)+".png";
+        let quoted="\""+name+"\"";
+        test.equal(asset_relative(quoted),ok((1,text.byte_len(name)+1)));
+        let missing="an embedded file needs a quoted, literal asset path";
+        for raw in ["","\"","asset","\"start","end\""] {
+            test.equal(asset_relative(raw),err(missing));
+        }
+        let path="use a relative asset path such as \"art/bird.png\" without escapes, empty components, . or ..";
+        let limit=text.repeat("é",512);
+        test.equal(asset_relative("\""+limit+"\""),ok((1,1025)));
+        for invalid in ["",".","..","/file","a/","a//b","./b","a/../b","c:x","a\\b","a\tb","\u{85}",limit+"x"] {
+            test.equal(asset_relative("\""+invalid+"\""),err(path));
+        }
+        for label in ["embed_bytes","embed_text","embedded","embedded_text"] {
+            test.equal(asset_call(101,true,|| label),label=="embed_bytes" || label=="embed_text");
+        }
+        test.equal(asset_call(101,false,|| "embed_bytes"),false);
+        test.equal(asset_call(100,true,|| "embed_text"),false);
+        ok(())
+    })
+}
+
+fn test_asset_slots() -> result<unit> {
+    trials(|n| {
+        let used=n%33554433;
+        let index=n%512;
+        let label=|| "\"asset\"";
+        let mut called=0;
+        test.equal(asset_slot(none(),false,index,used,label,|room| {
+            called+=1;
+            test.equal(room,33554432-used);
+            ok(())
+        }),ok(index));
+        test.equal(called,1);
+        test.equal(asset_slot(some(index),true,512,33554432,label,|room| err("reread")),ok(index));
+        test.equal(asset_slot(none(),true,0,0,label,|room| err("read")),err("missing bundled asset \"asset\""));
+        test.equal(asset_slot(none(),false,512,0,label,|room| err("read")),err("a program can embed at most 512 assets"));
+        test.equal(asset_slot(none(),false,0,33554433,label,|room| err("read")),err("embedded files exceed the 32 MiB project limit"));
+        test.equal(asset_slot(none(),false,0,33554432,label,|room| {
+            test.equal(room,0);
+            err("absent")
+        }),err("cannot embed \"asset\": absent"));
+        let tail=int_text(index)+"()";
+        test.equal(asset_access(index,false,|| false,label),ok("__rustv_bytes_"+tail));
+        test.equal(asset_access(index,true,|| true,label),ok("__rustv_text_"+tail));
+        test.equal(asset_access(index,true,|| false,label),err("embed_text requires UTF-8 in \"asset\""));
+        ok(())
+    })
+}

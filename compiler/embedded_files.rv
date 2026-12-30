@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the same slash-separated names in the native compiler, browser,
+// watch mode and offline library archives. The host keeps the path bytes.
+use std text as utf8;
+
+fn asset_relative(text literal) -> result<(int,int)> {
+    let size=utf8.byte_len(literal);
+    if size<2 || text_byte_at(literal,0)!=34 || text_byte_at(literal,size-1)!=34 {
+        return err("an embedded file needs a quoted, literal asset path");
+    }
+    let invalid="use a relative asset path such as \"art/bird.png\" without escapes, empty components, . or ..";
+    if size>1026 { return err(invalid); }
+    let name=literal[1..size-1];
+    if text_contains(name,"\\") || text_contains(name,":") || utf8.has_control(name) {
+        return err(invalid);
+    }
+    for part in text_split(name,"/") {
+        if part=="" || part=="." || part==".." { return err(invalid); }
+    }
+    ok((1,size-1))
+}
+
+// Avoid requesting an owned identifier in every three-token window.
+fn asset_call(int first, bool opening, fn() -> text word) -> bool {
+    if !opening || first!=101 { return false; }
+    match word() {
+        "embed_text" | "embed_bytes" { true }
+        _ { false }
+    }
+}
+
+// Count each file once. A bundled module can only access the assets the
+// compiler supplied, even if the project has files with matching names.
+fn asset_slot(option<int> cached, bool bundled, int count, int used,
+              fn() -> text label, mut fn(int) -> result<unit> attach) -> result<int> {
+    if let some(id)=cached { return ok(id); }
+    if bundled { return err("missing bundled asset "+label()); }
+    if count>=512 { return err("a program can embed at most 512 assets"); }
+    let limit=32*1024*1024;
+    if used>limit { return err("embedded files exceed the 32 MiB project limit"); }
+    if let err(reason)=attach(limit-used) { return err("cannot embed "+label()+": "+reason); }
+    ok(count)
+}
+
+fn asset_access(int id, bool string, fn() -> bool valid, fn() -> text label) -> result<text> {
+    if string && !valid() { return err("embed_text requires UTF-8 in "+label()); }
+    let kind=if string { "text" } else { "bytes" };
+    ok("__rustv_"+kind+"_"+int_text(id)+"()")
+}
