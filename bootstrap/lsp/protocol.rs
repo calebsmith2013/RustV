@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Language Server Protocol framing and UTF-16 document coordinates.
-use super::{Result, Value};
+use super::Result;
+#[cfg(not(rv_scanner))]
+use super::Value;
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 
@@ -142,12 +144,6 @@ pub(super) struct Position {
     pub character: usize,
 }
 impl Position {
-    #[cfg(rv_scanner)]
-    pub fn read(value: &Value) -> Result<Self> {
-        let (line, character) = scanner::rv_editor_location(value.clone(), usize::MAX as u64)?;
-        Ok(Self { line: line as usize, character: character as usize })
-    }
-
     #[cfg(not(rv_scanner))]
     pub fn read(value: &Value) -> Result<Self> {
         Ok(Self {

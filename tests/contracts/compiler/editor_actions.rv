@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_action_keys() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let pos = "{\"line\":"+int_text(n)+",\"character\":0}";
+        let base = "{\"source\":\"RustV\",\"range\":{\"start\":"+pos;
+        let report = base+",\"end\":"+pos+"}";
+        let valid = decode(report+",\"message\":\"x\"}")?;
+        test.equal(editor_action_key(valid,n),some(("x",n,0,n,0)));
+        for invalid in ["{}","{\"source\":\"rustv\"}","{\"source\":\"RustV\"}",
+                        "{\"source\":\"RustV\",\"range\":{}}","{\"source\":\"RustV\",\"range\":{\"start\":{}}}",
+                        base+"}}",base+",\"end\":null}}",report+"}"] {
+            test.equal(is_none(editor_action_key(decode(invalid)?,n)),true);
+        }
+        test.equal(editor_action_kinds(valid),ok(true));
+        test.equal(editor_action_kinds(DriverValue::Null),err("expected JSON object"));
+        test.equal(editor_action_kinds(decode("{\"only\":false}")?),err("expected JSON array"));
+        test.equal(editor_action_kinds(decode("{\"only\":[1,\"source\",\"quickfix\"]}")?),ok(true));
+        test.equal(editor_action_kinds(decode("{\"only\":[\"\"]}")?),ok(true));
+        test.equal(editor_action_kinds(decode("{\"only\":[\"refactor\"]}")?),ok(false));
+        ok(())
+    })
+}
+
+fn test_editor_action_selection() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let issue = |name,last| "{\"source\":\"RustV\",\"range\":{\"start\":{\"line\":"+int_text(n)+
+            ",\"character\":1},\"end\":{\"line\":0,\"character\":"+last+"}},\"message\":\""+name+"\"";
+        let one = issue("declare `T`","2");
+        let two = issue("unknown","1");
+        let client = "{\"context\":{\"diagnostics\":[null,"+one+",\"code\":\"E0308\"},"+two+"}]}}";
+        let published = ["bad","{}",one+",\"code\":\"E0277\"}",two+"}",
+            issue("different","2")+"}",issue("unknown","0")+"}"];
+        let (bounds,hits) = editor_action_candidates(decode(client)?,~0,published)?;
+        test.equal((bounds,list_len(hits)),(true,2));
+        test.equal((hits[0].message,hits[0].start,hits[0].finish),("declare `T`",(n,1),(0,2)));
+        test.equal(editor_string(editor_field(hits[0].item,"code")?)?, "E0277");
+        test.equal((hits[1].message,hits[1].finish),("unknown",(0,1)));
+        for empty in ["{\"context\":{\"diagnostics\":[]}}","{\"context\":{\"only\":[]}}"] {
+            let (flag,rows) = editor_action_candidates(decode(empty)?,n,published)?;
+            test.equal((flag,list_len(rows)),(false,0));
+        }
+        for bad in ["{}","{\"context\":true}","{\"context\":{}}","{\"context\":{\"diagnostics\":1}}"] {
+            let err(reason) = editor_action_candidates(decode(bad)?,n,published) else { return err("accepted request"); };
+            test.equal(reason!="",true);
+        }
+        ok(())
+    })
+}
+
+fn test_editor_action_edits() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let uri = "file:///a"+int_text(n);
+        let at = |i| i*2;
+        let finish = |i| i*2+1;
+        test.equal(editor_action_token(5,8,9,at,finish),some(4));
+        test.equal(editor_action_token(5,0,1,at,finish),some(0));
+        test.equal(editor_action_token(5,2,4,at,finish),none::<int>());
+        test.equal(editor_action_token(5,3,4,at,finish),none::<int>());
+        let bound = decode("{\"code\":\"E0277\"}")?;
+        let semi = decode("{\"code\":\"E0308\"}")?;
+        let missing = DriverValue::Null;
+        let edit = || some(("A","{}","a"));
+        let insert = || some(("B","{}",";"));
+        let skip = || none::<(text,text,text)>();
+        let a = editor_quick_fix("A",false,uri,"{}","a");
+        let b = editor_quick_fix("B",true,uri,"{}",";");
+        let c = editor_quick_fix("C",true,uri,"{}","c");
+        test.equal(editor_action_edit(uri,bound,edit,skip,skip),some(a));
+        test.equal(editor_action_edit(uri,semi,skip,insert,skip),some(b));
+        test.equal(editor_action_edit(uri,missing,skip,skip,skip),none::<text>());
+        let first = EditorReport(bound,"bound",(0,0),(0,1));
+        let next = EditorReport(semi,"semi",(0,2),(0,3));
+        let hint = EditorReport(missing,"c",(0,4),(0,5));
+        let unknown = EditorReport(missing,"",(0,4),(0,5));
+        let stale = EditorReport(bound,"bound",(0,0),(0,2));
+        let rows = [hint,next,stale,first,first,unknown];
+        let actions = editor_actions(uri,rows,3,|line,col| col,at,finish,|i,m| edit(),|i,r| insert(),
+            |i,m| if m!="" { some(("C","{}",m)) } else { none() });
+        test.equal(actions,"["+a+","+b+","+c+"]");
+        ok(())
+    })
+}

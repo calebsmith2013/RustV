@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Editors can omit diagnostic codes and related notes. Match the complete
+// message, both endpoints and source before consulting the published item.
+fn editor_action_key(DriverValue item, int maximum) -> option<(text,int,int,int,int)> {
+    let ok(DriverValue::Text(source)) = editor_field(item,"source") else { return none(); };
+    if source!="RustV" { return none(); }
+    let ok(span) = editor_field(item,"range") else { return none(); };
+    let ok(first) = editor_field(span,"start") else { return none(); };
+    let ok((a,b)) = editor_location(first,maximum) else { return none(); };
+    let ok(last) = editor_field(span,"end") else { return none(); };
+    let ok((c,d)) = editor_location(last,maximum) else { return none(); };
+    let ok(DriverValue::Text(message)) = editor_field(item,"message") else { return none(); };
+    some((message,a,b,c,d))
+}
+
+// An empty kind matches all actions. A missing filter differs from an
+// explicitly empty list, which requests no actions.
+fn editor_action_kinds(DriverValue context) -> result<bool> {
+    let DriverValue::Object(fields) = context else { return err("expected JSON object"); };
+    let some(only) = map_get(fields,"only") else { return ok(true); };
+    for kind in editor_array(only)? {
+        let DriverValue::Text(name) = kind else { continue; };
+        if name=="quickfix" || name=="" { return ok(true); }
+    }
+    ok(false)
+}
+
+struct EditorReport(DriverValue item, text message, (int,int) start, (int,int) finish);
+
+// The client selects from existing reports. It cannot supply a fix,
+// change the diagnostic code, or provide an edit's source coordinates.
+fn editor_action_candidates(DriverValue params, int maximum, list<text> published)
+        -> result<(bool,list<EditorReport>)> {
+    let context = editor_field(params,"context")?;
+    if !editor_action_kinds(context)? { return ok((false,[])); }
+    let mut requested = set<(text,int,int,int,int)>();
+    let mut bounds = false;
+    for item in editor_array(editor_field(context,"diagnostics")?)? {
+        let some(key) = editor_action_key(item,maximum) else { continue; };
+        if utf8.starts_with(key.0,"declare `") { bounds=true; }
+        set_insert(requested,key);
+    }
+    let mut found = list<EditorReport>();
+    if set_len(requested)==0 { return ok((false,found)); }
+    for report in published {
+        let ok(item) = driver_json(|i| text_byte_at(report,i),|i,j| report[i..j]) else { continue; };
+        let some(key) = editor_action_key(item,maximum) else { continue; };
+        if !set_contains(requested,key) { continue; }
+        push(found,EditorReport(item,key.0,(key.1,key.2),(key.3,key.4)));
+    }
+    ok((bounds,found))
+}
+
+// A bound error can point at an operator. Accept only an exact token
+// after translating both UTF-16 positions in the current document.
+fn editor_action_token(int size, int start, int end, fn(int) -> int at, fn(int) -> int finish) -> option<int> {
+    let mut lo = 0;
+    let mut hi = size;
+    while lo<hi {
+        let mid = lo+(hi-lo)/2;
+        let found = at(mid);
+        if found<start { lo=mid+1; }
+        else if found>start { hi=mid; }
+        else {
+            if finish(mid)==end { return some(mid); }
+            return none();
+        }
+    }
+    none()
+}
+
+// Mark a bound change as non-preferred. Its effect can extend beyond
+// the current call site even when it resolves this diagnostic.
+fn editor_action_edit(text uri, DriverValue item, fn() -> option<(text,text,text)> bound,
+                      fn() -> option<(text,text,text)> semicolon,
+                      fn() -> option<(text,text,text)> suggestion) -> option<text> {
+    let code = match editor_field(item,"code") {
+        ok(DriverValue::Text(name)) { name }
+        _ { "" }
+    };
+    let preferred = code!="E0277";
+    let edit = if !preferred { bound() } else if code=="E0308" { semicolon() } else { suggestion() };
+    let (title,span,replacement) = edit?;
+    some(editor_quick_fix(title,preferred,uri,span,replacement))
+}
+
+// A single edit can address several diagnostics. Emit it once, in a
+// reproducible order independent of the order of client diagnostics.
+fn editor_actions(text uri, list<EditorReport> reports, int size, fn(int,int) -> int offset,
+                  fn(int) -> int at, fn(int) -> int finish,
+                  fn(int,text) -> option<(text,text,text)> bound,
+                  fn(int,DriverValue) -> option<(text,text,text)> semicolon,
+                  fn(int,text) -> option<(text,text,text)> suggestion) -> text {
+    let mut fixes = set<text>();
+    for report in reports {
+        let start = offset(report.start.0,report.start.1);
+        let end = offset(report.finish.0,report.finish.1);
+        let some(i) = editor_action_token(size,start,end,at,finish) else { continue; };
+        if let some(edit) = editor_action_edit(uri,report.item,|| bound(i,report.message),
+            || semicolon(i,report.item),|| suggestion(i,report.message)) {
+            set_insert(fixes,edit);
+        }
+    }
+    "["+text_join(set_values(fixes),",")+"]"
+}

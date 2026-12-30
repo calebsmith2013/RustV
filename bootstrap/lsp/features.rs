@@ -699,6 +699,43 @@ pub(super) fn references(index: &Index, doc: &Document, key: &Key, declare: bool
     }
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn actions(
+    buffer: &super::Open,
+    params: &Value,
+    published: BTreeSet<String>,
+) -> Result<String> {
+    let (bounds, reports) = scanner::rv_editor_action_candidates(
+        params.clone(), usize::MAX as u64, scanner::RvList::new(published.into_iter().collect()),
+    )?;
+    if reports.as_slice().is_empty() {
+        return Ok("[]".into());
+    }
+    let mut doc = Document::new(buffer.uri.clone(), buffer.text.clone());
+    let symbols = if bounds {
+        super::super::symbols::source_symbols(&mut doc.names)
+    } else {
+        vec![]
+    };
+    let edit = |(title, edit): (String, super::fixes::Edit)| {
+        let range = doc.lines.range(&doc.text, edit.span.start, edit.span.end);
+        (title, range, edit.text)
+    };
+    Ok(scanner::rv_editor_actions(
+        doc.uri.clone(), reports, doc.starts.len() as u64,
+        |line, col| {
+            let pos = Position { line: line as usize, character: col as usize };
+            doc.lines.offset(&doc.text, pos) as u64
+        },
+        |i| doc.starts[i as usize] as u64,
+        |i| doc.end(i as usize) as u64,
+        |i, message| super::fixes::bound(&doc, &symbols, i as usize, &message).map(edit),
+        |i, item| super::fixes::semicolon(&doc, i as usize, &item).map(edit),
+        |i, message| super::fixes::suggestion(&doc, i as usize, &message).map(edit),
+    ))
+}
+
+#[cfg(not(rv_scanner))]
 // Match core fields, since editors may drop the code and related notes.
 // Use the server's message and ranges for edits, never client-supplied text.
 fn diagnostic_key(item: &Value) -> Option<(&str, usize, usize, usize, usize)> {
@@ -718,6 +755,7 @@ fn diagnostic_key(item: &Value) -> Option<(&str, usize, usize, usize, usize)> {
     ))
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn actions(
     buffer: &super::Open,
     params: &Value,
@@ -763,6 +801,7 @@ pub(super) fn actions(
 
 // Only offer edits for a compiler hint that still matches the exact token.
 // Keep the user's module alias when correcting a qualified operation.
+#[cfg(not(rv_scanner))]
 fn quick_fix(
     doc: &Document,
     symbols: &[super::super::symbols::Symbol],
@@ -797,19 +836,12 @@ fn quick_fix(
     };
     let range = doc.lines.range(&doc.text, edit.span.start, edit.span.end);
     let text = edit.text;
-    #[cfg(rv_scanner)]
-    {
-        Some(scanner::rv_editor_quick_fix(title, preferred, doc.uri.clone(), range, text))
-    }
-    #[cfg(not(rv_scanner))]
-    {
-        let edit = format!(r#"{{"range":{range},"newText":{}}}"#, quote(&text));
-        let changes = format!(r#"{{{}:[{edit}]}}"#, quote(&doc.uri));
-        Some(format!(
-            r#"{{"title":{},"kind":"quickfix","isPreferred":{preferred},"edit":{{"changes":{changes}}}}}"#,
-            quote(&title)
-        ))
-    }
+    let edit = format!(r#"{{"range":{range},"newText":{}}}"#, quote(&text));
+    let changes = format!(r#"{{{}:[{edit}]}}"#, quote(&doc.uri));
+    Some(format!(
+        r#"{{"title":{},"kind":"quickfix","isPreferred":{preferred},"edit":{{"changes":{changes}}}}}"#,
+        quote(&title)
+    ))
 }
 
 pub(super) fn request(
