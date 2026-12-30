@@ -2387,7 +2387,10 @@ fn test_fixed() -> bool { "trials(" != "" }
     codecs = [first / "build" / name for name in contract_coverage.CODEC_MODULES]
     streams = [first / "build" / name for name in ("io_read.rs", "io_write.rs")]
     blocks = first / "build/block_io.rs"
-    sites = contract_sites.SdkCoverage({"core/bytes/bytes.rv", "core/initrd/cpio.rv", *outputs[blocks.name]})
+    queues = [first / "build" / name for name in ("ready_tasks.rs", "timer_queue.rs")]
+    host = first / "build/tokio.rs"
+    sites = contract_sites.SdkCoverage({"core/bytes/bytes.rv", "core/initrd/cpio.rv", *outputs[blocks.name],
+                                        *(source for path in queues for source in outputs[path.name])})
     wrappers = [first / "build" / name for name in contract_coverage.CODEC_ADAPTERS]
     sink = first / "tests/contracts/runtime_probes.rv"
     original = sink.read_text(encoding="utf-8")
@@ -2397,7 +2400,8 @@ fn test_fixed() -> bool { "trials(" != "" }
     marker = "snapshot SQLite adapter"
     adapter.write_text(adapter.read_text().replace("unsupported MSVC target", marker))
     sqlite = first / "build/native_archive.rs"
-    contract_coverage.emit_modules(first, [output, *streams, *codecs, *wrappers, blocks, recorder, sqlite],
+    contract_coverage.emit_modules(first, [output, *streams, *codecs, *wrappers, blocks, recorder, sqlite,
+                                           host, *queues],
                                    sites, native=True)
     assert marker in sqlite.read_text() and "contract_probes::" not in sqlite.read_text()
     assert marker not in (frozen / "tools/native_archive.rv").read_text()
@@ -2407,6 +2411,16 @@ fn test_fixed() -> bool { "trials(" != "" }
     assert "RustV snapshot done" in recorder.read_text(encoding="utf-8")
     assert "RustV snapshot done" not in (frozen / "tests/contracts/runtime_probes.rv").read_text()
     sink.write_text(original, encoding="utf-8")
+    # Only the runtime can call its own probe sink. Build the independent
+    # copies from the same frozen sources, even under an inherited site list.
+    with patch.dict(os.environ, RUSTV_CONTRACT_SDK=" ".join(sorted(sites.files))):
+        contract_coverage.isolate_task_host(first, host)
+    for queue in queues:
+        private = queue.with_name("standalone_" + queue.name)
+        assert '"/' + private.name + '"' in host.read_text()
+        assert '"/' + queue.name + '"' not in host.read_text()
+        assert "contract_probes::" not in private.read_text()
+        assert "contract_probes::site" in queue.read_text()
     for sdk_output in [output, *streams]:
         assert "contract_probes::site" in sdk_output.read_text(encoding="utf-8"), sdk_output.name
     for package_output in [*codecs, *wrappers, blocks]:

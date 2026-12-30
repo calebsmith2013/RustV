@@ -266,7 +266,12 @@ Run `make check-task-host` for the host and task pool integration tests.
 Run `python3 tools/contracts.py stdlib.shared_dispatch stdlib.shared_signals stdlib.shared_stream stdlib.shared_runtime --stage 2 --sdk-coverage`
 to test queue order, permits, partial transfers and the native executor.
 The device builds the adapters independently so the test suite also runs
-against a base SDK without host libraries.
+against a base SDK without host libraries. The full measured SDK also
+compiles this host as a dependency of `rustv_std`. Keep its copies of
+`ready_tasks` and `timer_queue` free of calls into the dependent crate.
+`tools/contract_coverage.py` generates both from the frozen sources.
+`tests/contract_runner.py` checks the two corresponding runtime copies
+retain their probes.
 
 Run `python3 tools/contracts.py stdlib.async_entry stdlib.async_macros --stage 2 --sdk-coverage`
 to check the builder and branch mask, then load the procedural macro

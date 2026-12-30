@@ -397,6 +397,24 @@ def emit_modules(root, targets, sites=None, *, native=False):
     emit(targets)
 
 
+def isolate_task_host(root, host):
+    """Compile the host's queue helpers without a dependency on its caller."""
+    # The same two kernels also run inside rustv_std, where both body and
+    # branch probes are valid. Keep those outputs intact for measurement.
+    env = worker_environment(os.environ)
+    env.pop("RUSTV_CONTRACT_SDK", None)
+    code = host.read_text(encoding="utf-8")
+    for name in ("ready_tasks", "timer_queue"):
+        original = f'"/{name}.rs"'
+        if code.count(original) != 1:
+            raise ValueError(f"expected one task host include for {name}")
+        dest = host.with_name(f"standalone_{name}.rs")
+        subprocess.run([root / "build/rustv0", "emit-sync", "--inline", f"core/runtime/{name}.rv",
+                        "-o", dest], cwd=root, env=env, check=True)
+        code = code.replace(original, f'"/{dest.name}"')
+    host.write_text(code, encoding="utf-8")
+
+
 def entry_probe(key):
     """Record execution in the same trial sink for native and translated methods."""
     return (
@@ -654,6 +672,8 @@ class Measurement:
                 # Optional ports and slice modules have no SDK probes.
                 # Only outputs without sources use the existing build.
                 shutil.copyfile(output if sources else BUILD / output.name, dest)
+                if output.name == "tokio.rs":
+                    isolate_task_host(self.root, dest)
         if missing := self.public - entries:
             raise ValueError("No native probe for " + ", ".join(sorted(missing)))
         self.helpers = entries - self.public
