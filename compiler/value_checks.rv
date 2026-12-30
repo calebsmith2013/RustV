@@ -252,6 +252,108 @@ fn pending_operand(ValueUse operation, text kind, int arity, bool view, bool par
         (inferred && structural_operand(operation,kind))
 }
 
+// Record a constraint at its original token. A literal index and a
+// propagation destination need their own facts from the solved graph.
+copy enum OperandTest {
+    Bound(OperandBound), Field(FieldStyle), Call(int), At(int), Propagate(int,bool)
+}
+copy struct OperandCheck(int pos, int id, OperandTest request, ValueUse operation, bool equality);
+
+fn operand_use(OperandTest request) -> (ValueUse,bool) {
+    match request {
+        OperandTest::Bound(bound) {
+            match bound {
+                OperandBound::Equality { (ValueUse::Compare,true) }
+                OperandBound::Comparison { (ValueUse::Compare,false) }
+                OperandBound::Add { (ValueUse::Add,false) }
+                OperandBound::Append { (ValueUse::Append,false) }
+                OperandBound::Number { (ValueUse::Number,false) }
+                OperandBound::Integer { (ValueUse::Integer,false) }
+                OperandBound::Signed { (ValueUse::Signed,false) }
+                OperandBound::Range { (ValueUse::Range,false) }
+                OperandBound::Iterable(paired) { (ValueUse::Iteration(paired),false) }
+                OperandBound::Slice { (ValueUse::Slice,false) }
+                OperandBound::Index { (ValueUse::Index,false) }
+                OperandBound::Tuple(index) { (ValueUse::Tuple(index),false) }
+            }
+        }
+        OperandTest::Field(style) {
+            match style {
+                FieldStyle::Display { (ValueUse::Display,false) }
+                FieldStyle::Signed { (ValueUse::Sign,false) }
+                FieldStyle::Integer { (ValueUse::Radix,false) }
+                FieldStyle::Float { (ValueUse::Precision,false) }
+            }
+        }
+        OperandTest::Call(count) { (ValueUse::Call(count),false) }
+        OperandTest::At(index) { (ValueUse::ArrayIndex,false) }
+        OperandTest::Propagate(exit,local) { (ValueUse::Payload,false) }
+    }
+}
+
+fn operand_view(TypeKind kind) -> bool {
+    if let TypeKind::Iterator(index)=kind { return index!=0; }
+    false
+}
+
+fn check_operand(int pos, int id, OperandTest request, bool parameter, bool inferred,
+                 fn(int) -> (text,int,TypeKind) shape) -> option<OperandCheck> {
+    if id==0 { return none(); }
+    let (operation,equality)=operand_use(request);
+    match request {
+        OperandTest::At(index) {}
+        OperandTest::Propagate(exit,local) {}
+        _ {
+            let (name,arity,kind)=shape(id);
+            if !pending_operand(operation,name,arity,operand_view(kind),parameter,inferred) {
+                return none();
+            }
+        }
+    }
+    some(OperandCheck(pos,id,request,operation,equality))
+}
+
+// Read array lengths and exit types after unification. A host length
+// or variable may still be opaque. Report only a known out-of-bounds
+// index, keeping the original order and the file's remaining budget.
+fn solved_operands(list<OperandCheck> checks, TermTable table, bool inferred, int limit,
+                   fn(int) -> int root, fn(int,text) -> option<option<text>> proof,
+                   fn(int,text) -> option<(int,text,bool,bool)> failure,
+                   fn(int) -> text describe) -> list<(int,OperandFailure,text)> {
+    let mut reports=list<(int,OperandFailure,text)>();
+    for item in checks {
+        if list_len(reports)>=limit { break; }
+        let id=root(item.id);
+        if id==0 { continue; }
+        let node=table.nodes[id];
+        if node.kind==TypeKind::Variable { continue; }
+        let name=table.symbols[table.labels[id].symbol].name;
+        let mut bounds=none::<(int,int)>();
+        let mut target=none::<(int,text,bool)>();
+        match item.request {
+            OperandTest::At(index) {
+                if node.kind==TypeKind::Array && node.arity>1 {
+                    let length=root(table.arguments[node.start+1]);
+                    let size=table.symbols[table.labels[length].symbol].name;
+                    if let ok(count)=parse_int(size) { bounds=some((index,count)); }
+                }
+            }
+            OperandTest::Propagate(exit,local) {
+                let dest=root(exit);
+                let kind=table.symbols[table.labels[dest].symbol].name;
+                target=some((dest,kind,local));
+            }
+            _ {}
+        }
+        let site=OperandSite(id,name,node.arity,operand_view(node.kind),inferred,item.equality,bounds,target);
+        if let some((code,title))=operand_report(item.operation,site,|key| proof(id,key),
+                                                |key| failure(id,key),describe) {
+            push(reports,(item.pos,code,title));
+        }
+    }
+    reports
+}
+
 eq enum ExpressionType { Term(int), Atom(text) }
 
 // A cached expression must cover the whole requested range. On a miss,

@@ -104,3 +104,90 @@ fn test_operand_report() -> result<unit> {
         ok(())
     })
 }
+
+fn test_operand_use() -> result<unit> {
+    trials(|n| {
+        let paired=n%2==0;
+        for (source,expected) in [(OperandBound::Equality,ValueUse::Compare),
+                (OperandBound::Comparison,ValueUse::Compare),(OperandBound::Add,ValueUse::Add),
+                (OperandBound::Append,ValueUse::Append),(OperandBound::Number,ValueUse::Number),
+                (OperandBound::Integer,ValueUse::Integer),(OperandBound::Signed,ValueUse::Signed),
+                (OperandBound::Range,ValueUse::Range),(OperandBound::Iterable(paired),ValueUse::Iteration(paired)),
+                (OperandBound::Slice,ValueUse::Slice),(OperandBound::Index,ValueUse::Index),
+                (OperandBound::Tuple(n),ValueUse::Tuple(n))] {
+            let (op,equality)=operand_use(OperandTest::Bound(source));
+            test.expect(op==expected && equality==(source==OperandBound::Equality),"wrong bound");
+        }
+        for (format,expected) in [(FieldStyle::Display,ValueUse::Display),(FieldStyle::Signed,ValueUse::Sign),
+                                (FieldStyle::Integer,ValueUse::Radix),(FieldStyle::Float,ValueUse::Precision)] {
+            let (op,equality)=operand_use(OperandTest::Field(format));
+            test.expect(op==expected && !equality,"wrong field");
+        }
+        for (request,expected) in [(OperandTest::Call(n),ValueUse::Call(n)),
+                            (OperandTest::At(n),ValueUse::ArrayIndex),
+                            (OperandTest::Propagate(n,paired),ValueUse::Payload)] {
+            let (op,equality)=operand_use(request);
+            test.expect(op==expected && !equality,"wrong use");
+        }
+        test.equal(operand_view(TypeKind::Iterator(n)),n!=0);
+        test.equal(operand_view(TypeKind::Named(n)),false);
+        test.equal(operand_view(TypeKind::Iterator(0)),false);
+        ok(())
+    })
+}
+
+fn test_operand_queue() -> result<unit> {
+    trials(|n| {
+        let request=OperandTest::Bound(OperandBound::Iterable(false));
+        let shape=|id| ("text.Words",1,TypeKind::Iterator(id));
+        test.expect(is_none(check_operand(n,0,request,true,true,shape)),"opaque term");
+        test.expect(is_none(check_operand(n,1,request,false,true,shape)),"known iterable");
+        let some(open)=check_operand(n,2,request,true,true,shape) else { return err("missing parameter"); };
+        test.equal((open.pos,open.id,open.equality),(n,2,false));
+        let scalar=|id| ("int",0,TypeKind::Named(id));
+        let some(bad)=check_operand(n,3,request,false,false,scalar) else { return err("missing problem"); };
+        test.expect(bad.operation==ValueUse::Iteration(false),"wrong iteration");
+        let marker=OperandTest::At(n);
+        let some(index)=check_operand(n,4,marker,false,false,scalar) else { return err("missing index"); };
+        test.expect(index.request==marker,"index changed");
+        let dest=OperandTest::Propagate(n,true);
+        let some(exit)=check_operand(n,5,dest,false,false,scalar) else { return err("missing exit"); };
+        test.expect(exit.request==dest,"exit changed");
+        ok(())
+    })
+}
+
+fn test_solved_operands() -> result<unit> {
+    trials(|n| {
+        let width=n%64+1;
+        let (a,item)=append_term(term_table(),"int",TermClass::Atom,0,|i| 0);
+        let (b,size)=append_term(a,int_text(width),TermClass::Atom,0,|i| 0);
+        let (c,open)=append_term(b,"?",TermClass::Fresh,0,|i| 0);
+        let (d,array)=append_term(c,"array",TermClass::Fresh,2,|i| if i==0 { item } else { open });
+        let (e,optional)=append_term(d,"option",TermClass::Fresh,1,|i| item);
+        let (f,target)=append_term(e,"result",TermClass::Fresh,2,|i| item);
+        let (table,short)=append_term(f,"array",TermClass::Fresh,1,|i| item);
+        let at=|pos,id,index| OperandCheck(pos,id,OperandTest::At(index),ValueUse::ArrayIndex,false);
+        let propagate=OperandCheck(25,optional,OperandTest::Propagate(target,true),ValueUse::Payload,false);
+        let equal=OperandCheck(30,array,OperandTest::Bound(OperandBound::Equality),ValueUse::Compare,true);
+        let bound=OperandCheck(32,item,OperandTest::Field(FieldStyle::Signed),ValueUse::Sign,false);
+        let checks=[at(4,0,n),at(6,item,n),at(7,short,n),at(9,array,width-1),
+                    at(20,array,width),propagate,equal,bound];
+        let proof=|id,key| if id==item { some(some("missing "+key)) } else { none::<option<text>>() };
+        let failure=|id,key| some((id,key,true,false));
+        let label=|id| "item"+int_text(id);
+        let unknown=solved_operands([at(0,open,n),at(5,array,n)],table,true,8,|id| id,proof,failure,label);
+        test.equal(list_len(unknown),0);
+        let link=|id| if id==open { size } else { id };
+        let notes=solved_operands(checks,table,true,8,link,proof,failure,label);
+        test.equal(list_len(notes),4);
+        test.equal((notes[0].0,notes[1].0,notes[2].0,notes[3].0),(20,25,30,32));
+        test.equal(notes[0].2,"array index "+int_text(width)+" is out of bounds for length "+int_text(width));
+        test.equal(notes[1].2,"try result needs a result before ?, found `item"+int_text(optional)+"`");
+        test.equal(notes[2].2,"eq");
+        test.equal(notes[3].2,"missing number");
+        let few=solved_operands(checks,table,true,n%4,link,proof,failure,label);
+        test.equal(list_len(few),n%4);
+        ok(())
+    })
+}

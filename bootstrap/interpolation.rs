@@ -383,6 +383,7 @@ fn seed_format_tail(spec: &str, aligned: bool) -> Result<String> {
     Ok(result)
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Clone, Copy)]
 pub(super) enum Field {
     Display,
@@ -413,19 +414,6 @@ pub(super) fn append_piece(out: &mut String, value: String, literal: bool) {
         write!(out, "output.push_str({value});").unwrap();
     } else {
         write!(out, "RvTextPart::append_to({value}, &mut output);").unwrap();
-    }
-}
-
-#[cfg(rv_scanner)]
-impl From<super::scanner::rv_FieldStyle> for Field {
-    fn from(style: super::scanner::rv_FieldStyle) -> Self {
-        use super::scanner::rv_FieldStyle::*;
-        match style {
-            v_Display => Self::Display,
-            v_Signed => Self::Signed,
-            v_Integer => Self::Integer,
-            v_Float => Self::Float,
-        }
     }
 }
 

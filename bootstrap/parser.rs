@@ -3154,7 +3154,7 @@ impl Parser {
                     Ok((start as u64, self.expression_type(scope, start), value))
                 }
                 Read::v_Require(start, id, style) => {
-                    self.declarations.typing.graph.field(start as usize, id, style.into());
+                    self.declarations.typing.graph.field(start as usize, id, style);
                     Ok((0, 0, String::new()))
                 }
             }

@@ -2,6 +2,9 @@
 //! Target-independent type facts. Index zero is reserved for types owned
 //! by the host, unrecognized signatures and incomplete expressions. A "?" is
 //! a fresh inference variable, never shared between different calls.
+#[cfg(rv_scanner)]
+use super::scanner::rv_OperandTest as Test;
+#[cfg(not(rv_scanner))]
 use super::interpolation::Field;
 use super::ir::{Argument, Call, Checked, Instruction};
 #[cfg(not(rv_scanner))]
@@ -345,6 +348,7 @@ fn solve_types(terms: &Terms, edges: &[Edge]) -> Solution {
     Solution { links, conflicts, waiting }
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Clone, Copy)]
 enum Requirement {
     Field(Field),
@@ -365,6 +369,7 @@ enum Requirement {
     Call(usize),
 }
 
+#[cfg(not(rv_scanner))]
 impl Requirement {
     #[cfg(not(rv_scanner))]
     fn bound(self) -> Option<&'static str> {
@@ -386,31 +391,6 @@ impl Requirement {
         matches!(self, Self::Equality | Self::Comparison)
             && !matches!(term.name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" | "bool" |
                 "bytes" | "unit" | "text" | "path")
-    }
-
-    #[cfg(rv_scanner)]
-    fn operation(self) -> super::scanner::rv_ValueUse {
-        use super::scanner::rv_ValueUse as Use;
-        match self {
-            Self::Field(Field::Display) => Use::v_Display,
-            Self::Field(Field::Signed) => Use::v_Sign,
-            Self::Field(Field::Integer) => Use::v_Radix,
-            Self::Field(Field::Float) => Use::v_Precision,
-            Self::Equality | Self::Comparison => Use::v_Compare,
-            Self::Add => Use::v_Add,
-            Self::Append => Use::v_Append,
-            Self::Number => Use::v_Number,
-            Self::Signed => Use::v_Signed,
-            Self::Integer => Use::v_Integer,
-            Self::Range => Use::v_Range,
-            Self::Iteration { paired } => Use::v_Iteration(paired),
-            Self::Index => Use::v_Index,
-            Self::ArrayIndex(_) => Use::v_ArrayIndex,
-            Self::Slice => Use::v_Slice,
-            Self::Tuple(index) => Use::v_Tuple(index as u64),
-            Self::Payload { .. } => Use::v_Payload,
-            Self::Call(count) => Use::v_Call(count as u64),
-        }
     }
 
     #[cfg(not(rv_scanner))]
@@ -515,6 +495,9 @@ pub(super) struct Graph {
     // Expression starts already have dense, per-file token indices.
     values: Vec<(usize, Id)>,
     bit_casts: Vec<(usize, Id, Id)>,
+    #[cfg(rv_scanner)]
+    requirements: Vec<scanner::rv_OperandCheck>,
+    #[cfg(not(rv_scanner))]
     requirements: Vec<(usize, Id, Requirement)>,
     bounds: Vec<(usize, Id, String, Option<Definition>)>,
     notes: Vec<(usize, &'static str, String)>,
@@ -1027,11 +1010,20 @@ impl Graph {
         self.bounds.push((site, id, bound.into(), definition));
     }
 
+    #[cfg(rv_scanner)]
+    pub fn field(&mut self, pos: usize, id: Id, format: scanner::rv_FieldStyle) {
+        self.require(pos, id, Test::v_Field(format));
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn field(&mut self, pos: usize, id: Id, format: Field) {
         self.require(pos, id, Requirement::Field(format));
     }
 
     pub fn call(&mut self, pos: usize, ty: Id, arity: usize) {
+        #[cfg(rv_scanner)]
+        self.require(pos, ty, Test::v_Call(arity as u64));
+        #[cfg(not(rv_scanner))]
         self.require(pos, ty, Requirement::Call(arity));
     }
 
@@ -1252,7 +1244,7 @@ impl Graph {
 
     #[cfg(rv_scanner)]
     pub(super) fn operand_action(&mut self, action: super::scanner::rv_OperandAction) -> Id {
-        use super::scanner::{rv_OperandAction::*, rv_OperandBound as Bound};
+        use scanner::rv_OperandAction::*;
         match action {
             v_Fresh => self.fresh(),
             v_Optional(item) => self.term("option", [item]),
@@ -1263,7 +1255,7 @@ impl Graph {
                 value
             }
             v_Propagate(pos, id, exit, local) => {
-                self.requirements.push((pos as usize, id, Requirement::Payload { exit, local }));
+                self.require(pos as usize, id, Test::v_Propagate(exit, local));
                 id
             }
             v_Failure(pos, id) => self.project(pos as usize, id, Projection::v_Error),
@@ -1276,7 +1268,7 @@ impl Graph {
             v_Element(pos, id, integer) => self.project(pos as usize, id, Projection::v_Item(integer)),
             v_TupleField(pos, id, index) => self.project(pos as usize, id, Projection::v_Tuple(index)),
             v_ArrayIndex(pos, id, index) => {
-                self.requirements.push((pos as usize, id, Requirement::ArrayIndex(index)));
+                self.require(pos as usize, id, Test::v_At(index));
                 id
             }
             v_MarkEmpty(at, slot, value) => {
@@ -1295,21 +1287,7 @@ impl Graph {
                 expected
             }
             v_Require(pos, id, bound) => {
-                let requirement = match bound {
-                    Bound::v_Equality => Requirement::Equality,
-                    Bound::v_Comparison => Requirement::Comparison,
-                    Bound::v_Add => Requirement::Add,
-                    Bound::v_Append => Requirement::Append,
-                    Bound::v_Number => Requirement::Number,
-                    Bound::v_Integer => Requirement::Integer,
-                    Bound::v_Signed => Requirement::Signed,
-                    Bound::v_Range => Requirement::Range,
-                    Bound::v_Iterable(paired) => Requirement::Iteration { paired },
-                    Bound::v_Slice => Requirement::Slice,
-                    Bound::v_Index => Requirement::Index,
-                    Bound::v_Tuple(index) => Requirement::Tuple(index as usize),
-                };
-                self.require(pos as usize, id, requirement);
+                self.require(pos as usize, id, Test::v_Bound(bound));
                 id
             }
         }
@@ -1430,19 +1408,24 @@ impl Graph {
         Checked { instruction, result, snapshot }
     }
 
+    #[cfg(rv_scanner)]
+    fn require(&mut self, pos: usize, id: Id, request: Test) {
+        let check = scanner::rv_check_operand(
+            pos as u64, id, request, self.parameters.contains_key(&id), self.inferred.is_some(),
+            |id| {
+                let term = self.terms.at(id);
+                (term.name.to_owned(), term.args.len() as u64, term.kind)
+            },
+        );
+        if let Some(check) = check { self.requirements.push(check); }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn require(&mut self, pos: usize, id: Id, requirement: Requirement) {
         // An inferred return type may still be waiting on a call argument.
         // Keep unknown host types opaque and skip known compatible values.
         if id != UNKNOWN {
             let term = &self.terms.at(id);
-            #[cfg(rv_scanner)]
-            if super::scanner::rv_pending_operand(
-                requirement.operation(), term.name.to_owned(), term.args.len() as u64,
-                view_index(term.name).is_some(), self.parameters.contains_key(&id), self.inferred.is_some(),
-            ) {
-                self.requirements.push((pos, id, requirement));
-            }
-            #[cfg(not(rv_scanner))]
             if term.name == "?" || self.parameters.contains_key(&id) || requirement.problem(term).is_some()
                 || self.inferred.is_some() && requirement.structural(term)
             {
@@ -1984,6 +1967,37 @@ impl Graph {
                 });
             }
         }
+        #[cfg(rv_scanner)]
+        if !self.requirements.is_empty() {
+            use scanner::rv_OperandFailure as Failure;
+            let table = self.terms.0.as_ref().expect("operand graph");
+            let reports = scanner::rv_solved_operands(
+                scanner::RvList::new(std::mem::take(&mut self.requirements)), table.clone(),
+                self.inferred.is_some(), 64usize.saturating_sub(issues.len()) as u64,
+                |id| root(&links, id),
+                |id, bound| self.parameters.get(&id).map(|param| rules.parameter_problem(param, &bound)),
+                |id, bound| {
+                    let (part, _, reason) = rules.failure(
+                        &self.terms, &links, &self.parameters, &self.instances, id, &bound,
+                    )?;
+                    Some((part, reason, self.parameters.contains_key(&part),
+                        rules.declared(self.terms.at(part).name)))
+                },
+                |id| self.describe(&links, id),
+            );
+            for (pos, failure, title) in reports.into_vec() {
+                let code = match failure {
+                    Failure::v_Arguments => "E0057",
+                    Failure::v_Callable => "E0618",
+                    Failure::v_Field => "E0609",
+                    Failure::v_Index => "E0608",
+                    Failure::v_Comparison => "E0369",
+                    Failure::v_Bound => "E0277",
+                };
+                issues.push(Issue { offset: starts[pos as usize], call: None, hint: None, code, title });
+            }
+        }
+        #[cfg(not(rv_scanner))]
         for &(pos, id, requirement) in &self.requirements {
             if issues.len() >= 64 {
                 break;
@@ -1993,50 +2007,6 @@ impl Graph {
                 continue;
             }
             let term = &self.terms.at(actual);
-            #[cfg(rv_scanner)]
-            {
-                use super::scanner::{rv_operand_report, rv_OperandFailure as Failure, rv_OperandSite};
-                let index = match requirement {
-                    Requirement::ArrayIndex(index) if term.name == "array" => term.args.get(1)
-                        .and_then(|n| self.terms.at(root(&links, *n)).name.parse().ok())
-                        .map(|length| (index, length)),
-                    _ => None,
-                };
-                let exit = match requirement {
-                    Requirement::Payload { exit, local } => {
-                        let id = root(&links, exit);
-                        Some((id, self.terms.at(id).name.to_owned(), local))
-                    }
-                    _ => None,
-                };
-                let site = rv_OperandSite {
-                    p_id: actual, p_kind: term.name.to_owned(), p_arity: term.args.len() as u64,
-                    p_view: view_index(term.name).is_some(), p_inferred: self.inferred.is_some(),
-                    p_equality: matches!(requirement, Requirement::Equality), p_index: index, p_exit: exit,
-                };
-                let report = rv_operand_report(
-                    requirement.operation(), site,
-                    |bound| self.parameters.get(&actual).map(|param| rules.parameter_problem(param, &bound)),
-                    |bound| {
-                        let (part, _, reason) = rules.failure(
-                            &self.terms, &links, &self.parameters, &self.instances, actual, &bound,
-                        )?;
-                        Some((part, reason, self.parameters.contains_key(&part),
-                            rules.declared(self.terms.at(part).name)))
-                    },
-                    |id| self.describe(&links, id),
-                );
-                let Some((failure, title)) = report else { continue };
-                let code = match failure {
-                    Failure::v_Arguments => "E0057",
-                    Failure::v_Callable => "E0618",
-                    Failure::v_Field => "E0609",
-                    Failure::v_Index => "E0608",
-                    Failure::v_Comparison => "E0369",
-                    Failure::v_Bound => "E0277",
-                };
-                issues.push(Issue { offset: starts[pos], call: None, hint: None, code, title });
-            }
             #[cfg(not(rv_scanner))]
             {
                 if let Requirement::ArrayIndex(index) = requirement {
