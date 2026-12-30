@@ -1,0 +1,17 @@
+[package]
+name = "zeroize"
+version = "1.9.2+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[features]
+default = ["alloc"]
+alloc = []
+std = ["alloc"]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

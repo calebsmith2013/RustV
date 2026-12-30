@@ -57,6 +57,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.aws_lc_build": ("crypto",),
     "stdlib.input_cursor": ("bytes",),
     contract_adapters.BYTE_INPUT: ("bytes",),
+    contract_adapters.SECRET_MEMORY: ("bytes",),
     "stdlib.pki_names": ("net",),
     "stdlib.pki_pem": ("net",),
     contract_adapters.PKI: ("net",),
@@ -1761,6 +1762,7 @@ def source_coverage(root, suites, measurement):
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_SQLITE].values(),
                      *contract_adapters.SOURCES[contract_adapters.AWS_LC].values(),
                      *contract_adapters.SOURCES[contract_adapters.BYTE_INPUT].values(),
+                     *contract_adapters.SOURCES[contract_adapters.SECRET_MEMORY].values(),
                      *contract_adapters.SOURCES[contract_adapters.PKI].values(),
                      *contract_coverage.CODEC_ADAPTERS.values(),
                      *contract_coverage.METRIC_ADAPTERS.values(), *contract_coverage.SYSTEM_ADAPTERS.values()}

@@ -83,7 +83,7 @@ SYSTEM_ADAPTERS = {stem + ".rs": path.relative_to(ROOT).as_posix()
 STANDALONE_OUTPUTS = {"host_git_system.rs", "rustv_git.rs", "git_build.rs", "rustv_git_build.rs",
                       "rustls-pki-types.rs", "pki_alg_id.rs", "pki_containers.rs", "pki_bundle.rs",
                       "pki_server.rs", "pki_names.rs", "pki_pem.rs",
-                      "untrusted.rs", "input_cursor.rs",
+                      "untrusted.rs", "input_cursor.rs", "zeroize.rs",
                       "aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs",
                        "sqlite_build.rs", "rustv_sqlite_build.rs", "native_archive.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
@@ -126,7 +126,7 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   "stdlib/runtime/", "stdlib/prelude/", "stdlib/lib.rv", "stdlib/sdk.rv",
                   "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
                   "tools/sqlite_build.rv", "tools/native_archive.rv", "tools/git_build.rv",
-                  "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/", "stdlib/byte_input/", "stdlib/pki_types/",
+                  "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/", "stdlib/byte_input/", "stdlib/pki_types/", "stdlib/secret_memory/",
                   # The test targets live beside their library. Count only
                   # production inputs used by the portable SDK.
                   *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))
@@ -232,10 +232,12 @@ def native_functions(code, *, include_browser=False, include_tests=False):
         elif header:
             # A native implementation may put trait bounds after the owner.
             owner_header = re.split(r"\bwhere\b", header, maxsplit=1)[0]
-            receiver = re.search(r"(?:^|\s)([\w:]+|\(\))(?:<[^<>{}]*>)?\s*$", owner_header)
+            receiver = re.search(r"(?:^|\s)([\w:]+|\(\)|\[[^\]]+\])(?:<[^<>{}]*>)?\s*$", owner_header)
             if not receiver:
                 raise ValueError(f"Cannot identify native adapter implementation {header.strip()}")
             owner = native_identity(receiver[1])
+            if receiver[1].startswith("["):
+                owner = ("array." if ";" in receiver[1] else "slice.") + owner
             interface = re.match(r"\s*(?:<.*>\s+)?([\w:]+)(?:\s*<(.*)>)?\s+for\s+", owner_header, re.S)
             trait = interface[1].replace("::", ".") if interface else ""
             # Multiple conversions into the same receiver differ only by

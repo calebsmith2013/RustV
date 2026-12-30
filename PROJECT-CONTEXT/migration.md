@@ -57,6 +57,12 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 
 ## Native TLS provider
 
+`stdlib/secret_memory/lib.rv` implements the `zeroize` surface used by
+the SDK's TLS stack. Keep volatile writes and the compiler fence. A byte
+vector must clear its spare capacity before resetting its length. Replacing
+a guard must wipe the old value first. The guarantee applies only to the
+current allocation. It cannot erase earlier copies or registers.
+
 `stdlib/pki_types` supplies the Rust-facing PKI data types used by
 `rustls` and `rustls-webpki`. `core/net/pki_names.rv` decides DNS
 boundaries and classifies key container prefixes. The constant DNS
@@ -66,8 +72,8 @@ reader. Share the RustV URL address parsers for IP identities.
 error recovery and padding. Decode both public and secret sections with
 the existing AWS-LC decoder. The additional declaration in
 `stdlib/aws_lc_driver/lib.rv` must match the pinned `openssl/base64.h`
-and symbol prefix. Preserve key redaction and memory wiping. The package
-now consumes `zeroize` directly. Container selection never establishes
+and symbol prefix. Preserve key redaction and memory wiping. Use the
+local `zeroize` trait shared by all TLS dependencies. Container selection never establishes
 trust or replaces provider key validation.
 
 The local `untrusted` adapter in `stdlib/byte_input/lib.rv` provides the

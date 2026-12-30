@@ -211,6 +211,9 @@ def source_inputs():
             if name == "input_cursor":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/bytes/input_cursor.rv"]
+            if name == "zeroize":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/secret_memory/lib.rv"]
             if name == "untrusted":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/byte_input/lib.rv"]

@@ -1,0 +1,112 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The hosted TLS stack needs byte storage, owned secrets and an explicit
+// wipe operation. Never inspect bytes in the spare capacity of a vector.
+use std::{fmt,ops::{Deref,DerefMut},sync::atomic::{compiler_fence,Ordering}};
+
+pub trait Zeroize {
+    // Reset caller-owned storage before it is reused or released.
+    fn zeroize(&mut self);
+}
+pub trait ZeroizeOnDrop {}
+
+// The caller supplies exclusive writable storage for exactly size bytes.
+// A volatile byte store also works on uninitialized vector capacity.
+// Keep the stores observable across the end of the buffer's lifetime.
+#[inline(never)]
+unsafe fn wipe(*mut u8 ptr, usize size) {
+    for i in 0..size {
+        unsafe { ptr.add(i).write_volatile(0); }
+    }
+    compiler_fence(Ordering::SeqCst);
+}
+
+// Wipe exactly the supplied slice, leaving adjacent bytes intact.
+pub fn zeroize_bytes(&mut [u8] data) {
+    unsafe { wipe(data.as_mut_ptr(),data.len()); }
+}
+
+impl Zeroize for [u8] {
+    // Clear borrowed bytes without changing the slice length.
+    fn zeroize(&mut self) { zeroize_bytes(self); }
+}
+
+impl<const N: usize> Zeroize for [u8;N] {
+    // Clear fixed-width session buffers of any length.
+    fn zeroize(&mut self) { zeroize_bytes(self); }
+}
+
+impl Zeroize for Box<[u8]> {
+    // Keep the box allocated until its owner is ready to drop it.
+    fn zeroize(&mut self) { zeroize_bytes(self); }
+}
+
+impl Zeroize for Vec<u8> {
+    // Include any truncated bytes. Vec<u8> owns capacity writable bytes
+    // and clearing its length requires no element destructor.
+    fn zeroize(&mut self) {
+        unsafe { wipe(self.as_mut_ptr(),self.capacity()); }
+        self.clear();
+    }
+}
+
+#[derive(Default,Eq,PartialEq)]
+#[repr(transparent)]
+pub struct Zeroizing<T: Zeroize + ?Sized>(T);
+
+impl<T: Zeroize> Zeroizing<T> {
+    // Take ownership without making a copy.
+    pub fn new(T item) -> Self { Self(item) }
+}
+
+impl<T: Zeroize> From<T> for Zeroizing<T> {
+    // Support moving a buffer into a guard.
+    fn from(T item) -> Self { Self::new(item) }
+}
+
+impl<T: Zeroize + ?Sized> fmt::Debug for Zeroizing<T> {
+    // The wrapped type may have a debug implementation that prints bytes.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.debug_struct("Zeroizing").finish_non_exhaustive()
+    }
+}
+
+impl<T: Zeroize + Clone> Clone for Zeroizing<T> {
+    // Give the new copy its own guard.
+    fn clone(&self) -> Self { Self(self.0.clone()) }
+
+    // Erase the previous value before the owner can reuse its allocation.
+    fn clone_from(&mut self, &Self other) {
+        self.0.zeroize();
+        self.0.clone_from(&other.0);
+    }
+}
+
+impl<T: Zeroize + ?Sized> Deref for Zeroizing<T> {
+    type Target = T;
+    // Borrow the exact guarded value.
+    fn deref(&self) -> &T { &self.0 }
+}
+impl<T: Zeroize + ?Sized> DerefMut for Zeroizing<T> {
+    // Retain the guard across in-place edits.
+    fn deref_mut(&mut self) -> &mut T { &mut self.0 }
+}
+
+impl<U: ?Sized,T: Zeroize + AsRef<U> + ?Sized> AsRef<U> for Zeroizing<T> {
+    // Forward the wrapped type's view.
+    fn as_ref(&self) -> &U { self.0.as_ref() }
+}
+impl<U: ?Sized,T: Zeroize + AsMut<U> + ?Sized> AsMut<U> for Zeroizing<T> {
+    // Forward its mutable view while the guard owns the value.
+    fn as_mut(&mut self) -> &mut U { self.0.as_mut() }
+}
+
+impl<T: Zeroize + ?Sized> Zeroize for Zeroizing<T> {
+    // Support explicit clearing before the guard leaves scope.
+    fn zeroize(&mut self) { self.0.zeroize(); }
+}
+impl<T: Zeroize + ?Sized> ZeroizeOnDrop for Zeroizing<T> {}
+impl<T: Zeroize + ?Sized> Drop for Zeroizing<T> {
+    // The wrapped value is still alive throughout the wipe.
+    fn drop(&mut self) { self.0.zeroize(); }
+}

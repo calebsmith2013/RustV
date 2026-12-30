@@ -4247,6 +4247,12 @@ unread suffixes. The constant constructors stay constant in the shipped
 adapter. The measured copy uses runtime probes. Include `stdlib.net_tls`
 and `stdlib.https` to cover the consumers.
 
+Run `python3 tools/contracts.py stdlib.secret_memory stdlib.pki_types --stage 2 --sdk-coverage`
+for explicit and automatic wiping, clone replacement and spare capacity.
+After `make build/zeroize.rs` inspect optimized output with
+`rustc --edition=2021 --crate-type=lib --emit=llvm-ir -O build/zeroize.rs -o build/wipe.ll`.
+Check for volatile zero stores and a compiler fence in the wipe function.
+
 The SQLite fixture measures the standalone SQL text copy token even when
 there is no system library. Lower the real command SDK driver for the linked
 test, overwrite the parameter before stepping and check empty strings and

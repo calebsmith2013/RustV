@@ -109,6 +109,8 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
                 raise RuntimeError(f"unexpected SDK dependency source: {manifest}")
         if event["target"]["name"] == "rustls_pki_types" and manifest != root / "stdlib/pki_types/Cargo.toml":
             raise RuntimeError("Cargo compiled an unexpected TLS certificate adapter")
+        if event["target"]["name"] == "zeroize" and manifest != root / "stdlib/secret_memory/Cargo.toml":
+            raise RuntimeError("Cargo compiled an unexpected TLS memory guard")
         if event["target"]["name"] == "untrusted" and manifest != root / "stdlib/byte_input/Cargo.toml":
             raise RuntimeError("Cargo compiled an unexpected TLS input reader")
         if event["target"]["name"] == "aws_lc_sys":

@@ -192,6 +192,8 @@ with tempfile.TemporaryDirectory() as td:
                 "webpki-root-certs", "webpki-roots"}
     assert "rustls-pki-types" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("rustls-pki-types-*.crate"))
+    assert "zeroize" not in resolved
+    assert not list((ROOT / "stdlib/vendor").glob("zeroize-*.crate"))
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)

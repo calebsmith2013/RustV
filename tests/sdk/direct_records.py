@@ -28,6 +28,8 @@ for file in ("libgit2.tar.xz", "libssh2.tar.xz", "zlib.tar.xz", "libgit2-worktre
     assert (ROOT / "build/sources/git-engine" / file).is_file(), file
 assert any(Path(entry).name == "librustls_pki_types.rlib" for entry in FILES)
 assert not any("librustls_pki_types-" in entry for entry in FILES)
+assert any(Path(entry).name == "libzeroize.rlib" for entry in FILES)
+assert not any("libzeroize-" in entry for entry in FILES)
 assert any(Path(entry).name == "libuntrusted.rlib" for entry in FILES)
 assert not any("libuntrusted-" in entry for entry in FILES)
 assert any(Path(entry).name == "libaws_lc_sys.rlib" for entry in FILES)

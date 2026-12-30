@@ -47,6 +47,7 @@ SYSTEM_GIT = "stdlib.git_system"
 SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
+SECRET_MEMORY = "stdlib.secret_memory"
 PKI = "stdlib.pki_types"
 SQLITE_DRIVER = "stdlib/sqlite_driver/lib.rv"
 GIT_EXPORTS = "stdlib.git_exports"
@@ -96,6 +97,7 @@ DEVICES = {
     PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
+    SECRET_MEMORY: "secret_memory_device",
     PKI: "pki_device",
     WIN_HOST: "windows_host_device", CONNECT: "connect_device",
 }
@@ -141,6 +143,7 @@ HOST = {
     SYSTEM_SQLITE: "tests/contracts/sqlite_system_fixture.rv",
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
+    SECRET_MEMORY: "tests/contracts/secret_memory_fixture.rv",
     PKI: "tests/contracts/pki_fixture.rv",
     GIT_EXPORTS: "tests/contracts/git_export_fixture.rv",
     HISTORY: "tests/contracts/git_history_fixture.rv",
@@ -249,6 +252,7 @@ SOURCES = {
     SYSTEM_SQLITE: {"sqlite_system.rs": "stdlib/sqlite_driver/system.rv"},
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
+    SECRET_MEMORY: {"zeroize.rs": "stdlib/secret_memory/lib.rv"},
     PKI: {"rustls-pki-types.rs": "stdlib/pki_types/lib.rv",
           "pki_server.rs": "stdlib/pki_types/server.rv",
           "pki_alg_id.rs": "stdlib/pki_types/alg_id.rv",

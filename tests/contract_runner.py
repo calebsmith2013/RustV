@@ -205,6 +205,8 @@ for suite_name, required in {
     "stdlib.host_url": {"tests/contracts/url_fixture.rv", "stdlib/host_url/lib.rv"},
     "stdlib.byte_input": {"tests/contracts/byte_input_fixture.rv", "tests/contracts/byte_input_device.rv",
                           "stdlib/byte_input/lib.rv", "core/bytes/input_cursor.rv"},
+    "stdlib.secret_memory": {"tests/contracts/secret_memory_fixture.rv", "tests/contracts/secret_memory_device.rv",
+                             "stdlib/secret_memory/lib.rv"},
     "stdlib.pki_types": {"tests/contracts/pki_fixture.rv", "tests/contracts/pki_device.rv",
                          "core/net/pki_names.rv", "core/net/pki_pem.rv", "core/url/url_address.rv",
                          "stdlib/pki_types/lib.rv", "stdlib/pki_types/alg_id.rv", "stdlib/pki_types/bundle.rv",
@@ -412,6 +414,10 @@ assert outputs["aws_lc_errors.rs"] == ["core/system/aws_lc_errors.rv"]
 assert outputs["input_cursor.rs"] == ["core/bytes/input_cursor.rv"]
 assert outputs["untrusted.rs"] == ["stdlib/byte_input/lib.rv"]
 assert {"input_cursor.rs", "untrusted.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert outputs["zeroize.rs"] == ["stdlib/secret_memory/lib.rv"]
+assert "zeroize.rs" in contract_coverage.STANDALONE_OUTPUTS
+wipe = set(contract_coverage.definitions(ROOT / "stdlib/secret_memory/lib.rv"))
+assert {"array.u8.N.zeroize", "slice.u8.zeroize", "list.zeroize", "Box.zeroize"} <= wipe
 assert outputs["pki_names.rs"] == ["core/net/pki_names.rv", "core/url/url_address.rv"]
 assert outputs["pki_pem.rs"] == ["core/net/pki_pem.rv"]
 assert outputs["rustls-pki-types.rs"] == ["stdlib/pki_types/lib.rv"]
@@ -2371,7 +2377,7 @@ impl<T: Writer> Writer for Buffer<T> {
     # Standalone provider files have their own probes. Registering a
     # probe must never count as executing the provider.
     for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.aws_lc", "stdlib.byte_input",
-                  "stdlib.pki_types",
+                  "stdlib.pki_types", "stdlib.secret_memory",
                   "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
