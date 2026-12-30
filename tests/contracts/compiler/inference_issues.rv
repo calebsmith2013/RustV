@@ -45,3 +45,82 @@ fn test_diagnostic_order() -> result<unit> {
         ok(())
     })
 }
+
+fn test_conflict_problems() -> result<unit> {
+    trials(|n| {
+        let off=n%100;
+        let (a,i)=append_term(term_table(),"int",TermClass::Atom,0,|j| 0);
+        let (b,t)=append_term(a,"text",TermClass::Atom,0,|j| 0);
+        let (terms,r)=append_term(b,"result",TermClass::Fresh,2,|j| if j==0 { i } else { t });
+        let direct=TypeEdge(i,r,Projection::Direct);
+        let project=TypeEdge(r,t,Projection::Payload);
+        let mut discarded=map<int,int>();
+        put(discarded,1,i);
+        let edges=ConstraintTable([direct,TypeEdge(i,t,Projection::Direct),project,direct],
+            [0,2,3,4],map<int,(int,int)>(),discarded);
+        let failures=[TypeConflict(0,i,r),TypeConflict(1,i,t),TypeConflict(2,i,t),TypeConflict(3,i,r)];
+        let state=InferredTypes([0,i,t,r],failures,[]);
+        let call=ProblemCall(5,7,off,"method");
+        let checked=conflict_problems(state,terms,edges,|k| list_get([off,off+1,off+2,off+3],k),
+            |k| k==1,|index| if index==2 { some(call) } else { none() },|id| false,
+            |id| some(["_","int","text","result<int>"][id]),|id| "unknown",|x,y| x==y);
+        test.equal(list_len(checked),3);
+        let ConflictEdit::Propagate=checked[0].edit else { return err("result payload"); };
+        test.equal(checked[0].title,"expected `int`, found `result<int>`");
+        let ConflictEdit::Remove(pos)=checked[1].edit else { return err("discarded result"); };
+        test.equal(pos,off+1);
+        test.equal(checked[1].offset,off+2);
+        test.equal(checked[2].title,"expected `int`, found `text`");
+        test.equal(checked[2].call,some(call));
+        ok(())
+    })
+}
+
+fn test_check_problems() -> result<unit> {
+    trials(|n| {
+        let offset=n%1000;
+        let prior=TypeProblem(0,"first","issue",none(),ConflictEdit::Keep);
+        let call=ProblemCall(1,2,n,"function");
+        let modes=[OperandFailure::Arguments,OperandFailure::Callable,OperandFailure::Field,
+                   OperandFailure::Index,OperandFailure::Comparison,OperandFailure::Bound];
+        let codes=["E0057","E0618","E0609","E0608","E0369","E0277"];
+        for j,item in modes { test.equal(operand_code(item),codes[j]); }
+        let pick=n%6;
+        for room in 0..=3 {
+            let size=64-room;
+            let items=check_problems([prior;size],|i| offset+i,
+                |capacity| { test.equal(capacity,room); [(3,"cast")] },
+                |capacity| { test.equal(capacity,room-1); [(4,modes[pick],"operand")] },
+                |capacity| { test.equal(capacity,room-2); [(5,6,"bound")] },
+                |index| { test.equal(index,5); some(call) });
+            test.equal(list_len(items),64);
+            if room>=1 { test.equal((items[size].code,items[size].offset),("E0308",offset+3)); }
+            if room>=2 { test.equal((items[size+1].code,items[size+1].title),(codes[pick],"operand")); }
+            if room>=3 {
+                test.equal((items[63].offset,items[63].code),(offset+6,"E0277"));
+                test.equal(items[63].call,some(call));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_finish_problems() -> result<unit> {
+    trials(|n| {
+        let off=n%50;
+        let early=TypeProblem(off+1,"C","kept",none(),ConflictEdit::Keep);
+        let rows=finish_problems([early],69,|i| (i,"note",int_text(i)),
+            |i| if i<68 { some(off+67-i) } else { none() },|title| "shown "+title);
+        test.equal(list_len(rows),64);
+        test.equal((rows[1].title,rows[1].code),("shown kept","C"));
+        for i,item in rows {
+            test.equal(item.offset,i+off);
+            if i!=1 { test.equal(item.title,"shown "+int_text(67-i)); }
+        }
+        let restricted=privacy_problems([early,TypeProblem(n,"E0451","construct",none(),ConflictEdit::Keep),
+                                        early,TypeProblem(n,"E0616","field",none(),ConflictEdit::Keep)]);
+        test.equal([for item in restricted { item.title }],["construct","field"]);
+        test.equal(list_len(finish_problems([],0,|i| (0,"",""),|i| none(),|s| s)),0);
+        ok(())
+    })
+}

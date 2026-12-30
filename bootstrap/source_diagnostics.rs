@@ -181,14 +181,14 @@ impl Report {
     ) {
         if self.entries.borrow().len() >= 64 { return; }
         let (at, message, related) = scanner::rv_problem_entry(
-            super::diagnostics::problem(issue), super::diagnostics::REMOVE_SEMICOLON.into(),
+            issue.clone(), super::diagnostics::REMOVE_SEMICOLON.into(),
             |pos| self.location(path, source, pos as usize),
             |i, pos| {
                 let (file, text) = &files[i as usize];
                 self.location(file, text.as_ref(), pos as usize)
             },
         );
-        self.add(&at, Some(issue.code), &message, &related);
+        self.add(&at, Some(&issue.p_code), &message, &related);
     }
 
     #[cfg(not(rv_scanner))]

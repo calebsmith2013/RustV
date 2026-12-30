@@ -207,10 +207,13 @@ struct Edge {
     pub access: Projection,
 }
 
+#[cfg(rv_scanner)]
+use scanner::rv_InferredTypes as Solution;
+
+#[cfg(not(rv_scanner))]
 pub(super) struct Solution {
     pub links: Vec<Id>,
     pub conflicts: Vec<(usize, Id, Id)>,
-    #[cfg(not(rv_scanner))]
     pub waiting: Vec<Id>,
 }
 
@@ -501,12 +504,17 @@ pub(super) struct Definition {
     pub kind: &'static str,
 }
 
+#[cfg(rv_scanner)]
+pub(super) use scanner::rv_TypeProblem as Issue;
+
+#[cfg(not(rv_scanner))]
 #[derive(Clone, Copy)]
 pub(super) enum Hint {
     Propagate,
     RemoveSemicolon(usize),
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) struct Issue {
     pub offset: usize,
     pub call: Option<(usize, Definition)>,
@@ -1657,7 +1665,11 @@ impl Graph {
     // A caller may need several related types before final checking.
     // Resolve them from a single snapshot of the constraints so far.
     pub fn inferred(&mut self, resolve: impl Fn(&mut Graph, usize, Id, &Read) -> Id) -> Vec<Id> {
-        self.solve(resolve).links
+        let solved = self.solve(resolve);
+        #[cfg(rv_scanner)]
+        return solved.p_links.into_vec();
+        #[cfg(not(rv_scanner))]
+        solved.links
     }
 
     #[cfg(rv_scanner)]
@@ -1711,11 +1723,7 @@ impl Graph {
             },
         );
         state.into_inner().deferred_fields = fields.into_vec();
-        Solution {
-            links: solution.p_links.into_vec(),
-            conflicts: solution.p_conflicts.into_vec().into_iter()
-                .map(|c| (c.p_edge as usize, c.p_expected, c.p_actual)).collect(),
-        }
+        solution
     }
 
     #[cfg(not(rv_scanner))]
@@ -1829,23 +1837,141 @@ impl Graph {
                 let pos = words.iter().position(|word| word == name).unwrap_or(0);
                 (starts.get(pos).copied().unwrap_or_default() as u64, format!("type alias `{name}` is too complex to expand\n  = split the expansion into named record types"))
             };
+            #[cfg(rv_scanner)]
+            return vec![Issue {
+                p_offset: offset, p_code: "E0275".into(), p_title: title,
+                p_call: None, p_edit: scanner::rv_ConflictEdit::v_Keep,
+            }];
+            #[cfg(not(rv_scanner))]
             return vec![Issue {
                 offset: offset as usize, code: "E0275", title,
                 call: None, hint: None,
             }];
         }
+        #[cfg(rv_scanner)]
+        {
+            let links = solution.p_links.as_slice();
+            on_solved(&self, links);
+            if let (Some(types), Some(locals)) = (types, self.locals.as_ref()) {
+                types.extend(locals.iter().filter_map(|(&pos, &id)| {
+                    let (offset, ty) = super::scanner::rv_binding_hint(
+                        pos as u64, id, |i| starts.get(i as usize).map(|&x| x as u64),
+                        |id| self.render(Some(links), id), super::modules::display,
+                    )?;
+                    Some((offset as usize, ty))
+                }));
+            }
+            self.reports(solution, starts, words, rules)
+        }
+        #[cfg(not(rv_scanner))]
+        self.seed_reports(solution, words, starts, types, rules, on_solved)
+    }
+
+    // The solver already returns RustV conflicts. Borrow this solution
+    // through the final checks and keep RustV issues for both renderers.
+    #[cfg(rv_scanner)]
+    fn reports(
+        &mut self, solution: Solution, starts: &[usize], words: &[String],
+        rules: &super::obligations::Rules,
+    ) -> Vec<Issue> {
+        use scanner::{rv_ProblemCall, RvList};
+        let links = solution.p_links.as_slice();
+        let origin = |i| starts.get(i as usize).map(|&offset| offset as u64);
+        let call = |pos: usize, def: Definition| rv_ProblemCall {
+            p_start: starts[pos] as u64,
+            p_file: def.file as u64,
+            p_definition: def.offset as u64,
+            p_kind: def.kind.into(),
+        };
+        let checks = !self.bit_casts.is_empty() || !self.requirements.is_empty() || !self.bounds.is_empty();
+        let conflicts = !solution.p_conflicts.as_slice().is_empty();
+        if !checks && !conflicts && self.notes.is_empty() {
+            self.check_holes(links, words);
+            if self.notes.is_empty() { return Vec::new(); }
+        }
+        let mut issues = if conflicts {
+            scanner::rv_conflict_problems(
+                solution.clone(), self.terms.0.as_ref().unwrap().clone(), self.constraints().clone(),
+                origin, |pos| words[pos as usize] == ";",
+                |edge| self.calls.get(&(edge as usize)).map(|&(pos, def)| call(pos, def)),
+                |id| self.map_pairs.contains(&id),
+                |id| self.render(Some(links), id), |id| self.outline(Some(links), id),
+                |x, y| self.same_type(links, x, y),
+            )
+        } else {
+            RvList::new(Vec::new())
+        };
+        if checks {
+            let operands = RvList::new(std::mem::take(&mut self.requirements));
+            issues = scanner::rv_check_problems(
+                issues, |pos| starts[pos as usize] as u64,
+                |limit| scanner::rv_cast_reports(
+                    self.bit_casts.len() as u64, limit,
+                    |i| {
+                        let (pos, from, to) = self.bit_casts[i as usize];
+                        (pos as u64, root(links, from), root(links, to))
+                    },
+                    |id| self.terms.at(id).name.into(),
+                    scanner::rv_check_bit_cast,
+                ),
+                |limit| {
+                    if operands.as_slice().is_empty() { return RvList::new(Vec::new()); }
+                    scanner::rv_solved_operands(
+                        operands.clone(), self.terms.0.as_ref().expect("operand graph").clone(),
+                        self.inferred.is_some(), limit, |id| root(links, id),
+                        |id, bound| self.parameters.get(&id).map(|p| rules.parameter_problem(p, &bound)),
+                        |id, bound| {
+                            let (part, _, reason) = rules.failure(
+                                &self.terms, links, &self.parameters, &self.instances, id, &bound,
+                            )?;
+                            Some((part, reason, self.parameters.contains_key(&part),
+                                  rules.declared(self.terms.at(part).name)))
+                        },
+                        |id| self.describe(links, id),
+                    )
+                },
+                |limit| {
+                    let mut calls = self.calls.iter();
+                    scanner::rv_bound_reports(
+                        self.bounds.len() as u64, limit,
+                        |i| {
+                            let (site, id, bound, _) = &self.bounds[i as usize];
+                            (*site as u64, *id, bound.clone())
+                        },
+                        |id, bound| rules.failure(&self.terms, links, &self.parameters, &self.instances, id, &bound),
+                        |id| self.parameters.contains_key(&id),
+                        |id| self.describe(links, id),
+                        || calls.next().map(|(&edge, &(site, _))| {
+                            let table = self.constraints();
+                            (edge as u64, site as u64, table.p_edges.as_slice()[edge].p_expected,
+                             table.p_sites.as_slice()[edge])
+                        }),
+                    )
+                },
+                |i| {
+                    let (site, _, _, def) = &self.bounds[i as usize];
+                    def.map(|def| call(*site, def))
+                },
+            );
+        }
+        if self.notes.is_empty() && issues.as_slice().is_empty() {
+            self.check_holes(links, words);
+            if self.notes.is_empty() { return Vec::new(); }
+        }
+        scanner::rv_finish_problems(issues, self.notes.len() as u64, |i| {
+            let (pos, code, title) = &self.notes[i as usize];
+            (*pos as u64, (*code).into(), title.clone())
+        }, origin, super::modules::display).into_vec()
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn seed_reports(
+        mut self, solution: Solution, words: &[String], starts: &[usize], types: Option<&mut LocalTypes>,
+        rules: &super::obligations::Rules, on_solved: impl FnOnce(&Graph, &[Id]),
+    ) -> Vec<Issue> {
         let Solution { links, conflicts, .. } = solution;
         on_solved(&self, &links);
         if let (Some(types), Some(locals)) = (types, self.locals.as_ref()) {
-            #[cfg(rv_scanner)]
-            types.extend(locals.iter().filter_map(|(&pos, &id)| {
-                let (offset, ty) = super::scanner::rv_binding_hint(
-                    pos as u64, id, |i| starts.get(i as usize).map(|&x| x as u64),
-                    |id| self.render(Some(&links), id), super::modules::display,
-                )?;
-                Some((offset as usize, ty))
-            }));
-            #[cfg(not(rv_scanner))]
             for (&pos, &id) in locals {
                 if id == UNKNOWN { continue; }
                 let Some(&offset) = starts.get(pos) else { continue };
@@ -1859,14 +1985,6 @@ impl Graph {
         let mut issues: Vec<_> = conflicts
             .into_iter()
             .filter_map(|(edge, left, right)| {
-                #[cfg(rv_scanner)]
-                let (pos, a, b, direct) = {
-                    let table = self.constraints();
-                    let row = table.p_edges.as_slice()[edge];
-                    (table.p_sites.as_slice()[edge] as usize, root(&links, row.p_expected),
-                     root(&links, row.p_actual), matches!(row.p_access, Projection::v_Direct))
-                };
-                #[cfg(not(rv_scanner))]
                 let (pos, a, b, direct) = {
                     let row = &self.edges[edge];
                     (self.positions[edge], root(&links, row.expected), root(&links, row.actual),
@@ -1877,33 +1995,6 @@ impl Graph {
                     .calls
                     .get(&edge)
                     .map(|&(site, declaration)| (starts[site], declaration));
-                #[cfg(rv_scanner)]
-                let (title, hint) = {
-                    use super::scanner::{rv_conflict_report, rv_ConflictEdit as Edit, rv_ConflictSite};
-                    let site = rv_ConflictSite {
-                        p_roots: (a, b), p_parts: (left, right),
-                        p_direct: direct,
-                        p_pair: self.map_pairs.contains(&left),
-                        p_discarded: self.constraints().p_discarded.as_map().get(&(edge as u64)).copied(),
-                        p_semicolon: pos.checked_sub(1)
-                            .filter(|&pos| words[pos] == ";").map(|pos| starts[pos] as u64),
-                        p_payload: self.terms.at(right).args.first().copied(),
-                    };
-                    let (title, edit) = rv_conflict_report(
-                        site, self.terms.at(left).name.into(), self.terms.at(right).name.into(),
-                        |id| self.terms.at(id).record,
-                        |id| self.render(Some(&links), id),
-                        |id| self.outline(Some(&links), id),
-                        |x, y| self.same_type(&links, x, y),
-                    );
-                    let hint = match edit {
-                        Edit::v_Keep => None,
-                        Edit::v_Propagate => Some(Hint::Propagate),
-                        Edit::v_Remove(offset) => Some(Hint::RemoveSemicolon(offset as usize)),
-                    };
-                    (title, hint)
-                };
-                #[cfg(not(rv_scanner))]
                 let (title, hint) = {
                     let recursive = self.terms.at(left).name == "?" || self.terms.at(right).name == "?";
                     let result = self.terms.at(right).name == "result";
@@ -1950,24 +2041,6 @@ impl Graph {
             .collect();
         // A local or the result of a generic call may acquire its source
         // type only after solving. The backend checks opaque host values.
-        #[cfg(rv_scanner)]
-        if !self.bit_casts.is_empty() {
-            let casts = super::scanner::rv_cast_reports(
-                self.bit_casts.len() as u64, 64usize.saturating_sub(issues.len()) as u64,
-                |i| {
-                    let (pos, source, target) = self.bit_casts[i as usize];
-                    (pos as u64, root(&links, source), root(&links, target))
-                },
-                |id| self.terms.at(id).name.into(),
-                super::scanner::rv_check_bit_cast,
-            );
-            for (pos, title) in casts.into_vec() {
-                issues.push(Issue {
-                    offset: starts[pos as usize], call: None, hint: None, code: "E0308", title,
-                });
-            }
-        }
-        #[cfg(not(rv_scanner))]
         for &(pos, source, target) in &self.bit_casts {
             if issues.len() >= 64 { break; }
             let input = root(&links, source);
@@ -1980,37 +2053,6 @@ impl Graph {
                 });
             }
         }
-        #[cfg(rv_scanner)]
-        if !self.requirements.is_empty() {
-            use scanner::rv_OperandFailure as Failure;
-            let table = self.terms.0.as_ref().expect("operand graph");
-            let reports = scanner::rv_solved_operands(
-                scanner::RvList::new(std::mem::take(&mut self.requirements)), table.clone(),
-                self.inferred.is_some(), 64usize.saturating_sub(issues.len()) as u64,
-                |id| root(&links, id),
-                |id, bound| self.parameters.get(&id).map(|param| rules.parameter_problem(param, &bound)),
-                |id, bound| {
-                    let (part, _, reason) = rules.failure(
-                        &self.terms, &links, &self.parameters, &self.instances, id, &bound,
-                    )?;
-                    Some((part, reason, self.parameters.contains_key(&part),
-                        rules.declared(self.terms.at(part).name)))
-                },
-                |id| self.describe(&links, id),
-            );
-            for (pos, failure, title) in reports.into_vec() {
-                let code = match failure {
-                    Failure::v_Arguments => "E0057",
-                    Failure::v_Callable => "E0618",
-                    Failure::v_Field => "E0609",
-                    Failure::v_Index => "E0608",
-                    Failure::v_Comparison => "E0369",
-                    Failure::v_Bound => "E0277",
-                };
-                issues.push(Issue { offset: starts[pos as usize], call: None, hint: None, code, title });
-            }
-        }
-        #[cfg(not(rv_scanner))]
         for &(pos, id, requirement) in &self.requirements {
             if issues.len() >= 64 {
                 break;
@@ -2020,8 +2062,7 @@ impl Graph {
                 continue;
             }
             let term = &self.terms.at(actual);
-            #[cfg(not(rv_scanner))]
-            {
+                {
                 if let Requirement::ArrayIndex(index) = requirement {
                     if term.name == "array" {
                         if let Some(size) = term.args.get(1).and_then(|n|
@@ -2125,36 +2166,6 @@ impl Graph {
                 }
             }
         }
-        #[cfg(rv_scanner)]
-        if !self.bounds.is_empty() {
-            let mut calls = self.calls.iter();
-            let reports = super::scanner::rv_bound_reports(
-                self.bounds.len() as u64, 64usize.saturating_sub(issues.len()) as u64,
-                |i| {
-                    let (site, id, bound, _) = &self.bounds[i as usize];
-                    (*site as u64, *id, bound.clone())
-                },
-                |id, bound| rules.failure(&self.terms, &links, &self.parameters, &self.instances, id, &bound),
-                |id| self.parameters.contains_key(&id),
-                |id| self.describe(&links, id),
-                || calls.next().map(|(&edge, &(site, _))| {
-                    let table = self.constraints();
-                    (edge as u64, site as u64, table.p_edges.as_slice()[edge].p_expected,
-                     table.p_sites.as_slice()[edge])
-                }),
-            );
-            for (i, pos, title) in reports.into_vec() {
-                let (site, _, _, definition) = &self.bounds[i as usize];
-                issues.push(Issue {
-                    offset: starts[pos as usize],
-                    call: definition.map(|def| (starts[*site], def)),
-                    hint: None,
-                    code: "E0277",
-                    title,
-                });
-            }
-        }
-        #[cfg(not(rv_scanner))]
         for (site, id, bound, definition) in &self.bounds {
             if issues.len() >= 64 { break; }
             let Some((part, bound, reason)) = rules.failure(&self.terms, &links, &self.parameters, &self.instances, *id, bound) else {
@@ -2194,21 +2205,9 @@ impl Graph {
                 });
             }
         }
-        #[cfg(rv_scanner)]
-        if issues.len() > 1 {
-            let order = super::scanner::rv_diagnostic_order(issues.len() as u64,
-                |i| issues[i as usize].offset as u64);
-            issues = order.into_vec().into_iter().map(|i| {
-                let issue = &mut issues[i as usize];
-                Issue { title: std::mem::take(&mut issue.title), ..*issue }
-            }).collect();
-        }
-        #[cfg(not(rv_scanner))]
-        {
-            issues.sort_by_key(|issue| issue.offset);
-            issues.dedup_by_key(|issue| issue.offset);
-            issues.truncate(64);
-        }
+        issues.sort_by_key(|issue| issue.offset);
+        issues.dedup_by_key(|issue| issue.offset);
+        issues.truncate(64);
         for issue in &mut issues {
             issue.title = super::modules::display(std::mem::take(&mut issue.title));
         }

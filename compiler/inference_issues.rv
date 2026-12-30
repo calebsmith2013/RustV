@@ -44,3 +44,67 @@ fn diagnostic_order(int count, fn(int) -> int offset) -> list<int> {
     }
     map_values(chosen)
 }
+
+fn operand_code(OperandFailure failure) -> text {
+    match failure {
+        OperandFailure::Arguments { "E0057" }
+        OperandFailure::Callable { "E0618" }
+        OperandFailure::Field { "E0609" }
+        OperandFailure::Index { "E0608" }
+        OperandFailure::Comparison { "E0369" }
+        OperandFailure::Bound { "E0277" }
+    }
+}
+
+// Casts, operands and unsatisfied generic bounds spend the same budget,
+// in that order. Leave a full conflict list intact for the final sort.
+// Avoid running a proof once no more results can be accepted.
+fn check_problems(mut list<TypeProblem> issues, fn(int) -> int start,
+                  fn(int) -> list<(int,text)> casts,
+                  fn(int) -> list<(int,OperandFailure,text)> operands,
+                  fn(int) -> list<(int,int,text)> bounds,
+                  fn(int) -> option<ProblemCall> call) -> list<TypeProblem> {
+    if list_len(issues)>=64 { return issues; }
+    for (pos,title) in casts(64-list_len(issues)) {
+        push(issues,TypeProblem(start(pos),"E0308",title,none(),ConflictEdit::Keep));
+    }
+    if list_len(issues)>=64 { return issues; }
+    for (pos,failure,title) in operands(64-list_len(issues)) {
+        push(issues,TypeProblem(start(pos),operand_code(failure),title,none(),ConflictEdit::Keep));
+    }
+    if list_len(issues)>=64 { return issues; }
+    for (index,pos,title) in bounds(64-list_len(issues)) {
+        push(issues,TypeProblem(start(pos),"E0277",title,call(index),ConflictEdit::Keep));
+    }
+    issues
+}
+
+// Notes can precede conflicts in the source. Order by byte offset, keep
+// the first report at each position and display only the surviving titles.
+fn finish_problems(mut list<TypeProblem> issues, int count,
+                   fn(int) -> (int,text,text) note, fn(int) -> option<int> start,
+                   fn(text) -> text display) -> list<TypeProblem> {
+    for i in 0..count {
+        let (pos,code,title)=note(i);
+        let some(offset)=start(pos) else { continue; };
+        push(issues,TypeProblem(offset,code,title,none(),ConflictEdit::Keep));
+    }
+    let order=diagnostic_order(list_len(issues),|i| issues[i].offset);
+    let mut reports=list<TypeProblem>();
+    for i in order {
+        let mut issue=issues[i];
+        issue.title=display(issue.title);
+        push(reports,issue);
+    }
+    reports
+}
+
+// Raw backend users still need RustV access errors. The generated units
+// share a namespace, so backend visibility cannot enforce these rules.
+fn privacy_problems(list<TypeProblem> issues) -> list<TypeProblem> {
+    let mut retained=list<TypeProblem>();
+    for item in issues {
+        if item.code=="E0451" || item.code=="E0616" { push(retained,item); }
+    }
+    retained
+}

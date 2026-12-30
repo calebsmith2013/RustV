@@ -195,3 +195,33 @@ fn problem_messages(list<TypeProblem> issues, int limit, text remove,
     }
     outputs
 }
+
+// Use the solver's own conflict list. Keep the mismatched leaves separate
+// from the two edge roots for direct records and nested projections.
+fn conflict_problems(InferredTypes solution, TermTable table, ConstraintTable edges,
+                    fn(int) -> option<int> start, fn(int) -> bool semicolon,
+                    fn(int) -> option<ProblemCall> call, fn(int) -> bool pair,
+                    fn(int) -> option<text> full, fn(int) -> text outline,
+                    fn(int,int) -> bool same) -> list<TypeProblem> {
+    let mut issues=list<TypeProblem>();
+    for conflict in solution.conflicts {
+        let pos=edges.sites[conflict.edge];
+        let some(offset)=start(pos) else { continue; };
+        let row=edges.edges[conflict.edge];
+        let a=type_root(solution.links,row.expected);
+        let b=type_root(solution.links,row.actual);
+        let left=conflict.expected;
+        let right=conflict.actual;
+        let direct=if let Projection::Direct=row.access { true } else { false };
+        let mark=if pos>0 && semicolon(pos-1) { start(pos-1) } else { none() };
+        let actual=table.nodes[right];
+        let payload=if actual.arity>0 { some(table.arguments[actual.start]) } else { none() };
+        let site=ConflictSite((a,b),(left,right),direct,pair(left),
+                              map_get(edges.discarded,conflict.edge),mark,payload);
+        let (title,edit)=conflict_report(site,table.symbols[table.labels[left].symbol].name,
+            table.symbols[table.labels[right].symbol].name,|id| table.labels[id].record,
+            full,outline,same);
+        push(issues,TypeProblem(offset,"E0308",title,call(conflict.edge),edit));
+    }
+    issues
+}

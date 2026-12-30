@@ -111,6 +111,19 @@ fn main() {
         assert token(direct) == "read" and "add `?`" in direct["help"][0], direct
         assert token(nested) == "more" and not nested["help"], nested
         assert "list<result<int>>" in nested["message"], nested
+        # Each bad call has two argument spans, one shared definition
+        # and a single grouped message in terminal output.
+        many = [f'    let answer{i} = choose("arg{i}", false);' for i in range(36)]
+        main.write_bytes(("\r\n".join(["fn main() {", *many, "}"]) + "\r\n").encode())
+        reports = run(lib, main)
+        assert [token(row) for row in reports] == [
+            item for i in range(32) for item in (f'"arg{i}"', "false")]
+        assert all(row["code"] == "E0308" and token(row["related"][0]) == "fn"
+                   for row in reports), reports
+        text = subprocess.run([driver, "check", "--fast", lib, main], cwd=work, env=env,
+                              capture_output=True, encoding="utf-8", timeout=30)
+        assert text.returncode == 1 and text.stderr.count("arguments to this function") == 32, text
+        assert text.stderr.count("function defined at") == 32 and '"arg32"' not in text.stderr, text
         main.write_text("fn main() { chose(1, 2); }")
         unknown, = run(main, lib)
         assert token(unknown) == "chose" and "choose" in unknown["help"][0]

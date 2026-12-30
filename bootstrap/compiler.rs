@@ -777,6 +777,11 @@ fn compile_units<S: AsRef<str>>(
             if !explain {
                 // Generated Rust units share an implementation namespace.
                 // Only RustV can check module privacy, even in raw mode.
+                #[cfg(rv_scanner)]
+                {
+                    issues = scanner::rv_privacy_problems(scanner::RvList::new(issues)).into_vec();
+                }
+                #[cfg(not(rv_scanner))]
                 issues.retain(|i| matches!(i.code, "E0451" | "E0616"));
                 if issues.is_empty() { continue; }
             }
