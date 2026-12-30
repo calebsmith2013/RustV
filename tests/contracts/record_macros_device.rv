@@ -1,0 +1,43 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{process::Command,sync::OnceLock};
+
+// Compile every negative probe separately so a different diagnostic
+// cannot hide a missed attribute error. Forward coverage from rustc.
+fn derive_probe(&str reject, &str expected) {
+    let mut command = Command::new("rustc");
+    let app = format!("record_checks{}",std::env::consts::EXE_SUFFIX);
+    command.args(["--edition=2021","--test","--extern",env!("RUSTV_ATTRIBUTES"),
+        "--extern",env!("RUSTV_SERDE"),
+        "record_expansion.rs","-o",&app]);
+    for dir in std::env::split_paths(env!("RUSTV_SERDE_DIRS")) {
+        command.arg("-L").arg(format!("dependency={}",dir.display()));
+    }
+    if !reject.is_empty() { command.args(["--cfg",reject,"--emit=metadata"]); }
+    let result = command.output().unwrap();
+    let log = String::from_utf8_lossy(&result.stderr);
+    eprint!("{log}");
+    if reject.is_empty() {
+        assert!(result.status.success());
+        let program = std::env::current_dir().unwrap().join(app);
+        assert!(Command::new(program).status().unwrap().success());
+    } else {
+        assert!(!result.status.success() && log.contains(expected),"missing rejection {reject}");
+    }
+}
+
+// Exercise emitted code with a real map, sequence and enum reader.
+pub async fn rv_derive_records() -> result<(),text> {
+    static CHECK: OnceLock<()> = OnceLock::new();
+    CHECK.get_or_init(|| {
+        derive_probe("","");
+        derive_probe("reject_unknown","unsupported or incomplete serde attribute flatten");
+        derive_probe("reject_duplicate","duplicate serde attribute rename");
+        derive_probe("reject_shape","transparent serde type requires one field");
+        derive_probe("reject_noname","expected a string name");
+        derive_probe("reject_call","expected a path for serde default");
+        derive_probe("reject_rule","unknown serde renaming rule wrong");
+        derive_probe("reject_union","expected a struct or enum");
+    });
+    ok(())
+}

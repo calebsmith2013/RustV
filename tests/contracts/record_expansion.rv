@@ -1,0 +1,102 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+#![deny(warnings)]
+use rustv_attributes::{Deserialize,Serialize};
+use serde::Deserialize as _;
+use serde::de::value::{BorrowedStrDeserializer, Error, MapDeserializer, SeqDeserializer, StrDeserializer};
+use serde as wire;
+
+#[derive(Deserialize,Serialize,PartialEq,Debug)]
+#[serde(crate = "wire", rename_all = "camelCase", deny_unknown_fields)]
+pub struct Reading<T = u32> where T: PartialEq {
+    #[serde(alias = "past", alias = r#"old"#)]
+    pub(crate) first_value: T,
+    #[serde(default = "limits::low")]
+    r#type: u32,
+    #[serde(skip)]
+    ignored: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    maybe: Option<u32>,
+}
+mod limits {
+    // Explicit defaults have priority over an absent option.
+    pub fn low() -> u32 { 3 }
+}
+
+#[derive(Deserialize,Serialize,PartialEq,Debug)]
+#[serde(rename_all = "snake_case", rename_all_fields = "SCREAMING-KEBAB-CASE")]
+pub enum Message<'a,T> {
+    #[serde(alias = "back")]
+    GoBack,
+    Value(T),
+    Pair(bool,Vec<(T,T)>),
+    Data { #[serde(borrow)] key: &'a str, value_count: u64 },
+    #[serde(skip)]
+    Off,
+}
+
+#[derive(Serialize,Deserialize,PartialEq,Debug)]
+#[serde(transparent)]
+struct Word<'a>(#[serde(borrow)] &'a str);
+
+macro_rules! tuple {
+    ($name:ident, $ty:ty) => {
+        #[derive(Deserialize,Serialize,PartialEq,Debug)]
+        struct $name<T>(T, #[serde(default)] $ty) where T: PartialEq;
+    }
+}
+tuple!(Point,u32);
+
+#[test]
+fn map_keys() {
+    let read = |items:Vec<(&str,u32)>| Reading::<u32>::deserialize(
+        MapDeserializer::<_,Error>::new(items.into_iter()));
+    let value = Reading { first_value:9, r#type:3, ignored:false, maybe:None };
+    for label in ["firstValue","old","past"] {
+        assert_eq!(read(vec![(label,9)]).unwrap(),value);
+    }
+    assert!(read(vec![]).unwrap_err().to_string().contains("missing field"));
+    assert!(read(vec![("old",9),("past",7)]).unwrap_err().to_string().contains("duplicate field"));
+    assert!(read(vec![("old",9),("new",7)]).unwrap_err().to_string().contains("unknown field"));
+    let pair = SeqDeserializer::<_,Error>::new(vec![5u32].into_iter());
+    assert_eq!(Point::<u32>::deserialize(pair).unwrap(),Point(5u32,0));
+}
+
+#[test]
+fn tag_and_borrow() {
+    for tag in ["go_back","back"] {
+        let key = StrDeserializer::<Error>::new(tag);
+        assert_eq!(Message::<u8>::deserialize(key).unwrap(), Message::GoBack);
+    }
+    let absent = StrDeserializer::<Error>::new("off");
+    assert!(Message::<u8>::deserialize(absent).is_err());
+    let text = String::from("index");
+    let word = Word::deserialize(BorrowedStrDeserializer::<Error>::new(&text)).unwrap();
+    assert!(std::ptr::eq(word.0,text.as_str()));
+}
+
+#[cfg(reject_unknown)]
+#[derive(Serialize)]
+struct Unknown { #[serde(flatten)] item: u8 }
+#[cfg(reject_duplicate)]
+#[derive(Serialize)]
+#[serde(rename="Key",rename="Again")]
+struct Duplicate;
+#[cfg(reject_shape)]
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct Bad(u8,u8);
+#[cfg(reject_noname)]
+#[derive(Serialize)]
+#[serde(rename=7)]
+struct NoName;
+#[cfg(reject_call)]
+#[derive(Deserialize)]
+struct Call { #[serde(default="limits::low()")] number:u32 }
+#[cfg(reject_rule)]
+#[derive(Serialize)]
+#[serde(rename_all="wrong")]
+struct Rule { key:u8 }
+#[cfg(reject_union)]
+#[derive(Deserialize)]
+union Union { n:u32 }

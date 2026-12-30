@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn derive_records() -> result<unit>;
+
+fn test_record_macros() -> result<unit> {
+    trials(|n| {
+        test.equal(derive_records(),ok(()));
+        ok(())
+    })
+}

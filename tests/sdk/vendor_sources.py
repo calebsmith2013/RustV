@@ -221,6 +221,9 @@ with tempfile.TemporaryDirectory() as td:
     assert "pin-project-lite" not in resolved
     assert not any(p["name"] == "pin-project-lite" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
     assert any(p["name"] == "pin-project-lite" for p in vendor_sdk.packages(vendor_sdk.GRAPHICS))
+    assert resolved.isdisjoint({"serde_derive", "proc-macro2", "quote", "syn"})
+    assert not (vendor_sdk.VENDOR / "syn-3.0.10.crate").exists()
+    assert any(p["name"] == "serde_derive" for p in vendor_sdk.packages(ROOT / "ports/gitbox/compat/Cargo.lock"))
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)

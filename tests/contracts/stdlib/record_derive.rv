@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_derive_structures() -> result<unit> {
+    trials(|n| {
+        let id = "Reading"+int_text(n);
+        let name = "data_"+int_text(n)+"_point";
+        let raw = ["@","rename_all","camelCase","@","crate","wire","@","deny_unknown_fields","true",
+            "struct",id,"<","'a",",","T","=","u32",",","const","N",":","usize",">",
+            "where","T",":","Clone",",","{","@","alias","\"old\"",
+            "@","alias","\"prior\"",name,":","Vec","<","(","T",",","T",")",">",",",
+            "@","borrow","true","label",":","&","'a","str",",",
+            "@","default","low","@","skip_serializing_if","is_zero","level",":","u32",",",
+            "@","skip","true","memo",":","u8","}"];
+        let item = _derive_input(raw)?;
+        test.equal(item.params.declarations,"'a,T,const N : usize");
+        test.equal(item.params.arguments,"'a,T,N");
+        test.equal(item.params.bounds,"T : Clone");
+        test.equal(item.rows[0].fields[0].wire,"\"data"+int_text(n)+"Point\"");
+        test.equal(item.rows[0].fields[0].ty,"Vec < ( T , T ) >");
+        test.equal(_derive_target(item,item.rows[0]),id);
+        let out = _record_derive(raw,true)?;
+        test.expect(text_contains(out,"use wire as __serde;"),"crate");
+        test.expect(text_contains(out,"serialize_struct(__out,\""+id+"\""),"labels");
+        test.expect(text_contains(out,"!is_zero(__field2)"),"conditional field");
+        let read = _record_derive(raw,false)?;
+        for token in ["'__rustv_de: 'a","T: __serde::Deserialize","\"old\" | \"prior\"",
+            "unknown_field","duplicate_field","missing_field","low()","Default::default()"] {
+            test.expect(text_contains(read,token),token);
+        }
+        let wrap = ["@","transparent","true","struct",id,"(","T",")",";"];
+        test.expect(text_contains(_record_derive(wrap,false)?,"deserialize(__input)"),"direct");
+        test.expect(text_contains(_record_derive(wrap,true)?,"serialize(__field0,__out)"),"transparent");
+        let defaults = ["@","default","true","struct",id,"{","x",":","u8","}"];
+        test.expect(text_contains(_record_derive(defaults,false)?,"__default.x"),"container default");
+        ok(())
+    })
+}
+
+fn test_derive_tags() -> result<unit> {
+    trials(|n| {
+        let id = "Reply"+int_text(n);
+        let raw = ["@","rename_all","snake_case","@","rename_all_fields","UPPERCASE","enum",id,"{",
+            "NotReady","=","42",",","@","rename","\"entry\"","Active","(","u8",")",",",
+            "Delta","(","u32",",","u32",")",",","@","rename_all","kebab-case",
+            "Named","{","item_id",":","u8","}",",","Other","{","ok",":","bool","}",",",
+            "@","skip","true","SkipMe","}"];
+        let write = _record_derive(raw,true)?;
+        for token in ["serialize_unit_variant","serialize_newtype_variant","serialize_tuple_variant",
+            "serialize_struct_variant","\"entry\"","\"item-id\"","\"OK\"","\"not_ready\"","skipped variant"] {
+            test.expect(text_contains(write,token),token);
+        }
+        let read = _record_derive(raw,false)?;
+        for token in ["unit_variant","newtype_variant","tuple_variant","struct_variant","IgnoredAny","unknown_variant"] {
+            test.expect(text_contains(read,token),token);
+        }
+        test.expect(!text_contains(read,"SkipMe"),"skipped tag");
+        for data in [["struct",id,";"],["struct",id,"(","u8",")",";"],
+            ["struct",id,"(","u32",",","u8",")","where","T",":","Copy",";"],["enum",id,"{","}"]] {
+            let output = _record_derive(data,true)?;
+            test.expect(text_contains(output,"__serde::Serialize"),"writer");
+            let input = _record_derive(data,false)?;
+            test.expect(text_contains(input,"__serde::Deserialize"),"reader");
+        }
+        test.equal(_derive_case("X509Data","SCREAMING-KEBAB-CASE",true),"X509-DATA");
+        test.equal(_derive_case("HTTPData","lowercase",true),"httpdata");
+        test.equal(_derive_case("left_right","PascalCase",false),"LeftRight");
+        test.equal(_derive_case("L_右","camelCase",false),"l右");
+        ok(())
+    })
+}
+
+fn test_derive_rejects() -> result<unit> {
+    trials(|n| {
+        let id = "Bad"+int_text(n);
+        for bad in [
+            ["union",id],["@"],["@","skip","true"],["@","rename_all","snake"],
+            ["@","default","true","@","default","true"],["@","default","true","enum",id,"{","}"],
+            ["@","rename_all_fields","camelCase","struct",id],
+            ["@","transparent","true","struct",id,";"],
+            ["@","transparent","true","struct",id,"(","@","skip","true","T",")"],
+            ["struct",id,"<"],["struct",id,"<","const",">"],["struct",id,"<","T","=","U"],
+            ["struct",id,"{","a",":","}"],["struct",id,"{","a",":","Vec","<","T","}"],
+            ["struct",id,"{","a",":","T",">","}"],["struct",id,"{","item","}"],
+            ["struct",id,";","extra"],["enum",id],["enum",id,"{"],["enum",id,"{","X","Y","}"]
+        ] { test.expect(is_err(_record_derive(bad,false)),"reject "+text_join(bad," ")); }
+        ok(())
+    })
+}

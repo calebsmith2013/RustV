@@ -205,6 +205,9 @@ for suite_name, required in {
     "stdlib.host_url": {"tests/contracts/url_fixture.rv", "stdlib/host_url/lib.rv"},
     "stdlib.byte_input": {"tests/contracts/byte_input_fixture.rv", "tests/contracts/byte_input_device.rv",
                           "stdlib/byte_input/lib.rv", "core/bytes/input_cursor.rv"},
+    "stdlib.record_macros": {"tests/contracts/record_macros_fixture.rv", "tests/contracts/record_macros_device.rv",
+                           "stdlib/record_macros/lib.rv", "core/runtime/record_derive.rv",
+                            "tests/contracts/record_expansion.rv"},
     "stdlib.pin_projections": {"tests/contracts/pin_projections_fixture.rv", "tests/contracts/pin_projections_device.rv",
                            "stdlib/pin_projections/lib.rv", "core/runtime/pin_fields.rv",
                             "tests/contracts/projection_expansion.rv"},
@@ -312,12 +315,11 @@ for suite_name, required in {
     "stdlib.json_host": {"tests/contracts/json_host_fixture.rv", "tests/contracts/json_host_device.rv",
                          "stdlib/json_host/lib.rv", "stdlib/json_host/json_host_value.rv", "core/json/json_scan.rv",
                          "stdlib/modules/json/input.rv", "stdlib/modules/json/output.rv",
-                         "stdlib/identifier/lib.rv", "core/unicode/identifier_ranges.rv",
-                         "core/unicode/unicode_identifiers.bin",
+                         "stdlib/record_macros/lib.rv", "core/runtime/record_derive.rv",
                          "stdlib/float_text/lib.rv", "stdlib/integer_text/lib.rv", "stdlib/byte_matches/lib.rv"},
     "stdlib.json_serde": {
         "stdlib/json_host/lib.rv", "stdlib/json_host/json_host_de.rv",
-        "stdlib/identifier/lib.rv", "core/unicode/identifier_ranges.rv", "core/unicode/unicode_identifiers.bin",
+        "stdlib/record_macros/lib.rv", "core/runtime/record_derive.rv",
         "stdlib/float_text/lib.rv", "core/csv/csv_float.rv",
         "stdlib/byte_matches/lib.rv", "core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv",
         "stdlib/integer_text/lib.rv", "core/json/integer_digits.rv",
@@ -447,6 +449,9 @@ assert outputs["aws_lc_errors.rs"] == ["core/system/aws_lc_errors.rv"]
 assert outputs["input_cursor.rs"] == ["core/bytes/input_cursor.rv"]
 assert outputs["untrusted.rs"] == ["stdlib/byte_input/lib.rv"]
 assert {"input_cursor.rs", "untrusted.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert outputs["record_derive.rs"] == ["core/runtime/record_derive.rv"]
+assert outputs["serde_derive.rs"] == ["stdlib/record_macros/lib.rv"]
+assert {"record_derive.rs", "serde_derive.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["pin_fields.rs"] == ["core/runtime/pin_fields.rv"]
 assert outputs["pin-project-lite.rs"] == ["stdlib/pin_projections/lib.rv"]
 assert {"pin_fields.rs", "pin-project-lite.rs"} <= contract_coverage.STANDALONE_OUTPUTS
@@ -2456,7 +2461,7 @@ impl<T: Writer> Writer for Buffer<T> {
                   "stdlib.pki_types", "stdlib.secret_memory", "stdlib.tls_compare",
                   "stdlib.once_value", "stdlib.integer_text", "stdlib.byte_matches",
                   "stdlib.float_text", "stdlib.json_host", "stdlib.identifier", "stdlib.async_bytes",
-                  "stdlib.async_macros", "stdlib.pin_projections",
+                  "stdlib.async_macros", "stdlib.record_macros", "stdlib.pin_projections",
                   "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
@@ -2745,6 +2750,9 @@ impl<T: Writer> Writer for Buffer<T> {
     match_helpers = {"core/bytes/matching_bytes.rv/" + name
                      for name in contract_coverage.definitions(frozen / "core/bytes/matching_bytes.rv")}
     assert match_helpers and match_helpers <= set(adapters["sources"]["missing"])
+    record_helpers = {"core/runtime/record_derive.rv/" + name
+                      for name in contract_coverage.definitions(frozen / "core/runtime/record_derive.rv")}
+    assert record_helpers and record_helpers <= set(adapters["sources"]["missing"])
     pin_helpers = {"core/runtime/pin_fields.rv/" + name
                       for name in contract_coverage.definitions(frozen / "core/runtime/pin_fields.rv")}
     assert pin_helpers and pin_helpers <= set(adapters["sources"]["missing"])
@@ -2762,7 +2770,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert pki_helpers and pki_helpers <= set(adapters["sources"]["missing"])
     assert set(adapters["library"]["untouched"]) == (
         archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers | pki_helpers | integer_helpers |
-        match_helpers | buffer_helpers | entry_helpers | identifier_helpers | pin_helpers)
+        match_helpers | buffer_helpers | entry_helpers | identifier_helpers | pin_helpers | record_helpers)
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.

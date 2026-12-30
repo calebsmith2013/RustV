@@ -1,0 +1,634 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read Serde attributes and record shapes from a list of compiler tokens.
+// No native type parser is linked into the macro host.
+struct _DeriveField(text name, text wire, text ty, list<(text,text)> options);
+struct _DeriveRow(text name, text wire, text kind, list<_DeriveField> fields, list<(text,text)> options);
+struct _DeriveParams(text declarations, text arguments, text bounds, list<text> types,
+    list<text> lifetimes, int end);
+struct _DeriveInput(text name, text wire, list<(text,text)> options, _DeriveParams params,
+    bool variants, list<_DeriveRow> rows);
+
+// Return a sentinel at end of input, including truncated attributes.
+fn _derive_word(list<text> words, int at) -> text {
+    if at>=list_len(words) { return ""; }
+    words[at]
+}
+
+// A present flag has the value "true". Empty text denotes an absent option.
+fn _derive_option(list<(text,text)> options, text key) -> text {
+    for (name,value) in options { if name==key { return value; } }
+    ""
+}
+
+// Only aliases may repeat. Fail closed when an unsupported attribute
+// would otherwise silently change a serialized document.
+fn _derive_options(list<text> words, int start, text level) -> result<(list<(text,text)>,int)> {
+    let mut at = start;
+    let mut options = list<(text,text)>();
+    while _derive_word(words,at)=="@" {
+        let key = _derive_word(words,at+1);
+        let value = _derive_word(words,at+2);
+        if key!="alias" && _derive_option(options,key)!="" { return err("duplicate serde attribute "+key); }
+        let allowed = match key {
+            "rename" { true }
+            "alias" | "skip" | "skip_serializing" | "skip_deserializing" { level!="type" }
+            "borrow" | "skip_serializing_if" { level=="field" }
+            "default" { level!="variant" }
+            "rename_all" { level!="field" }
+            "crate" | "deny_unknown_fields" | "rename_all_fields" | "transparent" { level=="type" }
+            _ { false }
+        };
+        if !allowed || value=="" { return err("unsupported serde "+level+" attribute "+key); }
+        if key=="rename_all" || key=="rename_all_fields" {
+            match value {
+                "lowercase" | "UPPERCASE" | "PascalCase" | "camelCase" | "snake_case" |
+                "SCREAMING_SNAKE_CASE" | "kebab-case" | "SCREAMING-KEBAB-CASE" {}
+                _ { return err("unknown serde renaming rule "+value); }
+            }
+        }
+        push(options,(key,value));
+        at+=3;
+    }
+    ok((options,at))
+}
+
+// Serde's casing rules operate on ASCII letters and preserve the other
+// scalar values in an identifier. Enum names start in PascalCase,
+// named fields in snake_case.
+fn _derive_case(text name, text style, bool variant) -> text {
+    if style=="" || (variant && style=="PascalCase") ||
+        (!variant && (style=="snake_case" || style=="lowercase")) { return name; }
+    let snake = style=="snake_case" || style=="SCREAMING_SNAKE_CASE";
+    let dash = style=="kebab-case" || style=="SCREAMING-KEBAB-CASE";
+    let capitals = style=="UPPERCASE" || style=="SCREAMING_SNAKE_CASE" || style=="SCREAMING-KEBAB-CASE";
+    let join = style=="camelCase" || style=="PascalCase";
+    let mut first = true;
+    let mut upper = style=="PascalCase";
+    let mut result = "";
+    for ch in text_split(name,"") {
+        if ch=="" { continue; }
+        if ch=="_" && !variant && join { upper=true; continue; }
+        let c = text_byte_at(ch,0);
+        let big = c>=65 && c<=90;
+        let small = c>=97 && c<=122;
+        if variant && big && !first && (snake || dash) { result+="_"; }
+        if small && (capitals || upper) {
+            let i = c-97;
+            result+="ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i..i+1];
+        } else if big && ((variant && !capitals && !join) || (first && style=="camelCase")) {
+            let i = c-65;
+            result+="abcdefghijklmnopqrstuvwxyz"[i..i+1];
+        } else { result+=ch; }
+        first = false;
+        upper = false;
+    }
+    if dash { return text_replace(result,"_","-"); }
+    result
+}
+
+// Explicit renames arrive as quoted Rust string literals. Raw identifier
+// markers belong to Rust syntax and never to the default wire name.
+fn _derive_label(text name, list<(text,text)> options, text style, bool variant) -> text {
+    let exact = _derive_option(options,"rename");
+    if exact!="" { return exact; }
+    "\""+_derive_case(text_replace(name,"r#",""),style,variant)+"\""
+}
+
+// Capture one field type, parameter or predicate. Nested tuples, arrays,
+// and generic arguments can each contain their own commas.
+fn _derive_part(list<text> words, int start, text stop) -> result<(text,int)> {
+    let mut at = start;
+    let mut depth = 0;
+    while at<list_len(words) {
+        let word = words[at];
+        if depth==0 && (word==stop || word=="," || word==";") { break; }
+        if word=="(" || word=="<" || word=="{" { depth+=1; }
+        if word==")" || word==">" || word=="}" {
+            if depth==0 { return err("unexpected delimiter in serde type"); }
+            depth-=1;
+        }
+        at+=1;
+    }
+    if at==start || depth!=0 { return err("expected a complete serde type"); }
+    ok((text_join(words[start..at]," "),at))
+}
+
+// The declaration may include type and lifetime bounds. Type defaults
+// are part of the declaration only and are omitted from impl headers.
+fn _derive_parameters(list<text> words, int start) -> result<_DeriveParams> {
+    let mut at = start;
+    let mut declarations = list<text>();
+    let mut arguments = list<text>();
+    let mut types = list<text>();
+    let mut lifetimes = list<text>();
+    if _derive_word(words,at)=="<" {
+        at+=1;
+        while _derive_word(words,at)!=">" {
+            let (piece,end) = _derive_part(words,at,">")?;
+            let mut param = words[at];
+            if param=="const" {
+                if end<=at+2 { return err("incomplete serde const parameter"); }
+                param = words[at+1];
+            } else if text_byte_at(param,0)==39 {
+                push(lifetimes,param);
+            } else { push(types,param); }
+            push(arguments,param);
+            let mut depth = 0;
+            let mut limit = end;
+            for i in at..end {
+                if words[i]=="=" && depth==0 { limit=i; break; }
+                if words[i]=="<" || words[i]=="(" { depth+=1; }
+                if words[i]==">" || words[i]==")" { depth-=1; }
+            }
+            push(declarations,text_join(words[at..limit]," "));
+            at = end;
+            if _derive_word(words,at)=="," { at+=1; }
+        }
+        at+=1;
+    }
+    let mut bounds = list<text>();
+    if _derive_word(words,at)=="where" {
+        at+=1;
+        while _derive_word(words,at)!="{" && _derive_word(words,at)!=";" {
+            let (part,end) = _derive_part(words,at,"{")?;
+            push(bounds,part);
+            at = end;
+            if _derive_word(words,at)=="," { at+=1; }
+        }
+    }
+    ok(_DeriveParams(text_join(declarations,","),text_join(arguments,","),
+        text_join(bounds,","),types,lifetimes,at))
+}
+
+// Select unit, tuple, newtype or named serialization from the source
+// delimiters. Preserve the order for positional formats and enum indices.
+fn _derive_row(list<text> words, int start, text style, text name, text wire,
+        list<(text,text)> options) -> result<(_DeriveRow,int)> {
+    let mut fields = list<_DeriveField>();
+    let opening = _derive_word(words,start);
+    if opening!="{" && opening!="(" {
+        return ok((_DeriveRow(name,wire,"unit",fields,options),start));
+    }
+    let named = opening=="{";
+    let stop = if named { "}" } else { ")" };
+    let mut at = start+1;
+    while _derive_word(words,at)!=stop {
+        let (settings,first) = _derive_options(words,at,"field")?;
+        at = first;
+        let mut key = int_text(list_len(fields));
+        if named {
+            if _derive_word(words,at+1)!=":" { return err("expected named serde field"); }
+            key = words[at];
+            at+=2;
+        }
+        let (ty,end) = _derive_part(words,at,stop)?;
+        push(fields,_DeriveField(key,_derive_label(key,settings,style,false),ty,settings));
+        at = end;
+        if _derive_word(words,at)=="," { at+=1; }
+    }
+    let mut kind = "tuple";
+    if named { kind="struct"; }
+    else if list_len(fields)==1 { kind="newtype"; }
+    ok((_DeriveRow(name,wire,kind,fields,options),at+1))
+}
+
+// Apply rename_all to the immediate children. A per-variant rule
+// overrides the container's rename_all_fields for that one variant.
+fn _derive_input(list<text> words) -> result<_DeriveInput> {
+    let (options,first) = _derive_options(words,0,"type")?;
+    let name = _derive_word(words,first+1);
+    let kind = _derive_word(words,first);
+    if name=="" || (kind!="enum" && kind!="struct") { return err("expected a struct or enum for serde derive"); }
+    let wire = _derive_label(name,options,"",false);
+    let mut params = _derive_parameters(words,first+2)?;
+    let mut at = params.end;
+    let mut rows = list<_DeriveRow>();
+    let style = _derive_option(options,"rename_all");
+    let variants = kind=="enum";
+    if variants && _derive_option(options,"default")!="" {
+        return err("default requires a serde struct");
+    }
+    if !variants && _derive_option(options,"rename_all_fields")!="" {
+        return err("rename_all_fields requires a serde enum");
+    }
+    if variants {
+        if _derive_word(words,at)!="{" { return err("missing serde variants"); }
+        at+=1;
+        while _derive_word(words,at)!="}" {
+            let (settings,pos) = _derive_options(words,at,"variant")?;
+            let tag = _derive_word(words,pos);
+            if tag=="" { return err("missing serde variant"); }
+            let mut rule = _derive_option(settings,"rename_all");
+            if rule=="" { rule=_derive_option(options,"rename_all_fields"); }
+            let label = _derive_label(tag,settings,style,true);
+            let (row,end) = _derive_row(words,pos+1,rule,tag,label,settings)?;
+            push(rows,row);
+            at = end;
+            if _derive_word(words,at)=="=" {
+                let (_,last) = _derive_part(words,at+1,"}")?;
+                at=last;
+            }
+            if _derive_word(words,at)=="," { at+=1; }
+            else if _derive_word(words,at)!="}" { return err("expected comma after serde variant"); }
+        }
+        at+=1;
+    } else {
+        let (row,end) = _derive_row(words,at,style,name,wire,options)?;
+        push(rows,row);
+        at = end;
+        if _derive_word(words,at)=="where" {
+            let tail = _derive_parameters(words,at)?;
+            params = _DeriveParams(params.declarations,params.arguments,tail.bounds,params.types,params.lifetimes,tail.end);
+            at=tail.end;
+        }
+        if _derive_word(words,at)==";" { at+=1; }
+    }
+    if at!=list_len(words) { return err("unexpected tokens after serde declaration"); }
+    if _derive_option(options,"transparent")!="" && (variants || list_len(rows[0].fields)!=1) {
+        return err("transparent serde type requires one field");
+    }
+    if _derive_option(options,"transparent")!="" {
+        let settings = rows[0].fields[0].options;
+        if _derive_skip(settings,true) || _derive_skip(settings,false) ||
+            _derive_option(settings,"skip_serializing_if")!="" {
+            return err("transparent serde field cannot be skipped");
+        }
+    }
+    ok(_DeriveInput(name,wire,options,params,variants,rows))
+}
+
+// Whole-field skip and one-direction skips share the same layout.
+fn _derive_skip(list<(text,text)> options, bool writing) -> bool {
+    let key = if writing { "skip_serializing" } else { "skip_deserializing" };
+    _derive_option(options,"skip")!="" || _derive_option(options,key)!=""
+}
+
+// The input lifetime belongs to Deserialize and its visitors. Borrowed
+// results can live no longer than the bytes backing the caller's input.
+fn _derive_impl(_DeriveParams params, bool writing) -> text {
+    let mut header = params.declarations;
+    if !writing {
+        let mut lifetime = "'__rustv_de";
+        if list_len(params.lifetimes)>0 { lifetime+=": "+text_join(params.lifetimes,"+"); }
+        if header!="" { lifetime+=","; }
+        header = lifetime+header;
+    }
+    if header=="" { return "impl "; }
+    "impl<"+header+"> "
+}
+
+// Reuse explicit user bounds and add the record trait for type parameters.
+fn _derive_bounds(_DeriveInput item, bool writing) -> text {
+    let mut bounds = list<text>();
+    if item.params.bounds!="" { push(bounds,item.params.bounds); }
+    let target = if writing { "__serde::Serialize" } else { "__serde::Deserialize<'__rustv_de>" };
+    for key in item.params.types { push(bounds,key+": "+target); }
+    if !writing && _derive_option(item.options,"default")=="true" {
+        push(bounds,_derive_owner(item)+": ::core::default::Default");
+    }
+    if list_len(bounds)==0 { return ""; }
+    " where "+text_join(bounds,",")
+}
+
+// Type arguments on a trait implementation are separate from bounds.
+fn _derive_owner(_DeriveInput item) -> text {
+    if item.params.arguments=="" { return item.name; }
+    item.name+"<"+item.params.arguments+">"
+}
+
+// A variant constructor is resolved through the declared enum, never
+// through Self in a generated visitor.
+fn _derive_target(_DeriveInput item, _DeriveRow row) -> text {
+    if item.variants { return item.name+"::"+row.name; }
+    item.name
+}
+
+// The field list is also the destructuring pattern for serialization.
+fn _derive_build(_DeriveInput item, _DeriveRow row, list<text> values) -> text {
+    let target = _derive_target(item,row);
+    if row.kind=="unit" { return target; }
+    if row.kind=="struct" {
+        let mut pairs = list<text>();
+        for i in 0..list_len(values) { push(pairs,row.fields[i].name+": "+values[i]); }
+        return target+"{"+text_join(pairs,",")+"}";
+    }
+    target+"("+text_join(values,",")+")"
+}
+
+// The Serializer interface uses distinct entry points and end methods
+// for records, tuples, units, newtypes and their enum counterparts.
+fn _derive_write_row(_DeriveInput item, _DeriveRow row, int index) -> text {
+    let mut names = list<text>();
+    for i in 0..list_len(row.fields) { push(names,"__field"+int_text(i)); }
+    let arm = _derive_build(item,row,names)+" => ";
+    if _derive_skip(row.options,true) {
+        return arm+"::core::result::Result::Err(<__S::Error as __serde::ser::Error>::custom("+
+            "\"skipped variant cannot be serialized\"))";
+    }
+    if _derive_option(item.options,"transparent")!="" {
+        return arm+"__serde::Serialize::serialize(__field0,__out)";
+    }
+    let mut header = "__out,"+item.wire;
+    let mut suffix = "_struct";
+    if item.variants {
+        header+=","+int_text(index)+"u32,"+row.wire;
+        suffix="_variant";
+    }
+    let base = "__serde::Serializer::serialize_";
+    if row.kind=="unit" { return arm+base+"unit"+suffix+"("+header+")"; }
+    if row.kind=="newtype" && !_derive_skip(row.fields[0].options,true) {
+        return arm+base+"newtype"+suffix+"("+header+",__field0)";
+    }
+    let named = row.kind=="struct";
+    let mut method = "tuple"+suffix;
+    let mut channel = "SerializeTupleStruct";
+    if item.variants { channel="SerializeTupleVariant"; }
+    if named {
+        method = if item.variants { "struct_variant" } else { "struct" };
+        channel = if item.variants { "SerializeStructVariant" } else { "SerializeStruct" };
+    }
+    let call = "__serde::ser::"+channel+"::";
+    let mut size = "0usize";
+    let mut guards = "";
+    let mut writes = "";
+    for i in 0..list_len(row.fields) {
+        let field = row.fields[i];
+        if _derive_skip(field.options,true) { continue; }
+        let key = if named { field.wire+"," } else { "" };
+        let write = call+"serialize_field(&mut __state,"+key+names[i]+")?;";
+        let omit = _derive_option(field.options,"skip_serializing_if");
+        if omit=="" {
+            size+="+1";
+            writes+=write;
+        } else {
+            let flag = "__write"+int_text(i);
+            guards+="let "+flag+" = !"+omit+"("+names[i]+");";
+            size+="+("+flag+" as usize)";
+            writes+="if "+flag+" {"+write+"}";
+            if named { writes+="else {"+call+"skip_field(&mut __state,"+field.wire+")?;}"; }
+        }
+    }
+    arm+"{"+guards+"let mut __state = "+base+method+"("+header+","+size+")?;"+
+        writes+call+"end(__state)}"
+}
+
+// Destructure through a shared reference. Serializing a borrowed field
+// therefore never needs a clone or a temporary JSON value.
+fn _derive_write(_DeriveInput item) -> text {
+    let mut arms = list<text>();
+    for i in 0..list_len(item.rows) { push(arms,_derive_write_row(item,item.rows[i],i)); }
+    let subject = if list_len(arms)==0 { "*self" } else { "self" };
+    _derive_impl(item.params,true)+"__serde::Serialize for "+_derive_owner(item)+_derive_bounds(item,true)+
+        "{fn serialize<__S: __serde::Serializer>(&self,__out: __S) -> "+
+        "::core::result::Result<__S::Ok,__S::Error> {match "+subject+" {"+text_join(arms,",")+"}}}"
+}
+
+// A key is either an enum discriminant or a field position. Match aliases
+// without counting them as extra fields. Unknown map keys consume their
+// values unless the declaration requires an exact schema.
+fn _derive_keys(text key, list<(text,list<(text,text)>)> names, bool variants, bool strict) -> (text,text) {
+    let mut labels = list<text>();
+    let mut branches = "";
+    let mut numbers = "";
+    for i in 0..list_len(names) {
+        let (name,opts) = names[i];
+        if _derive_skip(opts,false) { continue; }
+        let mut patterns = [name];
+        for (kind,alias) in opts { if kind=="alias" { push(patterns,alias); } }
+        for value in patterns { push(labels,value); }
+        let success = "::core::result::Result::Ok("+key+"("+int_text(i)+")),";
+        branches+=text_join(patterns," | ")+" => "+success;
+        numbers+=int_text(i)+" => "+success;
+    }
+    let table = "&["+text_join(labels,",")+"]";
+    let error = if variants { "unknown_variant" } else { "unknown_field" };
+    let kind = if variants { "variant" } else { "field" };
+    let fallback = "::core::result::Result::Ok("+key+"(::core::primitive::u64::MAX))";
+    let mut other = fallback;
+    let mut outside = fallback;
+    if strict || variants {
+        other="::core::result::Result::Err(__E::"+error+"(s,"+table+"))";
+        outside="::core::result::Result::Err(__E::invalid_value(__serde::de::Unexpected::Unsigned(i),&self))";
+    }
+    let result = "::core::result::Result<"+key+",__E>";
+    let visitor = key+"Visitor";
+    let code = "struct "+key+"(u64); struct "+visitor+";"+
+        "impl<'de> __serde::Deserialize<'de> for "+key+
+        "{fn deserialize<__D: __serde::Deserializer<'de>>(d: __D) -> ::core::result::Result<Self,__D::Error>"+
+        "{d.deserialize_identifier("+visitor+")}}"+
+        "impl<'de> __serde::de::Visitor<'de> for "+visitor+" {type Value = "+key+";"+
+        "fn expecting(&self,f:&mut ::core::fmt::Formatter<'_>)->::core::fmt::Result {f.write_str(\""+
+        kind+" identifier\")}"+
+        "fn visit_str<__E: __serde::de::Error>(self,s:&str)->"+result+
+        "{match s {"+branches+"_ => "+other+"}}"+
+        "fn visit_bytes<__E: __serde::de::Error>(self,b:&[u8])->"+result+
+        "{self.visit_str(&::std::string::String::from_utf8_lossy(b))}"+
+        "fn visit_u64<__E: __serde::de::Error>(self,i:u64)->"+result+
+        "{match i {"+numbers+"_ => "+outside+"}}}";
+    (code,table)
+}
+
+// Missing options are None. Let the requested field type choose the
+// option path, including aliases or generic fields instantiated as Option.
+// Other types receive the serializer's normal missing-field diagnostic.
+fn _derive_missing() -> text {
+    "struct __Missing<E>(&'static str,::core::marker::PhantomData<E>);"+
+    "impl<'de,E: __serde::de::Error> __serde::Deserializer<'de> for __Missing<E> {"+
+    "type Error=E;"+
+    "fn deserialize_any<V: __serde::de::Visitor<'de>>(self,_:V)->::core::result::Result<V::Value,E>"+
+    "{::core::result::Result::Err(E::missing_field(self.0))}"+
+    "fn deserialize_option<V: __serde::de::Visitor<'de>>(self,v:V)->::core::result::Result<V::Value,E>"+
+    "{v.visit_none()}"+
+    "__serde::forward_to_deserialize_any!{bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 "+
+    "char str string bytes byte_buf unit unit_struct newtype_struct seq tuple tuple_struct "+
+    "map struct enum identifier ignored_any}}"
+}
+
+// Generate a shared fallback for either visitor representation.
+// A container default is constructed once so custom defaults retain
+// their relationships across fields.
+fn _derive_default(_DeriveInput item) -> text {
+    if item.variants { return ""; }
+    let value = _derive_option(item.options,"default");
+    if value=="" { return ""; }
+    let make = if value=="true" { "::core::default::Default::default" } else { value };
+    "let __default: "+_derive_owner(item)+" = "+make+"();"
+}
+
+// A sequence distinguishes a missing element from a missing named key.
+fn _derive_fallback(_DeriveInput item, _DeriveField field, bool sequence, int position) -> text {
+    let value = _derive_option(field.options,"default");
+    if value=="true" { return "::core::default::Default::default()"; }
+    if value!="" { return value+"()"; }
+    if !item.variants && _derive_option(item.options,"default")!="" { return "__default."+field.name; }
+    if _derive_skip(field.options,false) { return "::core::default::Default::default()"; }
+    if sequence {
+        return "return ::core::result::Result::Err(<__A::Error as __serde::de::Error>::invalid_length("+
+            int_text(position)+",&self))";
+    }
+    "__serde::Deserialize::deserialize(__Missing::<__A::Error>("+field.wire+",::core::marker::PhantomData))?"
+}
+
+// Positional readers do not consume an element for a skipped field.
+// Keep each element in its own local before constructing the record.
+fn _derive_sequence(_DeriveInput item, _DeriveRow row) -> (text,int) {
+    let mut body = _derive_default(item);
+    let mut names = list<text>();
+    let mut position = 0;
+    for i in 0..list_len(row.fields) {
+        let field = row.fields[i];
+        let key = "__v"+int_text(i);
+        let fallback = _derive_fallback(item,field,true,position);
+        let mut source = fallback;
+        if !_derive_skip(field.options,false) {
+            source="match __a.next_element::<"+field.ty+">()? {::core::option::Option::Some(v)=>v,"+
+                "::core::option::Option::None=>"+fallback+"}";
+            position+=1;
+        }
+        body+="let "+key+" = "+source+";";
+        push(names,key);
+    }
+    let visit = "fn visit_seq<__A: __serde::de::SeqAccess<'__rustv_de>>(self,mut __a: __A)"+
+        "->::core::result::Result<Self::Value,__A::Error>{"+body+
+        "::core::result::Result::Ok("+_derive_build(item,row,names)+")}";
+    (visit,position)
+}
+
+// Use an outer Option for presence. An explicit null that deserializes
+// into None still sets the presence bit and must reject a duplicate.
+fn _derive_map(_DeriveInput item, _DeriveRow row, text key) -> (text,text,text) {
+    let mut labels = list<(text,list<(text,text)>)>();
+    let mut locals = "";
+    let mut arms = "";
+    let mut values = list<text>();
+    for i in 0..list_len(row.fields) {
+        let field = row.fields[i];
+        push(labels,(field.wire,field.options));
+        let fallback = _derive_fallback(item,field,false,i);
+        if _derive_skip(field.options,false) { push(values,fallback); continue; }
+        let slot = "__v"+int_text(i);
+        locals+="let mut "+slot+" = ::core::option::Option::None;";
+        arms+=int_text(i)+" => {if "+slot+".is_some() {return ::core::result::Result::Err("+
+            "<__A::Error as __serde::de::Error>::duplicate_field("+field.wire+"));}"+
+            slot+" = ::core::option::Option::Some(__a.next_value::<"+field.ty+">()?);},";
+        push(values,"match "+slot+" {::core::option::Option::Some(v)=>v,::core::option::Option::None=>"+
+            fallback+"}");
+    }
+    let strict = _derive_option(item.options,"deny_unknown_fields")!="";
+    let (helper,table) = _derive_keys(key,labels,false,strict);
+    let visit = "fn visit_map<__A: __serde::de::MapAccess<'__rustv_de>>(self,mut __a: __A)"+
+        "->::core::result::Result<Self::Value,__A::Error>{"+locals+
+        "while let ::core::option::Option::Some(__key)=__a.next_key::<"+key+">()? {match __key.0 {"+
+        arms+"_ => {__a.next_value::<__serde::de::IgnoredAny>()?;}}}"+_derive_default(item)+
+        "::core::result::Result::Ok("+_derive_build(item,row,values)+")}";
+    (helper,table,visit)
+}
+
+// Make the desired record type a parameter of the visitor. The same
+// constraints can then describe borrowed, generic and concrete records.
+fn _derive_visitor(_DeriveInput item, text name, text body) -> text {
+    let owner = _derive_owner(item);
+    "struct "+name+"<__T>(::core::marker::PhantomData<fn()->__T>);"+
+        _derive_impl(item.params,false)+"__serde::de::Visitor<'__rustv_de> for "+name+"<"+owner+">"+
+        _derive_bounds(item,false)+"{type Value = "+owner+";"+
+        "fn expecting(&self,f:&mut ::core::fmt::Formatter<'_>)->::core::fmt::Result {f.write_str("+
+        item.wire+")}"+body+"}"
+}
+
+// Choose the data-model method appropriate to one record or variant.
+// The variant access object already owns the input for the enum payload.
+fn _derive_read_row(_DeriveInput item, _DeriveRow row, int index) -> (text,text) {
+    let visitor = "__Record"+int_text(index);
+    let object = visitor+"::<"+_derive_owner(item)+">(::core::marker::PhantomData)";
+    let target = _derive_target(item,row);
+    let mut help = "";
+    let mut body = "";
+    let mut call = "";
+    let access = "__serde::de::VariantAccess::";
+    if row.kind=="unit" {
+        if item.variants {
+            return ("","{"+access+"unit_variant(__payload)?;::core::result::Result::Ok("+target+")}");
+        }
+        body="fn visit_unit<E: __serde::de::Error>(self)->::core::result::Result<Self::Value,E>"+
+            "{::core::result::Result::Ok("+target+")}";
+        call="__input.deserialize_unit_struct("+row.wire+","+object+")";
+    } else if row.kind=="newtype" && !_derive_skip(row.fields[0].options,false) {
+        let ty = row.fields[0].ty;
+        if item.variants {
+            return ("","::core::result::Result::Ok("+target+"("+
+                access+"newtype_variant::<"+ty+">(__payload)?))");
+        }
+        let (sequence,_) = _derive_sequence(item,row);
+        body=sequence+"fn visit_newtype_struct<__D: __serde::Deserializer<'__rustv_de>>(self,d:__D)"+
+            "->::core::result::Result<Self::Value,__D::Error>{::core::result::Result::Ok("+
+            target+"(__serde::Deserialize::deserialize(d)?))}";
+        call="__input.deserialize_newtype_struct("+row.wire+","+object+")";
+    } else {
+        let (sequence,count) = _derive_sequence(item,row);
+        body=sequence;
+        if row.kind=="struct" {
+            let (helper,table,map_body) = _derive_map(item,row,"__Field"+int_text(index));
+            help=helper;
+            body+=map_body;
+            let prefix = if item.variants { access+"struct_variant(__payload," }
+                else { "__input.deserialize_struct("+row.wire+"," };
+            call=prefix+table+","+object+")";
+        } else {
+            let prefix = if item.variants { access+"tuple_variant(__payload," }
+                else { "__input.deserialize_tuple_struct("+row.wire+"," };
+            call=prefix+int_text(count)+","+object+")";
+        }
+    }
+    (help+_derive_visitor(item,visitor,body),call)
+}
+
+// The tag is decoded once. A data-bearing variant gets its own visitor
+// so fields with identical spellings in different variants stay distinct.
+fn _derive_enum(_DeriveInput item) -> (text,text) {
+    let mut tags = list<(text,list<(text,text)>)>();
+    let mut helpers = "";
+    let mut arms = "";
+    for i in 0..list_len(item.rows) {
+        let row = item.rows[i];
+        push(tags,(row.wire,row.options));
+        if _derive_skip(row.options,false) { continue; }
+        let (code,call) = _derive_read_row(item,row,i);
+        helpers+=code;
+        arms+=int_text(i)+" => "+call+",";
+    }
+    let (keys,table) = _derive_keys("__Variant",tags,true,true);
+    let visit = "fn visit_enum<__A: __serde::de::EnumAccess<'__rustv_de>>(self,data:__A)"+
+        "->::core::result::Result<Self::Value,__A::Error>{"+
+        "let (__tag,__payload) = data.variant::<__Variant>()?;match __tag.0 {"+
+        arms+"_ => ::core::result::Result::Err(<__A::Error as __serde::de::Error>::custom("+
+        "\"invalid variant index\"))}}";
+    let reader = _derive_visitor(item,"__Enum",visit);
+    let call = "__input.deserialize_enum("+item.wire+","+table+",__Enum::<"+_derive_owner(item)+
+        ">(::core::marker::PhantomData))";
+    (keys+helpers+reader,call)
+}
+
+// Preserve the native deserializer and its input lifetime all the way
+// to the field. A transparent wrapper delegates directly to the one field.
+fn _derive_read(_DeriveInput item) -> text {
+    let (support,call) = if _derive_option(item.options,"transparent")!="" {
+        ("","::core::result::Result::Ok("+_derive_build(item,item.rows[0],
+            ["__serde::Deserialize::deserialize(__input)?"])+")")
+    } else if item.variants { _derive_enum(item) } else { _derive_read_row(item,item.rows[0],0) };
+    let fallback = if text_contains(support,"__Missing") { _derive_missing() } else { "" };
+    fallback+support+_derive_impl(item.params,false)+"__serde::Deserialize<'__rustv_de> for "+
+        _derive_owner(item)+_derive_bounds(item,false)+
+        "{fn deserialize<__D: __serde::Deserializer<'__rustv_de>>(__input:__D)"+
+        "->::core::result::Result<Self,__D::Error>{"+call+"}}"
+}
+
+// Hide helper items inside an anonymous constant. Several records can
+// derive both traits in a single module without exporting private visitors.
+fn _record_derive(list<text> words, bool writing) -> result<text> {
+    let item = _derive_input(words)?;
+    let path = _derive_option(item.options,"crate");
+    let source = if path=="" { "::serde" } else { path };
+    let body = if writing { _derive_write(item) } else { _derive_read(item) };
+    ok("#[allow(non_camel_case_types,unused_mut,dead_code)] const _: () = {use "+
+        source+" as __serde;"+body+"};")
+}

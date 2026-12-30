@@ -246,6 +246,15 @@ version constant and the reference version in sync when upgrading.
 Run `python3 tools/contracts.py stdlib.identifier_ranges stdlib.identifier --stage 2`
 for packing, invalid scalar and native adapter cases.
 
+## Check native record derives
+
+Run `python3 tools/contracts.py stdlib.record_derive stdlib.record_macros --stage 2 --sdk-coverage`
+to check declaration parsing and expansion. The host fixture loads the
+new proc macro into the compiler and runs its generated visitors against
+Serde's value deserializers. Check positive and negative attributes
+separately. Run `make check-serde-sdk` to compare JSON output against
+the separately pinned upstream derive and JSON implementation.
+
 ## Check asynchronous buffers
 
 Run `python3 tools/contracts.py stdlib.pin_fields stdlib.pin_projections --stage 2 --sdk-coverage`

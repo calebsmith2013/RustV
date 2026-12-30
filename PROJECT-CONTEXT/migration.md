@@ -57,7 +57,8 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 
 ## Identifier properties
 
-The standard and web lockfiles resolve `unicode-ident` locally. The
+The web lockfile resolves `unicode-ident` locally. The standard library
+no longer needs this package. The
 bootstrap Rust importer retains the registry package to avoid a cycle
 through `build/rustv0` and provide an independent compatibility check.
 `core/unicode/identifier_ranges.rv` reads Unicode 18 XID bits from
@@ -98,6 +99,15 @@ bytes and committing that prefix. Test both Tokio's `ReadBuf` and the
 `combine` reader when changing the interface.
 
 ## Optional JSON host
+
+`core/runtime/record_derive.rv` reads record declarations and emits
+Serde implementations. `stdlib/record_macros/` is the compiler token
+interface. Use Serde's public traits for generated visitors, including
+missing values, to avoid binding generated code to a private module
+version. Keep the [reference lock](../ports/gitbox/compat/Cargo.lock)
+independent. The standard lock no longer needs the registry derive,
+`proc-macro2`, `quote`, `syn` or `unicode-ident`. The SDK still uses
+upstream `serde` and `serde_core`.
 
 The optional `serde_json` package in `stdlib/json_host/` is a path dependency
 of `rustv_modules`. Its native RustV entry point bridges the Rust Serde ABI.

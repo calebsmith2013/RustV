@@ -258,6 +258,12 @@ def source_inputs():
             if name == "pin-project-lite":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/pin_projections/lib.rv"]
+            if name == "record_derive":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/runtime/record_derive.rv"]
+            if name == "serde_derive":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/record_macros/lib.rv"]
             if name == "input_cursor":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/bytes/input_cursor.rv"]

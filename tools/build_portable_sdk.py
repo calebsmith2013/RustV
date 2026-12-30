@@ -460,6 +460,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("async_entry", [core_source("async_entry")], "emit-sync", "--inline")
     translate("identifier_ranges", [core_source("identifier_ranges")], "emit-sync", "--inline")
     translate("pin_fields", [core_source("pin_fields")], "emit-sync", "--inline")
+    translate("record_derive", [core_source("record_derive")], "emit-sync", "--inline")
     translate("input_cursor", [core_source("input_cursor")], "emit-sync", "--inline")
     translate("aws_lc_errors", [core_source("aws_lc_errors")], "emit-sync", "--inline")
     translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")

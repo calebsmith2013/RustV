@@ -1,0 +1,13 @@
+[package]
+name = "serde_derive"
+version = "1.0.230+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+proc-macro = true
+
+[lints.rust]
+unsafe_code = "forbid"

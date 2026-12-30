@@ -898,6 +898,11 @@ macros should use their own macro dependency.
 
 ### JSON in native Serde hosts
 
+The [local derive generator](../stdlib/record_macros/README.md)
+supports Serde records and externally tagged enums. Native projects
+using `flatten`, custom field codecs or different tag layouts should
+supply their own upstream Serde dependency with its `derive` feature.
+
 `make serde-sdk` and portable kits built with `--data-libs` supply a [local `serde_json` adapter](../stdlib/json_host/README.md). RustV programs can continue to use [`json`](api/json.md) with the default kit. Native callers can read from strings, slices and readers, write compact or indented JSON to strings, vectors and writers, and convert to and from `Value`. The adapter supports `json!`, `RawValue` and iterating over consecutive values in a string or slice.
 
 The adapter uses the local `itoa::Buffer` for primitive integers and `zmij::Buffer` for `f32` and `f64`. Its `memchr` adapter covers forward searches for up to three bytes, a single-byte reverse search and a forward match iterator. Object keys in a `Value` use sorted order. The streaming record writer retains field order. If your native project needs other interfaces, including custom `Serializer` formatters, `Deserializer::from_reader`, `preserve_order` or `arbitrary_precision`, build it with its own upstream dependencies. Exchange JSON text or bytes across the package boundary when the two hosts have different `Value` types.
