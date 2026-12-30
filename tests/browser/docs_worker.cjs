@@ -11,6 +11,21 @@ assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args:
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
 {
+    // The shared scanner calls a mutable consumer for each source token.
+    const scan = run(`use std source;
+fn main() -> result<unit> {
+    let tokens = source.tokenize("let x = 42; // 雪\\n x")?;
+    let last = tokens[5];
+    print(int_text(list_len(tokens)));
+    print(last.word);
+    print(int_text(last.start));
+    print(int_text(last.line));
+    print(int_text(last.column));
+    ok(())
+}`);
+    assert.equal(scan.stdout, "6\nx\n20\n2\n2\n", scan.error || scan.stderr);
+}
+{
     // Exercise the same RustV channel reader on the Wasm worker and the SDK.
     const pixels = run(`use std encoding;
 use std raster;

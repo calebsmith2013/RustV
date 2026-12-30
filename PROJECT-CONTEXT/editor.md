@@ -51,6 +51,12 @@ compatibility manifest. Only the importer needs Cargo when starting
 from source. Run `python3 tools/build_web_frontend.py` after generation
 to relink directly. It replaces the old binary after a successful link
 and second provider check.
+The manual builder in `tools/build_docs.py` checks each helper separately.
+Keep `core/source/source.rv` and `compiler/scanner.rv` in the same group.
+Otherwise the checker cannot see the mutable callback of `stream_tokens`
+and rejects assignments to `problem`. Run `python3 tests/sdk/docs.py`
+after building the manual to check byte offsets and scalar columns.
+
 The browser ABI and the [SDK client](../playground/sdk.js) must agree on
 request limits, buffer lifetimes and packed numeric results. Run
 `make docs`, `node tests/browser/docs_api.cjs` and
