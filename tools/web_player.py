@@ -19,6 +19,8 @@ def licenses(folder, engine):
     data = io.BytesIO()
     contents = {
         "RustV-LICENSE.txt": (ROOT / "LICENSE").read_bytes(),
+        "RustV-RUNTIME-EXCEPTION.md": (ROOT / "RUNTIME-EXCEPTION.md").read_bytes(),
+        "RustV-CREDITS.md": (ROOT / "CREDITS.md").read_bytes(),
         "SDL-LICENSE.txt": (ROOT / "stdlib/sdl/LICENSE.txt").read_bytes(),
         "SDL-rotate-LICENSE.txt": (ROOT / "stdlib/sdl/LICENSE.rotate.txt").read_bytes(),
         "SDL-yuv2rgb-LICENSE.txt": (ROOT / "stdlib/sdl/LICENSE.yuv2rgb.txt").read_bytes(),

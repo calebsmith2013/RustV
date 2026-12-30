@@ -52,6 +52,9 @@ def verify(folder):
             "notices/sdk/LICENSE.zones.txt",
             "data/station.txt",
             "dependencies/dep-0001/cal.bin", NAME} <= names, names
+    for notice in ("LICENSE", "RUNTIME-EXCEPTION.md", "CREDITS.md"):
+        expected = Path(__file__).resolve().parents[2] / notice
+        assert (folder / "notices/sdk" / notice).read_bytes() == expected.read_bytes()
     assert all(not name.endswith((".rv", ".env", ".rlib")) for name in names)
     report = (folder / "dependencies.json").read_text(encoding="utf-8")
     assert str(folder.parent) not in report

@@ -26,6 +26,7 @@ Gitbox kits still require the target's Serde derive plug-in. Execute
 tests/sdk/native_sdk.py on the resulting package to check this and run the actual CLI.
 """
 
+from project_notices import PROJECT_NOTICES
 import argparse
 import hashlib
 import json
@@ -343,7 +344,7 @@ def bundle(args, stage):
         for lock in ("stdlib/Cargo.lock", "tools/rust-import/Cargo.lock"):
             copy(ROOT / lock, stage / "sources/locks" / lock)
         shutil.copytree(ROOT / "docs", stage / "docs")
-    for name in ("README.md", "VERSION", "LICENSE"):
+    for name in ("VERSION", "README.md", *PROJECT_NOTICES):
         copy(ROOT / name, stage / name)
     (stage / "sdk.version").write_text(version.rstrip() + "\n" +
         "".join(f"{sha(stage / name)}  {name}\n" for name in libraries))

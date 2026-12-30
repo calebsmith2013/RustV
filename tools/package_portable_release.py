@@ -155,8 +155,10 @@ the matching Lantern archive. Then try {binary} package --compiled song.
 Use {binary} sdk add console to compile text programs with web --console.
 Use {binary} sdk add http for the optional HTTP and HTTPS client.
 
-RustV uses GPL-3.0-only. See LICENSE and licenses/ for the locked packages
-and their notices, and toolchain/rust/share/doc/ for the Rust toolchain.
+The compiler and original SDK code use GPL-3.0-only. See LICENSE.
+RUNTIME-EXCEPTION.md explains how to ship independent applications under
+your own license. Keep the applicable notices. See CREDITS.md, licenses/
+and toolchain/rust/share/doc/ for separately licensed dependencies.
 Source archives and SOURCE-MANIFEST.json accompany the RustV v{version} release.
 """, encoding="utf-8")
 

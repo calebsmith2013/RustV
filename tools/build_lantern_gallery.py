@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+from project_notices import copy_project_notices
 import subprocess
 import tempfile
 import zipfile
@@ -88,7 +89,7 @@ def main():
         shutil.copytree(SITE / "assets/fonts", folder / "assets/fonts")
         for file in ["assets/mark.svg", "site.css", "gallery.css"]:
             shutil.copy2(SITE / file, folder / file)
-        shutil.copyfile(ROOT / "LICENSE", folder / "source/LICENSE")
+        copy_project_notices(folder / "source")
         notes = [
             "RustV · Lantern gallery",
             "Extract the folder and open index.html, or open any game HTML file on its own.",

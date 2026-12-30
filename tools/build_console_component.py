@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import shutil
+from project_notices import copy_project_notices
 
 from build_portable_sdk import BUILD, ROOT, SUFFIX
 from build_web_frontend import direct_worker, sysroot
@@ -23,7 +24,7 @@ def assemble(kit, host, stage, work):
     page = template((web / "worker.js").read_text(), work, compiled=True)
     (stage / "player.html").write_text(page, encoding="utf-8")
     add_notices(stage, ("web/console",))
-    shutil.copy2(ROOT / "LICENSE", stage)
+    copy_project_notices(stage)
     shutil.copy2(ROOT / "VERSION", stage)
 
 

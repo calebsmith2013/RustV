@@ -19,8 +19,10 @@ fn verify_kit(path root, text receipt) -> result<(int,int)> {
     let original = kit_item(process.executable()?,"rustv-kit")?;
     if !helper.executable || helper.digest!=original.digest { return err("installer differs"); }
     if fs.read_text_bounded(fs.join(root,"LICENSE"),1048576)?!=kit_license() ||
+       fs.read_text_bounded(fs.join(root,"RUNTIME-EXCEPTION.md"),1048576)?!=kit_exception() ||
+       fs.read_text_bounded(fs.join(root,"CREDITS.md"),1048576)?!=kit_credits() ||
        fs.read_text_bounded(fs.join(root,"README.md"),1048576)?!=kit_guide() {
-        return err("developer license or guide differs");
+        return err("developer notices or guide differ");
     }
     ok((list_len(snapshot.files),snapshot.size))
 }
@@ -45,6 +47,8 @@ fn stage_kit(path source, path stage, option<path> manual, text receipt) -> resu
         fs.copy_tree(site,fs.join(stage,"site"),32768,space)?;
     }
     if !fs.create_text(fs.join(stage,"LICENSE"),kit_license())? ||
+       !fs.create_text(fs.join(stage,"RUNTIME-EXCEPTION.md"),kit_exception())? ||
+       !fs.create_text(fs.join(stage,"CREDITS.md"),kit_credits())? ||
        !fs.create_text(fs.join(stage,"README.md"),kit_guide())? {
         return err("unexpected file in staging directory");
     }

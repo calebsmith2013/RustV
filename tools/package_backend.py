@@ -1,4 +1,5 @@
 """Add a matched rustc, LLD and native link inputs to the x86-64 GNU/Linux SDK."""
+from project_notices import PROJECT_NOTICES
 import argparse
 import hashlib
 import io
@@ -40,7 +41,7 @@ if f"host: {host}\n" not in version or platform.system() != "Linux":
 sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
 rustlib = Path("lib/rustlib") / host
 files = {name: build / name for name in (build / "sdk-deps.list").read_text().splitlines()}
-for name in ("VERSION", "LICENSE", "README.md"):
+for name in ("VERSION", "README.md", *PROJECT_NOTICES):
     files[name] = root / name
 for folder in (root / "docs", root / "docs/api"):
     for guide in folder.glob("*.md"):

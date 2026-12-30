@@ -39,7 +39,8 @@ fn test_export_entries_and_notices() -> result<unit> {
         for name in ["libstd.rlib","libstd-"+suffix+".rmeta","libstd-"+suffix+".rlib.old",library+".rlib"] {
             test.expect(!sdk_export_standard(name),name);
         }
-        test.equal(sdk_export_notices(),["LICENSE","LICENSE.color.txt","LICENSE.math.txt","LICENSE.syntax.txt",
+        test.equal(sdk_export_notices(),["LICENSE","RUNTIME-EXCEPTION.md","CREDITS.md",
+                   "LICENSE.color.txt","LICENSE.math.txt","LICENSE.syntax.txt",
                    "LICENSE.unicode.txt","LICENSE.roots.txt","LICENSE.zones.txt","runtime-notices","licenses"]);
         ok(())
     })
@@ -102,10 +103,10 @@ fn test_export_entry_limits() -> result<unit> {
             test.expect(!sdk_export_standard(standard+tail),"extra standard suffix");
         }
         let mut names = sdk_export_notices();
-        let slot = n%9;
+        let slot = n%list_len(names);
         let original = names[slot];
         names[slot] = "";
-        test.equal(list_len(names),9);
+        test.equal(list_len(names),11);
         test.equal(sdk_export_notices()[slot],original);
         ok(())
     })

@@ -51,10 +51,10 @@ KIT_INSTALL := tools/kit/catalog.rv tools/kit/install.rv
 include mk/ide.mk
 .PHONY: developer-kit developer-kit-manual check-developer-kit
 developer-kit-manual: docs
-developer-kit developer-kit-manual: ide $(KIT_CHECKS) $(KIT_INSTALL) tools/kit/embedded.rv tools/kit/guide.md
+developer-kit developer-kit-manual: ide $(KIT_CHECKS) $(KIT_INSTALL) tools/kit/embedded.rv tools/kit/guide.md $(PROJECT_NOTICES)
 	@set -eu; work=$$(mktemp -d build/.developer-kit.XXXXXXXX); \
 	trap 'rm -rf "$$work"' EXIT; trap 'exit 1' HUP INT TERM; \
-	cp build/toolchain.id stdlib/lantern.lock stdlib/sdl.lock VERSION LICENSE tools/kit/embedded.rv tools/kit/guide.md "$$work"; \
+	cp build/toolchain.id stdlib/lantern.lock stdlib/sdl.lock VERSION $(PROJECT_NOTICES) tools/kit/embedded.rv tools/kit/guide.md "$$work"; \
 	$(KIT_COMPILER) run $(KIT_CHECKS) -- $(DEVELOPER_GAME) "$$work" $(if $(filter developer-kit-manual,$@),build/site); \
 	$(KIT_COMPILER) build -O $(KIT_INSTALL) "$$work/embedded.rv" -o "$$work/rustv-kit"; \
 	mv -f "$$work/rustv-kit" build/$(if $(filter developer-kit-manual,$@),rustv-kit-manual,rustv-kit)

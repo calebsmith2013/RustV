@@ -38,7 +38,8 @@ with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
     engine_roots = {entry.name for entry in (sdk / "engines").iterdir()}
     misplaced = {entry.name for entry in sdk.iterdir()} & engine_roots
     assert not misplaced, f"Engine paths extracted at the SDK root: {sorted(misplaced)}"
-    assert (sdk / "LICENSE").read_bytes() == (tests.parent / "LICENSE").read_bytes()
+    for name in ("LICENSE", "RUNTIME-EXCEPTION.md", "CREDITS.md"):
+        assert (sdk / name).read_bytes() == (tests.parent / name).read_bytes()
     sources = tests.parent / "ports/gitbox"
     shipped = sdk / "ports/gitbox"
     expected = {p.relative_to(sources) for p in sources.rglob("*")

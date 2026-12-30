@@ -4,6 +4,11 @@ This directory holds a complete local developer installation with LanternEngine,
 RustV-SDL, the board and OS tools, and the standard packages.
 Keep the directory together when moving it.
 
+See [the runtime exception](RUNTIME-EXCEPTION.md) for licensing your
+application. Keep the [GPL](LICENSE) and the applicable notices. Check
+[component credits](CREDITS.md) and the separate engine terms before
+distributing a game.
+
 Add this directory to your PATH for the current terminal and build a project
 outside the installation folder.
 

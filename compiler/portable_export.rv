@@ -50,6 +50,7 @@ fn sdk_export_manifest(text source) -> text {
 
 // Copy license materials that are present in the native installation.
 fn sdk_export_notices() -> list<text> {
-    ["LICENSE","LICENSE.color.txt","LICENSE.math.txt","LICENSE.syntax.txt",
+    ["LICENSE","RUNTIME-EXCEPTION.md","CREDITS.md",
+     "LICENSE.color.txt","LICENSE.math.txt","LICENSE.syntax.txt",
      "LICENSE.unicode.txt","LICENSE.roots.txt","LICENSE.zones.txt","runtime-notices","licenses"]
 }

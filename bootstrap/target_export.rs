@@ -132,7 +132,8 @@ pub(super) fn export(kit: &Path, out: &Path, names: &[String]) -> Result<()> {
     let files = crate::scanner::rv_sdk_export_notices().into_vec();
     #[cfg(not(rv_scanner))]
     let files = [
-        "LICENSE", "LICENSE.color.txt", "LICENSE.math.txt", "LICENSE.syntax.txt",
+        "LICENSE", "RUNTIME-EXCEPTION.md", "CREDITS.md",
+        "LICENSE.color.txt", "LICENSE.math.txt", "LICENSE.syntax.txt",
         "LICENSE.unicode.txt", "LICENSE.roots.txt", "LICENSE.zones.txt", "runtime-notices", "licenses",
     ];
     for name in files {

@@ -6,6 +6,12 @@ fn expected_files() -> text { embed_text("kit.index") }
 // Install the project license with the compiler.
 fn kit_license() -> text { embed_text("LICENSE") }
 
+// Ship the terms for programs built with this kit.
+fn kit_exception() -> text { embed_text("RUNTIME-EXCEPTION.md") }
+
+// Identify external libraries and their separate notices.
+fn kit_credits() -> text { embed_text("CREDITS.md") }
+
 // Make the offline startup guide available without the full manual.
 fn kit_guide() -> text { embed_text("guide.md") }
 

@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+from project_notices import copy_project_notices
 import subprocess
 
 from build_portable_sdk import BUILD, ROOT, cargo_events, library_options
@@ -77,7 +78,7 @@ def assemble(kit, host, stage, work):
                     "-o", stage / "librustv_http.rlib"], check=True, cwd=ROOT,
                    env=dict(os.environ, RUSTV_CORE_DIR=str(BUILD / "portable-generated" / host)))
     add_notices(stage, ("stdlib",))
-    shutil.copy2(ROOT / "LICENSE", stage)
+    copy_project_notices(stage)
     shutil.copy2(ROOT / "VERSION", stage)
 
 

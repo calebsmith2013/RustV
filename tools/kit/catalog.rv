@@ -75,8 +75,9 @@ fn kit_snapshot(path root, option<path> manual, bool installed) -> result<Snapsh
     if fs.link_kind(root)?!="directory" { return err("expected developer kit directory"); }
     let mut names = list<text>();
     let mut required = kit_roots();
+    let extras = ["LICENSE","RUNTIME-EXCEPTION.md","CREDITS.md","README.md","rustv-kit"];
     if installed {
-        for extra in ["LICENSE","README.md","rustv-kit"] { push(required,extra); }
+        for extra in extras { push(required,extra); }
         if manual!=none() { push(required,"site"); }
     }
     let mut actual = list<text>();
@@ -90,7 +91,7 @@ fn kit_snapshot(path root, option<path> manual, bool installed) -> result<Snapsh
             if entry.kind!="directory" { return err("expected local manual directory"); }
             continue;
         }
-        if installed && (name=="rustv-kit" || name=="README.md" || name=="LICENSE") {
+        if installed && list_contains(extras,name) {
             if entry.kind!="file" { return err("expected a regular file: "+name); }
             continue;
         }

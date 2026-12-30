@@ -65,7 +65,8 @@ def exercise(source, work, bindings, sdk_root=None):
         drivers = source
         flags = ["--sdk-root", output]
         assert not (output / "toolchain").exists()
-        for notice in ("LICENSE", "runtime-notices/zig-version.txt", "rust-notices/COPYRIGHT.html"):
+        for notice in ("LICENSE", "RUNTIME-EXCEPTION.md", "CREDITS.md",
+                       "runtime-notices/zig-version.txt", "rust-notices/COPYRIGHT.html"):
             if (root / notice).is_file():
                 assert digest(root / notice) == digest(output / notice)
     for file, checksum in original.items():

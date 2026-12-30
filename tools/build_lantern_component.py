@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import shutil
+from project_notices import copy_project_notices
 import subprocess
 
 import build_lantern as desktop
@@ -62,7 +63,7 @@ def assemble(kit, host, repository, stage, work):
         shutil.copy2(sdl_source / "bindings/License.sdl3-sys.md", stage / "licenses")
     for font in ("NotoSansMono-LICENSE.txt", "LICENSE-fontdue"):
         shutil.copy2(desktop.SOURCE / "assets/fonts" / font, stage / "licenses")
-    shutil.copy2(ROOT / "LICENSE", stage)
+    copy_project_notices(stage)
     shutil.copy2(ROOT / "VERSION", stage)
 
 

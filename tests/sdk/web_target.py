@@ -76,6 +76,8 @@ with tempfile.TemporaryDirectory(prefix="Lantern games ") as tmp:
             notices = archive.read("third-party.txt")
             assert b"adapted from fontdue 0.9.4" in notices and b"Joe C (mooman219)" in notices
             assert b"GNU GENERAL PUBLIC LICENSE" in archive.read("RustV-LICENSE.txt")
+            for name in ("RUNTIME-EXCEPTION.md", "CREDITS.md"):
+                assert archive.read("RustV-" + name) == (ROOT / name).read_bytes()
         return wasm
 
     assert b"rustv1 web" in call("--help").stdout

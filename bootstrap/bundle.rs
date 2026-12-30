@@ -254,6 +254,12 @@ impl Stage {
     fn sdk_notices(&mut self, kit: &Path) -> Result<()> {
         self.write("notices/sdk/LICENSE", include_bytes!("../LICENSE"), false)?;
         self.write(
+            "notices/sdk/RUNTIME-EXCEPTION.md",
+            include_bytes!("../RUNTIME-EXCEPTION.md"),
+            false,
+        )?;
+        self.write("notices/sdk/CREDITS.md", include_bytes!("../CREDITS.md"), false)?;
+        self.write(
             "notices/sdk/LICENSE.color.txt",
             include_bytes!("../core/color/LICENSE.color.txt"),
             false,

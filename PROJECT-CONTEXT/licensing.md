@@ -21,6 +21,21 @@ Run `python3 tests/sdk/project_terms.py` to check the terms, entry points
 and repository links. See [the toolchain guide](../docs/toolchain.md#licensing-your-application)
 for the application and runtime distinction.
 
+## Distribution paths
+
+`tools/project_notices.py` defines the three project files for host SDKs,
+components and gallery sources. The portable kit already carries them when
+the release archive adds dependency notices. Keep each archive entry unique.
+The bootstrap bundle embeds those files under `notices/sdk/`. The developer
+installer embeds the same files and checks them on installation. Target
+exports copy available notices, including from older kits. Web players put
+prefixed copies inside the downloadable notice ZIP.
+
+Run `python3 tests/sdk/project_terms.py path/to/unpacked/sdk` to compare
+exact bytes, `python3 tests/stages/application_bundle.py` for application
+archives, and `make check-developer-kit` to test the installed kit.
+`tests/contracts/compiler/portable_export.rv` checks the export list.
+
 ## Repository training preference
 
 [AI-TRAINING.md](../AI-TRAINING.md) states the source repository opt-out.

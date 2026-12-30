@@ -6,6 +6,8 @@ import sys
 import tempfile
 
 sdk = Path(sys.argv[1]).resolve()
+for name in ("LICENSE", "RUNTIME-EXCEPTION.md", "CREDITS.md"):
+    assert (sdk / name).read_bytes() == (Path(__file__).resolve().parents[2] / name).read_bytes()
 sources = sdk / "ports/gitbox"
 with tempfile.TemporaryDirectory() as temp:
     work = Path(temp)

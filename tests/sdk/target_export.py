@@ -72,7 +72,8 @@ def exercise(sdk, work):
         run(source, *export, failure="new export directory")
         assert not (output / "toolchain").exists()
         assert (output / "rust-notices").is_dir()
-        for notice in ("LICENSE", "runtime-notices/zig-version.txt"):
+        for notice in ("LICENSE", "RUNTIME-EXCEPTION.md", "CREDITS.md",
+                       "runtime-notices/zig-version.txt"):
             if (sdk / notice).exists():
                 assert (output / notice).read_bytes() == (sdk / notice).read_bytes()
         assert run(driver, "targets", "--sdk-root", output).stdout.splitlines() == [target]

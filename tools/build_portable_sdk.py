@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+from project_notices import copy_project_notices
 import subprocess
 import tempfile
 import tomllib
@@ -835,7 +836,7 @@ def main():
                       "ribbons.safetensors", "windpost.json", "loupe.safetensors"):
             shutil.copy2(ROOT / "examples/ai" / asset, sdk / "examples/ai")
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
-        shutil.copy2(ROOT / "LICENSE", sdk)
+        copy_project_notices(sdk)
         shutil.copy2(ROOT / "core/color/LICENSE.color.txt", sdk)
         shutil.copy2(ROOT / "core/math/LICENSE.math.txt", sdk)
         shutil.copy2(ROOT / "core/syntax/LICENSE.syntax.txt", sdk)
