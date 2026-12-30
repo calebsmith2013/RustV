@@ -22,6 +22,13 @@ with a new output path. Compare the result with `stdlib/aws_lc_driver/aws-lc.tar
 
 If verification fails, inspect the indicated file. Move a damaged generated directory out of `build/registry` and run `python3 tools/vendor_sdk.py --prepare` to recreate it. Keep deliberate changes as reviewed patches in the repository.
 
+The [certificate verifier](../certificate_checks/README.md) embeds only the
+eight distrusted public keys from `rustls-webpki 0.103.17`. To check the data
+and its [notice](../../CREDITS.md), run
+`python3 tools/cert_distrust.py --check path/to/rustls-webpki-0.103.17.crate`
+from the repository root. Omit `--check` to regenerate the file from the
+same pinned source. The SDK builds offline from the checked-in table.
+
 ## Rechecking a build
 
 When `build/registry` is complete the builder can skip decompressing every archive again. It hashes the exact bytes of each Cargo file list (`.cargo-checksum.json`), binds each digest to its archive name and locked checksum, and compares the combined hash with `receipts.sha256` in this directory. A match lets the builder use those lists to check the files on disk. It still reads and hashes every source and archive, even if modification times are unchanged.

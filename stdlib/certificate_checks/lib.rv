@@ -1,0 +1,174 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// TLS certificate ABI. The path, DER and identity rules live in core/net.
+use pki_types::{CertificateDer,IpAddr,ServerName,SignatureVerificationAlgorithm,
+                SubjectPublicKeyInfoDer,TrustAnchor,UnixTime};
+use policy::{rv__Certificate as Fields,rv__Der as Field};
+use errors::failure;
+
+#[allow(unused,nonstandard_style)]
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/cert_policy.rs"));
+}
+mod errors {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/certificate_errors.rs"));
+}
+pub use errors::*;
+pub mod aws_lc_rs {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/certificate_algorithms.rs"));
+}
+mod identities {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/certificate_identities.rs"));
+}
+pub use identities::*;
+pub mod sct {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/certificate_timestamps.rs"));
+}
+mod signatures {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/certificate_signatures.rs"));
+}
+pub use signatures::RawPublicKeyEntity;
+mod entries {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/certificate_entries.rs"));
+}
+pub use entries::{RevocationReason,BorrowedRevokedCert,RevokedEntries};
+mod revocation {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/certificate_lists.rs"));
+}
+pub use revocation::*;
+mod paths {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/certificate_paths.rs"));
+}
+pub use paths::VerifiedPath;
+
+// Limit the native side to immutable indexing. Every successful range
+// must have been checked against this exact input by the RustV parser.
+fn reader(&[u8] data) -> impl Fn(u64) -> u64 + '_ {
+    move |i| data[i as usize] as u64
+}
+
+// Return a borrowed value without its ASN.1 header.
+fn contents(&[u8] source,Field field) -> &[u8] {
+    &source[field.p_body as usize..field.p_end as usize]
+}
+
+// Signed structures and SPKI output need the original header as well.
+fn encoded(&[u8] source,Field field) -> &[u8] {
+    &source[field.p_start as usize..field.p_end as usize]
+}
+
+// The same RustV functions can inspect a standalone input or a nested span.
+fn entire(&[u8] value) -> Field { Field(0,0,0,value.len() as u64) }
+
+#[derive(Clone,Copy,Debug)]
+pub struct Cert<'a> {
+    data:&'a [u8],
+    fields:Fields,
+}
+
+impl<'a> Cert<'a> {
+    // Keep the offsets with their source buffer.
+    fn parse(&'a [u8] data,bool anchor) -> Result<Self,Error> {
+        let fields=policy::rv__cert_parse(data.len() as u64,anchor,reader(data)).map_err(failure)?;
+        Ok(Self{data,fields})
+    }
+
+    // Retain the original serial encoding for CRL lookups.
+    pub fn serial(&self) -> &'a [u8] { contents(self.data,self.fields.p_serial) }
+
+    // Exclude the SEQUENCE header from the issuer comparison.
+    pub fn issuer(&self) -> &'a [u8] { contents(self.data,self.fields.p_issuer) }
+
+    // Trust anchors use the contents of the subject name.
+    pub fn subject(&self) -> &'a [u8] { contents(self.data,self.fields.p_subject) }
+
+    // Match the key representation in an explicit trust anchor.
+    fn spki(&self) -> &'a [u8] { contents(self.data,self.fields.p_spki) }
+
+    // Retain even an empty constraint if the extension is present.
+    fn constraints(&self) -> Option<&'a [u8]> {
+        let value=self.fields.p_extensions.p_constraints;
+        (value.p_tag!=0).then(||contents(self.data,value))
+    }
+
+    // Return the complete SPKI encoding for key comparison by rustls.
+    pub fn subject_public_key_info(&self) -> SubjectPublicKeyInfoDer<'static> {
+        encoded(self.data,self.fields.p_spki).to_vec().into()
+    }
+
+    // Preserve the lifetime of the original certificate.
+    pub fn der(&self) -> CertificateDer<'a> { self.data.into() }
+}
+
+// Explicit roots are supplied by the application or SDK trust store.
+// Ordinary leaf and intermediate processing never calls this function.
+pub fn anchor_from_trusted_cert<'a>(&'a CertificateDer<'a> cert) -> Result<TrustAnchor<'a>,Error> {
+    let root=Cert::parse(cert.as_ref(),true)?;
+    Ok(TrustAnchor {
+        subject:root.subject().into(),
+        subject_public_key_info:root.spki().into(),
+        name_constraints:root.constraints().map(Into::into),
+    })
+}
+
+#[derive(Clone,Debug)]
+pub struct EndEntityCert<'a>(Cert<'a>);
+
+impl<'a> TryFrom<&'a CertificateDer<'a>> for EndEntityCert<'a> {
+    type Error=Error;
+
+    // Only a peer-profile certificate can reach the TLS verifier.
+    fn try_from(&'a CertificateDer<'a> input) -> Result<Self,Error> {
+        Cert::parse(input.as_ref(),false).map(Self)
+    }
+}
+impl<'a> std::ops::Deref for EndEntityCert<'a> {
+    type Target=Cert<'a>;
+
+    // Expose borrowed fields without reparsing the leaf.
+    fn deref(&self) -> &Self::Target { &self.0 }
+}
+impl EndEntityCert<'_> {
+    // Verify the handshake with the exact algorithm selected by rustls.
+    pub fn verify_signature(&self,&dyn SignatureVerificationAlgorithm algorithm,
+                            &[u8] message,&[u8] signature) -> Result<(),Error> {
+        signatures::handshake(self.spki(),algorithm,message,signature)
+    }
+}
+
+// Reconstruct the complete SPKI for callers of VerifiedPath::issuer_spki.
+pub fn spki_for_anchor(&TrustAnchor<'_> root) -> SubjectPublicKeyInfoDer<'static> {
+    let value=root.subject_public_key_info.as_ref();
+    let mut data:Vec<u8>=policy::rv__der_prefix(value.len() as u64)
+        .into_vec().into_iter().map(|c|c as u8).collect();
+    data.extend_from_slice(value);
+    data.into()
+}
+
+// Offer all mainline AWS-LC verification profiles to direct SDK callers.
+// rustls supplies its own ordered subset during the handshake.
+pub static ALL_VERIFICATION_ALGS: &[&dyn SignatureVerificationAlgorithm] = &[
+    aws_lc_rs::ECDSA_P256_SHA256,
+    aws_lc_rs::ECDSA_P256_SHA384,
+    aws_lc_rs::ECDSA_P256_SHA512,
+    aws_lc_rs::ECDSA_P384_SHA256,
+    aws_lc_rs::ECDSA_P384_SHA384,
+    aws_lc_rs::ECDSA_P384_SHA512,
+    aws_lc_rs::ECDSA_P521_SHA256,
+    aws_lc_rs::ECDSA_P521_SHA384,
+    aws_lc_rs::ECDSA_P521_SHA512,
+    aws_lc_rs::ED25519,
+    aws_lc_rs::RSA_PKCS1_2048_8192_SHA256,
+    aws_lc_rs::RSA_PKCS1_2048_8192_SHA384,
+    aws_lc_rs::RSA_PKCS1_2048_8192_SHA512,
+    aws_lc_rs::RSA_PKCS1_2048_8192_SHA256_ABSENT_PARAMS,
+    aws_lc_rs::RSA_PKCS1_2048_8192_SHA384_ABSENT_PARAMS,
+    aws_lc_rs::RSA_PKCS1_2048_8192_SHA512_ABSENT_PARAMS,
+    aws_lc_rs::RSA_PKCS1_3072_8192_SHA384,
+    aws_lc_rs::RSA_PSS_2048_8192_SHA256_LEGACY_KEY,
+    aws_lc_rs::RSA_PSS_2048_8192_SHA384_LEGACY_KEY,
+    aws_lc_rs::RSA_PSS_2048_8192_SHA512_LEGACY_KEY,
+    aws_lc_rs::ML_DSA_44,
+    aws_lc_rs::ML_DSA_65,
+    aws_lc_rs::ML_DSA_87,
+];

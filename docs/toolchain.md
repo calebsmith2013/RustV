@@ -881,7 +881,9 @@ For a source build, put CMake on `PATH` or set `CMAKE` to the executable. MSVC b
 
 Programs using the RustV crypto and TLS APIs need no changes. The [local TLS interface](../stdlib/tls_provider/README.md) supplies the `aws-lc-rs` operations used by the SDK. It uses the mainline AWS-LC provider. The local `aws-lc-sys` package implements the native bindings. Native integrations that need additional features of the upstream package must supply their own dependency and use compatible symbol prefixes.
 
-The SDK also supplies the `untrusted` reader and `rustls-pki-types` containers used by its TLS stack. Use the types re-exported by the SDK's `rustls::pki_types` for native callers. The SDK targets the hosted TLS feature set. Its local `zeroize` package covers the byte storage and guards used by TLS. The local `subtle` package covers the byte comparisons required by Rustls. The local `once_cell` package supplies `race::OnceBox` and `unsync::Lazy` for the SDK and web bindings. Its PEM reader limits both a single line and the encoded contents of a section to 256 MiB.
+The local [certificate verifier](../stdlib/certificate_checks/README.md) supplies the `webpki` interface used by `rustls`. It checks server names, certificate paths, validity, intended use and caller-supplied revocation lists. AWS-LC checks signatures. Native applications needing additional `rustls-webpki` features should supply their own dependency.
+
+The SDK also supplies the `untrusted` reader for native callers and the `rustls-pki-types` containers used by its TLS stack. Use the types re-exported by the SDK's `rustls::pki_types` for native callers. The SDK targets the hosted TLS feature set. Its local `zeroize` package covers the byte storage and guards used by TLS. The local `subtle` package covers the byte comparisons required by Rustls. The local `once_cell` package supplies `race::OnceBox` and `unsync::Lazy` for the SDK and web bindings. Its PEM reader limits both a single line and the encoded contents of a section to 256 MiB.
 
 ### Native I/O buffers
 

@@ -77,7 +77,7 @@ one. Remove completed rows as their changes enter the changelog.
 | 3 | Shared deadlines and cancellation | `tests/stages/task_deadlines.py`, `tests/stages/io_scopes.py` |
 | 4 | Native failure locations, callers and spawn sites | `tests/stages/runtime_sites.py` |
 | 5 | Shared CLI, LSP and manual target checks | `tests/stages/capabilities.py`, `tests/sdk/portable_sdk.py`, `tests/browser/targets.cjs` |
-| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/52748548291) passed at `b788372f7`, including the RustV task host and offline upgrades from 0.0.4 and 0.0.9. Repeat after SDK changes | `tests/sdk/language_sdk.py`, `tests/sdk/installers.py` |
+| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/52759197600) passed at `a6169843d`, including the RustV task host and TLS provider and offline upgrades from 0.0.4 and 0.0.9. Repeat after SDK changes | `tests/sdk/language_sdk.py`, `tests/sdk/installers.py` |
 | 7 | Versioned offline library ZIPs | `tests/library/library_archive.py` |
 | 8 | Incremental record and trait checks | `tests/compiler/edit_sessions.py` and benchmarks below |
 | 9 | Branch and workspace coverage | `tests/stages/test_coverage.py` |
@@ -112,7 +112,11 @@ extensions from [PR #63](library.md#portable-modules-added-for-010) and
 the five optional [service clients](../stdlib/service_clients/README.md)
 from PR #64. The portable modules and all 12 client entry points use
 RustV. No client adds a Cargo dependency. LDAP certificate pinning and
-SAML signatures still use native OpenSSL adapters. Goal 24 moves the
+SAML signatures still use native OpenSSL adapters. After the
+[certificate verifier](../stdlib/certificate_checks/README.md) migration,
+`rustls` is the sole external Rust package in `stdlib/Cargo.lock`.
+Keep the remaining native code and separately locked tools visible when
+reporting progress. Goal 24 moves the
 compiler to RustV while retaining the Rust bootstrap.
 
 The [station project](../docs/station-project.md) combines all three

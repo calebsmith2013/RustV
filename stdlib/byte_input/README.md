@@ -1,6 +1,7 @@
 # Borrowed TLS input
 
-[The reader](lib.rv) borrows the input to a certificate parser. The
+The SDK keeps [the reader](lib.rv) for native clients that borrow input.
+[Certificate checks](../certificate_checks/README.md) now use their own DER spans. The
 [byte cursor](../../core/bytes/input_cursor.rv) checks the requested
 range before advancing. The caller decides how to interpret that range.
 

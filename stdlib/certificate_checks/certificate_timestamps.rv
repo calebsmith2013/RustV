@@ -1,0 +1,40 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{EndEntityCert,contents,policy,reader};
+use std::fmt;
+
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub struct LogIdAndTimestamp {
+    pub log_id:[u8;32],
+    pub timestamp_ms:u64,
+}
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub enum Error { MalformedSct, UnsupportedSctVersion }
+
+impl fmt::Display for Error {
+    // Keep SCT metadata errors separate from chain verification.
+    fn fmt(&self,&mut fmt::Formatter<'_> f) -> fmt::Result { write!(f,"{self:?}") }
+}
+impl std::error::Error for Error {}
+
+impl EndEntityCert<'_> {
+    // This API reads the embedded timestamps without verifying them.
+    pub fn sct_log_timestamps(&self) -> Result<impl Iterator<Item=Result<LogIdAndTimestamp,Error>>+'_,Error> {
+        let data=self.data;
+        let range=policy::rv__sct_span(self.fields.p_extensions.p_timestamps,reader(data)).ok_or(Error::MalformedSct)?;
+        let mut at=range.p_body;
+        Ok(std::iter::from_fn(move ||{
+            if at==range.p_end {return None;}
+            let item=policy::rv__sct_item(at,range.p_end,reader(data));
+            let Some((next,stamp))=item else {
+                at=range.p_end;
+                return Some(Err(Error::MalformedSct));
+            };
+            at=next;
+            Some(stamp.ok_or(Error::UnsupportedSctVersion).and_then(|(id,timestamp_ms)|{
+                let log_id=contents(data,id).try_into().map_err(|_|Error::MalformedSct)?;
+                Ok(LogIdAndTimestamp{log_id,timestamp_ms})
+            }))
+        }))
+    }
+}

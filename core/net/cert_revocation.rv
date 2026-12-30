@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 5280 direct v2 certificate revocation lists. Only the outer
+// envelopes and the full list of entries may exceed the TLS field limit.
+copy struct _Revocations(_CertSigned signed, _Der issuer, int next_update,
+                         _Der entries, _Der point, _CrlScope scope);
+
+copy struct _Revoked(_Der serial, int date, option<int> reason, option<int> invalid, int end);
+
+// A CRL number is a positive or zero integer of at most 20 magnitude bytes.
+fn _crl_number(_Der value, fn(int) -> int read) -> result<unit,_CertError> {
+    let number = _der_one(value.body,value.end,2,read)?;
+    let size = number.end-number.body;
+    if size==0 || size>21 { return err(_CertError::CrlNumber); }
+    let first = read(number.body);
+    if first>=128 || (size>20 && first!=0) { return err(_CertError::CrlNumber); }
+    if first==0 && size>1 && read(number.body+1)<128 { return err(_CertError::CrlNumber); }
+    ok(())
+}
+
+// Classify a direct v2 CRL. A delta cannot establish complete status.
+fn _crl_extensions(int at, int end, fn(int) -> int read) -> result<_Der,_CertError> {
+    let tag = _der_one(at,end,160,read)?;
+    let fields = _der_one(tag.body,end,48,read)?;
+    let mut pos = fields.body;
+    if pos==end { return err(_CertError::Extensions); }
+    let mut point = _der_absent();
+    let mut number = false;
+    let mut authority = false;
+    while pos<end {
+        let ext = _der_take(pos,end,48,read)?;
+        pos=ext.end;
+        let (oid,critical,value) = _cert_extension(ext,read)?;
+        match _cert_ce(oid,read) {
+            20 {
+                if number { return err(_CertError::Duplicate); }
+                number=true;
+                if is_err(_crl_number(value,read)) { return err(_CertError::CrlNumber); }
+            }
+            27 { return err(_CertError::Delta); }
+            28 {
+                if point.tag!=0 { return err(_CertError::Duplicate); }
+                point=value;
+            }
+            35 {
+                if authority { return err(_CertError::Duplicate); }
+                authority=true;
+            }
+            _ { if critical { return err(_CertError::Critical); } }
+        }
+    }
+    ok(point)
+}
+
+// Check all entry extensions, even on serials that are not being queried.
+fn _crl_entry(int at, int end, fn(int) -> int read) -> result<_Revoked,_CertError> {
+    let entry = _der_take(at,end,48,read)?;
+    let serial = match _der_take(entry.body,entry.end,2,read) {
+        ok(n) { n }
+        err(_) { return err(_CertError::CrlSerial); }
+    };
+    let date = _der_take(serial.end,entry.end,0,read)?;
+    let revoked = _cert_time(date,read)?;
+    if date.end==entry.end { return ok(_Revoked(serial,revoked,none(),none(),entry.end)); }
+    let extensions = _der_one(date.end,entry.end,48,read)?;
+    let mut pos = extensions.body;
+    let mut reason: option<int> = none();
+    let mut invalid: option<int> = none();
+    while pos<entry.end {
+        let ext = _der_take(pos,entry.end,48,read)?;
+        pos=ext.end;
+        let (oid,critical,value) = _cert_extension(ext,read)?;
+        match _cert_ce(oid,read) {
+            21 {
+                if is_some(reason) { return err(_CertError::Duplicate); }
+                let field = _der_one(value.body,value.end,10,read)?;
+                let code = _cert_number(field,read)?;
+                if code==7 || code>10 { return err(_CertError::Reason); }
+                reason=some(code);
+            }
+            24 {
+                if is_some(invalid) { return err(_CertError::Duplicate); }
+                let field = _der_one(value.body,value.end,0,read)?;
+                invalid=some(_cert_time(field,read)?);
+            }
+            29 { return err(_CertError::Indirect); }
+            _ { if critical { return err(_CertError::Critical); } }
+        }
+    }
+    ok(_Revoked(serial,revoked,reason,invalid,entry.end))
+}
+
+// Yield exact serial contents for indexing. Do not normalize a serial or
+// let an incomplete last entry disappear when the input runs out.
+fn _crl_index(_Der entries, fn(int) -> int read, mut fn(_Revoked) -> unit record)
+        -> result<unit,_CertError> {
+    let mut at = entries.body;
+    while at<entries.end {
+        let item = _crl_entry(at,entries.end,read)?;
+        record(item);
+        at=item.end;
+    }
+    ok(())
+}
+
+// Keep the signed envelope with the issuer and scope. Reject missing
+// nextUpdate, unsupported versions and inconsistent signature identifiers.
+fn _crl_read(int size, fn(int) -> int read) -> result<_Revocations,_CertError> {
+    let signed = _cert_signed(size,4294967295,read)?;
+    let end = signed.tbs.end;
+    let version = _der_take(signed.tbs.body,end,2,read)?;
+    if _cert_number(version,read)?!=1 { return err(_CertError::CrlVersion); }
+    let algorithm = _der_take(version.end,end,48,read)?;
+    if !_der_equal(algorithm,signed.algorithm,read,read) {
+        return err(_CertError::AlgorithmMismatch);
+    }
+    let issuer = _der_take(algorithm.end,end,48,read)?;
+    let stamp = _der_take(issuer.end,end,0,read)?;
+    _cert_time(stamp,read)?;
+    if stamp.end==end || (read(stamp.end)!=23 && read(stamp.end)!=24) {
+        return err(_CertError::MissingUpdate);
+    }
+    let next = _der_take(stamp.end,end,0,read)?;
+    let update = _cert_time(next,read)?;
+    let mut entries = _der_absent();
+    let mut pos = next.end;
+    if pos<end && read(pos)==48 {
+        entries=_der_read(pos,end,48,4294967295,read)?;
+        pos=entries.end;
+    }
+    if pos==end { return err(_CertError::Extensions); }
+    let point = _crl_extensions(pos,end,read)?;
+    let scope = _crl_scope(point,read)?;
+    ok(_Revocations(signed,issuer,update,entries,point,scope))
+}
+
+// An issuer with explicit KeyUsage must permit cRLSign (bit 6). The bit
+// cannot come from padding or from beyond the declared bit string.
+fn _crl_signer(_Der usage, fn(int) -> int read) -> result<unit,_CertError> {
+    if usage.tag==0 { return ok(()); }
+    let flags = _der_one(usage.body,usage.end,3,read)?;
+    let size = flags.end-flags.body;
+    if size<2 { return err(_CertError::BadDer); }
+    let pad = read(flags.body);
+    if pad>7 || (read(flags.end-1)&((1<<pad)-1))!=0 { return err(_CertError::BadDer); }
+    if (size==2 && pad>1) || (read(flags.body+1)&2)==0 { return err(_CertError::Signer); }
+    ok(())
+}

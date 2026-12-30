@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 6962 timestamp metadata. Reading this extension does not authenticate
+// a log, verify an SCT signature or influence certificate acceptance.
+
+// Read a length-prefixed TLS vector inside its containing record.
+fn _sct_vector(int at, int end, bool empty, fn(int) -> int read) -> option<_Der> {
+    if at>end || end-at<2 { return none(); }
+    let n = (read(at)<<8)|read(at+1);
+    if (!empty && n==0) || n>end-at-2 { return none(); }
+    some(_Der(4,at,at+2,at+2+n))
+}
+
+// An absent extension has an empty iterator. A present list cannot be empty.
+fn _sct_span(_Der value, fn(int) -> int read) -> option<_Der> {
+    if value.tag==0 { return some(_der_absent()); }
+    let span = _sct_vector(value.body,value.end,false,read)?;
+    if span.end!=value.end { return none(); }
+    some(span)
+}
+
+// Return the next position and either v1 metadata or an unknown version.
+// A malformed item ends the stream. An unknown version can be skipped.
+fn _sct_item(int at, int end, fn(int) -> int read) -> option<(int,option<(_Der,int)>)> {
+    let entry = _sct_vector(at,end,false,read)?;
+    if read(entry.body)!=0 { return some((entry.end,none())); }
+    if entry.end-entry.body<41 { return none(); }
+    let start = entry.body+1;
+    let id = _Der(4,start,start,start+32);
+    let mut millis = 0;
+    for i in id.end..id.end+8 { millis=(millis<<8)|read(i); }
+    let ext = _sct_vector(id.end+8,entry.end,true,read)?;
+    if entry.end-ext.end<2 { return none(); }
+    let signature = _sct_vector(ext.end+2,entry.end,false,read)?;
+    if signature.end!=entry.end { return none(); }
+    some((entry.end,some((id,millis))))
+}

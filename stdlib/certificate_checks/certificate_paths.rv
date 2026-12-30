@@ -1,0 +1,154 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{Cert,EndEntityCert,Error,KeyUsage,RevocationOptions,SignatureVerificationAlgorithm,
+            SubjectPublicKeyInfoDer,TrustAnchor,UnixTime,CertificateDer,
+            entire,errors::{failure,instant,priority},policy,reader,signatures,spki_for_anchor};
+use policy::{rv__CertPath as Path,rv__CertStep as Step,rv__CertError as Failure};
+
+#[derive(Debug)]
+pub struct VerifiedPath<'a> {
+    end:&'a EndEntityCert<'a>,
+    chain:Vec<Cert<'a>>,
+    root:&'a TrustAnchor<'a>,
+}
+
+impl<'a> VerifiedPath<'a> {
+    // List the leaf's issuer first, ending before the explicit root.
+    pub fn intermediate_certificates(&self) -> impl DoubleEndedIterator<Item=&Cert<'a>> {
+        self.chain.iter()
+    }
+    // Report the leaf that was actually verified.
+    pub fn end_entity(&self) -> &'a EndEntityCert<'a> { self.end }
+    // This always points into the application's own trust store.
+    pub fn anchor(&self) -> &'a TrustAnchor<'a> { self.root }
+
+    // Recover the key of the immediate issuer, including for direct chains.
+    pub fn issuer_spki(&self) -> SubjectPublicKeyInfoDer<'a> {
+        match self.chain.first() {
+            Some(cert)=>cert.subject_public_key_info(),
+            None=>spki_for_anchor(self.root),
+        }
+    }
+}
+
+pub(super) struct Budget {
+    pub(super) signatures:usize,
+    comparisons:usize,
+}
+impl Budget {
+    // All candidate chains in a single call draw from this allowance.
+    pub(super) fn compare(&mut self) -> bool {
+        if self.comparisons==0 { return false; }
+        self.comparisons-=1;
+        true
+    }
+}
+
+struct Issuer<'a> {
+    subject:&'a [u8],
+    spki:&'a [u8],
+    constraints:Option<&'a [u8]>,
+    cert:Option<Cert<'a>>,
+}
+
+struct Store<'a> {
+    leaf:&'a EndEntityCert<'a>,
+    peers:Vec<Result<Cert<'a>,Error>>,
+    anchors:&'a [TrustAnchor<'a>],
+}
+
+impl<'a> Store<'a> {
+    // Failed parses are retained once and considered only if the search
+    // reaches that candidate. An unrelated certificate cannot replace a CA.
+    fn node(&self,u64 id) -> Result<Cert<'a>,Error> {
+        if id==0 { return Ok(self.leaf.0); }
+        self.peers[id as usize-1].clone()
+    }
+
+    // Only explicit trust anchors supply a trusted key without another
+    // certificate check. The path planner assigns these slots after peers.
+    fn issuer(&self,u64 id) -> Result<Issuer<'a>,Error> {
+        if id as usize<=self.peers.len() {
+            let cert=self.node(id)?;
+            Ok(Issuer{subject:cert.subject(),spki:cert.spki(),constraints:cert.constraints(),cert:Some(cert)})
+        } else {
+            let anchor=&self.anchors[id as usize-self.peers.len()-1];
+            Ok(Issuer{subject:anchor.subject.as_ref(),spki:anchor.subject_public_key_info.as_ref(),
+                      constraints:anchor.name_constraints.as_deref(),cert:None})
+        }
+    }
+
+    // Export just the successful branch and its own terminal anchor.
+    fn verified(&self,Path path) -> Result<VerifiedPath<'a>,Error> {
+        let root=&self.anchors[path.p_root as usize-self.peers.len()-1];
+        let chain=path.p_nodes.into_vec().into_iter().skip(1)
+            .map(|id|self.node(id)).collect::<Result<_,_>>()?;
+        Ok(VerifiedPath{end:self.leaf,chain,root})
+    }
+}
+
+// Translate validation failures without losing the verification instant.
+fn valid(Cert<'_> cert,u64 depth,UnixTime time,KeyUsage usage) -> Result<bool,Error> {
+    policy::rv__cert_usage(cert.fields,depth,time.as_secs(),usage.mandatory,usage.id.len() as u64,
+                           reader(cert.data),reader(usage.id)).map(|()|true).map_err(|why|match why {
+        Failure::v_Future(start)=>Error::CertNotValidYet{time,not_before:instant(start)},
+        Failure::v_Expired(end)=>Error::CertExpired{time,not_after:instant(end)},
+        Failure::v_WrongUsage=>usage.mismatch(cert),
+        other=>failure(other),
+    })
+}
+
+impl EndEntityCert<'_> {
+    // Assemble borrowed views for the RustV path search. No validation
+    // state, budget or successful path is cached across handshakes.
+    pub fn verify_for_usage<'p>(&'p self,&[&dyn SignatureVerificationAlgorithm] algorithms,
+                                &'p [TrustAnchor<'p>] anchors,&'p [CertificateDer<'p>] peers,
+                                UnixTime time,KeyUsage usage,Option<RevocationOptions<'_>> options,
+                                Option<&dyn Fn(&VerifiedPath<'_>) -> Result<(),Error>> accept)
+            -> Result<VerifiedPath<'p>,Error> {
+        let store=Store{leaf:self,anchors,
+            peers:peers.iter().map(|der|Cert::parse(der.as_ref(),false)).collect()};
+        let mut budget=Budget{signatures:100,comparisons:250000};
+        let path=policy::rv__cert_path(peers.len() as u64,anchors.len() as u64,
+            Error::UnknownIssuer,Error::MaximumPathDepthExceeded,Error::MaximumPathBuildCallsExceeded,
+            priority,|action|match action {
+                Step::v_Valid(i,depth)=>valid(store.node(i)?,depth,time,usage),
+                Step::v_Issues(i,j)=>{
+                    let child=store.node(i)?;
+                    let parent=store.issuer(j)?;
+                    if child.issuer()!=parent.subject {return Ok(false);}
+                    if parent.cert.is_none() && policy::rv__cert_distrusted(entire(parent.spki),reader(parent.spki)) {
+                        return Err(Error::CertDistrusted);
+                    }
+                    Ok(true)
+                }
+                Step::v_Same(i,j)=>{
+                    let a=store.node(i)?;
+                    let b=store.node(j)?;
+                    Ok(a.subject()==b.subject() && a.spki()==b.spki())
+                }
+                Step::v_Signature(i,j)=>{
+                    let child=store.node(i)?;
+                    let parent=store.issuer(j)?;
+                    signatures::verify(algorithms,parent.spki,child.data,child.fields.p_signed,&mut budget.signatures)?;
+                    if let Some(revocation)=options {
+                        revocation.check(child,i==0,parent.cert,parent.spki,algorithms,time,&mut budget)?;
+                    }
+                    Ok(true)
+                }
+                Step::v_Restrict(i,j)=>{
+                    if let Some(bounds)=store.issuer(j)?.constraints {
+                        let child=store.node(i)?;
+                        policy::rv__cert_restrict(child.fields.p_extensions.p_names,entire(bounds),
+                            reader(child.data),reader(bounds),||budget.compare()).map_err(failure)?;
+                    }
+                    Ok(true)
+                }
+                Step::v_Accept(path)=>{
+                    if let Some(verify)=accept { verify(&store.verified(path)?)?; }
+                    Ok(true)
+                }
+            })?;
+        store.verified(path)
+    }
+}

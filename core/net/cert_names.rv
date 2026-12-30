@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 9525 service identities use subjectAltName. A directory common
+// name cannot stand in for either a DNS name or an IP address.
+
+// Check the context-specific tags and constructed bits of GeneralName.
+fn _cert_name(int at, int end, fn(int) -> int read) -> result<_Der,_CertError> {
+    let item = _der_take(at,end,0,read)?;
+    let tag = item.tag;
+    if tag==160 || tag==129 || tag==130 || tag==163 || tag==164 || tag==165 ||
+       tag==134 || tag==135 || tag==136 { return ok(item); }
+    err(_CertError::BadDer)
+}
+
+// Allow a leading dot only on a subtree, a final dot only on a reference,
+// and a wildcard only as a whole initial label with two following labels.
+fn _cert_dns(_Der word, bool subtree, bool reference, fn(int) -> int read) -> bool {
+    let size = word.end-word.body;
+    if size==0 { return subtree; }
+    if size>253 { return false; }
+    let mut start = word.body;
+    let mut end = word.end;
+    if reference && read(end-1)==46 { end-=1; }
+    if subtree && read(start)==46 { start+=1; }
+    let wildcard = !subtree && !reference && read(start)==42;
+    if wildcard {
+        if size<3 || read(start+1)!=46 { return false; }
+        start+=2;
+    }
+    let mut numeric = true;
+    let mut labels = 1;
+    for i in start..end {
+        let c = read(i);
+        if c==46 {
+            if i==start || read(i-1)==45 { return false; }
+            start=i+1;
+            numeric=true;
+            labels+=1;
+            continue;
+        }
+        if i-start>=63 { return false; }
+        if c>=48 && c<=57 { continue; }
+        numeric=false;
+        if c==45 && i>start { continue; }
+        if c!=95 && ((c|32)<97 || (c|32)>122) { return false; }
+    }
+    start<end && !numeric && read(end-1)!=45 && (!wildcard || labels>=2)
+}
+
+// Fold ASCII letters only. Punctuation such as '_' stays unchanged.
+fn _cert_case(int c) -> int {
+    if c>=65 && c<=90 { c+32 } else { c }
+}
+
+// Match two already validated suffixes, preserving label separators.
+fn _cert_suffix(int a, int stop, int b, int end, fn(int) -> int name, fn(int) -> int other) -> bool {
+    if stop-a!=end-b { return false; }
+    for i in 0..stop-a {
+        if _cert_case(name(a+i))!=_cert_case(other(b+i)) { return false; }
+    }
+    true
+}
+
+// DNS matching consumes exactly one complete nonempty label for '*'.
+fn _cert_matches(_Der san, _Der host, fn(int) -> int name, fn(int) -> int target) -> bool {
+    if !_cert_dns(san,false,false,name) || !_cert_dns(host,false,true,target) { return false; }
+    let mut end = host.end;
+    if target(end-1)==46 { end-=1; }
+    let mut a = san.body;
+    let mut b = host.body;
+    if name(a)==42 {
+        a+=1;
+        while b<end && target(b)!=46 { b+=1; }
+    }
+    _cert_suffix(a,san.end,b,end,name,target)
+}
+
+// Match the binary address for IP identities. Do not translate a textual
+// address in a DNS entry or collapse mapped IPv6 addresses to IPv4.
+fn _cert_identity(_Der names, bool ip, int size, fn(int) -> int read, fn(int) -> int target)
+        -> result<bool,_CertError> {
+    let host = _Der(0,0,0,size);
+    let mut pos = names.body;
+    while pos<names.end {
+        let item = _cert_name(pos,names.end,read)?;
+        pos=item.end;
+        if ip {
+            if item.tag==135 && (size==4 || size==16) && _der_equal(item,host,read,target) {
+                return ok(true);
+            }
+        } else if item.tag==130 && _cert_matches(item,host,read,target) {
+            return ok(true);
+        }
+    }
+    ok(false)
+}

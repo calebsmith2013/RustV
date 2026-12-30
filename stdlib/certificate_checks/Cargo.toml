@@ -1,0 +1,23 @@
+[package]
+name = "rustls-webpki"
+version = "0.103.17+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+name = "webpki"
+path = "../../bootstrap/native_library.rs"
+
+[features]
+default = ["std"]
+alloc = ["pki-types/alloc"]
+std = ["alloc", "pki-types/std"]
+aws-lc-rs = []
+
+[dependencies]
+aws-lc-rs = { path = "../tls_provider" }
+pki-types = { package = "rustls-pki-types", path = "../pki_types" }
+
+[lints.rust]
+unsafe_code = "forbid"

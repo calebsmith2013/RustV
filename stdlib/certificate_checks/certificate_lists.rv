@@ -1,0 +1,187 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{entries::entry,BorrowedRevokedCert,RevokedEntries,Cert,Error,SignatureVerificationAlgorithm,UnixTime,contents,errors::instant,
+            failure,policy,reader,signatures};
+use std::{borrow::Cow,collections::BTreeMap,sync::Arc};
+
+#[derive(Debug,Clone)]
+struct Index<'a> {
+    data:Cow<'a,[u8]>,
+    meta:policy::rv__Revocations,
+    serials:Option<BTreeMap<Vec<u8>,policy::rv__Revoked>>,
+}
+
+impl<'a> Index<'a> {
+    // Owned lists validate and index every entry before use. Borrowed
+    // lists parse individual records on demand without allocating a map.
+    fn parse(Cow<'a,[u8]> data) -> Result<Self,Error> {
+        let meta=policy::rv__crl_read(data.len() as u64,reader(&data)).map_err(failure)?;
+        let serials=if matches!(&data,Cow::Owned(_)) {
+            let mut rows=BTreeMap::new();
+            policy::rv__crl_index(meta.p_entries,reader(&data),|item|{
+                rows.insert(contents(&data,item.p_serial).to_vec(),item);
+            }).map_err(failure)?;
+            Some(rows)
+        } else {None};
+        Ok(Self{data,meta,serials})
+    }
+}
+
+#[derive(Debug,Clone)]
+pub struct OwnedCertRevocationList(Arc<Index<'static>>);
+#[derive(Debug,Clone)]
+pub struct BorrowedCertRevocationList<'a>(Arc<Index<'a>>);
+#[derive(Debug,Clone)]
+pub enum CertRevocationList<'a> {
+    Owned(OwnedCertRevocationList),
+    Borrowed(BorrowedCertRevocationList<'a>),
+}
+
+impl OwnedCertRevocationList {
+    // Keep one indexed list shared by all sessions in the TLS configuration.
+    pub fn from_der(&[u8] input) -> Result<Self,Error> {
+        Ok(Self(Arc::new(Index::parse(Cow::Owned(input.to_vec()))?)))
+    }
+}
+impl<'a> BorrowedCertRevocationList<'a> {
+    // The caller retains the signed bytes for the verifier's lifetime.
+    pub fn from_der(&'a [u8] data) -> Result<Self,Error> {
+        Ok(Self(Arc::new(Index::parse(Cow::Borrowed(data))?)))
+    }
+
+    // Validate all entries before detaching from the input buffer.
+    pub fn to_owned(&self) -> Result<OwnedCertRevocationList,Error> {
+        OwnedCertRevocationList::from_der(&self.0.data)
+    }
+}
+impl<'a> IntoIterator for &'a BorrowedCertRevocationList<'a> {
+    type Item=Result<BorrowedRevokedCert<'a>,Error>;
+    type IntoIter=RevokedEntries<'a>;
+
+    // Supply the bounded list body, excluding the following extensions.
+    fn into_iter(self) -> Self::IntoIter {
+        let entries=self.0.meta.p_entries;
+        RevokedEntries{data:&self.0.data,at:entries.p_body,end:entries.p_end}
+    }
+}
+impl From<OwnedCertRevocationList> for CertRevocationList<'_> {
+    // Keep the owned list available to rustls without copying entries.
+    fn from(OwnedCertRevocationList value) -> Self { Self::Owned(value) }
+}
+impl<'a> From<BorrowedCertRevocationList<'a>> for CertRevocationList<'a> {
+    // Preserve the source lifetime of a borrowed CRL.
+    fn from(BorrowedCertRevocationList<'a> value) -> Self { Self::Borrowed(value) }
+}
+impl CertRevocationList<'_> {
+    // Borrow the index independently of the caller's ownership choice.
+    fn index(&self) -> &Index<'_> {
+        match self { Self::Owned(value)=>&value.0,Self::Borrowed(value)=>&value.0 }
+    }
+
+    // The original encoding distinguishes serials with a sign byte.
+    pub fn find_serial(&self,&[u8] serial) -> Result<Option<BorrowedRevokedCert<'_>>,Error> {
+        let list=self.index();
+        if let Some(rows)=&list.serials {
+            return rows.get(serial).map(|row|entry(&list.data,*row)).transpose();
+        }
+        let Self::Borrowed(borrowed)=self else {return Err(Error::BadDer);};
+        for row in borrowed {
+            let value=row?;
+            if value.serial_number==serial {return Ok(Some(value));}
+        }
+        Ok(None)
+    }
+
+    // Use exact issuer names when looking for an authoritative list.
+    pub fn issuer(&self) -> &[u8] {
+        let list=self.index();
+        contents(&list.data,list.meta.p_issuer)
+    }
+
+    // Retain the original IssuingDistributionPoint extension value.
+    pub fn issuing_distribution_point(&self) -> Option<&[u8]> {
+        let list=self.index();
+        let point=list.meta.p_point;
+        (point.p_tag!=0).then(||contents(&list.data,point))
+    }
+}
+
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+pub enum RevocationCheckDepth { EndEntity, Chain }
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+pub enum ExpirationPolicy { Enforce, Ignore }
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+pub enum UnknownStatusPolicy { Allow, Deny }
+#[derive(Debug)]
+pub struct CrlsRequired;
+#[derive(Debug,Clone,Copy)]
+pub struct RevocationOptions<'a> {
+    crls:&'a [&'a CertRevocationList<'a>],
+    depth:RevocationCheckDepth,
+    expiration:ExpirationPolicy,
+    unknown:UnknownStatusPolicy,
+}
+#[derive(Debug,Clone,Copy)]
+pub struct RevocationOptionsBuilder<'a>(RevocationOptions<'a>);
+impl<'a> RevocationOptionsBuilder<'a> {
+    // Preserve the default rustls policy for an explicit nonempty CRL set.
+    pub fn new(&'a [&'a CertRevocationList<'a>] crls) -> Result<Self,CrlsRequired> {
+        if crls.is_empty() { return Err(CrlsRequired); }
+        Ok(Self(RevocationOptions{crls,depth:RevocationCheckDepth::Chain,
+            expiration:ExpirationPolicy::Ignore,unknown:UnknownStatusPolicy::Deny}))
+    }
+
+    // Select the leaf alone or the leaf and all intermediate issuers.
+    pub fn with_depth(mut self,RevocationCheckDepth depth) -> Self { self.0.depth=depth; self }
+
+    // This setting applies only when no list covers the certificate.
+    pub fn with_status_policy(mut self,UnknownStatusPolicy policy) -> Self { self.0.unknown=policy; self }
+
+    // Check nextUpdate only when requested by the caller.
+    pub fn with_expiration_policy(mut self,ExpirationPolicy policy) -> Self { self.0.expiration=policy; self }
+
+    // Freeze one policy for this verification.
+    pub fn build(self) -> RevocationOptions<'a> { self.0 }
+}
+
+// Report CRL signature errors through the separate rustls CRL channel.
+fn list_error(Error issue) -> Error {
+    match issue {
+        Error::InvalidSignatureForPublicKey=>Error::InvalidCrlSignatureForPublicKey,
+        Error::UnsupportedSignatureAlgorithmContext(cx)=>Error::UnsupportedCrlSignatureAlgorithmContext(cx),
+        Error::UnsupportedSignatureAlgorithmForPublicKeyContext(cx)=>
+            Error::UnsupportedCrlSignatureAlgorithmForPublicKeyContext(cx),
+        other=>other,
+    }
+}
+
+impl RevocationOptions<'_> {
+    // Verify the authoritative direct list before consulting its serial
+    // index. An invalid signature can never become an unknown status.
+    pub(super) fn check(&self,Cert<'_> child,bool leaf,Option<Cert<'_>> parent,&[u8] spki,
+                        &[&dyn SignatureVerificationAlgorithm] algorithms,UnixTime time,
+                        &mut super::paths::Budget budget) -> Result<(),Error> {
+        if !leaf && self.depth==RevocationCheckDepth::EndEntity { return Ok(()); }
+        for candidate in self.crls {
+            if candidate.issuer()!=child.issuer() { continue; }
+            let crl=candidate.index();
+            if !policy::rv__crl_covers(crl.meta.p_scope,leaf,child.fields.p_extensions.p_distribution,
+                                      reader(child.data),reader(&crl.data),||budget.compare()).map_err(failure)? {
+                continue;
+            }
+            signatures::verify(algorithms,spki,&crl.data,crl.meta.p_signed,&mut budget.signatures)
+                .map_err(list_error)?;
+            let next_update=instant(crl.meta.p_next_update);
+            if self.expiration==ExpirationPolicy::Enforce && time>=next_update {
+                return Err(Error::CrlExpired{time,next_update});
+            }
+            if let Some(issuer)=parent {
+                policy::rv__crl_signer(issuer.fields.p_extensions.p_usage,reader(issuer.data)).map_err(failure)?;
+            }
+            if candidate.find_serial(child.serial())?.is_some() { return Err(Error::CertRevoked); }
+            return Ok(());
+        }
+        if self.unknown==UnknownStatusPolicy::Allow { Ok(()) }
+        else { Err(Error::UnknownRevocationStatus) }
+    }
+}

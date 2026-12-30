@@ -65,6 +65,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.shared_dispatch": ("task",),
     "stdlib.shared_signals": ("task",),
     "stdlib.shared_stream": ("task",),
+    "stdlib.cert_policy": ("net",),
     "stdlib.tls_material": ("net",),
     "stdlib.pin_fields": ("task",),
     contract_adapters.PIN_PROJECTIONS: ("task",),
@@ -82,6 +83,7 @@ EXTRA_MODULE_SUITES = {
     contract_adapters.JSON_HOST: ("json",),
     contract_adapters.BYTE_INPUT: ("bytes",),
     contract_adapters.ONCE_VALUE: ("bytes",),
+    contract_adapters.CERTIFICATES: ("net",),
     contract_adapters.TLS_PROVIDER: ("net",),
     contract_adapters.TLS_COMPARE: ("bytes",),
     contract_adapters.SECRET_MEMORY: ("bytes",),
@@ -222,6 +224,7 @@ TARGET_SOURCES = {
     "stdlib.shared_dispatch": ("shared_dispatch",),
     "stdlib.shared_signals": ("shared_signals",),
     "stdlib.shared_stream": ("shared_stream",),
+    "stdlib.cert_policy": tuple(Path(path).stem for path in contract_adapters.CERT_POLICY[1:]),
     "stdlib.tls_material": ("tls_material",),
     "stdlib.pin_fields": ("pin_fields",),
     "stdlib.identifier_ranges": ("identifier_ranges",),
@@ -241,6 +244,7 @@ PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 TDS_CLIENT = ("db_client", "tds_rpc", "tds_rows", "tds_session", "tds_login", "tds_values")
 COMPANIONS = {
     **TARGET_SOURCES,
+    "stdlib.cert_policy": ("civil_calendar", *TARGET_SOURCES["stdlib.cert_policy"]),
     # Byte search is already measured in the SDK. Include its masks
     # in this fixture without classifying them as target-only helpers.
     "stdlib.matching_bytes": ("byte_search", *TARGET_SOURCES["stdlib.matching_bytes"]),
@@ -480,6 +484,7 @@ def snapshot_files(root):
     yield from prepare_libgit2.inputs(root)
     yield root / "stdlib/sqlite_driver/sqlite3.c.xz"
     yield from (root / "tests/contracts").rglob("*.rv")
+    yield from (root / path for path in contract_adapters.CERT_DATA)
     for name in contract_winhttp.ANDROID_JAVA:
         yield root / name
     yield root / "stdlib/modules/bindings.list"
@@ -679,6 +684,9 @@ def suite_sources(root, name, calls, owners):
         paths.add("tests/contracts/tls_peer.rv")
     if name == "stdlib.compression":
         paths.update(("stdlib/modules/compression/adapter.rv", "stdlib/modules/compression/gzip_memory.rv"))
+    if name == "stdlib.cert_policy":
+        paths.update(("core/net/distrusted_spki.bin", "tests/contracts/stdlib/certs/peer.der",
+                      "tests/contracts/stdlib/certs/issuer.der", "tests/contracts/stdlib/certs/revoked.der"))
     if name in contract_adapters.SOURCES:
         paths.update(contract_adapters.files(name))
     for stem in COMPANIONS.get(name, ()):
@@ -1820,6 +1828,7 @@ def source_coverage(root, suites, measurement):
                      *contract_adapters.SOURCES[contract_adapters.BYTE_MATCHES].values(),
                      *contract_adapters.SOURCES[contract_adapters.INTEGER_TEXT].values(),
                      *contract_adapters.SOURCES[contract_adapters.ONCE_VALUE].values(),
+                     *contract_adapters.SOURCES[contract_adapters.CERTIFICATES].values(),
                      *contract_adapters.SOURCES[contract_adapters.TLS_PROVIDER].values(),
                      *contract_adapters.SOURCES[contract_adapters.TLS_COMPARE].values(),
                      *contract_adapters.SOURCES[contract_adapters.SECRET_MEMORY].values(),

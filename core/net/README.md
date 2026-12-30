@@ -19,6 +19,13 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 [`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`tls_material.rv`](tls_material.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
+The [certificate verifier](../../stdlib/certificate_checks/README.md) uses
+the [DER reader](cert_der.rv), [fields](cert_fields.rv), [UTC dates](cert_time.rv),
+[identities](cert_names.rv), [constraints](cert_constraints.rv), [usage](cert_usage.rv),
+[paths](cert_paths.rv), [signature profiles](cert_profiles.rv),
+[revocations](cert_revocation.rv), [scope](cert_locations.rv) and
+[timestamps](cert_timestamps.rv).
+
 The [SDK adapter](../../stdlib/modules/net/net.rv) links the implementation to the native runtime.
 Both native SDKs include socket lifetimes and WebSockets. The full SDK
 adds TLS from `net_tls.rv` and SQL Server's TDS framing from `net_tds.rv`.
@@ -30,5 +37,6 @@ adds TLS from `net_tls.rv` and SQL Server's TDS framing from `net_tds.rv`.
 Run from the repository root after building stage 2.
 
 ```sh
+python3 tools/contracts.py stdlib.cert_policy stdlib.certificate_checks --stage 2
 python3 tools/contracts.py stdlib.net stdlib.net_lifetime stdlib.net_tds stdlib.tls_io stdlib.tls_material stdlib.tls_provider stdlib.websocket --stage 2
 ```

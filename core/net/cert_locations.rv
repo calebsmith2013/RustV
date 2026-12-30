@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Scope of a direct CRL with an issuingDistributionPoint extension.
+copy struct _CrlScope(_Der names, bool users, bool authorities);
+
+// The implicit name choices here must be fullName. Relative names
+// cannot be compared as standalone distribution point URIs.
+fn _crl_names(_Der point, fn(int) -> int read) -> result<_Der,_CertError> {
+    let names = _der_one(point.body,point.end,0,read)?;
+    if names.tag!=160 { return err(_CertError::Point); }
+    let mut pos = names.body;
+    while pos<names.end {
+        let name = _cert_name(pos,names.end,read)?;
+        pos=name.end;
+    }
+    ok(names)
+}
+
+// Accept explicit false but reject repeated fields and unsupported
+// partitions, including indirect CRLs and reason subsets.
+fn _crl_scope(_Der value, fn(int) -> int read) -> result<_CrlScope,_CertError> {
+    if value.tag==0 { return ok(_CrlScope(_der_absent(),false,false)); }
+    let seq = _der_one(value.body,value.end,48,read)?;
+    let mut pos = seq.body;
+    let mut names = _der_absent();
+    let mut users = false;
+    let mut authorities = false;
+    let mut seen = 0;
+    while pos<seq.end {
+        let field = _der_take(pos,seq.end,0,read)?;
+        pos=field.end;
+        let tag = field.tag;
+        if tag!=160 && (tag<129 || tag>133) { return err(_CertError::BadDer); }
+        let bit = 1<<(tag&31);
+        if (seen&bit)!=0 { return err(_CertError::Duplicate); }
+        seen=seen|bit;
+        if tag==160 {
+            names=_crl_names(field,read)?;
+            continue;
+        }
+        if tag==131 { return err(_CertError::Partition); }
+        if field.end-field.body!=1 { return err(_CertError::BadDer); }
+        let flag = read(field.body);
+        if flag==0 { continue; }
+        if flag!=255 { return err(_CertError::BadDer); }
+        match tag {
+            129 { users=true; }
+            130 { authorities=true; }
+            132 { return err(_CertError::Indirect); }
+            _ { return err(_CertError::Extensions); }
+        }
+    }
+    if names.tag==0 { return err(_CertError::Point); }
+    if users && authorities { return err(_CertError::Extensions); }
+    ok(_CrlScope(names,users,authorities))
+}
+
+// A certificate distribution point can select a direct list only when
+// it has neither a reasons partition nor a separate CRL issuer.
+fn _crl_intersects(_Der entry, _Der scope, fn(int) -> int read, fn(int) -> int crl,
+                   mut fn() -> bool charge) -> result<bool,_CertError> {
+    let point = _der_one(entry.body,entry.end,160,read)?;
+    let names = _crl_names(point,read)?;
+    let mut pos = names.body;
+    while pos<names.end {
+        let item = _cert_name(pos,names.end,read)?;
+        pos=item.end;
+        if item.tag!=134 { continue; }
+        let mut at = scope.body;
+        while at<scope.end {
+            if !charge() { return err(_CertError::Budget); }
+            let url = _cert_name(at,scope.end,crl)?;
+            at=url.end;
+            if url.tag==134 && _der_equal(item,url,read,crl) { return ok(true); }
+        }
+    }
+    ok(false)
+}
+
+// Call only after matching issuer names. Missing points impose no
+// additional restriction on the certificate's use of a direct CRL.
+fn _crl_covers(_CrlScope scope, bool leaf, _Der points, fn(int) -> int read,
+               fn(int) -> int crl, mut fn() -> bool charge) -> result<bool,_CertError> {
+    if (leaf && scope.authorities) || (!leaf && scope.users) { return ok(false); }
+    if scope.names.tag==0 || points.tag==0 { return ok(true); }
+    let mut pos = points.body;
+    while pos<points.end {
+        match _der_take(pos,points.end,48,read) {
+            err(_) { return ok(false); }
+            ok(entry) {
+                pos=entry.end;
+                match _crl_intersects(entry,scope.names,read,crl,charge) {
+                    ok(found) { if found { return ok(true); } }
+                    err(_CertError::Budget) { return err(_CertError::Budget); }
+                    err(_) {}
+                }
+            }
+        }
+    }
+    ok(false)
+}

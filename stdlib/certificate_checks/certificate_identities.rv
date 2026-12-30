@@ -1,0 +1,110 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{contents,entire,reader,policy,EndEntityCert,Error,InvalidNameContext,
+            IpAddr,RequiredEkuNotFoundContext,ServerName};
+
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub struct KeyUsage {
+    pub(super) id:&'static [u8],
+    pub(super) mandatory:bool,
+}
+impl KeyUsage {
+    pub const SERVER_AUTH_REPR: &'static [usize] = &[1,3,6,1,5,5,7,3,1];
+    pub const CLIENT_AUTH_REPR: &'static [usize] = &[1,3,6,1,5,5,7,3,2];
+
+    // id-kp-serverAuth in RFC 5280.
+    pub const fn server_auth() -> Self { Self::required_if_present(&[43,6,1,5,5,7,3,1]) }
+
+    // id-kp-clientAuth in RFC 5280.
+    pub const fn client_auth() -> Self { Self::required_if_present(&[43,6,1,5,5,7,3,2]) }
+
+    // Require an explicit purpose, even when there is no EKU extension.
+    pub const fn required(&'static [u8] id) -> Self { Self{id,mandatory:true} }
+
+    // An absent extension imposes no additional purpose restriction.
+    pub const fn required_if_present(&'static [u8] id) -> Self { Self{id,mandatory:false} }
+
+    // Decode arcs only for the human-readable TLS diagnostic.
+    pub fn oid_values(&self) -> impl Iterator<Item=usize> {
+        policy::rv__cert_oid_words(entire(self.id),reader(self.id)).into_vec().into_iter().map(|v|v as usize)
+    }
+
+    // Attach the required and presented purposes to the failure.
+    pub(super) fn mismatch(self,super::Cert<'_> cert) -> Error {
+        let ids=cert.fields.p_extensions.p_purposes;
+        let Ok(values)=policy::rv__cert_purposes(ids,reader(cert.data)) else {return Error::BadDer};
+        let present=values.into_vec().into_iter()
+            .map(|row|row.into_vec().into_iter().map(|n|n as usize).collect()).collect();
+        Error::RequiredEkuNotFoundContext(RequiredEkuNotFoundContext{required:self,present})
+    }
+}
+
+// This list is for diagnostics only. Never match the formatted strings.
+fn presented(&EndEntityCert<'_> cert) -> Vec<String> {
+    let names=cert.fields.p_extensions.p_names;
+    let mut at=names.p_body;
+    let mut seen=Vec::new();
+    while at<names.p_end {
+        let Ok(item)=policy::rv__cert_name(at,names.p_end,reader(cert.data)) else {break};
+        let value=contents(cert.data,item);
+        seen.push(match item.p_tag {
+            130 => format!("DnsName({:?})",String::from_utf8_lossy(value)),
+            134 => format!("UniformResourceIdentifier({:?})",String::from_utf8_lossy(value)),
+            135 if value.len()==4 => format!("IpAddress({})",std::net::Ipv4Addr::new(value[0],value[1],value[2],value[3])),
+            135 if value.len()==16 => format!("IpAddress({})",std::net::Ipv6Addr::from(<[u8;16]>::try_from(value).unwrap())),
+            164 => "DirectoryName".to_owned(),
+            tag => format!("Unsupported({})",tag&31),
+        });
+        at=item.p_end;
+    }
+    seen
+}
+
+impl EndEntityCert<'_> {
+    // Preserve the reference type. An IP literal and a DNS name with the
+    // same displayed spelling select different GeneralName alternatives.
+    pub fn verify_is_valid_for_subject_name(&self,&ServerName<'_> expected) -> Result<(),Error> {
+        let (address,value):(bool,&[u8])=match expected {
+            ServerName::DnsName(host) => (false,host.as_ref().as_bytes()),
+            ServerName::IpAddress(IpAddr::V4(ip)) => (true,ip.as_ref()),
+            ServerName::IpAddress(IpAddr::V6(ip)) => (true,ip.as_ref()),
+            _ => return Err(Error::UnsupportedNameType),
+        };
+        if policy::rv__cert_identity(self.fields.p_extensions.p_names,address,value.len() as u64,
+                                      reader(self.data),reader(value)).map_err(super::failure)? {
+            Ok(())
+        } else {
+            Err(Error::CertNotValidForName(InvalidNameContext{expected:expected.to_owned(),presented:presented(self)}))
+        }
+    }
+}
+
+impl<'a> super::Cert<'a> {
+    // A malformed name cannot prevent iteration from terminating.
+    fn alternative(&self,u64 tag) -> impl Iterator<Item=&'a str> {
+        let names=self.fields.p_extensions.p_names;
+        let data=self.data;
+        let mut at=names.p_body;
+        std::iter::from_fn(move ||{
+            while at<names.p_end {
+                let Ok(item)=policy::rv__cert_name(at,names.p_end,reader(data)) else {
+                    at=names.p_end;
+                    return None;
+                };
+                at=item.p_end;
+                if item.p_tag!=tag {continue;}
+                let Ok(value)=std::str::from_utf8(contents(data,item)) else {continue;};
+                if tag==130 && pki_types::DnsName::try_from(value).is_err() &&
+                   !policy::rv__cert_dns(item,false,false,reader(data)) {continue;}
+                return Some(value);
+            }
+            None
+        })
+    }
+
+    // Include valid wildcard identities for display and inspection.
+    pub fn valid_dns_names(&self) -> impl Iterator<Item=&'a str> { self.alternative(130) }
+
+    // URIs are reported separately and cannot act as a DNS identity.
+    pub fn valid_uri_names(&self) -> impl Iterator<Item=&'a str> { self.alternative(134) }
+}

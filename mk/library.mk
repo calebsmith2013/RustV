@@ -389,6 +389,10 @@ build/serde_derive.rs: stdlib/record_macros/lib.rv
 PACKAGE_ADAPTERS += build/serde_derive.rs
 build/untrusted.rs: stdlib/byte_input/lib.rv
 PACKAGE_ADAPTERS += build/untrusted.rs
+build/rustls-webpki.rs: stdlib/certificate_checks/lib.rv
+CERT_ADAPTERS := $(patsubst stdlib/certificate_checks/%.rv,build/%.rs,$(wildcard stdlib/certificate_checks/certificate_*.rv))
+$(CERT_ADAPTERS): build/%.rs: stdlib/certificate_checks/%.rv
+PACKAGE_ADAPTERS += build/rustls-webpki.rs $(CERT_ADAPTERS)
 build/aws-lc-rs.rs: stdlib/tls_provider/lib.rv
 TLS_PROVIDER := $(patsubst stdlib/tls_provider/%.rv,build/%.rs,$(wildcard stdlib/tls_provider/provider_*.rv))
 $(TLS_PROVIDER): build/%.rs: stdlib/tls_provider/%.rv
@@ -581,6 +585,10 @@ NATIVE_ADAPTERS += $(PACKAGE_ADAPTERS) $(PACKAGE_TESTS) build/socket_pair_tests.
 NATIVE_ADAPTERS += build/compression_host.rs build/gzip_memory.rs
 $(NATIVE_ADAPTERS): build/rustv-native $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-native $(filter %.rv,$^),,,stdout)
+
+CERT_POLICY := core/time/civil_calendar.rv $(sort $(wildcard core/net/cert_*.rv))
+build/cert_policy.rs: $(CERT_POLICY) core/net/distrusted_spki.bin build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(CERT_POLICY))
 
 build/tls_material.rs: core/net/tls_material.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
@@ -829,6 +837,7 @@ SDK_SUPPORT += build/record_signatures.rs build/record_limits.rs
 SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/pin_fields.rs build/record_derive.rs build/identifier_ranges.rs build/async_entry.rs build/buffer_window.rs build/float_digits.rs build/json_host_scan.rs
 SDK_SUPPORT += build/pki_names.rs build/pki_pem.rs
 SDK_INPUTS += build/sqlite3.c
+SDK_SUPPORT += build/cert_policy.rs
 SDK_SUPPORT += build/tls_material.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/texture_pixels.rs build/texture_png.rs build/glb_reader.rs build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \

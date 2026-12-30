@@ -233,6 +233,14 @@ with tempfile.TemporaryDirectory() as td:
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)
+    assert resolved == {"rustls"}, resolved
+    assert not list((ROOT / "stdlib/vendor").glob("rustls-webpki-*.crate"))
+    assert not list((ROOT / "stdlib/vendor").glob("ring-*.crate"))
+    assert hashlib.sha256((ROOT / "core/net/distrusted_spki.bin").read_bytes()).hexdigest() == (
+        "01a77d8ee9870014e3ff2403f808c85870ce2cb1daf7c5daa37fac6ccd04f1c3")
+    license_text = (ROOT / "CREDITS.md").read_bytes().split(b"~~~text\n", 1)[1].split(b"~~~", 1)[0]
+    assert hashlib.sha256(license_text).hexdigest() == (
+        "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a")
     assert "aws-lc-rs" not in resolved
     assert not (ROOT / "stdlib/vendor/aws-lc-rs-1.20.0.crate").exists()
     assert resolved.isdisjoint({"aws-lc-sys", "dunce", "cmake", "jobserver", "pkg-config", "r-efi"})
@@ -380,6 +388,9 @@ with tempfile.TemporaryDirectory() as td:
         assert Path(hosted["manifest_path"]) == ROOT / "stdlib/shared_runtime/Cargo.toml"
         assert "aws-lc-rs" not in dependencies["direct"]
         assert {"itoa", "serde", "serde_json"}.isdisjoint(dependencies["direct"])
+        assert set(dependencies["resolved"]) == {"rustls"}
+        verifier_package, = (p for p in graph["packages"] if p["name"] == "rustls-webpki")
+        assert Path(verifier_package["manifest_path"]) == ROOT / "stdlib/certificate_checks/Cargo.toml"
         assert "aws-lc-rs" not in dependencies["resolved"]
         provider, = (p for p in graph["packages"] if p["name"] == "aws-lc-rs")
         assert Path(provider["manifest_path"]) == ROOT / "stdlib/tls_provider/Cargo.toml"

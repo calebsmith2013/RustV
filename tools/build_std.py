@@ -101,6 +101,7 @@ binding_paths = {path: name for name, path in bindings.items()}
 local_sources = {name.replace("-", "_"): root / sdk_packages.PACKAGE_SUPPORT[name]
                for name in ("aws-lc-rs", "rustls-pki-types", "untrusted", "zeroize", "subtle", "once_cell",
                             "itoa", "memchr", "zmij", "serde", "serde_core", "serde_json")}
+local_sources["webpki"] = root / sdk_packages.PACKAGE_SUPPORT["rustls-webpki"]
 local_sources["bytes"] = root / sdk_packages.PACKAGE_SUPPORT["pkg_bytes"]
 local_sources["tokio"] = root / sdk_packages.PACKAGE_SUPPORT["tokio"]
 local_sources["tokio_macros"] = root / sdk_packages.PACKAGE_SUPPORT["tokio-macros"]

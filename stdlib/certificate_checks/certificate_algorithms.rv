@@ -1,0 +1,77 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use ::aws_lc_rs::signature as provider;
+use pki_types::{alg_id::*,AlgorithmIdentifier,InvalidSignature,SignatureVerificationAlgorithm};
+
+#[derive(Debug)]
+struct Algorithm(AlgorithmIdentifier,AlgorithmIdentifier,&'static dyn provider::VerificationAlgorithm);
+impl SignatureVerificationAlgorithm for Algorithm {
+    // Supply only the public key bits, message and signature to AWS-LC.
+    fn verify_signature(&self,&[u8] key,&[u8] message,&[u8] signature) -> Result<(),InvalidSignature> {
+        provider::UnparsedPublicKey::new(self.2,key).verify(message,signature).map_err(|_| InvalidSignature)
+    }
+
+    // Match the entire key profile, including the named curve when present.
+    fn public_key_alg_id(&self) -> AlgorithmIdentifier { self.0 }
+
+    // TLS signatures name a digest and scheme independently of the key.
+    fn signature_alg_id(&self) -> AlgorithmIdentifier { self.1 }
+}
+
+// RFC 4055 §5 permits accepting PKCS#1 identifiers without a NULL parameter.
+const ABSENT_256: AlgorithmIdentifier = AlgorithmIdentifier::from_slice(&[
+    6,9,42,134,72,134,247,13,1,1,11,
+]);
+const ABSENT_384: AlgorithmIdentifier = AlgorithmIdentifier::from_slice(&[
+    6,9,42,134,72,134,247,13,1,1,12,
+]);
+const ABSENT_512: AlgorithmIdentifier = AlgorithmIdentifier::from_slice(&[
+    6,9,42,134,72,134,247,13,1,1,13,
+]);
+
+pub static ECDSA_P256_SHA256: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(ECDSA_P256,ECDSA_SHA256,&provider::ECDSA_P256_SHA256_ASN1);
+pub static ECDSA_P256_SHA384: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(ECDSA_P256,ECDSA_SHA384,&provider::ECDSA_P256_SHA384_ASN1);
+pub static ECDSA_P256_SHA512: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(ECDSA_P256,ECDSA_SHA512,&provider::ECDSA_P256_SHA512_ASN1);
+pub static ECDSA_P384_SHA256: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(ECDSA_P384,ECDSA_SHA256,&provider::ECDSA_P384_SHA256_ASN1);
+pub static ECDSA_P384_SHA384: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(ECDSA_P384,ECDSA_SHA384,&provider::ECDSA_P384_SHA384_ASN1);
+pub static ECDSA_P384_SHA512: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(ECDSA_P384,ECDSA_SHA512,&provider::ECDSA_P384_SHA512_ASN1);
+pub static ECDSA_P521_SHA256: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(ECDSA_P521,ECDSA_SHA256,&provider::ECDSA_P521_SHA256_ASN1);
+pub static ECDSA_P521_SHA384: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(ECDSA_P521,ECDSA_SHA384,&provider::ECDSA_P521_SHA384_ASN1);
+pub static ECDSA_P521_SHA512: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(ECDSA_P521,ECDSA_SHA512,&provider::ECDSA_P521_SHA512_ASN1);
+pub static RSA_PKCS1_2048_8192_SHA256: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(RSA_ENCRYPTION,RSA_PKCS1_SHA256,&provider::RSA_PKCS1_2048_8192_SHA256);
+pub static RSA_PKCS1_2048_8192_SHA256_ABSENT_PARAMS: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(RSA_ENCRYPTION,ABSENT_256,&provider::RSA_PKCS1_2048_8192_SHA256);
+pub static RSA_PSS_2048_8192_SHA256_LEGACY_KEY: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(RSA_ENCRYPTION,RSA_PSS_SHA256,&provider::RSA_PSS_2048_8192_SHA256);
+pub static RSA_PKCS1_2048_8192_SHA384: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(RSA_ENCRYPTION,RSA_PKCS1_SHA384,&provider::RSA_PKCS1_2048_8192_SHA384);
+pub static RSA_PKCS1_2048_8192_SHA384_ABSENT_PARAMS: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(RSA_ENCRYPTION,ABSENT_384,&provider::RSA_PKCS1_2048_8192_SHA384);
+pub static RSA_PSS_2048_8192_SHA384_LEGACY_KEY: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(RSA_ENCRYPTION,RSA_PSS_SHA384,&provider::RSA_PSS_2048_8192_SHA384);
+pub static RSA_PKCS1_2048_8192_SHA512: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(RSA_ENCRYPTION,RSA_PKCS1_SHA512,&provider::RSA_PKCS1_2048_8192_SHA512);
+pub static RSA_PKCS1_2048_8192_SHA512_ABSENT_PARAMS: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(RSA_ENCRYPTION,ABSENT_512,&provider::RSA_PKCS1_2048_8192_SHA512);
+pub static RSA_PSS_2048_8192_SHA512_LEGACY_KEY: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(RSA_ENCRYPTION,RSA_PSS_SHA512,&provider::RSA_PSS_2048_8192_SHA512);
+pub static RSA_PKCS1_3072_8192_SHA384: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(RSA_ENCRYPTION,RSA_PKCS1_SHA384,&provider::RSA_PKCS1_3072_8192_SHA384);
+pub static ED25519: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(pki_types::alg_id::ED25519,pki_types::alg_id::ED25519,&provider::ED25519);
+pub static ML_DSA_44: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(pki_types::alg_id::ML_DSA_44,pki_types::alg_id::ML_DSA_44,&provider::ML_DSA_44);
+pub static ML_DSA_65: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(pki_types::alg_id::ML_DSA_65,pki_types::alg_id::ML_DSA_65,&provider::ML_DSA_65);
+pub static ML_DSA_87: &dyn SignatureVerificationAlgorithm =
+    &Algorithm(pki_types::alg_id::ML_DSA_87,pki_types::alg_id::ML_DSA_87,&provider::ML_DSA_87);

@@ -298,6 +298,13 @@ def source_inputs():
                 prefix = [ROOT / "core/system/native_tools.rv"] if name == "aws_lc_build" else []
                 assert sources == [*prefix, ROOT / f"core/system/{name}.rv"]
                 assert options == ("emit-sync", "--inline")
+            if name == "cert_policy":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/time/civil_calendar.rv", *sorted((ROOT / "core/net").glob("cert_*.rv"))]
+            if name == "rustls-webpki" or name.startswith("certificate_"):
+                assert options == ("project", "lower")
+                stem = "lib" if name == "rustls-webpki" else name
+                assert sources == [ROOT / f"stdlib/certificate_checks/{stem}.rv"]
             if name == "tls_material":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/net/tls_material.rv"]
@@ -385,6 +392,8 @@ def source_inputs():
                 "shared_runtime", "shared_task", "shared_budget", "shared_time", "shared_sync",
                 "shared_io", "shared_fs", "shared_select"} <= generated
         assert {"rustv_git", "git_build", "rustv_git_build"} <= generated
+        assert {"cert_policy", "rustls-webpki", "certificate_algorithms", "certificate_paths"} <= generated
+        assert {p.stem for p in (ROOT / "stdlib/certificate_checks").glob("certificate_*.rv")} <= generated
         assert {"tls_material", "aws-lc-rs", "provider_digest", "provider_agreement", "provider_signature"} <= generated
         assert {p.stem for p in (ROOT / "stdlib/tls_provider").glob("provider_*.rv")} <= generated
         assert {"aws-lc-sys", "aws-lc-sys_build", "aws_lc_build", "aws_lc_errors"} <= generated

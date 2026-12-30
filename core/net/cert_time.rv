@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Certificate and CRL dates use integral UTC seconds (RFC 5280 §4.1.2.5).
+
+// Read a checked pair inside an already length-checked string.
+fn _cert_pair(int at, fn(int) -> int read) -> result<int,_CertError> {
+    let tens = read(at);
+    let units = read(at+1);
+    if tens<48 || tens>57 || units<48 || units>57 { return err(_CertError::BadTime); }
+    ok((tens-48)*10+units-48)
+}
+
+// UTCTime maps 50..99 to 1950..1999. GeneralizedTime supplies its century.
+// UnixTime cannot represent dates before the epoch.
+fn _cert_time(_Der item, fn(int) -> int read) -> result<int,_CertError> {
+    let size = item.end-item.body;
+    let short = item.tag==23 && size==13;
+    if !short && (item.tag!=24 || size!=15) { return err(_CertError::BadTime); }
+    if read(item.end-1)!=90 { return err(_CertError::BadTime); }
+    let base = item.end-13;
+    let low = _cert_pair(base,read)?;
+    let century = if short {
+        if low>=50 { 19 } else { 20 }
+    } else { _cert_pair(item.body,read)? };
+    let year = century*100+low;
+    let month = _cert_pair(base+2,read)?;
+    let day = _cert_pair(base+4,read)?;
+    let hour = _cert_pair(base+6,read)?;
+    let minute = _cert_pair(base+8,read)?;
+    let second = _cert_pair(base+10,read)?;
+    if year<1970 || hour>=24 || minute>=60 || second>=60 { return err(_CertError::BadTime); }
+    let days = option_ok_or(_day_number(year,month,day),_CertError::BadTime)?;
+    ok((days-_year_start(1970))*86400+hour*3600+minute*60+second)
+}
+
+// Both endpoints of the validity interval are inclusive.
+fn _cert_period(_Der validity, int now, fn(int) -> int read) -> result<unit,_CertError> {
+    let start = _der_take(validity.body,validity.end,0,read)?;
+    let finish = _der_one(start.end,validity.end,0,read)?;
+    let first = _cert_time(start,read)?;
+    let last = _cert_time(finish,read)?;
+    if first>last { return err(_CertError::InvalidPeriod); }
+    if now<first { return err(_CertError::Future(first)); }
+    if now>last { return err(_CertError::Expired(last)); }
+    ok(())
+}

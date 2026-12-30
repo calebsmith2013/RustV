@@ -1,0 +1,72 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{contents,encoded,reader,failure,policy,Error,SignatureVerificationAlgorithm,
+            SubjectPublicKeyInfoDer,UnsupportedSignatureAlgorithmContext as Algorithms,
+            UnsupportedSignatureAlgorithmForPublicKeyContext as WrongKey};
+use policy::{rv__CertSigned as Signed,rv__Profile as Choice};
+
+// Retain only the algorithm and key fields from a checked SPKI value.
+fn public_key(&[u8] spki) -> Result<(&[u8],&[u8]),Error> {
+    let (id,public)=policy::rv__cert_spki(0,spki.len() as u64,reader(spki)).map_err(failure)?;
+    Ok((contents(spki,id),contents(spki,public)))
+}
+
+// rustls uses this precise error to try another key type in TLS 1.2.
+fn incompatible(&[u8] scheme,&[u8] key_id) -> Error {
+    Error::UnsupportedSignatureAlgorithmForPublicKeyContext(WrongKey{
+        signature_algorithm_id:scheme.to_vec(),public_key_algorithm_id:key_id.to_vec(),
+    })
+}
+
+// Record the encoded signature identifier for TLS error reporting.
+pub(super) fn handshake(&[u8] spki,&dyn SignatureVerificationAlgorithm profile,
+                        &[u8] message,&[u8] signature) -> Result<(),Error> {
+    let (kind,bits)=public_key(spki)?;
+    if profile.public_key_alg_id().as_ref()!=kind {
+        return Err(incompatible(profile.signature_alg_id().as_ref(),kind));
+    }
+    profile.verify_signature(bits,message,signature).map_err(|_|Error::InvalidSignatureForPublicKey)
+}
+
+// A certificate and a CRL both sign the complete original TBS element.
+// Use the caller's provider list and charge even unsuccessful attempts.
+pub(super) fn verify(&[&dyn SignatureVerificationAlgorithm] allowed,&[u8] issuer,
+                     &[u8] source,Signed signed,&mut usize remaining) -> Result<(),Error> {
+    *remaining=remaining.checked_sub(1).ok_or(Error::MaximumSignatureChecksExceeded)?;
+    let (kind,bits)=public_key(issuer)?;
+    let scheme=contents(source,signed.p_algorithm);
+    let profile=match policy::rv__cert_algorithm(allowed.len() as u64,
+        |i|allowed[i as usize].signature_alg_id().as_ref()==scheme,
+        |i|allowed[i as usize].public_key_alg_id().as_ref()==kind) {
+        Choice::v_Selected(i)=>allowed[i as usize],
+        Choice::v_WrongKey=>return Err(incompatible(scheme,kind)),
+        Choice::v_Unsupported=>return Err(Error::UnsupportedSignatureAlgorithmContext(Algorithms{
+            signature_algorithm_id:scheme.to_vec(),
+            supported_algorithms:allowed.iter().map(|a|a.signature_alg_id()).collect(),
+        })),
+    };
+    profile.verify_signature(bits,encoded(source,signed.p_tbs),contents(source,signed.p_signature))
+        .map_err(|_|Error::InvalidSignatureForPublicKey)
+}
+
+#[derive(Debug)]
+pub struct RawPublicKeyEntity<'a>(&'a [u8]);
+impl<'a> TryFrom<&'a SubjectPublicKeyInfoDer<'a>> for RawPublicKeyEntity<'a> {
+    type Error=Error;
+
+    // An RFC 7250 public key has an outer SEQUENCE and no certificate.
+    fn try_from(&'a SubjectPublicKeyInfoDer<'a> input) -> Result<Self,Error> {
+        let bytes=input.as_ref();
+        let outer=policy::rv__der_one(0,bytes.len() as u64,48,reader(bytes)).map_err(failure)?;
+        let value=contents(bytes,outer);
+        public_key(value)?;
+        Ok(Self(value))
+    }
+}
+impl RawPublicKeyEntity<'_> {
+    // Use the same key compatibility and verification checks as a certificate.
+    pub fn verify_signature(&self,&dyn SignatureVerificationAlgorithm profile,
+                            &[u8] message,&[u8] signature) -> Result<(),Error> {
+        handshake(self.0,profile,message,signature)
+    }
+}

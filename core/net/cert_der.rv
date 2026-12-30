@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 5280 uses DER. Keep every location relative to the original input
+// so the provider can verify the exact signed bytes without reencoding.
+copy struct _Der(int tag, int start, int body, int end);
+
+eq enum _CertError {
+    BadDer, BadTime, Version, AlgorithmMismatch, Duplicate, Critical,
+    InvalidPeriod, Future(int), Expired(int), IsAuthority, NotAuthority,
+    PathLength, WrongUsage, BadName, BadMask, Constraint, Budget, Distrusted, EmptyUsage,
+    CrlVersion, CrlNumber, CrlSerial, Delta, Indirect, Reason, Partition, Point,
+    Extensions, Signer, MissingUpdate,
+}
+
+// An absent optional field cannot be confused with a present empty one.
+fn _der_absent() -> _Der { _Der(0,0,0,0) }
+
+// Check against the parent before every access. Only single-octet tags
+// occur in this profile. Reserve the longer lengths for CRL containers.
+fn _der_read(int at, int end, int expected, int limit, fn(int) -> int read)
+        -> result<_Der,_CertError> {
+    if at>end || end-at<2 { return err(_CertError::BadDer); }
+    let tag = read(at);
+    if tag==0 || tag>255 || (tag&31)==31 || (expected!=0 && tag!=expected) {
+        return err(_CertError::BadDer);
+    }
+    let mut body = at+2;
+    let mut size = read(at+1);
+    if size>=128 {
+        if size==128 || size>132 || size-128>end-body || read(body)==0 {
+            return err(_CertError::BadDer);
+        }
+        let last = body+(size-128);
+        size=0;
+        while body<last {
+            let c = read(body);
+            if c>255 { return err(_CertError::BadDer); }
+            size=(size<<8)|c;
+            body+=1;
+        }
+        if size<128 { return err(_CertError::BadDer); }
+    }
+    if size>=limit || size>end-body { return err(_CertError::BadDer); }
+    ok(_Der(tag,at,body,body+size))
+}
+
+// The TLS verifier limits ordinary DER values to less than 65,535 octets.
+fn _der_take(int at, int end, int tag, fn(int) -> int read) -> result<_Der,_CertError> {
+    _der_read(at,end,tag,65535,read)
+}
+
+// Refuse any suffix after a field that owns its entire enclosing value.
+fn _der_one(int at, int end, int tag, fn(int) -> int read) -> result<_Der,_CertError> {
+    let item = _der_take(at,end,tag,read)?;
+    if item.end!=end { return err(_CertError::BadDer); }
+    ok(item)
+}
+
+// Compare two public values, with independent readers for issuer checks.
+fn _der_equal(_Der a, _Der b, fn(int) -> int left, fn(int) -> int right) -> bool {
+    let n = a.end-a.body;
+    if n!=b.end-b.body { return false; }
+    for i in 0..n {
+        if left(a.body+i)!=right(b.body+i) { return false; }
+    }
+    true
+}
+
+// Only whole octets are legal for SPKI keys and certificate signatures.
+fn _der_bits(int at, int end, fn(int) -> int read) -> result<_Der,_CertError> {
+    let bits = _der_one(at,end,3,read)?;
+    if bits.body==end || read(bits.body)!=0 { return err(_CertError::BadDer); }
+    ok(_Der(3,at,bits.body+1,end))
+}
+
+// Read a DEFAULT FALSE value, retaining compatibility with explicit false.
+fn _der_flag(int at, int end, fn(int) -> int read) -> result<(bool,int),_CertError> {
+    if at>=end || read(at)!=1 { return ok((false,at)); }
+    let item = _der_take(at,end,1,read)?;
+    if item.end-item.body!=1 { return err(_CertError::BadDer); }
+    let c = read(item.body);
+    if c!=0 && c!=255 { return err(_CertError::BadDer); }
+    ok((c==255,item.end))
+}
+
+// An OID must contain complete, minimally encoded base-128 components.
+fn _der_oid(int at, int end, fn(int) -> int read) -> result<_Der,_CertError> {
+    let oid = _der_take(at,end,6,read)?;
+    let mut head = true;
+    for i in oid.body..oid.end {
+        let c = read(i);
+        if head && c==128 { return err(_CertError::BadDer); }
+        head=c<128;
+    }
+    if !head || oid.body==oid.end { return err(_CertError::BadDer); }
+    ok(oid)
+}
+
+// One DER SEQUENCE around the signature algorithm and public key bits.
+fn _cert_spki(int at, int end, fn(int) -> int read) -> result<(_Der,_Der),_CertError> {
+    let alg = _der_take(at,end,48,read)?;
+    let key = _der_bits(alg.end,end,read)?;
+    ok((alg,key))
+}
+
+// A TrustAnchor stores only the contents of the SPKI sequence.
+fn _der_prefix(int size) -> list<int> {
+    if size<128 { return [48,size]; }
+    let mut width = 1;
+    let mut value = size;
+    while value>255 { value=value>>8; width+=1; }
+    let mut header = [48,128+width];
+    while width>0 {
+        width-=1;
+        push(header,(size>>(width*8))&255);
+    }
+    header
+}

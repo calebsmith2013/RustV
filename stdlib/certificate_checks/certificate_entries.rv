@@ -1,0 +1,68 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{contents,errors::instant,failure,policy,reader,Error,UnixTime};
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+#[repr(u8)]
+pub enum RevocationReason {
+    Unspecified=0,KeyCompromise=1,CaCompromise=2,AffiliationChanged=3,
+    Superseded=4,CessationOfOperation=5,CertificateHold=6,RemoveFromCrl=8,
+    PrivilegeWithdrawn=9,AaCompromise=10,
+}
+impl TryFrom<u8> for RevocationReason {
+    type Error=Error;
+
+    // Reason 7 is unassigned. Keep the gap in the public enumeration.
+    fn try_from(u8 code) -> Result<Self,Error> {
+        use RevocationReason::*;
+        Ok(match code {
+            0=>Unspecified,1=>KeyCompromise,2=>CaCompromise,3=>AffiliationChanged,
+            4=>Superseded,5=>CessationOfOperation,6=>CertificateHold,8=>RemoveFromCrl,
+            9=>PrivilegeWithdrawn,10=>AaCompromise,
+            _=>return Err(Error::UnsupportedRevocationReason),
+        })
+    }
+}
+
+#[derive(Clone,Copy,Debug)]
+pub struct BorrowedRevokedCert<'a> {
+    pub serial_number:&'a [u8],
+    pub revocation_date:UnixTime,
+    pub reason_code:Option<RevocationReason>,
+    pub invalidity_date:Option<UnixTime>,
+}
+
+// Borrow the original serial and convert dates only at the boundary.
+pub(super) fn entry(&[u8] data,policy::rv__Revoked item) -> Result<BorrowedRevokedCert<'_>,Error> {
+    Ok(BorrowedRevokedCert{
+        serial_number:contents(data,item.p_serial),
+        revocation_date:instant(item.p_date),
+        reason_code:item.p_reason.map(|n|RevocationReason::try_from(n as u8)).transpose()?,
+        invalidity_date:item.p_invalid.map(instant),
+    })
+}
+
+pub struct RevokedEntries<'a> {
+    pub(super) data:&'a [u8],
+    pub(super) at:u64,
+    pub(super) end:u64,
+}
+impl<'a> Iterator for RevokedEntries<'a> {
+    type Item=Result<BorrowedRevokedCert<'a>,Error>;
+
+    // A malformed entry ends the iterator with an error, never clean EOF.
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.at==self.end {return None;}
+        let status=policy::rv__crl_entry(self.at,self.end,reader(self.data));
+        Some(match status {
+            Ok(row)=>{
+                self.at=row.p_end;
+                entry(self.data,row)
+            }
+            Err(why)=>{
+                self.at=self.end;
+                Err(failure(why))
+            }
+        })
+    }
+}

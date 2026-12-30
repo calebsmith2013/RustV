@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Apply each issuer's RFC 5280 name constraints to every subordinate.
+// A wildcard must fit entirely in a permitted subtree. Any overlap with
+// an excluded subtree disqualifies it.
+
+// Compare on DNS label boundaries. A leading dot excludes the base name.
+fn _cert_domain(_Der name, _Der base, bool exclude, fn(int) -> int read, fn(int) -> int rule)
+        -> result<bool,_CertError> {
+    if !_cert_dns(name,false,false,read) || !_cert_dns(base,true,false,rule) {
+        return err(_CertError::BadName);
+    }
+    let n = name.end-name.body;
+    let width = base.end-base.body;
+    if width==0 { return ok(true); }
+    let dot = rule(base.body)==46;
+    if n>=width {
+        let at = name.end-width;
+        if (dot || at==name.body || read(at-1)==46) &&
+           _cert_suffix(at,name.end,base.body,base.end,read,rule) { return ok(true); }
+    }
+    if !exclude || dot || read(name.body)!=42 { return ok(false); }
+    let mut start = base.body;
+    while start<base.end && rule(start)!=46 { start+=1; }
+    ok(_cert_suffix(name.body+1,name.end,start,base.end,read,rule))
+}
+
+// An address subtree contains the network followed by a contiguous mask.
+fn _cert_network(_Der name, _Der base, fn(int) -> int read, fn(int) -> int rule)
+        -> result<bool,_CertError> {
+    let n = name.end-name.body;
+    let width = base.end-base.body;
+    if n!=4 && n!=16 { return err(_CertError::BadDer); }
+    if width!=8 && width!=32 { return err(_CertError::BadMask); }
+    if width!=2*n { return ok(false); }
+    let mut tail = false;
+    let mut fits = true;
+    for i in 0..n {
+        let mask = rule(base.body+n+i);
+        let inv = 255^mask;
+        if (tail && mask!=0) || (inv&(inv+1))!=0 { return err(_CertError::BadMask); }
+        if mask!=255 { tail=true; }
+        if ((read(name.body+i)^rule(base.body+i))&mask)!=0 { fits=false; }
+    }
+    ok(fits)
+}
+
+// Only a permitted list containing this name form imposes a positive
+// requirement. Reject any same-form constraint we cannot evaluate.
+fn _cert_subtrees(_Der name, _Der trees, bool exclude, fn(int) -> int read,
+                  fn(int) -> int rule, mut fn() -> bool charge) -> result<unit,_CertError> {
+    let mut pos = trees.body;
+    let mut applicable = false;
+    let mut accepted = false;
+    while pos<trees.end {
+        if !charge() { return err(_CertError::Budget); }
+        let tree = _der_take(pos,trees.end,48,rule)?;
+        pos=tree.end;
+        let base = _cert_name(tree.body,tree.end,rule)?;
+        if base.end!=tree.end { return err(_CertError::BadDer); }
+        if base.tag!=name.tag { continue; }
+        applicable=true;
+        let fits = match name.tag {
+            130 { _cert_domain(name,base,exclude,read,rule)? }
+            135 { _cert_network(name,base,read,rule)? }
+            _ { return err(_CertError::Constraint); }
+        };
+        if fits {
+            if exclude { return err(_CertError::Constraint); }
+            accepted=true;
+        }
+    }
+    if applicable && !exclude && !accepted { return err(_CertError::Constraint); }
+    ok(())
+}
+
+// Parse the optional permitted and excluded fields in order. The subject
+// directory name is also subject to constraints, even with no SAN.
+fn _cert_restrict(_Der names, _Der bounds, fn(int) -> int read, fn(int) -> int rule,
+                  mut fn() -> bool charge) -> result<unit,_CertError> {
+    let mut pos = bounds.body;
+    let mut allow = _der_absent();
+    let mut deny = _der_absent();
+    if pos<bounds.end && rule(pos)==160 {
+        allow=_der_take(pos,bounds.end,160,rule)?;
+        pos=allow.end;
+    }
+    if pos<bounds.end {
+        deny=_der_one(pos,bounds.end,161,rule)?;
+    }
+    let mut at = names.body;
+    loop {
+        let directory = at==names.end;
+        let item = if directory { _Der(164,0,0,0) } else { _cert_name(at,names.end,read)? };
+        _cert_subtrees(item,allow,false,read,rule,charge)?;
+        _cert_subtrees(item,deny,true,read,rule,charge)?;
+        if directory { break; }
+        at=item.end;
+    }
+    ok(())
+}

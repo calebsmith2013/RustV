@@ -1,6 +1,10 @@
 # Preserve the upstream context and exact bytes of vendored source patches.
 tools/patches/*.patch -text -whitespace
 stdlib/vendor/*.crate binary
+core/net/distrusted_spki.bin binary
+CREDITS.md text eol=lf
+tests/contracts/stdlib/certs/*.der binary
+tests/contracts/stdlib/certs/*.sig binary
 stdlib/sqlite_driver/*.xz binary
 stdlib/git_driver/*.tar.xz binary
 # This upstream license is byte-for-byte part of the RustV-SDL source pin.

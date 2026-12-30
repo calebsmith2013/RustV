@@ -2,7 +2,7 @@
 # Keep independent engines and optional Serde dependencies out of
 # the default workspace build. The record profile selects the latter.
 exclude = ["lantern", "rustv-sdl", "integer_text", "byte_matches", "float_text", "json_host", "async_bytes", "async_macros", "identifier", "pin_projections", "record_macros", "record_api", "record_traits", "shared_runtime"]
-members = ["modules", "audio", "audio_device", "aws_lc_driver", "tls_provider", "byte_input", "pki_types", "secret_memory", "tls_compare", "once_value", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
+members = ["modules", "audio", "audio_device", "aws_lc_driver", "tls_provider", "certificate_checks", "byte_input", "pki_types", "secret_memory", "tls_compare", "once_value", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
 resolver = "2"
 
 [package]
@@ -43,8 +43,8 @@ contract-probes = []
 aws-lc-sys = { path = "aws_lc_driver" }
 # The TLS engine and certificate verifier use one provider interface.
 aws-lc-rs = { path = "tls_provider" }
-# The TLS verifier consumes the RustV reader through its borrowed interface.
-untrusted = { path = "byte_input" }
+# Resolve rustls certificate validation to the SDK's RustV implementation.
+rustls-webpki = { path = "certificate_checks" }
 # Keep certificate and key types shared across rustls and its verifier.
 rustls-pki-types = { path = "pki_types" }
 # Use a single byte-wiping trait across the TLS providers.

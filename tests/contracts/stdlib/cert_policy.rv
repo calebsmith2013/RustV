@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std bytes;
+
+// Canonical short and long lengths, including offsets near the address limit.
+fn test_cert_der() -> result<unit> {
+    trials(|n| {
+        let size = n%65535;
+        let header = _der_prefix(size);
+        let width = list_len(header);
+        let end = width+size;
+        test.equal(_der_one(0,end,48,|i| header[i]),ok(_Der(48,0,width,end)));
+        test.equal(_der_one(0,end+1,48,|i| header[i]),err(_CertError::BadDer));
+        test.equal(_der_one(0,draw(n,1)%end,48,|i| header[i]),err(_CertError::BadDer));
+        let max = 0xffffffffffffffff;
+        test.equal(_der_one(max-3,max,48,|i| if i==max-3 { 48 } else { 129 }),err(_CertError::BadDer));
+        for data in [hex"3080",hex"300100ff",hex"308100",hex"30817f",hex"30820080",hex"30850000000000"] {
+            test.equal(_der_one(0,bytes.len(data),48,|i| byte_at(data,i)),err(_CertError::BadDer));
+        }
+        for data in [hex"0600",hex"060181",hex"06028001"] {
+            test.equal(_der_oid(0,bytes.len(data),|i| byte_at(data,i)),err(_CertError::BadDer));
+        }
+        test.equal(_cert_algorithm(2,|i| i==1,|i| i==1),_Profile::Selected(1));
+        test.equal(_cert_algorithm(2,|i| i==1,|i| i==0),_Profile::WrongKey);
+        test.equal(_cert_algorithm(2,|i| i>1,|i| i==1),_Profile::Unsupported);
+        ok(())
+    })
+}
+
+// Only public certificates and signatures are embedded. Use a fixed
+// validation interval so the fixture never depends on the host clock.
+fn test_cert_profile() -> result<unit> {
+    trials(|n| {
+        let peer = embed_bytes("certs/peer.der");
+        let issuer = embed_bytes("certs/issuer.der");
+        let read = |i: int| byte_at(peer,i);
+        let ca = |i: int| byte_at(issuer,i);
+        let leaf = match _cert_parse(bytes.len(peer),false,read) {
+            ok(item) { item }
+            err(_) { return err("peer fields"); }
+        };
+        let parent = match _cert_parse(bytes.len(issuer),false,ca) {
+            ok(item) { item }
+            err(_) { return err("issuer fields"); }
+        };
+        if let ok(_) = _cert_parse(n%bytes.len(peer),false,read) { return err("short peer"); }
+        let eku = hex"2b06010505070301";
+        let key = |i: int| byte_at(eku,i);
+        let now = 1735689600+n%315532801;
+        test.equal(_cert_usage(leaf,0,now,false,8,read,key),ok(()));
+        test.equal(_cert_usage(parent,1,now,false,8,ca,key),ok(()));
+        test.equal(_cert_usage(parent,2,now,false,8,ca,key),err(_CertError::PathLength));
+        test.equal(_cert_usage(leaf,0,now,true,8,read,|_| 0),err(_CertError::WrongUsage));
+        test.equal(_cert_period(leaf.validity,1735689599,read),err(_CertError::Future(1735689600)));
+        test.equal(_cert_period(leaf.validity,2051222401,read),err(_CertError::Expired(2051222400)));
+        let ids = _cert_purposes(leaf.extensions.purposes,read);
+        test.equal(ids,ok([[1,3,6,1,5,5,7,3,1],[1,0,18013,5,1,2]]));
+        if let err(_) = _cert_spki(leaf.spki.body,leaf.spki.end,read) { return err("peer key"); }
+        let names = leaf.extensions.names;
+        let bounds = parent.extensions.constraints;
+        test.equal(_cert_restrict(names,bounds,read,ca,|| true),ok(()));
+        test.equal(_cert_restrict(names,bounds,read,ca,|| false),err(_CertError::Budget));
+        for (value,ip,valid) in [(b"eXample.test.",false,true),(b"a.example.test",false,true),
+                (b"a.b.example.test",false,false),(b"ignored.test",false,false),
+                (b"192.0.2.42",false,false),(hex"c000022a",true,true),(hex"c000022b",true,false)] {
+            test.equal(_cert_identity(names,ip,bytes.len(value),read,|i| byte_at(value,i)),ok(valid));
+        }
+        let wildcard = b"*.example.test";
+        let excluded = b"blocked.example.test";
+        test.equal(_cert_domain(_Der(130,0,0,14),_Der(130,0,0,20),true,
+                                |i| byte_at(wildcard,i),|i| byte_at(excluded,i)),ok(true));
+        let range = _sct_span(leaf.extensions.timestamps,read);
+        if let some(span) = range {
+            let start = span.body;
+            let id = _Der(4,start+3,start+3,start+35);
+            test.equal(_sct_item(start,span.end,read),some((start+50,some((id,42)))));
+            test.equal(_sct_item(start+50,span.end,read),some((span.end,none())));
+            test.equal(_sct_item(start,start+n%50,read),none());
+        } else { return err("timestamps"); }
+        ok(())
+    })
+}
+
+// A signed revocation applies only to a covered issuer and point.
+fn test_cert_revocations() -> result<unit> {
+    trials(|n| {
+        let file = embed_bytes("certs/revoked.der");
+        let der = embed_bytes("certs/peer.der");
+        let crl = |i: int| byte_at(file,i);
+        let read = |i: int| byte_at(der,i);
+        let leaf = match _cert_parse(bytes.len(der),false,read) {
+            ok(item) { item }
+            err(_) { return err("peer fields"); }
+        };
+        let meta = match _crl_read(bytes.len(file),crl) {
+            ok(item) { item }
+            err(_) { return err("revocation list"); }
+        };
+        if let ok(_) = _crl_read(n%bytes.len(file),crl) { return err("short list"); }
+        let mut serials = list<int>();
+        test.equal(_crl_index(meta.entries,crl,|item| {
+            push(serials,crl(item.serial.end-1));
+            test.equal(item.reason,some(4));
+            test.equal(item.invalid,some(1704067200));
+        }),ok(()));
+        test.equal(serials,[128]);
+        test.equal(meta.next_update,1893456000);
+        let points = leaf.extensions.distribution;
+        test.equal(_crl_covers(meta.scope,true,points,read,crl,|| true),ok(true));
+        test.equal(_crl_covers(meta.scope,false,points,read,crl,|| true),ok(false));
+        test.equal(_crl_covers(meta.scope,true,points,read,crl,|| false),err(_CertError::Budget));
+        test.equal(_crl_signer(leaf.extensions.usage,read),err(_CertError::Signer));
+        ok(())
+    })
+}
+
+// Search an alternate path after a callback rejects the direct issuer.
+// A peer cycle cannot be accepted when there are no anchors.
+fn test_cert_search() -> result<unit> {
+    trials(|n| {
+        let root = n%4+2;
+        let mut visited = list<int>();
+        let path = _cert_path(root-1,1,1,2,3,|x| x,|action| {
+            match action {
+                _CertStep::Issues(a,b) { ok(b==root || (a==0 && b==1)) }
+                _CertStep::Same(a,b) { ok(a==b) }
+                _CertStep::Accept(candidate) {
+                    let count = list_len(candidate.nodes);
+                    push(visited,count);
+                    if count==1 { return err(5); }
+                    ok(true)
+                }
+                _ { ok(true) }
+            }
+        });
+        test.equal(path,ok(_CertPath([0,1],root)));
+        test.equal(visited,[1,2]);
+        test.equal(_cert_path(1,0,1,2,3,|x| x,|_| ok(true)),err(1));
+        test.equal(_cert_path(0,2,1,2,3,|x| x,|action| {
+            if let _CertStep::Signature(_,_) = action { return err(1000); }
+            ok(true)
+        }),err(1000));
+        ok(())
+    })
+}

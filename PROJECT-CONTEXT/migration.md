@@ -221,12 +221,24 @@ local `zeroize` trait shared by all TLS dependencies. Container selection never 
 trust or replaces provider key validation.
 
 The local `untrusted` adapter in `stdlib/byte_input/lib.rv` provides the
-borrowed `Input` and `Reader` interfaces for `rustls-webpki`. Keep advances,
+borrowed `Input` and `Reader` interfaces for direct SDK users. Keep advances,
 end checks and lookahead in `core/bytes/input_cursor.rv`. A short read
 must leave the cursor where it was. A callback that has already read bytes
 keeps that progress on error. Standalone `read_all` rejects trailing input.
-Keep the constructor constant for static verifier data. Certificate path
-and signature verification remain with the existing providers.
+Keep the constructor constant for static input.
+
+The [certificate adapter](../stdlib/certificate_checks/README.md) supplies
+`rustls-webpki` locally. That also removes the optional `ring` branch from
+the workspace lock. The SDK still needs `rustls` and native libraries.
+In `core/net/cert_*.rv` use checked offsets into the original signed bytes.
+Only application anchors can terminate a path. Share the path, signature
+and name comparison budgets across all branches. Keep DNS, IP and URI
+identities separate. Check every applicable issuer constraint and verify
+a CRL signature before using a serial lookup. The native files hold the
+borrowed views, owned indexes, provider handles and callback interfaces.
+Keep the eight exclusions and upstream notice in sync with
+`tools/cert_distrust.py` and `CREDITS.md`. Revisit the exclusions before
+each verifier update. See [verification](verification.md#check-tls-certificates).
 
 The `stdlib` workspace patches `aws-lc-sys` to `stdlib/aws_lc_driver`.
 The [local TLS adapter](../stdlib/tls_provider/README.md) also supplies
@@ -237,7 +249,7 @@ the HKDF bound, distinct directional ML-KEM shares and the RSA profile.
 `provider_keys.rv` keeps a unique EVP key reference behind a lock. Give
 each operation its own context. Release both handles before calling the
 agreement consumer. Keep the PKCS#8 type, group and full input checks.
-The TLS stack still selects the algorithms and validates certificates.
+The TLS stack selects algorithms and calls the local certificate adapter.
 The source pin is in `tools/repack_aws_lc.py`. To reproduce the native
 archive see `stdlib/vendor/README.md`. The archive keeps the generated
 universal ABI and x64 Windows objects paired with the prefixed C sources.

@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Certificate roles, explicit distrust and application-specific purposes.
+
+// Public SPKI contents from rustls-webpki 0.103.17, without the outer
+// sequence. See tools/cert_distrust.py and the notice in CREDITS.md.
+fn _cert_distrusted(_Der key, fn(int) -> int read) -> bool {
+    if key.end-key.body!=118 { return false; }
+    let table = embed_bytes("distrusted_spki.bin");
+    for i in 0..8 {
+        let mut same = true;
+        for j in 0..118 {
+            if read(key.body+j)!=byte_at(table,i*118+j) { same=false; break; }
+        }
+        if same { return true; }
+    }
+    false
+}
+
+// The profile accepts only minimally encoded, nonnegative u8 constraints.
+fn _cert_number(_Der field, fn(int) -> int read) -> result<int,_CertError> {
+    let size = field.end-field.body;
+    if size==1 && read(field.body)<128 { return ok(read(field.body)); }
+    if size==2 && read(field.body)==0 && read(field.body+1)>=128 { return ok(read(field.body+1)); }
+    err(_CertError::BadDer)
+}
+
+// The leaf has depth zero. For an issuer, depth minus one is the
+// number of other issuers between it and the leaf.
+fn _cert_role(_Der basic, int depth, fn(int) -> int read) -> result<unit,_CertError> {
+    let (ca,pos) = _der_flag(basic.body,basic.end,read)?;
+    let mut max_depth = 256;
+    if pos!=basic.end {
+        let path = _der_one(pos,basic.end,2,read)?;
+        max_depth=_cert_number(path,read)?+1;
+    }
+    if depth==0 && ca { return err(_CertError::IsAuthority); }
+    if depth>0 && !ca { return err(_CertError::NotAuthority); }
+    if depth>max_depth { return err(_CertError::PathLength); }
+    ok(())
+}
+
+// Server and client auth are required only when the extension exists.
+// A present but empty sequence cannot authorize any application.
+fn _cert_purpose(_Der purposes, bool required, int size, fn(int) -> int read,
+                 fn(int) -> int purpose) -> result<unit,_CertError> {
+    if purposes.tag==0 && !required { return ok(()); }
+    if purposes.tag!=0 && purposes.body==purposes.end { return err(_CertError::EmptyUsage); }
+    let mut pos = purposes.body;
+    let mut found = false;
+    let want = _Der(6,0,0,size);
+    while pos<purposes.end {
+        let oid = _der_oid(pos,purposes.end,read)?;
+        if _der_equal(oid,want,read,purpose) { found=true; }
+        pos=oid.end;
+    }
+    if !found { return err(_CertError::WrongUsage); }
+    ok(())
+}
+
+// Run checks common to every possible issuer before extending the path.
+fn _cert_usage(_Certificate cert, int depth, int now, bool required, int size,
+               fn(int) -> int read, fn(int) -> int purpose) -> result<unit,_CertError> {
+    if _cert_distrusted(cert.spki,read) { return err(_CertError::Distrusted); }
+    _cert_period(cert.validity,now,read)?;
+    _cert_role(cert.extensions.basic,depth,read)?;
+    _cert_purpose(cert.extensions.purposes,required,size,read,purpose)
+}

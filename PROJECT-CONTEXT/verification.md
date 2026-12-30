@@ -255,6 +255,24 @@ Serde's value deserializers. Check positive and negative attributes
 separately. Run `make check-serde-sdk` to compare JSON output against
 the separately pinned upstream derive and JSON implementation.
 
+## Check TLS certificates
+
+Run `python3 tools/contracts.py stdlib.cert_policy stdlib.certificate_checks --stage 2 --sdk-coverage`.
+The first suite measures RustV policy functions. The second compiles the
+borrowed interface with unsafe code forbidden and uses real AWS-LC signatures.
+The public DER files under `tests/contracts/stdlib/certs/` contain no keys
+for signing. At Unix time 1767225600, check the server at `example.test`
+using `root.der`, `issuer.der` and `peer.der`. `clear.der` allows the leaf.
+`revoked.der` revokes it. Both lists expire at 1893456000.
+
+For compatibility, use the [0.103.17 test sources](https://github.com/rustls/webpki/tree/7d4f8d83cc13d3f4169ef774aebb6319a376e000/tests)
+as external tests of the local `webpki` library. Run the AWS-LC profiles,
+including BetterTLS name constraints and path building. The custom EKU
+test for the mdoc example expects the upstream display `1.0.68701.5.1.2`.
+RustV decodes base-128 OID components as `1.0.18013.5.1.2`. Confirm with
+`openssl x509 -inform der -in tests/misc/mdoc_eku.ee.der -noout -ext extendedKeyUsage`
+in the reference checkout. Only the display differs. Matching uses DER.
+
 ## Check asynchronous buffers
 
 Run `python3 tools/contracts.py stdlib.pin_fields stdlib.pin_projections --stage 2 --sdk-coverage`

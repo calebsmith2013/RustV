@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Match complete AlgorithmIdentifiers, including all encoded parameters.
+// An unsupported signature and a key of the wrong kind have distinct TLS
+// errors. Never retry another algorithm after a failed verification.
+eq enum _Profile { Selected(int), Unsupported, WrongKey }
+
+// The provider exports the identifiers and retains the key material.
+fn _cert_algorithm(int count, fn(int) -> bool signature, fn(int) -> bool key) -> _Profile {
+    let mut possible = false;
+    for i in 0..count {
+        if !signature(i) { continue; }
+        possible=true;
+        if key(i) { return _Profile::Selected(i); }
+    }
+    if possible { _Profile::WrongKey } else { _Profile::Unsupported }
+}
+
+// Decode numeric OID components for diagnostics. Compare the original
+// encodings for authorization, including any OID too large to display.
+fn _cert_oid_words(_Der oid, fn(int) -> int read) -> list<int> {
+    let mut words = list<int>();
+    let mut value = 0;
+    for pos in oid.body..oid.end {
+        let c = read(pos);
+        if value>144115188075855871 { return []; }
+        value=(value<<7)|(c&127);
+        if c>=128 { continue; }
+        if list_len(words)==0 {
+            let first = if value>=80 { 2 } else { value/40 };
+            push(words,first);
+            value-=first*40;
+        }
+        push(words,value);
+        value=0;
+    }
+    words
+}
+
+// Retain the original order of the presented key purposes on failure.
+fn _cert_purposes(_Der ids, fn(int) -> int read) -> result<list<list<int>>,_CertError> {
+    let mut all = list<list<int>>();
+    let mut pos = ids.body;
+    while pos<ids.end {
+        let id = _der_oid(pos,ids.end,read)?;
+        push(all,_cert_oid_words(id,read));
+        pos=id.end;
+    }
+    ok(all)
+}

@@ -22,6 +22,7 @@ RustV runtime code, including code generated for applications. Keep the
 | Location | Contents |
 | --- | --- |
 | [lib.rv](lib.rv), [prelude.rv](prelude/prelude.rv), [executor.rv](runtime/executor.rv) | Runtime entry point, prelude and asynchronous execution |
+| [Certificate checks](certificate_checks/README.md) | Certificate paths, server names, signature profiles and revocation lists |
 | [TLS provider](tls_provider/README.md) | Record protection, key exchange and signatures through AWS-LC |
 | [Shared host](shared_runtime/README.md) | Optional executor and asynchronous I/O for native callers |
 | [modules/](modules/) | Standard module entry files and [portable checks](../tests/programs/runtime/modules/) |

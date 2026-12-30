@@ -1,0 +1,173 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{policy::rv__CertError as Failure,KeyUsage};
+use pki_types::{AlgorithmIdentifier,ServerName,UnixTime};
+use std::{fmt,time::Duration};
+
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub struct InvalidNameContext {
+    pub expected: ServerName<'static>,
+    pub presented: Vec<String>,
+}
+
+struct Purpose<'a>(&'a [usize]);
+impl fmt::Debug for Purpose<'_> {
+    // Dotted decimal arcs are easier to recognize in purpose errors.
+    fn fmt(&self,&mut fmt::Formatter<'_> f) -> fmt::Result {
+        f.write_str("KeyPurposeId(")?;
+        for (i,n) in self.0.iter().enumerate() {
+            if i!=0 {f.write_str(".")?;}
+            write!(f,"{n}")?;
+        }
+        f.write_str(")")
+    }
+}
+impl fmt::Debug for RequiredEkuNotFoundContext {
+    // Format public OIDs without exposing internal flags and DER bytes.
+    fn fmt(&self,&mut fmt::Formatter<'_> f) -> fmt::Result {
+        let required=self.required.oid_values().collect::<Vec<_>>();
+        let present=self.present.iter().map(|v|Purpose(v)).collect::<Vec<_>>();
+        f.debug_struct("RequiredEkuNotFoundContext").field("required",&Purpose(&required))
+            .field("present",&present).finish()
+    }
+}
+
+#[derive(Clone,PartialEq,Eq)]
+pub struct RequiredEkuNotFoundContext {
+    pub required: KeyUsage,
+    pub present: Vec<Vec<usize>>,
+}
+
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub struct UnsupportedSignatureAlgorithmContext {
+    pub signature_algorithm_id: Vec<u8>,
+    pub supported_algorithms: Vec<AlgorithmIdentifier>,
+}
+
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub struct UnsupportedSignatureAlgorithmForPublicKeyContext {
+    pub signature_algorithm_id: Vec<u8>,
+    pub public_key_algorithm_id: Vec<u8>,
+}
+
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub enum DerTypeId { Certificate, SubjectPublicKeyInfo, BitString, Time }
+
+#[derive(Debug,Clone,PartialEq,Eq)]
+#[non_exhaustive]
+pub enum Error {
+    BadDer, BadDerTime, TrailingData(DerTypeId), InvalidCertValidity,
+    CertNotValidYet { time:UnixTime, not_before:UnixTime },
+    CertExpired { time:UnixTime, not_after:UnixTime },
+    CertNotValidForName(InvalidNameContext),
+    UnknownIssuer, CertDistrusted, UnsupportedCertVersion, UnsupportedCriticalExtension,
+    MalformedExtensions, ExtensionValueInvalid, UnsupportedNameType,
+    CaUsedAsEndEntity, EndEntityUsedAsCa, PathLenConstraintViolated,
+    NameConstraintViolation, MalformedDnsIdentifier, MalformedNameConstraint, InvalidNetworkMaskConstraint,
+    EmptyEkuExtension, RequiredEkuNotFound, RequiredEkuNotFoundContext(RequiredEkuNotFoundContext),
+    InvalidSignatureForPublicKey, UnsupportedSignatureAlgorithm, UnsupportedSignatureAlgorithmForPublicKey,
+    SignatureAlgorithmMismatch,
+    UnsupportedSignatureAlgorithmContext(UnsupportedSignatureAlgorithmContext),
+    UnsupportedSignatureAlgorithmForPublicKeyContext(UnsupportedSignatureAlgorithmForPublicKeyContext),
+    CertRevoked, UnknownRevocationStatus, CrlExpired { time:UnixTime, next_update:UnixTime },
+    InvalidCrlNumber, InvalidSerialNumber, UnsupportedCrlVersion, UnsupportedDeltaCrl, UnsupportedIndirectCrl,
+    UnsupportedRevocationReason, UnsupportedRevocationReasonsPartitioning, UnsupportedCrlIssuingDistributionPoint,
+    IssuerNotCrlSigner, InvalidCrlSignatureForPublicKey, UnsupportedCrlSignatureAlgorithm,
+    UnsupportedCrlSignatureAlgorithmForPublicKey,
+    UnsupportedCrlSignatureAlgorithmContext(UnsupportedSignatureAlgorithmContext),
+    UnsupportedCrlSignatureAlgorithmForPublicKeyContext(UnsupportedSignatureAlgorithmForPublicKeyContext),
+    MaximumPathDepthExceeded, MaximumPathBuildCallsExceeded,
+    MaximumSignatureChecksExceeded, MaximumNameConstraintComparisonsExceeded,
+}
+
+impl fmt::Display for Error {
+    // Preserve diagnostic context in the TLS library's fallback error.
+    fn fmt(&self,&mut fmt::Formatter<'_> f) -> fmt::Result { write!(f,"{self:?}") }
+}
+impl std::error::Error for Error {}
+
+// Preserve the exact instants where the server or client validity check failed.
+pub(super) fn instant(u64 seconds) -> UnixTime {
+    UnixTime::since_unix_epoch(Duration::from_secs(seconds))
+}
+
+// Translate RustV results at the TLS API boundary. The caller adds
+// time and extended key usage context when checking certificate roles.
+pub(super) fn failure(Failure why) -> Error {
+    use Failure::*;
+    match why {
+        v_BadDer => Error::BadDer,
+        v_BadTime => Error::BadDerTime,
+        v_Version => Error::UnsupportedCertVersion,
+        v_AlgorithmMismatch => Error::SignatureAlgorithmMismatch,
+        v_Duplicate => Error::ExtensionValueInvalid,
+        v_Critical => Error::UnsupportedCriticalExtension,
+        v_InvalidPeriod | v_Future(_) | v_Expired(_) => Error::InvalidCertValidity,
+        v_IsAuthority => Error::CaUsedAsEndEntity,
+        v_NotAuthority => Error::EndEntityUsedAsCa,
+        v_PathLength => Error::PathLenConstraintViolated,
+        v_WrongUsage => Error::RequiredEkuNotFound,
+        v_EmptyUsage => Error::EmptyEkuExtension,
+        v_BadName => Error::MalformedDnsIdentifier,
+        v_BadMask => Error::InvalidNetworkMaskConstraint,
+        v_Constraint => Error::NameConstraintViolation,
+        v_Budget => Error::MaximumNameConstraintComparisonsExceeded,
+        v_Distrusted => Error::CertDistrusted,
+        v_CrlVersion => Error::UnsupportedCrlVersion,
+        v_CrlNumber => Error::InvalidCrlNumber,
+        v_CrlSerial => Error::InvalidSerialNumber,
+        v_Delta => Error::UnsupportedDeltaCrl,
+        v_Indirect => Error::UnsupportedIndirectCrl,
+        v_Reason => Error::UnsupportedRevocationReason,
+        v_Partition => Error::UnsupportedRevocationReasonsPartitioning,
+        v_Point => Error::UnsupportedCrlIssuingDistributionPoint,
+        v_Extensions => Error::MalformedExtensions,
+        v_Signer => Error::IssuerNotCrlSigner,
+        v_MissingUpdate => Error::TrailingData(DerTypeId::Time),
+    }
+}
+
+// A failed path can have several issuers. Prefer a precise diagnostic
+// over an unrelated parse error. Work limits must end the entire search.
+pub(super) fn priority(Error issue) -> u64 {
+    use Error::*;
+    match issue {
+        MaximumPathBuildCallsExceeded | MaximumSignatureChecksExceeded |
+        MaximumNameConstraintComparisonsExceeded => 1000,
+        CertNotValidYet {..} | CertExpired {..} => 50,
+        CertNotValidForName(_) => 49,
+        CertRevoked | CertDistrusted | UnknownRevocationStatus | CrlExpired {..} => 48,
+        InvalidSignatureForPublicKey | InvalidCrlSignatureForPublicKey => 47,
+        SignatureAlgorithmMismatch => 46,
+        EmptyEkuExtension => 45,
+        RequiredEkuNotFound | RequiredEkuNotFoundContext(_) => 44,
+        NameConstraintViolation => 43,
+        PathLenConstraintViolated => 42,
+        CaUsedAsEndEntity | EndEntityUsedAsCa => 41,
+        IssuerNotCrlSigner => 40,
+        InvalidCertValidity => 39,
+        InvalidNetworkMaskConstraint => 38,
+        InvalidSerialNumber => 37,
+        InvalidCrlNumber => 36,
+        UnsupportedSignatureAlgorithmForPublicKey | UnsupportedSignatureAlgorithmForPublicKeyContext(_) |
+        UnsupportedCrlSignatureAlgorithmForPublicKey | UnsupportedCrlSignatureAlgorithmForPublicKeyContext(_) => 35,
+        UnsupportedSignatureAlgorithm | UnsupportedSignatureAlgorithmContext(_) |
+        UnsupportedCrlSignatureAlgorithm | UnsupportedCrlSignatureAlgorithmContext(_) => 34,
+        UnsupportedCriticalExtension | UnsupportedCertVersion => 33,
+        UnsupportedCrlVersion => 32,
+        UnsupportedDeltaCrl => 31,
+        UnsupportedIndirectCrl => 30,
+        UnsupportedNameType => 29,
+        UnsupportedRevocationReason => 28,
+        UnsupportedRevocationReasonsPartitioning => 27,
+        UnsupportedCrlIssuingDistributionPoint => 26,
+        MaximumPathDepthExceeded => 25,
+        MalformedDnsIdentifier => 24,
+        MalformedNameConstraint => 23,
+        MalformedExtensions | TrailingData(_) => 22,
+        ExtensionValueInvalid => 21,
+        BadDerTime => 20,
+        BadDer => 10,
+        UnknownIssuer => 0,
+    }
+}

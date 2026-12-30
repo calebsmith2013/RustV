@@ -1,0 +1,123 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Ed25519 signatures over public test data. The issuer permits the
+// example.test subtree and 192.0.2.0/24, and cannot issue another CA.
+include!("rustls-webpki.rs");
+
+static ROOT:&[u8]=include_bytes!("root.der");
+static ISSUER:&[u8]=include_bytes!("issuer.der");
+static PEER:&[u8]=include_bytes!("peer.der");
+static CLEAR:&[u8]=include_bytes!("clear.der");
+static REVOKED:&[u8]=include_bytes!("revoked.der");
+static MESSAGE:&[u8]=b"certificate fixture";
+static SIGNATURE:&[u8]=include_bytes!("message.sig");
+
+// Validate the typed DNS and IP paths and inspect the raw key separately.
+fn identities_and_keys(&EndEntityCert<'_> leaf,usize index) {
+    for name in ["example.test","a.EXAMPLE.test.","192.0.2.42"] {
+        leaf.verify_is_valid_for_subject_name(&ServerName::try_from(name).unwrap()).unwrap();
+    }
+    for name in ["ignored.test","a.b.example.test","192.0.2.43","::1"] {
+        let result=leaf.verify_is_valid_for_subject_name(&ServerName::try_from(name).unwrap());
+        let Err(Error::CertNotValidForName(details))=result else { panic!("unexpected identity for {name}"); };
+        assert_eq!(details.presented.len(),4);
+    }
+    assert_eq!(leaf.valid_dns_names().collect::<Vec<_>>(),["example.test","*.example.test"]);
+    assert_eq!(leaf.valid_uri_names().collect::<Vec<_>>(),["urn:trial"]);
+    let mut stamps=leaf.sct_log_timestamps().unwrap();
+    let stamp=stamps.next().unwrap().unwrap();
+    assert_eq!(stamp.timestamp_ms,42);
+    assert_eq!(stamp.log_id,std::array::from_fn(|i|i as u8));
+    assert_eq!(stamps.next().unwrap().unwrap_err().to_string(),"UnsupportedSctVersion");
+    assert!(stamps.next().is_none());
+    let key=leaf.subject_public_key_info();
+    let raw=RawPublicKeyEntity::try_from(&key).unwrap();
+    raw.verify_signature(aws_lc_rs::ED25519,MESSAGE,SIGNATURE).unwrap();
+    leaf.verify_signature(aws_lc_rs::ED25519,MESSAGE,SIGNATURE).unwrap();
+    assert_eq!(leaf.verify_signature(aws_lc_rs::ED25519,MESSAGE,&SIGNATURE[..index%64]),
+               Err(Error::InvalidSignatureForPublicKey));
+    assert!(matches!(raw.verify_signature(aws_lc_rs::ECDSA_P256_SHA256,MESSAGE,SIGNATURE),
+                     Err(Error::UnsupportedSignatureAlgorithmForPublicKeyContext(_))));
+}
+
+// Both list representations must inspect the same signed serial bytes.
+fn check_lists(&EndEntityCert<'_> leaf,&[TrustAnchor<'_>] roots,&[CertificateDer<'_>] peers,UnixTime now,usize index) {
+    assert!(RevocationOptionsBuilder::new(&[]).is_err());
+    let borrowed=BorrowedCertRevocationList::from_der(REVOKED).unwrap();
+    let entry=(&borrowed).into_iter().next().unwrap().unwrap();
+    assert_eq!(entry.serial_number,leaf.serial());
+    assert_eq!(entry.reason_code,Some(RevocationReason::Superseded));
+    assert_eq!(entry.revocation_date,errors::instant(1735689600));
+    assert_eq!(entry.invalidity_date,Some(errors::instant(1704067200)));
+    assert_eq!(RevocationReason::try_from(7),Err(Error::UnsupportedRevocationReason));
+    let owned:CertRevocationList<'_>=borrowed.to_owned().unwrap().into();
+    let view:CertRevocationList<'_>=borrowed.into();
+    let clear:CertRevocationList<'_>=OwnedCertRevocationList::from_der(CLEAR).unwrap().into();
+    let mut invalid=REVOKED.to_vec();
+    invalid[REVOKED.len()-1-index%64]^=1;
+    let changed:CertRevocationList<'_>=OwnedCertRevocationList::from_der(&invalid).unwrap().into();
+    for list in [&view,&owned,&clear,&changed] {
+        assert_eq!(list.issuer(),leaf.issuer());
+        assert!(list.issuing_distribution_point().is_some());
+        assert!(list.find_serial(&[128]).unwrap().is_none());
+        let absent=std::ptr::eq(list,&clear);
+        assert_eq!(list.find_serial(leaf.serial()).unwrap().is_none(),absent);
+        let lists=[list];
+        let policy=RevocationOptionsBuilder::new(&lists).unwrap().with_depth(RevocationCheckDepth::EndEntity)
+            .with_expiration_policy(ExpirationPolicy::Enforce);
+        let check=|time,options|leaf.verify_for_usage(ALL_VERIFICATION_ALGS,roots,peers,time,
+                    KeyUsage::server_auth(),Some(options),None).map(|_|());
+        if std::ptr::eq(list,&changed) {
+            assert_eq!(check(now,policy.with_status_policy(UnknownStatusPolicy::Allow).build()),
+                       Err(Error::InvalidCrlSignatureForPublicKey));
+            continue;
+        }
+        assert!(matches!(check(errors::instant(1893456000),policy.build()),Err(Error::CrlExpired{..})));
+        assert_eq!(check(now,policy.build()),if absent { Ok(()) } else { Err(Error::CertRevoked) });
+        let chain=policy.with_depth(RevocationCheckDepth::Chain);
+        assert_eq!(check(now,chain.build()),Err(Error::UnknownRevocationStatus));
+        if absent { check(now,chain.with_status_policy(UnknownStatusPolicy::Allow).build()).unwrap(); }
+    }
+}
+
+// A chain must terminate at an explicit trust anchor. Exercise both a
+// single intermediate and a direct path to that intermediate as a root.
+pub async fn rv_certificate_trial(int n) -> result<(),text> {
+    let index=n as usize;
+    let now=errors::instant(1735689600+n%157766400);
+    let root=CertificateDer::from(ROOT);
+    let roots=[anchor_from_trusted_cert(&root).unwrap()];
+    let peer=CertificateDer::from(PEER);
+    let leaf=EndEntityCert::try_from(&peer).unwrap();
+    let mid=CertificateDer::from(ISSUER);
+    let peers=[mid.clone()];
+    let keys=ALL_VERIFICATION_ALGS;
+    let usage=KeyUsage::server_auth();
+    let path=leaf.verify_for_usage(keys,&roots,&peers,now,usage,None,None).unwrap();
+    assert_eq!(path.intermediate_certificates().next().unwrap().der(),mid);
+    assert_eq!(path.end_entity().der(),peer);
+    assert_eq!(path.anchor(),&roots[0]);
+    let direct=[anchor_from_trusted_cert(&mid).unwrap()];
+    let short=leaf.verify_for_usage(keys,&direct,&[],now,usage,None,None).unwrap();
+    assert_eq!(short.issuer_spki(),path.issuer_spki());
+    let reject=|_:&VerifiedPath<'_>|Err(Error::CertDistrusted);
+    assert_eq!(leaf.verify_for_usage(keys,&direct,&[],now,usage,None,Some(&reject)).unwrap_err(),Error::CertDistrusted);
+    assert_eq!(leaf.verify_for_usage(keys,&[],&peers,now,usage,None,None).unwrap_err(),Error::UnknownIssuer);
+    assert!(matches!(leaf.verify_for_usage(&[],&roots,&peers,now,usage,None,None),
+                     Err(Error::UnsupportedSignatureAlgorithmContext(_))));
+    let mismatch=leaf.verify_for_usage(keys,&roots,&peers,now,KeyUsage::client_auth(),None,None).unwrap_err();
+    assert!(mismatch.to_string().contains("1.0.18013.5.1.2"));
+    let purpose=KeyUsage::required(&[40,129,140,93,5,1,2]);
+    leaf.verify_for_usage(keys,&direct,&[],now,purpose,None,None).unwrap();
+    let bad=CertificateDer::from(&PEER[..index%PEER.len()]);
+    assert!(EndEntityCert::try_from(&bad).is_err());
+    let mut bytes=PEER.to_vec();
+    bytes[PEER.len()-1-index%64]^=1;
+    let altered=CertificateDer::from(bytes);
+    let invalid=EndEntityCert::try_from(&altered).unwrap();
+    assert_eq!(invalid.verify_for_usage(keys,&roots,&peers,now,usage,None,None).unwrap_err(),
+               Error::InvalidSignatureForPublicKey);
+    identities_and_keys(&leaf,index);
+    check_lists(&leaf,&roots,&peers,now,index);
+    ok(())
+}

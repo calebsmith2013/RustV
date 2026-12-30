@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Borrowed locations for RFC 5280 certificates and trust anchors.
+copy struct _CertSigned(_Der tbs, _Der algorithm, _Der signature);
+copy struct _Extensions(_Der usage, _Der names, _Der basic, _Der constraints,
+                        _Der distribution, _Der purposes, _Der timestamps);
+copy struct _Certificate(_CertSigned signed, _Der serial, _Der issuer, _Der validity,
+                         _Der subject, _Der spki, _Extensions extensions);
+
+// Decode the two nested SEQUENCEs and keep the complete signed span.
+// A CRL can have a larger body, but its signature fields stay bounded.
+fn _cert_signed(int size, int limit, fn(int) -> int read) -> result<_CertSigned,_CertError> {
+    let envelope = _der_read(0,size,48,limit,read)?;
+    if envelope.end!=size { return err(_CertError::BadDer); }
+    let tbs = _der_read(envelope.body,size,48,limit,read)?;
+    let algorithm = _der_take(tbs.end,size,48,read)?;
+    let signature = _der_bits(algorithm.end,size,read)?;
+    ok(_CertSigned(tbs,algorithm,signature))
+}
+
+// Decode the extension header without interpreting its inner OCTET STRING.
+fn _cert_extension(_Der field, fn(int) -> int read) -> result<(_Der,bool,_Der),_CertError> {
+    let oid = _der_oid(field.body,field.end,read)?;
+    let (critical,at) = _der_flag(oid.end,field.end,read)?;
+    let value = _der_one(at,field.end,4,read)?;
+    ok((oid,critical,value))
+}
+
+// Recognize the id-ce arc (2.5.29) only with one final short component.
+fn _cert_ce(_Der oid, fn(int) -> int read) -> int {
+    if oid.end-oid.body==3 && read(oid.body)==85 && read(oid.body+1)==29 {
+        return read(oid.body+2);
+    }
+    0
+}
+
+// Identify the embedded SCT list (1.3.6.1.4.1.11129.2.4.2).
+fn _cert_sct(_Der oid, fn(int) -> int read) -> bool {
+    if oid.end-oid.body!=10 { return false; }
+    let encoded = [43,6,1,4,1,214,121,2,4,2];
+    for i in 0..10 {
+        if read(oid.body+i)!=encoded[i] { return false; }
+    }
+    true
+}
+
+// Trust stores decide the critical-extension policy for explicit anchors.
+// A peer cannot opt into that policy by sending its own root certificate.
+fn _cert_extensions(int at, int end, bool anchor, fn(int) -> int read)
+        -> result<_Extensions,_CertError> {
+    let empty = _der_absent();
+    let mut usage = empty;
+    let mut names = empty;
+    let mut basic = empty;
+    let mut constraints = empty;
+    let mut distribution = empty;
+    let mut purposes = empty;
+    let mut timestamps = empty;
+    if at!=end {
+        let explicit = _der_one(at,end,163,read)?;
+        let fields = _der_one(explicit.body,end,48,read)?;
+        let mut pos = fields.body;
+        let mut seen = 0;
+        while pos<end {
+            let ext = _der_take(pos,end,48,read)?;
+            pos=ext.end;
+            let (oid,critical,value) = _cert_extension(ext,read)?;
+            let id = if _cert_sct(oid,read) { 256 } else { _cert_ce(oid,read) };
+            if id!=15 && id!=17 && id!=19 && id!=30 && id!=31 && id!=37 && id!=256 {
+                if critical && !anchor { return err(_CertError::Critical); }
+                continue;
+            }
+            let bit = if id==256 { 1 } else { 1<<id };
+            if (seen&bit)!=0 { return err(_CertError::Duplicate); }
+            seen=seen|bit;
+            if id==15 {
+                usage=value;
+            } else if id==256 {
+                timestamps=_der_one(value.body,value.end,4,read)?;
+            } else {
+                let inner = _der_one(value.body,value.end,48,read)?;
+                match id {
+                    17 { names=inner; }
+                    19 { basic=inner; }
+                    30 { constraints=inner; }
+                    31 { distribution=inner; }
+                    _ { purposes=inner; }
+                }
+            }
+        }
+    }
+    ok(_Extensions(usage,names,basic,constraints,distribution,purposes,timestamps))
+}
+
+// Require an explicit v3 version for every peer. Permit a v1 root only
+// when the version and all optional fields are absent.
+fn _cert_parse(int size, bool anchor, fn(int) -> int read) -> result<_Certificate,_CertError> {
+    let signed = _cert_signed(size,65535,read)?;
+    let end = signed.tbs.end;
+    let mut pos = signed.tbs.body;
+    let v1 = pos<end && read(pos)==2;
+    if !v1 {
+        let version = _der_take(pos,end,160,read)?;
+        let number = _der_one(version.body,version.end,2,read)?;
+        if number.end-number.body!=1 || read(number.body)!=2 { return err(_CertError::Version); }
+        pos=version.end;
+    } else if !anchor { return err(_CertError::Version); }
+    let serial = _der_take(pos,end,2,read)?;
+    let algorithm = _der_take(serial.end,end,48,read)?;
+    if !v1 && !_der_equal(signed.algorithm,algorithm,read,read) {
+        return err(_CertError::AlgorithmMismatch);
+    }
+    let issuer = _der_take(algorithm.end,end,48,read)?;
+    let validity = _der_take(issuer.end,end,48,read)?;
+    let subject = _der_take(validity.end,end,48,read)?;
+    let spki = _der_take(subject.end,end,48,read)?;
+    if v1 && spki.end!=end { return err(_CertError::BadDer); }
+    let extensions = _cert_extensions(spki.end,end,anchor,read)?;
+    ok(_Certificate(signed,serial,issuer,validity,subject,spki,extensions))
+}
