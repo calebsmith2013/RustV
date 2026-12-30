@@ -66,6 +66,12 @@ pub fn value() -> int { parse(count.read()) }
         return r.stdout
 
     run("lock", lib)
+    run("library", "export", lib, "-o", error="expected a value after -o")
+    run("library", "export", lib, "-o", ".zip", error="choose a .zip output file")
+    run("library", "export", lib, "-o", "a.zip", "-o", "b.zip", error="duplicate -o")
+    run("library", "verify", "--sha256", "x", "--sha256", error="duplicate --sha256")
+    run("library", "import", "--as", "test", "--replace", error="rustv library import")
+    run("library", "import", "--as", "--replace", "--as", "b", error="duplicate --as")
     releases = []
     for version in ("1.2.0", "2.0.0-beta.1"):
         (lib / "RustV.toml").write_text(config.replace("1.2.0", version))
@@ -75,6 +81,7 @@ pub fn value() -> int { parse(count.read()) }
         msg = run("library", "export", lib, "--locked", "-o", package)
         assert sha256(package.read_bytes()).hexdigest() in msg and version in msg
         assert version in run("library", "verify", package)
+        assert version in run("library", "verify", "--sha256", sha256(package.read_bytes()).hexdigest(), package)
         copy = package.with_suffix(".copy.zip")
         run("library", "export", "--locked", lib, "-o", copy)
         assert package.read_bytes() == copy.read_bytes()

@@ -8,12 +8,13 @@ mod files;
 use super::{
     assets, frontend,
     json::quote,
-    launch::{option, Work},
+    launch::Work,
     lockfile, tokens,
-    watch::take,
     workspace::{self, Project, Unit},
     Result,
 };
+#[cfg(not(rv_scanner))]
+use super::{launch::option, watch::take};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -271,11 +272,7 @@ fn check(project: &Project) -> Result<()> {
     Ok(())
 }
 
-fn export(mut args: Vec<OsString>) -> Result<()> {
-    let file = PathBuf::from(option(&mut args, "-o")?.ok_or(USAGE)?);
-    if file.extension().is_none_or(|s| s != "zip") {
-        return Err("choose a .zip output file".into());
-    }
+fn export(file: PathBuf, args: Vec<OsString>) -> Result<()> {
     let project = workspace::resolve(&args)?.ok_or(USAGE)?;
     let parent = file
         .parent()
@@ -570,22 +567,53 @@ fn install(
     Ok(())
 }
 
+fn verify(file: &Path, pin: Option<&OsStr>) -> Result<()> {
+    let work = Work::new(&std::env::temp_dir())?;
+    let (name, version, digest) = verified(
+        file,
+        &work.0.join("contents"),
+        pin,
+    )?;
+    println!("Verified {name} {version}\nSHA256 {digest}");
+    Ok(())
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn run(args: &[OsString]) -> Result<()> {
+    use super::scanner::{rv_LibraryCommand as Plan, RvList};
+    let (command, rest) = args.split_first().ok_or(USAGE)?;
+    let operands = |items: RvList<u64>| {
+        items.into_vec().into_iter().map(|i| rest[i as usize].clone()).collect::<Vec<_>>()
+    };
+    let pin = |i: u64| rest[i as usize].as_os_str();
+    match super::scanner::rv_library_arguments(
+        command.to_str().unwrap_or_default().into(), super::launch::option_words(rest),
+        USAGE.into(), |i| Path::new(&rest[i as usize]).extension() == Some(OsStr::new("zip")),
+    )? {
+        Plan::v_Export(file, args) => export(PathBuf::from(&rest[file as usize]), operands(args)),
+        Plan::v_Verify(file, hash) => verify(Path::new(&rest[file as usize]), hash.map(pin)),
+        Plan::v_Import(file, hash, key, replace, args) => {
+            let project = workspace::resolve(&operands(args))?.ok_or(USAGE)?;
+            install(project, Path::new(&rest[file as usize]), hash.map(pin),
+                    key.map(|i| rest[i as usize].clone()), replace)
+        }
+    }
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn run(args: &[OsString]) -> Result<()> {
     let (command, rest) = args.split_first().ok_or(USAGE)?;
     let mut args = rest.to_vec();
     if command == "export" {
-        return export(args);
+        let file = PathBuf::from(option(&mut args, "-o")?.ok_or(USAGE)?);
+        if file.extension().is_none_or(|s| s != "zip") {
+            return Err("choose a .zip output file".into());
+        }
+        return export(file, args);
     }
     let pin = option(&mut args, "--sha256")?;
     if command == "verify" && args.len() == 1 {
-        let work = Work::new(&std::env::temp_dir())?;
-        let (name, version, digest) = verified(
-            Path::new(&args[0]),
-            &work.0.join("contents"),
-            pin.as_deref(),
-        )?;
-        println!("Verified {name} {version}\nSHA256 {digest}");
-        return Ok(());
+        return verify(Path::new(&args[0]), pin.as_deref());
     }
     if command == "import" {
         let key = option(&mut args, "--as")?;

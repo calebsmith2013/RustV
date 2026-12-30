@@ -156,3 +156,35 @@ fn library_install(text path, bool exists, bool original, bool created,
     }
     result
 }
+
+eq enum LibraryCommand {
+    Export(int,list<int>), Verify(int,option<int>), Import(int,option<int>,option<int>,bool,list<int>)
+}
+
+// Only switches have a spelling. Keep positions for native paths, values
+// and project operands. Consume pairs before inspecting the remaining
+// flags so a literal value such as "--replace" cannot enable replacement.
+fn library_arguments(text command, list<text> words, text usage, fn(int) -> bool zip)
+        -> result<LibraryCommand> {
+    let all = [for i in 0..list_len(words) { i }];
+    if command=="export" {
+        let (project,output) = _launch_take(words,all,"-o")?;
+        let some(file) = output else { return err(usage); };
+        if !zip(file) { return err("choose a .zip output file"); }
+        return ok(LibraryCommand::Export(file,project));
+    }
+    let (rest,pin) = _launch_take(words,all,"--sha256")?;
+    if command=="verify" && list_len(rest)==1 {
+        return ok(LibraryCommand::Verify(rest[0],pin));
+    }
+    if command!="import" { return err(usage); }
+    let (inputs,key) = _launch_take(words,rest,"--as")?;
+    let mut replace = false;
+    let mut paths = list<int>();
+    for i in inputs {
+        if !replace && words[i]=="--replace" { replace=true; }
+        else { push(paths,i); }
+    }
+    if list_len(paths)==0 { return err(usage); }
+    ok(LibraryCommand::Import(paths[0],pin,key,replace,paths[1..]))
+}

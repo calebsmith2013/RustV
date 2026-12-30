@@ -367,6 +367,8 @@ with the project.
 canonical dependency, ordered by dependency route. `compiler/library_plan.rv`
 checks versions, recognizes license names, assigns folders, writes the manifest
 text and checks the selected files against the checksum inventory.
+`library_arguments` keeps native path indices and consumes `--sha256` and
+`--as` before `--replace`. Only the export path needs an extension check.
 `library_install` and `_library_publish` order the package move, staged lock,
 manifest checks and rollback. Re-read the manifest before restoring it or
 retiring a new package. A concurrent edit must survive lock publication

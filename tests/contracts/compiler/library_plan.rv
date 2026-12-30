@@ -273,3 +273,25 @@ fn test_library_install() -> result<unit> {
         ok(())
     })
 }
+
+fn test_library_arguments() -> result<unit> {
+    trials(|n| {
+        let name="path"+int_text(n);
+        let plan=|cmd,words| library_arguments(cmd,words,"help",|i| i==2);
+        test.equal(plan("export",["--locked","-o",name,"root"]),ok(LibraryCommand::Export(2,[0,3])));
+        test.equal(plan("export",["-o","out"]),err("choose a .zip output file"));
+        test.equal(plan("export",["-o"]),err("expected a value after -o"));
+        test.equal(plan("export",[name]),err("help"));
+        test.equal(plan("verify",["--sha256",name,"file"]),ok(LibraryCommand::Verify(2,some(1))));
+        test.equal(plan("verify",[name]),ok(LibraryCommand::Verify(0,none())));
+        test.equal(plan("verify",[name,name]),err("help"));
+        test.equal(plan("other",["--sha256"]),err("expected a value after --sha256"));
+        test.equal(plan("import",["--replace",name,"--as","key","--sha256","hash","a","b"]),
+                   ok(LibraryCommand::Import(1,some(5),some(3),true,[6,7])));
+        test.equal(plan("import",["--as","--replace",name]),ok(LibraryCommand::Import(2,none(),some(1),false,[])));
+        test.equal(plan("import",[name,"--replace","--replace"]),ok(LibraryCommand::Import(0,none(),none(),true,[2])));
+        test.equal(plan("import",["--replace"]),err("help"));
+        test.equal(plan("import",[name,"--as"]),err("expected a value after --as"));
+        ok(())
+    })
+}
