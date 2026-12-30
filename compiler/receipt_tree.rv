@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Match a literal ASCII prefix without decoding native Unix file names.
+fn receipt_libraries(list<bytes> names) -> list<bytes> {
+    let mut libs = list<bytes>();
+    for name in names {
+        if byte_at(name,2)!=256 && name[0..3]==b"lib" { push(libs,name); }
+    }
+    list_sort_unstable(libs);
+    libs
+}
+
+eq struct ReceiptEntry(bool regular, bool directory, bool link,
+                       int device, int inode, int size, int mode,
+                       int modified, int modified_ns, int changed, int changed_ns);
+
+// Version one records the resolved target, including both halves of
+// each time and all the mode bits, after the original path.
+fn receipt_stamp(ReceiptEntry entry) -> list<int> {
+    [entry.device,entry.inode,entry.size,entry.mode,
+     entry.modified,entry.modified_ns,entry.changed,entry.changed_ns]
+}
+
+// Use an explicit depth-first stack. Preserve the order of the SDK
+// roots, sort each directory separately and never enter directory links.
+// A file link contributes its target metadata under the link's name.
+fn receipt_tree(list<bytes> roots, mut fn(bytes) -> option<ReceiptEntry> inspect,
+                mut fn(bytes) -> option<list<bytes>> children,
+                mut fn(bytes,list<int>) -> unit stamp) -> option<unit> {
+    let mut stack = roots;
+    list_reverse(stack);
+    while let some(path) = list_pop(stack) {
+        let entry = inspect(path)?;
+        if entry.regular {
+            stamp(path,receipt_stamp(entry));
+        } else if entry.directory && !entry.link {
+            let mut paths = children(path)?;
+            list_sort_unstable(paths);
+            list_reverse(paths);
+            for child in paths { push(stack,child); }
+        } else {
+            return none();
+        }
+    }
+    some(())
+}

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_receipt_libraries() -> result<unit> {
+    trials(|n| {
+        let mut names = [hex"6c6962ff",b"li",b"Library",b"other",b"lib.z",b"lib",b"",hex"6c696280",b"Lib",b"lib.a"];
+        if n%2==0 { list_reverse(names); }
+        test.equal(receipt_libraries(names),[b"lib",b"lib.a",b"lib.z",hex"6c696280",hex"6c6962ff"]);
+        test.equal(receipt_libraries([]),list<bytes>());
+        ok(())
+    })
+}
+
+fn test_receipt_stamp() -> result<unit> {
+    trials(|n| {
+        let entry = ReceiptEntry(true,false,n%2==0,n,n^1,n^2,n^3,n^4,n^5,n^6,n^7);
+        test.equal(receipt_stamp(entry),[n,n^1,n^2,n^3,n^4,n^5,n^6,n^7]);
+        ok(())
+    })
+}
+
+fn test_receipt_tree() -> result<unit> {
+    trials(|n| {
+        let folder = ReceiptEntry(false,true,false,0,0,0,0,0,0,0,0);
+        let file = ReceiptEntry(true,false,false,n,1,2,3,4,5,6,7);
+        let link = ReceiptEntry(true,false,true,n,8,9,10,11,12,13,14);
+        let mut visits = list<bytes>();
+        let mut writes = list<(bytes,list<int>)>();
+        let done = receipt_tree([b"z",b"a"],|path| {
+            push(visits,path);
+            if path==b"z" || path==b"z/b" { return some(folder); }
+            if path==b"z/c" { return some(link); }
+            some(file)
+        },|path| {
+            if path==b"z" { some([b"z/c",b"z/b",b"z/a"]) } else { some([hex"7a2f622fff",b"z/b/0"]) }
+        },|path,stamp| { push(writes,(path,stamp)); });
+        test.equal(done,some(()));
+        test.equal(visits,[b"z",b"z/a",b"z/b",b"z/b/0",hex"7a2f622fff",b"z/c",b"a"]);
+        let saved = [n,1,2,3,4,5,6,7];
+        test.equal(writes,[(b"z/a",saved),(b"z/b/0",saved),(hex"7a2f622fff",saved),
+                          (b"z/c",[n,8,9,10,11,12,13,14]),(b"a",saved)]);
+        let mut reads = 0;
+        let mut completed = 0;
+        for failure in [none::<ReceiptEntry>(),some(ReceiptEntry(false,true,true,0,0,0,0,0,0,0,0)),
+                        some(ReceiptEntry(false,false,false,0,0,0,0,0,0,0,0)),some(folder)] {
+            let mut count = 0;
+            test.equal(receipt_tree([b"bad",b"later"],|path| { count+=1; failure },
+                |path| { reads+=1; none() },|path,stamp| { completed+=1; }),none::<unit>());
+            test.equal(count,1);
+        }
+        test.equal(reads,1);
+        test.equal(completed,0);
+        let mut depth = 0;
+        let target = 128+n%16;
+        test.equal(receipt_tree([b"path"],|path| {
+            depth+=1;
+            some(if depth==target { file } else { folder })
+        },|path| some([path]),|path,stamp| { test.equal(stamp,saved); }),some(()));
+        test.equal(depth,target);
+        ok(())
+    })
+}

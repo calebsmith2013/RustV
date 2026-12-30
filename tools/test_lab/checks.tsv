@@ -2836,3 +2836,6 @@ Integrity	compiler.driver_receipts	test_receipt_mode	compiler.receipt_mode	Exclu
 Integrity	compiler.driver_receipts	test_receipt_sdk	compiler.receipt_sdk	Keep the optional engine ahead of SDK directories in the Linux receipt
 Integrity	compiler.driver_receipts	test_receipt_fields	compiler.receipt_fields	Preserve field order, stop on missing inputs and exclude loader overrides
 Integrity	compiler.receipt_target	test_receipt_target	compiler.receipt_target	Keep unsafe aliases untouched and pass only decodable bundled output paths to the backend
+Integrity	compiler.receipt_tree	test_receipt_libraries	compiler.receipt_libraries	Sort only root library names and preserve raw filename bytes
+Integrity	compiler.receipt_tree	test_receipt_stamp	compiler.receipt_stamp	Keep every field and both halves of each file time in order
+Integrity	compiler.receipt_tree	test_receipt_tree	compiler.receipt_tree	Visit roots in order, follow only regular file links and stop on missing inputs

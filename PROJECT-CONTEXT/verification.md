@@ -387,7 +387,9 @@ The adapter preserves non-UTF-8 environment and path bytes. Keep the
 order stable for `user.rustv.build.v1`. A missing or unusable attribute
 must leave the ordinary build path available. The Bubblewrap test
 also creates non-UTF-8 output names and directories and exercises
-a hard-linked output that cannot be replaced safely.
+a hard-linked output that cannot be replaced safely. It mounts an
+temporary package directory containing non-UTF-8 names and links. File
+targets enter the receipt while directory links disable reuse.
 
 For the standalone Linux SDK, run `make sdk-linux` and unpack `build/rustv-linux-sdk.tar.gz` into an empty directory. Pass that directory to `python3 tests/compiler/build_reuse.py` and `python3 tests/sdk/linux_sdk.py`. These checks use Bubblewrap to verify concurrent builds and separate build and runtime locations with an empty PATH.
 

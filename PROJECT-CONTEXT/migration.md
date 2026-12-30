@@ -1359,6 +1359,11 @@ and `tests/compiler/build_reuse.py` when changing this boundary.
 non-UTF-8 output directories, the Linux adapter passes the backend
 a UTF-8 alias in a private temporary directory. Keep the actual file
 beside its final destination so publication still uses one rename.
+`compiler/receipt_tree.rv` selects root libraries and walks the SDK with
+an explicit stack. Preserve the version-one order of metadata fields,
+per-directory byte ordering and the original spelling of file links.
+Failure to inspect any input disables reuse. Exercise
+`tests/contracts/compiler/receipt_tree.rv` and `tests/compiler/build_reuse.py`.
 
 `compiler/check_plan.rv` orders `check` options for plain and JSON
 diagnostics. A plain check takes `--lib` before `--for`. A JSON check

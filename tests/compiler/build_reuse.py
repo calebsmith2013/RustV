@@ -158,6 +158,27 @@ fn main() -> int {
     assert identity() == current and marker() == last
     assert not list(work.glob(".rustv-build-*"))
 
+    # A regular-file link may contribute to the receipt. Changing its
+    # target invalidates the build. A directory link disables reuse.
+    native = work / "native"
+    native.mkdir()
+    library = native / os.fsdecode(b"extra-\xff")
+    library.write_bytes(b"extra")
+    (native / "link").symlink_to(library.name)
+    mounted = ["--ro-bind", native, "/sdk/packages"]
+    build(switches=mounted)
+    start = identity()
+    build(switches=mounted)
+    assert identity() == start
+    library.write_bytes(b"edited")
+    build(switches=mounted)
+    assert identity() != start
+    (native / "loop").symlink_to(".")
+    for _ in range(2):
+        start = identity()
+        build(switches=mounted)
+        assert identity() != start and marker() == "two"
+
     # The backend requires UTF-8 arguments. The final name, containing
     # directory and receipt key must still preserve the requested bytes.
     folder = work / os.fsdecode(b"apps-\xfe")

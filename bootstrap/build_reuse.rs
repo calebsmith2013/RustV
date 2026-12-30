@@ -1,13 +1,16 @@
 // Freshness for executables built with the bundled Linux backend. The receipt
 // lives on the executable inode and is published with it in one rename.
 use crate::sdk_digest::Sha256;
+use super::scanner::{self, rv_ReceiptEntry as Entry, RvList};
 use rustv_sys::attributes;
 use std::env;
+use std::ffi::OsStr;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[allow(unused, nonstandard_style)]
 mod flags {
@@ -22,61 +25,60 @@ fn field(hash: &mut Sha256, data: &[u8]) {
     hash.update(data);
 }
 
-fn stamp(hash: &mut Sha256, path: &Path, metadata: &Metadata) {
-    field(hash, path.as_os_str().as_bytes());
-    for value in [
-        metadata.dev(),
-        metadata.ino(),
-        metadata.size(),
-        metadata.mode() as u64,
-        metadata.mtime() as u64,
-        metadata.mtime_nsec() as u64,
-        metadata.ctime() as u64,
-        metadata.ctime_nsec() as u64,
-    ] {
+fn entry(metadata: &Metadata, link: bool) -> Entry {
+    Entry {
+        p_regular: metadata.is_file(),
+        p_directory: metadata.is_dir(),
+        p_link: link,
+        p_device: metadata.dev(),
+        p_inode: metadata.ino(),
+        p_size: metadata.size(),
+        p_mode: metadata.mode() as u64,
+        p_modified: metadata.mtime() as u64,
+        p_modified_ns: metadata.mtime_nsec() as u64,
+        p_changed: metadata.ctime() as u64,
+        p_changed_ns: metadata.ctime_nsec() as u64,
+    }
+}
+
+fn stamp(hash: &mut Sha256, path: &[u8], values: RvList<u64>) {
+    field(hash, path);
+    for value in values.into_vec() {
         hash.update(value.to_le_bytes());
     }
 }
 
-fn scan(hash: &mut Sha256, path: &Path) -> io::Result<()> {
-    let entry = path.symlink_metadata()?;
-    let metadata = path.metadata()?;
-    if metadata.is_file() {
-        stamp(hash, path, &metadata);
-    } else if metadata.is_dir() && !entry.is_symlink() {
-        let mut children = fs::read_dir(path)?
-            .map(|e| e.map(|e| e.path()))
-            .collect::<io::Result<Vec<_>>>()?;
-        children.sort_unstable();
-        for child in children {
-            scan(hash, &child)?;
-        }
-    } else {
-        return Err(ErrorKind::Unsupported.into());
-    }
-    Ok(())
-}
-
-fn sdk_inputs(sdk: &Path) -> io::Result<Hash> {
+fn sdk_inputs(sdk: &Path) -> Option<Hash> {
     let mut hash = Sha256::new();
-    // Include the library search directories as installed, including extra
-    // libraries or replaced symlink targets that could change resolution.
-    let mut root_libs = Vec::new();
-    for entry in fs::read_dir(sdk)? {
-        let entry = entry?;
-        if entry.file_name().as_bytes().starts_with(b"lib") {
-            root_libs.push(entry.path());
-        }
+    let mut names = Vec::new();
+    for item in fs::read_dir(sdk).ok()? {
+        names.push(Arc::from(item.ok()?.file_name().as_bytes()));
     }
-    root_libs.sort_unstable();
-    for file in root_libs {
-        scan(&mut hash, &file)?;
+    let mut roots = Vec::new();
+    for name in scanner::rv_receipt_libraries(RvList::new(names)).into_vec() {
+        roots.push(Arc::from(sdk.join(OsStr::from_bytes(&name)).as_os_str().as_bytes()));
     }
-    let visual = sdk.join("lantern-engine").try_exists()?;
-    for name in super::scanner::rv_receipt_sdk(visual).into_vec() {
-        scan(&mut hash, &sdk.join(name))?;
+    let visual = sdk.join("lantern-engine").try_exists().ok()?;
+    for name in scanner::rv_receipt_sdk(visual).into_vec() {
+        roots.push(Arc::from(sdk.join(name).as_os_str().as_bytes()));
     }
-    Ok(hash.into_bytes())
+    scanner::rv_receipt_tree(
+        RvList::new(roots),
+        |name| {
+            let path = Path::new(OsStr::from_bytes(&name));
+            let link = path.symlink_metadata().ok()?.is_symlink();
+            Some(entry(&path.metadata().ok()?, link))
+        },
+        |name| {
+            let mut paths = Vec::new();
+            for item in fs::read_dir(OsStr::from_bytes(&name)).ok()? {
+                paths.push(Arc::from(item.ok()?.path().as_os_str().as_bytes()));
+            }
+            Some(RvList::new(paths))
+        },
+        |name, values| stamp(&mut hash, &name, values),
+    )?;
+    Some(hash.into_bytes())
 }
 
 pub struct BuildKey {
@@ -119,7 +121,10 @@ impl BuildKey {
                 match part {
                     Part::v_Label(value) => field(&mut hash, value.as_bytes()),
                     Part::v_Optimization(level) => field(&mut hash, &[u8::from(level)]),
-                    Part::v_Executable => stamp(&mut hash, &driver, &fs::metadata("/proc/self/exe").ok()?),
+                    Part::v_Executable => {
+                        let file = entry(&fs::metadata("/proc/self/exe").ok()?, false);
+                        stamp(&mut hash, driver.as_os_str().as_bytes(), scanner::rv_receipt_stamp(file));
+                    }
                     Part::v_Working => field(&mut hash, env::current_dir().ok()?.as_os_str().as_bytes()),
                     Part::v_Output => field(&mut hash, output.as_os_str().as_bytes()),
                     Part::v_Jobs => field(&mut hash, &std::thread::available_parallelism().ok()?.get().to_le_bytes()),
@@ -147,7 +152,7 @@ impl BuildKey {
                 Some(())
             },
         )?;
-        let sdk_hash = sdk_inputs(&sdk).ok()?;
+        let sdk_hash = sdk_inputs(&sdk)?;
         hash.update(sdk_hash);
         Some(Self {
             sdk,
@@ -190,7 +195,7 @@ impl BuildKey {
     }
 
     pub fn record(&self, staged: &Path) -> io::Result<()> {
-        if sdk_inputs(&self.sdk)? == self.sdk_hash {
+        if sdk_inputs(&self.sdk) == Some(self.sdk_hash) {
             let mut file = File::open(staged)?;
             let value = self.receipt(&mut file)?;
             attributes::write(&file, ATTRIBUTE, &value)?;
