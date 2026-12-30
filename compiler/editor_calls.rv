@@ -170,6 +170,15 @@ fn editor_record_label(int at, fn(int) -> text word) -> option<int> {
     none()
 }
 
+// Parameter help and completion must agree on where the name ends.
+fn editor_parameter_name(text param) -> option<text> {
+    let head = match utf8.split_once(param,"=") {
+        ok(pair) { pair[0] }
+        err(_) { param }
+    };
+    list_last(utf8.split_delimiters(utf8.trim_end(head),""))
+}
+
 // Match the last word before a parameter default. Unknown labels keep
 // their positional index. Empty signatures still use activeParameter 0.
 fn editor_signature(text label, list<text> params, text docs, int position, option<text> named) -> text {
@@ -180,12 +189,7 @@ fn editor_signature(text label, list<text> params, text docs, int position, opti
         let param = params[i];
         push(items,"{\"label\":"+editor_quote(param)+"}");
         if let some(name) = search {
-            let head = match utf8.split_once(param,"=") {
-                ok(pair) { pair[0] }
-                err(_) { param }
-            };
-            let parts = utf8.split_delimiters(utf8.trim_end(head),"");
-            if list_last(parts)==some(name) {
+            if editor_parameter_name(param)==some(name) {
                 index=i;
                 search=none();
             }
@@ -196,4 +200,69 @@ fn editor_signature(text label, list<text> params, text docs, int position, opti
     "{\"activeSignature\":0,\"activeParameter\":"+int_text(active)+",\"signatures\":[{\"label\":"+
         editor_quote(label)+",\"documentation\":"+editor_quote(docs)+",\"parameters\":["+
         text_join(items,",")+"]}]}"
+}
+
+// Suggest an argument only at the first token of an unlabelled slot.
+fn editor_argument_slot(int at, fn(int) -> text word, fn(int) -> option<int> header)
+        -> option<(int,int)> {
+    if at==0 { return none(); }
+    let previous = word(at-1);
+    if previous!="(" && previous!="," { return none(); }
+    let (callee,count,first) = editor_call_site(at,word,header)?;
+    if first!=at || editor_label(at,false,word) { return none(); }
+    some((callee,count))
+}
+
+// Exclude the declaration being written and names that cannot be called.
+fn editor_argument_target(int kind, bool same, int definition, int callee) -> bool {
+    (kind==6 || kind==12) && !(same && definition==callee)
+}
+
+// Classify the complete call, even if the cursor is in the middle.
+// A later label also consumes a name. Only earlier labels displace slots.
+fn editor_argument_scan(int callee, int count, int at, int length,
+        fn(int) -> text word, fn(int) -> option<int> header) -> (int,list<text>) {
+    let mut labels = list<text>();
+    let mut positional = count;
+    let mut depth = 0;
+    for i in callee+1..length {
+        match word(i) {
+            "(" { depth+=1; }
+            ")" {
+                if depth<=1 { break; }
+                depth-=1;
+            }
+            ";" { if depth==1 { break; } }
+            _ {
+                if depth==1 && editor_label(i,false,word) {
+                    if let some(slot) = editor_call_site(i,word,header) {
+                        let (owner,_,_) = slot;
+                        if owner==callee {
+                            push(labels,word(i));
+                            if i<at && positional>0 { positional-=1; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (positional,labels)
+}
+
+// Preserve parameter spelling for display and insert the colon and space.
+fn editor_argument_items(list<text> params, int positional, list<text> labels)
+        -> list<(text,text)> {
+    let mut items = list<(text,text)>();
+    for i in positional..list_len(params) {
+        if let some(name) = editor_parameter_name(params[i]) {
+            if !list_contains(labels,name) {
+                let label = name+":";
+                let item = "{\"label\":"+editor_quote(label)+",\"kind\":5,\"detail\":"+
+                    editor_quote(params[i])+",\"documentation\":\"\",\"insertText\":"+
+                    editor_quote(label+" ")+"}";
+                push(items,(label,item));
+            }
+        }
+    }
+    items
 }

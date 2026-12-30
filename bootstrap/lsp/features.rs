@@ -347,6 +347,38 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
 
 // A named argument is useful at the start of an argument slot. Exclude
 // positional arguments already filled and labels already supplied.
+#[cfg(rv_scanner)]
+fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, api: &Catalog, doc: &Document, at: usize) {
+    let word = |i: u64| doc.word(i as usize).to_owned();
+    let header = |i: u64| doc.callback_headers.get(&(i as usize)).map(|&open| open as u64);
+    let Some((callee, count)) = scanner::rv_editor_argument_slot(at as u64, word, header) else {
+        return;
+    };
+    let Some(key) = index.resolve(doc, callee as usize) else {
+        return;
+    };
+    let params = if let Some((source, def)) = index.find(&key) {
+        if !scanner::rv_editor_argument_target(
+            def.kind as u64, source.uri == doc.uri, def.index as u64, callee,
+        ) {
+            return;
+        }
+        &def.params
+    } else if let Key::v_Api(name) = key {
+        if super::super::semantic_types::standard_labels(&name).is_none() { return; }
+        let Some(entry) = api.entries.get(&name) else { return; };
+        &entry.params
+    } else {
+        return;
+    };
+    let (positional, labels) = scanner::rv_editor_argument_scan(
+        callee, count, at as u64, doc.names.len() as u64, word, header,
+    );
+    let items = scanner::rv_editor_argument_items(scanner::RvList::new(params.clone()), positional, labels);
+    list.extend(items.into_vec());
+}
+
+#[cfg(not(rv_scanner))]
 fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, api: &Catalog, doc: &Document, at: usize) {
     if at == 0 || !matches!(doc.word(at - 1), "(" | ",") {
         return;

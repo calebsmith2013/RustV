@@ -119,3 +119,58 @@ fn test_editor_parameter_help() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_argument_slot() -> result<unit> {
+    trials(|n| {
+        let name = "m"+int_text(n);
+        let slot = |tokens,at| editor_argument_slot(at,
+            |i| if i<list_len(tokens) { tokens[i] } else { "" },|i| none::<int>());
+        let missing = none::<(int,int)>();
+        test.equal(slot([name,"("],0),missing);
+        test.equal(slot([name,"("],1),missing);
+        test.equal(slot([name,","],2),missing);
+        test.equal(slot([name,"("],2),some((0,0)));
+        test.equal(slot([name,"(","x",",","y",":","1"],4),missing);
+        test.equal(slot([name,"(","x",",","y",":",":"],4),some((0,1)));
+        let skipped = [name,"(","|","a",","];
+        test.equal(editor_argument_slot(5,|i| skipped[i],|i| if i==4 { some(2) } else { none() }),missing);
+        test.equal(editor_argument_target(6,true,2,3),true);
+        test.equal(editor_argument_target(12,false,n,n),true);
+        test.equal(editor_argument_target(12,true,n,n),false);
+        test.equal(editor_argument_target(8,false,n,1),false);
+        ok(())
+    })
+}
+
+fn test_editor_argument_scan() -> result<unit> {
+    trials(|n| {
+        let name = "x"+int_text(n);
+        let scan = |tokens,count,at| editor_argument_scan(0,count,at,list_len(tokens),
+            |i| if i<list_len(tokens) { tokens[i] } else { "" },|i| none::<int>());
+        let mixed = ["f","(","g","(",name,":","a",";",")",",","y",":","b",",",name,":","v",")",",","z",":","v"];
+        test.equal(scan(mixed,2,14),(1,["y",name]));
+        test.equal(scan(mixed,0,14),(0,["y",name]));
+        test.equal(scan(["f","(","a",",",name,":","v",";",",","b",":","x"],1,4),(1,[name]));
+        test.equal(scan(["f","(","[","a",",",name,":","b","]",","],1,10),(1,list<text>()));
+        test.equal(scan(["f","a","(",name,":","v"],0,3),(0,list<text>()));
+        test.equal(scan(["f",":",":","<","x",">","(",name,":","a",","],1,11),(0,[name]));
+        test.equal(scan(["f",")","(",name,":","a"],0,3),(0,list<text>()));
+        ok(())
+    })
+}
+
+fn test_editor_argument_items() -> result<unit> {
+    trials(|n| {
+        let name = "size"+int_text(n);
+        let param = "int\t"+name+" = 5";
+        test.equal(editor_parameter_name("text "+name),some(name));
+        test.equal(editor_parameter_name(param),some(name));
+        test.equal(editor_parameter_name("   = 7"),none::<text>());
+        let params = ["int a","text y",param,"   "];
+        let json = "{\"label\":\""+name+":\",\"kind\":5,\"detail\":\"int\\t"+name+
+            " = 5\",\"documentation\":\"\",\"insertText\":\""+name+": \"}";
+        test.equal(editor_argument_items(params,1,["y"]),[(name+":",json)]);
+        test.equal(editor_argument_items(params,5,list<text>()),list<(text,text)>());
+        ok(())
+    })
+}
