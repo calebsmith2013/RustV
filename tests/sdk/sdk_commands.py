@@ -37,6 +37,11 @@ with tempfile.TemporaryDirectory(prefix="RustV SDK ") as tmp:
     assert run("docs", "--guide", "language", "--print").endswith("#guide/language")
     assert run("docs", "--gallery", "--print").endswith("#gallery")
     run("docs", "--print", "--api", "invalid&name", fail="usage")
+    assert run("docs", "雪", "--print", "é/#%") == index.as_uri() + "#api?q=%E9%9B%AA%20%C3%A9%2F%23%25"
+    assert run("docs", "--print", "--play") == index.as_uri() + "#play/hello"
+    assert "usage: rustv docs" in run("docs", "--help")
+    run("docs", "--print", "--print", fail="usage")
+    run("docs", "--print", "--guide", ".. /", fail="usage")
     run("docs", "--unknown", fail="usage")
     index.unlink()
     run("docs", "--print", fail="RUSTV_DOCS")

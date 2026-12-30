@@ -3,6 +3,7 @@
 use super::{driver_path, json, launch, Result};
 use std::env;
 use std::ffi::OsString;
+#[cfg(not(rv_scanner))]
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,7 @@ pub(super) fn open(url: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(rv_scanner))]
 fn escape(s: &str, path: bool) -> String {
     let mut encoded = String::new();
     for b in s.bytes() {
@@ -66,23 +68,28 @@ fn escape(s: &str, path: bool) -> String {
 pub(super) fn file_url(path: &Path) -> Result<String> {
     let real = fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = real.to_str().ok_or("the browser needs a UTF-8 filename")?;
-    #[cfg(windows)]
-    let text = {
-        let raw = text.strip_prefix(r"\\?\").unwrap_or(text);
-        if let Some(server) = raw.strip_prefix(r"UNC\") {
-            format!("//{}", server.replace('\\', "/"))
+    #[cfg(rv_scanner)]
+    { Ok(super::scanner::rv_manual_file(text.to_owned(), cfg!(windows))) }
+    #[cfg(not(rv_scanner))]
+    {
+        #[cfg(windows)]
+        let text = {
+            let raw = text.strip_prefix(r"\\?\").unwrap_or(text);
+            if let Some(server) = raw.strip_prefix(r"UNC\") {
+                format!("//{}", server.replace('\\', "/"))
+            } else {
+                format!("/{}", raw.replace('\\', "/"))
+            }
+        };
+        #[cfg(windows)]
+        let text = text.as_str();
+        let scheme = if text.starts_with("//") {
+            "file:"
         } else {
-            format!("/{}", raw.replace('\\', "/"))
-        }
-    };
-    #[cfg(windows)]
-    let text = text.as_str();
-    let scheme = if text.starts_with("//") {
-        "file:"
-    } else {
-        "file://"
-    };
-    Ok(format!("{scheme}{}", escape(text, true)))
+            "file://"
+        };
+        Ok(format!("{scheme}{}", escape(text, true)))
+    }
 }
 
 // Use the Studio shipped with this SDK, including after relocation.
@@ -100,35 +107,46 @@ pub(super) fn ide(args: &[OsString]) -> Result<()> {
 
 pub(super) fn docs(args: &[OsString]) -> Result<()> {
     const USAGE: &str = "usage: rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]";
-    let mut rest = vec![];
-    let mut print = false;
-    for arg in args {
-        match arg.to_str().ok_or(USAGE)? {
-            "--print" if !print => print = true,
-            "--help" | "-h" => {
-                println!("{USAGE}");
-                return Ok(());
+    #[cfg(rv_scanner)]
+    let Some((print, route)) = super::scanner::rv_manual_route(args.len() as u64, |i| {
+        args[i as usize].to_str().map(str::to_owned)
+    }).map_err(|_| USAGE)? else {
+        println!("{USAGE}");
+        return Ok(());
+    };
+    #[cfg(not(rv_scanner))]
+    let (print, route) = {
+        let mut rest = vec![];
+        let mut print = false;
+        for arg in args {
+            match arg.to_str().ok_or(USAGE)? {
+                "--print" if !print => print = true,
+                "--help" | "-h" => {
+                    println!("{USAGE}");
+                    return Ok(());
+                }
+                arg => rest.push(arg),
             }
-            arg => rest.push(arg),
         }
-    }
-    let route = match rest.as_slice() {
-        [] => String::new(),
-        ["--gallery"] => "#gallery".into(),
-        ["--api"] => "#api".into(),
-        ["--play"] => "#play/hello".into(),
-        [flag @ ("--api" | "--play" | "--guide"), name]
-            if !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) =>
-        {
-            format!("#{}/{}", &flag[2..], name)
-        }
-        words if words.iter().all(|w| !w.starts_with('-')) => {
-            format!("#api?q={}", escape(&words.join(" "), false))
-        }
-        _ => return Err(USAGE.into()),
+        let route = match rest.as_slice() {
+            [] => String::new(),
+            ["--gallery"] => "#gallery".into(),
+            ["--api"] => "#api".into(),
+            ["--play"] => "#play/hello".into(),
+            [flag @ ("--api" | "--play" | "--guide"), name]
+                if !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) =>
+            {
+                format!("#{}/{}", &flag[2..], name)
+            }
+            words if words.iter().all(|w| !w.starts_with('-')) => {
+                format!("#api?q={}", escape(&words.join(" "), false))
+            }
+            _ => return Err(USAGE.into()),
+        };
+        (print, route)
     };
     let index = site(&driver_path()?).join("index.html");
     if !index.is_file() {

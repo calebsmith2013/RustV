@@ -69,3 +69,35 @@ fn test_driver_command() -> result<unit> {
         ok(())
     })
 }
+
+// Exercise both path styles on every host. A search may contain characters
+// that would otherwise start another fragment or query parameter.
+fn test_manual_route() -> result<unit> {
+    trials(|n| {
+        let query="topic_"+int_text(n)+".v-1";
+        test.equal(manual_file("/a: /x#雪%",false),"file:///a:%20/x%23%E9%9B%AA%25");
+        test.equal(manual_file("//server/share",false),"file://server/share");
+        test.equal(manual_file("\\\\?\\C:\\a b\\é",true),"file:///C:/a%20b/%C3%A9");
+        test.equal(manual_file("D:\\index.html",true),"file:///D:/index.html");
+        test.equal(manual_file("\\\\?\\UNC\\server\\share\\a?",true),"file://server/share/a%3F");
+        test.equal(manual_escape("AZaz09.-_~ X&+:\\/",false),"AZaz09.-_~%20X%26%2B%3A%5C%2F");
+        test.equal(manual_anchor(query),true);
+        for bad in ["","é","%","a?","#","--/","~"] { test.equal(manual_anchor(bad),false); }
+        let route=|words| manual_route(list_len(words),|i| some(words[i]));
+        test.equal(manual_route(0,|_| none()),ok(some((false,""))));
+        test.equal(manual_route(1,|_| none()),err("usage"));
+        test.equal(manual_route(2,|i| if i==0 { some("-h") } else { none() }),ok(none()));
+        test.equal(route(["--print","--help"]),ok(none()));
+        test.equal(route(["--print","--gallery"]),ok(some((true,"#gallery"))));
+        test.equal(route(["--api"]),ok(some((false,"#api"))));
+        test.equal(route(["--play"]),ok(some((false,"#play/hello"))));
+        for path in ["api","play","guide"] {
+            test.equal(route(["--"+path,"--print",query]),ok(some((true,"#"+path+"/"+query))));
+        }
+        test.equal(route(["雪","&"]),ok(some((false,"#api?q=%E9%9B%AA%20%26"))));
+        test.equal(route(["--print","--print"]),err("usage"));
+        test.equal(route(["--api",""]),err("usage"));
+        test.equal(route(["word","-"]),err("usage"));
+        ok(())
+    })
+}

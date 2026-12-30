@@ -99,6 +99,11 @@ During declaration discovery, `json sparse struct` has the same JSON capabilitie
 
 `compiler/preview_files.rv` discovers test fixtures per source file, including aliases, before `bootstrap/preview_tests.rs` resolves paths and rejects symlinks. Count all source bytes, including files already in the player. Only test files and assets count against the attachment limit. `preview_reply` consumes the sorted names and files lazily. Both the browser exporter and test preview call `web_payload`, which uses the synchronous `std encoding` implementation. Keep the standalone Base64 writer confined to stage zero. Run `RUSTV_DOCS=build/site python3 tests/sdk/play_server.py build/rustv2` with the matching offline manual.
 
+`compiler/driver_commands.rv` parses `rustv docs`, checks anchor names and
+escapes UTF-8 bytes in local file URLs. `bootstrap/sdk.rs` canonicalizes
+the path and opens the browser. Compare `tests/sdk/sdk_commands.py` with
+the UNC and drive letter cases in `compiler.driver_commands`.
+
 `compiler/web_options.rv` checks web flags after value switches are removed. Browser console and playground arguments include one joining space per gap. Check all sizes before testing UTF-8 so errors match the bootstrap. Preserve `docs/project.js` field order in `web_fields`. `web_attachments` keeps compile order, reserves `main.rv` and uses `bundle_path` and Unicode lowercase keys to check for shadowed paths. Check source lengths both at discovery and after reading the files.
 `web_page` checks the matching player before requesting an offline compiler
 or encoding a web program. Check both export paths against the seed with

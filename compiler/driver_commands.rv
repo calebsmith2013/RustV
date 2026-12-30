@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
 
 eq enum DriverEntry { Image, Diagnostics, Command }
 
@@ -66,4 +67,76 @@ fn driver_command(text name, int count, bool portable, bool programs, bool host,
         "--modules" { DriverCommand::Modules }
         _ { DriverCommand::Compile }
     }
+}
+
+// Encode UTF-8 bytes, preserving path separators only for the file URL.
+fn manual_escape(text value, bool path) -> text {
+    let mut out="";
+    for i in 0..utf8.byte_len(value) {
+        let b=text_byte_at(value,i);
+        if (b>=65 && b<=90) || (b>=97 && b<=122) || (b>=48 && b<=57) ||
+           b==45 || b==46 || b==95 || b==126 || (path && (b==47 || b==58)) {
+            text_push_codepoint(out,b);
+        } else {
+            text_push_codepoint(out,37);
+            text_push_codepoint(out,text_byte_at("0123456789ABCDEF",b/16));
+            text_push_codepoint(out,text_byte_at("0123456789ABCDEF",b%16));
+        }
+    }
+    out
+}
+
+// Resolve local drive letters and network shares after canonicalization.
+// Preserve a double slash on hosts that give it a special meaning.
+fn manual_file(text name, bool windows) -> text {
+    let mut path=name;
+    if windows {
+        if utf8.starts_with(path,"\\\\?\\") { path=path[4..]; }
+        if utf8.starts_with(path,"UNC\\") { path="//"+path[4..]; }
+        else { path="/"+path; }
+        path=text_replace(path,"\\","/");
+    }
+    let scheme=if utf8.starts_with(path,"//") { "file:" } else { "file://" };
+    scheme+manual_escape(path,true)
+}
+
+// Only letters, digits and the three punctuation marks in manual anchors
+// may enter a path. Arbitrary search words go through query escaping.
+fn manual_anchor(text name) -> bool {
+    if name=="" { return false; }
+    for i in 0..utf8.byte_len(name) {
+        let b=text_byte_at(name,i);
+        if (b>=65 && b<=90) || (b>=97 && b<=122) || (b>=48 && b<=57) ||
+           b==45 || b==46 || b==95 { continue; }
+        return false;
+    }
+    true
+}
+
+// Read arguments in order so help ignores later file names, including
+// names that cannot be represented as UTF-8 on the host.
+fn manual_route(int count, fn(int) -> option<text> word) -> result<option<(bool,text)>> {
+    let mut show=false;
+    let mut words=list<text>();
+    for i in 0..count {
+        let some(value)=word(i) else { return err("usage"); };
+        if value=="--help" || value=="-h" { return ok(none()); }
+        if value=="--print" && !show { show=true; }
+        else { push(words,value); }
+    }
+    let size=list_len(words);
+    if size==0 { return ok(some((show,""))); }
+    let first=words[0];
+    if size==1 {
+        if first=="--gallery" { return ok(some((show,"#gallery"))); }
+        if first=="--api" { return ok(some((show,"#api"))); }
+        if first=="--play" { return ok(some((show,"#play/hello"))); }
+    }
+    if size==2 && (first=="--api" || first=="--play" || first=="--guide") && manual_anchor(words[1]) {
+        return ok(some((show,"#"+first[2..]+"/"+words[1])));
+    }
+    for item in words {
+        if utf8.starts_with(item,"-") { return err("usage"); }
+    }
+    ok(some((show,"#api?q="+manual_escape(text_join(words," "),false))))
 }
