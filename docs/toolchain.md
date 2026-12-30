@@ -898,7 +898,8 @@ macros should use their own macro dependency.
 
 ### JSON in native Serde hosts
 
-The [local derive generator](../stdlib/record_macros/README.md)
+The [native Serde imports](../stdlib/record_api/README.md) share one
+set of traits across the SDK. The [local derive generator](../stdlib/record_macros/README.md)
 supports Serde records and externally tagged enums. Native projects
 using `flatten`, custom field codecs or different tag layouts should
 supply their own upstream Serde dependency with its `derive` feature.

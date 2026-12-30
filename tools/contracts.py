@@ -1791,6 +1791,7 @@ def source_coverage(root, suites, measurement):
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_SQLITE].values(),
                      *contract_adapters.SOURCES[contract_adapters.AWS_LC].values(),
                      *contract_adapters.SOURCES[contract_adapters.BYTE_INPUT].values(),
+                     contract_adapters.RECORD_API,
                      *contract_adapters.SOURCES[contract_adapters.RECORD_MACROS].values(),
                      *contract_adapters.SOURCES[contract_adapters.PIN_PROJECTIONS].values(),
                      *contract_adapters.SOURCES[contract_adapters.IDENTIFIER].values(),

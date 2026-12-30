@@ -196,6 +196,7 @@ PACKAGE_SUPPORT = {
     "tokio-macros": "stdlib/async_macros/lib.rv",
     "unicode-ident": "stdlib/identifier/lib.rv",
     "pin-project-lite": "stdlib/pin_projections/lib.rv",
+    "serde": "stdlib/record_api/lib.rv",
     "serde_derive": "stdlib/record_macros/lib.rv",
     "untrusted": "stdlib/byte_input/lib.rv",
     "aws-lc-sys": "stdlib/aws_lc_driver/lib.rv",

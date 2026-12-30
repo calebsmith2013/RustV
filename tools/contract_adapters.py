@@ -70,6 +70,7 @@ JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/js
              "text/decimal_parse", "json/json_numbers", "json/json_parse", "json/json_typed",
              "json/json_access", "json/json_compact", "json/json_binding", "json/json_groups")
 JSON_DECIMAL = ("text/decimal_parse", "text/decimal_shortest", "csv/csv_float")
+RECORD_API = "stdlib/record_api/lib.rv"
 RECORD_FORMATS = {
     RECORD_MACROS: ("record_derive.rs", ("runtime/record_derive",)),
     INTEGER_TEXT: ("integer_digits.rs", ("json/integer_digits",)),
@@ -391,7 +392,7 @@ def files(name):
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
         if name == RECORD_MACROS:
-            paths.add("tests/contracts/record_expansion.rv")
+            paths.update((RECORD_API, "tests/contracts/record_expansion.rv"))
         if name == PIN_PROJECTIONS:
             paths.update(("core/runtime/pin_fields.rv","tests/contracts/projection_expansion.rv"))
         if name == IDENTIFIER:
@@ -402,6 +403,7 @@ def files(name):
             paths.add("core/bytes/buffer_window.rv")
         if name == JSON_HOST:
             paths.update(JSON_HOST_SUPPORT.values())
+            paths.add(RECORD_API)
             paths.update(f"core/{stem}.rv" for stem in JSON_SCAN)
             for adapter, (_, parts) in RECORD_FORMATS.items():
                 paths.update(SOURCES[adapter].values())
@@ -449,6 +451,7 @@ def files(name):
         kernels = {f"core/{stem}.rv" for stem in (*JSON_SCAN, *JSON_DECIMAL, *JSON_ENCODER)}
         if name == JSON_SERDE:
             kernels.update(SOURCES[JSON_HOST].values())
+            kernels.add(RECORD_API)
             for adapter, (_, parts) in RECORD_FORMATS.items():
                 kernels.update(SOURCES[adapter].values())
                 kernels.update(f"core/{stem}.rv" for stem in parts)
@@ -623,6 +626,8 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/buffer_window.rv", "-o", "buffer_window.rs")
     build_records = name in (JSON_SERDE, JSON_HOST) and not dependency(sdk, "serde_json")
+    if name == RECORD_MACROS or build_records:
+        (work / "serde.rs").write_text(lower(RECORD_API), encoding="utf-8")
     # Direct kits omit Serde. Build its test-only dependencies against the
     # same frozen sources used to exercise each adapter independently.
     for adapter, (kernel, parts) in RECORD_FORMATS.items():

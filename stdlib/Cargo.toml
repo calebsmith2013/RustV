@@ -1,7 +1,7 @@
 [workspace]
 # Keep independent engines and optional Serde dependencies out of
 # the default workspace build. The record profile selects the latter.
-exclude = ["lantern", "rustv-sdl", "integer_text", "byte_matches", "float_text", "json_host", "async_bytes", "async_macros", "identifier", "pin_projections", "record_macros"]
+exclude = ["lantern", "rustv-sdl", "integer_text", "byte_matches", "float_text", "json_host", "async_bytes", "async_macros", "identifier", "pin_projections", "record_macros", "record_api"]
 members = ["modules", "audio", "audio_device", "aws_lc_driver", "byte_input", "pki_types", "secret_memory", "tls_compare", "once_value", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
 resolver = "2"
 
@@ -15,7 +15,7 @@ license = "GPL-3.0-only"
 path = "../bootstrap/native_runtime.rs"
 
 [dependencies]
-serde = { version = "1", optional = true, features = ["rc"] }
+serde = { path = "record_api", optional = true, features = ["rc"] }
 tokio = { version = "1", optional = true, features = ["rt-multi-thread", "time"] }
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
 rustv_sys = { path = "../native" }

@@ -366,6 +366,8 @@ build/unicode-ident.rs: stdlib/identifier/lib.rv
 PACKAGE_ADAPTERS += build/unicode-ident.rs
 build/pin-project-lite.rs: stdlib/pin_projections/lib.rv
 PACKAGE_ADAPTERS += build/pin-project-lite.rs
+build/serde.rs: stdlib/record_api/lib.rv
+PACKAGE_ADAPTERS += build/serde.rs
 build/serde_derive.rs: stdlib/record_macros/lib.rv
 PACKAGE_ADAPTERS += build/serde_derive.rs
 build/untrusted.rs: stdlib/byte_input/lib.rv

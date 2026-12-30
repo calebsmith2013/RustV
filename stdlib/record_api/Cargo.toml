@@ -1,0 +1,23 @@
+[package]
+name = "serde"
+version = "1.0.230+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[dependencies]
+serde_core = { version = "=1.0.230", features = ["result"], default-features = false }
+serde_derive = { path = "../record_macros", optional = true }
+
+[features]
+default = ["std"]
+std = ["serde_core/std"]
+alloc = ["serde_core/alloc"]
+rc = ["serde_core/rc"]
+derive = ["dep:serde_derive"]
+
+[lints.rust]
+unsafe_code = "forbid"

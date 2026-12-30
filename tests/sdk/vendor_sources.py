@@ -207,6 +207,8 @@ with tempfile.TemporaryDirectory() as td:
     assert not any(p["name"] == "memchr" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
     assert not (ROOT / "stdlib/vendor/memchr-2.8.4.crate").exists()
     assert "zmij" not in resolved
+    assert "serde" not in resolved
+    assert any(p["name"] == "serde" for p in vendor_sdk.packages(ROOT / "ports/gitbox/compat/Cargo.lock"))
     assert "serde_json" not in resolved
     # The separate Gitbox compatibility workspace keeps its own reference.
     assert any(p["name"] == "serde_json" for p in vendor_sdk.packages(ROOT / "ports/gitbox/compat/Cargo.lock"))
@@ -367,7 +369,7 @@ with tempfile.TemporaryDirectory() as td:
         graph = metadata(ROOT / "stdlib", "--filter-platform", target)
         dependencies = stdlib_progress.inventory(graph)
         assert "aws-lc-rs" not in dependencies["direct"]
-        assert {"itoa", "serde_json"}.isdisjoint(dependencies["direct"])
+        assert {"itoa", "serde", "serde_json"}.isdisjoint(dependencies["direct"])
         assert "aws-lc-rs" in dependencies["resolved"]
         packages = {p["name"] for p in graph["packages"]}
         assert packages.isdisjoint(verifier), target

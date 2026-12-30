@@ -16,7 +16,7 @@ raw_value = []
 float_roundtrip = []
 
 [dependencies]
-serde = { version = "1", features = ["derive", "rc"] }
+serde = { path = "../record_api", features = ["derive", "rc"] }
 itoa = "1"
 memchr = "2"
 zmij = "1"

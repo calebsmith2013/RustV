@@ -261,6 +261,9 @@ def source_inputs():
             if name == "record_derive":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/runtime/record_derive.rv"]
+            if name == "serde":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/record_api/lib.rv"]
             if name == "serde_derive":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/record_macros/lib.rv"]

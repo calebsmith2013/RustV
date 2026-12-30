@@ -106,8 +106,9 @@ interface. Use Serde's public traits for generated visitors, including
 missing values, to avoid binding generated code to a private module
 version. Keep the [reference lock](../ports/gitbox/compat/Cargo.lock)
 independent. The standard lock no longer needs the registry derive,
-`proc-macro2`, `quote`, `syn` or `unicode-ident`. The SDK still uses
-upstream `serde` and `serde_core`.
+`proc-macro2`, `quote`, `syn` or `unicode-ident`. The [SDK import module](../stdlib/record_api/README.md) re-exports
+upstream `serde_core` and the local derives. Retain the independent
+Serde archive for the wire comparison.
 
 The optional `serde_json` package in `stdlib/json_host/` is a path dependency
 of `rustv_modules`. Its native RustV entry point bridges the Rust Serde ABI.

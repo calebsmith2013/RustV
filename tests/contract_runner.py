@@ -206,7 +206,7 @@ for suite_name, required in {
     "stdlib.byte_input": {"tests/contracts/byte_input_fixture.rv", "tests/contracts/byte_input_device.rv",
                           "stdlib/byte_input/lib.rv", "core/bytes/input_cursor.rv"},
     "stdlib.record_macros": {"tests/contracts/record_macros_fixture.rv", "tests/contracts/record_macros_device.rv",
-                           "stdlib/record_macros/lib.rv", "core/runtime/record_derive.rv",
+                           "stdlib/record_api/lib.rv", "stdlib/record_macros/lib.rv", "core/runtime/record_derive.rv",
                             "tests/contracts/record_expansion.rv"},
     "stdlib.pin_projections": {"tests/contracts/pin_projections_fixture.rv", "tests/contracts/pin_projections_device.rv",
                            "stdlib/pin_projections/lib.rv", "core/runtime/pin_fields.rv",
@@ -315,11 +315,11 @@ for suite_name, required in {
     "stdlib.json_host": {"tests/contracts/json_host_fixture.rv", "tests/contracts/json_host_device.rv",
                          "stdlib/json_host/lib.rv", "stdlib/json_host/json_host_value.rv", "core/json/json_scan.rv",
                          "stdlib/modules/json/input.rv", "stdlib/modules/json/output.rv",
-                         "stdlib/record_macros/lib.rv", "core/runtime/record_derive.rv",
+                         "stdlib/record_api/lib.rv", "stdlib/record_macros/lib.rv", "core/runtime/record_derive.rv",
                          "stdlib/float_text/lib.rv", "stdlib/integer_text/lib.rv", "stdlib/byte_matches/lib.rv"},
     "stdlib.json_serde": {
         "stdlib/json_host/lib.rv", "stdlib/json_host/json_host_de.rv",
-        "stdlib/record_macros/lib.rv", "core/runtime/record_derive.rv",
+        "stdlib/record_api/lib.rv", "stdlib/record_macros/lib.rv", "core/runtime/record_derive.rv",
         "stdlib/float_text/lib.rv", "core/csv/csv_float.rv",
         "stdlib/byte_matches/lib.rv", "core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv",
         "stdlib/integer_text/lib.rv", "core/json/integer_digits.rv",
@@ -450,6 +450,8 @@ assert outputs["input_cursor.rs"] == ["core/bytes/input_cursor.rv"]
 assert outputs["untrusted.rs"] == ["stdlib/byte_input/lib.rv"]
 assert {"input_cursor.rs", "untrusted.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["record_derive.rs"] == ["core/runtime/record_derive.rv"]
+assert outputs["serde.rs"] == ["stdlib/record_api/lib.rv"]
+assert "serde.rs" in contract_coverage.STANDALONE_OUTPUTS
 assert outputs["serde_derive.rs"] == ["stdlib/record_macros/lib.rv"]
 assert {"record_derive.rs", "serde_derive.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["pin_fields.rs"] == ["core/runtime/pin_fields.rv"]

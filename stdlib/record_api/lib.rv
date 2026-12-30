@@ -1,0 +1,7 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Rust hosts import the traits and their derive macros in different
+// namespaces. Keep the trait identity shared across all record formats.
+pub use serde_core::{de,ser,Serialize,Deserialize,Serializer,Deserializer,forward_to_deserialize_any};
+#[cfg(feature="derive")]
+pub use serde_derive::{Serialize,Deserialize};
