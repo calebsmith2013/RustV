@@ -167,34 +167,50 @@ pub(super) fn bundle(args: &[OsString]) -> Result<Vec<u8>> {
         }
         attachments.insert(name, data);
     }
-    // Only validated ASCII function names and Base64 enter the JSON response.
-    if cases.is_empty() {
-        // Offer the same source that new --lantern --with-tests installs.
-        let sample = web::encode(super::super::launch::FLIGHT_TEST);
-        return Ok(format!(r#"{{"names":[],"files":[],"example":"{sample}"}}"#).into_bytes());
+    #[cfg(rv_scanner)]
+    {
+        let mut names = cases.into_keys();
+        let mut files = attachments.into_iter();
+        Ok(scanner::rv_preview_reply(
+            || names.next(),
+            || files.next().map(|(name, data)| (name.into_bytes().into(), data.into())),
+            || super::super::launch::FLIGHT_TEST.into(),
+        ).into_bytes())
     }
-    let names = cases
-        .keys()
-        .map(|name| format!("\"{name}\""))
-        .collect::<Vec<_>>();
-    let files = attachments
-        .iter()
-        .map(|(name, data)| {
-            format!(
-                "[\"{}\",\"{}\"]",
-                web::encode(name.as_bytes()),
-                web::encode(data)
-            )
-        })
-        .collect::<Vec<_>>();
-    Ok(format!(
-        "{{\"names\":[{}],\"files\":[{}]}}",
-        names.join(","),
-        files.join(",")
-    )
-    .into_bytes())
+    #[cfg(not(rv_scanner))]
+    {
+        // Only validated ASCII function names and Base64 enter the JSON response.
+        if cases.is_empty() {
+            // Offer the same source that new --lantern --with-tests installs.
+            let sample = web::encode(super::super::launch::FLIGHT_TEST);
+            return Ok(format!(r#"{{"names":[],"files":[],"example":"{sample}"}}"#).into_bytes());
+        }
+        let names = cases
+            .keys()
+            .map(|name| format!("\"{name}\""))
+            .collect::<Vec<_>>();
+        let files = attachments
+            .iter()
+            .map(|(name, data)| {
+                format!(
+                    "[\"{}\",\"{}\"]",
+                    web::encode(name.as_bytes()),
+                    web::encode(data)
+                )
+            })
+            .collect::<Vec<_>>();
+        Ok(format!(
+            "{{\"names\":[{}],\"files\":[{}]}}",
+            names.join(","),
+            files.join(",")
+        )
+        .into_bytes())
+    }
 }
 
 pub(super) fn error(message: &str) -> Vec<u8> {
+    #[cfg(rv_scanner)]
+    { scanner::rv_preview_error(message.as_bytes().into()).into_bytes() }
+    #[cfg(not(rv_scanner))]
     format!("{{\"error\":\"{}\"}}", web::encode(message.as_bytes())).into_bytes()
 }

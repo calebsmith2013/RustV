@@ -2942,6 +2942,7 @@ Limits	compiler.embedded_files	test_asset_slots	compiler.asset_slot compiler.ass
 Integrity	compiler.embedded_files	test_asset_output	compiler.asset_filename compiler.asset_body compiler.asset_definition	Use one staged name for each data slot and emit web paths, byte literals and shared accessors
 Integrity	compiler.preview_files	test_preview_fixtures	compiler.preview_fixtures	Read only literal test fixtures from imported test modules and preserve the file scope of aliases
 Limits	compiler.preview_files	test_preview_limits	compiler.preview_source_budget compiler.preview_case_budget compiler.preview_asset_budget	Charge source text, cases and attachments to the offline playground limits
+Integrity	compiler.preview_files	test_preview_reply	compiler.web_payload compiler.preview_error compiler.preview_reply	Keep binary data out of the HTML template and serialize sample, error and live test replies in wire order
 Integrity	compiler.bundle_paths	test_bundle_names	compiler.bundle_device compiler.bundle_component compiler.bundle_path	Keep downloaded names portable across separators, controls, multibyte path limits and device aliases
 Integrity	compiler.bundle_paths	test_bundle_budget	compiler.bundle_capacity	Reserve the checksum entry and reject overflowing byte counts before adding
 Integrity	compiler.bundle_paths	test_bundle_runtime	compiler.bundle_automatic compiler.bundle_launcher	Select only runtime libraries and preserve Linux launcher argument forwarding

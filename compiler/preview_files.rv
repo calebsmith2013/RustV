@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+
 // The preview serves only the fixture names that were written literally
 // in this source file. Resolve aliases before scanning for calls. A
 // separate import in a different file does not make this file eligible.
@@ -45,4 +47,38 @@ fn preview_asset_budget(int count, int used) -> result<unit> {
 fn preview_case_budget(int count) -> result<unit> {
     if count>64 { return err("use rustv test for more than 64 cases"); }
     ok(())
+}
+
+// Host and browser exchange opaque file contents through the same
+// padded alphabet used by the SDK. No raw file bytes enter HTML.
+fn web_payload(bytes data) -> text { encoding.base64(data) }
+
+fn preview_error(bytes message) -> text {
+    "{\"error\":\""+web_payload(message)+"\"}"
+}
+
+// The host maintains sorted names and paths. Consume one file at a time
+// and leave the example and empty suites lazy.
+fn preview_reply(mut fn() -> option<text> name,
+                 mut fn() -> option<(bytes,bytes)> file,
+                 fn() -> bytes example) -> text {
+    let mut reply="{\"names\":[";
+    let mut first=true;
+    while let some(label)=name() {
+        if !first { text_append(reply,","); }
+        first=false;
+        text_append(reply,editor_quote(label));
+    }
+    if first { return "{\"names\":[],\"files\":[],\"example\":\""+web_payload(example())+"\"}"; }
+    text_append(reply,"],\"files\":[");
+    first=true;
+    while let some((path,data))=file() {
+        if !first { text_append(reply,","); }
+        first=false;
+        text_append(reply,"[\""+web_payload(path)+"\",\"");
+        text_append(reply,web_payload(data));
+        text_append(reply,"\"]");
+    }
+    text_append(reply,"]}");
+    reply
 }

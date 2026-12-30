@@ -28,6 +28,12 @@ pub(super) const MODULES: &[&str] = &[
 ];
 const ENTRY: &str = include_str!("web_entry.rs");
 
+#[cfg(rv_scanner)]
+pub(super) fn encode(data: &[u8]) -> String {
+    super::scanner::rv_web_payload(data.into())
+}
+
+#[cfg(not(rv_scanner))]
 // The seed compiler is dependency-free. Only the Base64 alphabet enters the
 // HTML template, even for arbitrary UTF-8 and program arguments.
 pub(super) fn encode(data: &[u8]) -> String {

@@ -43,3 +43,25 @@ fn test_preview_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_preview_reply() -> result<unit> {
+    trials(|n| {
+        test.equal(web_payload(b""),"");
+        test.equal(web_payload(b"x"),"eA==");
+        test.equal(web_payload(hex"00ff"),"AP8=");
+        test.equal(web_payload(b"abc"),"YWJj");
+        test.equal(preview_error(b"\n</script>"),"{\"error\":\"Cjwvc2NyaXB0Pg==\"}");
+        let mut calls=0;
+        let sample=preview_reply(|| none(),|| { calls+=1; none() },|| b"new");
+        test.equal(calls,0);
+        test.equal(sample,"{\"names\":[],\"files\":[],\"example\":\"bmV3\"}");
+        let mut names=["title\"","alias.test_"+int_text(n)];
+        let mut files=[(b"b",hex"fbff"),(b"a",b"")];
+        let reply=preview_reply(|| list_pop(names),|| list_pop(files),|| b"unused");
+        test.equal(reply,"{\"names\":[\"alias.test_"+int_text(n)+"\",\"title\\\"\"],\"files\":[[\"YQ==\",\"\"],[\"Yg==\",\"+/8=\"]]}");
+        let mut one=["test"];
+        test.equal(preview_reply(|| list_pop(one),|| none(),|| b"unused"),
+                   "{\"names\":[\"test\"],\"files\":[]}");
+        ok(())
+    })
+}
