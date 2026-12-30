@@ -37,91 +37,119 @@ const _NULL = 9;
 const _UNDEFINED = 10;
 const _FLOAT = 11;
 
+// Initialize the kind and argument with empty storage for unused payloads.
 fn _value(int kind, int number) -> Value {
     Value(kind, number, 0.0f64, b"", "", list<Value>(), list<Entry>())
 }
 
+// Represent a nonnegative integer using its full unsigned magnitude.
 fn unsigned(int n) -> Value { _value(_UNSIGNED, n) }
 
+// Represent the negative integer minus one minus n using its CBOR argument.
 fn negative(int n) -> Value { _value(_NEGATIVE, n) }
 
+// Choose the unsigned or negative representation for a signed integer.
 fn integer(i64 value) -> Value {
     if value >= 0i64 { return _value(_UNSIGNED, math.magnitude(value)); }
     _value(_NEGATIVE, math.magnitude(value) - 1)
 }
 
+// Wrap uninterpreted octets as a byte string.
 fn byte_string(bytes data) -> Value {
     let mut out = _value(_BYTES, 0);
     out.data = data;
     out
 }
 
+// Wrap Unicode text as a text string.
 fn text_string(text value) -> Value {
     let mut out = _value(_TEXT, 0);
     out.string = value;
     out
 }
 
+// Preserve the order of values in a CBOR array.
 fn list_of(list<Value> items) -> Value {
     let mut out = _value(_ARRAY, 0);
     out.items = items;
     out
 }
 
+// Preserve the sequence of key and value pairs in a CBOR map.
 fn map_of(list<Entry> entries) -> Value {
     let mut out = _value(_MAP, 0);
     out.entries = entries;
     out
 }
 
+// Attach a numeric tag to a single nested item.
 fn tag(int number, Value content) -> Value {
     let mut out = _value(_TAG, number);
     out.items = [content];
     out
 }
 
+// Construct a simple value from its numeric code.
 fn simple(int n) -> Value { _value(_SIMPLE, n) }
 
+// Select the simple value for true or false.
 fn boolean(bool flag) -> Value { _value(_BOOL, if flag { 1 } else { 0 }) }
 
+// Construct the CBOR null value.
 fn null() -> Value { _value(_NULL, 0) }
 
+// Construct the distinct CBOR undefined value.
 fn undefined() -> Value { _value(_UNDEFINED, 0) }
 
+// Store a floating-point value before choosing an encoding width.
 fn float(f64 x) -> Value {
     let mut out = _value(_FLOAT, 0);
     out.real = x;
     out
 }
 
+// Name the item's major kind, distinguishing floats from simple values.
 fn kind(Value value) -> text {
     ["unsigned", "negative", "bytes", "text", "array", "map", "tag", "simple", "bool", "null", "undefined", "float"][value.kind]
 }
 
+// Read the magnitude only for an unsigned item.
 fn as_unsigned(Value value) -> option<int> { if value.kind == _UNSIGNED { some(value.number) } else { none() } }
 
+// Read the argument of a negative item before the minus-one adjustment.
 fn as_negative(Value value) -> option<int> { if value.kind == _NEGATIVE { some(value.number) } else { none() } }
 
+// Return the byte string payload when the value holds bytes.
 fn as_bytes(Value value) -> option<bytes> { if value.kind == _BYTES { some(value.data) } else { none() } }
 
+// Return the string only for a text item.
 fn as_text(Value value) -> option<text> { if value.kind == _TEXT { some(value.string) } else { none() } }
 
+// Recognize the two Boolean simple values.
 fn as_bool(Value value) -> option<bool> { if value.kind == _BOOL { some(value.number == 1) } else { none() } }
 
+// Return a floating payload without converting integers.
 fn as_float(Value value) -> option<f64> { if value.kind == _FLOAT { some(value.real) } else { none() } }
 
+// Read the code of a simple value.
 fn as_simple(Value value) -> option<int> { if value.kind == _SIMPLE { some(value.number) } else { none() } }
 
+// List the elements of an array, returning an empty list for other kinds.
 fn items(Value value) -> list<Value> { if value.kind == _ARRAY { value.items } else { list<Value>() } }
 
+// Return map entries in their stored order.
 fn entries(Value value) -> list<Entry> { value.entries }
 
+// Read the tag number of a tagged item.
 fn tag_number(Value value) -> option<int> { if value.kind == _TAG { some(value.number) } else { none() } }
 
+// Return the single value wrapped by a tag.
 fn untag(Value value) -> option<Value> { if value.kind == _TAG { some(value.items[0]) } else { none() } }
 
+// Pack the encoder's octets into a byte string.
 fn _octets(list<int> values) -> bytes { option_unwrap_or(buf.from_octets(values), b"") }
 
+// Encode the major type and its argument using the shortest available width.
 fn _head(int major, int value) -> bytes {
     let top = major << 5;
     if value < 24 { return _octets([top | value]); }
@@ -135,6 +163,7 @@ fn _head(int major, int value) -> bytes {
     _octets(out)
 }
 
+// Emit exactly width bytes of an unsigned argument in big-endian order.
 fn _uint(int value, int width) -> bytes {
     _octets([for i in 0..width { (value >> (8 * (width - 1 - i))) & 0xff }])
 }
@@ -171,6 +200,7 @@ fn _float(f64 x) -> bytes {
     buf.concat(hex"fb", _uint(bits, 8))
 }
 
+// Serialize one item recursively, optionally ordering map keys by encoded bytes.
 fn _encode(Value value, bool sorted, int depth) -> result<bytes> {
     if depth > DEPTH_LIMIT { return err(f"CBOR nesting is deeper than {DEPTH_LIMIT} levels"); }
     let k = value.kind;
@@ -217,16 +247,20 @@ fn _encode(Value value, bool sorted, int depth) -> result<bytes> {
     ok(_float(value.real))
 }
 
+// Write a definite-length representation using the preferred argument widths.
 fn encode(Value value) -> result<bytes> { _encode(value, false, 0) }
 
+// Write a deterministic encoding with bytewise ordering of map keys.
 fn encode_deterministic(Value value) -> result<bytes> { _encode(value, true, 0) }
 
+// Read a big-endian argument whose bounds the caller has checked.
 fn _read(bytes data, int at, int width) -> int {
     let mut value = 0;
     for i in 0..width { value = (value << 8) | data[at + i]; }
     value
 }
 
+// Expand a binary16 payload to a double-precision value.
 fn _half(int h) -> f64 {
     let sign = (h >> 15) << 63;
     let e = (h >> 10) & 0x1f;
@@ -240,6 +274,7 @@ fn _half(int h) -> f64 {
     math.from_bits64(sign | ((999 + top) << 52) | ((m << (52 - top)) & 0xfffffffffffff))
 }
 
+// Interpret a binary32 payload and widen it to double precision.
 fn _single(int s) -> f64 {
     let sign = (s >> 31) << 63;
     let e = (s >> 23) & 0xff;
@@ -267,11 +302,13 @@ fn _argument(bytes data, int at) -> result<(int, int, int, bool)> {
     ok((major, _read(data, at + 1, width), at + 1 + width, false))
 }
 
+// Extract a definite-length string and return the next input offset.
 fn _string(bytes data, int length, int at) -> result<(bytes, int)> {
     if length > buf.len(data) - at { return err("CBOR string is longer than the data"); }
     ok((data[at..at + length], at + length))
 }
 
+// Join an indefinite string's matching definite chunks through its break marker.
 fn _chunks(bytes data, int major, mut int at) -> result<(bytes, int)> {
     let mut parts = list<bytes>();
     loop {
@@ -286,6 +323,7 @@ fn _chunks(bytes data, int major, mut int at) -> result<(bytes, int)> {
     }
 }
 
+// Read one bounded nested item and return its first unconsumed byte.
 fn _item(bytes data, int at, int depth) -> result<(Value, int)> {
     if depth > DEPTH_LIMIT { return err(f"CBOR nesting is deeper than {DEPTH_LIMIT} levels"); }
     let (major, value, next, open) = _argument(data, at)?;
@@ -354,6 +392,7 @@ fn _item(bytes data, int at, int depth) -> result<(Value, int)> {
     }
 }
 
+// Decode exactly one item and reject trailing input.
 fn decode(bytes data) -> result<Value> {
     let (value, end) = _item(data, 0, 0)?;
     let extra = buf.len(data) - end;
@@ -362,6 +401,7 @@ fn decode(bytes data) -> result<Value> {
     ok(value)
 }
 
+// Read consecutive self-delimiting CBOR items to the end of the input.
 fn decode_sequence(bytes data) -> result<list<Value>> {
     let mut out = list<Value>();
     let mut at = 0;
@@ -373,12 +413,14 @@ fn decode_sequence(bytes data) -> result<list<Value>> {
     ok(out)
 }
 
+// Check the input against the deterministic encoding of its decoded item.
 fn is_deterministic(bytes data) -> bool {
     let ok(value) = decode(data) else { return false; };
     let ok(again) = encode_deterministic(value) else { return false; };
     again == data
 }
 
+// Recover a signed 64-bit value only when the integer is in range.
 fn as_i64(Value value) -> option<i64> {
     let some(n) = to_i64(value.number) else { return none(); };
     if value.kind == _UNSIGNED { return some(n); }
@@ -386,6 +428,7 @@ fn as_i64(Value value) -> option<i64> {
     none()
 }
 
+// Find the first map entry whose key equals the requested CBOR value.
 fn lookup(Value map, Value key) -> option<Value> {
     for entry in map.entries {
         if entry.key == key { return some(entry.value); }
@@ -393,8 +436,10 @@ fn lookup(Value map, Value key) -> option<Value> {
     none()
 }
 
+// Look up a map member using a text string as the key.
 fn field(Value map, text key) -> option<Value> { lookup(map, text_string(key)) }
 
+// Write four lowercase hexadecimal digits for a Unicode escape.
 fn _hex4(int value) -> text {
     let digits = "0123456789abcdef";
     let mut out = "";
@@ -425,6 +470,7 @@ fn _quote(text value) -> text {
     out + "\""
 }
 
+// Produce the requested run of zero digits for decimal formatting.
 fn _zeros(int count) -> text {
     let mut out = "";
     for _ in 0..count { out += "0"; }
@@ -488,6 +534,7 @@ fn _real(f64 x) -> text {
     if point >= 1001 { out + "e+" + int_text(point - 1001) } else { out + "e-" + int_text(1001 - point) }
 }
 
+// Render a data item recursively using CBOR diagnostic notation.
 fn _diagnostic(Value value) -> text {
     let k = value.kind;
     let n = value.number;
@@ -507,4 +554,5 @@ fn _diagnostic(Value value) -> text {
     _real(value.real)
 }
 
+// Describe a CBOR value in human-readable diagnostic notation.
 fn diagnostic(Value value) -> text { _diagnostic(value) }

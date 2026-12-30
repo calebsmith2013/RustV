@@ -18,14 +18,17 @@ const GLYPH_LIMIT = 65536;
 eq struct Font(private int version, private int width, private int height, private int count,
     private bytes glyphs, private list<list<text>> table, private map<text, int> index);
 
+// Read a little-endian field from a font header or Unicode table.
 fn _le(bytes data, int at, int width) -> int {
     let mut value = 0;
     for i in 0..width { value |= data[at + i] << (8 * i); }
     value
 }
 
+// Round a glyph width up to a whole number of bytes per scan line.
 fn _row_bytes(int width) -> int { (width + 7) / 8 }
 
+// Validate glyph dimensions and storage size before allocating a font.
 fn _check_shape(int width, int height, int count) -> result<unit> {
     if width < 1 || width > WIDTH_LIMIT { return err(f"glyph width must be from 1 through {WIDTH_LIMIT}"); }
     if height < 1 || height > HEIGHT_LIMIT { return err(f"glyph height must be from 1 through {HEIGHT_LIMIT}"); }
@@ -55,11 +58,13 @@ fn _build(int version, int width, int height, int count, bytes glyphs, list<list
     Font(version, width, height, count, glyphs, table, index)
 }
 
+// Convert a run of Unicode scalar values to text or report a table error.
 fn _scalars(list<int> values, text what) -> result<text> {
     let some(value) = text.from_codepoints(values) else { return err(f"{what} has an invalid character"); };
     ok(value)
 }
 
+// Read the 16-bit glyph mappings and sequence markers in a PSF1 table.
 fn _psf1_table(bytes data, int at, int count) -> result<list<list<text>>> {
     let size = buf.len(data);
     let mut out = list<list<text>>();
@@ -91,11 +96,13 @@ fn _psf1_table(bytes data, int at, int count) -> result<list<list<text>>> {
     ok(out)
 }
 
+// Validate and decode the selected UTF-8 span of a glyph mapping.
 fn _utf8(bytes data, int start, int stop) -> result<text> {
     let ok(value) = encoding.text(data[start..stop]) else { return err("PSF2 Unicode table is not UTF-8"); };
     ok(value)
 }
 
+// Split a PSF2 Unicode table into glyph mappings and character sequences.
 fn _psf2_table(bytes data, int at, int count) -> result<list<list<text>>> {
     let size = buf.len(data);
     let mut out = list<list<text>>();
@@ -167,6 +174,7 @@ fn parse(bytes data) -> result<Font> {
     err("not a PSF1 or PSF2 font")
 }
 
+// Construct a font from equal-sized glyph bitmaps and optional mappings.
 fn make(int width, int height, list<bytes> glyphs, list<list<text>> unicode) -> result<Font> {
     let count = list_len(glyphs);
     _check_shape(width, height, count)?;
@@ -187,16 +195,22 @@ fn make(int width, int height, list<bytes> glyphs, list<list<text>> unicode) -> 
     ok(_build(2, width, height, count, b.finish(w), unicode))
 }
 
+// Return the PSF format version stored on the font.
 fn version(Font font) -> int { font.version }
 
+// Return the glyph width in pixels.
 fn width(Font font) -> int { font.width }
 
+// Return the glyph height in scan lines.
 fn height(Font font) -> int { font.height }
 
+// Count the glyphs stored in the font.
 fn glyph_count(Font font) -> int { font.count }
 
+// Report whether the font carries a Unicode mapping table.
 fn has_unicode(Font font) -> bool { list_len(font.table) != 0 }
 
+// Look up the packed bitmap for one glyph index.
 fn glyph(Font font, int index) -> option<bytes> {
     if index >= font.count { return none(); }
     let stride = font.height * _row_bytes(font.width);
@@ -213,12 +227,14 @@ fn row(Font font, int index, int y) -> option<int> {
     some(value >> (span * 8 - font.width))
 }
 
+// Test the selected bit in a glyph row.
 fn pixel(Font font, int index, int x, int y) -> bool {
     if x >= font.width { return false; }
     let some(bits) = row(font, index, y) else { return false; };
     ((bits >> (font.width - 1 - x)) & 1) == 1
 }
 
+// Return the characters and sequences assigned to a glyph.
 fn unicode(Font font, int index) -> list<text> {
     if index >= list_len(font.table) { return list<text>(); }
     font.table[index]
@@ -232,6 +248,7 @@ fn lookup(Font font, text value) -> option<int> {
     none()
 }
 
+// Prefer the replacement character or question mark before glyph zero.
 fn _fallback(Font font) -> int {
     for value in ["\u{fffd}", "?"] {
         if let some(g) = lookup(font, value) { return g; }
@@ -239,6 +256,7 @@ fn _fallback(Font font) -> int {
     0
 }
 
+// Draw a string as rows of caller-supplied ink and background text.
 fn render(Font font, text value, text ink, text blank) -> list<text> {
     let missing = _fallback(font);
     let mut picks = list<int>();
@@ -260,8 +278,10 @@ fn render(Font font, text value, text ink, text blank) -> list<text> {
     lines
 }
 
+// Distinguish a multi-character mapping from a single scalar value.
 fn _sequence(text value) -> bool { list_len(text.codepoints(value)) > 1 }
 
+// Encode the bitmaps and any Unicode mappings in PSF2 format.
 fn encode(Font font) -> result<bytes> {
     let mut size = 32 + buf.len(font.glyphs);
     for entry in font.table {
@@ -285,6 +305,7 @@ fn encode(Font font) -> result<bytes> {
     ok(b.finish(w))
 }
 
+// Write a PSF1 font if its dimensions and mappings fit the older format.
 fn encode_psf1(Font font) -> result<bytes> {
     if font.width != 8 { return err("PSF1 glyphs are 8 pixels wide"); }
     if font.count != 256 && font.count != 512 { return err("PSF1 fonts have 256 or 512 glyphs"); }

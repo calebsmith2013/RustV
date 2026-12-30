@@ -19,8 +19,11 @@ struct _Algorithm(int bits,bool ec);
 // The provider validates DER and identifies the key type. A non-empty
 // secret must be the private key belonging to this specific certificate.
 host fn key_width(bytes der,bytes secret) -> result<int>;
+// Digest the canonicalized bytes using the requested hash width.
 host fn digest(int bits,bytes data) -> result<bytes>;
+// Sign the canonicalized message with the decoded private key.
 host fn sign(bytes der,int bits,bytes data) -> result<bytes>;
+// Verify the signature against the configured certificate and expected widths.
 host fn verified(bytes der,int width,int bits,bytes data,bytes proof) -> result<bool>;
 
 // XML and PEM permit whitespace between base64 digits.

@@ -200,6 +200,7 @@ fn _smart_ack(bytes data, set<bytes> common) -> option<bytes> {
 // The caller has checked the origin with both URL readers.
 struct _SmartRequest(text method, text url, text accept, text content, int limit);
 
+// Prepare discovery and upload-pack requests for a smart HTTP fetch.
 fn _smart_requests(text address) -> option<(_SmartRequest,_SmartRequest)> {
     _smart_service(address,false)
 }
@@ -323,6 +324,7 @@ fn _smart_checkout(_SmartRefs remote, map<bytes,(int,bytes)> objects, text addre
 // Private branches, tags and stashes never appear in a have line.
 struct _SmartFetch(_FetchPlan plan, list<bytes> tips, set<bytes> common, bytes request);
 
+// Compare local and advertised refs to plan the fetch and its common tips.
 fn _smart_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local, _SmartRefs remote,
                 fn(bytes,bool) -> option<bool> present) -> option<_SmartFetch> {
     let plan = _current_fetch(origin,local,remote.refs,present)?;

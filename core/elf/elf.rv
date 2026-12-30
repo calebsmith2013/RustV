@@ -581,11 +581,13 @@ fn relocatable64(int machine, bool little, list<Part> parts, list<Symbol> symbol
 // lists them and as crash reports usually name them.
 fn _rank(Symbol s) -> int { if s.binding == 1 { 0 } else if s.binding == 2 { 1 } else { 2 } }
 
+// Exclude anonymous and local bookkeeping symbols from address lookup.
 fn _addressable(Symbol s) -> bool {
     let named = s.name != "" && !text.starts_with(s.name, "$") && !text.starts_with(s.name, ".L");
     named && s.kind <= 2 && s.section != 0 && s.section < 0xff00
 }
 
+// Build an address-ordered symbol index from the object's symbol tables.
 fn symbol_map(Object obj) -> result<list<Symbol>> {
     let mut table = none::<int>();
     for i, s in obj.sections {
@@ -600,6 +602,7 @@ fn symbol_map(Object obj) -> result<list<Symbol>> {
     ok(sorted_by(kept, |s| (s.value, _rank(s), s.name)))
 }
 
+// Look up a machine address and return its symbol and displacement.
 fn symbolize(list<Symbol> map, int address) -> option<(Symbol, int)> {
     let mut low = 0;
     let mut high = list_len(map);
@@ -620,6 +623,7 @@ fn symbolize(list<Symbol> map, int address) -> option<(Symbol, int)> {
     none()
 }
 
+// Format an address with its symbol and offset when available.
 fn describe(list<Symbol> map, int address) -> text {
     let some(found) = symbolize(map, address) else { return f"0x{encoding.hex_int(address)}"; };
     let (s, offset) = found;

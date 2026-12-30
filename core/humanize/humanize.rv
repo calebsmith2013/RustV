@@ -5,6 +5,7 @@
 use std math;
 use std text as utf8;
 
+// Select the display unit and round the scaled byte count.
 fn _scaled(int count, int base, list<text> units) -> text {
     if count < base { return f"{count} {units[0]}"; }
     let mut index = 1;
@@ -26,14 +27,17 @@ fn _scaled(int count, int base, list<text> units) -> text {
     f"{whole}.{tenth} {units[index]}"
 }
 
+// Format bytes with binary prefixes based on powers of 1024.
 fn size(int count) -> text {
     _scaled(count, 1024, ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"])
 }
 
+// Format bytes with decimal prefixes based on powers of 1000.
 fn si_size(int count) -> text {
     _scaled(count, 1000, ["B", "kB", "MB", "GB", "TB", "PB", "EB"])
 }
 
+// Accumulate decimal digits while detecting an out-of-range value.
 fn _digits_value(text digits) -> option<int> {
     let n = utf8.byte_len(digits);
     if n == 0 { return none(); }
@@ -82,6 +86,7 @@ fn _amount(text whole, text fraction, int unit) -> option<int> {
     math.checked_add(base, carry)
 }
 
+// Resolve a byte unit suffix to its multiplier.
 fn _size_unit(text unit) -> option<int> {
     let name = utf8.ascii_lower(unit);
     if name == "" || name == "b" { return some(1); }
@@ -104,8 +109,10 @@ fn parse_size(text value) -> result<int> {
     option_ok_or(_amount(whole, fraction, scale), f"size `{value}` is too large")
 }
 
+// Identify ASCII letters when scanning a unit suffix.
 fn _letter(int c) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
 
+// Convert a recognized duration suffix to a millisecond multiplier.
 fn _duration_unit(text unit) -> option<int> {
     if unit == "ms" { return some(1); }
     if unit == "s" { return some(1000); }
@@ -116,6 +123,7 @@ fn _duration_unit(text unit) -> option<int> {
     none()
 }
 
+// Break a millisecond count into compact time units.
 fn duration(int milliseconds) -> text {
     if milliseconds == 0 { return "0s"; }
     let units = [86400000, 3600000, 60000, 1000, 1];
@@ -161,8 +169,10 @@ fn parse_duration(text value) -> result<int> {
     ok(total)
 }
 
+// Pad a single-digit clock field with a leading zero.
 fn _two(int value) -> text { if value < 10 { "0" + int_text(value) } else { int_text(value) } }
 
+// Format elapsed seconds as minutes and seconds, adding hours when needed.
 fn clock(int seconds) -> text {
     let hours = seconds / 3600;
     let minutes = seconds / 60 % 60;
@@ -170,6 +180,7 @@ fn clock(int seconds) -> text {
     f"{minutes}:{_two(seconds % 60)}"
 }
 
+// Prefix the count to the selected singular or plural noun.
 fn plural(int count, text singular, text plural) -> text {
     int_text(count) + " " + (if count == 1 { singular } else { plural })
 }
@@ -190,6 +201,7 @@ fn relative(i64 seconds) -> text {
     if seconds < 0i64 { phrase + " ago" } else { "in " + phrase }
 }
 
+// Append the English ordinal suffix, including the exceptions for the teens.
 fn ordinal(int n) -> text {
     let last = n % 100;
     let suffix = if last >= 11 && last <= 13 { "th" }
@@ -200,6 +212,7 @@ fn ordinal(int n) -> text {
     int_text(n) + suffix
 }
 
+// Group digits from the right with a caller-supplied separator.
 fn thousands(int n, text separator) -> text {
     let digits = int_text(n);
     let count = utf8.byte_len(digits);
@@ -237,6 +250,7 @@ fn compact(int n) -> text {
     }
 }
 
+// Write Roman numerals for the inclusive range 1 through 3999.
 fn roman(int n) -> option<text> {
     if n == 0 || n > 3999 { return none(); }
     let values = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
@@ -282,6 +296,7 @@ fn parse_roman(text value) -> option<int> {
     some(total)
 }
 
+// Spell the hundreds, tens and units of a three-digit group.
 fn _below_thousand(int n) -> text {
     let small = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
                  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
@@ -314,6 +329,7 @@ fn words(int n) -> text {
     text_join(groups, " ")
 }
 
+// Join an English list with the chosen conjunction before the final item.
 fn join(list<text> items, text conjunction) -> text {
     let n = list_len(items);
     if n == 0 { return ""; }

@@ -10,6 +10,7 @@ eq struct Schedule(private int minutes, private int hours, private int days, pri
 // The start of the last minute in 9999-12-31 UTC.
 const _LAST_MINUTE = 253402300740000;
 
+// Read a numeric field or its case-insensitive month or weekday name.
 fn _number(text value, list<text> names, int first) -> option<int> {
     let lowered = text.ascii_lower(value);
     for i, name in names {
@@ -60,6 +61,7 @@ fn _field(text field, int low, int high, list<text> names, int first) -> result<
     ok(mask)
 }
 
+// Expand aliases and parse a five-field UTC schedule.
 fn parse(text expression) -> result<Schedule> {
     let trimmed = text.trim(expression);
     let lowered = text.ascii_lower(trimmed);
@@ -102,6 +104,7 @@ fn _civil(int days) -> (int, int, int) {
     (yoe + era * 400 + (if month <= 2 { 1 } else { 0 }), month, day)
 }
 
+// Return the Gregorian month length used when moving to the next date.
 fn _month_days(int year, int month) -> int {
     if month == 2 {
         if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { 29 } else { 28 }
@@ -116,6 +119,7 @@ fn _day_matches(Schedule schedule, int day, int weekday) -> bool {
     if schedule.any_day || schedule.any_weekday { by_date && by_weekday } else { by_date || by_weekday }
 }
 
+// Check the UTC minute containing this Unix millisecond timestamp.
 fn matches(Schedule schedule, int time) -> bool {
     let minute = time / 60000;
     let day = minute / 1440;
@@ -180,6 +184,7 @@ fn next(Schedule schedule, int after) -> option<int> {
     none()
 }
 
+// List up to count scheduled timestamps strictly after the starting instant.
 fn upcoming(Schedule schedule, int after, int count) -> list<int> {
     let mut times = list<int>();
     let mut time = after;

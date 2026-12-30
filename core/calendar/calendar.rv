@@ -3,10 +3,12 @@
 // Unix epoch representable during time-zone and filesystem conversions.
 use std text;
 
+// Count Gregorian days before January 1 of a year, starting with year zero.
 fn _year_start(int year) -> int {
     year * 365 + (year + 3) / 4 - (year + 99) / 100 + (year + 399) / 400
 }
 
+// Return the length of a known month, including February's leap day.
 fn _month_days(int year, int month) -> int {
     if month == 2 {
         if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { return 29; }
@@ -16,6 +18,7 @@ fn _month_days(int year, int month) -> int {
     31
 }
 
+// Validate the components and compute a day number from January 1 of year zero.
 fn _day_number(int year, int month, int day) -> option<int> {
     if year > 9999 || month < 1 || month > 12 || day == 0 ||
        day > _month_days(year, month) { return none(); }
@@ -26,15 +29,18 @@ fn _day_number(int year, int month, int day) -> option<int> {
 
 eq struct Date(private int year, private int month, private int day);
 
+// Apply the Gregorian four-year rule and its century exceptions.
 fn leap_year(int year) -> bool {
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 }
 
+// Return the month length when the requested year and month are supported.
 fn days_in_month(int year, int month) -> option<int> {
     if year == 0 || year > 9999 || month == 0 || month > 12 { return none(); }
     some(_month_days(year, month))
 }
 
+// Build a date only when the day exists in that month.
 fn make_date(int year, int month, int day) -> result<Date> {
     let length = match days_in_month(year, month) {
         some(value) { value }
@@ -44,6 +50,7 @@ fn make_date(int year, int month, int day) -> result<Date> {
     ok(Date(year, month, day))
 }
 
+// Parse a fixed-width field of ASCII digits from a date string.
 fn _date_digits(text value, int start, int count) -> option<int> {
     let mut number = 0;
     for i in start..start + count {
@@ -54,6 +61,7 @@ fn _date_digits(text value, int start, int count) -> option<int> {
     some(number)
 }
 
+// Read a calendar date in YYYY-MM-DD form.
 fn parse_date(text value) -> result<Date> {
     if text.byte_len(value) != 10 || text_byte_at(value, 4) != 45 || text_byte_at(value, 7) != 45 {
         return err("expected a date in YYYY-MM-DD format");
@@ -64,16 +72,19 @@ fn parse_date(text value) -> result<Date> {
     make_date(year, month, day)
 }
 
+// Pad a month or day to exactly two digits.
 fn _date_two(int value) -> text {
     if value < 10 { "0" + int_text(value) } else { int_text(value) }
 }
 
+// Format a date with a four-digit year and two-digit month and day.
 fn format_date(Date value) -> text {
     let year = int_text(value.year);
     let prefix = if value.year < 10 { "000" } else if value.year < 100 { "00" } else if value.year < 1000 { "0" } else { "" };
     prefix + year + "-" + _date_two(value.month) + "-" + _date_two(value.day)
 }
 
+// Count from January 1 as day one.
 fn day_of_year(Date value) -> int {
     option_unwrap_or(_day_number(value.year, value.month, value.day), 0) - _year_start(value.year) + 1
 }
@@ -83,6 +94,7 @@ fn weekday(Date value) -> int {
     (option_unwrap_or(_day_number(value.year, value.month, value.day), 366) - 366) % 7 + 1
 }
 
+// Find a one-based occurrence of a weekday in the month, with Monday numbered one.
 fn nth_weekday(int year, int month, int target, int occurrence) -> option<Date> {
     let length = match days_in_month(year, month) {
         some(value) { value }
@@ -95,6 +107,7 @@ fn nth_weekday(int year, int month, int target, int occurrence) -> option<Date> 
     some(Date(year, month, day))
 }
 
+// Find the final occurrence of an ISO weekday in a month.
 fn last_weekday(int year, int month, int target) -> option<Date> {
     let length = match days_in_month(year, month) {
         some(value) { value }
@@ -106,6 +119,7 @@ fn last_weekday(int year, int month, int target) -> option<Date> {
     some(Date(year, month, day))
 }
 
+// Locate the year that contains a day number by bisecting year starts.
 fn _year_for_day(int days) -> int {
     let mut low = 0;
     let mut high = 10001;
@@ -140,6 +154,7 @@ fn iso_week(Date value) -> (int, int) {
     (year, (days - first_monday) / 7 + 1)
 }
 
+// Resolve an ISO week date and reject weeks outside the specified week-year.
 fn from_iso_week(int year, int week, int weekday) -> result<Date> {
     if year == 0 || year > 9999 { return err("ISO week-year must be 1..9999"); }
     if week == 0 || week > 53 || weekday == 0 || weekday > 7 {
@@ -154,6 +169,7 @@ fn from_iso_week(int year, int week, int weekday) -> result<Date> {
     ok(value)
 }
 
+// Read an ISO week-year, week number and weekday.
 fn parse_iso_week(text value) -> result<Date> {
     if text.byte_len(value) != 10 || text_byte_at(value, 4) != 45 ||
        text_byte_at(value, 5) != 87 || text_byte_at(value, 8) != 45 {
@@ -165,6 +181,7 @@ fn parse_iso_week(text value) -> result<Date> {
     from_iso_week(year, week, weekday)
 }
 
+// Format the ISO week date, accounting for week-years that cross January 1.
 fn format_iso_week(Date value) -> text {
     let week = iso_week(value);
     let year = int_text(week.0);
@@ -178,12 +195,14 @@ fn days_from_epoch(Date value) -> i64 {
     option_unwrap_or(to_i64(option_unwrap_or(_day_number(value.year, value.month, value.day), 719528)), 0i64) - 719528i64
 }
 
+// Convert a signed count of days since 1970-01-01 within years 1 through 9999.
 fn from_epoch_days(i64 days) -> option<Date> {
     if days < -719162i64 || days >= 2932897i64 { return none(); }
     let absolute = days + 719528i64;
     some(_from_day_number(option_unwrap_or(to_int(absolute), 0)))
 }
 
+// Shift a date by a signed day count without leaving the supported year range.
 fn add_days(Date value, i64 offset) -> option<Date> {
     let current = days_from_epoch(value);
     if offset < -719162i64 - current || offset > 2932896i64 - current { return none(); }

@@ -35,28 +35,34 @@ eq struct Record(int seconds, int fraction, int original_length, bytes data);
 
 eq struct Capture(int link_type, int snap_length, bool nanoseconds, list<Record> records);
 
+// Pack a list of known octets into a byte buffer.
 fn _octets(list<int> values) -> bytes { option_unwrap_or(buf.from_octets(values), b"") }
 
+// Write a fixed-width integer in network byte order.
 fn _be(int value, int width) -> bytes {
     _octets([for i in 0..width { (value >> (8 * (width - 1 - i))) & 0xff }])
 }
 
+// Write a fixed-width integer in little-endian order.
 fn _le(int value, int width) -> bytes {
     _octets([for i in 0..width { (value >> (8 * i)) & 0xff }])
 }
 
+// Read a big-endian field from a validated header.
 fn _read(bytes data, int at, int width) -> int {
     let mut value = 0;
     for i in 0..width { value = (value << 8) | data[at + i]; }
     value
 }
 
+// Read a little-endian field from a validated capture record.
 fn _read_le(bytes data, int at, int width) -> int {
     let mut value = 0;
     for i in 0..width { value |= data[at + i] << (8 * i); }
     value
 }
 
+// Create padding of the requested byte length.
 fn _zeros(int count) -> bytes { _octets([for _ in 0..count { 0 }]) }
 
 // The one's-complement sum is computed in a 64-bit accumulator and folded
@@ -72,11 +78,13 @@ fn _sum(mut int total, bytes data) -> int {
     total
 }
 
+// Fold carries into the low 16 bits and complement the sum.
 fn _fold(mut int total) -> int {
     while total > 0xffff { total = (total & 0xffff) + (total >> 16); }
     total ^ 0xffff
 }
 
+// Return the Internet checksum of a byte sequence.
 fn checksum(bytes data) -> int { _fold(_sum(0, data)) }
 
 // The IPv4 and IPv6 pseudo-headers hold the same fields, so their sums
@@ -88,11 +96,13 @@ fn _pseudo(bytes source, bytes destination, int protocol, int length) -> result<
     ok(_sum(_sum(0, source), destination) + protocol + (length >> 16) + (length & 0xffff))
 }
 
+// Require an unsigned field to fit within its wire width.
 fn _limit(text name, int value, int bits) -> result<unit> {
     if value >> bits != 0 { return err(f"{name} must fit in {bits} bits"); }
     ok(())
 }
 
+// Parse a six-octet MAC address with colon or hyphen separators.
 fn mac(text value) -> option<bytes> {
     let parts = if text_contains(value, "-") { text_split(value, "-") } else { text_split(value, ":") };
     if list_len(parts) != 6 { return none(); }
@@ -105,12 +115,15 @@ fn mac(text value) -> option<bytes> {
     buf.from_octets(out)
 }
 
+// Render address bytes as colon-separated hexadecimal pairs.
 fn mac_text(bytes address) -> text {
     text_join([for i in 0..buf.len(address) { encoding.hex(address[i..i + 1]) }], ":")
 }
 
+// Parse an IPv4 or IPv6 address into network-order octets.
 fn address(text value) -> option<bytes> { some(url.ip(value)?.octets) }
 
+// Format the four or sixteen octets of an IP address.
 fn address_text(bytes value) -> text {
     let size = buf.len(value);
     if size == 4 { return f"{value[0]}.{value[1]}.{value[2]}.{value[3]}"; }
@@ -121,6 +134,7 @@ fn address_text(bytes value) -> text {
     encoding.hex(value)
 }
 
+// Parse an Ethernet II header and its optional VLAN tag.
 fn ethernet(bytes frame) -> result<Ethernet> {
     let size = buf.len(frame);
     if size < 14 { return err("an Ethernet frame needs a 14-byte header"); }
@@ -133,6 +147,7 @@ fn ethernet(bytes frame) -> result<Ethernet> {
     ok(Ethernet(frame[0..6], frame[6..12], vlan, kind, frame[start..size]))
 }
 
+// Encode the addresses, optional VLAN tag, EtherType and frame payload.
 fn ethernet_frame(Ethernet frame) -> result<bytes> {
     if buf.len(frame.destination) != 6 || buf.len(frame.source) != 6 { return err("MAC addresses must be 6 bytes"); }
     if frame.ethertype < 0x600 || frame.ethertype > 0xffff { return err("the EtherType must be from 0x0600 through 0xffff"); }
@@ -150,12 +165,14 @@ fn ethernet_frame(Ethernet frame) -> result<bytes> {
     ok(out)
 }
 
+// Read an Ethernet and IPv4 address resolution message.
 fn arp(bytes packet) -> result<Arp> {
     if buf.len(packet) < 28 { return err("an ARP packet for IPv4 over Ethernet is 28 bytes"); }
     if _read(packet, 0, 6) != 0x000108000604 { return err("only ARP for IPv4 over Ethernet is supported"); }
     ok(Arp(_read(packet, 6, 2), packet[8..14], packet[14..18], packet[18..24], packet[24..28]))
 }
 
+// Encode an ARP message after validating its operation and address lengths.
 fn arp_packet(Arp message) -> result<bytes> {
     _limit("the ARP operation", message.operation, 16)?;
     if buf.len(message.sender_mac) != 6 || buf.len(message.target_mac) != 6 { return err("MAC addresses must be 6 bytes"); }
@@ -164,10 +181,12 @@ fn arp_packet(Arp message) -> result<bytes> {
         message.target_mac, message.target_ip], b""))
 }
 
+// Construct an IPv4 packet with default header fields.
 fn make_ipv4(int protocol, bytes source, bytes destination, bytes payload) -> Ipv4 {
     Ipv4(0, 0, 0, true, false, 0, 64, protocol, source, destination, b"", payload)
 }
 
+// Read an IPv4 header, its options and the declared payload.
 fn ipv4(bytes packet) -> result<Ipv4> {
     let size = buf.len(packet);
     if size < 20 { return err("an IPv4 header is at least 20 bytes"); }
@@ -184,6 +203,7 @@ fn ipv4(bytes packet) -> result<Ipv4> {
         packet[header..total]))
 }
 
+// Check IPv4 field widths and option layout before writing the header.
 fn _ipv4_check(Ipv4 packet) -> result<unit> {
     _limit("dscp", packet.dscp, 6)?;
     _limit("ecn", packet.ecn, 2)?;
@@ -199,6 +219,7 @@ fn _ipv4_check(Ipv4 packet) -> result<unit> {
     ok(())
 }
 
+// Write the IPv4 header checksum and append the payload.
 fn ipv4_packet(Ipv4 packet) -> result<bytes> {
     _ipv4_check(packet)?;
     let header = 20 + buf.len(packet.options);
@@ -248,6 +269,7 @@ fn _fragment_check(Ipv4 packet) -> result<unit> {
     ok(())
 }
 
+// Split an IPv4 packet into fragments that fit the requested MTU.
 fn fragment(Ipv4 packet, int mtu) -> result<list<Ipv4>> {
     _fragment_check(packet)?;
     if mtu < MTU_FLOOR { return err(f"an IPv4 link MTU is at least {MTU_FLOOR} bytes"); }
@@ -274,6 +296,7 @@ fn fragment(Ipv4 packet, int mtu) -> result<list<Ipv4>> {
     ok(out)
 }
 
+// Combine matching IPv4 fragments after checking their offsets and bounds.
 fn reassemble(list<Ipv4> fragments) -> result<Ipv4> {
     if list_len(fragments) == 0 { return err("there are no fragments"); }
     let first = fragments[0];
@@ -316,10 +339,12 @@ fn reassemble(list<Ipv4> fragments) -> result<Ipv4> {
     ok(out)
 }
 
+// Construct an IPv6 packet with default traffic and flow fields.
 fn make_ipv6(int next_header, bytes source, bytes destination, bytes payload) -> Ipv6 {
     Ipv6(0, 0, next_header, 64, source, destination, payload)
 }
 
+// Read an IPv6 base header and its declared payload.
 fn ipv6(bytes packet) -> result<Ipv6> {
     let size = buf.len(packet);
     if size < 40 { return err("an IPv6 header is 40 bytes"); }
@@ -331,6 +356,7 @@ fn ipv6(bytes packet) -> result<Ipv6> {
         packet[40..40 + length]))
 }
 
+// Write the IPv6 base header with the actual payload length.
 fn ipv6_packet(Ipv6 packet) -> result<bytes> {
     _limit("traffic_class", packet.traffic_class, 8)?;
     _limit("flow_label", packet.flow_label, 20)?;
@@ -343,6 +369,7 @@ fn ipv6_packet(Ipv6 packet) -> result<bytes> {
         _octets([packet.next_header, packet.hop_limit]), packet.source, packet.destination, packet.payload], b""))
 }
 
+// Read a UDP datagram with the supplied IP endpoints for checksum validation.
 fn udp(bytes segment, bytes source, bytes destination) -> result<Udp> {
     let size = buf.len(segment);
     if size < 8 { return err("a UDP header is 8 bytes"); }
@@ -357,6 +384,7 @@ fn udp(bytes segment, bytes source, bytes destination) -> result<Udp> {
     ok(Udp(_read(segment, 0, 2), _read(segment, 2, 2), segment[8..length]))
 }
 
+// Write a UDP datagram and its pseudo-header checksum.
 fn udp_datagram(Udp datagram, bytes source, bytes destination) -> result<bytes> {
     _limit("source_port", datagram.source_port, 16)?;
     _limit("destination_port", datagram.destination_port, 16)?;
@@ -368,10 +396,12 @@ fn udp_datagram(Udp datagram, bytes source, bytes destination) -> result<bytes> 
     ok(buf.join([head, _be(sum, 2), datagram.payload], b""))
 }
 
+// Construct a TCP segment with the selected ports and sequence numbers.
 fn make_tcp(int source_port, int destination_port, int sequence, int acknowledgment, int flags, bytes payload) -> Tcp {
     Tcp(source_port, destination_port, sequence, acknowledgment, flags, 65535, 0, b"", payload)
 }
 
+// Decode a TCP header, options and payload for the given IP endpoints.
 fn tcp(bytes segment, bytes source, bytes destination) -> result<Tcp> {
     let size = buf.len(segment);
     if size < 20 { return err("a TCP header is at least 20 bytes"); }
@@ -383,6 +413,7 @@ fn tcp(bytes segment, bytes source, bytes destination) -> result<Tcp> {
         segment[offset..size]))
 }
 
+// Write a TCP segment with its data offset and checksum.
 fn tcp_segment(Tcp segment, bytes source, bytes destination) -> result<bytes> {
     _limit("source_port", segment.source_port, 16)?;
     _limit("destination_port", segment.destination_port, 16)?;
@@ -402,6 +433,7 @@ fn tcp_segment(Tcp segment, bytes source, bytes destination) -> result<bytes> {
     ok(buf.join([head[0..16], _be(sum, 2), head[18..offset], segment.payload], b""))
 }
 
+// Split the header option bytes into TCP options.
 fn tcp_options(bytes options) -> result<list<TcpOption>> {
     let size = buf.len(options);
     let mut out = list<TcpOption>();
@@ -423,6 +455,7 @@ fn tcp_options(bytes options) -> result<list<TcpOption>> {
     ok(out)
 }
 
+// Serialize TCP options into their wire representation.
 fn tcp_option_bytes(list<TcpOption> options) -> result<bytes> {
     let mut parts = list<bytes>();
     for option in options {
@@ -442,22 +475,26 @@ fn tcp_option_bytes(list<TcpOption> options) -> result<bytes> {
     ok(out)
 }
 
+// Check the type, code and fixed-width fields of an ICMP message.
 fn _icmp_check(Icmp message) -> result<unit> {
     _limit("kind", message.kind, 8)?;
     _limit("code", message.code, 8)?;
     _limit("rest", message.rest, 32)
 }
 
+// Assemble the message header with an empty checksum field.
 fn _icmp_head(Icmp message) -> bytes {
     buf.concat(_octets([message.kind, message.code, 0, 0]), _be(message.rest, 4))
 }
 
+// Check the checksum and decode an IPv4 ICMP message.
 fn icmp(bytes message) -> result<Icmp> {
     if buf.len(message) < 8 { return err("an ICMP header is 8 bytes"); }
     if checksum(message) != 0 { return err("ICMP checksum does not match"); }
     ok(Icmp(message[0], message[1], _read(message, 4, 4), message[8..buf.len(message)]))
 }
 
+// Write an ICMP message and fill its checksum field.
 fn icmp_message(Icmp message) -> result<bytes> {
     _icmp_check(message)?;
     let head = _icmp_head(message);
@@ -465,6 +502,7 @@ fn icmp_message(Icmp message) -> result<bytes> {
     ok(buf.join([head[0..2], _be(sum, 2), head[4..8], message.payload], b""))
 }
 
+// Decode an ICMPv6 message using the IPv6 endpoints for its checksum.
 fn icmpv6(bytes message, bytes source, bytes destination) -> result<Icmp> {
     let size = buf.len(message);
     if size < 8 { return err("an ICMPv6 header is 8 bytes"); }
@@ -473,6 +511,7 @@ fn icmpv6(bytes message, bytes source, bytes destination) -> result<Icmp> {
     ok(Icmp(message[0], message[1], _read(message, 4, 4), message[8..size]))
 }
 
+// Write an ICMPv6 message with the IPv6 pseudo-header checksum.
 fn icmpv6_message(Icmp message, bytes source, bytes destination) -> result<bytes> {
     _icmp_check(message)?;
     if buf.len(source) != 16 { return err("ICMPv6 addresses must be 16 bytes"); }
@@ -482,10 +521,12 @@ fn icmpv6_message(Icmp message, bytes source, bytes destination) -> result<bytes
     ok(buf.join([head[0..2], _be(sum, 2), head[4..8], message.payload], b""))
 }
 
+// Read a capture field using the byte order in the file header.
 fn _word(bytes data, int at, int width, bool little) -> int {
     if little { _read_le(data, at, width) } else { _read(data, at, width) }
 }
 
+// Parse a classic pcap header and its packet records.
 fn pcap(bytes file) -> result<Capture> {
     let size = buf.len(file);
     if size < 24 { return err("a pcap file starts with a 24-byte header"); }
@@ -509,6 +550,7 @@ fn pcap(bytes file) -> result<Capture> {
     ok(Capture(_word(file, 20, 4, little), _word(file, 16, 4, little), nanoseconds, records))
 }
 
+// Encode a classic pcap file after validating the capture fields.
 fn pcap_file(Capture capture) -> result<bytes> {
     _limit("link_type", capture.link_type, 32)?;
     _limit("snap_length", capture.snap_length, 32)?;
@@ -534,6 +576,7 @@ fn pcap_file(Capture capture) -> result<bytes> {
     ok(buf.join(parts, b""))
 }
 
+// Format the selected TCP control flags.
 fn _flags(int flags) -> text {
     let names = [(1, "F"), (2, "S"), (4, "R"), (8, "P"), (16, "."), (32, "U"), (64, "E"), (128, "W"), (256, "e")];
     let mut out = "";
@@ -543,6 +586,7 @@ fn _flags(int flags) -> text {
     if out == "" { "none" } else { out }
 }
 
+// Summarize the transport payload within an IP packet.
 fn _transport(text family, bytes source, bytes destination, int protocol, bytes payload) -> text {
     let from = address_text(source);
     let to = address_text(destination);
@@ -584,6 +628,7 @@ fn _transport(text family, bytes source, bytes destination, int protocol, bytes 
     f"{family} {from} > {to}: protocol {protocol}, length {buf.len(payload)}"
 }
 
+// Describe an Ethernet frame and the protocols decoded inside it.
 fn summary(bytes frame) -> text {
     let outer = match ethernet(frame) {
         ok(value) { value }

@@ -38,6 +38,7 @@ fn hash(text value, int seed) -> int {
 // second mix of the hash and is odd, so it never stays on one position.
 fn _step(int first) -> int { _mix(first ^ 0x9e3779b97f4a7c15) | 1 }
 
+// Choose Bloom filter dimensions for the requested capacity and error rate.
 fn bloom(int capacity, f64 error_rate) -> result<Bloom> {
     if capacity == 0 { return err("a Bloom filter needs a capacity of at least one"); }
     if !(error_rate > 0f64 && error_rate < 1f64) { return err("the error rate must lie strictly between 0 and 1"); }
@@ -50,6 +51,7 @@ fn bloom(int capacity, f64 error_rate) -> result<Bloom> {
     ok(Bloom(rounded, if hashes > 32 { 32 } else { hashes }, [for _ in 0..rounded / 64 { 0 }]))
 }
 
+// Set the Bloom filter bits selected by the input's hashes.
 fn bloom_add(mut Bloom filter, text value) -> Bloom {
     let first = hash(value, 0);
     let step = _step(first);
@@ -60,6 +62,7 @@ fn bloom_add(mut Bloom filter, text value) -> Bloom {
     filter
 }
 
+// Test whether all bits for the candidate are present.
 fn bloom_has(Bloom filter, text value) -> bool {
     let first = hash(value, 0);
     let step = _step(first);
@@ -70,6 +73,7 @@ fn bloom_has(Bloom filter, text value) -> bool {
     true
 }
 
+// Combine compatible Bloom filters by taking the union of their set bits.
 fn bloom_union(Bloom first, Bloom second) -> result<Bloom> {
     if first.bits != second.bits || first.hashes != second.hashes {
         return err("Bloom filters must have the same size and hash count");
@@ -93,8 +97,10 @@ fn bloom_error(Bloom filter) -> f64 {
     math.pow64(math.real(set) / math.real(filter.bits), math.real(filter.hashes))
 }
 
+// Return the bit count and number of hashes per inserted value.
 fn bloom_size(Bloom filter) -> (int, int) { (filter.bits, filter.hashes) }
 
+// Size a count-min sketch from its error and failure probability bounds.
 fn count_min(f64 epsilon, f64 delta) -> result<CountMin> {
     if !(epsilon > 0f64 && epsilon < 1f64) || !(delta > 0f64 && delta < 1f64) {
         return err("epsilon and delta must lie strictly between 0 and 1");
@@ -112,6 +118,7 @@ fn _column(int first, int row, int width) -> int {
     _mix(first ^ _mix(row)) % width
 }
 
+// Add the count to the selected counter in every row.
 fn count_min_add(mut CountMin sketch, text value, int count) -> CountMin {
     let first = hash(value, 0);
     for row in 0..sketch.depth {
@@ -133,8 +140,10 @@ fn count_min_get(CountMin sketch, text value) -> int {
     best
 }
 
+// Return the total weight recorded by the sketch.
 fn count_min_total(CountMin sketch) -> int { sketch.total }
 
+// Add corresponding counters in sketches with matching dimensions.
 fn count_min_merge(CountMin first, CountMin second) -> result<CountMin> {
     if first.width != second.width || first.depth != second.depth {
         return err("Count-Min sketches must have the same width and depth");
@@ -143,6 +152,7 @@ fn count_min_merge(CountMin first, CountMin second) -> result<CountMin> {
     ok(CountMin(first.width, first.depth, cells, math.saturating_add(first.total, second.total)))
 }
 
+// Allocate registers for the requested HyperLogLog precision.
 fn hyperloglog(int precision) -> result<HyperLogLog> {
     if precision < 4 || precision > 18 { return err("HyperLogLog precision must be between 4 and 18"); }
     ok(HyperLogLog(precision, [for _ in 0..1 << precision { 0 }]))
@@ -177,6 +187,7 @@ fn _sigma(f64 share) -> f64 {
     }
 }
 
+// Compute the correction term for the upper end of the register range.
 fn _tau(f64 share) -> f64 {
     if share == 0f64 || share == 1f64 { return 0f64; }
     let mut x = share;
@@ -191,6 +202,7 @@ fn _tau(f64 share) -> f64 {
     }
 }
 
+// Estimate distinct values from the distribution of register ranks.
 fn hyperloglog_count(HyperLogLog sketch) -> int {
     let m = 1 << sketch.precision;
     let q = 64 - sketch.precision;
@@ -208,6 +220,7 @@ fn hyperloglog_count(HyperLogLog sketch) -> int {
     math.saturating_int64(math.round64(size * size / (2f64 * _LN2 * z)))
 }
 
+// Combine equal-precision sketches by taking the larger rank at each index.
 fn hyperloglog_merge(HyperLogLog first, HyperLogLog second) -> result<HyperLogLog> {
     if first.precision != second.precision { return err("HyperLogLog sketches must have the same precision"); }
     let registers = [for i, rank in first.registers { if rank > second.registers[i] { rank } else { second.registers[i] } }];

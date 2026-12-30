@@ -185,11 +185,13 @@ fn _aliases() -> list<(text, text)> {
     ]
 }
 
+// Build a register mask without shifting by the full machine width.
 fn _mask(int width) -> int {
     if width >= 64 { return _ALL_ONES; }
     (1 << width) - 1
 }
 
+// Reverse the low width bits of the input.
 fn _reflect(int value, int width) -> int {
     let mut out = 0;
     let mut rest = value;
@@ -200,6 +202,7 @@ fn _reflect(int value, int width) -> int {
     out
 }
 
+// Precompute the 256 possible byte transitions for the selected bit order.
 fn _table(Params p) -> list<int> {
     let mut out = list<int>();
     if p.reflect_in {
@@ -223,6 +226,7 @@ fn _table(Params p) -> list<int> {
     out
 }
 
+// Validate a parameter set and prepare its byte transitions.
 fn custom(text name, Params spec) -> result<Model> {
     if spec.width < 1 || spec.width > 64 {
         return err(f"CRC width {spec.width} is outside 1 through 64");
@@ -234,6 +238,7 @@ fn custom(text name, Params spec) -> result<Model> {
     ok(Model(name, spec, _table(spec)))
 }
 
+// Find a named CRC model in the built-in catalogue.
 fn model(text name) -> option<Model> {
     let mut wanted = text.upper(text.trim(name));
     for pair in _aliases() {
@@ -248,16 +253,20 @@ fn model(text name) -> option<Model> {
     none()
 }
 
+// List the names available for catalogue lookup.
 fn names() -> list<text> {
     let mut out = list<text>();
     for entry in _catalog() { push(out, entry.0); }
     out
 }
 
+// Return the label assigned to this model.
 fn name(Model m) -> text { m.label }
 
+// Expose the parameters used to construct the model.
 fn params(Model m) -> Params { m.spec }
 
+// Return the lookup table used by the byte recurrence.
 fn table(Model m) -> list<int> { m.lookup }
 
 // A finished value becomes the unreflected register and back.
@@ -266,6 +275,7 @@ fn _unfinish(Params p, int value) -> int {
     if p.reflect_out { _reflect(r, p.width) } else { r }
 }
 
+// Apply output reflection and the final exclusive-or mask.
 fn _finish(Params p, int register) -> int {
     let r = if p.reflect_out { _reflect(register, p.width) } else { register };
     r ^ p.xorout
@@ -279,12 +289,14 @@ fn _load(Params p, int register) -> int {
     register
 }
 
+// Undo the running register's alignment or reflection before finalization.
 fn _store(Params p, int register) -> int {
     if p.reflect_in { return _reflect(register, p.width); }
     if p.width < 8 { return register >> (8 - p.width); }
     register
 }
 
+// Advance a prepared register over all input bytes.
 fn _run(Model m, int start, bytes data) -> int {
     let lookup = m.lookup;
     let mut reg = start;
@@ -300,16 +312,19 @@ fn _run(Model m, int start, bytes data) -> int {
     reg
 }
 
+// Compute a checksum starting with the model's initial register.
 fn checksum(Model m, bytes data) -> int {
     let p = m.spec;
     _finish(p, _store(p, _run(m, _load(p, p.init), data)))
 }
 
+// Resume a finalized checksum with an additional input segment.
 fn update(Model m, int previous, bytes data) -> int {
     let p = m.spec;
     _finish(p, _store(p, _run(m, _load(p, _unfinish(p, previous)), data)))
 }
 
+// Compute the catalogue check value for the ASCII digits 1 through 9.
 fn check(Model m) -> int { checksum(m, b"123456789") }
 
 // Multiply two registers as polynomials modulo the generator.
@@ -364,6 +379,7 @@ fn _octet_order(Model m, int value) -> list<int> {
     out
 }
 
+// Append a checksum for models with a whole number of bytes.
 fn append(Model m, bytes data) -> result<bytes> {
     if m.spec.width % 8 != 0 {
         return err(f"{m.label} is {m.spec.width} bits wide; an appended CRC needs whole bytes");
@@ -372,6 +388,7 @@ fn append(Model m, bytes data) -> result<bytes> {
     ok(buf.concat(data, tail))
 }
 
+// Check the checksum at the end of a framed message.
 fn verify(Model m, bytes framed) -> bool {
     let count = m.spec.width / 8;
     let n = buf.len(framed);
@@ -384,6 +401,7 @@ fn verify(Model m, bytes framed) -> bool {
     true
 }
 
+// List catalogue models that give the supplied checksum for this input.
 fn identify(bytes data, int value) -> list<text> {
     let mut out = list<text>();
     for entry in _catalog() {

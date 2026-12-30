@@ -431,6 +431,7 @@ fn inversions<T: ord>(list<T> values) -> int {
     count
 }
 
+// Assign equal values the same zero-based rank, with no gaps between ranks.
 fn dense_ranks<T: ord>(list<T> values) -> list<int> {
     let n = list_len(values);
     let order = sorted_with([for i in 0..n { i }], |a, b| values[a] < values[b]);
@@ -487,8 +488,10 @@ fn _best<T: ord>(list<T> values, int count, bool high) -> list<T> {
     if high { sorted_with(heap, |a, b| b < a) } else { sorted_with(heap, |a, b| a < b) }
 }
 
+// Return up to count values in descending order, retaining duplicates.
 fn largest<T: ord>(list<T> values, int count) -> list<T> { _best(values, count, true) }
 
+// Return up to count values in ascending order, retaining duplicates.
 fn smallest<T: ord>(list<T> values, int count) -> list<T> { _best(values, count, false) }
 
 // Boyer-Moore voting finds the only possible candidate. A second pass

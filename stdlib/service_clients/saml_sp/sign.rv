@@ -17,18 +17,28 @@ mod operations {
     unsafe extern "C" {
         // Decode one certificate or key, advancing a borrowed input cursor.
         fn d2i_X509(*mut *mut X509 out, *mut *const u8 input, c_long size) -> *mut X509;
+        // Decode a DER private key using the algorithm recorded in its encoding.
         fn d2i_AutoPrivateKey(*mut *mut Pkey out, *mut *const u8 input, c_long size) -> *mut Pkey;
+        // Release the parsed certificate after checking the signature.
         fn X509_free(*mut X509 cert);
+        // Acquire the certificate's public key for verification.
         fn X509_get_pubkey(*mut X509 cert) -> *mut Pkey;
+        // Check whether the private key matches the supplied certificate.
         fn X509_check_private_key(*const X509 cert, *const Pkey key) -> c_int;
+        // Test the provider's algorithm name for this key.
         fn EVP_PKEY_is_a(*const Pkey key, *const c_char name) -> c_int;
+        // Read the key size used by the signature policy.
         fn EVP_PKEY_get_bits(*const Pkey key) -> c_int;
         // The returned algorithm descriptors are static, borrowed values.
         fn EVP_sha256() -> *const c_void;
+        // Select SHA-384 for a supported signature or digest method.
         fn EVP_sha384() -> *const c_void;
+        // Select SHA-512 for a supported signature or digest method.
         fn EVP_sha512() -> *const c_void;
+        // Compute a message digest using the selected OpenSSL algorithm.
         fn EVP_Digest(*const c_void data, usize size, *mut u8 out, *mut c_uint length,
                       *const c_void digest, *mut c_void engine) -> c_int;
+        // Clear thread-local provider errors before leaving the adapter.
         fn ERR_clear_error();
     }
 

@@ -23,33 +23,40 @@ eq struct Info(private list<Tag> items, private list<Module> mods, private list<
 eq struct HeaderTag(int kind, bool optional, bytes body);
 eq struct Header(int offset, int architecture, list<HeaderTag> tags);
 
+// Read a little-endian integer from a validated byte range.
 fn _le(bytes data, int at, int width) -> int {
     let mut value = 0;
     for i in 0..width { value |= data[at + i] << (8 * i); }
     value
 }
 
+// Check the range without adding a possibly overflowing length to its start.
 fn _fits(int start, int count, int length) -> bool {
     start <= length && count <= length - start
 }
 
+// Round the next tag offset up to an eight-byte boundary.
 fn _align8(int value) -> int { (value + 7) & ~7 }
 
+// Detect an address range whose end exceeds the integer address space.
 fn _wraps(int address, int size) -> bool {
     size != 0 && size - 1 > ~address
 }
 
+// Read a NUL-terminated string within the current tag.
 fn _string(bytes body, int at, text what) -> result<text> {
     let some(stop) = buf.find_byte(body, at, 0) else { return err(f"unterminated {what}"); };
     let ok(value) = encoding.text(body[at..stop]) else { return err(f"{what} is not UTF-8"); };
     ok(value)
 }
 
+// Require the minimum payload size before reading a tag's fixed fields.
 fn _need(bytes body, int size, text what) -> result<unit> {
     if buf.len(body) < size { return err(f"short {what} tag"); }
     ok(())
 }
 
+// Decode memory map entries using the supplied entry stride.
 fn _regions(bytes body) -> result<list<Region>> {
     _need(body, 8, "memory map")?;
     let step = _le(body, 0, 4);
@@ -68,6 +75,7 @@ fn _regions(bytes body) -> result<list<Region>> {
     ok(out)
 }
 
+// Validate the framebuffer type and read its layout and color details.
 fn _screen(bytes body) -> result<Framebuffer> {
     _need(body, 24, "framebuffer")?;
     let kind = body[21];
@@ -140,8 +148,10 @@ fn parse(bytes data) -> result<Info> {
     }
 }
 
+// Return the boot information tags in wire order.
 fn tags(Info info) -> list<Tag> { info.items }
 
+// Find the first payload of the requested tag type.
 fn _first(Info info, int kind) -> option<bytes> {
     for tag in info.items {
         if tag.kind == kind { return some(tag.body); }
@@ -149,25 +159,32 @@ fn _first(Info info, int kind) -> option<bytes> {
     none()
 }
 
+// Read a string from the first matching tag.
 fn _text(Info info, int kind) -> option<text> {
     let some(body) = _first(info, kind) else { return none(); };
     let ok(value) = _string(body, 0, "string") else { return none(); };
     some(value)
 }
 
+// Return the boot command line if supplied.
 fn command_line(Info info) -> option<text> { _text(info, 1) }
 
+// Return the name reported by the boot loader.
 fn loader_name(Info info) -> option<text> { _text(info, 2) }
 
+// Collect the address bounds and command lines for loaded modules.
 fn modules(Info info) -> list<Module> { info.mods }
 
+// Read the reported lower and upper memory sizes.
 fn basic_memory(Info info) -> option<BasicMemory> {
     let some(body) = _first(info, 4) else { return none(); };
     some(BasicMemory(_le(body, 0, 4), _le(body, 4, 4)))
 }
 
+// Decode the physical memory map supplied by the boot loader.
 fn memory_map(Info info) -> list<Region> { info.map }
 
+// Return the video framebuffer description when present.
 fn framebuffer(Info info) -> option<Framebuffer> {
     if list_len(info.screens) == 0 { return none(); }
     some(info.screens[0])
@@ -179,17 +196,20 @@ fn rsdp(Info info) -> option<bytes> {
     _first(info, 14)
 }
 
+// Read the EFI system table address from a 32-bit or 64-bit tag.
 fn efi_system_table(Info info) -> option<int> {
     if let some(body) = _first(info, 12) { return some(_le(body, 0, 8)); }
     let some(body) = _first(info, 11) else { return none(); };
     some(_le(body, 0, 4))
 }
 
+// Read the physical load base provided by the boot loader.
 fn load_base(Info info) -> option<int> {
     let some(body) = _first(info, 21) else { return none(); };
     some(_le(body, 0, 4))
 }
 
+// Write aligned boot information tags with a size field and end marker.
 fn encode(list<Tag> items) -> result<bytes> {
     let mut w = b.writer(INFO_LIMIT)?;
     w = b.write_uint(w, 0, 8, true)?;
@@ -209,26 +229,32 @@ fn encode(list<Tag> items) -> result<bytes> {
     ok(buf.concat(b.finish(size), out[4..buf.len(out)]))
 }
 
+// Create a string tag with a terminating zero byte.
 fn _cstring_tag(int kind, text value, text what) -> result<Tag> {
     let raw = encoding.bytes(value);
     if buf.contains(raw, 0) { return err(f"{what} contains a NUL byte"); }
     ok(Tag(kind, buf.concat(raw, hex"00")))
 }
 
+// Create the boot command line tag.
 fn command_tag(text line) -> result<Tag> { _cstring_tag(1, line, "command line") }
 
+// Create the boot loader name tag.
 fn loader_tag(text name) -> result<Tag> { _cstring_tag(2, name, "boot loader name") }
 
+// Encode a module's physical range and command line.
 fn module_tag(Module item) -> result<Tag> {
     if item.end > U32 || item.start > item.end { return err("module range must be 32-bit and ordered"); }
     let line = _cstring_tag(3, item.command, "module command line")?;
     ok(Tag(3, buf.concat(encode_words([item.start, item.end])?, line.body)))
 }
 
+// Encode lower and upper memory sizes for the basic memory tag.
 fn basic_memory_tag(BasicMemory memory) -> result<Tag> {
     ok(Tag(4, encode_words([memory.lower, memory.upper])?))
 }
 
+// Write memory map entries in the Multiboot2 layout.
 fn memory_map_tag(list<Region> regions) -> result<Tag> {
     let mut w = b.writer(8 + 24 * list_len(regions))?;
     w = b.write_uint(w, 24, 4, true)?;
@@ -243,6 +269,7 @@ fn memory_map_tag(list<Region> regions) -> result<Tag> {
     ok(Tag(6, b.finish(w)))
 }
 
+// Serialize framebuffer parameters and their type-specific fields.
 fn framebuffer_tag(Framebuffer fb) -> result<Tag> {
     let mut w = b.writer(30 + 3 * list_len(fb.palette))?;
     w = b.write_uint(w, fb.address, 8, true)?;
@@ -261,6 +288,7 @@ fn framebuffer_tag(Framebuffer fb) -> result<Tag> {
     ok(Tag(8, b.finish(w)))
 }
 
+// Round an eight-bit color channel to the target bit width.
 fn _scale(int value, int width) -> int {
     (value * ((1 << width) - 1) + 127) / 255
 }
@@ -300,6 +328,7 @@ fn color(Framebuffer fb, int red, int green, int blue) -> result<int> {
     ok(best)
 }
 
+// Pack 32-bit words in little-endian order, rejecting larger values.
 fn encode_words(list<int> values) -> result<bytes> {
     let mut w = b.writer(4 * list_len(values))?;
     for value in values {
@@ -309,11 +338,13 @@ fn encode_words(list<int> values) -> result<bytes> {
     ok(b.finish(w))
 }
 
+// Unpack a whole number of little-endian 32-bit words.
 fn decode_words(bytes data) -> result<list<int>> {
     if buf.len(data) % 4 != 0 { return err("data is not a whole number of 32-bit words"); }
     ok([for i in 0..buf.len(data) / 4 { _le(data, 4 * i, 4) }])
 }
 
+// Walk aligned header tags within the declared header bounds.
 fn _header_tags(bytes image, int start, int end) -> result<list<HeaderTag>> {
     let mut out = list<HeaderTag>();
     let mut at = start;
@@ -354,6 +385,7 @@ fn find_header(bytes image) -> result<Header> {
     err("no Multiboot2 header in the first 32768 bytes")
 }
 
+// Write a Multiboot2 header with the architecture, length, checksum and tags.
 fn encode_header(int architecture, list<HeaderTag> items) -> result<bytes> {
     if architecture != 0 && architecture != 4 { return err("architecture must be 0 for i386 or 4 for MIPS"); }
     let mut w = b.writer(SEARCH)?;

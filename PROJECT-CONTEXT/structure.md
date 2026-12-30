@@ -52,6 +52,10 @@ Keep that formatter usable by older package-only installs.
 
 See the [core index](../core/README.md) for a map by topic. Most primary files follow `core/<name>/<name>.rv`. Shared codecs, transport and low-level code use family folders, including `core/database/`, `core/compression/` and `core/runtime/`. Start from the [API directory](../docs/api/README.md) when a public import spans files. Maintain unique RustV basenames across these folders. The build generates flat names in `build/` and direct contract tests may translate temporary copies of individual files. The [SDK index](../tools/sdk_packages.py) and [library rules](../mk/library.mk) both reject collisions.
 
+- Keep a short comment immediately above each declaration, including
+  private helpers, host functions and foreign function declarations.
+  Run `make check-layout` against the Git index to check both the guides
+  and source annotations. See [the annotation rules](../tools/repository/annotations.rv).
 - The native provider and compatibility directories in `stdlib/` describe
   their boundary and test command in each README. Start at the [service
   client index](../stdlib/service_clients/README.md) for build requirements

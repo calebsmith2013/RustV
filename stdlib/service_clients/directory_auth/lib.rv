@@ -29,8 +29,11 @@ json struct _Profile(text email, text fullname);
 // A directly trusted end entity still needs name, validity and purpose
 // verification. Only the TLS provider can check the live leaf against it.
 host fn pin(text hostname, bytes expected) -> result<host.Pinned>;
+// Advance the TLS handshake and return outgoing bytes and the completion flag.
 host fn handshake(host.Pinned session, bytes input) -> result<(bytes,bool)>;
+// Process incoming TLS records and return the resulting byte streams.
 host fn open_record(host.Pinned session, bytes input) -> result<(bytes,bytes)>;
+// Protect application bytes for transmission on the established session.
 host fn seal_record(host.Pinned session, bytes data) -> result<bytes>;
 
 // Only a DNS name or literal address belongs in the endpoint. Credentials,

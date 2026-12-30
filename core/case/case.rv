@@ -33,6 +33,7 @@ fn _kinds(list<int> points) -> list<int> {
     kinds
 }
 
+// Split words at separators and changes in character class, including acronym boundaries.
 fn words(text value) -> list<text> {
     let points = text.codepoints(value);
     let kinds = _kinds(points);
@@ -72,6 +73,7 @@ fn words(text value) -> list<text> {
     found
 }
 
+// Uppercase the first character and lowercase the rest of the word.
 fn _capital(text word) -> text {
     text.upper(text.take_chars(word, 1)) + text.lower(text.drop_chars(word, 1))
 }
@@ -94,22 +96,31 @@ fn _join(text value, text separator, int style) -> text {
     out
 }
 
+// Join lowercase words with underscores.
 fn snake(text value) -> text { _join(value, "_", 0) }
 
+// Join lowercase words with hyphens.
 fn kebab(text value) -> text { _join(value, "-", 0) }
 
+// Join lowercase words with periods.
 fn dot(text value) -> text { _join(value, ".", 0) }
 
+// Join uppercase words with underscores for a constant name.
 fn constant(text value) -> text { _join(value, "_", 1) }
 
+// Start with a lowercase word and capitalize each following word.
 fn camel(text value) -> text { _join(value, "", 3) }
 
+// Capitalize every word and concatenate the results.
 fn pascal(text value) -> text { _join(value, "", 2) }
 
+// Capitalize each word and separate the words with spaces.
 fn title(text value) -> text { _join(value, " ", 2) }
 
+// Join capitalized words with hyphens.
 fn train(text value) -> text { _join(value, "-", 2) }
 
+// Capitalize the first word and separate the remaining lowercase words with spaces.
 fn sentence(text value) -> text { _join(value, " ", 4) }
 
 // Lowercase words joined by hyphens for URLs and file names. Latin letters

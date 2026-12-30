@@ -135,6 +135,7 @@ fn angle(f32 start, f32 end, f32 amount) -> f32 {
     return start + delta * clamp(amount, 0.0, 1.0);
 }
 
+// Ease symmetrically with a cubic curve on each side of the midpoint.
 fn ease_in_out(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0);
     if t < 0.5 { return 4.0 * t * t * t; }
@@ -149,16 +150,19 @@ fn sine_in(f32 amount) -> f32 {
     return math.narrow(1f64 - math.cos64(t * math.pi64() * 0.5f64));
 }
 
+// Decelerate toward the endpoint along a quarter sine wave.
 fn sine_out(f32 amount) -> f32 {
     let t = math.widen(clamp(amount, 0.0, 1.0));
     return math.narrow(math.sin64(t * math.pi64() * 0.5f64));
 }
 
+// Ease both ends along a half cosine wave.
 fn sine_in_out(f32 amount) -> f32 {
     let t = math.widen(clamp(amount, 0.0, 1.0));
     return math.narrow((1f64 - math.cos64(t * math.pi64())) * 0.5f64);
 }
 
+// Join exponential acceleration and deceleration at the midpoint.
 fn expo_in_out(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0);
     if t == 0.0 || t == 1.0 { return t; }
@@ -167,28 +171,33 @@ fn expo_in_out(f32 amount) -> f32 {
     return math.narrow((2f64 - math.pow64(2f64, -20f64 * x + 10f64)) * 0.5f64);
 }
 
+// Accelerate exponentially while preserving the exact starting value.
 fn expo_in(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0);
     if t == 0.0 { return 0.0; }
     return math.narrow(math.pow64(2f64, 10f64 * math.widen(t) - 10f64));
 }
 
+// Decelerate exponentially while preserving the exact endpoint.
 fn expo_out(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0);
     if t == 1.0 { return 1.0; }
     return math.narrow(1f64 - math.pow64(2f64, -10f64 * math.widen(t)));
 }
 
+// Accelerate along a quarter circle.
 fn circ_in(f32 amount) -> f32 {
     let t = math.widen(clamp(amount, 0.0, 1.0));
     return math.narrow(1f64 - math.sqrt64(1f64 - t * t));
 }
 
+// Decelerate along a quarter circle.
 fn circ_out(f32 amount) -> f32 {
     let t = math.widen(clamp(amount, 0.0, 1.0)) - 1f64;
     return math.narrow(math.sqrt64(1f64 - t * t));
 }
 
+// Join two circular arcs for symmetric acceleration and deceleration.
 fn circ_in_out(f32 amount) -> f32 {
     let t = math.widen(clamp(amount, 0.0, 1.0));
     if t < 0.5f64 {
@@ -199,6 +208,7 @@ fn circ_in_out(f32 amount) -> f32 {
     return math.narrow((math.sqrt64(1f64 - x * x) + 1f64) * 0.5f64);
 }
 
+// Extend slightly beyond the interval at both ends of the motion.
 fn back_in_out(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0);
     let overshoot = 2.2875;
@@ -218,6 +228,7 @@ fn back_in(f32 amount) -> f32 {
     return t * t * (2.5 * t - 1.5);
 }
 
+// Reverse the outgoing bounce curve to ease into the motion.
 fn bounce_in(f32 amount) -> f32 {
     return 1.0 - bounce_out(1.0 - clamp(amount, 0.0, 1.0));
 }
@@ -232,6 +243,7 @@ fn elastic_out(f32 amount) -> f32 {
     return math.narrow(math.pow64(2f64, -10f64 * x) * swing + 1f64);
 }
 
+// Start with an oscillation of increasing amplitude.
 fn elastic_in(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0);
     if t == 0.0 || t == 1.0 { return t; }
@@ -240,6 +252,7 @@ fn elastic_in(f32 amount) -> f32 {
     return math.narrow(-math.pow64(2f64, 10f64 * x - 10f64) * swing);
 }
 
+// Combine elastic oscillations around both ends of the interval.
 fn elastic_in_out(f32 amount) -> f32 {
     let t = clamp(amount, 0.0, 1.0);
     if t == 0.0 || t == 1.0 { return t; }

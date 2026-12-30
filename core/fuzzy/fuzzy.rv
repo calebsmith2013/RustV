@@ -12,8 +12,10 @@ const _MAX_PATTERN = 128;
 const _MAX_CANDIDATE = 4096;
 const _NONE = -4611686018427387904i64;
 
+// Choose the smaller edit cost or sequence length.
 fn _min(int a, int b) -> int { if a < b { a } else { b } }
 
+// Choose the larger subsequence length.
 fn _max(int a, int b) -> int { if a > b { a } else { b } }
 
 // Keep both rows as short as the smaller input.
@@ -39,6 +41,7 @@ fn distance<T: eq>(list<T> a, list<T> b) -> int {
     previous[m]
 }
 
+// Count insertions, deletions and substitutions between Unicode character sequences.
 fn levenshtein(text a, text b) -> int {
     if a == b { return 0; }
     distance(utf8.codepoints(a), utf8.codepoints(b))
@@ -109,6 +112,7 @@ fn damerau(text a, text b) -> int {
     previous[m]
 }
 
+// Count differing characters only when both inputs have the same character count.
 fn hamming(text a, text b) -> option<int> {
     let s = utf8.codepoints(a);
     let t = utf8.codepoints(b);
@@ -118,6 +122,7 @@ fn hamming(text a, text b) -> option<int> {
     some(count)
 }
 
+// Compute the length of a longest common subsequence.
 fn lcs_length(text a, text b) -> int {
     let s = utf8.codepoints(a);
     let t = utf8.codepoints(b);
@@ -135,12 +140,14 @@ fn lcs_length(text a, text b) -> int {
     previous[m]
 }
 
+// Normalize edit distance by the longer input's character count.
 fn similarity(text a, text b) -> f64 {
     let longest = _max(utf8.char_count(a), utf8.char_count(b));
     if longest == 0 { return 1.0f64; }
     1.0f64 - math.real(levenshtein(a, b)) / math.real(longest)
 }
 
+// Compute Jaro similarity from matching characters and transpositions.
 fn jaro(text a, text b) -> f64 {
     let s = utf8.codepoints(a);
     let t = utf8.codepoints(b);
@@ -255,19 +262,24 @@ fn suggest(text query, list<text> candidates, int max_distance) -> list<text> {
     [for pair in sorted_by(found, |p| p.0) { candidates[pair.1] }]
 }
 
+// Return the best suggestion within the allowed edit distance.
 fn closest(text query, list<text> candidates, int max_distance) -> option<text> {
     list_first(suggest(query, candidates, max_distance))
 }
 
+// Identify separators that begin a new match segment.
 fn _separator(int c) -> bool {
     c == 32 || c == 9 || c == 95 || c == 45 || c == 47 || c == 46 || c == 58 || c == 92 ||
         c == 44 || c == 59 || c == 124
 }
 
+// Identify ASCII uppercase letters for case boundary scoring.
 fn _upper(int c) -> bool { c >= 65 && c <= 90 }
 
+// Identify ASCII lowercase letters for case boundary scoring.
 fn _lower(int c) -> bool { c >= 97 && c <= 122 }
 
+// Identify digits for transitions between numbers and letters.
 fn _digit(int c) -> bool { c >= 48 && c <= 57 }
 
 // A match at the start of a word earns more than one inside it.
@@ -280,6 +292,7 @@ fn _bonus(list<int> chars, int j) -> i64 {
     0i64
 }
 
+// Keep the larger signed alignment score, including negative penalties.
 fn _best(i64 a, i64 b) -> i64 { if a > b { a } else { b } }
 
 // Smith-Waterman style alignment of the pattern as a subsequence. Each

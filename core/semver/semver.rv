@@ -14,20 +14,25 @@ eq struct Requirement(private list<list<Comparator>> sets);
 // components are none. Once one component is absent, the rest must be.
 struct _Partial(option<int> major, option<int> minor, option<int> patch, list<text> pre);
 
+// Construct a release version without prerelease or build identifiers.
 fn version(int major, int minor, int patch) -> Version {
     Version(major, minor, patch, list<text>(), list<text>())
 }
 
+// Extract the byte span bounded by two parser offsets.
 fn _slice(text value, int start, int end) -> text {
     option_unwrap_or(utf8.get_range(value, start, some(end), false), "")
 }
 
+// Read the unconsumed suffix after a parsed component.
 fn _rest(text value, int start) -> text {
     option_unwrap_or(utf8.get_range(value, start, none(), false), "")
 }
 
+// Recognize a decimal digit in a version field.
 fn _digit(int c) -> bool { c >= 48 && c <= 57 }
 
+// Test whether an identifier consists entirely of decimal digits.
 fn _is_numeric(text id) -> bool {
     let n = utf8.byte_len(id);
     if n == 0 { return false; }
@@ -35,6 +40,7 @@ fn _is_numeric(text id) -> bool {
     true
 }
 
+// Parse a numeric component and reject invalid leading zeros or overflow.
 fn _number(text part, text what) -> result<int> {
     let n = utf8.byte_len(part);
     if n == 0 { return err(f"missing {what} version number"); }
@@ -86,6 +92,7 @@ fn _split_suffixes(text value) -> result<(text, list<text>, list<text>)> {
     ok((main, pre, build))
 }
 
+// Parse a complete semantic version and its optional identifiers.
 fn parse(text value) -> result<Version> {
     if utf8.byte_len(value) > 1024 { return err("version text is longer than 1024 bytes"); }
     let (main, pre, build) = _split_suffixes(value)?;
@@ -113,6 +120,7 @@ fn parse_loose(text value) -> result<Version> {
     ok(Version(major, minor, patch, pre, build))
 }
 
+// Render the core version with its prerelease and build suffixes.
 fn text(Version v) -> text {
     let mut out = f"{v.major}.{v.minor}.{v.patch}";
     if list_len(v.pre) > 0 { out += "-" + text_join(v.pre, "."); }
@@ -120,6 +128,7 @@ fn text(Version v) -> text {
     out
 }
 
+// Return the signed ordering of two unsigned version components.
 fn _order(int a, int b) -> i64 {
     if a < b { return -1i64; }
     if a > b { return 1i64; }
@@ -144,6 +153,7 @@ fn _compare_identifier(text a, text b) -> i64 {
     0i64
 }
 
+// Compare semantic version precedence while ignoring build metadata.
 fn compare(Version a, Version b) -> i64 {
     let mut order = _order(a.major, b.major);
     if order == 0i64 { order = _order(a.minor, b.minor); }
@@ -160,18 +170,23 @@ fn compare(Version a, Version b) -> i64 {
     _order(left, right)
 }
 
+// Test whether the first version has lower precedence.
 fn less(Version a, Version b) -> bool { compare(a, b) < 0i64 }
 
+// Order versions by increasing semantic precedence.
 fn sort(list<Version> versions) -> list<Version> { sorted_with(versions, less) }
 
+// Choose the highest-precedence version from a nonempty list.
 fn max(list<Version> versions) -> option<Version> {
     let mut best = list_first(versions)?;
     for v in versions { if compare(v, best) > 0i64 { best = v; } }
     some(best)
 }
 
+// Report whether the version carries prerelease identifiers.
 fn is_prerelease(Version v) -> bool { list_len(v.pre) > 0 }
 
+// Keep just the major, minor and patch numbers.
 fn release(Version v) -> Version { version(v.major, v.minor, v.patch) }
 
 // Bumping a prerelease publishes the release it leads up to when the
@@ -181,11 +196,13 @@ fn bump_major(Version v) -> option<Version> {
     some(version(math.checked_add(v.major, 1)?, 0, 0))
 }
 
+// Advance to the next minor release or finalize its existing prerelease.
 fn bump_minor(Version v) -> option<Version> {
     if is_prerelease(v) && v.patch == 0 { return some(release(v)); }
     some(version(v.major, math.checked_add(v.minor, 1)?, 0))
 }
 
+// Advance the patch number or finalize the current prerelease.
 fn bump_patch(Version v) -> option<Version> {
     if is_prerelease(v) { return some(release(v)); }
     some(version(v.major, v.minor, math.checked_add(v.patch, 1)?))
@@ -218,11 +235,13 @@ fn bump_pre(Version v, text label) -> result<Version> {
     ok(Version(v.major, v.minor, v.patch, pre, list<text>()))
 }
 
+// Validate and replace the prerelease suffix, clearing it for empty input.
 fn with_pre(Version v, text pre) -> result<Version> {
     let ids = if pre == "" { list<text>() } else { _identifiers(pre, true)? };
     ok(Version(v.major, v.minor, v.patch, ids, v.build))
 }
 
+// Validate and replace the build suffix, clearing it for empty input.
 fn with_build(Version v, text build) -> result<Version> {
     let ids = if build == "" { list<text>() } else { _identifiers(build, false)? };
     ok(Version(v.major, v.minor, v.patch, v.pre, ids))
@@ -237,6 +256,7 @@ fn compatible(Version a, Version b) -> bool {
     a.minor != 0 || a.patch == b.patch
 }
 
+// Name the first version component that differs.
 fn difference(Version a, Version b) -> text {
     if a.major != b.major { return "major"; }
     if a.minor != b.minor { return "minor"; }
@@ -246,10 +266,12 @@ fn difference(Version a, Version b) -> text {
     ""
 }
 
+// Recognize star wildcards and the additional npm x spellings.
 fn _wild(text part, bool npm) -> bool {
     part == "*" || (npm && (part == "x" || part == "X"))
 }
 
+// Parse the specified and wildcard components of a range operand.
 fn _partial(text value, bool npm) -> result<_Partial> {
     let mut rest = value;
     if npm {
@@ -277,10 +299,12 @@ fn _partial(text value, bool npm) -> result<_Partial> {
     ok(_Partial(numbers[0], numbers[1], numbers[2], pre))
 }
 
+// Increment a component for an upper bound while checking for overflow.
 fn _bump(int value) -> result<int> {
     option_ok_or(math.checked_add(value, 1), "version number is too large for a range bound")
 }
 
+// Replace omitted numeric components with zero to form a lower endpoint.
 fn _floor(_Partial p) -> Version {
     Version(option_unwrap_or(p.major, 0), option_unwrap_or(p.minor, 0),
             option_unwrap_or(p.patch, 0), p.pre, list<text>())
@@ -306,8 +330,10 @@ fn _ceiling(_Partial p) -> result<option<Version>> {
     }
 }
 
+// Construct a comparator below the earliest possible version.
 fn _nothing() -> Comparator { Comparator("<", _before(0, 0, 0)) }
 
+// Include the floor of a partial version as a lower bound.
 fn _lower(_Partial p) -> Comparator { Comparator(">=", _floor(p)) }
 
 // Lower one operator and partial version to primitive comparators.
@@ -372,6 +398,7 @@ fn _operator(text value) -> (text, text) {
     ("", value)
 }
 
+// Reject oversized requirement strings before expanding the ranges.
 fn _limit(text value) -> result<unit> {
     if utf8.byte_len(value) > 4096 { return err("requirement text is longer than 4096 bytes"); }
     ok(())
@@ -475,6 +502,7 @@ fn range(text value) -> result<Requirement> {
     ok(Requirement(sets))
 }
 
+// Test a single comparison against semantic version precedence.
 fn _holds(Comparator c, Version v) -> bool {
     let order = compare(v, c.version);
     if c.op == "=" { return order == 0i64; }
@@ -484,6 +512,7 @@ fn _holds(Comparator c, Version v) -> bool {
     order <= 0i64
 }
 
+// Apply all comparisons and the prerelease rule for a single range set.
 fn _set_matches(list<Comparator> set, Version v) -> bool {
     for c in set { if !_holds(c, v) { return false; } }
     if !is_prerelease(v) { return true; }
@@ -496,11 +525,13 @@ fn _set_matches(list<Comparator> set, Version v) -> bool {
     false
 }
 
+// Accept a version when any alternative set of comparators accepts it.
 fn matches(Requirement req, Version v) -> bool {
     for set in req.sets { if _set_matches(set, v) { return true; } }
     false
 }
 
+// Find the greatest matching version, if one exists.
 fn max_satisfying(Requirement req, list<Version> versions) -> option<Version> {
     let mut best = none();
     for v in versions {
@@ -511,6 +542,7 @@ fn max_satisfying(Requirement req, list<Version> versions) -> option<Version> {
     best
 }
 
+// Find the least matching version, if one exists.
 fn min_satisfying(Requirement req, list<Version> versions) -> option<Version> {
     let mut best = none();
     for v in versions {
@@ -521,8 +553,10 @@ fn min_satisfying(Requirement req, list<Version> versions) -> option<Version> {
     best
 }
 
+// Expose the alternative groups of comparisons in a requirement.
 fn comparators(Requirement req) -> list<list<Comparator>> { req.sets }
 
+// Render the expanded comparisons for each alternative range.
 fn describe(Requirement req) -> text {
     let mut sets = list<text>();
     for set in req.sets {

@@ -615,6 +615,7 @@ fn moving_iqr(list<f64> values, int width) -> result<list<f64>> {
     ok(out)
 }
 
+// Average logarithms of positive finite observations and exponentiate the result.
 fn geometric_mean(list<f64> values) -> result<f64> {
     if list_len(values) == 0 { return err("geometric mean needs at least one observation"); }
     for x in values {
@@ -624,6 +625,7 @@ fn geometric_mean(list<f64> values) -> result<f64> {
     ok(math.exp64(mean([for x in values { math.ln64(x) }])?))
 }
 
+// Scale by the smallest positive observation to keep reciprocals in range.
 fn harmonic_mean(list<f64> values) -> result<f64> {
     let n = list_len(values);
     if n == 0 { return err("harmonic mean needs at least one observation"); }
@@ -637,6 +639,7 @@ fn harmonic_mean(list<f64> values) -> result<f64> {
     ok(math.real(n) / total * smallest)
 }
 
+// Return all observations tied for the highest frequency.
 fn mode(list<f64> values) -> result<list<f64>> {
     if list_len(values) == 0 { return err("mode needs at least one observation"); }
     for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
@@ -670,6 +673,7 @@ fn _moments(list<f64> values) -> result<(f64, f64, f64)> {
     ok((m2, m3, m4))
 }
 
+// Estimate sample skewness with the finite-sample correction.
 fn skewness(list<f64> values) -> result<f64> {
     let n = list_len(values);
     if n < 3 { return err("skewness needs at least three observations"); }
@@ -678,6 +682,7 @@ fn skewness(list<f64> values) -> result<f64> {
     ok(m3 / (m2 * math.sqrt64(m2)) * math.sqrt64(count * (count - 1f64)) / (count - 2f64))
 }
 
+// Estimate excess kurtosis with the finite-sample correction.
 fn kurtosis(list<f64> values) -> result<f64> {
     let n = list_len(values);
     if n < 4 { return err("kurtosis needs at least four observations"); }
@@ -735,6 +740,7 @@ fn _tied_pairs(list<f64> first, list<f64> second, bool joint) -> int {
     pairs
 }
 
+// Compute Kendall's tau-b with corrections for ties in either variable.
 fn kendall(list<f64> x, list<f64> y) -> result<f64> {
     let n = list_len(x);
     if n != list_len(y) || n < 2 { return err("Kendall correlation needs at least two paired observations"); }
@@ -756,6 +762,7 @@ fn kendall(list<f64> x, list<f64> y) -> result<f64> {
 }
 
 
+// Compute Shannon entropy in bits from nonnegative weights.
 fn entropy(list<f64> weights) -> result<f64> {
     let mut largest = 0f64;
     for w in weights {
@@ -820,10 +827,12 @@ fn _erfc(f64 x) -> f64 {
     _gaussian(x, 1f64) * _INV_SQRT_PI / f
 }
 
+// Evaluate the standard normal probability density.
 fn normal_pdf(f64 z) -> f64 {
     _INV_SQRT_TAU * _gaussian(math.abs64(z), 0.5f64)
 }
 
+// Evaluate the standard normal cumulative probability using the nearer tail.
 fn normal_cdf(f64 z) -> f64 {
     if z < 0f64 { 0.5f64 * _erfc(-z * _SQRT_HALF) } else { 1f64 - 0.5f64 * _erfc(z * _SQRT_HALF) }
 }

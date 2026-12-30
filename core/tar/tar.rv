@@ -18,12 +18,15 @@ eq struct Member(Entry entry, bytes data);
 eq struct Archive(private list<Entry> items, private list<int> starts, private bytes data,
     private map<text, int> index);
 
+// Check that a byte span fits without overflowing its end offset.
 fn _fits(int start, int count, int length) -> bool {
     start <= length && count <= length - start
 }
 
+// Round a member's storage up to whole tar blocks.
 fn _round(int size) -> int { (size + 511) & ~511 }
 
+// Recognize an all-zero archive block.
 fn _zero(bytes block) -> bool {
     for c in block {
         if c != 0 { return false; }
@@ -77,6 +80,7 @@ fn _checksum(bytes block) -> result<unit> {
     ok(())
 }
 
+// Read a fixed-width header field through its first zero byte.
 fn _cstr(bytes block, int at, int width) -> bytes {
     let end = at + width;
     if let some(stop) = buf.find_byte(block, at, 0) {
@@ -85,6 +89,7 @@ fn _cstr(bytes block, int at, int width) -> bytes {
     block[at..end]
 }
 
+// Decode an archive text field and identify the field on conversion failure.
 fn _utf8(bytes raw, text what) -> result<text> {
     let ok(value) = encoding.text(raw) else { return err(f"{what} is not UTF-8"); };
     ok(value)
@@ -108,6 +113,7 @@ fn _parts(text path, bool member) -> result<list<text>> {
     ok(out)
 }
 
+// Validate and rejoin the components of a member or lookup path.
 fn _clean(text path, bool member) -> result<text> {
     ok(text_join(_parts(path, member)?, "/"))
 }
@@ -135,6 +141,7 @@ fn _decimal(text value, text what, bool fraction) -> result<int> {
     ok(out)
 }
 
+// Apply length-prefixed PAX records to the current extended attributes.
 fn _pax(bytes body, map<text, text> start) -> result<map<text, text>> {
     let mut out = start;
     let size = buf.len(body);
@@ -156,6 +163,7 @@ fn _pax(bytes body, map<text, text> start) -> result<map<text, text>> {
     ok(out)
 }
 
+// Map supported tar type flags to member kinds.
 fn _kind(int flag) -> result<text> {
     if flag == 48 || flag == 0 || flag == 55 { return ok("file"); }
     if flag == 49 { return ok("hardlink"); }
@@ -173,6 +181,7 @@ fn _get(map<text, text> local, map<text, text> global, text key) -> option<text>
     if value == "" { none() } else { some(value) }
 }
 
+// Validate headers and index member payloads in the original archive.
 fn parse(bytes data) -> result<Archive> {
     let size = buf.len(data);
     let mut archive = Archive(list<Entry>(), list<int>(), data, map<text, int>());
@@ -255,8 +264,10 @@ fn parse(bytes data) -> result<Archive> {
     ok(archive)
 }
 
+// List member metadata in archive order.
 fn entries(Archive archive) -> list<Entry> { archive.items }
 
+// Look up an entry by its normalized member name.
 fn find(Archive archive, text name) -> option<Entry> {
     let ok(path) = _clean(name, false) else { return none(); };
     let some(i) = map_get(archive.index, path) else { return none(); };
@@ -303,6 +314,7 @@ fn _lookup(Archive archive, text path, mut int hops) -> result<(int, int)> {
     ok((k, hops))
 }
 
+// Read a file payload with a bounded number of link resolutions.
 fn read(Archive archive, text name) -> result<bytes> {
     let mut path = name;
     let mut hops = 0;
@@ -340,6 +352,7 @@ fn children(Archive archive, text directory) -> list<text> {
     out
 }
 
+// Pair each stored entry with its original payload bytes.
 fn members(Archive archive) -> list<Member> {
     let mut out = list<Member>();
     for k, item in archive.items {
@@ -349,18 +362,22 @@ fn members(Archive archive) -> list<Member> {
     out
 }
 
+// Construct a regular file member with the supplied content.
 fn file(text name, bytes data) -> Member {
     Member(Entry(name, "file", 420, 0, 0, buf.len(data), 0, "", "", "", 0, 0), data)
 }
 
+// Construct an empty directory member.
 fn directory(text name) -> Member {
     Member(Entry(name, "directory", 493, 0, 0, 0, 0, "", "", "", 0, 0), b"")
 }
 
+// Construct a symbolic link with a separate target path.
 fn symlink(text name, text target) -> Member {
     Member(Entry(name, "symlink", 511, 0, 0, 0, 0, target, "", "", 0, 0), b"")
 }
 
+// Choose the tar header type flag for a supported member kind.
 fn _flag(text kind) -> result<int> {
     if kind == "file" { return ok(48); }
     if kind == "hardlink" { return ok(49); }
@@ -372,6 +389,7 @@ fn _flag(text kind) -> result<int> {
     err(f"unknown member kind {kind}")
 }
 
+// Format an unsigned numeric field as padded octal digits.
 fn _octal(int value, int width) -> result<bytes> {
     let digits = width - 1;
     if (value >> (3 * digits)) != 0 { return err("value does not fit its octal field"); }
@@ -380,6 +398,7 @@ fn _octal(int value, int width) -> result<bytes> {
     option_ok_or(buf.from_octets(out), "invalid octal field")
 }
 
+// Write a bounded field into the header at its assigned offset.
 fn _field(text value, int width) -> bytes {
     encoding.bytes(text.truncate_utf8(value, width))
 }
@@ -399,6 +418,7 @@ fn _split(text name) -> option<(text, text)> {
     none()
 }
 
+// Assemble one tar header and compute its checksum.
 fn _header(text name, int mode, int uid, int gid, int size, int mtime, int flag, text link, text user,
            text group, bool devices, int major, int minor, text prefix) -> result<bytes> {
     let mut patches = [b.Patch(0, _field(name, 100)), b.Patch(100, _octal(mode, 8)?), b.Patch(108, _octal(uid, 8)?),
@@ -416,6 +436,7 @@ fn _header(text name, int mode, int uid, int gid, int size, int mtime, int flag,
     b.patch(block, [b.Patch(148, _octal(sum, 7)?)])
 }
 
+// Include the length prefix itself in the PAX record size.
 fn _record(text key, text value) -> text {
     let size = buf.len(encoding.bytes(key)) + buf.len(encoding.bytes(value)) + 3;
     let mut total = 0;
@@ -427,11 +448,13 @@ fn _record(text key, text value) -> text {
     f"{total} {key}={value}\n"
 }
 
+// Reject embedded zero bytes in text destined for a header.
 fn _no_nul(text value, text what) -> result<unit> {
     if buf.contains(encoding.bytes(value), 0) { return err(f"{what} contains a NUL byte"); }
     ok(())
 }
 
+// Write members with the required extension records, padding and end blocks.
 fn encode(list<Member> items) -> result<bytes> {
     let mut w = b.writer(WRITE_LIMIT)?;
     for m in items {

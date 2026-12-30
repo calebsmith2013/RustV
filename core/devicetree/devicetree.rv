@@ -29,16 +29,19 @@ eq struct _Node(text path, text name, int parent, int depth, int first);
 eq struct Tree(private Header info, private list<Region> reserved, private list<_Node> nodes,
     private list<Property> props, private map<text, int> index);
 
+// Read a big-endian field from a validated range of the blob.
 fn _be(bytes data, int at, int width) -> int {
     let mut value = 0;
     for i in 0..width { value = (value << 8) | data[at + i]; }
     value
 }
 
+// Check a range by subtraction so its end cannot overflow.
 fn _fits(int start, int count, int length) -> bool {
     start <= length && count <= length - start
 }
 
+// Round a structure offset up to the next four-byte boundary.
 fn _align4(int value) -> int { (value + 3) & ~3 }
 
 // Node and property names are printable ASCII without a slash. The
@@ -52,6 +55,7 @@ fn _name_ok(bytes raw) -> bool {
     true
 }
 
+// Read a bounded NUL-terminated name from a structure or strings block.
 fn _cstring(bytes data, int at, int end, text what) -> result<(text, int)> {
     let some(stop) = buf.find_byte(data, at, 0) else { return err(f"unterminated {what}"); };
     if stop >= end { return err(f"unterminated {what}"); }
@@ -61,6 +65,7 @@ fn _cstring(bytes data, int at, int end, text what) -> result<(text, int)> {
     ok((value, stop))
 }
 
+// Read reserved address and size pairs through the zero terminator.
 fn _reservations(bytes blob, int at, int limit) -> result<list<Region>> {
     let mut out = list<Region>();
     let mut pos = at;
@@ -77,6 +82,7 @@ fn _reservations(bytes blob, int at, int limit) -> result<list<Region>> {
     }
 }
 
+// Bound a block by the next later block or the end of the blob.
 fn _block_end(int start, int total, list<int> others) -> int {
     let mut limit = total;
     for other in others {
@@ -85,6 +91,7 @@ fn _block_end(int start, int total, list<int> others) -> int {
     limit
 }
 
+// Validate a flattened devicetree and index its nodes by canonical path.
 fn parse(bytes blob) -> result<Tree> {
     let size = buf.len(blob);
     if size < 40 || _be(blob, 0, 4) != MAGIC { return err("not a devicetree blob"); }
@@ -186,17 +193,22 @@ fn parse(bytes blob) -> result<Tree> {
     ok(Tree(Header(version, last, cpu, total), reserved, nodes, props, index))
 }
 
+// Return the decoded header fields for this blob.
 fn header(Tree tree) -> Header { tree.info }
 
+// List the memory reservations from the reservation block.
 fn reserved(Tree tree) -> list<Region> { tree.reserved }
 
+// List all canonical node paths in structure order.
 fn paths(Tree tree) -> list<text> { [for node in tree.nodes { node.path }] }
 
+// Find the half-open range of properties owned by a node.
 fn _span(Tree tree, int i) -> (int, int) {
     let stop = if i + 1 < list_len(tree.nodes) { tree.nodes[i + 1].first } else { list_len(tree.props) };
     (tree.nodes[i].first, stop)
 }
 
+// Search only the named node's property range for a raw value.
 fn _value(Tree tree, int i, text name) -> option<bytes> {
     let (first, stop) = _span(tree, i);
     for j in first..stop {
@@ -205,6 +217,7 @@ fn _value(Tree tree, int i, text name) -> option<bytes> {
     none()
 }
 
+// Find a direct child by name, allowing the unit address to be omitted.
 fn _child(Tree tree, int parent, text name) -> option<int> {
     let depth = tree.nodes[parent].depth + 1;
     let bare = !text_contains(name, "@");
@@ -221,6 +234,7 @@ fn _child(Tree tree, int parent, text name) -> option<int> {
     loose
 }
 
+// Follow successive child names from a known node.
 fn _walk(Tree tree, int start, text rest) -> option<int> {
     let mut current = start;
     for part in text_split(rest, "/") {
@@ -231,6 +245,7 @@ fn _walk(Tree tree, int start, text rest) -> option<int> {
     some(current)
 }
 
+// Resolve an exact path, an abbreviated path or an alias under /aliases.
 fn _locate(Tree tree, text path) -> option<int> {
     if let some(i) = map_get(tree.index, path) { return some(i); }
     if text.starts_with(path, "/") { return _walk(tree, 0, path); }
@@ -245,15 +260,18 @@ fn _locate(Tree tree, text path) -> option<int> {
     _walk(tree, base, rest)
 }
 
+// Return the canonical node path for a resolved name.
 fn find(Tree tree, text path) -> option<text> {
     let some(i) = _locate(tree, path) else { return none(); };
     some(tree.nodes[i].path)
 }
 
+// Require an existing node and report the requested path on failure.
 fn _need(Tree tree, text path) -> result<int> {
     option_ok_or(_locate(tree, path), f"unknown devicetree node {path}")
 }
 
+// List immediate child nodes in structure order.
 fn children(Tree tree, text path) -> result<list<text>> {
     let i = _need(tree, path)?;
     let depth = tree.nodes[i].depth + 1;
@@ -266,23 +284,27 @@ fn children(Tree tree, text path) -> result<list<text>> {
     ok(out)
 }
 
+// List the properties stored directly on the selected node.
 fn properties(Tree tree, text path) -> result<list<Property>> {
     let i = _need(tree, path)?;
     let (first, stop) = _span(tree, i);
     ok([for j in first..stop { tree.props[j] }])
 }
 
+// Read the named property's uninterpreted bytes if it exists.
 fn property(Tree tree, text path, text name) -> option<bytes> {
     let some(i) = _locate(tree, path) else { return none(); };
     _value(tree, i, name)
 }
 
+// Decode a sequence of big-endian 32-bit cells.
 fn cells(bytes value) -> result<list<int>> {
     let size = buf.len(value);
     if size % 4 != 0 { return err("cell value length is not a multiple of four"); }
     ok([for i in 0..size / 4 { _be(value, 4 * i, 4) }])
 }
 
+// Decode a property made of NUL-terminated UTF-8 strings.
 fn strings(bytes value) -> result<list<text>> {
     let size = buf.len(value);
     if size == 0 { return ok(list<text>()); }
@@ -298,23 +320,27 @@ fn strings(bytes value) -> result<list<text>> {
     ok(out)
 }
 
+// Accept exactly one string with a valid terminator.
 fn _single_string(bytes value) -> option<text> {
     let ok(items) = strings(value) else { return none(); };
     if list_len(items) != 1 { return none(); }
     some(items[0])
 }
 
+// Check the status property, treating a missing status as available.
 fn _status_ok(Tree tree, int i) -> bool {
     let some(raw) = _value(tree, i, "status") else { return true; };
     let some(status) = _single_string(raw) else { return false; };
     status == "okay" || status == "ok"
 }
 
+// Resolve the path and check the node's availability.
 fn enabled(Tree tree, text path) -> bool {
     let some(i) = _locate(tree, path) else { return false; };
     _status_ok(tree, i)
 }
 
+// Collect paths whose compatible list contains the requested string.
 fn compatible(Tree tree, text value) -> list<text> {
     let mut out = list<text>();
     for i, node in tree.nodes {
@@ -325,6 +351,7 @@ fn compatible(Tree tree, text value) -> list<text> {
     out
 }
 
+// Look up a node by handle, excluding the two reserved handle values.
 fn phandle(Tree tree, int handle) -> option<text> {
     if handle == 0 || handle >= 0xffffffff { return none(); }
     for i, node in tree.nodes {
@@ -334,12 +361,14 @@ fn phandle(Tree tree, int handle) -> option<text> {
     none()
 }
 
+// Read a bus cell count or apply the fallback when the property is absent.
 fn _cell_count(Tree tree, int i, text name, int fallback) -> result<int> {
     let some(raw) = _value(tree, i, name) else { return ok(fallback); };
     if buf.len(raw) != 4 { return err(f"{name} must be one cell"); }
     ok(_be(raw, 0, 4))
 }
 
+// Interpret a reg property using its parent bus's address and size widths.
 fn _regions(Tree tree, int i) -> result<list<Region>> {
     let some(raw) = _value(tree, i, "reg") else { return ok(list<Region>()); };
     let parent = tree.nodes[i].parent;
@@ -358,10 +387,12 @@ fn _regions(Tree tree, int i) -> result<list<Region>> {
     ok(out)
 }
 
+// Resolve a node and decode its register ranges.
 fn regions(Tree tree, text path) -> result<list<Region>> {
     _regions(tree, _need(tree, path)?)
 }
 
+// Collect the register ranges of available memory nodes.
 fn memory(Tree tree) -> result<list<Region>> {
     let mut out = list<Region>();
     for i in 0..list_len(tree.nodes) {
@@ -372,11 +403,13 @@ fn memory(Tree tree) -> result<list<Region>> {
     ok(out)
 }
 
+// Read the single boot argument string from /chosen.
 fn bootargs(Tree tree) -> option<text> {
     let some(raw) = property(tree, "/chosen", "bootargs") else { return none(); };
     _single_string(raw)
 }
 
+// Pair each node's canonical path with its properties in tree order.
 fn entries(Tree tree) -> list<Entry> {
     [for i, node in tree.nodes {
         let (first, stop) = _span(tree, i);
@@ -384,6 +417,7 @@ fn entries(Tree tree) -> list<Entry> {
     }]
 }
 
+// Encode integers as big-endian 32-bit cells.
 fn encode_cells(list<int> values) -> result<bytes> {
     let mut w = b.writer(4 * list_len(values))?;
     for value in values {
@@ -393,6 +427,7 @@ fn encode_cells(list<int> values) -> result<bytes> {
     ok(b.finish(w))
 }
 
+// Terminate each property string with a single zero byte.
 fn encode_strings(list<text> values) -> result<bytes> {
     let mut parts = list<bytes>();
     for value in values {
@@ -404,10 +439,12 @@ fn encode_strings(list<text> values) -> result<bytes> {
     ok(buf.join(parts, b""))
 }
 
+// Test whether a value fits the specified count of 32-bit cells.
 fn _fits_cells(int value, int count) -> bool {
     count >= 2 || value >> (32 * count) == 0
 }
 
+// Serialize address and size pairs using independent cell counts.
 fn encode_regions(list<Region> items, int address_cells, int size_cells) -> result<bytes> {
     if address_cells > 2 || size_cells > 2 || address_cells + size_cells == 0 {
         return err("reg needs one or two address cells and at most two size cells");
@@ -423,12 +460,14 @@ fn encode_regions(list<Region> items, int address_cells, int size_cells) -> resu
     ok(b.finish(w))
 }
 
+// Remove the last node name to recover the containing path.
 fn _parent_path(text path) -> text {
     let parts = text_split(path, "/");
     if list_len(parts) <= 2 { return "/"; }
     text_join([for i in 0..list_len(parts) - 1 { parts[i] }], "/")
 }
 
+// Check the root or a canonical absolute node path before encoding.
 fn _valid_path(text path) -> bool {
     if path == "/" { return true; }
     if !text.starts_with(path, "/") || text.ends_with(path, "/") { return false; }

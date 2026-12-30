@@ -521,6 +521,7 @@ impl Repository {
         some((remote, address))
     }
 
+    // Plan a public checkout before opening the native Git handle.
     fn public_checkout(&self, &str address, option<&str> selected)
             -> option<(text, Oid, rustv::rv__LocalOrigin)> {
         self.original.as_ref()?;

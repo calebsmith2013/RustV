@@ -484,6 +484,7 @@ fn _sql_write(int count, int budget, fn(int) -> _SqlInput describe,
 // or hold on to a parameter to look up a prepared handle.
 eq struct _SqlSlot(int index, bool reuse);
 
+// Reuse a matching statement, then an open slot, then the oldest of eight entries.
 fn _sql_slot(list<int> recent, int current, fn(int,int) -> bool same) -> _SqlSlot {
     let mut oldest = 0;
     for i in 0..list_len(recent) {

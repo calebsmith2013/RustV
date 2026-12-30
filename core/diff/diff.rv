@@ -13,6 +13,7 @@ const _DELETE = 1;
 const _INSERT = 2;
 const _NO_NEWLINE = "\\ No newline at end of file";
 
+// Choose the smaller unsigned bound for the edit search.
 fn _min(int a, int b) -> int { if a < b { a } else { b } }
 
 // Return a point on a shortest path through old[a0..a1] and new[b0..b1],
@@ -133,6 +134,7 @@ fn _script<T:eq>(list<T> a, list<T> b) -> list<int> {
     steps
 }
 
+// Coalesce edit steps into contiguous spans of old and new input.
 fn _opcodes(list<int> steps) -> list<Edit> {
     let mut out = list<Edit>();
     let n = list_len(steps);
@@ -163,10 +165,12 @@ fn _opcodes(list<int> steps) -> list<Edit> {
     out
 }
 
+// Compute a sequence of spans transforming the old sequence into the new one.
 fn edits<T:eq>(list<T> old, list<T> new) -> list<Edit> {
     _opcodes(_script(old, new))
 }
 
+// Collect the unchanged spans as a longest common subsequence.
 fn lcs<T:eq>(list<T> old, list<T> new) -> list<T> {
     let mut out = list<T>();
     for edit in edits(old, new) {
@@ -177,6 +181,7 @@ fn lcs<T:eq>(list<T> old, list<T> new) -> list<T> {
     out
 }
 
+// Count old elements consumed by deletions and replacements.
 fn deleted(list<Edit> edits) -> int {
     let mut count = 0;
     for edit in edits {
@@ -185,6 +190,7 @@ fn deleted(list<Edit> edits) -> int {
     count
 }
 
+// Count new elements contributed by insertions and replacements.
 fn inserted(list<Edit> edits) -> int {
     let mut count = 0;
     for edit in edits {
@@ -221,6 +227,7 @@ fn _intern(list<text> old, list<text> new) -> (list<int>, list<int>) {
     (a, b)
 }
 
+// Intern the input lines before comparing them as integer sequences.
 fn lines(text old, text new) -> list<Edit> {
     let (a, b) = _intern(split(old), split(new));
     edits(a, b)
@@ -261,6 +268,7 @@ fn group(list<Edit> edits, int context) -> list<list<Edit>> {
     groups
 }
 
+// Render a unified diff range, including the special empty range convention.
 fn _range(int start, int end) -> text {
     let length = end - start;
     if length == 1 { return int_text(start + 1); }
@@ -268,10 +276,12 @@ fn _range(int start, int end) -> text {
     f"{first},{length}"
 }
 
+// Prefix a hunk line and mark an original line that lacked a final newline.
 fn _line(text prefix, text line) -> text {
     if utf8.ends_with(line, "\n") { prefix + line } else { prefix + line + "\n" + _NO_NEWLINE + "\n" }
 }
 
+// Emit a unified patch with file names and the requested context.
 fn unified(text old, text new, text old_name, text new_name, int context) -> text {
     let a = split(old);
     let b = split(new);
@@ -295,6 +305,7 @@ fn unified(text old, text new, text old_name, text new_name, int context) -> tex
     out
 }
 
+// Parse a decimal field and return the offset immediately after the digits.
 fn _number(text value, int start) -> option<(int, int)> {
     let n = utf8.byte_len(value);
     let mut end = start;
@@ -316,6 +327,7 @@ fn _span(text header, int start, int sign) -> option<(int, int, int)> {
     some((first, count, end))
 }
 
+// Read the old and new ranges from a unified hunk header.
 fn _header(text line) -> option<(int, int, int, int)> {
     if !utf8.starts_with(line, "@@ ") { return none(); }
     let (old_start, old_count, after) = _span(line, 3, 45)?;
@@ -325,11 +337,13 @@ fn _header(text line) -> option<(int, int, int, int)> {
     some((old_start, old_count, new_start, new_count))
 }
 
+// Remove the trailing line feed when applying a no-newline marker.
 fn _strip_newline(text line) -> text {
     if !utf8.ends_with(line, "\n") { return line; }
     option_unwrap_or(utf8.get_range(line, 0, some(utf8.byte_len(line) - 1), false), line)
 }
 
+// Check whether the expected lines occur exactly at the proposed position.
 fn _matches(list<text> lines, int at, list<text> expected) -> bool {
     if at + list_len(expected) > list_len(lines) { return false; }
     for i, line in expected {
@@ -429,6 +443,7 @@ fn apply(text old, text patch) -> result<text> {
     ok(out)
 }
 
+// Recognize the ASCII whitespace bytes used when normalizing line runs.
 fn _space(int c) -> bool { c == 32 || c == 9 || c == 10 || c == 13 || c == 11 || c == 12 }
 
 // Runs of ASCII whitespace and runs of other characters, in order.
@@ -482,8 +497,10 @@ eq struct Chunk(text tag, int base_start, int base_end, int ours_start, int ours
 
 eq struct Merge(text merged, int conflicts);
 
+// Choose the later endpoint when combining changed ranges.
 fn _max(int a, int b) -> int { if a > b { a } else { b } }
 
+// Discard equal spans to leave the edits relative to the common base.
 fn _changes(list<Edit> edits) -> list<Edit> {
     let mut out = list<Edit>();
     for edit in edits {
@@ -492,6 +509,7 @@ fn _changes(list<Edit> edits) -> list<Edit> {
     out
 }
 
+// Compare two half-open subranges without allocating slices.
 fn _same<T:eq>(list<T> a, int a0, int a1, list<T> b, int b0, int b1) -> bool {
     if a1 - a0 != b1 - b0 { return false; }
     for k in 0..(a1 - a0) {
@@ -500,6 +518,7 @@ fn _same<T:eq>(list<T> a, int a0, int a1, list<T> b, int b0, int b1) -> bool {
     true
 }
 
+// Group changes from both sides of a shared base and identify conflicts.
 fn three_way<T:eq>(list<T> base, list<T> ours, list<T> theirs) -> list<Chunk> {
     let a = _changes(edits(base, ours));
     let b = _changes(edits(base, theirs));
@@ -555,6 +574,7 @@ fn three_way<T:eq>(list<T> base, list<T> ours, list<T> theirs) -> list<Chunk> {
     out
 }
 
+// Count unresolved chunks in a three-way comparison.
 fn conflicts(list<Chunk> chunks) -> int {
     let mut count = 0;
     for chunk in chunks {
@@ -563,6 +583,7 @@ fn conflicts(list<Chunk> chunks) -> int {
     count
 }
 
+// Combine nonconflicting edits and apply the requested policy to overlaps.
 fn resolve<T:eq>(list<T> base, list<T> ours, list<T> theirs, text favor) -> result<list<T>> {
     if favor != "none" && favor != "ours" && favor != "theirs" && favor != "union" {
         return err("favor must be none, ours, theirs or union");
@@ -586,6 +607,7 @@ fn resolve<T:eq>(list<T> base, list<T> ours, list<T> theirs, text favor) -> resu
     ok(out)
 }
 
+// Assign common integer identifiers to lines in all three inputs.
 fn _intern3(list<text> base, list<text> ours, list<text> theirs) -> (list<int>, list<int>, list<int>) {
     let mut ids = map<text, int>();
     let mut out = list<list<int>>();
@@ -600,6 +622,7 @@ fn _intern3(list<text> base, list<text> ours, list<text> theirs) -> (list<int>, 
     (out[0], out[1], out[2])
 }
 
+// Write a conflict delimiter with an optional side label.
 fn _marker(text mark, text name) -> text {
     if name == "" { mark + "\n" } else { mark + " " + name + "\n" }
 }
@@ -613,6 +636,7 @@ fn _section(list<text> lines, int start, int end) -> text {
     out
 }
 
+// Merge lines using caller-supplied labels for unresolved sections.
 fn merge_labeled(text base, text ours, text theirs, text ours_name, text base_name, text theirs_name,
     bool show_base) -> Merge {
     let b = split(base);
@@ -636,6 +660,7 @@ fn merge_labeled(text base, text ours, text theirs, text ours_name, text base_na
     Merge(out, count)
 }
 
+// Merge texts using the default names for the two sides and their base.
 fn merge(text base, text ours, text theirs) -> Merge {
     merge_labeled(base, ours, theirs, "ours", "base", "theirs", false)
 }

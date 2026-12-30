@@ -43,6 +43,7 @@ fn _install_rows(bytes index, list<_StatusFile> files) -> option<map<bytes,bytes
 // override either default. Defer invalid settings to the provider.
 eq struct _InstallPolicy(bool automatic, bool crlf, bool symlinks);
 
+// Derive checkout policy from the supported status and installation settings.
 fn _install_policy(_GitSettings config) -> option<_InstallPolicy> {
     let status = _status_policy(config)?;
     if let some(raw) = map_get(config.entries,b"core.safecrlf") {
@@ -274,6 +275,7 @@ fn _install_missing(list<bytes> create, set<bytes> expanded) -> list<bytes> {
 // is accounted for. Reserve private rollback names outside the old tree.
 eq struct _InstallDirectory(bytes name, int children, bytes saved);
 
+// Plan obsolete file removals and parent directories eligible for pruning.
 fn _install_retire(list<bytes> obsolete, list<_InstallFile> prior, set<bytes> collapsed)
     -> (list<bytes>,list<_InstallDirectory>) {
     let mut prune = list<bytes>();

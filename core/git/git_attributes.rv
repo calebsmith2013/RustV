@@ -216,6 +216,7 @@ fn _attribute_mode(_Attributes attrs, bytes path, bool automatic) -> (option<boo
 // Keep forced input and automatic detection distinct for checkout.
 copy enum _TextMode { Default, Binary, Input, Text, Automatic }
 
+// Resolve the text attribute before considering the legacy crlf setting.
 fn _attribute_text(map<bytes,_AttributeValue> values) -> _TextMode {
     for attr in [b"text",b"crlf"] {
         let some(setting) = map_get(values,attr) else { continue; };
