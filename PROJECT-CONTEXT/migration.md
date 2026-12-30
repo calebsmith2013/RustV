@@ -1377,6 +1377,14 @@ source compilation and reject external imports after translation.
 Run `python3 tools/contracts.py compiler.driver_build compiler.driver_sources`
 and `python3 tests/stages/source_diagnostics.py` after changing the order.
 
+`compiler/driver_link.rv` chooses the backend, native library strategy,
+shared SDK search paths, package file names and incremental mode after
+target selection. Keep paths as OS strings in `bootstrap/compiler.rs`.
+Only the installed bundle honors `RUSTV_RUNTIME_SDK`. Test the independent
+plan in `bootstrap/driver_seed.rs` against later stages with
+`python3 tools/contracts.py compiler.driver_link compiler.entrypoints`
+and `python3 tests/stages/incremental.py`.
+
 The bundled Linux driver also uses `compiler/driver_receipts.rv` for
 reuse exclusions, asset deferral and the versioned input order. Only
 the bundled build uses these rules. The adapter in `bootstrap/build_reuse.rs`

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+eq enum DriverBackend { System, Bundled, Relocatable }
+eq enum DriverLibrary { Native, Synchronous, Shared, Archives }
+eq struct DriverLink(DriverLibrary library, list<text> flags, list<text> paths);
+eq enum DriverIncremental { Disabled, Application, Host }
+
+// External crates and portable SDKs select their own backend. Only a
+// locally installed bundle can supply a deployment path override.
+fn driver_backend(bool portable, bool external, bool distribute, mut fn() -> bool bundled) -> DriverBackend {
+    if portable || external || !bundled() { return DriverBackend::System; }
+    if distribute { return DriverBackend::Relocatable; }
+    DriverBackend::Bundled
+}
+
+// Select one link strategy after resolving the target. Keep the SDK's
+// external arguments together and preserve the runtime search order.
+fn driver_link(bool native, bool host, bool game, bool lantern, bool shared,
+               bool tests, bool distribute) -> DriverLink {
+    if native {
+        return DriverLink(DriverLibrary::Native, ["--crate-type=staticlib","-Cpanic=abort",
+            "-Ccodegen-units=1","-Clto=fat","-Crelocation-model=pic"],[]);
+    }
+    if host && (!game || lantern) { return DriverLink(DriverLibrary::Synchronous,[],[]); }
+    if shared {
+        let mut paths = list<text>();
+        if !distribute {
+            push(paths,"lib");
+            push(paths,"lib/rustlib/x86_64-unknown-linux-gnu/lib");
+        }
+        return DriverLink(DriverLibrary::Shared,["-Cprefer-dynamic"],paths);
+    }
+    let mut flags = list<text>();
+    if host {
+        push(flags,"--cfg");
+        push(flags,"rustv_host");
+        if tests { push(flags,"--test"); }
+    }
+    DriverLink(DriverLibrary::Archives,flags,[])
+}
+
+// Host files pass their cache directory to the backend directly.
+// Applications first materialize the generated source on disk.
+fn driver_incremental(bool native, bool external, bool enabled, bool host) -> DriverIncremental {
+    if native || external || !enabled { return DriverIncremental::Disabled; }
+    if host { return DriverIncremental::Host; }
+    DriverIncremental::Application
+}
+
+// Resolve packages in import order and stop at the first missing archive.
+// The host joins file names to the original OS path without converting it.
+fn driver_package(text package, fn(text) -> bool present) -> result<text> {
+    let file = "lib"+package+".rlib";
+    if !present(file) { return err("package "+package+" is missing from the installed SDK"); }
+    ok(file)
+}

@@ -1289,6 +1289,8 @@ use driver_seed::{
     cache as driver_cache, host as driver_host, mode as driver_mode,
     sources as driver_sources, entry_point as driver_entry_point, emit as driver_emit,
     translation as driver_translation, Translation as DriverTranslation,
+    backend as driver_backend, Backend as DriverBackend, link as driver_link, Library as DriverLibrary,
+    package as driver_package,
     Cache as DriverCache, Host as DriverHost, Mode as DriverMode,
 };
 #[cfg(rv_scanner)]
@@ -1296,8 +1298,15 @@ use scanner::{
     rv_driver_cache as driver_cache, rv_driver_host as driver_host, rv_driver_mode as driver_mode,
     rv_driver_sources as driver_sources, rv_driver_entry_point as driver_entry_point, rv_driver_emit as driver_emit,
     rv_driver_translation as driver_translation, rv_DriverTranslation as DriverTranslation,
+    rv_driver_backend as driver_backend, rv_DriverBackend as DriverBackend,
+    rv_driver_link as driver_link, rv_DriverLibrary as DriverLibrary, rv_driver_package as driver_package,
     rv_DriverCache as DriverCache, rv_DriverHost as DriverHost, rv_DriverMode as DriverMode,
 };
+
+#[cfg(all(not(target_arch = "wasm32"), not(rv_scanner)))]
+use driver_seed::{incremental as driver_incremental, Incremental as DriverIncremental};
+#[cfg(all(not(target_arch = "wasm32"), rv_scanner))]
+use scanner::{rv_driver_incremental as driver_incremental, rv_DriverIncremental as DriverIncremental};
 
 #[cfg(all(not(target_arch = "wasm32"), not(rv_scanner)))]
 use driver_seed::{entry as driver_entry, select as driver_command, Action, Entry};
@@ -1956,10 +1965,10 @@ fn link(
     let bundled = lib.join("backend");
     #[cfg(portable_sdk)]
     let distribute = false;
-    let use_bundle = !cfg!(portable_sdk) && !libraries.external && bundled.is_dir();
+    let selection = driver_backend(cfg!(portable_sdk), libraries.external, distribute, || bundled.is_dir());
     // The builder may stage a package before its deployment SDK is installed.
     let mut runtime_lib = lib.to_owned();
-    if use_bundle && !distribute {
+    if selection == DriverBackend::v_Bundled {
         if let Some(path) = env::var_os("RUSTV_RUNTIME_SDK") {
             runtime_lib = path.into();
             if !runtime_lib.is_absolute() {
@@ -1971,7 +1980,7 @@ fn link(
     #[cfg(portable_sdk)]
     let mut backend = targets::backend(Some(lib))?;
     #[cfg(not(portable_sdk))]
-    let mut backend = if use_bundle {
+    let mut backend = if selection != DriverBackend::v_System {
         bundled_backend(&bundled, &runtime_backend, distribute)?
     } else {
         Command::new("rustc")
@@ -2049,82 +2058,71 @@ fn link(
     if portable.rust_host.is_some() {
         return portable.link_rust_host(backend, input, lib, target, code, output);
     }
-    if native {
-        backend.args(["--crate-type=staticlib", "-Cpanic=abort", "-Ccodegen-units=1",
-                      "-Clto=fat", "-Crelocation-model=pic"]);
-    } else if host && (game_entry.is_none() || libraries.lantern) {
-        synchronous::link(&mut backend, lib, host_tests)?;
-    } else if shared {
-        let mut library = std::ffi::OsString::from("rustv_sdk=");
-        library.push(bundled.join("lib/librustv_sdk.so"));
-        backend.arg("--extern").arg(library).arg("-Cprefer-dynamic");
-        if !distribute {
-            for path in [
-                runtime_backend.join("lib"),
-                runtime_backend.join("lib/rustlib/x86_64-unknown-linux-gnu/lib"),
-            ] {
+    let linkage = driver_link(native, host, game_entry.is_some(), libraries.lantern, shared, host_tests, distribute);
+    match linkage.p_library {
+        DriverLibrary::v_Native => { backend.args(linkage.p_flags.as_slice()); }
+        DriverLibrary::v_Synchronous => synchronous::link(&mut backend, lib, host_tests)?,
+        DriverLibrary::v_Shared => {
+            let mut library = std::ffi::OsString::from("rustv_sdk=");
+            library.push(bundled.join("lib/librustv_sdk.so"));
+            backend.arg("--extern").arg(library).args(linkage.p_flags.as_slice());
+            for directory in linkage.p_paths.as_slice() {
                 let mut flag = std::ffi::OsString::from("link-arg=-rpath=");
-                flag.push(path);
+                flag.push(runtime_backend.join(directory));
                 backend.arg("-C").arg(flag);
             }
         }
-    } else {
-        // Native entry points import SDK symbols directly and do not have
-        // a portable import list. Link the two libraries common to all kits.
-        if host {
-            backend.args(["--cfg", "rustv_host"]);
-            if host_tests {
-                backend.arg("--test");
+        DriverLibrary::v_Archives => {
+            backend.args(linkage.p_flags.as_slice());
+            #[cfg(rv_scanner)]
+            for (name, file, deps) in scanner::rv_native_archives(
+                host || libraries.uses_standard_library(StandardLibrary::Modules),
+                libraries.uses_standard_library(StandardLibrary::Audio),
+                libraries.uses_standard_library(StandardLibrary::Parquet),
+                libraries.lantern, cfg!(portable_sdk), libraries.standard.contains("http"),
+            ).into_vec() {
+                let mut arg = std::ffi::OsString::from(format!("{name}="));
+                arg.push(lib.join(file));
+                backend.arg("--extern").arg(arg);
+                if let Some(directory) = deps {
+                    backend.arg("-L").arg(lib.join(directory));
+                }
             }
-        }
-        #[cfg(rv_scanner)]
-        for (name, file, deps) in scanner::rv_native_archives(
-            host || libraries.uses_standard_library(StandardLibrary::Modules),
-            libraries.uses_standard_library(StandardLibrary::Audio),
-            libraries.uses_standard_library(StandardLibrary::Parquet),
-            libraries.lantern, cfg!(portable_sdk), libraries.standard.contains("http"),
-        ).into_vec() {
-            let mut arg = std::ffi::OsString::from(format!("{name}="));
-            arg.push(lib.join(file));
-            backend.arg("--extern").arg(arg);
-            if let Some(directory) = deps {
-                backend.arg("-L").arg(lib.join(directory));
+            #[cfg(not(rv_scanner))]
+            for name in [
+                "rustv_std",
+                "rustv_modules",
+                "rustv_audio",
+                "rustv_parquet",
+                "rustv_lantern",
+            ] {
+                if name == "rustv_parquet"
+                    && !libraries.uses_standard_library(StandardLibrary::Parquet)
+                {
+                    continue;
+                }
+                if name == "rustv_audio" && !libraries.uses_standard_library(StandardLibrary::Audio) {
+                    continue;
+                }
+                if name == "rustv_modules" && !host
+                    && !libraries.uses_standard_library(StandardLibrary::Modules)
+                {
+                    continue;
+                }
+                if name == "rustv_lantern" && !libraries.lantern {
+                    continue;
+                }
+                let mut arg = std::ffi::OsString::from(format!("{name}="));
+                #[cfg(portable_sdk)]
+                if name == "rustv_modules" && libraries.standard.contains("http") {
+                    let http = lib.join("components/http");
+                    arg.push(http.join("librustv_http.rlib"));
+                    backend.arg("--extern").arg(arg).arg("-L").arg(http.join("deps"));
+                    continue;
+                }
+                arg.push(lib.join(format!("lib{name}.rlib")));
+                backend.arg("--extern").arg(arg);
             }
-        }
-        #[cfg(not(rv_scanner))]
-        for name in [
-            "rustv_std",
-            "rustv_modules",
-            "rustv_audio",
-            "rustv_parquet",
-            "rustv_lantern",
-        ] {
-            if name == "rustv_parquet"
-                && !libraries.uses_standard_library(StandardLibrary::Parquet)
-            {
-                continue;
-            }
-            if name == "rustv_audio" && !libraries.uses_standard_library(StandardLibrary::Audio) {
-                continue;
-            }
-            if name == "rustv_modules" && !host
-                && !libraries.uses_standard_library(StandardLibrary::Modules)
-            {
-                continue;
-            }
-            if name == "rustv_lantern" && !libraries.lantern {
-                continue;
-            }
-            let mut arg = std::ffi::OsString::from(format!("{name}="));
-            #[cfg(portable_sdk)]
-            if name == "rustv_modules" && libraries.standard.contains("http") {
-                let http = lib.join("components/http");
-                arg.push(http.join("librustv_http.rlib"));
-                backend.arg("--extern").arg(arg).arg("-L").arg(http.join("deps"));
-                continue;
-            }
-            arg.push(lib.join(format!("lib{name}.rlib")));
-            backend.arg("--extern").arg(arg);
         }
     }
     if with_engine || interface.is_some() {
@@ -2139,12 +2137,9 @@ fn link(
         backend.arg("--extern").arg(library);
     }
     for package in &libraries.packages {
-        let file = lib.join("packages").join(format!("lib{package}.rlib"));
-        if !file.is_file() {
-            return Err(format!(
-                "package {package} is missing from the installed SDK"
-            ));
-        }
+        let directory = lib.join("packages");
+        let archive = driver_package(package.to_string(), |file| directory.join(file).is_file())?;
+        let file = directory.join(archive);
         let mut arg = std::ffi::OsString::from(format!("{package}="));
         arg.push(file);
         backend.arg("--extern").arg(arg);
@@ -2155,16 +2150,21 @@ fn link(
         backend.arg("--emit=metadata");
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if !native && !libraries.external {
+    {
+        let mode = driver_incremental(native, libraries.external, incremental.is_some(), host);
         if let Some(directory) = incremental {
             #[cfg(portable_sdk)]
             let directory = &directory.join(target);
-            if !host {
-                generated = incremental::application(&mut backend, directory, plan, output)?;
-            } else {
-                let mut flag = std::ffi::OsString::from("incremental=");
-                flag.push(directory);
-                backend.arg("-C").arg(flag);
+            match mode {
+                DriverIncremental::v_Application => {
+                    generated = incremental::application(&mut backend, directory, plan, output)?;
+                }
+                DriverIncremental::v_Host => {
+                    let mut flag = std::ffi::OsString::from("incremental=");
+                    flag.push(directory);
+                    backend.arg("-C").arg(flag);
+                }
+                DriverIncremental::v_Disabled => {}
             }
         }
     }
@@ -2181,7 +2181,7 @@ fn link(
     let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     #[cfg(bundled_driver)]
     let target = scanner::rv_receipt_target(
-        use_bundle, checking, key.is_some(), host, native, incremental.is_some(),
+        selection != DriverBackend::v_System, checking, key.is_some(), host, native, incremental.is_some(),
         parent.to_str().is_some(), output.file_name().is_none_or(|name| name.to_str().is_some()),
         || build_reuse::replaceable_output(output),
     )?;

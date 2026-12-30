@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Independent command and source planning before the RustV driver is available.
+//! Independent command, source and link planning before the RustV driver is available.
 #![allow(non_camel_case_types)]
 
 pub(super) enum Entry { v_Image, v_Diagnostics, v_Command }
@@ -184,4 +184,62 @@ pub(super) fn emit(mode: Mode, external: bool, packages: bool) -> super::Result<
         return Err("emitted modules support standard and Lantern imports only".into());
     }
     Ok(emit)
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum Backend { v_System, v_Bundled, v_Relocatable }
+
+pub(super) fn backend(
+    portable: bool, external: bool, distribute: bool, bundled: impl FnOnce() -> bool,
+) -> Backend {
+    if portable || external || !bundled() { return Backend::v_System; }
+    if distribute { Backend::v_Relocatable } else { Backend::v_Bundled }
+}
+
+pub(super) enum Library { v_Native, v_Synchronous, v_Shared, v_Archives }
+
+pub(super) struct Link {
+    pub p_library: Library,
+    pub p_flags: Vec<String>,
+    pub p_paths: Vec<String>,
+}
+
+pub(super) fn link(
+    native: bool, host: bool, game: bool, lantern: bool, shared: bool, tests: bool, distribute: bool,
+) -> Link {
+    let mut flags = Vec::new();
+    let mut paths = Vec::new();
+    let library = if native {
+        flags.extend(["--crate-type=staticlib", "-Cpanic=abort", "-Ccodegen-units=1",
+                      "-Clto=fat", "-Crelocation-model=pic"].map(String::from));
+        Library::v_Native
+    } else if host && (!game || lantern) {
+        Library::v_Synchronous
+    } else if shared {
+        flags.push("-Cprefer-dynamic".into());
+        if !distribute {
+            paths.push("lib".into());
+            paths.push("lib/rustlib/x86_64-unknown-linux-gnu/lib".into());
+        }
+        Library::v_Shared
+    } else {
+        if host {
+            flags.extend(["--cfg", "rustv_host"].map(String::from));
+            if tests { flags.push("--test".into()); }
+        }
+        Library::v_Archives
+    };
+    Link { p_library: library, p_flags: flags, p_paths: paths }
+}
+
+pub(super) enum Incremental { v_Disabled, v_Application, v_Host }
+
+pub(super) fn incremental(native: bool, external: bool, enabled: bool, host: bool) -> Incremental {
+    if native || external || !enabled { return Incremental::v_Disabled; }
+    if host { Incremental::v_Host } else { Incremental::v_Application }
+}
+
+pub(super) fn package(name: String, present: impl FnOnce(String) -> bool) -> super::Result<String> {
+    let file = format!("lib{name}.rlib");
+    if present(file.clone()) { Ok(file) } else { Err(format!("package {name} is missing from the installed SDK")) }
 }

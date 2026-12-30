@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_driver_backend() -> result<unit> {
+    trials(|n| {
+        let mut calls = 0;
+        let local = n%2==0;
+        test.equal(driver_backend(true,false,local,|| { calls+=1; true }),DriverBackend::System);
+        test.equal(driver_backend(false,true,local,|| { calls+=1; true }),DriverBackend::System);
+        test.equal(calls,0);
+        test.equal(driver_backend(false,false,local,|| false),DriverBackend::System);
+        test.equal(driver_backend(false,false,false,|| true),DriverBackend::Bundled);
+        test.equal(driver_backend(false,false,true,|| true),DriverBackend::Relocatable);
+        ok(())
+    })
+}
+
+fn test_driver_link() -> result<unit> {
+    trials(|n| {
+        let tests = n%2==0;
+        let native = DriverLink(DriverLibrary::Native,["--crate-type=staticlib","-Cpanic=abort",
+            "-Ccodegen-units=1","-Clto=fat","-Crelocation-model=pic"],[]);
+        let synchronous = DriverLink(DriverLibrary::Synchronous,[],[]);
+        let archives = DriverLink(DriverLibrary::Archives,[],[]);
+        test.equal(driver_link(true,true,true,true,true,tests,false),native);
+        test.equal(driver_link(false,true,false,false,true,tests,false),synchronous);
+        test.equal(driver_link(false,true,true,true,false,tests,true),synchronous);
+        test.equal(driver_link(false,false,tests,false,false,true,false),archives);
+        test.equal(driver_link(false,true,true,false,false,false,true),
+            DriverLink(DriverLibrary::Archives,["--cfg","rustv_host"],[]));
+        test.equal(driver_link(false,true,true,false,false,true,false),
+            DriverLink(DriverLibrary::Archives,["--cfg","rustv_host","--test"],[]));
+        test.equal(driver_link(false,true,true,false,true,tests,false),
+            DriverLink(DriverLibrary::Shared,["-Cprefer-dynamic"],["lib","lib/rustlib/x86_64-unknown-linux-gnu/lib"]));
+        test.equal(driver_link(false,false,false,false,true,tests,true),
+            DriverLink(DriverLibrary::Shared,["-Cprefer-dynamic"],[]));
+        ok(())
+    })
+}
+
+fn test_driver_incremental() -> result<unit> {
+    trials(|n| {
+        for host in [false,true] {
+            test.equal(driver_incremental(true,n%2==0,true,host),DriverIncremental::Disabled);
+            test.equal(driver_incremental(false,true,true,host),DriverIncremental::Disabled);
+            test.equal(driver_incremental(false,false,false,host),DriverIncremental::Disabled);
+        }
+        test.equal(driver_incremental(false,false,true,true),DriverIncremental::Host);
+        test.equal(driver_incremental(false,false,true,false),DriverIncremental::Application);
+        ok(())
+    })
+}
+
+fn test_driver_package() -> result<unit> {
+    trials(|n| {
+        let package = "module_"+int_text(n);
+        let archive = "lib"+package+".rlib";
+        test.equal(driver_package(package,|file| file==archive),ok(archive));
+        test.equal(driver_package(package,|file| file==package),
+            err::<text>("package "+package+" is missing from the installed SDK"));
+        ok(())
+    })
+}

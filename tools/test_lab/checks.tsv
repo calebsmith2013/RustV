@@ -2843,3 +2843,7 @@ Integrity	compiler.driver_sources	test_driver_sources	compiler.driver_sources	Ma
 Integrity	compiler.driver_sources	test_driver_entry_point	compiler.driver_entry_point	Require main only for non-library check invocations
 Integrity	compiler.driver_sources	test_driver_translation	compiler.driver_translation	Prioritize slices over headers and native libraries over host modules
 Integrity	compiler.driver_sources	test_driver_emit	compiler.driver_emit	Reject external and package imports before writing emitted modules
+Integrity	compiler.driver_link	test_driver_backend	compiler.driver_backend	Skip bundle discovery for external projects and portable targets
+Integrity	compiler.driver_link	test_driver_link	compiler.driver_link	Preserve host, archive and dynamic link precedence and flag order
+Integrity	compiler.driver_link	test_driver_incremental	compiler.driver_incremental	Select source materialization or direct backend caches only for eligible builds
+Integrity	compiler.driver_link	test_driver_package	compiler.driver_package	Check SDK archive names and missing package diagnostics
