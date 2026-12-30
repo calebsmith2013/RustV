@@ -60,6 +60,8 @@ def add_notices(stage, workspaces=("stdlib", "tools/rust-import")):
     # conditional dependencies and the macros used by the compiler host.
     notices = stage / "licenses"
     notices.mkdir()
+    if "stdlib" in workspaces:
+        shutil.copyfile(ROOT / "stdlib/sqlite_driver/NOTICE.txt", notices / "SQLite.txt")
     for path in (ROOT / "stdlib/sdl").glob("LICENSE*.txt"):
         shutil.copyfile(path, notices / ("SDL-" + path.name))
     packages = {}

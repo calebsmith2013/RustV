@@ -594,6 +594,7 @@ Both packages use the bundled SQLite engine directly through a shared
 RustV adapter. A Rust host can select `--sdk-crate rustv_sqlite` with
 `--data-libs`, even when the kit has no SQLite packages. See the
 [host example](../tests/programs/runtime/portable_consumer.rv).
+The SDK builds the pinned SQLite C source with its target C toolchain. Current kits no longer ship `libsqlite3_sys`. Hosts that used `--sdk-crate libsqlite3_sys` should use `rustv_sqlite` or supply their own bindings and engine. Avoid linking two SQLite engines into one application.
 For older Rust hosts using `rusqlite`, change the import and flag together.
 Use `Connection::statement` and `Statement::repeat` for parameterized writes,
 `i64::try_from` for unsigned inputs, `Connection::progress` for cancellation

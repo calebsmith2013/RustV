@@ -176,6 +176,7 @@ PACKAGE_SUPPORT = {
     "sqlite_binding": "stdlib/packages/sqlite/binding.rv",
     "rustv_sqlite": "stdlib/sqlite_driver/lib.rv",
     "sqlite_system": "stdlib/sqlite_driver/system.rv",
+    "rustv_sqlite_build": "tools/sqlite_build.rv",
     "rustv_host_url": "stdlib/host_url/lib.rv",
 }
 PORTABLE = {name for name, info in WORKSPACE.items() if info.get("portable")}

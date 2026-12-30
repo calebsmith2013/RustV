@@ -172,7 +172,7 @@ def extend(pack, compiler, identity, packages, driver, work):
             library(pack, "rustv_std")
             lower(driver, ROOT / sdk_packages.PACKAGE_SUPPORT["rustv_sqlite"], work / "rustv_sqlite.rs")
             legacy_library(pack, flags, work, lines, "rustv_sqlite",
-                           ["--extern", f"libsqlite3_sys={engine}"])
+                           ["--cfg", "rustv_legacy_sqlite", "--extern", f"libsqlite3_sys={engine}"])
             legacy_temporary(pack, flags, driver, work, lines)
         for dep in dependencies:
             args.extend(["--extern", f"{dep}={library(pack, dep)}"])

@@ -1,6 +1,7 @@
 # Preserve the upstream context and exact bytes of vendored source patches.
 tools/patches/*.patch -text -whitespace
 stdlib/vendor/*.crate binary
+stdlib/sqlite_driver/*.xz binary
 # This upstream license is byte-for-byte part of the RustV-SDL source pin.
 stdlib/sdl/LICENSE.txt -text -whitespace
 # Verify the same projected Rust bytes on Windows and Unix.

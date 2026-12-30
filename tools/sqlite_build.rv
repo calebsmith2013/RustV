@@ -1,0 +1,122 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Cargo runs the build adapter on the host, before the SDK is available.
+// Keep target selection and the SQLite feature set in the RustV recipe.
+use std::{env, fs, io};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[allow(dead_code, unused_imports, unused_variables, unused_parens, nonstandard_style)]
+mod recipe {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sqlite_build.rs"));
+}
+
+// Track every candidate, including absent overrides with higher priority.
+fn setting(&str name, &str target, bool cross) -> option<OsString> {
+    let keys = recipe::rv__sqlite_tool_keys(name.into(), target.into(), cross);
+    for key in keys.as_slice() {
+        println!("cargo:rerun-if-env-changed={key}");
+        if let some(value) = env::var_os(key).filter(|s| !s.is_empty()) {
+            return some(value);
+        }
+    }
+    none()
+}
+
+// A native Windows SDK build may start outside a developer command prompt.
+// Ask the installed Build Tools for the selected target environment. Keep
+// it private to the compiler and archiver, including Unicode install paths.
+#[cfg(windows)]
+fn visual_studio(&mut Command compiler, &mut Command archive, &str arch) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    println!("cargo:rerun-if-env-changed=VCToolsInstallDir");
+    let cpu = match arch {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        "x86" => "x86",
+        _ => return err(io::Error::other("unsupported MSVC target")),
+    };
+    if env::var_os("VCToolsInstallDir").is_some() && env::var("VSCMD_ARG_TGT_ARCH").as_deref() == ok(cpu) {
+        return ok(());
+    }
+    let root = env::var_os("ProgramFiles(x86)").or_else(|| env::var_os("ProgramFiles"))
+        .ok_or_else(|| io::Error::other("missing Program Files directory"))?;
+    let finder = PathBuf::from(root).join(r"Microsoft Visual Studio\Installer\vswhere.exe");
+    let package = if cpu == "arm64" { "Microsoft.VisualStudio.Component.VC.Tools.ARM64" }
+        else { "Microsoft.VisualStudio.Component.VC.Tools.x86.x64" };
+    let info = Command::new(finder).args(["-latest", "-products", "*", "-requires", package,
+        "-property", "installationPath", "-utf8"]).output()?;
+    if !info.status.success() || info.stdout.is_empty() {
+        return err(io::Error::other("install the Visual Studio C++ tools for the SDK target"));
+    }
+    let folder = String::from_utf8(info.stdout).map_err(io::Error::other)?;
+    let script = Path::new(folder.trim()).join(r"Common7\Tools\VsDevCmd.bat");
+    let vars = Command::new("cmd.exe").args(["/d", "/u", "/c"])
+        .env("RUSTV_VS_SETUP", script).env("RUSTV_VS_ARCH", cpu)
+        .raw_arg(r#"call "%RUSTV_VS_SETUP%" -no_logo -arch=%RUSTV_VS_ARCH% >nul && set"#).output()?;
+    if !vars.status.success() { return err(io::Error::other("cannot start the MSVC toolchain")); }
+    let units = vars.stdout.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>();
+    let values = String::from_utf16(&units).map_err(io::Error::other)?;
+    for row in values.lines() {
+        let some((name, value)) = row.split_once('=') else { continue; };
+        if name.is_empty() { continue; }
+        compiler.env(name, value);
+        archive.env(name, value);
+    }
+    ok(())
+}
+
+// Run argument vectors directly so the build directory need not be quoted.
+fn run(&mut Command program) -> io::Result<()> {
+    let name = program.get_program().to_owned();
+    let status = program.status().map_err(|e| io::Error::other(format!("{name:?}: {e}")))?;
+    if !status.success() { return err(io::Error::other(format!("{name:?} failed with {status}"))); }
+    ok(())
+}
+
+// One private archive per target and profile. Cargo bundles it into the
+// driver rlib, so installed applications need neither a C compiler nor a
+// system copy of SQLite.
+fn main() -> io::Result<()> {
+    let target = env::var("TARGET").map_err(io::Error::other)?;
+    let cross = env::var("HOST").as_deref() != ok(target.as_str());
+    let system = env::var("CARGO_CFG_TARGET_OS").map_err(io::Error::other)?;
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == ok("msvc");
+    let static_crt = env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default()
+        .split(',').any(|s| s == "crt-static");
+    let out = PathBuf::from(env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("missing OUT_DIR"))?);
+    let source = Path::new(env!("RUSTV_CORE_DIR")).join("sqlite3.c");
+    println!("cargo:rerun-if-env-changed=RUSTV_CORE_DIR");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let cc = setting("CC", &target, cross);
+    let ar = setting("AR", &target, cross);
+    let mut compiler = Command::new(cc.as_deref().unwrap_or_else(|| if msvc { "cl.exe".as_ref() } else { "cc".as_ref() }));
+    let mut archive = Command::new(ar.as_deref().unwrap_or_else(|| if msvc { "lib.exe".as_ref() } else { "ar".as_ref() }));
+    #[cfg(windows)]
+    if msvc && (cc.is_none() || ar.is_none()) {
+        visual_studio(&mut compiler, &mut archive, &env::var("CARGO_CFG_TARGET_ARCH").map_err(io::Error::other)?)?;
+    }
+    let flags = recipe::rv__sqlite_engine_options(system.clone(), msvc, static_crt);
+    let (object, library, args) = recipe::rv__sqlite_engine_outputs(msvc);
+    compiler.current_dir(&out).args(flags.as_slice());
+    if let some(extra) = setting("CFLAGS", &target, cross) {
+        let value = extra.to_str().ok_or_else(|| io::Error::other("expected UTF-8 CFLAGS"))?;
+        compiler.args(value.split_whitespace());
+    }
+    if cross && system == "macos" && cc.is_none() {
+        compiler.arg("-arch").arg(if target.starts_with("aarch64-") { "arm64" } else { "x86_64" });
+    }
+    if msvc { compiler.arg(format!("/Fo{object}")); }
+    else { compiler.arg("-o").arg(object); }
+    run(compiler.arg(source))?;
+    match fs::remove_file(out.join(&library)) {
+        ok(()) => {}
+        err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        err(e) => return err(e),
+    }
+    run(archive.current_dir(&out).args(args.as_slice()))?;
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=rustv_sqlite3");
+    ok(())
+}

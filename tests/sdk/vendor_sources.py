@@ -17,6 +17,7 @@ import vendor_sdk
 import build_portable_sdk
 from package_portable_release import HOSTS
 import sdk_packages
+import sqlite_source
 import stdlib_progress
 import syntax_tables
 
@@ -54,6 +55,25 @@ with tempfile.TemporaryDirectory() as td:
                 if p["name"] == "constant_time_eq"] for path in ("playground", "web", "web/console")]
     assert len(browser[0]) == 1 and browser[0] == browser[1] == browser[2], browser
     assert vendor_sdk.graphics_pins(vendor_sdk.GRAPHICS) == vendor_sdk.GRAPHICS.read_bytes()
+    # The engine is an independent, pinned input to native builds.
+    engine = build / "sqlite3.c"
+    sqlite_source.prepare(build)
+    assert vendor_sdk.sha256(engine) == sqlite_source.SOURCE
+    stamp = engine.stat().st_mtime_ns
+    notice = sqlite_source.ARCHIVE.with_name("NOTICE.txt").read_text(encoding="utf-8")
+    assert sqlite_source.SOURCE in notice
+    assert notice.splitlines()[0].split()[1].encode("ascii") in engine.read_bytes()[:256]
+    sqlite_source.prepare(build)
+    assert engine.stat().st_mtime_ns == stamp
+    bad = build / "modified.xz"
+    raw = sqlite_source.ARCHIVE.read_bytes()
+    bad.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+    with rejected("modified SQLite"):
+        sqlite_source.prepare(build, bad)
+    assert engine.stat().st_mtime_ns == stamp
+    engine.write_bytes(b"short")
+    sqlite_source.prepare(build)
+    assert vendor_sdk.sha256(engine) == sqlite_source.SOURCE
     # Detached checkout builds accept only an immutable commit identity.
     for value in ("HEAD", "0" * 39, "A" * 40, "0" * 40 + ":src", "--all"):
         result = subprocess.run([sys.executable, ROOT / "tools/build_lantern.py", build],
@@ -130,7 +150,7 @@ with tempfile.TemporaryDirectory() as td:
     assert {"toml", "toml_edit", "toml_parser", "toml_writer"}.isdisjoint(
         p["name"] for p in vendor_sdk.packages(ROOT / "playground"))
     archives = set(vendor_sdk.registry())
-    assert {"rusqlite", "fallible-iterator", "fallible-streaming-iterator", "hashlink"}.isdisjoint(
+    assert {"libsqlite3-sys", "rusqlite", "fallible-iterator", "fallible-streaming-iterator", "hashlink"}.isdisjoint(
         item["name"] for item in vendor_sdk.packages(ROOT / "stdlib"))
     assert not any(p.name.startswith(tuple(name + "-" for name in toml)) for p in archives)
     # Desktop imports and the compiled browser engine share the RustV
@@ -198,7 +218,7 @@ with tempfile.TemporaryDirectory() as td:
             "--format", "{p} {f}",
         ], env={**os.environ, "CARGO_HOME": str(build / "empty-home")}, text=True)
         libraries = {row.lstrip("0123456789").split(" ", 1)[0] for row in rows.splitlines()}
-        assert {"rustv_sqlite", "libsqlite3-sys"} <= libraries, (target, libraries)
+        assert "rustv_sqlite" in libraries and "libsqlite3-sys" not in libraries, (target, libraries)
         assert "rusqlite" not in libraries, (target, data_libs, http, tests)
         assert libraries.isdisjoint(verifier), target
         start = None

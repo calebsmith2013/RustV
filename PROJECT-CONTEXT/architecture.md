@@ -845,7 +845,7 @@ with the action and current phase. Mark a schema creation only after
 all checks succeed. The connection stays on its worker, so the callback
 and writer can share a local cell. Test with `test_sqlite_callback`
 and `test_sqlite_statements`. Keep the codes aligned with the bundled header
-when updating `libsqlite3-sys`. Unknown codes are denied.
+when updating the SQLite amalgamation in `stdlib/sqlite_driver/`. Unknown codes are denied.
 Run `python3 tools/contracts.py stdlib.sqlite stdlib.sdk_records --stage 2`
 for the policy and file-backed operations. The 10,000-row count crosses
 the progress callback interval and the next invalid command must roll it back.

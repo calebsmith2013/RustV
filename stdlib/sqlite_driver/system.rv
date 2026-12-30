@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// SQLite's public C ABI for the command SDK. Keep the handles distinct
+// SQLite's public C ABI for the bundled and system engines. Keep the handles distinct
 // and inaccessible. Only the owning driver can dereference returned data.
 use std::ffi::{c_char, c_int, c_void};
 
@@ -40,11 +40,12 @@ pub(super) fn SQLITE_TRANSIENT() -> *const c_void {
     std::ptr::without_provenance(usize::MAX)
 }
 
-// Link only programs using the database. On Linux the versioned soname
+// Cargo bundles the full engine into the driver. The command SDK links
+// only programs using the database. On Linux the versioned soname
 // is present on machines without the development package.
-#[cfg_attr(target_os = "linux", link(name = "libsqlite3.so.0", kind = "dylib", modifiers = "+verbatim"))]
-#[cfg_attr(windows, link(name = "winsqlite3", kind = "raw-dylib"))]
-#[cfg_attr(not(any(target_os = "linux", windows)), link(name = "sqlite3"))]
+#[cfg_attr(all(rustv_command_sdk, target_os = "linux"), link(name = "libsqlite3.so.0", kind = "dylib", modifiers = "+verbatim"))]
+#[cfg_attr(all(rustv_command_sdk, windows), link(name = "winsqlite3", kind = "raw-dylib"))]
+#[cfg_attr(all(rustv_command_sdk, not(any(target_os = "linux", windows))), link(name = "sqlite3"))]
 unsafe extern "C" {
     // Copy the main database in bounded steps on a pair of open connections.
     pub(super) fn sqlite3_backup_init(*mut sqlite3 target, *const c_char target_name,

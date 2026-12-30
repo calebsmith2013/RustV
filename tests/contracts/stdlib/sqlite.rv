@@ -879,3 +879,30 @@ fn test_sqlite_backup_steps() -> result<unit> {
         ok(())
     })
 }
+
+fn test_sqlite_build() -> result<unit> {
+    trials(|n| {
+        let tool = "TOOL"+int_text(n);
+        test.equal(_sqlite_tool_keys(tool,"a-b-c",true),[tool+"_a-b-c",tool+"_a_b_c","TARGET_"+tool,tool]);
+        test.equal(_sqlite_tool_keys("AR","x86_64-pc-windows-msvc",false)[2],"HOST_AR");
+        let native = _sqlite_engine_defines("linux");
+        for feature in ["SQLITE_ENABLE_FTS5","SQLITE_ENABLE_RTREE","SQLITE_THREADSAFE=1",
+                        "SQLITE_DEFAULT_FOREIGN_KEYS=1","HAVE_LOCALTIME_R"] {
+            test.equal(list_contains(native,feature),true);
+        }
+        let linux = _sqlite_engine_options("linux",false,false);
+        test.equal(list_contains(linux,"-fPIC"),true);
+        test.equal(list_contains(linux,"-DSQLITE_ENABLE_API_ARMOR"),true);
+        test.equal(list_contains(_sqlite_engine_defines("android"),"SQLITE_TEMP_STORE=3"),true);
+        let win = _sqlite_engine_options("windows",true,true);
+        test.equal(list_contains(win,"/MT"),true);
+        test.equal(list_contains(win,"/DSQLITE_THREADSAFE=1"),true);
+        test.equal(list_contains(win,"/DHAVE_LOCALTIME_R"),false);
+        test.equal(list_contains(_sqlite_engine_options("windows",true,false),"/MD"),true);
+        test.equal(list_contains(_sqlite_engine_options("windows",false,false),"-fPIC"),false);
+        let (obj,lib,args) = _sqlite_engine_outputs(n%2==0);
+        if n%2==0 { test.equal(args,["/nologo","/OUT:"+lib,obj]); }
+        else { test.equal(args,["crs",lib,obj]); }
+        ok(())
+    })
+}

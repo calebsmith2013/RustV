@@ -28,6 +28,20 @@ async fn main() -> result<(), Box<dyn std::error::Error>> {
     assert_eq!(sample.network, "192.0.2.0/24");
     let record = serde_json::to_string(&sample)?;
     let mut db = Connection::open(Path::new(":memory:"),true,1000)?;
+    // Check the actual installed engine, including switches that affect
+    // the availability of indexes and virtual tables in existing files.
+    assert_eq!(db.integer("PRAGMA foreign_keys")?, 1);
+    for option in ["THREADSAFE=1", "ENABLE_COLUMN_METADATA", "ENABLE_FTS3", "ENABLE_FTS5",
+                   "ENABLE_RTREE", "ENABLE_STAT4", "ENABLE_DBSTAT_VTAB"] {
+        let query = format!("SELECT sqlite_compileoption_used('{option}')");
+        assert_eq!(db.integer(&query)?, 1, "{option}");
+    }
+    db.execute("CREATE VIRTUAL TABLE documents USING fts5(body)")?;
+    db.execute("INSERT INTO documents VALUES ('sample text')")?;
+    assert_eq!(db.integer("SELECT count(*) FROM documents WHERE documents MATCH 'sample'")?, 1);
+    db.execute("CREATE VIRTUAL TABLE bounds USING rtree(id,x1,x2)")?;
+    db.execute("INSERT INTO bounds VALUES (1,10,20)")?;
+    assert_eq!(db.integer("SELECT count(*) FROM bounds WHERE x1<12 AND x2>12")?, 1);
     let calls = Rc::new(std::cell::Cell::new(0));
     let seen = Rc::clone(&calls);
     db.progress(1,move || {

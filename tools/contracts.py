@@ -258,7 +258,7 @@ COMPANIONS = {
     "stdlib.clock_state": ("clock_state",),
     "stdlib.mount_table": ("mount_table",),
     "stdlib.pressure_scope": ("pressure_scope", "unix_open"),
-    "stdlib.sqlite": ("sqlite_policy",),
+    "stdlib.sqlite": ("sqlite_policy", "sqlite_build"),
     "stdlib.state_files": ("json_string", "json_scan", "json_raw", "json_typed",
                            "json_value", "json_parse", "json_numbers", "json_path",
                            "json_binding", "json_groups",

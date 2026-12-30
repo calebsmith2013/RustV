@@ -9,10 +9,10 @@ Row values borrow the current statement until the next step. Copy a value
 before advancing when it must outlive the row. The [database policy](../../core/database/sqlite_policy.rv)
 sets the startup operations, wait limits and transaction budget.
 
-The full SDK calls the bundled engine through `libsqlite3-sys`. The
+The full SDK bundles SQLite 3.54.1 directly into the driver library. The
 [standalone SDK](../../docs/toolchain.md#use-packages-in-a-standalone-command)
 uses [native RustV declarations](system.rv) and requires a thread-safe
-system SQLite 3.37 or newer. Both paths share the same driver. The package
+system SQLite 3.37 or newer. Both paths share the same driver and declarations. The package
 interfaces use [RustV readers](../packages/sqlite/) and
 [writers](../packages/sqlite_store/). The [architecture notes](../../PROJECT-CONTEXT/architecture.md)
 describe callback and statement lifetimes.
@@ -40,3 +40,23 @@ make standalone-sdk
 build/standalone-sdk/rustv test examples/database/lending.rv
 build/standalone-sdk/rustv test tests/programs/packages/sqlite_migrations.rv
 ```
+
+## Updating the bundled engine
+
+`sqlite3.c.xz` contains the unmodified public-domain `sqlite3/sqlite3.c`
+from `libsqlite3-sys` 0.39.1 (archive SHA-256
+`14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3`).
+The engine implements SQL, locking and file access in C. The build uses
+the [RustV feature list](../../core/database/sqlite_build.rv) and
+[tool adapter](../../tools/sqlite_build.rv). No registry crate supplies
+the current bindings. Only the 0.0.2 offline extension reuses an older
+reader's precompiled engine.
+
+When updating SQLite, check the published amalgamation and license,
+compare `system.rv` with its header and retain the original C bytes.
+Compress with `lzma.compress(data, format=lzma.FORMAT_XZ, preset=6)`
+in Python. Update [NOTICE.txt](NOTICE.txt), both SHA-256 values and the size in
+[sqlite_source.py](../../tools/sqlite_source.py). Run
+`python3 tests/sdk/vendor_sources.py` and
+`python3 tools/contracts.py stdlib.sqlite stdlib.sqlite_system stdlib.sdk_records --stage 2`.
+Verify a portable data kit and an upgrade from an older kit.

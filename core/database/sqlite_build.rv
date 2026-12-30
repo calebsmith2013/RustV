@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// A target-specific tool wins over the global setting. The portable
+// builder supplies a separate compiler and archiver for each Zig target.
+fn _sqlite_tool_keys(text tool, text target, bool cross) -> list<text> {
+    let scope = if cross { "TARGET_" } else { "HOST_" };
+    [tool+"_"+target,tool+"_"+text_replace(target,"-","_"),scope+tool,tool]
+}
+
+// Keep the bundled engine's dialect and connection defaults stable.
+// In particular R-trees, FTS, column metadata and foreign keys are
+// visible to databases created by earlier SDKs.
+fn _sqlite_engine_defines(text system) -> list<text> {
+    let mut names = ["SQLITE_CORE","SQLITE_DEFAULT_FOREIGN_KEYS=1",
+        "SQLITE_ENABLE_API_ARMOR","SQLITE_ENABLE_COLUMN_METADATA","SQLITE_ENABLE_DBSTAT_VTAB",
+        "SQLITE_ENABLE_FTS3","SQLITE_ENABLE_FTS3_PARENTHESIS","SQLITE_ENABLE_FTS5",
+        "SQLITE_ENABLE_JSON1","SQLITE_ENABLE_LOAD_EXTENSION=1","SQLITE_ENABLE_RTREE",
+        "SQLITE_ENABLE_STAT4","SQLITE_SOUNDEX","SQLITE_THREADSAFE=1","SQLITE_USE_URI",
+        "HAVE_USLEEP=1","HAVE_ISNAN","_POSIX_THREAD_SAFE_FUNCTIONS"];
+    if system!="windows" { push(names,"HAVE_LOCALTIME_R"); }
+    if system=="android" { push(names,"SQLITE_TEMP_STORE=3"); }
+    names
+}
+
+// Use the runtime selected for the Cargo target. MSVC needs its own
+// argument syntax even when a Unix host is preparing a portable kit.
+fn _sqlite_engine_options(text system, bool msvc, bool static_crt) -> list<text> {
+    let mut args = if msvc {
+        ["/nologo","/c","/O2","/w",if static_crt { "/MT" } else { "/MD" }]
+    } else {
+        ["-c","-O2","-ffunction-sections","-fdata-sections","-w"]
+    };
+    if !msvc && system!="windows" { push(args,"-fPIC"); }
+    let prefix = if msvc { "/D" } else { "-D" };
+    for flag in _sqlite_engine_defines(system) { push(args,prefix+flag); }
+    args
+}
+
+// Keep library and object basenames relative to Cargo's private output
+// directory, including when it contains spaces or non-ASCII characters.
+fn _sqlite_engine_outputs(bool msvc) -> (text,text,list<text>) {
+    if msvc {
+        return ("sqlite3.obj","rustv_sqlite3.lib",["/nologo","/OUT:rustv_sqlite3.lib","sqlite3.obj"]);
+    }
+    ("sqlite3.o","librustv_sqlite3.a",["crs","librustv_sqlite3.a","sqlite3.o"])
+}

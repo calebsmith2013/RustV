@@ -181,7 +181,7 @@ SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard stdlib/packages/*/Cargo.toml \
     stdlib/packages/*/*.rs) $(wildcard stdlib/*/Cargo.toml) \
     native/Cargo.toml stdlib/Cargo.toml stdlib/Cargo.lock \
     tools/build_std.py tools/prepare_libgit2.py $(wildcard tools/patches/libgit2-*.patch)
-SDK_INPUTS += bootstrap/native_test.rs bootstrap/native_host_test.rs
+SDK_INPUTS += bootstrap/native_test.rs bootstrap/native_host_test.rs bootstrap/native_build.rs
 
 # Offline dependencies for the host and the importer.
 RUST_HOST := $(shell rustc -vV | sed -n 's/^host: //p')

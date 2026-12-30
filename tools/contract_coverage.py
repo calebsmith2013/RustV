@@ -16,6 +16,7 @@ import cargo_build
 import contract_sites
 import docs_api
 import prepare_libgit2
+import sqlite_source
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
@@ -74,7 +75,9 @@ SYSTEM_ADAPTERS = {stem + ".rs": path.relative_to(ROOT).as_posix()
                    for stem, path in docs_api.sdk_packages.SYSTEM_HOST.items()}
 # The system crate has no recorder. Exercise the shared policy through
 # file_identity.rs and the native publication calls through rustv_temp.
-STANDALONE_OUTPUTS = {*SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
+# Cargo runs the SQLite recipe on the build host before the instrumented
+# runtime exists. Exercise its branches as direct stdlib.sqlite source tests.
+STANDALONE_OUTPUTS = {"sqlite_build.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
 
 def worker_environment(parent, *, timed=False):
@@ -693,6 +696,7 @@ def compile_sdk(sdk, stage):
             except OSError:
                 if not source.is_dir():
                     raise
+    sqlite_source.prepare(source)
     env = dict(os.environ, RUSTV_CORE_DIR=str(source), RUSTV_LIBGIT2_WORKTREE_MODES="1",
                RUSTV_GLOB_RS=str(source / "glob.rs"),
                RUSTV_TIME_RS=str(source / "time.rs"))

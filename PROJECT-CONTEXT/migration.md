@@ -253,11 +253,10 @@ lists the reviewed operations. The main, portable and offline builds
 also lower shared timestamp, prefix and SQLite bindings from
 `tools/sdk_packages.py`'s `PACKAGE_SUPPORT`. Keep the same output names
 in `mk/library.mk`. The full and portable SQLite packages share the
-`rustv_sqlite` adapter and the bundled engine via `libsqlite3-sys`.
+`rustv_sqlite` adapter. `core/database/sqlite_build.rv` sets the engine's compile options. `tools/sqlite_build.rv` invokes the target C compiler and archiver and Cargo embeds the result in the driver. `tools/sqlite_source.py` verifies both the compressed input and SQLite C source. This replaces the Rust binding crate. SQL execution and the file format remain native.
 The standalone build links the [system engine](architecture.md#sqlite-packages).
 Generate `sqlite_system.rs` from `stdlib/sqlite_driver/system.rv` alongside
-the shared driver in native and portable SDK source sets. Only
-`rustv_command_sdk` uses these declarations. Run `python3
+the shared driver in native and portable SDK source sets. `rustv_command_sdk` selects the system library. Only a 0.0.2 extension uses `rustv_legacy_sqlite` to reuse the installed reader's bindings. Run `python3
 tests/compiler/generated_sources.py` to compare the package inputs with
 the Makefile, including headless generation. `_sql_slot` selects one of eight prepared statements by exact SQL equality
 and least recent use. Store only indices in RustV. The driver's `repeat`
@@ -275,8 +274,7 @@ the destination or publishing its private file. Run `python3
 tests/library/sqlite_store.py build/rustv2` to exercise WAL snapshots,
 multiple page sizes and failed publication. The optional `portable-data` feature selects the same `rustv_sqlite`
 driver for native Rust callers without requiring a SQLite package. This
-replaces `rusqlite` and its iterator and cache crates. `libsqlite3-sys`
-still supplies the engine. Validate a kit built with `--data-libs` using
+replaces `rusqlite` and its iterator and cache crates. Validate a kit built with `--data-libs` using
 `python3 tests/sdk/portable_data.py SDK` and `python3 tests/sdk/vendor_sources.py`.
 Do not unwind a host progress callback through SQLite.
 Include the prefix reader for pressure metrics even

@@ -177,6 +177,12 @@ build/mount_table.rs: core/system/mount_table.rv build/rustv0 $(GENERATOR_RULES)
 build/pressure_scope.rs: core/system/pressure_scope.rv $(METRIC_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $< $(METRIC_SOURCES))
 
+build/sqlite_build.rs: core/database/sqlite_build.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $<)
+
+build/sqlite3.c: tools/sqlite_source.py tools/vendor_sdk.py stdlib/sqlite_driver/sqlite3.c.xz
+	python3 tools/sqlite_source.py
+
 build/sqlite_policy.rs: core/database/sqlite_policy.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $<)
 
@@ -283,8 +289,9 @@ build/read_prefix.rs: stdlib/modules/io/read_prefix.rv
 build/sqlite_binding.rs: stdlib/packages/sqlite/binding.rv
 build/rustv_sqlite.rs: stdlib/sqlite_driver/lib.rv
 build/sqlite_system.rs: stdlib/sqlite_driver/system.rv
+build/rustv_sqlite_build.rs: tools/sqlite_build.rv
 build/rustv_host_url.rs: stdlib/host_url/lib.rv
-PACKAGE_ADAPTERS += build/entry_stamp.rs build/read_prefix.rs build/sqlite_binding.rs build/rustv_sqlite.rs build/sqlite_system.rs build/rustv_host_url.rs
+PACKAGE_ADAPTERS += build/entry_stamp.rs build/read_prefix.rs build/sqlite_binding.rs build/rustv_sqlite.rs build/sqlite_system.rs build/rustv_sqlite_build.rs build/rustv_host_url.rs
 build/host_metrics_linux.rs: stdlib/packages/host_metrics/linux.rv
 build/host_metrics_macos.rs: stdlib/packages/host_metrics/macos.rv
 build/host_metrics_observed.rs: stdlib/packages/host_metrics/observed.rv
@@ -694,6 +701,8 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTERS)
+SDK_SUPPORT += build/sqlite_build.rs
+SDK_INPUTS += build/sqlite3.c
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/texture_pixels.rs build/texture_png.rs build/glb_reader.rs build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs build/gitbox_storage.rs $(GITBOX_HOST_RS)

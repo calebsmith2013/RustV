@@ -198,6 +198,9 @@ def source_inputs():
         callbacks = {"host_canvas", "host_engine"}
 
         def record(name, sources, *options):
+            if name == "sqlite_build":
+                assert sources == [ROOT / "core/database/sqlite_build.rv"]
+                assert options == ("emit-sync", "--inline")
             if name == "native_builder":
                 assert sources == sorted((ROOT / "tools/native").glob("*.rv")) and sources
                 assert options == ("emit-sync", "--inline")
@@ -258,6 +261,7 @@ def source_inputs():
             assert f"build/{name}.rs" in support.split(), name
         generated.clear()
         package_native_sdk.generate_native(work, record, "gitbox", prepare_importer)
+        assert (work / "sqlite3.c").is_file()
         required = native | {Path(output).stem for output in support.split()}
         storage = ROOT / "ports/gitbox/storage"
         assert not list(storage.rglob("*.rs"))

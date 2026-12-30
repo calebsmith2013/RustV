@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from prepare_libgit2 import prepare
 import vendor_sdk
+import sqlite_source
 import sdk_packages
 
 def install_library(source, destination):
@@ -52,6 +53,9 @@ deps.mkdir(parents=True, exist_ok=True)
 libgit2_source, source_files = prepare(root, build)
 bindings = vendor_sdk.bindings(build)
 source_files.extend(vendor_sdk.bundled(build))
+engine = build / "sources/sqlite3.c.xz"
+vendor_sdk.install(engine, sqlite_source.archive_bytes())
+source_files.append(engine)
 command = [
     "cargo",
     "build",

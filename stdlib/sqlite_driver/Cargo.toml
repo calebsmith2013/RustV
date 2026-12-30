@@ -4,17 +4,18 @@ version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false
+build = "../../bootstrap/native_build.rs"
+links = "rustv_sqlite3"
 
 [lib]
 path = "../../bootstrap/native_library.rs"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)', 'cfg(rustv_legacy_sqlite)'] }
 
 [features]
 contract-probes = ["dep:rustv_std"]
 
 [dependencies]
-libsqlite3-sys = { version = "=0.39.1", features = ["bundled"] }
 rustv_std = { path = "..", optional = true, features = ["contract-probes"] }
