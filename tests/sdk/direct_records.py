@@ -39,6 +39,8 @@ assert any(Path(entry).name == "libonce_cell.rlib" for entry in FILES)
 assert not any("libonce_cell-" in entry for entry in FILES)
 assert any(Path(entry).name == "libuntrusted.rlib" for entry in FILES)
 assert not any("libuntrusted-" in entry for entry in FILES)
+assert any(Path(entry).name == "libaws_lc_rs.rlib" for entry in FILES)
+assert not any("libaws_lc_rs-" in entry for entry in FILES)
 assert any(Path(entry).name == "libaws_lc_sys.rlib" for entry in FILES)
 assert not any("libaws_lc_sys-" in entry for entry in FILES)
 for file in ("aws-lc.tar.xz", "NOTICE.txt", "LICENSE", "LICENSE.aws-lc", "SHA256SUMS"):

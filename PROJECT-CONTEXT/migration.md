@@ -229,8 +229,15 @@ Keep the constructor constant for static verifier data. Certificate path
 and signature verification remain with the existing providers.
 
 The `stdlib` workspace patches `aws-lc-sys` to `stdlib/aws_lc_driver`.
-Only TLS now needs `aws-lc-rs` through `rustls` and its verifier. Keep their
-native cryptographic provider and its bindings visible in migration reports.
+The [local TLS adapter](../stdlib/tls_provider/README.md) also supplies
+`aws-lc-rs` for `rustls` and `rustls-webpki`. Keep their native provider,
+handle management and bindings visible in migration reports.
+`core/net/tls_material.rv` checks lengths before allocating output, including
+the HKDF bound, distinct directional ML-KEM shares and the RSA profile.
+`provider_keys.rv` keeps a unique EVP key reference behind a lock. Give
+each operation its own context. Release both handles before calling the
+agreement consumer. Keep the PKCS#8 type, group and full input checks.
+The TLS stack still selects the algorithms and validates certificates.
 The source pin is in `tools/repack_aws_lc.py`. To reproduce the native
 archive see `stdlib/vendor/README.md`. The archive keeps the generated
 universal ABI and x64 Windows objects paired with the prefixed C sources.
@@ -252,7 +259,7 @@ readable. Keep the full buffer allocated across the in-place provider call.
 `stdlib/modules/hash/crypto_keys.rv` shares comparison, key lifetime and
 single-message signature operations with the service provider. Each
 backend creates its own handle and supplies the matching EVP functions.
-`stdlib/vendor/crates.txt` still checks the TLS wrapper's archive provenance.
+`stdlib/vendor/crates.txt` now checks that the SDK actually compiled the pinned `rustls` archive.
 
 ## Bootstrap adapter generation
 

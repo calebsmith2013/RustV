@@ -317,6 +317,7 @@ endif
 	python3 tests/stages/file_ops.py
 	python3 tests/library/net.py
 	python3 tests/library/tls_client.py
+	python3 tests/library/tls_provider.py
 	python3 tests/library/crypto.py
 	python3 tests/library/vault_files.py build/rustv2
 	python3 tests/library/service_schedule.py build/rustv2

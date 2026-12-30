@@ -262,6 +262,14 @@ for the declaration parser and projections. The device runs the actual
 compiler plugin, tests destructor unwind and rejects packed fields,
 unsafe moves, unpin overrides, ordinary drop and pinned drop replacement.
 
+Run `python3 tools/contracts.py stdlib.tls_material stdlib.tls_provider
+--stage 2 --sdk-coverage` for the TLS buffer checks and provider operations.
+The fixture builds the local interface from the frozen sources with the
+SDK's AWS-LC and zeroize libraries. Run `python3 tests/library/tls_provider.py`
+for TLS 1.2 and 1.3, full and resumed sessions, and the HPKE suites. Keep
+`python3 tests/library/tls_client.py` for independent OpenSSL peers.
+Both integration checks need the OpenSSL CLI to create local identities.
+
 Run `make check-task-host` for the host and task pool integration tests.
 Run `python3 tools/contracts.py stdlib.shared_dispatch stdlib.shared_signals stdlib.shared_stream stdlib.shared_runtime --stage 2 --sdk-coverage`
 to test queue order, permits, partial transfers and the native executor.

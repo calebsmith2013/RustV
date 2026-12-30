@@ -4,9 +4,7 @@ version = 4
 
 [[package]]
 name = "aws-lc-rs"
-version = "1.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
+version = "1.20.0+rustv"
 dependencies = [
  "aws-lc-sys",
  "zeroize",

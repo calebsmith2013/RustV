@@ -389,6 +389,10 @@ build/serde_derive.rs: stdlib/record_macros/lib.rv
 PACKAGE_ADAPTERS += build/serde_derive.rs
 build/untrusted.rs: stdlib/byte_input/lib.rv
 PACKAGE_ADAPTERS += build/untrusted.rs
+build/aws-lc-rs.rs: stdlib/tls_provider/lib.rv
+TLS_PROVIDER := $(patsubst stdlib/tls_provider/%.rv,build/%.rs,$(wildcard stdlib/tls_provider/provider_*.rv))
+$(TLS_PROVIDER): build/%.rs: stdlib/tls_provider/%.rv
+PACKAGE_ADAPTERS += build/aws-lc-rs.rs $(TLS_PROVIDER)
 build/aws-lc-sys.rs: stdlib/aws_lc_driver/lib.rv
 build/aws-lc-sys_build.rs: tools/aws_lc_build.rv
 PACKAGE_ADAPTERS += build/aws-lc-sys.rs build/aws-lc-sys_build.rs
@@ -577,6 +581,9 @@ NATIVE_ADAPTERS += $(PACKAGE_ADAPTERS) $(PACKAGE_TESTS) build/socket_pair_tests.
 NATIVE_ADAPTERS += build/compression_host.rs build/gzip_memory.rs
 $(NATIVE_ADAPTERS): build/rustv-native $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-native $(filter %.rv,$^),,,stdout)
+
+build/tls_material.rs: core/net/tls_material.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
 TLS_IO_SOURCES := core/net/tls_io.rv core/net/web_roots.rv core/net/trust_paths.rv
 build/tls_io.rs: $(TLS_IO_SOURCES) core/net/web_roots.bin build/rustv0 $(GENERATOR_RULES)
@@ -822,6 +829,7 @@ SDK_SUPPORT += build/record_signatures.rs build/record_limits.rs
 SDK_SUPPORT += build/integer_digits.rs build/matching_bytes.rs build/pin_fields.rs build/record_derive.rs build/identifier_ranges.rs build/async_entry.rs build/buffer_window.rs build/float_digits.rs build/json_host_scan.rs
 SDK_SUPPORT += build/pki_names.rs build/pki_pem.rs
 SDK_INPUTS += build/sqlite3.c
+SDK_SUPPORT += build/tls_material.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/texture_pixels.rs build/texture_png.rs build/glb_reader.rs build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs build/gitbox_storage.rs $(GITBOX_HOST_RS)

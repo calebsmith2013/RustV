@@ -1,0 +1,42 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{agreement::{PrivateKey,X25519},Unspecified,Zeroizing};
+use std::marker::PhantomData;
+
+pub trait AsBigEndian<T> {
+    // Return the algorithm-specific fixed-width private encoding.
+    fn as_be_bytes(&self) -> Result<T,Unspecified>;
+}
+pub struct EcPrivateKeyBin<'a>(Zeroizing<Vec<u8>>,PhantomData<&'a [u8]>);
+pub struct Curve25519SeedBin<'a>(Zeroizing<Vec<u8>>,PhantomData<&'a [u8]>);
+
+impl AsRef<[u8]> for EcPrivateKeyBin<'_> {
+    // HPKE copies this into its own protected storage.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl AsRef<[u8]> for Curve25519SeedBin<'_> {
+    // The raw X25519 encoding is used without reordering.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+trait Encoding: Sized {
+    // Match the private format to the curve before requesting secret bytes.
+    fn encode(&PrivateKey key) -> Result<Self,Unspecified>;
+}
+impl Encoding for EcPrivateKeyBin<'_> {
+    // P-curve keys keep leading zeroes.
+    fn encode(&PrivateKey key) -> Result<Self,Unspecified> {
+        if *key.0==X25519 { return Err(Unspecified); }
+        Ok(Self(key.0.private_bytes(&key.1)?,PhantomData))
+    }
+}
+impl Encoding for Curve25519SeedBin<'_> {
+    // Keep the X25519 and P-curve input formats distinct.
+    fn encode(&PrivateKey key) -> Result<Self,Unspecified> {
+        if *key.0!=X25519 { return Err(Unspecified); }
+        Ok(Self(key.0.private_bytes(&key.1)?,PhantomData))
+    }
+}
+impl<T:Encoding> AsBigEndian<T> for PrivateKey {
+    // The caller requests one of the two supported encodings.
+    fn as_be_bytes(&self) -> Result<T,Unspecified> { T::encode(self) }
+}

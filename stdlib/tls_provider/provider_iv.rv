@@ -1,0 +1,15 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+pub struct FixedLength<const N:usize>(pub(crate) [u8;N]);
+
+impl<const N:usize> TryFrom<&[u8]> for FixedLength<N> {
+    type Error = super::Unspecified;
+    // Ticket decryption needs precisely one initialization vector.
+    fn try_from(&[u8] bytes) -> Result<Self,Self::Error> {
+        Ok(Self(bytes.try_into().map_err(|_| super::Unspecified)?))
+    }
+}
+impl<const N:usize> AsRef<[u8]> for FixedLength<N> {
+    // Only expose a borrow of the public initialization vector.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}

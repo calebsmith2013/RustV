@@ -241,6 +241,9 @@ for suite_name, required in {
                             "stdlib/integer_text/lib.rv", "core/json/integer_digits.rv"},
     "stdlib.once_value": {"tests/contracts/once_value_fixture.rv", "tests/contracts/once_value_device.rv",
                              "stdlib/once_value/lib.rv"},
+    "stdlib.tls_provider": {"tests/contracts/tls_provider_fixture.rv", "tests/contracts/tls_provider_device.rv",
+                            "core/net/tls_material.rv", "tests/contracts/tls_records.rv", "tests/contracts/tls_signers.rv",
+                            *contracts.contract_adapters.SOURCES["stdlib.tls_provider"].values()},
     "stdlib.tls_compare": {"tests/contracts/tls_compare_fixture.rv", "tests/contracts/tls_compare_device.rv",
                              "stdlib/tls_compare/lib.rv"},
     "stdlib.secret_memory": {"tests/contracts/secret_memory_fixture.rv", "tests/contracts/secret_memory_device.rv",
@@ -509,6 +512,11 @@ assert outputs["itoa.rs"] == ["stdlib/integer_text/lib.rv"]
 assert {"integer_digits.rs", "itoa.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["once_cell.rs"] == ["stdlib/once_value/lib.rv"]
 assert "once_cell.rs" in contract_coverage.STANDALONE_OUTPUTS
+assert outputs["tls_material.rs"] == ["core/net/tls_material.rv"]
+assert "tls_material.rs" in contract_coverage.STANDALONE_OUTPUTS
+for target, source in contracts.contract_adapters.SOURCES["stdlib.tls_provider"].items():
+    assert outputs[target] == [source]
+    assert target in contract_coverage.STANDALONE_OUTPUTS
 assert outputs["subtle.rs"] == ["stdlib/tls_compare/lib.rv"]
 assert "subtle.rs" in contract_coverage.STANDALONE_OUTPUTS
 assert outputs["zeroize.rs"] == ["stdlib/secret_memory/lib.rv"]
@@ -2502,6 +2510,7 @@ impl<T: Writer> Writer for Buffer<T> {
     # Standalone provider files have their own probes. Registering a
     # probe must never count as executing the provider.
     for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.aws_lc", "stdlib.byte_input",
+                  "stdlib.tls_provider",
                   "stdlib.pki_types", "stdlib.secret_memory", "stdlib.tls_compare",
                   "stdlib.once_value", "stdlib.integer_text", "stdlib.byte_matches",
                   "stdlib.float_text", "stdlib.json_host", "stdlib.identifier", "stdlib.async_bytes",
@@ -2805,6 +2814,9 @@ impl<T: Writer> Writer for Buffer<T> {
     assert traits and traits <= set(adapters["sources"]["missing"])
     shared = {f"core/runtime/{stem}.rv/{name}" for stem in ("shared_dispatch", "shared_signals", "shared_stream")
               for name in contract_coverage.definitions(frozen / f"core/runtime/{stem}.rv")}
+    material = {"core/net/tls_material.rv/" + name
+                for name in contract_coverage.definitions(frozen / "core/net/tls_material.rv")}
+    assert material and material <= set(adapters["sources"]["missing"])
     assert shared and shared <= set(adapters["sources"]["missing"])
     pin_helpers = {"core/runtime/pin_fields.rv/" + name
                       for name in contract_coverage.definitions(frozen / "core/runtime/pin_fields.rv")}
@@ -2823,7 +2835,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert pki_helpers and pki_helpers <= set(adapters["sources"]["missing"])
     assert set(adapters["library"]["untouched"]) == (
         archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers | pki_helpers | integer_helpers |
-        match_helpers | buffer_helpers | entry_helpers | identifier_helpers | pin_helpers | record_helpers | traits | shared)
+        match_helpers | buffer_helpers | entry_helpers | identifier_helpers | pin_helpers | record_helpers | traits | shared | material)
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.

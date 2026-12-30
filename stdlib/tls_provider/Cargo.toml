@@ -1,0 +1,21 @@
+[package]
+name = "aws-lc-rs"
+version = "1.20.0+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[dependencies]
+aws-lc-sys = { path = "../aws_lc_driver" }
+zeroize = { path = "../secret_memory" }
+
+[features]
+default = ["aws-lc-sys"]
+aws-lc-sys = []
+prebuilt-nasm = ["aws-lc-sys/prebuilt-nasm"]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

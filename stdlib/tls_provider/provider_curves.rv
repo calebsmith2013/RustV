@@ -1,0 +1,135 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{keys::Key,policy,status,sys,Unspecified,Zeroizing};
+use std::ptr::{null_mut,NonNull};
+
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+pub struct Algorithm(pub(super) u64,i32);
+pub const ECDH_P256: Algorithm = Algorithm(256,sys::NID_X9_62_prime256v1);
+pub const ECDH_P384: Algorithm = Algorithm(384,sys::NID_secp384r1);
+pub const ECDH_P521: Algorithm = Algorithm(521,sys::NID_secp521r1);
+pub const X25519: Algorithm = Algorithm(25519,sys::EVP_PKEY_X25519);
+
+struct Ec(NonNull<sys::EC_KEY>);
+struct Point(NonNull<sys::EC_POINT>);
+impl Drop for Ec {
+    // Release the temporary reference after parsing or validation.
+    fn drop(&mut self) { unsafe { sys::EC_KEY_free(self.0.as_ptr()); } }
+}
+impl Drop for Point {
+    // EC_KEY_set_public_key makes its own copy.
+    fn drop(&mut self) { unsafe { sys::EC_POINT_free(self.0.as_ptr()); } }
+}
+impl Ec {
+    // Only publish a complete provider-validated public or private key.
+    fn checked(&self) -> Result<Key,Unspecified> {
+        status(unsafe { sys::EC_KEY_check_key(self.0.as_ptr()) })?;
+        let key = unsafe { Key::take(sys::EVP_PKEY_new()) }?;
+        status(unsafe { sys::EVP_PKEY_set1_EC_KEY(key.lock()?.ptr(),self.0.as_ptr()) })?;
+        Ok(key)
+    }
+}
+impl Algorithm {
+    // Private input, shared secret and coordinate widths agree for these groups.
+    pub(super) fn width(&self) -> usize { policy::rv__tls_curve_bytes(self.0) as usize }
+
+    // Each supported P-curve has a provider-owned immutable group.
+    fn group(&self) -> Result<*const sys::EC_GROUP,Unspecified> {
+        unsafe {
+            match *self {
+                ECDH_P256 => Ok(sys::EC_group_p256()),
+                ECDH_P384 => Ok(sys::EC_group_p384()),
+                ECDH_P521 => Ok(sys::EC_group_p521()),
+                _ => Err(Unspecified),
+            }
+        }
+    }
+
+    // The provider generates the entire pair and owns its secret component.
+    pub(super) fn generate(&self) -> Result<Key,Unspecified> {
+        if *self==X25519 { return Key::generate(sys::EVP_PKEY_X25519,|_| Ok(())); }
+        Key::generate(sys::EVP_PKEY_EC,|ctx| {
+            status(unsafe { sys::EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx.ptr(),self.1) })
+        })
+    }
+
+    // Use AWS-LC's RFC 5915 decoder, explicitly selecting the expected group.
+    pub(super) fn sec1(&self,&[u8] der) -> Result<Key,Unspecified> {
+        sys::init();
+        let mut input = sys::CBS { data:der.as_ptr(),len:der.len() };
+        let raw = unsafe { sys::EC_KEY_parse_private_key(&mut input,self.group()?) };
+        let ec = Ec(NonNull::new(raw).ok_or(Unspecified)?);
+        if input.len!=0 { return Err(Unspecified); }
+        ec.checked()
+    }
+
+    // HPKE's raw P-curve private encoding omits the group and public point.
+    // Wrap the scalar as a short-form ECPrivateKey for AWS-LC to import.
+    pub(super) fn private(&self,&[u8] bytes) -> Result<Key,Unspecified> {
+        if bytes.len()!=self.width() { return Err(Unspecified); }
+        sys::init();
+        if *self==X25519 {
+            return unsafe {
+                Key::take(sys::EVP_PKEY_new_raw_private_key(self.1,null_mut(),bytes.as_ptr(),bytes.len()))
+            };
+        }
+        let mut encoded = Zeroizing::new(Vec::with_capacity(bytes.len()+7));
+        encoded.extend_from_slice(&[48,(bytes.len()+5) as u8,2,1,1,4,bytes.len() as u8]);
+        encoded.extend_from_slice(bytes);
+        self.sec1(&encoded)
+    }
+
+    // Enforce the negotiated wire format before AWS-LC validates the point.
+    pub(super) fn peer(&self,&[u8] wire,bool compressed) -> Result<Key,Unspecified> {
+        let first = wire.first().copied().ok_or(Unspecified)?;
+        if !policy::rv__tls_point(self.0,wire.len() as u64,first as u64,compressed) { return Err(Unspecified); }
+        sys::init();
+        if *self==X25519 {
+            return unsafe {
+                Key::take(sys::EVP_PKEY_new_raw_public_key(self.1,null_mut(),wire.as_ptr(),wire.len()))
+            };
+        }
+        let group = self.group()?;
+        let point = Point(NonNull::new(unsafe { sys::EC_POINT_new(group) }).ok_or(Unspecified)?);
+        status(unsafe { sys::EC_POINT_oct2point(group,point.0.as_ptr(),wire.as_ptr(),wire.len(),null_mut()) })?;
+        let ec = Ec(NonNull::new(unsafe { sys::EC_KEY_new_by_curve_name(self.1) }).ok_or(Unspecified)?);
+        status(unsafe { sys::EC_KEY_set_public_key(ec.0.as_ptr(),point.0.as_ptr()) })?;
+        ec.checked()
+    }
+
+    // Keep the borrowed group and point alive for the duration of encoding.
+    pub(super) fn public_bytes(&self,&Key key) -> Result<Vec<u8>,Unspecified> {
+        if *self==X25519 { return key.raw_public(self.width()); }
+        let handle = key.lock()?;
+        let ec = NonNull::new(unsafe { sys::EVP_PKEY_get0_EC_KEY(handle.ptr()) }).ok_or(Unspecified)?;
+        let group = unsafe { sys::EC_KEY_get0_group(ec.as_ptr()) };
+        let point = unsafe { sys::EC_KEY_get0_public_key(ec.as_ptr()) };
+        if group.is_null() || point.is_null() || unsafe { sys::EC_GROUP_get_curve_name(group) }!=self.1 {
+            return Err(Unspecified);
+        }
+        let mut output = vec![0;self.width()*2+1];
+        let format = sys::point_conversion_form_t::POINT_CONVERSION_UNCOMPRESSED;
+        let size = unsafe {
+            sys::EC_POINT_point2oct(group,point,format,output.as_mut_ptr(),output.len(),null_mut())
+        };
+        if size!=output.len() { return Err(Unspecified); }
+        Ok(output)
+    }
+
+    // HPKE's private export must keep leading zeroes on P-curves.
+    pub(super) fn private_bytes(&self,&Key key) -> Result<Zeroizing<Vec<u8>>,Unspecified> {
+        let handle = key.lock()?;
+        let mut bytes = Zeroizing::new(vec![0;self.width()]);
+        let mut size = bytes.len();
+        if *self==X25519 {
+            status(unsafe { sys::EVP_PKEY_get_raw_private_key(handle.ptr(),bytes.as_mut_ptr(),&mut size) })?;
+            if size!=bytes.len() { return Err(Unspecified); }
+        } else {
+            let ec = NonNull::new(unsafe { sys::EVP_PKEY_get0_EC_KEY(handle.ptr()) }).ok_or(Unspecified)?;
+            let secret = unsafe { sys::EC_KEY_get0_private_key(ec.as_ptr()) };
+            if secret.is_null() { return Err(Unspecified); }
+            status(unsafe { sys::BN_bn2bin_padded(bytes.as_mut_ptr(),size,secret) })?;
+        }
+        Ok(bytes)
+    }
+}

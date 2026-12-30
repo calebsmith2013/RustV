@@ -1,0 +1,116 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Drive the same provider linked into the installed modules. No network,
+// process-wide default verifier or external trust store is involved.
+use rustls::{ClientConfig,ClientConnection,ServerConfig,ServerConnection,
+    HandshakeKind,NamedGroup,RootCertStore,SignatureAlgorithm,
+    crypto::aws_lc_rs::{self,ALL_CIPHER_SUITES,ALL_KX_GROUPS,Ticketer},
+    pki_types::PrivateKeyDer};
+use std::{io::{Read,Write},sync::Arc};
+
+// Force the receiver to see partial records, including handshake headers.
+macro_rules! transfer {
+    ($sender:ident,$receiver:ident) => {{
+        let mut records = Vec::new();
+        while $sender.wants_write() {
+            assert!($sender.write_tls(&mut records).unwrap()>0);
+        }
+        for mut part in records.chunks(131) {
+            while !part.is_empty() {
+                assert!($receiver.read_tls(&mut part).unwrap()>0);
+                $receiver.process_new_packets().unwrap();
+            }
+        }
+    }};
+}
+
+// Complete a new handshake, exchange multi-record data and then resume
+// the same session from a ticket with a fresh pair of connections.
+fn sessions(Arc<ClientConfig> client,Arc<ServerConfig> server,NamedGroup group) {
+    for round in 0..2 {
+        let name = "127.0.0.1".try_into().unwrap();
+        let mut c = ClientConnection::new(client.clone(),name).unwrap();
+        let mut s = ServerConnection::new(server.clone()).unwrap();
+        for _ in 0..8 {
+            transfer!(c,s);
+            transfer!(s,c);
+            if !c.is_handshaking() && !s.is_handshaking() && !c.wants_write() && !s.wants_write() { break; }
+        }
+        assert!(!s.is_handshaking() && !c.is_handshaking());
+        if round==0 {
+            assert_eq!(s.negotiated_key_exchange_group().unwrap().name(),group);
+        } else {
+            assert_eq!(s.handshake_kind(),Some(HandshakeKind::Resumed));
+        }
+        let data = vec![round as u8;16385];
+        let mut received = vec![0;data.len()];
+        c.writer().write_all(&data).unwrap();
+        transfer!(c,s);
+        s.reader().read_exact(&mut received).unwrap();
+        assert!(received==data);
+        s.writer().write_all(b"done").unwrap();
+        transfer!(s,c);
+        c.reader().read_exact(&mut received[..4]).unwrap();
+        assert_eq!(&received[..4],b"done");
+    }
+}
+
+// Select each compatible suite and group explicitly so another provider
+// or a successful fallback cannot satisfy this check.
+fn handshakes(&[u8] ca,&[u8] cert,&[u8] key,SignatureAlgorithm kind) -> usize {
+    let mut count = 0;
+    for suite in ALL_CIPHER_SUITES {
+        if !suite.usable_for_signature_algorithm(kind) { continue; }
+        for group in ALL_KX_GROUPS {
+            if suite.tls13().is_none() &&
+                !matches!(group.name(),NamedGroup::X25519|NamedGroup::secp256r1|NamedGroup::secp384r1) {
+                continue;
+            }
+            let mut provider = aws_lc_rs::default_provider();
+            provider.cipher_suites = vec![*suite];
+            provider.kx_groups = vec![*group];
+            let provider = Arc::new(provider);
+            let mut roots = RootCertStore::empty();
+            roots.add(ca.to_vec().into()).unwrap();
+            let client = ClientConfig::builder_with_provider(provider.clone())
+                .with_protocol_versions(&[suite.version()]).unwrap()
+                .with_root_certificates(roots).with_no_client_auth();
+            let mut server = ServerConfig::builder_with_provider(provider)
+                .with_protocol_versions(&[suite.version()]).unwrap()
+                .with_no_client_auth().with_single_cert(vec![cert.to_vec().into()],
+                    PrivateKeyDer::try_from(key.to_vec()).unwrap()).unwrap();
+            server.ticketer = Ticketer::new().unwrap();
+            sessions(Arc::new(client),Arc::new(server),group.name());
+            count+=2;
+        }
+    }
+    count
+}
+
+// Reuse each HPKE context with new nonce positions.
+fn hpke() {
+    let suites = aws_lc_rs::hpke::ALL_SUPPORTED_SUITES;
+    assert_eq!(suites.len(),12);
+    for suite in suites {
+        let (public,private) = suite.generate_key_pair().unwrap();
+        let (enc,mut sealer) = suite.setup_sealer(b"test",&public).unwrap();
+        let mut opener = suite.setup_opener(&enc,b"test",&private).unwrap();
+        for length in [0,1,15,16,63,64,257,16384] {
+            let input = vec![0x61;length];
+            let packet = sealer.seal(b"associated",&input).unwrap();
+            assert!(opener.open(b"associated",&packet).unwrap()==input);
+        }
+    }
+}
+
+// The peer helper creates a local CA and independent RSA and ECDSA identities.
+fn main() {
+    let ca = std::fs::read("ca.der").unwrap();
+    for (prefix,kind) in [("rsa",SignatureAlgorithm::RSA),("ec",SignatureAlgorithm::ECDSA)] {
+        let cert = std::fs::read(format!("{prefix}.der")).unwrap();
+        let key = std::fs::read(format!("{prefix}-key.der")).unwrap();
+        assert_eq!(handshakes(&ca,&cert,&key,kind),66);
+    }
+    hpke();
+    println!("132 TLS handshakes and 12 HPKE suites passed");
+}

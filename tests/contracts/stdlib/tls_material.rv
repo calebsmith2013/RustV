@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Check lengths at every digest and block boundary.
+fn test_tls_material() -> result<unit> {
+    trials(|n| {
+        let width = 32+16*(draw(n,0)%3);
+        let bits = 8*width;
+        let limit = width*255;
+        test.equal(_tls_hash_width(bits),width);
+        test.equal(_tls_hash_width(bits+1),0);
+        test.equal(_tls_exact(true,width,width),true);
+        test.equal(_tls_exact(false,width,width),false);
+        test.equal(_tls_exact(true,0,0),false);
+        test.equal(_tls_exact(true,width,width+1),false);
+        test.equal(_tls_expansion(bits,limit,limit),true);
+        test.equal(_tls_expansion(bits,limit+1,limit+1),false);
+        test.equal(_tls_expansion(bits,0,1),false);
+        test.equal(_tls_expansion(0,0,0),false);
+        test.equal(_tls_pss_salt(bits),some(width));
+        test.equal(_tls_pss_salt(0),none());
+        let size = draw(n,1)%501;
+        let total = size*3+3;
+        test.equal(_tls_parts(3,total,|i| size+i),some(total));
+        test.equal(_tls_parts(3,total-1,|i| size+i),none());
+        test.equal(_tls_parts(0,0,|i| i),some(0));
+        test.equal(_tls_parts(2,18446744073709551615,|i| 18446744073709551615-i),none());
+        test.equal(_tls_key_bytes(128,false,true),16);
+        test.equal(_tls_key_bytes(256,true,false),32);
+        test.equal(_tls_key_bytes(128,true,false),0);
+        test.equal(_tls_key_bytes(256,true,true),0);
+        test.equal(_tls_key_bytes(192,false,false),0);
+        test.equal(_tls_plaintext(16+size),some(size));
+        test.equal(_tls_plaintext(size%16),none());
+        test.equal(_tls_ticket_buffer(size,32,false),some(size+32));
+        test.equal(_tls_ticket_buffer(16,32,true),some(48));
+        test.equal(_tls_ticket_buffer(0,32,true),none());
+        test.equal(_tls_ticket_buffer(17,32,true),none());
+        test.equal(_tls_ticket_buffer(2147483615,32,false),some(2147483647));
+        test.equal(_tls_ticket_buffer(2147483616,32,false),none());
+        test.equal(_tls_ticket_buffer(1,2147483648,false),none());
+        ok(())
+    })
+}
+
+// The TLS engine negotiates a group before reading the peer's public data.
+fn test_tls_wire_lengths() -> result<unit> {
+    trials(|n| {
+        test.equal(_tls_kem_width(768,false),1184);
+        test.equal(_tls_kem_width(768,true),1088);
+        test.equal(_tls_kem_width(1024,n%2==0),1568);
+        test.equal(_tls_kem_width(0,false),0);
+        for (curve,width) in [(256,32),(384,48),(521,66)] {
+            test.equal(_tls_curve_bytes(curve),width);
+            test.equal(_tls_point(curve,width*2+1,4,false),true);
+            test.equal(_tls_point(curve,width*2,4,true),false);
+            test.equal(_tls_point(curve,width+1,2,true),true);
+            test.equal(_tls_point(curve,width+1,3,true),true);
+            test.equal(_tls_point(curve,width+1,3,false),false);
+            test.equal(_tls_point(curve,width+1,1,true),false);
+        }
+        test.equal(_tls_point(25519,32,n%256,false),true);
+        test.equal(_tls_point(25519,33,4,true),false);
+        test.equal(_tls_point(0,1,4,true),false);
+        let bits = 2048+draw(n,1)%6145;
+        test.equal(_tls_rsa_bytes(bits,2048),some((bits+7)/8));
+        test.equal(_tls_rsa_bytes(3072,3072),some(384));
+        test.equal(_tls_rsa_bytes(8193,3072),none());
+        test.equal(_tls_rsa_bytes(3071,3072),none());
+        test.equal(_tls_rsa_bytes(2048,0),none());
+        test.equal(_tls_rsa_bytes(2047,2048),none());
+        for (group,key,sig) in [(44,1312,2420),(65,1952,3309),(87,2592,4627),(25519,32,64),(0,0,0)] {
+            test.equal(_tls_signature_width(group,false),key);
+            test.equal(_tls_signature_width(group,true),sig);
+        }
+        ok(())
+    })
+}

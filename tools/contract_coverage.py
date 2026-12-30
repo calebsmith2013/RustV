@@ -101,6 +101,8 @@ STANDALONE_OUTPUTS = {"host_git_system.rs", "rustv_git.rs", "git_build.rs", "rus
                       "record_write_values.rs",
                       "serde.rs", "serde_derive.rs", "record_derive.rs",
                       "untrusted.rs", "input_cursor.rs", "zeroize.rs", "once_cell.rs", "subtle.rs",
+                      "tls_material.rs", *(stem + ".rs" for stem, path in docs_api.sdk_packages.PACKAGE_SUPPORT.items()
+                                           if path.startswith("stdlib/tls_provider/")),
                       "aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs",
                        "sqlite_build.rs", "rustv_sqlite_build.rs", "native_archive.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
@@ -144,6 +146,7 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
                   "tools/sqlite_build.rv", "tools/native_archive.rv", "tools/git_build.rv",
                   "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/", "stdlib/byte_input/", "stdlib/record_macros/", "stdlib/record_api/",
+                  "stdlib/tls_provider/",
                   "stdlib/shared_runtime/",
                   "stdlib/record_traits/", "tools/record_build.rv", "stdlib/pin_projections/", "stdlib/identifier/", "stdlib/async_macros/", "stdlib/async_bytes/", "stdlib/float_text/", "stdlib/json_host/", "stdlib/byte_matches/", "stdlib/integer_text/", "stdlib/pki_types/", "stdlib/secret_memory/", "stdlib/once_value/", "stdlib/tls_compare/",
                   # The test targets live beside their library. Count only

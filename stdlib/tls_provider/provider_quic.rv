@@ -1,0 +1,56 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Header protection is distinct from the packet AEAD. The provider
+// operates on the fixed sample specified by RFC 9001 section 5.4.
+use crate::{sys,Unspecified,Zeroizing};
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Algorithm(usize,bool);
+pub const AES_128: Algorithm = Algorithm(16,false);
+pub const AES_256: Algorithm = Algorithm(32,false);
+pub const CHACHA20: Algorithm = Algorithm(32,true);
+impl Algorithm {
+    // Number of bytes the TLS key schedule must provide.
+    pub fn key_len(&self) -> usize { self.0 }
+
+    // Each supported algorithm samples one block of the ciphertext.
+    pub fn sample_len(&self) -> usize { 16 }
+}
+
+pub struct HeaderProtectionKey(&'static Algorithm,Zeroizing<Vec<u8>>);
+impl HeaderProtectionKey {
+    // Validate the key before the fixed-width native operations.
+    pub fn new(&'static Algorithm alg,&[u8] bytes) -> Result<Self,Unspecified> {
+        if bytes.len()!=alg.key_len() { return Err(Unspecified); }
+        sys::init();
+        Ok(Self(alg,Zeroizing::new(bytes.to_vec())))
+    }
+
+    // The packet reader asks for its required sample size.
+    pub fn algorithm(&self) -> &'static Algorithm { self.0 }
+
+    // The input is always exactly 16 bytes. AWS-LC provides both operations.
+    pub fn new_mask(&self,&[u8] sample) -> Result<[u8;5],Unspecified> {
+        let block: &[u8;16] = sample.try_into().map_err(|_| Unspecified)?;
+        let mut mask = [0u8;5];
+        if self.0.1 {
+            let count = u32::from_le_bytes(block[..4].try_into().unwrap());
+            unsafe {
+                sys::CRYPTO_chacha_20(mask.as_mut_ptr(),[0u8;5].as_ptr(),mask.len(),
+                                     self.1.as_ptr(),block[4..].as_ptr(),count);
+            }
+        } else {
+            let mut output = Zeroizing::new([0;16]);
+            let mut key = std::mem::MaybeUninit::<sys::AES_KEY>::uninit();
+            let addr = key.as_mut_ptr();
+            unsafe {
+                let code = sys::AES_set_encrypt_key(self.1.as_ptr(),(self.1.len()*8) as u32,addr);
+                if code==0 { sys::AES_encrypt(block.as_ptr(),output.as_mut_ptr(),addr); }
+                sys::OPENSSL_cleanse(addr.cast(),std::mem::size_of::<sys::AES_KEY>());
+                if code!=0 { return Err(Unspecified); }
+            }
+            mask.copy_from_slice(&output[..5]);
+        }
+        Ok(mask)
+    }
+}

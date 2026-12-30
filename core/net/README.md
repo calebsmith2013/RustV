@@ -17,7 +17,7 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 ## Source files
 
-[`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
+[`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`tls_material.rv`](tls_material.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
 The [SDK adapter](../../stdlib/modules/net/net.rv) links the implementation to the native runtime.
 Both native SDKs include socket lifetimes and WebSockets. The full SDK
@@ -30,5 +30,5 @@ adds TLS from `net_tls.rv` and SQL Server's TDS framing from `net_tds.rv`.
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.net stdlib.net_lifetime stdlib.net_tds stdlib.tls_io stdlib.websocket --stage 2
+python3 tools/contracts.py stdlib.net stdlib.net_lifetime stdlib.net_tds stdlib.tls_io stdlib.tls_material stdlib.tls_provider stdlib.websocket --stage 2
 ```

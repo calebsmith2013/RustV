@@ -1,0 +1,97 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The contract runner builds these sources with its own probes, linking
+// the exact AWS-LC and memory-clearing libraries installed in the SDK.
+include!("aws-lc-rs.rs");
+include!("tls_records.rs");
+include!("tls_signers.rs");
+
+// Test that the same transcript can be continued on either side of a fork.
+fn material(&[u8] bytes,usize index) {
+    use rand::SecureRandom;
+    use hkdf::KeyType;
+    let rng = rand::SystemRandom::new();
+    let mut fresh = Zeroizing::new([0u8;32]);
+    rng.fill(&mut fresh[..]).unwrap();
+    rng.fill(&mut []).unwrap();
+    assert!(try_fips_mode().is_err());
+    assert_eq!(Unspecified.to_string(),"Unspecified");
+    assert_eq!(error::KeyRejected.to_string(),"KeyRejected");
+    let (hash,mac,kdf) = [
+        (&digest::SHA256,hmac::HMAC_SHA256,hkdf::HKDF_SHA256),
+        (&digest::SHA384,hmac::HMAC_SHA384,hkdf::HKDF_SHA384),
+        (&digest::SHA512,hmac::HMAC_SHA512,hkdf::HKDF_SHA512)
+    ][index%3];
+    let mut first = digest::Context::new(hash);
+    first.update(bytes);
+    let snapshot = first.clone().finish();
+    let mut second = digest::Context::new(hash);
+    for chunk in bytes.chunks(3) { second.update(chunk); }
+    assert_eq!(snapshot.as_ref(),second.finish().as_ref());
+    assert_eq!(first.finish().as_ref().len(),kdf.len());
+    let key = hmac::Key::generate(mac,&rng).unwrap();
+    assert_eq!(key.algorithm(),mac);
+    let tag = hmac::sign(&key,bytes);
+    hmac::verify(&key,bytes,tag.as_ref()).unwrap();
+    assert!(hmac::verify(&key,bytes,&tag.as_ref()[1..]).is_err());
+    let extracted = hkdf::Salt::new(kdf,bytes).extract(&fresh[..]);
+    let imported = hkdf::Prk::new_less_safe(kdf,hmac::sign(&hmac::Key::new(mac,bytes),&fresh[..]).as_ref());
+    let mut a = Zeroizing::new(vec![0;kdf.len()]);
+    let mut b = Zeroizing::new(vec![0;kdf.len()]);
+    extracted.expand(&[b"test",bytes],kdf).unwrap().fill(&mut a).unwrap();
+    imported.expand(&[&[b"test".as_slice(),bytes].concat()],kdf).unwrap().fill(&mut b).unwrap();
+    assert!(a[..]==b[..]);
+    assert!(imported.expand(&[],kdf).unwrap().fill(&mut b[1..]).is_err());
+    assert!(tls_prf::Secret::new(hash,&[]).is_err());
+    let result = tls_prf::Secret::new(hash,&fresh[..]).unwrap().derive(b"label",bytes,48).unwrap();
+    assert_eq!(result.as_ref().len(),48);
+}
+
+// Exchange a typed share and reuse the serialized private key as HPKE does.
+fn exchange(usize index) {
+    use agreement::*;
+    use encoding::{AsBigEndian,EcPrivateKeyBin,Curve25519SeedBin};
+    let rng = rand::SystemRandom::new();
+    let group = [&X25519,&ECDH_P256,&ECDH_P384,&ECDH_P521][index%4];
+    let key = PrivateKey::generate(group).unwrap();
+    let mine = key.compute_public_key().unwrap();
+    let reloaded = if group==&X25519 {
+        let bytes:Curve25519SeedBin<'_> = key.as_be_bytes().unwrap();
+        PrivateKey::from_private_key(group,bytes.as_ref()).unwrap()
+    } else {
+        let bytes:EcPrivateKeyBin<'_> = key.as_be_bytes().unwrap();
+        PrivateKey::from_private_key(group,bytes.as_ref()).unwrap()
+    };
+    assert_eq!(reloaded.compute_public_key().unwrap().as_ref(),mine.as_ref());
+    let other = EphemeralPrivateKey::generate(group,&rng).unwrap();
+    let theirs = other.compute_public_key().unwrap();
+    let remote = UnparsedPublicKey::new(group,theirs.as_ref());
+    assert_eq!(*remote.bytes(),theirs.as_ref());
+    let local = UnparsedPublicKey::new(group,mine.as_ref());
+    let matching = agree(&reloaded,remote,(),|x| {
+        agree_ephemeral(other,&local,(),|y| Ok(x==y))
+    });
+    assert_eq!(matching,Ok(true));
+    let short = UnparsedPublicKey::new(group,&mine.as_ref()[1..]);
+    assert!(agree(&key,short,(),|_| Ok(())).is_err());
+    let kind = if index%2==0 { &kem::ML_KEM_768 } else { &kem::ML_KEM_1024 };
+    let private = kem::DecapsulationKey::generate(kind).unwrap();
+    let wire = private.encapsulation_key().unwrap().key_bytes().unwrap();
+    assert!(kem::EncapsulationKey::new(kind,&wire.as_ref()[1..]).is_err());
+    let public = kem::EncapsulationKey::new(kind,wire.as_ref()).unwrap();
+    let (reply,a) = public.encapsulate().unwrap();
+    assert!(private.decapsulate((&reply.as_ref()[1..]).into()).is_err());
+    let b = private.decapsulate(reply.as_ref().into()).unwrap();
+    assert!(a.as_ref()==b.as_ref());
+}
+
+// Keep the expensive key creation separate from input-dependent verification.
+pub async fn rv_provider_trial(int n) -> result<(),text> {
+    let index = n as usize;
+    let bytes:Vec<u8> = (0..index%503).map(|i| (i^index) as u8).collect();
+    material(&bytes,index);
+    exchange(index);
+    records(&bytes,index);
+    signatures(&bytes,index);
+    ok(())
+}

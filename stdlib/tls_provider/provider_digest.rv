@@ -1,0 +1,105 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{policy,sys,Zeroizing};
+use std::ptr::{null_mut,NonNull};
+
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+pub struct Algorithm(pub(crate) u16);
+pub const SHA256: Algorithm = Algorithm(256);
+pub const SHA384: Algorithm = Algorithm(384);
+pub const SHA512: Algorithm = Algorithm(512);
+pub const SHA256_OUTPUT_LEN: usize = 32;
+pub const SHA384_OUTPUT_LEN: usize = 48;
+pub const SHA512_OUTPUT_LEN: usize = 64;
+pub(crate) const CAPACITY: usize = sys::EVP_MAX_MD_SIZE as usize;
+
+impl Algorithm {
+    // RustV determines the exact requested output width.
+    pub fn output_len(&self) -> usize { policy::rv__tls_hash_width(self.0 as u64) as usize }
+
+    // These constant descriptors are shared by the provider for its lifetime.
+    pub(crate) fn native(&self) -> *const sys::EVP_MD {
+        unsafe {
+            match *self {
+                SHA256 => sys::EVP_sha256(),
+                SHA384 => sys::EVP_sha384(),
+                SHA512 => sys::EVP_sha512(),
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
+pub struct Digest {
+    pub(crate) bytes: Zeroizing<[u8;CAPACITY]>,
+    pub(crate) len: usize,
+}
+impl AsRef<[u8]> for Digest {
+    // Return only the bytes written by a successful finalization.
+    fn as_ref(&self) -> &[u8] { &self.bytes[..self.len] }
+}
+impl Digest {
+    // EVP and HMAC both accept an EVP_MAX_MD_SIZE output.
+    pub(crate) fn new(&Algorithm alg) -> Self {
+        Self { bytes:Zeroizing::new([0;CAPACITY]),len:alg.output_len() }
+    }
+
+    // Refuse a truncated digest instead of passing it to a later handshake step.
+    pub(crate) fn checked(self,i32 code,u32 size) -> Self {
+        assert!(policy::rv__tls_exact(code==1,self.len as u64,size as u64),"provider digest length");
+        self
+    }
+}
+
+pub struct Context(NonNull<sys::EVP_MD_CTX>,&'static Algorithm);
+// Each handle is uniquely owned. Updates take &mut and snapshots only
+// read the source. Cloning always creates an independent provider context.
+unsafe impl Send for Context {}
+unsafe impl Sync for Context {}
+
+impl Context {
+    // Allocate an initialized empty object before any fallible provider work.
+    fn empty(&'static Algorithm alg) -> Self {
+        sys::init();
+        Self(NonNull::new(unsafe { sys::EVP_MD_CTX_new() }).expect("provider digest context"),alg)
+    }
+
+    // Start the chosen transcript hash with no custom engine.
+    pub fn new(&'static Algorithm alg) -> Self {
+        let ctx = Self::empty(alg);
+        assert_eq!(unsafe { sys::EVP_DigestInit_ex(ctx.0.as_ptr(),alg.native(),null_mut()) },1);
+        ctx
+    }
+
+    // The provider consumes this entire input during the call.
+    pub fn update(&mut self,&[u8] bytes) {
+        if !bytes.is_empty() {
+            assert_eq!(unsafe { sys::EVP_DigestUpdate(self.0.as_ptr(),bytes.as_ptr().cast(),bytes.len()) },1);
+        }
+    }
+
+    // Consume the handle, even if the finalization fails.
+    pub fn finish(self) -> Digest {
+        let mut output = Digest::new(self.1);
+        let mut size = 0;
+        let code = unsafe { sys::EVP_DigestFinal_ex(self.0.as_ptr(),output.bytes.as_mut_ptr(),&mut size) };
+        output.checked(code,size)
+    }
+}
+impl Clone for Context {
+    // Fork a transcript into disjoint provider allocations.
+    fn clone(&self) -> Self {
+        let copy = Self::empty(self.1);
+        assert_eq!(unsafe { sys::EVP_MD_CTX_copy_ex(copy.0.as_ptr(),self.0.as_ptr()) },1);
+        copy
+    }
+}
+impl Drop for Context {
+    // Release exactly one provider allocation, including partial initialization.
+    fn drop(&mut self) {
+        unsafe {
+            sys::EVP_MD_CTX_cleanse(self.0.as_ptr());
+            sys::EVP_MD_CTX_free(self.0.as_ptr());
+        }
+    }
+}

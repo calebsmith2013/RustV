@@ -298,6 +298,13 @@ def source_inputs():
                 prefix = [ROOT / "core/system/native_tools.rv"] if name == "aws_lc_build" else []
                 assert sources == [*prefix, ROOT / f"core/system/{name}.rv"]
                 assert options == ("emit-sync", "--inline")
+            if name == "tls_material":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/net/tls_material.rv"]
+            if name == "aws-lc-rs" or name.startswith("provider_"):
+                assert options == ("project", "lower")
+                stem = "lib" if name == "aws-lc-rs" else name
+                assert sources == [ROOT / f"stdlib/tls_provider/{stem}.rv"]
             if name in ("aws-lc-sys", "aws-lc-sys_build"):
                 assert options == ("project", "lower")
                 assert sources == [ROOT / ("tools/aws_lc_build.rv" if name.endswith("_build")
@@ -378,6 +385,8 @@ def source_inputs():
                 "shared_runtime", "shared_task", "shared_budget", "shared_time", "shared_sync",
                 "shared_io", "shared_fs", "shared_select"} <= generated
         assert {"rustv_git", "git_build", "rustv_git_build"} <= generated
+        assert {"tls_material", "aws-lc-rs", "provider_digest", "provider_agreement", "provider_signature"} <= generated
+        assert {p.stem for p in (ROOT / "stdlib/tls_provider").glob("provider_*.rv")} <= generated
         assert {"aws-lc-sys", "aws-lc-sys_build", "aws_lc_build", "aws_lc_errors"} <= generated
         required = native | {Path(output).stem for output in support.split()}
         storage = ROOT / "ports/gitbox/storage"

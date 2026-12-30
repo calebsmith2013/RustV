@@ -58,6 +58,7 @@ FLOAT_TEXT = "stdlib.float_text"
 BYTE_MATCHES = "stdlib.byte_matches"
 INTEGER_TEXT = "stdlib.integer_text"
 ONCE_VALUE = "stdlib.once_value"
+TLS_PROVIDER = "stdlib.tls_provider"
 TLS_COMPARE = "stdlib.tls_compare"
 SECRET_MEMORY = "stdlib.secret_memory"
 PKI = "stdlib.pki_types"
@@ -142,6 +143,7 @@ DEVICES = {
     BYTE_MATCHES: "byte_matches_device",
     INTEGER_TEXT: "integer_text_device",
     ONCE_VALUE: "once_value_device",
+    TLS_PROVIDER: "tls_provider_device",
     TLS_COMPARE: "tls_compare_device",
     SECRET_MEMORY: "secret_memory_device",
     PKI: "pki_device",
@@ -201,6 +203,7 @@ HOST = {
     BYTE_MATCHES: "tests/contracts/byte_matches_fixture.rv",
     INTEGER_TEXT: "tests/contracts/integer_text_fixture.rv",
     ONCE_VALUE: "tests/contracts/once_value_fixture.rv",
+    TLS_PROVIDER: "tests/contracts/tls_provider_fixture.rv",
     TLS_COMPARE: "tests/contracts/tls_compare_fixture.rv",
     SECRET_MEMORY: "tests/contracts/secret_memory_fixture.rv",
     PKI: "tests/contracts/pki_fixture.rv",
@@ -326,6 +329,8 @@ SOURCES = {
     BYTE_MATCHES: {"memchr.rs": "stdlib/byte_matches/lib.rv"},
     INTEGER_TEXT: {"itoa.rs": "stdlib/integer_text/lib.rv"},
     ONCE_VALUE: {"once_cell.rs": "stdlib/once_value/lib.rv"},
+    TLS_PROVIDER: {stem + ".rs": path for stem, path in contract_coverage.docs_api.sdk_packages.PACKAGE_SUPPORT.items()
+                   if path.startswith("stdlib/tls_provider/")},
     TLS_COMPARE: {"subtle.rs": "stdlib/tls_compare/lib.rv"},
     SECRET_MEMORY: {"zeroize.rs": "stdlib/secret_memory/lib.rv"},
     PKI: {"rustls-pki-types.rs": "stdlib/pki_types/lib.rv",
@@ -408,6 +413,8 @@ def files(name):
             paths.update((PROVIDER_IO, "core/net/trust_paths.rv"))
         if name == SYSTEM_SQLITE:
             paths.add(SQLITE_DRIVER)
+        if name == TLS_PROVIDER:
+            paths.update(("core/net/tls_material.rv", "tests/contracts/tls_records.rv", "tests/contracts/tls_signers.rv"))
         if name == AWS_LC:
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
@@ -635,6 +642,11 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["RUSTV_CORE_DIR"] = str(work)
         (work / "socket_io.rs").write_text(lower(PROVIDER_IO), encoding="utf-8")
         run(driver, "emit-sync", "--inline", root / "core/net/trust_paths.rv", "-o", "trust_paths.rs")
+    if name == TLS_PROVIDER:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", "--inline", root / "core/net/tls_material.rv", "-o", "tls_material.rs")
+        for unit in ("tls_records", "tls_signers"):
+            (work / f"{unit}.rs").write_text(lower(f"tests/contracts/{unit}.rv"), encoding="utf-8")
     if name == AWS_LC:
         # Use the installed SDK's prefixed symbols and the same error projection.
         child["RUSTV_CORE_DIR"] = child["OUT_DIR"] = str(work)
@@ -1133,9 +1145,9 @@ def build(work, root, driver, suite, timeout, env, measured):
             features.extend(("--cfg", 'feature="full"', *flags))
         if name == PLATFORM:
             features.extend(("--extern", f"rustls={dependency(sdk, 'rustls')}"))
-        if name in (AWS_LC, PKI, TLS_COMPARE):
+        if name in (AWS_LC, PKI, TLS_COMPARE, TLS_PROVIDER):
             features.extend(("--extern", f"aws_lc_sys={dependency(sdk, 'aws_lc_sys')}"))
-        if name == PKI:
+        if name in (PKI, TLS_PROVIDER):
             features.extend(("--extern", f"zeroize={dependency(sdk, 'zeroize')}"))
         if name == SYSTEM_SQLITE:
             from ctypes.util import find_library

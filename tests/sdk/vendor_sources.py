@@ -233,7 +233,8 @@ with tempfile.TemporaryDirectory() as td:
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)
-    assert "aws-lc-rs" in resolved
+    assert "aws-lc-rs" not in resolved
+    assert not (ROOT / "stdlib/vendor/aws-lc-rs-1.20.0.crate").exists()
     assert resolved.isdisjoint({"aws-lc-sys", "dunce", "cmake", "jobserver", "pkg-config", "r-efi"})
     assert resolved.isdisjoint({"rustix", "errno", "linux-raw-sys"})
     # Check the exact root data shared by the bundled TLS clients.
@@ -379,7 +380,9 @@ with tempfile.TemporaryDirectory() as td:
         assert Path(hosted["manifest_path"]) == ROOT / "stdlib/shared_runtime/Cargo.toml"
         assert "aws-lc-rs" not in dependencies["direct"]
         assert {"itoa", "serde", "serde_json"}.isdisjoint(dependencies["direct"])
-        assert "aws-lc-rs" in dependencies["resolved"]
+        assert "aws-lc-rs" not in dependencies["resolved"]
+        provider, = (p for p in graph["packages"] if p["name"] == "aws-lc-rs")
+        assert Path(provider["manifest_path"]) == ROOT / "stdlib/tls_provider/Cargo.toml"
         packages = {p["name"] for p in graph["packages"]}
         assert packages.isdisjoint(verifier), target
         sources = {Path(p["manifest_path"]).parent for p in graph["packages"] if p["source"]}

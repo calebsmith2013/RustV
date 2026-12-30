@@ -1,0 +1,96 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{digest,keys::Key,policy,status,sys,Unspecified};
+use std::ptr::{null,null_mut,NonNull};
+
+// Each EVP signing or verification operation owns a fresh digest context.
+// Dropping the context also releases the key context set by the init call.
+struct Message(NonNull<sys::EVP_MD_CTX>);
+impl Drop for Message {
+    // Release an initialized or partially initialized operation.
+    fn drop(&mut self) { unsafe { sys::EVP_MD_CTX_free(self.0.as_ptr()); } }
+}
+impl Message {
+    // Check allocation before passing the pointer to AWS-LC.
+    fn new() -> Result<Self,Unspecified> {
+        Ok(Self(NonNull::new(unsafe { sys::EVP_MD_CTX_new() }).ok_or(Unspecified)?))
+    }
+}
+
+#[derive(Debug,Clone,Copy)]
+pub(super) enum Operation {
+    Direct,
+    Ecdsa(digest::Algorithm),
+    Rsa(digest::Algorithm,bool),
+}
+
+impl Operation {
+    // Ed25519 and ML-DSA sign the original message without an external digest.
+    fn digest(&self) -> *const sys::EVP_MD {
+        match self {
+            Self::Direct => null(),
+            Self::Ecdsa(alg) | Self::Rsa(alg,_) => alg.native(),
+        }
+    }
+
+    // The provider accepts these parameters only after DigestSignInit or
+    // DigestVerifyInit. The TLS PSS profile requires both digests to agree.
+    fn setup(&self,NonNull<sys::EVP_PKEY_CTX> ctx) -> Result<(),Unspecified> {
+        let Self::Rsa(alg,pss) = self else { return Ok(()); };
+        let padding = if *pss { sys::RSA_PKCS1_PSS_PADDING } else { sys::RSA_PKCS1_PADDING };
+        status(unsafe { sys::EVP_PKEY_CTX_set_rsa_padding(ctx.as_ptr(),padding) })?;
+        if *pss {
+            let salt = policy::rv__tls_pss_salt(alg.0 as u64).ok_or(Unspecified)?;
+            status(unsafe { sys::EVP_PKEY_CTX_set_rsa_mgf1_md(ctx.as_ptr(),alg.native()) })?;
+            status(unsafe { sys::EVP_PKEY_CTX_set_rsa_pss_saltlen(ctx.as_ptr(),salt as i32) })?;
+        }
+        Ok(())
+    }
+
+    // Let AWS-LC compute the maximum length first. An ECDSA DER signature
+    // can be shorter than that bound. Fixed lengths are checked by callers.
+    pub(super) fn sign(&self,&Key key,&[u8] data) -> Result<Vec<u8>,Unspecified> {
+        let handle = key.lock()?;
+        let ctx = Message::new()?;
+        let mut inner = null_mut();
+        status(unsafe {
+            sys::EVP_DigestSignInit(ctx.0.as_ptr(),&mut inner,self.digest(),null_mut(),handle.ptr())
+        })?;
+        self.setup(NonNull::new(inner).ok_or(Unspecified)?)?;
+        let mut count = 0;
+        status(unsafe {
+            sys::EVP_DigestSign(ctx.0.as_ptr(),null_mut(),&mut count,data.as_ptr(),data.len())
+        })?;
+        if count==0 || count>u16::MAX as usize { return Err(Unspecified); }
+        let mut bytes = vec![0;count];
+        status(unsafe {
+            sys::EVP_DigestSign(ctx.0.as_ptr(),bytes.as_mut_ptr(),&mut count,data.as_ptr(),data.len())
+        })?;
+        if count==0 || count>bytes.len() { return Err(Unspecified); }
+        bytes.truncate(count);
+        Ok(bytes)
+    }
+
+    // Send both the original message and the complete signature to AWS-LC.
+    pub(super) fn verify(&self,&Key key,&[u8] data,&[u8] sig) -> Result<(),Unspecified> {
+        let handle = key.lock()?;
+        let ctx = Message::new()?;
+        let mut inner = null_mut();
+        status(unsafe {
+            sys::EVP_DigestVerifyInit(ctx.0.as_ptr(),&mut inner,self.digest(),null_mut(),handle.ptr())
+        })?;
+        self.setup(NonNull::new(inner).ok_or(Unspecified)?)?;
+        status(unsafe {
+            sys::EVP_DigestVerify(ctx.0.as_ptr(),sig.as_ptr(),sig.len(),data.as_ptr(),data.len())
+        })
+    }
+
+    // Only copy a complete fixed-width signature into a caller's buffer.
+    pub(super) fn write(&self,&Key key,&[u8] msg,&mut [u8] output,usize len) -> Result<usize,Unspecified> {
+        let dest = output.get_mut(..len).ok_or(Unspecified)?;
+        let signature = self.sign(key,msg)?;
+        if signature.len()!=len { return Err(Unspecified); }
+        dest.copy_from_slice(&signature);
+        Ok(len)
+    }
+}

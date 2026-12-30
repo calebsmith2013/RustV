@@ -143,6 +143,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/local_listener.rs build/local_listener-stage2.rs
 	build/rustv2 emit-sync --inline $(TLS_IO_SOURCES) -o build/tls-io-stage2.rs
 	cmp build/tls_io.rs build/tls-io-stage2.rs
+	build/rustv2 emit-sync --inline core/net/tls_material.rv -o build/tls_material-stage2.rs
+	cmp build/tls_material.rs build/tls_material-stage2.rs
 	build/rustv2 project lower stdlib/modules/shared_modules.rv >build/shared_modules-stage2.rs
 	cmp build/shared_modules.rs build/shared_modules-stage2.rs
 	@set -eu; for part in $(JSON_BINDINGS); do \

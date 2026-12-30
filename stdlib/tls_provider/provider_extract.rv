@@ -1,0 +1,76 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{digest,flatten,hmac,policy,status,sys,Unspecified,Zeroizing};
+
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+pub struct Algorithm(hmac::Algorithm);
+pub const HKDF_SHA256: Algorithm = Algorithm(hmac::HMAC_SHA256);
+pub const HKDF_SHA384: Algorithm = Algorithm(hmac::HMAC_SHA384);
+pub const HKDF_SHA512: Algorithm = Algorithm(hmac::HMAC_SHA512);
+
+pub trait KeyType {
+    // Public output length negotiated with the consumer.
+    fn len(&self) -> usize;
+}
+impl KeyType for Algorithm {
+    // A digest-sized block is used for handshake secrets.
+    fn len(&self) -> usize { self.0.digest_algorithm().output_len() }
+}
+
+pub struct Salt(Algorithm,Zeroizing<Vec<u8>>);
+pub struct Prk(Algorithm,Zeroizing<Vec<u8>>);
+pub struct Okm<'a,L> {
+    prk: &'a Prk,
+    fragments: &'a [&'a [u8]],
+    count: usize,
+    requested: L,
+}
+
+impl Salt {
+    // A TLS salt can itself be a secret from a previous exchange.
+    pub fn new(Algorithm alg,&[u8] salt) -> Self { Self(alg,Zeroizing::new(salt.to_vec())) }
+
+    // Use the provider's extract operation with its full writable capacity.
+    pub fn extract(&self,&[u8] secret) -> Prk {
+        let mut size = 0;
+        let mut key = Zeroizing::new(vec![0;digest::CAPACITY]);
+        let digest = self.0.0.digest_algorithm();
+        let code = unsafe {
+            sys::HKDF_extract(key.as_mut_ptr(),&mut size,digest.native(),
+                secret.as_ptr(),secret.len(),self.1.as_ptr(),self.1.len())
+        };
+        assert!(policy::rv__tls_exact(code==1,digest.output_len() as u64,size as u64));
+        key.truncate(size);
+        Prk(self.0,key)
+    }
+}
+impl Prk {
+    // Import an already established pseudorandom key.
+    pub fn new_less_safe(Algorithm alg,&[u8] bytes) -> Self { Self(alg,Zeroizing::new(bytes.to_vec())) }
+
+    // Bind the fragment lifetimes and the length validated at this point.
+    pub fn expand<'a,L:KeyType>(&'a self,&'a [&'a [u8]] info,L requested) -> Result<Okm<'a,L>,Unspecified> {
+        let count = requested.len();
+        let bits = self.0.0.digest_algorithm().0 as u64;
+        if !policy::rv__tls_expansion(bits,count as u64,count as u64) { return Err(Unspecified); }
+        Ok(Okm { prk:self,fragments:info,count,requested })
+    }
+}
+impl<L:KeyType> Okm<'_,L> {
+    // Recheck both the destination and a possible stateful length object.
+    pub fn fill(self,&mut [u8] out) -> Result<(),Unspecified> {
+        let digest = self.prk.0.0.digest_algorithm();
+        if self.requested.len()!=self.count ||
+           !policy::rv__tls_expansion(digest.0 as u64,self.count as u64,out.len() as u64) {
+            return Err(Unspecified);
+        }
+        let parts = flatten(self.fragments)?;
+        let key = &self.prk.1;
+        let code = unsafe {
+            sys::HKDF_expand(out.as_mut_ptr(),out.len(),digest.native(),
+                key.as_ptr(),key.len(),parts.as_ptr(),parts.len())
+        };
+        if code!=1 { zeroize::zeroize_bytes(out); }
+        status(code)
+    }
+}

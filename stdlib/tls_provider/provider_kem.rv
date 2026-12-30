@@ -1,0 +1,101 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{error::KeyRejected,keys::Key,policy,status,sys,Unspecified,Zeroizing};
+use std::borrow::Cow;
+
+#[derive(Debug)]
+pub struct AlgorithmId(u64,i32);
+#[derive(Debug)]
+pub struct Algorithm<Id = AlgorithmId>(Id);
+
+pub const ML_KEM_768: Algorithm = Algorithm(AlgorithmId(768,sys::NID_MLKEM768));
+pub const ML_KEM_1024: Algorithm = Algorithm(AlgorithmId(1024,sys::NID_MLKEM1024));
+
+pub struct DecapsulationKey<Id:'static = AlgorithmId>(&'static Algorithm<Id>,Key);
+pub struct EncapsulationKey<Id:'static = AlgorithmId>(&'static Algorithm<Id>,Key);
+pub struct SharedSecret(Zeroizing<Vec<u8>>);
+pub struct Ciphertext<'a>(Cow<'a,[u8]>);
+pub struct PublicBytes(Vec<u8>);
+
+impl Algorithm {
+    // Compute the expected wire length only from the negotiated group.
+    fn width(&self,bool reply) -> usize { policy::rv__tls_kem_width(self.0.0,reply) as usize }
+}
+impl AsRef<[u8]> for PublicBytes {
+    // Public bytes can outlive the provider key.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl AsRef<[u8]> for SharedSecret {
+    // Borrow the shared secret without cloning the owned allocation.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl AsRef<[u8]> for Ciphertext<'_> {
+    // Read either the received bytes or the generated reply.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl<'a> From<&'a [u8]> for Ciphertext<'a> {
+    // Received data remains borrowed for the operation.
+    fn from(&'a [u8] bytes) -> Self { Self(Cow::Borrowed(bytes)) }
+}
+impl DecapsulationKey {
+    // Keep the private component inside the provider.
+    pub fn generate(&'static Algorithm alg) -> Result<Self,Unspecified> {
+        let key = Key::generate(sys::EVP_PKEY_KEM,|ctx| {
+            status(unsafe { sys::EVP_PKEY_CTX_kem_set_params(ctx.ptr(),alg.0.1) })
+        })?;
+        Ok(Self(alg,key))
+    }
+
+    // Only a public reference is needed by the peer.
+    pub fn encapsulation_key(&self) -> Result<EncapsulationKey,Unspecified> {
+        let bytes = self.1.raw_public(self.0.width(false))?;
+        EncapsulationKey::new(self.0,&bytes).map_err(|_| Unspecified)
+    }
+
+    // AWS-LC handles decapsulation, including its implicit rejection rules.
+    pub fn decapsulate(&self,Ciphertext<'_> reply) -> Result<SharedSecret,Unspecified> {
+        let wire = reply.as_ref();
+        if wire.len()!=self.0.width(true) { return Err(Unspecified); }
+        let key = self.1.lock()?;
+        let ctx = key.context()?;
+        let mut secret = Zeroizing::new(vec![0;32]);
+        let mut written = secret.len();
+        let code = unsafe {
+            sys::EVP_PKEY_decapsulate(ctx.ptr(),secret.as_mut_ptr(),&mut written,wire.as_ptr(),wire.len())
+        };
+        if !policy::rv__tls_exact(code==1,32,written as u64) { return Err(Unspecified); }
+        Ok(SharedSecret(secret))
+    }
+}
+impl EncapsulationKey {
+    // Parse a public key of exactly the negotiated width.
+    pub fn new(&'static Algorithm alg,&[u8] bytes) -> Result<Self,KeyRejected> {
+        if bytes.len()!=alg.width(false) { return Err(KeyRejected); }
+        sys::init();
+        let key = unsafe {
+            Key::take(sys::EVP_PKEY_kem_new_raw_public_key(alg.0.1,bytes.as_ptr(),bytes.len()))
+        }.map_err(|_| KeyRejected)?;
+        Ok(Self(alg,key))
+    }
+
+    // Serialize the public share for transmission to the peer.
+    pub fn key_bytes(&self) -> Result<PublicBytes,Unspecified> {
+        self.1.raw_public(self.0.width(false)).map(PublicBytes)
+    }
+
+    // The TLS engine transmits only the ciphertext. The second output is
+    // secret and must be cleared on both provider errors and normal drop.
+    pub fn encapsulate(&self) -> Result<(Ciphertext<'static>,SharedSecret),Unspecified> {
+        let key = self.1.lock()?;
+        let ctx = key.context()?;
+        let mut wire = vec![0;self.0.width(true)];
+        let mut size = wire.len();
+        let mut secret = Zeroizing::new(vec![0;32]);
+        let mut written = secret.len();
+        let code = unsafe {
+            sys::EVP_PKEY_encapsulate(ctx.ptr(),wire.as_mut_ptr(),&mut size,secret.as_mut_ptr(),&mut written)
+        };
+        if !policy::rv__tls_exact(code==1,32,written as u64) || size!=wire.len() { return Err(Unspecified); }
+        Ok((Ciphertext(Cow::Owned(wire)),SharedSecret(secret)))
+    }
+}

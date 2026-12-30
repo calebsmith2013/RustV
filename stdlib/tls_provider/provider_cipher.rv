@@ -1,0 +1,94 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Used only inside the TLS ticket implementation. The protocol verifies
+// the ticket MAC before calling its block decryption operation.
+use super::{iv::FixedLength,policy,rand::{SecureRandom,SystemRandom},status,sys,Unspecified,Zeroizing};
+use std::ptr::{NonNull,null_mut};
+
+pub const AES_128_KEY_LEN: usize = 16;
+pub const AES_256_KEY_LEN: usize = 32;
+pub const AES_CBC_IV_LEN: usize = 16;
+pub struct Algorithm(());
+pub const AES_256: Algorithm = Algorithm(());
+pub struct UnboundCipherKey(Zeroizing<[u8;AES_256_KEY_LEN]>);
+pub struct PaddedBlockEncryptingKey(UnboundCipherKey);
+pub struct PaddedBlockDecryptingKey(UnboundCipherKey);
+pub enum DecryptionContext { Iv128(FixedLength<AES_CBC_IV_LEN>) }
+
+impl<'a> TryFrom<&'a DecryptionContext> for &'a [u8] {
+    type Error = Unspecified;
+    // A ticket includes the initialization vector alongside the encrypted data.
+    fn try_from(&'a DecryptionContext value) -> Result<Self,Self::Error> {
+        let DecryptionContext::Iv128(iv) = value;
+        Ok(iv.as_ref())
+    }
+}
+
+struct Cipher(NonNull<sys::EVP_CIPHER_CTX>);
+impl Drop for Cipher {
+    // The provider owns its round keys and any buffered plaintext.
+    fn drop(&mut self) { unsafe { sys::EVP_CIPHER_CTX_free(self.0.as_ptr()) } }
+}
+
+impl UnboundCipherKey {
+    // Import a full-width AES-256 ticket key into wipeable storage.
+    pub fn new(&'static Algorithm _alg,&[u8] material) -> Result<Self,Unspecified> {
+        if material.len()!=AES_256_KEY_LEN { return Err(Unspecified); }
+        let mut key = Zeroizing::new([0;AES_256_KEY_LEN]);
+        key.copy_from_slice(material);
+        Ok(Self(key))
+    }
+
+    // The provider implements CBC and PKCS#7. No partial result enters
+    // the caller's buffer, including on a finalization error.
+    fn ticket(&self,&[u8] data,&[u8;AES_CBC_IV_LEN] iv,bool open)
+            -> Result<Zeroizing<Vec<u8>>,Unspecified> {
+        let block = sys::EVP_MAX_BLOCK_LENGTH as usize;
+        let size = policy::rv__tls_ticket_buffer(data.len() as u64,(2*block) as u64,open)
+            .ok_or(Unspecified)? as usize;
+        let mut out = Zeroizing::new(vec![0;size]);
+        let ctx = Cipher(NonNull::new(unsafe { sys::EVP_CIPHER_CTX_new() }).ok_or(Unspecified)?);
+        let handle = ctx.0.as_ptr();
+        let mut done = 0;
+        let mut extra = 0;
+        unsafe {
+            status(sys::EVP_CipherInit_ex(handle,sys::EVP_aes_256_cbc(),null_mut(),
+                self.0.as_ptr(),iv.as_ptr(),i32::from(!open)))?;
+            status(sys::EVP_CipherUpdate(handle,out.as_mut_ptr(),&mut done,data.as_ptr(),data.len() as i32))?;
+        }
+        let start = usize::try_from(done).map_err(|_| Unspecified)?;
+        if start>out.len()-block { return Err(Unspecified); }
+        status(unsafe { sys::EVP_CipherFinal_ex(handle,out[start..].as_mut_ptr(),&mut extra) })?;
+        if extra<0 || extra as usize>block { return Err(Unspecified); }
+        out.truncate(start+extra as usize);
+        Ok(out)
+    }
+}
+
+impl PaddedBlockEncryptingKey {
+    // Bind the freshly imported ticket key to the send direction.
+    pub fn cbc_pkcs7(UnboundCipherKey key) -> Result<Self,Unspecified> { Ok(Self(key)) }
+
+    // Generate a fresh IV for every ticket before invoking the provider.
+    pub fn encrypt(&self,&mut Vec<u8> input) -> Result<DecryptionContext,Unspecified> {
+        let mut iv = [0;AES_CBC_IV_LEN];
+        SystemRandom::new().fill(&mut iv)?;
+        let mut output = self.0.ticket(input,&iv,false)?;
+        std::mem::swap(input,&mut *output);
+        Ok(DecryptionContext::Iv128(FixedLength(iv)))
+    }
+}
+impl PaddedBlockDecryptingKey {
+    // Bind a distinct handle to the receive direction.
+    pub fn cbc_pkcs7(UnboundCipherKey key) -> Result<Self,Unspecified> { Ok(Self(key)) }
+
+    // Return the initialized plaintext prefix on success.
+    pub fn decrypt<'a>(&self,&'a mut [u8] data,DecryptionContext context)
+            -> Result<&'a [u8],Unspecified> {
+        let DecryptionContext::Iv128(iv) = context;
+        let output = self.0.ticket(data,&iv.0,true)?;
+        let dst = data.get_mut(..output.len()).ok_or(Unspecified)?;
+        dst.copy_from_slice(&output);
+        Ok(dst)
+    }
+}

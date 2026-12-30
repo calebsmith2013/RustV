@@ -1,0 +1,138 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Only the interfaces used by the SDK's TLS engine and certificate verifier.
+// All primitives, key objects and random generation belong to AWS-LC.
+use aws_lc_sys as sys;
+use error::Unspecified;
+use zeroize::Zeroizing;
+
+#[allow(nonstandard_style,unused)]
+#[forbid(unsafe_code)]
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/tls_material.rs"));
+}
+
+pub mod error {
+    #[derive(Debug,Clone,Copy)]
+    pub struct Unspecified;
+    #[derive(Debug,Clone,Copy)]
+    pub struct KeyRejected;
+
+    impl std::fmt::Display for Unspecified {
+        // Do not expose provider state or user data.
+        fn fmt(&self,&mut std::fmt::Formatter<'_> f) -> std::fmt::Result {
+            f.write_str("Unspecified")
+        }
+    }
+    impl std::error::Error for Unspecified {}
+    impl std::fmt::Display for KeyRejected {
+        // Parsing failures have a separate public type.
+        fn fmt(&self,&mut std::fmt::Formatter<'_> f) -> std::fmt::Result {
+            f.write_str("KeyRejected")
+        }
+    }
+    impl std::error::Error for KeyRejected {}
+}
+
+// AWS-LC uses one for success. Do not export provider-specific diagnostics.
+fn status(i32 value) -> Result<(),Unspecified> {
+    if value==1 { Ok(()) } else { Err(Unspecified) }
+}
+
+// Query the linked provider. The distributed SDK uses the mainline build.
+pub fn try_fips_mode() -> Result<(),Unspecified> {
+    status(unsafe { sys::FIPS_mode() })
+}
+
+// Avoid a fresh allocation for each fragment of the same TLS transcript.
+fn flatten(&[&[u8]] parts) -> Result<Zeroizing<Vec<u8>>,Unspecified> {
+    let width = policy::rv__tls_parts(parts.len() as u64,isize::MAX as u64,
+        |i| parts[i as usize].len() as u64).ok_or(Unspecified)?;
+    let mut joined = Zeroizing::new(Vec::new());
+    joined.try_reserve_exact(width as usize).map_err(|_| Unspecified)?;
+    for part in parts { joined.extend_from_slice(part); }
+    Ok(joined)
+}
+
+pub mod rand {
+    use super::{status,sys,Unspecified};
+
+    #[derive(Clone,Copy,Debug)]
+    pub struct SystemRandom(());
+
+    mod sealed {
+        pub trait Provider {}
+        impl Provider for super::SystemRandom {}
+    }
+    pub trait SecureRandom: sealed::Provider+Send+Sync {
+        // Fill the entire slice or fail.
+        fn fill(&self,&mut [u8] bytes) -> Result<(),Unspecified>;
+    }
+    impl SystemRandom {
+        // The provider owns its RNG and its initialization.
+        pub fn new() -> Self { sys::init(); Self(()) }
+    }
+    impl SecureRandom for SystemRandom {
+        // AWS-LC writes to the exclusively borrowed slice before returning.
+        fn fill(&self,&mut [u8] bytes) -> Result<(),Unspecified> {
+            if bytes.is_empty() { return Ok(()); }
+            status(unsafe { sys::RAND_bytes(bytes.as_mut_ptr(),bytes.len()) })
+        }
+    }
+}
+
+pub mod digest {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_digest.rs"));
+}
+pub mod hmac {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_mac.rs"));
+}
+pub mod hkdf {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_extract.rs"));
+}
+pub mod tls_prf {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_prf.rs"));
+}
+pub mod aead {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_aead.rs"));
+}
+
+pub mod iv {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_iv.rs"));
+}
+
+pub mod cipher {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_cipher.rs"));
+}
+
+mod keys {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_keys.rs"));
+}
+
+pub mod kem {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_kem.rs"));
+}
+
+mod curves {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_curves.rs"));
+}
+
+pub mod encoding {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_encoding.rs"));
+}
+
+pub mod agreement {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_agreement.rs"));
+}
+
+mod rsa_key {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_rsa.rs"));
+}
+
+mod signed {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_signed.rs"));
+}
+
+pub mod signature {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_signature.rs"));
+}

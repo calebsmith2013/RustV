@@ -1,0 +1,69 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{policy,status,sys,Unspecified};
+use std::ptr::{null_mut,NonNull};
+use std::sync::{Mutex,MutexGuard};
+
+pub(super) struct Key(Mutex<Handle>);
+pub(super) struct Handle(NonNull<sys::EVP_PKEY>);
+pub(super) struct Context(NonNull<sys::EVP_PKEY_CTX>);
+
+// An owned AWS-LC key has no thread affinity. Even operations using
+// non-const pointers are serialized for a key. Never share a context.
+unsafe impl Send for Handle {}
+
+impl Drop for Handle {
+    // Release the sole owned reference after the final borrow ends.
+    fn drop(&mut self) { unsafe { sys::EVP_PKEY_free(self.0.as_ptr()); } }
+}
+impl Drop for Context {
+    // Contexts own their provider-side references independently.
+    fn drop(&mut self) { unsafe { sys::EVP_PKEY_CTX_free(self.0.as_ptr()); } }
+}
+impl Handle {
+    // The borrowing scope holds the key lock through the operation.
+    pub(super) fn ptr(&self) -> *mut sys::EVP_PKEY { self.0.as_ptr() }
+
+    // The operation gets its own state even when the same key is reused.
+    pub(super) fn context(&self) -> Result<Context,Unspecified> {
+        let raw = unsafe { sys::EVP_PKEY_CTX_new(self.ptr(),null_mut()) };
+        NonNull::new(raw).map(Context).ok_or(Unspecified)
+    }
+}
+impl Context {
+    // Contexts never escape their operation.
+    pub(super) fn ptr(&self) -> *mut sys::EVP_PKEY_CTX { self.0.as_ptr() }
+}
+impl Key {
+    // Takes ownership of a new EVP_PKEY reference or reports a null result.
+    pub(super) unsafe fn take(*mut sys::EVP_PKEY raw) -> Result<Self,Unspecified> {
+        Ok(Self(Mutex::new(Handle(NonNull::new(raw).ok_or(Unspecified)?))))
+    }
+
+    // Keep all references to the key inside the guard's lifetime.
+    pub(super) fn lock(&self) -> Result<MutexGuard<'_,Handle>,Unspecified> {
+        self.0.lock().map_err(|_| Unspecified)
+    }
+
+    // Select any group parameters after initialization and before keygen.
+    pub(super) fn generate(i32 kind,impl FnOnce(&Context) -> Result<(),Unspecified> configure) -> Result<Self,Unspecified> {
+        sys::init();
+        let raw = unsafe { sys::EVP_PKEY_CTX_new_id(kind,null_mut()) };
+        let ctx = Context(NonNull::new(raw).ok_or(Unspecified)?);
+        status(unsafe { sys::EVP_PKEY_keygen_init(ctx.ptr()) })?;
+        configure(&ctx)?;
+        let mut generated = null_mut();
+        status(unsafe { sys::EVP_PKEY_keygen(ctx.ptr(),&mut generated) })?;
+        unsafe { Self::take(generated) }
+    }
+
+    // Only fixed-width public components use the raw encoding.
+    pub(super) fn raw_public(&self,usize width) -> Result<Vec<u8>,Unspecified> {
+        let key = self.lock()?;
+        let mut bytes = vec![0; width];
+        let mut written = width;
+        let code = unsafe { sys::EVP_PKEY_get_raw_public_key(key.ptr(),bytes.as_mut_ptr(),&mut written) };
+        if !policy::rv__tls_exact(code==1,width as u64,written as u64) { return Err(Unspecified); }
+        Ok(bytes)
+    }
+}

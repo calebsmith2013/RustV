@@ -1,0 +1,35 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{digest,status,sys,Unspecified,Zeroizing};
+
+pub type Algorithm = digest::Algorithm;
+pub const P_SHA256: Algorithm = digest::SHA256;
+pub const P_SHA384: Algorithm = digest::SHA384;
+pub const P_SHA512: Algorithm = digest::SHA512;
+pub struct Secret(&'static Algorithm,Zeroizing<Vec<u8>>);
+
+impl Secret {
+    // TLS 1.2 requires a nonempty input secret.
+    pub fn new(&'static Algorithm alg,&[u8] input) -> Result<Self,Unspecified> {
+        if input.is_empty() { return Err(Unspecified); }
+        Ok(Self(alg,Zeroizing::new(input.to_vec())))
+    }
+
+    // Hold all three inputs across the single provider call.
+    pub fn derive(self,&[u8] label,&[u8] seed,usize len) -> Result<Self,Unspecified> {
+        if len==0 { return Err(Unspecified); }
+        let mut output = Zeroizing::new(Vec::new());
+        output.try_reserve_exact(len).map_err(|_| Unspecified)?;
+        output.resize(len,0);
+        status(unsafe {
+            sys::CRYPTO_tls1_prf(self.0.native(),output.as_mut_ptr(),len,
+                self.1.as_ptr(),self.1.len(),label.as_ptr().cast(),label.len(),
+                seed.as_ptr(),seed.len(),std::ptr::null(),0)
+        })?;
+        Ok(Self(self.0,output))
+    }
+}
+impl AsRef<[u8]> for Secret {
+    // Borrow the result only while its wipeable storage is owned.
+    fn as_ref(&self) -> &[u8] { &self.1 }
+}

@@ -1,0 +1,89 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Ask the installed provider for temporary DER fixtures. No keys come
+// from disk or leave the test process. The fixed buffer is wiped on drop.
+fn export_test_key(&keys::Key key,bool traditional) -> Zeroizing<Vec<u8>> {
+    let guard = key.lock().unwrap();
+    let mut storage = Zeroizing::new(vec![0;16384]);
+    let mut raw = std::mem::MaybeUninit::<sys::CBB>::uninit();
+    let out = raw.as_mut_ptr();
+    unsafe {
+        assert_eq!(sys::CBB_init_fixed(out,storage.as_mut_ptr(),storage.len()),1);
+        let code = if !traditional {
+            sys::EVP_marshal_private_key(out,guard.ptr())
+        } else if sys::EVP_PKEY_id(guard.ptr())==sys::EVP_PKEY_RSA {
+            sys::RSA_marshal_private_key(out,sys::EVP_PKEY_get0_RSA(guard.ptr()))
+        } else {
+            assert_eq!(sys::EVP_PKEY_id(guard.ptr()),sys::EVP_PKEY_EC);
+            sys::EC_KEY_marshal_private_key(out,sys::EVP_PKEY_get0_EC_KEY(guard.ptr()),0)
+        };
+        assert_eq!(code,1);
+        assert_eq!(sys::CBB_flush(out),1);
+        storage.truncate(sys::CBB_len(out));
+        sys::CBB_cleanup(out);
+    }
+    storage
+}
+
+// Always test both the intended message and a different one.
+fn verify(&'static dyn signature::VerificationAlgorithm alg,&signature::PublicKey key,&[u8] data,&[u8] sig) {
+    let verifier = signature::UnparsedPublicKey::new(alg,key.as_ref());
+    verifier.verify(data,sig).unwrap();
+    let mut changed = data.to_vec();
+    changed.push(0);
+    assert!(verifier.verify(&changed,sig).is_err());
+    assert!(verifier.verify(data,&sig[1..]).is_err());
+}
+
+// Generate the RSA key once for the life of this test binary. All other
+// inputs, including the freshly signed message, depend on the trial.
+fn signatures(&[u8] data,usize index) {
+    use signature::*;
+    let rng = rand::SystemRandom::new();
+    static RSA:std::sync::OnceLock<RsaKeyPair> = std::sync::OnceLock::new();
+    let key = RSA.get_or_init(|| {
+        let key = keys::Key::generate(sys::EVP_PKEY_RSA,|ctx| {
+            status(unsafe { sys::EVP_PKEY_CTX_set_rsa_keygen_bits(ctx.ptr(),2048) })
+        }).unwrap();
+        let one = RsaKeyPair::from_der(&export_test_key(&key,true)).unwrap();
+        let two = RsaKeyPair::from_pkcs8(&export_test_key(&key,false)).unwrap();
+        assert_eq!(one.public_key().as_ref(),two.public_key().as_ref());
+        one
+    });
+    let mut buf = vec![0;key.public_modulus_len()];
+    let (rsa,expected) = [
+        (&RSA_PSS_SHA256,&RSA_PSS_2048_8192_SHA256),
+        (&RSA_PKCS1_SHA384,&RSA_PKCS1_2048_8192_SHA384),
+        (&RSA_PSS_SHA512,&RSA_PSS_2048_8192_SHA512)
+    ][index%3];
+    key.sign(rsa,&rng,data,&mut buf).unwrap();
+    verify(expected,key.public_key(),data,&buf);
+    let strong = UnparsedPublicKey::new(&RSA_PKCS1_3072_8192_SHA384,key.public_key());
+    assert!(strong.verify(data,&buf).is_err());
+    let (curve,alg) = [
+        (&curves::ECDH_P256,&ECDSA_P256_SHA256_ASN1_SIGNING),
+        (&curves::ECDH_P384,&ECDSA_P384_SHA384_ASN1_SIGNING),
+        (&curves::ECDH_P521,&ECDSA_P521_SHA512_ASN1_SIGNING)
+    ][index%3];
+    let key = curve.generate().unwrap();
+    let ec = EcdsaKeyPair::from_pkcs8(alg,&export_test_key(&key,false)).unwrap();
+    let sec = EcdsaKeyPair::from_private_key_der(alg,&export_test_key(&key,true)).unwrap();
+    assert_eq!(ec.public_key().as_ref(),sec.public_key().as_ref());
+    verify(alg,ec.public_key(),data,sec.sign(&rng,data).unwrap().as_ref());
+    let key = keys::Key::generate(sys::EVP_PKEY_ED25519,|_| Ok(())).unwrap();
+    let ed = Ed25519KeyPair::from_pkcs8_maybe_unchecked(&export_test_key(&key,false)).unwrap();
+    verify(&ED25519,ed.public_key(),data,ed.sign(data).as_ref());
+    let (kind,alg) = [
+        (sys::NID_MLDSA44,&ML_DSA_44_SIGNING),
+        (sys::NID_MLDSA65,&ML_DSA_65_SIGNING),
+        (sys::NID_MLDSA87,&ML_DSA_87_SIGNING)
+    ][index%3];
+    let key = keys::Key::generate(sys::EVP_PKEY_PQDSA,|ctx| {
+        status(unsafe { sys::EVP_PKEY_CTX_pqdsa_set_params(ctx.ptr(),kind) })
+    }).unwrap();
+    let ml = PqdsaKeyPair::from_pkcs8(alg,&export_test_key(&key,false)).unwrap();
+    let mut buf = vec![0;ml.algorithm().signature_len()];
+    assert_eq!(ml.sign(data,&mut buf).unwrap(),buf.len());
+    verify(alg,ml.public_key(),data,&buf);
+}

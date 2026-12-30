@@ -1,0 +1,92 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{digest,rand::SecureRandom,status,sys,Unspecified,Zeroizing};
+use std::ptr::{null_mut,NonNull};
+
+#[derive(Debug,Clone,Copy,Eq,PartialEq)]
+pub struct Algorithm(&'static digest::Algorithm);
+pub const HMAC_SHA256: Algorithm = Algorithm(&digest::SHA256);
+pub const HMAC_SHA384: Algorithm = Algorithm(&digest::SHA384);
+pub const HMAC_SHA512: Algorithm = Algorithm(&digest::SHA512);
+
+impl Algorithm {
+    // The transcript and its HMAC use the same digest descriptor.
+    pub fn digest_algorithm(&self) -> &'static digest::Algorithm { self.0 }
+}
+
+pub struct Key(Algorithm,Zeroizing<Vec<u8>>);
+impl Key {
+    // Take an owned, wipeable copy of the supplied secret.
+    pub fn new(Algorithm alg,&[u8] material) -> Self { Self(alg,Zeroizing::new(material.to_vec())) }
+
+    // Fill the final allocation directly with fresh key material.
+    pub fn generate(Algorithm alg,&dyn SecureRandom random) -> Result<Self,Unspecified> {
+        let mut material = Zeroizing::new(vec![0;alg.0.output_len()]);
+        random.fill(&mut material)?;
+        Ok(Self(alg,material))
+    }
+
+    // Query the algorithm without exposing key bytes.
+    pub fn algorithm(&self) -> Algorithm { self.0 }
+}
+
+pub type Tag = digest::Digest;
+pub struct Context(NonNull<sys::HMAC_CTX>,Algorithm);
+// No shared updates or cross-context aliasing of the provider state.
+unsafe impl Send for Context {}
+
+impl Context {
+    // AWS-LC copies the key during initialization, even for a zero-length key.
+    pub fn with_key(&Key key) -> Self {
+        sys::init();
+        let addr = NonNull::new(unsafe { sys::HMAC_CTX_new() }).expect("provider HMAC context");
+        let ctx = Self(addr,key.0);
+        let code = unsafe {
+            sys::HMAC_Init_ex(addr.as_ptr(),key.1.as_ptr().cast(),key.1.len(),key.0.0.native(),null_mut())
+        };
+        assert_eq!(code,1);
+        ctx
+    }
+
+    // Stream message fragments without joining or retaining them.
+    pub fn update(&mut self,&[u8] part) {
+        if !part.is_empty() {
+            assert_eq!(unsafe { sys::HMAC_Update(self.0.as_ptr(),part.as_ptr(),part.len()) },1);
+        }
+    }
+
+    // Return exactly one full tag.
+    pub fn sign(self) -> Tag {
+        let mut output = Tag::new(self.1.0);
+        let mut size = 0;
+        let code = unsafe { sys::HMAC_Final(self.0.as_ptr(),output.bytes.as_mut_ptr(),&mut size) };
+        output.checked(code,size)
+    }
+}
+impl Drop for Context {
+    // Clear provider key state on early exits too.
+    fn drop(&mut self) {
+        unsafe {
+            sys::HMAC_CTX_cleanse(self.0.as_ptr());
+            sys::HMAC_CTX_free(self.0.as_ptr());
+        }
+    }
+}
+
+// Authenticate one contiguous message.
+pub fn sign(&Key key,&[u8] message) -> Tag {
+    let mut ctx = Context::with_key(key);
+    ctx.update(message);
+    ctx.sign()
+}
+
+// Validate the public length before the provider's constant-time comparison.
+pub fn verify(&Key key,&[u8] message,&[u8] tag) -> Result<(),Unspecified> {
+    let expected = sign(key,message);
+    let bytes = expected.as_ref();
+    if tag.len()!=bytes.len() { return Err(Unspecified); }
+    let differs = unsafe {
+        sys::CRYPTO_memcmp(bytes.as_ptr().cast(),tag.as_ptr().cast(),bytes.len())
+    };
+    status(i32::from(differs==0))
+}

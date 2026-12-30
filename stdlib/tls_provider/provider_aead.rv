@@ -1,0 +1,215 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{policy,status,sys,Unspecified};
+use std::{ptr::{null,NonNull},sync::Mutex};
+
+pub const NONCE_LEN: usize = 12;
+const TAG_LEN: usize = 16;
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Algorithm(u16,bool);
+pub const AES_128_GCM: Algorithm = Algorithm(128,false);
+pub const AES_256_GCM: Algorithm = Algorithm(256,false);
+pub const CHACHA20_POLY1305: Algorithm = Algorithm(256,true);
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum TlsProtocolId { TLS12, TLS13 }
+pub struct Nonce([u8;NONCE_LEN]);
+impl AsRef<[u8;NONCE_LEN]> for Nonce {
+    // TLS 1.2 transmits the explicit suffix along with the record.
+    fn as_ref(&self) -> &[u8;NONCE_LEN] { &self.0 }
+}
+impl Nonce {
+    // The protocol caller owns the nonce sequence. Consume each value once.
+    pub fn assume_unique_for_key([u8;NONCE_LEN] bytes) -> Self { Self(bytes) }
+}
+pub struct Aad<A>(A);
+impl<A:AsRef<[u8]>> From<A> for Aad<A> {
+    // Retain the caller's additional authenticated data unchanged.
+    fn from(A bytes) -> Self { Self(bytes) }
+}
+pub struct Tag([u8;TAG_LEN]);
+impl AsRef<[u8]> for Tag {
+    // The SDK always uses the full authentication tag.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+
+impl Algorithm {
+    // Reject every key outside the negotiated width.
+    pub fn key_len(&self) -> usize { policy::rv__tls_key_bytes(self.0 as u64,self.1,false) as usize }
+
+    // The native descriptor is checked against this size at initialization.
+    pub fn tag_len(&self) -> usize { TAG_LEN }
+
+    // TLS descriptors enforce the provider's protocol-specific nonce rules.
+    fn native(&self,Option<TlsProtocolId> tls) -> Result<*const sys::EVP_AEAD,Unspecified> {
+        use TlsProtocolId::{TLS12,TLS13};
+        unsafe {
+            Ok(match (*self,tls) {
+                (AES_128_GCM,None) => sys::EVP_aead_aes_128_gcm(),
+                (AES_256_GCM,None) => sys::EVP_aead_aes_256_gcm(),
+                (CHACHA20_POLY1305,None) => sys::EVP_aead_chacha20_poly1305(),
+                (AES_128_GCM,Some(TLS12)) => sys::EVP_aead_aes_128_gcm_tls12(),
+                (AES_256_GCM,Some(TLS12)) => sys::EVP_aead_aes_256_gcm_tls12(),
+                (AES_128_GCM,Some(TLS13)) => sys::EVP_aead_aes_128_gcm_tls13(),
+                (AES_256_GCM,Some(TLS13)) => sys::EVP_aead_aes_256_gcm_tls13(),
+                _ => return Err(Unspecified),
+            })
+        }
+    }
+}
+
+// Some provider contexts are stateful. Keep one owner and serialize access,
+// including when the caller has shared the key across worker threads.
+struct Context(NonNull<sys::EVP_AEAD_CTX>);
+unsafe impl Send for Context {}
+impl Drop for Context {
+    // Paired with the provider's allocator for both forms of initialization.
+    fn drop(&mut self) { unsafe { sys::EVP_AEAD_CTX_free(self.0.as_ptr()) } }
+}
+
+pub struct UnboundKey(&'static Algorithm,Mutex<Context>);
+pub struct LessSafeKey(UnboundKey);
+pub struct TlsRecordOpeningKey(UnboundKey);
+pub struct TlsRecordSealingKey(UnboundKey);
+
+impl UnboundKey {
+    // A protocol-independent key for the negotiated general AEAD.
+    pub fn new(&'static Algorithm alg,&[u8] bytes) -> Result<Self,Unspecified> {
+        Self::load(alg,bytes,None)
+    }
+
+    // Allocate and initialize a provider key. Only the TLS descriptors
+    // require a direction and an explicitly zeroed provider allocation.
+    fn load(&'static Algorithm alg,&[u8] bytes,Option<(TlsProtocolId,bool)> record)
+            -> Result<Self,Unspecified> {
+        let width = policy::rv__tls_key_bytes(alg.0 as u64,alg.1,record.is_some()) as usize;
+        if width==0 || bytes.len()!=width { return Err(Unspecified); }
+        sys::init();
+        let descriptor = alg.native(record.map(|r| r.0))?;
+        let key = unsafe {
+            if descriptor.is_null() || sys::EVP_AEAD_key_length(descriptor)!=width ||
+               sys::EVP_AEAD_nonce_length(descriptor)!=NONCE_LEN ||
+               sys::EVP_AEAD_max_tag_len(descriptor)!=TAG_LEN { return Err(Unspecified); }
+            if let Some((_,seal)) = record {
+                let direction = if seal { sys::evp_aead_direction_t_evp_aead_seal }
+                    else { sys::evp_aead_direction_t_evp_aead_open };
+                let raw = sys::OPENSSL_malloc(std::mem::size_of::<sys::EVP_AEAD_CTX>()).cast();
+                let owned = Context(NonNull::new(raw).ok_or(Unspecified)?);
+                sys::EVP_AEAD_CTX_zero(raw);
+                status(sys::EVP_AEAD_CTX_init_with_direction(raw,descriptor,bytes.as_ptr(),
+                                                             width,TAG_LEN,direction))?;
+                owned
+            } else {
+                let raw = sys::EVP_AEAD_CTX_new(descriptor,bytes.as_ptr(),width,TAG_LEN);
+                Context(NonNull::new(raw).ok_or(Unspecified)?)
+            }
+        };
+        Ok(Self(alg,Mutex::new(key)))
+    }
+
+    // AWS-LC permits identical input and output pointers. The tag always
+    // uses a separate initialized allocation with its exact capacity.
+    fn seal(&self,Nonce nonce,&[u8] aad,&mut [u8] message) -> Result<Tag,Unspecified> {
+        let mut tag = [0;TAG_LEN];
+        let mut size = 0;
+        let len = message.len();
+        let data = message.as_mut_ptr();
+        let ctx = self.1.lock().map_err(|_| Unspecified)?;
+        let code = unsafe {
+            sys::EVP_AEAD_CTX_seal_scatter(ctx.0.as_ptr(),data,tag.as_mut_ptr(),&mut size,
+                TAG_LEN,nonce.0.as_ptr(),NONCE_LEN,data,len,null(),0,aad.as_ptr(),aad.len())
+        };
+        if !policy::rv__tls_exact(code==1,TAG_LEN as u64,size as u64) { return Err(Unspecified); }
+        Ok(Tag(tag))
+    }
+
+    // On authentication failure the caller receives no plaintext slice.
+    fn open<'a>(&self,Nonce nonce,&[u8] aad,&'a mut [u8] bytes) -> Result<&'a mut [u8],Unspecified> {
+        let len = bytes.len();
+        let count = policy::rv__tls_plaintext(len as u64).ok_or(Unspecified)?;
+        let mut size = 0;
+        let data = bytes.as_mut_ptr();
+        let ctx = self.1.lock().map_err(|_| Unspecified)?;
+        let code = unsafe {
+            sys::EVP_AEAD_CTX_open(ctx.0.as_ptr(),data,&mut size,len,nonce.0.as_ptr(),NONCE_LEN,
+                                   data,len,aad.as_ptr(),aad.len())
+        };
+        if code!=1 || size as u64!=count {
+            zeroize::zeroize_bytes(bytes);
+            return Err(Unspecified);
+        }
+        Ok(&mut bytes[..size])
+    }
+}
+impl LessSafeKey {
+    // The protocol caller supplies all nonces and authenticated data.
+    pub fn new(UnboundKey key) -> Self { Self(key) }
+}
+impl TlsRecordSealingKey {
+    // Create a send-only, version-specific record key.
+    pub fn new(&'static Algorithm alg,TlsProtocolId id,&[u8] bytes) -> Result<Self,Unspecified> {
+        Ok(Self(UnboundKey::load(alg,bytes,Some((id,true)))?))
+    }
+}
+impl TlsRecordOpeningKey {
+    // Create a receive-only, version-specific record key.
+    pub fn new(&'static Algorithm alg,TlsProtocolId id,&[u8] bytes) -> Result<Self,Unspecified> {
+        Ok(Self(UnboundKey::load(alg,bytes,Some((id,false)))?))
+    }
+}
+impl LessSafeKey {
+    // Retain the negotiated algorithm for length checks.
+    pub fn algorithm(&self) -> &'static Algorithm { self.0.0 }
+
+    // A successful borrow ends before the record can be reused.
+    pub fn open_in_place<'a,A:AsRef<[u8]>>(&self,Nonce nonce,Aad<A> aad,&'a mut [u8] bytes)
+            -> Result<&'a mut [u8],Unspecified> {
+        self.0.open(nonce,aad.0.as_ref(),bytes)
+    }
+
+    // The allocation belongs to the caller. Append only after sealing succeeds.
+    pub fn seal_in_place_append_tag<A:AsRef<[u8]>,B>(&self,Nonce nonce,Aad<A> aad,&mut B bytes)
+            -> Result<(),Unspecified> where B:AsMut<[u8]>+for<'a> Extend<&'a u8> {
+        let tag = self.0.seal(nonce,aad.0.as_ref(),bytes.as_mut())?;
+        bytes.extend(tag.as_ref());
+        Ok(())
+    }
+
+    // Permit callers with fixed storage to keep the tag separate.
+    pub fn seal_in_place_separate_tag<A:AsRef<[u8]>>(&self,Nonce nonce,Aad<A> aad,&mut [u8] bytes)
+            -> Result<Tag,Unspecified> {
+        self.0.seal(nonce,aad.0.as_ref(),bytes)
+    }
+}
+impl TlsRecordOpeningKey {
+    // Retain the negotiated algorithm for length checks.
+    pub fn algorithm(&self) -> &'static Algorithm { self.0.0 }
+
+    // A successful borrow ends before the record can be reused.
+    pub fn open_in_place<'a,A:AsRef<[u8]>>(&self,Nonce nonce,Aad<A> aad,&'a mut [u8] bytes)
+            -> Result<&'a mut [u8],Unspecified> {
+        self.0.open(nonce,aad.0.as_ref(),bytes)
+    }
+}
+impl TlsRecordSealingKey {
+    // Retain the negotiated algorithm for length checks.
+    pub fn algorithm(&self) -> &'static Algorithm { self.0.0 }
+
+    // The allocation belongs to the caller. Append only after sealing succeeds.
+    pub fn seal_in_place_append_tag<A:AsRef<[u8]>,B>(&mut self,Nonce nonce,Aad<A> aad,&mut B bytes)
+            -> Result<(),Unspecified> where B:AsMut<[u8]>+for<'a> Extend<&'a u8> {
+        let tag = self.0.seal(nonce,aad.0.as_ref(),bytes.as_mut())?;
+        bytes.extend(tag.as_ref());
+        Ok(())
+    }
+
+    // Permit callers with fixed storage to keep the tag separate.
+    pub fn seal_in_place_separate_tag<A:AsRef<[u8]>>(&mut self,Nonce nonce,Aad<A> aad,&mut [u8] bytes)
+            -> Result<Tag,Unspecified> {
+        self.0.seal(nonce,aad.0.as_ref(),bytes)
+    }
+}
+
+pub mod quic {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_quic.rs"));
+}

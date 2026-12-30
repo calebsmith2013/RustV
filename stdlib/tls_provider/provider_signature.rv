@@ -1,0 +1,264 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{curves::{Algorithm,ECDH_P256,ECDH_P384,ECDH_P521},
+    digest::{self,SHA256,SHA384,SHA512},error::KeyRejected,keys::Key,
+    policy,rand::SecureRandom,rsa_key,signed::Operation,status,sys,Unspecified};
+use std::fmt::Debug;
+use std::ptr::null_mut;
+
+#[derive(Debug,Clone,Copy)]
+pub struct EcdsaSigningAlgorithm(Algorithm,digest::Algorithm);
+#[derive(Debug,Clone,Copy)]
+pub struct PqdsaSigningAlgorithm(u64,i32);
+#[derive(Debug,Clone,Copy)]
+pub struct RsaScheme(digest::Algorithm,bool,u64);
+#[derive(Debug,Clone,Copy)]
+pub struct Ed25519;
+
+pub struct PublicKey(Vec<u8>);
+pub struct Signature(Vec<u8>);
+pub struct RsaKeyPair(Key,PublicKey,usize);
+pub struct EcdsaKeyPair(Key,PublicKey,Operation);
+pub struct Ed25519KeyPair(Key,PublicKey);
+pub struct PqdsaKeyPair(Key,PublicKey,&'static PqdsaSigningAlgorithm);
+
+pub trait KeyPair {
+    // Borrow the subjectPublicKey contents for the certificate check.
+    fn public_key(&self) -> &PublicKey;
+}
+impl AsRef<[u8]> for PublicKey {
+    // No enclosing SubjectPublicKeyInfo is needed.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl AsRef<[u8]> for Signature {
+    // Signatures always carry the actual output length.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+
+mod sealed {
+    pub trait Profile {}
+    impl Profile for super::Ed25519 {}
+    impl Profile for super::PqdsaSigningAlgorithm {}
+    impl Profile for super::EcdsaSigningAlgorithm {}
+    impl Profile for super::RsaScheme {}
+}
+pub trait VerificationAlgorithm: Debug+Send+Sync+sealed::Profile {
+    // The certificate verifier supplies the algorithm-specific public bytes.
+    fn verify_sig(&self,&[u8] public,&[u8] message,&[u8] signature) -> Result<(),Unspecified>;
+}
+
+pub trait RsaEncoding: Debug+Send+Sync+sealed::Profile {
+    // The signing key accepts only a built-in TLS encoding.
+    fn encoding(&self) -> &RsaScheme;
+}
+impl RsaEncoding for RsaScheme {
+    // One profile fixes the digest and padding together.
+    fn encoding(&self) -> &RsaScheme { self }
+}
+
+pub struct UnparsedPublicKey<B>(&'static dyn VerificationAlgorithm,B);
+impl<B:AsRef<[u8]>> UnparsedPublicKey<B> {
+    // Keep the selected signature scheme with its public data.
+    pub fn new(&'static dyn VerificationAlgorithm alg,B bytes) -> Self { Self(alg,bytes) }
+
+    // Verification parses the key against the selected algorithm.
+    pub fn verify(&self,&[u8] msg,&[u8] sig) -> Result<(),Unspecified> {
+        self.0.verify_sig(self.1.as_ref(),msg,sig)
+    }
+}
+
+// Require the entire PKCS#8 input to encode the selected private-key type.
+fn pkcs8(&[u8] der,i32 kind) -> Result<Key,Unspecified> {
+    sys::init();
+    let mut input = sys::CBS { data:der.as_ptr(),len:der.len() };
+    let key = unsafe { Key::take(sys::EVP_parse_private_key(&mut input)) }?;
+    if input.len!=0 || unsafe { sys::EVP_PKEY_id(key.lock()?.ptr()) }!=kind { return Err(Unspecified); }
+    Ok(key)
+}
+
+pub const ED25519: Ed25519 = Ed25519;
+pub const ECDSA_P256_SHA256_ASN1: EcdsaSigningAlgorithm = EcdsaSigningAlgorithm(ECDH_P256,SHA256);
+pub const ECDSA_P256_SHA384_ASN1: EcdsaSigningAlgorithm = EcdsaSigningAlgorithm(ECDH_P256,SHA384);
+pub const ECDSA_P256_SHA512_ASN1: EcdsaSigningAlgorithm = EcdsaSigningAlgorithm(ECDH_P256,SHA512);
+pub const ECDSA_P256_SHA256_ASN1_SIGNING: EcdsaSigningAlgorithm = ECDSA_P256_SHA256_ASN1;
+pub const ECDSA_P384_SHA256_ASN1: EcdsaSigningAlgorithm = EcdsaSigningAlgorithm(ECDH_P384,SHA256);
+pub const ECDSA_P384_SHA384_ASN1: EcdsaSigningAlgorithm = EcdsaSigningAlgorithm(ECDH_P384,SHA384);
+pub const ECDSA_P384_SHA512_ASN1: EcdsaSigningAlgorithm = EcdsaSigningAlgorithm(ECDH_P384,SHA512);
+pub const ECDSA_P384_SHA384_ASN1_SIGNING: EcdsaSigningAlgorithm = ECDSA_P384_SHA384_ASN1;
+pub const ECDSA_P521_SHA256_ASN1: EcdsaSigningAlgorithm = EcdsaSigningAlgorithm(ECDH_P521,SHA256);
+pub const ECDSA_P521_SHA384_ASN1: EcdsaSigningAlgorithm = EcdsaSigningAlgorithm(ECDH_P521,SHA384);
+pub const ECDSA_P521_SHA512_ASN1: EcdsaSigningAlgorithm = EcdsaSigningAlgorithm(ECDH_P521,SHA512);
+pub const ECDSA_P521_SHA512_ASN1_SIGNING: EcdsaSigningAlgorithm = ECDSA_P521_SHA512_ASN1;
+pub const ML_DSA_44: PqdsaSigningAlgorithm = PqdsaSigningAlgorithm(44,sys::NID_MLDSA44);
+pub const ML_DSA_44_SIGNING: PqdsaSigningAlgorithm = ML_DSA_44;
+pub const ML_DSA_65: PqdsaSigningAlgorithm = PqdsaSigningAlgorithm(65,sys::NID_MLDSA65);
+pub const ML_DSA_65_SIGNING: PqdsaSigningAlgorithm = ML_DSA_65;
+pub const ML_DSA_87: PqdsaSigningAlgorithm = PqdsaSigningAlgorithm(87,sys::NID_MLDSA87);
+pub const ML_DSA_87_SIGNING: PqdsaSigningAlgorithm = ML_DSA_87;
+pub const RSA_PKCS1_SHA256: RsaScheme = RsaScheme(SHA256,false,2048);
+pub const RSA_PKCS1_2048_8192_SHA256: RsaScheme = RSA_PKCS1_SHA256;
+pub const RSA_PKCS1_SHA384: RsaScheme = RsaScheme(SHA384,false,2048);
+pub const RSA_PKCS1_2048_8192_SHA384: RsaScheme = RSA_PKCS1_SHA384;
+pub const RSA_PKCS1_SHA512: RsaScheme = RsaScheme(SHA512,false,2048);
+pub const RSA_PKCS1_2048_8192_SHA512: RsaScheme = RSA_PKCS1_SHA512;
+pub const RSA_PSS_SHA256: RsaScheme = RsaScheme(SHA256,true,2048);
+pub const RSA_PSS_2048_8192_SHA256: RsaScheme = RSA_PSS_SHA256;
+pub const RSA_PSS_SHA384: RsaScheme = RsaScheme(SHA384,true,2048);
+pub const RSA_PSS_2048_8192_SHA384: RsaScheme = RSA_PSS_SHA384;
+pub const RSA_PSS_SHA512: RsaScheme = RsaScheme(SHA512,true,2048);
+pub const RSA_PSS_2048_8192_SHA512: RsaScheme = RSA_PSS_SHA512;
+pub const RSA_PKCS1_3072_8192_SHA384: RsaScheme = RsaScheme(SHA384,false,3072);
+
+impl KeyPair for RsaKeyPair {
+    // Only the serialized public component can leave the signer.
+    fn public_key(&self) -> &PublicKey { &self.1 }
+}
+impl KeyPair for EcdsaKeyPair {
+    // Only the serialized public component can leave the signer.
+    fn public_key(&self) -> &PublicKey { &self.1 }
+}
+impl KeyPair for Ed25519KeyPair {
+    // Only the serialized public component can leave the signer.
+    fn public_key(&self) -> &PublicKey { &self.1 }
+}
+impl KeyPair for PqdsaKeyPair {
+    // Only the serialized public component can leave the signer.
+    fn public_key(&self) -> &PublicKey { &self.1 }
+}
+
+impl VerificationAlgorithm for RsaScheme {
+    // PKCS#1 public keys are bounded by the exact verification profile.
+    fn verify_sig(&self,&[u8] public,&[u8] msg,&[u8] sig) -> Result<(),Unspecified> {
+        let key = rsa_key::parse(public,false)?;
+        if sig.len()!=rsa_key::width(&key,self.2)? { return Err(Unspecified); }
+        Operation::Rsa(self.0,self.1).verify(&key,msg,sig)
+    }
+}
+impl VerificationAlgorithm for EcdsaSigningAlgorithm {
+    // Certificates may contain a compressed or uncompressed public point.
+    fn verify_sig(&self,&[u8] public,&[u8] msg,&[u8] sig) -> Result<(),Unspecified> {
+        let key = self.0.peer(public,true)?;
+        Operation::Ecdsa(self.1).verify(&key,msg,sig)
+    }
+}
+impl VerificationAlgorithm for Ed25519 {
+    // The Ed25519 algorithm uses the original message and raw 32-byte key.
+    fn verify_sig(&self,&[u8] public,&[u8] msg,&[u8] sig) -> Result<(),Unspecified> {
+        if public.len()!=policy::rv__tls_signature_width(25519,false) as usize ||
+            sig.len()!=policy::rv__tls_signature_width(25519,true) as usize { return Err(Unspecified); }
+        sys::init();
+        let key = unsafe {
+            Key::take(sys::EVP_PKEY_new_raw_public_key(sys::EVP_PKEY_ED25519,null_mut(),public.as_ptr(),public.len()))
+        }?;
+        Operation::Direct.verify(&key,msg,sig)
+    }
+}
+impl VerificationAlgorithm for PqdsaSigningAlgorithm {
+    // Import only the negotiated ML-DSA parameter set.
+    fn verify_sig(&self,&[u8] public,&[u8] msg,&[u8] sig) -> Result<(),Unspecified> {
+        if public.len()!=self.public_key_len() || sig.len()!=self.signature_len() { return Err(Unspecified); }
+        sys::init();
+        let key = unsafe { Key::take(sys::EVP_PKEY_pqdsa_new_raw_public_key(self.1,public.as_ptr(),public.len())) }?;
+        Operation::Direct.verify(&key,msg,sig)
+    }
+}
+impl PqdsaSigningAlgorithm {
+    // ML-DSA signatures have fixed wire lengths.
+    pub fn signature_len(&self) -> usize { policy::rv__tls_signature_width(self.0,true) as usize }
+
+    // Public width for this parameter set.
+    pub fn public_key_len(&self) -> usize { policy::rv__tls_signature_width(self.0,false) as usize }
+}
+
+impl RsaKeyPair {
+    // Cache only the public encoding and the required output size.
+    fn checked(Key key) -> Result<Self,Unspecified> {
+        let width = rsa_key::width(&key,2048)?;
+        let bytes = rsa_key::public_bytes(&key)?;
+        Ok(Self(key,PublicKey(bytes),width))
+    }
+
+    // A traditional RSA private key uses PKCS#1.
+    pub fn from_der(&[u8] bytes) -> Result<Self,KeyRejected> {
+        rsa_key::parse(bytes,true).and_then(Self::checked).map_err(|_| KeyRejected)
+    }
+
+    // A PKCS#8 wrapper must identify an RSA key.
+    pub fn from_pkcs8(&[u8] bytes) -> Result<Self,KeyRejected> {
+        pkcs8(bytes,sys::EVP_PKEY_RSA).and_then(Self::checked).map_err(|_| KeyRejected)
+    }
+
+    // TLS allocates one modulus-sized output buffer.
+    pub fn public_modulus_len(&self) -> usize { self.2 }
+
+    // Use the padding and digest negotiated by the TLS engine.
+    pub fn sign(&self,&dyn RsaEncoding encoding,&dyn SecureRandom _rng,&[u8] msg,&mut [u8] out) -> Result<(),Unspecified> {
+        if out.len()!=self.2 { return Err(Unspecified); }
+        let scheme = encoding.encoding();
+        Operation::Rsa(scheme.0,scheme.1).write(&self.0,msg,out,self.2)?;
+        Ok(())
+    }
+}
+impl EcdsaKeyPair {
+    // Validate both components before selecting the signing group.
+    fn checked(&EcdsaSigningAlgorithm alg,Key key) -> Result<Self,Unspecified> {
+        let public = alg.0.public_bytes(&key)?;
+        {
+            let handle = key.lock()?;
+            let ctx = handle.context()?;
+            status(unsafe { sys::EVP_PKEY_check(ctx.ptr()) })?;
+        }
+        Ok(Self(key,PublicKey(public),Operation::Ecdsa(alg.1)))
+    }
+
+    // Require a PKCS#8 EC private key of the selected curve.
+    pub fn from_pkcs8(&EcdsaSigningAlgorithm alg,&[u8] bytes) -> Result<Self,KeyRejected> {
+        pkcs8(bytes,sys::EVP_PKEY_EC).and_then(|key| Self::checked(alg,key)).map_err(|_| KeyRejected)
+    }
+
+    // The separate SEC1 input can omit the curve if selected by the caller.
+    pub fn from_private_key_der(&EcdsaSigningAlgorithm alg,&[u8] bytes) -> Result<Self,KeyRejected> {
+        alg.0.sec1(bytes).and_then(|key| Self::checked(alg,key)).map_err(|_| KeyRejected)
+    }
+
+    // AWS-LC supplies fresh randomness and emits the complete ASN.1 value.
+    pub fn sign(&self,&dyn SecureRandom _rng,&[u8] msg) -> Result<Signature,Unspecified> {
+        self.2.sign(&self.0,msg).map(Signature)
+    }
+}
+impl Ed25519KeyPair {
+    // AWS-LC also checks a supplied public component in PKCS#8 v2.
+    pub fn from_pkcs8_maybe_unchecked(&[u8] bytes) -> Result<Self,KeyRejected> {
+        let key = pkcs8(bytes,sys::EVP_PKEY_ED25519).map_err(|_| KeyRejected)?;
+        let bits = unsafe { sys::EVP_PKEY_bits(key.lock().map_err(|_| KeyRejected)?.ptr()) };
+        if !(253..=256).contains(&bits) { return Err(KeyRejected); }
+        let width = policy::rv__tls_signature_width(25519,false) as usize;
+        let public = key.raw_public(width).map_err(|_| KeyRejected)?;
+        Ok(Self(key,PublicKey(public)))
+    }
+
+    // The TLS engine expects this signing interface to be infallible.
+    pub fn sign(&self,&[u8] msg) -> Signature {
+        let bytes = Operation::Direct.sign(&self.0,msg).expect("Ed25519 signing failed");
+        assert_eq!(bytes.len(),policy::rv__tls_signature_width(25519,true) as usize);
+        Signature(bytes)
+    }
+}
+impl PqdsaKeyPair {
+    // Check the algorithm as well as the exact encoded public length.
+    pub fn from_pkcs8(&'static PqdsaSigningAlgorithm alg,&[u8] bytes) -> Result<Self,KeyRejected> {
+        let key = pkcs8(bytes,sys::EVP_PKEY_PQDSA).map_err(|_| KeyRejected)?;
+        let kind = unsafe { sys::EVP_PKEY_pqdsa_get_type(key.lock().map_err(|_| KeyRejected)?.ptr()) };
+        if kind!=alg.1 { return Err(KeyRejected); }
+        let public = key.raw_public(alg.public_key_len()).map_err(|_| KeyRejected)?;
+        Ok(Self(key,PublicKey(public),alg))
+    }
+
+    // Expose the same descriptor that was checked during import.
+    pub fn algorithm(&self) -> &'static PqdsaSigningAlgorithm { self.2 }
+
+    // Return the number of bytes written, leaving unused capacity untouched.
+    pub fn sign(&self,&[u8] msg,&mut [u8] out) -> Result<usize,Unspecified> {
+        Operation::Direct.write(&self.0,msg,out,self.2.signature_len())
+    }
+}

@@ -1,0 +1,78 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+pub use super::curves::{Algorithm,ECDH_P256,ECDH_P384,ECDH_P521,X25519};
+use super::{error::KeyRejected,keys::Key,policy,rand::SecureRandom,status,sys,Unspecified,Zeroizing};
+
+pub struct PrivateKey(pub(super) &'static Algorithm,pub(super) Key);
+pub struct EphemeralPrivateKey(PrivateKey);
+pub struct PublicKey(Vec<u8>);
+pub struct UnparsedPublicKey<B>(&'static Algorithm,B);
+
+impl AsRef<[u8]> for PublicKey {
+    // The wire representation contains no secret material.
+    fn as_ref(&self) -> &[u8] { &self.0 }
+}
+impl<B:AsRef<[u8]>> UnparsedPublicKey<B> {
+    // Retain the expected group with the original bytes until agreement.
+    pub fn new(&'static Algorithm alg,B bytes) -> Self { Self(alg,bytes) }
+
+    // HPKE binds the exact peer encoding into the key schedule.
+    pub fn bytes(&self) -> &B { &self.1 }
+}
+impl PrivateKey {
+    // Generate a provider-owned private key for HPKE.
+    pub fn generate(&'static Algorithm alg) -> Result<Self,Unspecified> {
+        Ok(Self(alg,alg.generate()?))
+    }
+
+    // Only deterministic import for an explicitly supplied recipient key.
+    pub fn from_private_key(&'static Algorithm alg,&[u8] bytes) -> Result<Self,KeyRejected> {
+        Ok(Self(alg,alg.private(bytes).map_err(|_| KeyRejected)?))
+    }
+
+    // Export the public point or raw X25519 key.
+    pub fn compute_public_key(&self) -> Result<PublicKey,Unspecified> {
+        self.0.public_bytes(&self.1).map(PublicKey)
+    }
+
+    // Validate the peer key in the same group. Release both handles before
+    // invoking the caller, including when a callback performs another exchange.
+    fn shared(&self,&Algorithm group,&[u8] peer) -> Result<Zeroizing<Vec<u8>>,Unspecified> {
+        if self.0!=group { return Err(Unspecified); }
+        let other = group.peer(peer,false)?;
+        let mine = self.1.lock()?;
+        let remote = other.lock()?;
+        let ctx = mine.context()?;
+        status(unsafe { sys::EVP_PKEY_derive_init(ctx.ptr()) })?;
+        status(unsafe { sys::EVP_PKEY_derive_set_peer(ctx.ptr(),remote.ptr()) })?;
+        let mut output = Zeroizing::new(vec![0;group.width()]);
+        let mut written = output.len();
+        let code = unsafe { sys::EVP_PKEY_derive(ctx.ptr(),output.as_mut_ptr(),&mut written) };
+        if !policy::rv__tls_exact(code==1,output.len() as u64,written as u64) { return Err(Unspecified); }
+        Ok(output)
+    }
+}
+
+impl EphemeralPrivateKey {
+    // The provider's keygen API owns the random source.
+    pub fn generate(&'static Algorithm alg,&dyn SecureRandom _rng) -> Result<Self,Unspecified> {
+        PrivateKey::generate(alg).map(Self)
+    }
+
+    // Computing a share does not consume the one-use secret.
+    pub fn compute_public_key(&self) -> Result<PublicKey,Unspecified> { self.0.compute_public_key() }
+}
+
+// HPKE retains its recipient key and borrows the result only inside the KDF.
+pub fn agree<B:AsRef<[u8]>,R,E>(&PrivateKey key,UnparsedPublicKey<B> peer,E error,
+                                impl FnOnce(&[u8]) -> Result<R,E> kdf) -> Result<R,E> {
+    let value = key.shared(peer.0,peer.1.as_ref()).map_err(|_| error)?;
+    kdf(&value)
+}
+
+// A TLS key share consumes its private key even on failure.
+pub fn agree_ephemeral<B:AsRef<[u8]>,R,E>(EphemeralPrivateKey key,&UnparsedPublicKey<B> peer,E error,
+                                          impl FnOnce(&[u8]) -> Result<R,E> kdf) -> Result<R,E> {
+    let value = key.0.shared(peer.0,peer.1.as_ref()).map_err(|_| error)?;
+    kdf(&value)
+}

@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The native provider consumes caller-owned buffers. Validate sizes before
+// allocating them or publishing the result. Secret bytes stay with the host.
+
+// The SDK uses SHA-256, SHA-384 and SHA-512 for TLS and its signatures.
+fn _tls_hash_width(int bits) -> int {
+    match bits {
+        256 { 32 }
+        384 { 48 }
+        512 { 64 }
+        _ { 0 }
+    }
+}
+
+// A successful native call must have filled the entire expected result.
+fn _tls_exact(bool success, int expected, int actual) -> bool {
+    success && expected!=0 && expected==actual
+}
+
+// RFC 5869 section 2.3 bounds OKM at 255 digest blocks. The output
+// slice must also agree with the limit requested by the caller.
+fn _tls_expansion(int bits, int requested, int available) -> bool {
+    let width = _tls_hash_width(bits);
+    width!=0 && requested==available && requested<=255*width
+}
+
+// Check the total length of disjoint input pieces without adding beyond
+// the host's addressable limit. Empty pieces do not change the position.
+fn _tls_parts(int count, int limit, fn(int) -> int size) -> option<int> {
+    let mut total = 0;
+    for i in 0..count {
+        let amount = size(i);
+        if amount>limit-total { return none(); }
+        total+=amount;
+    }
+    some(total)
+}
+
+// The SDK negotiates full 16-byte tags. TLS record keys use the provider's
+// directional AES-GCM contexts. General AEAD keys also support ChaCha20.
+fn _tls_key_bytes(int bits, bool chacha, bool record) -> int {
+    if chacha && (record || bits!=256) { return 0; }
+    match bits {
+        128 { 16 }
+        256 { 32 }
+        _ { 0 }
+    }
+}
+
+// The authenticated output cannot contain the tag. A record consisting
+// solely of a tag is a valid representation of an empty plaintext.
+fn _tls_plaintext(int encrypted) -> option<int> {
+    if encrypted<16 { return none(); }
+    some(encrypted-16)
+}
+
+// A provider update accepts a signed length and can buffer a block.
+// Leave a second block free for finalization, including a full padding
+// block on exact multiples. Opening requires complete, nonempty blocks.
+fn _tls_ticket_buffer(int bytes_in, int room, bool opening) -> option<int> {
+    if opening && (bytes_in==0 || bytes_in%16!=0) { return none(); }
+    if room>2147483647 || bytes_in>2147483647-room { return none(); }
+    some(bytes_in+room)
+}
+
+// TLS negotiates two ML-KEM parameter sets. Shares sent in each direction
+// have different roles, even when their wire lengths happen to match.
+fn _tls_kem_width(int group, bool reply) -> int {
+    match group {
+        768 { if reply { 1088 } else { 1184 } }
+        1024 { 1568 }
+        _ { 0 }
+    }
+}
+
+// Fixed-width agreement inputs and output buffers for TLS and HPKE.
+fn _tls_curve_bytes(int curve) -> int {
+    match curve {
+        25519 { 32 }
+        256 { 32 }
+        384 { 48 }
+        521 { 66 }
+        _ { 0 }
+    }
+}
+
+// TLS and HPKE use raw X25519 or uncompressed points. A certificate
+// verification algorithm may also accept a compressed point.
+fn _tls_point(int curve, int length, int prefix, bool compressed) -> bool {
+    let width = _tls_curve_bytes(curve);
+    if width==0 { return false; }
+    if curve==25519 { return length==width; }
+    if prefix==4 { return length==2*width+1; }
+    compressed && (prefix==2 || prefix==3) && length==width+1
+}
+
+// RSA verification profiles may raise the minimum modulus width. Neither
+// signer nor verifier accepts keys above the SDK's common upper limit.
+fn _tls_rsa_bytes(int bits, int minimum) -> option<int> {
+    if minimum!=2048 && minimum!=3072 { return none(); }
+    if bits<minimum || bits>8192 { return none(); }
+    some((bits+7)/8)
+}
+
+// TLS 1.3 selects the digest length as the RSA-PSS salt length.
+fn _tls_pss_salt(int digest) -> option<int> {
+    let width = _tls_hash_width(digest);
+    if width==0 { return none(); }
+    some(width)
+}
+
+// Wire sizes identify the public component and the complete signature.
+// The provider checks the actual key type and validates the encoding.
+fn _tls_signature_width(int group, bool signature) -> int {
+    match group {
+        25519 { if signature { 64 } else { 32 } }
+        44 { if signature { 2420 } else { 1312 } }
+        65 { if signature { 3309 } else { 1952 } }
+        87 { if signature { 4627 } else { 2592 } }
+        _ { 0 }
+    }
+}

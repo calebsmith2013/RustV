@@ -1,0 +1,48 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{keys::Key,policy,status,sys,Unspecified};
+use std::ptr::{null_mut,NonNull};
+
+struct Rsa(NonNull<sys::RSA>);
+impl Drop for Rsa {
+    // Free the reference returned by the parser on every path.
+    fn drop(&mut self) { unsafe { sys::RSA_free(self.0.as_ptr()); } }
+}
+
+// Parse the PKCS#1 object from a TLS key file or certificate subjectPublicKey.
+pub(super) fn parse(&[u8] der,bool private) -> Result<Key,Unspecified> {
+    sys::init();
+    let mut input = sys::CBS { data:der.as_ptr(),len:der.len() };
+    let raw = unsafe {
+        if private { sys::RSA_parse_private_key(&mut input) }
+        else { sys::RSA_parse_public_key(&mut input) }
+    };
+    let rsa = Rsa(NonNull::new(raw).ok_or(Unspecified)?);
+    if input.len!=0 { return Err(Unspecified); }
+    let key = unsafe { Key::take(sys::EVP_PKEY_new()) }?;
+    status(unsafe { sys::EVP_PKEY_set1_RSA(key.lock()?.ptr(),rsa.0.as_ptr()) })?;
+    Ok(key)
+}
+
+// Apply the selected verification profile to the actual provider key.
+pub(super) fn width(&Key key,u64 minimum) -> Result<usize,Unspecified> {
+    let handle = key.lock()?;
+    let bits = unsafe { sys::EVP_PKEY_bits(handle.ptr()) };
+    let size = policy::rv__tls_rsa_bytes(bits as u64,minimum).ok_or(Unspecified)?;
+    Ok(size as usize)
+}
+
+// The caller supplies PKCS#1 DER as the public component in the SPKI.
+// The provider allocates the DER buffer and owns its allocator.
+pub(super) fn public_bytes(&Key key) -> Result<Vec<u8>,Unspecified> {
+    let handle = key.lock()?;
+    let rsa = NonNull::new(unsafe { sys::EVP_PKEY_get0_RSA(handle.ptr()) }).ok_or(Unspecified)?;
+    status(unsafe { sys::RSA_check_key(rsa.as_ptr()) })?;
+    let mut ptr = null_mut();
+    let mut len = 0;
+    status(unsafe { sys::RSA_public_key_to_bytes(&mut ptr,&mut len,rsa.as_ptr()) })?;
+    let ptr = NonNull::new(ptr).ok_or(Unspecified)?;
+    let result = unsafe { std::slice::from_raw_parts(ptr.as_ptr(),len) }.to_vec();
+    unsafe { sys::OPENSSL_free(ptr.as_ptr().cast()); }
+    Ok(result)
+}

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn provider_trial(int n) -> result<unit>;
+
+fn test_tls_provider() -> result<unit> {
+    trials(|n| {
+        test.equal(provider_trial(n),ok(()));
+        ok(())
+    })
+}
