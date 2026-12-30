@@ -104,6 +104,8 @@ fn editor_call_site(int end, fn(int) -> text word, fn(int) -> option<int> header
     while i>0 {
         i-=1;
         if let some(open) = header(i) {
+            // A partial callback must still move the scan backwards.
+            if open>=i { return none(); }
             i=open;
             continue;
         }
@@ -247,7 +249,9 @@ fn editor_result_source(int callee, int close, text steps, text signature,
         fn(int) -> text word, fn(int) -> option<int> header) -> option<(int,text)> {
     if close<=callee || word(close)!=")" { return none(); }
     let columns=text_split(signature,"\t");
-    let (ty,rest)=editor_sdk_output(list_first(columns)?,steps)?;
+    let output=option_unwrap_or(list_first(columns),"");
+    if output=="" { return none(); }
+    let (ty,rest)=editor_sdk_output(output,steps)?;
     let stop=if word(close-1)=="," { close-1 } else { close };
     let (source,path)=editor_argument_source(callee,stop,columns,ty,word,header)?;
     some((source,path+rest))

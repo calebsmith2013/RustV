@@ -86,6 +86,9 @@ fn test_editor_recent_members() -> result<unit> {
         test.equal(recent("hidden"),["hidden"]);
         test.equal(recent("HiDdEn"),["hidden"]);
         test.equal(recent("wrong"),list<text>());
+        test.equal(editor_recent_members(at,owner,"",|_| false,|i| words[i],|_| true,["beta"]),list<text>());
+        let mut stale=[("alpha","{\"n\":1}")];
+        test.equal(editor_completion_result("",["missing"],|| list_pop(stale)),"[{\"n\":1}]");
         let mut items=[("big","{\"n\":3}"),("beta","{\"n\":2}"),("alpha","{\"n\":1}")];
         test.equal(editor_completion_result("",["big","beta"],|| list_pop(items)),
             "[{\"sortText\":\"00\",\"n\":3},{\"sortText\":\"01\",\"n\":2},{\"n\":1}]");

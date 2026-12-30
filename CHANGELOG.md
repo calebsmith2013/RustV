@@ -554,7 +554,7 @@
 
 ### Fixed
 
-- The compiler can check the editor's call and field helpers independently again. Project and library field queries share the same walk over nested argument lists.
+- The compiler can check the editor's call and field helpers independently again. Project and library field queries share the same walk over nested argument lists. While a call is incomplete, the editor stops on inconsistent callback positions and ignores signatures with no result type.
 - The Windows installer retries the final rename of a verified SDK when Windows temporarily denies access or reports a file lock. It preserves an existing destination.
 - Lint warnings in [RustV Studio](docs/studio.md) now appear when the compiler reports files through a project directory symlink. Go to Definition in a form designer also works through a symlinked temporary folder.
 - Quick Open in [RustV Studio](docs/studio.md) now scrolls to the requested line when a long preview replaces a short one during rapid input.

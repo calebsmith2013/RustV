@@ -596,7 +596,7 @@ fn editor_branch_values(int start, int end, fn(int) -> text word) -> option<list
     let mut values=list<int>();
     let mut i=0;
     for _ in 0..4 {
-        if i>=size { return none(); }
+        if i>=size-1 { return none(); }
         let conditional=token(i)=="if";
         if conditional {
             let first=i+1;
@@ -697,7 +697,8 @@ fn editor_receiver(int index, int depth, text namespace, fn(int) -> text word,
     let (end,call) = editor_receiver_end(value,word,arguments)?;
     if call {
         if let some((parameters,types))=signature(end) {
-            let output=list_first(text_split(types,"\t"))?;
+            let output=option_unwrap_or(list_first(text_split(types,"\t")),"");
+            if output=="" { return none(); }
             if parameters!="" && word(end+1)==":" {
                 let (ty,rest)=editor_sdk_output(output,steps)?;
                 if editor_generic_slot(ty) {

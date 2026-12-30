@@ -112,6 +112,10 @@ fn test_editor_proposal_fix() -> result<unit> {
         test.equal(fix(plain,0,0,"ok",true),none::<text>());
         test.equal(fix(plain,0,3,"bad",true),none::<text>());
         test.equal(fix(DriverValue::Null,0,3,"ok",true),none::<text>());
+        let missing=|count| editor_proposal_fix(plain,"bad",10,count,
+            |_,col| col,|_| 0,|_| 3,|_,_| none(),|_,_| none(),|_,_| "{}",|_| true);
+        test.equal(missing(0),none::<text>());
+        test.equal(missing(1),none::<text>());
         ok(())
     })
 }

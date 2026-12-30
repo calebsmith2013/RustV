@@ -17,7 +17,64 @@ fn test_editor_match_arms() -> result<unit> {
         let why=if bad==source { "invalid enum pattern starting at `X`" } else { message };
         test.equal(editor_variant_fix(bad,0,why,word,|i| i,|i| i+1),none::<(text,int,int,text)>());
     }
-    ok(())
+    trials(|n| {
+        let field="Value"+int_text(n);
+        for words in [["if",".",field,"{"],["C",".","0",".",field,"{"]] {
+            test.equal(pattern_variant_spelling(0,|i| type_token(words,i)),none::<(text,int,int,bool)>());
+        }
+        let dotted=["C",".",field,"{"];
+        let PatternHead::Failure(why)=parse_pattern_head(dotted,0,0,false,false,false).form
+            else { return err("Dotted arm needs a path diagnostic."); };
+        test.expect(text_contains(why,"C::"+field) && !text_contains(why,"trailing comma"),"Only change the selector.");
+        let arg=int_text(n%1000);
+        let expr=["call","(",arg,",","(",arg,")",")",","];
+        test.equal(editor_arm_end(0,|i| type_token(expr,i)),some(8));
+        for token in ["0",")","=","",","] {
+            let body=[token,";"];
+            test.equal(editor_arm_end(0,|i| type_token(body,i)),none::<int>());
+        }
+        let compact=|parts: list<text>,raw: text| {
+            let mut offsets=[0];
+            let mut size=0;
+            for token in parts {
+                size+=utf8.byte_len(token);
+                push(offsets,size);
+            }
+            editor_variant_fix(raw,0,message,|i| type_token(parts,i),|i| offsets[i],|i| offsets[i+1])
+        };
+        let convert=|words| compact(words,text_join(words,""));
+        let block=["C",".",field,"{",arg,"}"];
+        test.equal(convert(block),some(("Use C::"+field,1,2,"::")));
+        test.equal(compact(block,"C:"+field+"{"+arg+"}"),none::<(text,int,int,text)>());
+        let item=["C",":",":",field,"=",">","f","(",arg,",","1",")","}"];
+        let body="C::"+field;
+        test.equal(convert(item),some(("Use RustV match arms for C",0,utf8.byte_len(text_join(item,""))-1,
+                   body+" { f("+arg+",1) } ")));
+        let path=["C",".","A","=",">",arg,"}"];
+        let spaced="C.A => "+arg+"\r\n}";
+        let next=utf8.byte_len(arg)+7;
+        let starts=[0,1,2,4,5,7,next+2];
+        let ends=[1,2,3,5,6,next,next+3];
+        test.equal(editor_variant_fix(spaced,0,message,|i| path[i],|i| starts[i],|i| ends[i]),
+                   some(("Use RustV match arms for C",0,next,"C::A { "+arg+" }")));
+        for bad in [["C","x"],["C",".","A","=",">","}"],["C",".","A","=",">",arg,",","x","}"],
+                    ["C",".","A","=",">",arg,",","X",".","A","=",">",arg,"}"]] {
+            test.equal(convert(bad),none::<(text,int,int,text)>());
+        }
+        test.equal(compact(path,"C:A=>"+arg+"}"),none::<(text,int,int,text)>());
+        test.equal(compact(path,"C.A=>"),none::<(text,int,int,text)>());
+        test.equal(compact(tokens,"C.A=>1 C.B=>2}"),none::<(text,int,int,text)>());
+        // A stale offset can overlap a preceding edit. Reject the entire fix.
+        let changed=[0,1,2,3,4,5,6,7,1,9,10,11,12,13];
+        test.equal(editor_variant_fix(source,0,message,word,|i| changed[i],|i| i+1),none::<(text,int,int,text)>());
+        let mut long=list<text>();
+        for _ in 0..33 {
+            for token in ["C",".","A","=",">",arg,","] { push(long,token); }
+        }
+        push(long,"}");
+        test.equal(convert(long),none::<(text,int,int,text)>());
+        ok(())
+    })
 }
 
 fn test_editor_suggestions() -> result<unit> {

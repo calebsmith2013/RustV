@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A partially edited receiver must not resolve through a different
+// declaration when a projection or an SDK argument remains incomplete.
+use std test;
+use std text as utf8;
+
+fn test_editor_partial_arguments() -> result<unit> {
+    trials(|n| {
+        let name="Widget"+int_text(n);
+        test.equal(editor_type_slot(name+")",0),none::<text>());
+        test.equal(editor_sdk_output("("+name+", int)",".0"),none::<(text,text)>());
+        test.equal(editor_sdk_output(name,".0:"),none::<(text,text)>());
+        test.equal(editor_sdk_output("("+name,".0:"),none::<(text,text)>());
+        test.equal(editor_sdk_output("task.Slot<>","@task.Slot:"),none::<(text,text)>());
+        test.equal(editor_callback_input("list<list<T>>","T"),some("[["));
+        for input in ["set<T>",".Cache<T>","demo.1<T>","result<T"] {
+            test.equal(editor_callback_input(input,"T"),none::<text>());
+        }
+        test.equal(editor_field_output("T",false,false,"["),none::<text>());
+        let token=|i| if i==0 { name } else { ")" };
+        test.equal(editor_argument_source(0,0,["T","T"],"T",token,|i| none()),none::<(int,text)>());
+        test.equal(editor_argument_source(0,1,["T","T"],"T",token,|i| none()),none::<(int,text)>());
+        let table=[name,"(","a",",","b",")"];
+        let word=|i| option_unwrap_or(list_get(table,i),"");
+        let output=|stop,steps,types| editor_result_source(0,stop,steps,types,word,|i| none());
+        test.equal(output(5,"",""),none::<(int,text)>());
+        test.equal(output(3,"","T\tT"),none::<(int,text)>());
+        test.equal(output(5,"","T\tT"),none::<(int,text)>());
+        test.equal(output(5,"[","int\tT\tT"),none::<(int,text)>());
+        test.equal(output(5,"?","result<T>\tint\tlist<T>"),some((4,"[")));
+        let mut many=[name,"("];
+        let mut types=["T"];
+        for i in 0..33 {
+            push(many,"x");
+            push(many,if i==32 { ")" } else { "," });
+            push(types,"T");
+        }
+        test.equal(editor_argument_source(0,list_len(many)-1,types,"T",
+                   |i| option_unwrap_or(list_get(many,i),""),|i| none()),none::<(int,text)>());
+        let args=[name,"(","|","x",";",name,"|"];
+        let bad=|i| option_unwrap_or(list_get(args,i),"");
+        test.equal(editor_callback_source(3,6,bad,|_| none(),|_| none()),none::<EditorCallback>());
+        test.equal(editor_callback_source(3,6,bad,|_| some(2),|_| none()),none::<EditorCallback>());
+        test.equal(editor_callback_source(2,3,token,|i| if i==3 { some(1) } else { none() },|_| none()),none::<EditorCallback>());
+        let label=[name,"(","label",":","|","v","|"];
+        test.equal(editor_callback_source(5,6,|i| label[i],|i| if i==6 { some(4) } else { none() },|_| none()),none::<EditorCallback>());
+        // Even a stale callback map must make progress towards the callee.
+        test.equal(editor_call_site(4,bad,|i| some(i+1)),none::<(int,int,int)>());
+        for signature in ["unit","unit\tint"] {
+            test.equal(editor_callback_source(3,4,bad,|i| if i==4 { some(2) } else { none() },|_| some(signature)),none::<EditorCallback>());
+        }
+        ok(())
+    })
+}
+
+fn test_editor_partial_projections() -> result<unit> {
+    trials(|n| {
+        let name="Item"+int_text(n);
+        test.equal(editor_layer("box","b"),true);
+        test.equal(editor_layer(name,"x"),false);
+        test.equal(editor_core_argument("unknown","["),none::<text>());
+        for body in [[name],["(",name,";"],["(",name,"]"]] {
+            test.equal(editor_tuple_part(0,0,|i| body[i]),none::<(int,int)>());
+        }
+        let trace=|body: list<text>,steps: text| editor_projection(list_len(body)-1,steps,
+            |i| option_unwrap_or(list_get(body,i),""),|_| false);
+        test.equal(trace([name],utf8.repeat("?",33)),none::<(int,text)>());
+        test.equal(trace([name,"[","f","(","x","..","y",")","]"],""),some((0,"[")));
+        test.equal(trace([name,"[","1",",","2","]"],""),none::<(int,text)>());
+        test.equal(trace(["[",name,")"],""),none::<(int,text)>());
+        test.equal(trace(["unbox","(",name,")"],""),some((3,"")));
+        let nested=["(","a",",","Item","<","T",")",")"];
+        test.equal(editor_projection(6,".1:",|i| nested[i],|i| false),none::<(int,text)>());
+        let map_type=["map","<",name,";"];
+        test.equal(editor_project_type(0,"v",|i| map_type[i]),(3,"v"));
+        let slot=|body| editor_type_argument(0,0,1,|i| option_unwrap_or(list_get(body,i),""));
+        test.equal(slot(["<","fn","(",")","-",">",name,">"]),some(1));
+        test.equal(slot(["<",">"]),none::<int>());
+        test.equal(slot(["<",name,"]"]),none::<int>());
+        test.equal(editor_type_argument(0,0,1,|i| if i==0 { "<" } else { name }),none::<int>());
+        test.equal(editor_explicit_type(0,"K,V","V",|_| name),none::<int>());
+        test.equal(editor_explicit_type(0,"K,V","T",|_| ":"),none::<int>());
+        test.equal(editor_handle_argument(0,"s.Row","@s.Row:",|_| name),none::<(int,text)>());
+        test.equal(editor_handle_argument(0,"s.Row","@s.Row:",|_| "."),none::<(int,text)>());
+        test.equal(editor_type_before(1,|_| ")"),none::<int>());
+        test.equal(editor_declared_type(EditorKey::Item("m",name),0,23,0,1,|_| name,
+                   |_,_| none(),|_| none(),"["),none::<EditorKey>());
+        ok(())
+    })
+}
+
+// Separators nested in adjacent tuple elements have no effect on the
+// index of a binding. Neither a partial tuple nor a loop index is a value.
+fn test_editor_partial_bindings() -> result<unit> {
+    trials(|n| {
+        let name="item"+int_text(n);
+        let pattern=|parts: list<text>,at: int| editor_tuple_pattern(at,at,list_len(parts),
+                   |i| option_unwrap_or(list_get(parts,i),""));
+        test.equal(pattern(["(","(","a",",","b",")",",",name,",","(","x",",","y",")",")"],7),some((0,14,1)));
+        for (parts,at) in [(["[",name,"]"],1),(["a",",",name,")"],2),(["(",name,",",";"],1),(["(",name,",","a"],1),
+                 (["(",name,")"],1),([";",",",name,")"],2),(["(",name,",","x","]"],1)] {
+            test.equal(pattern(parts,at),none::<(int,int,int)>());
+        }
+        for body in [["match","a",";"],[";",name,"{"],["f",name,"{"]] {
+            test.equal(editor_match_source(list_len(body),|i| body[i]),none::<int>());
+        }
+        let binding=|body: list<text>,at: int| editor_binding_source(at,list_len(body),
+            |i| option_unwrap_or(list_get(body,i),""));
+        test.equal(binding(["x",name,"in","a","{"],1),none::<(int,text)>());
+        for body in [["let","other","(",name,")","=","a","{"],["{","{","some","(",name,")","{"],
+                     ["let","ok","(",name,")",":","a"],["let","ok","(",name,")","=","a",";"]] {
+            test.equal(binding(body,if body[0]=="{" { 4 } else { 3 }),none::<(int,text)>());
+        }
+        for body in [["{"],["a","(" ,"{",")","{"],["a",")"],["a",";"],["a","}"],["a","..","b"]] {
+            let mut words=["for",name,"in"];
+            for item in body { push(words,item); }
+            test.equal(binding(words,1),none::<(int,text)>());
+        }
+        test.equal(binding(["for",name,"in","f","(","v","..=","w","&&","y",")","{"],1),some((10,"[")));
+        let mut deep=["let"];
+        for _ in 0..33 { push(deep,"some"); push(deep,"("); }
+        let at=list_len(deep);
+        push(deep,name);
+        for _ in 0..33 { push(deep,")"); }
+        for item in ["=","v","else","{"] { push(deep,item); }
+        test.equal(binding(deep,at),none::<(int,text)>());
+        ok(())
+    })
+}
+
+// A conditional receiver needs a result in every branch. Control flow
+// cannot select a type from whichever arm the cursor happens to follow.
+fn test_editor_partial_branches() -> result<unit> {
+    trials(|n| {
+        let name="item"+int_text(n);
+        let ends=|words: list<text>| editor_branch_values(0,list_len(words)-1,|i| words[i]);
+        test.equal(ends(["if","f","(",")","{",name,"[","0","]","}","else","{",name,"}"]),some([8,12]));
+        for words in [["if"],["if","a",";","}"],["if","{",name,"}"],["if","a","}"],
+                ["if","a","(","}"],["if","a","{",name,"]","}"],["if","a","{",name,"[","0",")","}"],
+                ["if","a","{",name,"+",name,"}","else","{",name,"}"],["if","a","{",name,"}","else","}"],
+                ["if","a","{",name,"}","else",name,"}"],["if","a","{",name,"}","else","{",name,"}","}"]] {
+            test.equal(ends(words),none::<list<int>>());
+        }
+        let mut chain=list<text>();
+        for _ in 0..4 {
+            for word in ["if","a","{",name,"}","else"] { push(chain,word); }
+        }
+        for word in ["{",name,"}"] { push(chain,word); }
+        test.equal(ends(chain),none::<list<int>>());
+        let follow=|tokens: list<text>,skip: int,depth: int| editor_binding_type(1,list_len(tokens),depth,
+            |i| tokens[i],|_| some(list_len(tokens)-1),|_,_| none(),
+            |i,d| if i==skip { none() } else { some(EditorKey::Item(tokens[i],int_text(d))) },|_,_| none());
+        let arms=["let","out","=","if","a","{",name,"}","else","if","b","{",name,"}","else","{",name,"}"];
+        test.equal(follow(arms,0,22),some(EditorKey::Item(name,"32")));
+        test.equal(follow(arms,0,23),none::<EditorKey>());
+        test.equal(follow(arms,6,1),none::<EditorKey>());
+        test.equal(follow(arms,12,1),none::<EditorKey>());
+        test.equal(follow(["let","out","=","if","a","{",name,"}"],0,1),none::<EditorKey>());
+        ok(())
+    })
+}
+
+// A signature's output, explicit types and argument projections refer
+// to different positions. Preserve any steps after a generic payload.
+fn test_editor_partial_calls() -> result<unit> {
+    trials(|n| {
+        let name="Type"+int_text(n);
+        let call=|words: list<text>,steps: text,params: text,signature: text| {
+            let word=|i| option_unwrap_or(list_get(words,i),"");
+            editor_receiver(list_len(words)-1,0,"module",word,|i| editor_arguments(i,word),
+                |_| none(),|_| false,|i,_,path| some(EditorKey::Item(word(i),path)),
+                |i,_,path| some(EditorKey::Item(int_text(i),path)),
+                |_,_,_,_,_| none(),|_,_,_,_,_| none(),|_| none(),|_| none(),|_,_,_| none(),
+                |_| false,|_| none(),|_| some((params,signature)),
+                |i,j,path,ty| editor_result_source(i,j,path,ty,word,|_| none()),|_,_| none(),steps)
+        };
+        let typed=["f",":",":","<",name,">","(",")"];
+        let plain=["f","(",")"];
+        test.equal(call(["f",">","(",")"],"","","bool"),none::<EditorKey>());
+        test.equal(call(plain,"","",""),none::<EditorKey>());
+        test.equal(call(typed,"?","T","result<T>"),some(EditorKey::Item(name,"")));
+        test.equal(call(typed,"?","K","result<T>"),none::<EditorKey>());
+        test.equal(call(typed,"?","T","int"),none::<EditorKey>());
+        test.equal(call(typed,"","T",name),some(EditorKey::Api(name)));
+        test.equal(call(plain,"?","","option<"+name+">"),some(EditorKey::Api(name)));
+        test.equal(call(plain,"[","","T"),none::<EditorKey>());
+        test.equal(call(["f","(","items",")"],"?[","T","option<T>\tlist<T>"),
+                   some(EditorKey::Item("2","[[")));
+        ok(())
+    })
+}
+
+fn test_editor_partial_fields() -> result<unit> {
+    trials(|n| {
+        let name="Type"+int_text(n);
+        let handle="task.Slot";
+        let field=|words: list<text>,steps: text,output: option<(text,bool)>| {
+            let word=|i| option_unwrap_or(list_get(words,i),"");
+            editor_receiver(list_len(words)-1,0,"module",word,|i| editor_arguments(i,word),
+                |_| none(),|_| false,|_,_,_| none(),
+                |i,_,path| if path=="" { some(EditorKey::Api(handle)) } else { some(EditorKey::Item(word(i),path)) },
+                |_,_,_,_,_| none(),|_,_,_,_,_| none(),|_| none(),|_| none(),|_,_,_| none(),
+                |_| false,|_| none(),|_| none(),|_,_,_,_| none(),
+                |owner,label| if owner==handle && label=="result" { output } else { none() },steps)
+        };
+        let words=["item",".","result"];
+        test.equal(field(["item",".","result","(",")"],"",some((name,true))),none::<EditorKey>());
+        test.equal(field(words,"",none()),none::<EditorKey>());
+        test.equal(field(words,"?[",some(("option<T>",true))),some(EditorKey::Item("item","@task.Slot:[")));
+        test.equal(field(words,"",some((name,true))),some(EditorKey::Api(name)));
+        test.equal(field(words,"[",some(("list<"+name+">",false))),some(EditorKey::Api(name)));
+        test.equal(field(words,"[",some((name,true))),none::<EditorKey>());
+        test.equal(field(words,"[",some((name,false))),none::<EditorKey>());
+        ok(())
+    })
+}
+
+fn test_editor_partial_origins() -> result<unit> {
+    trials(|n| {
+        let name="Type"+int_text(n);
+        let record=EditorCallback::Record("api."+name);
+        let argument=EditorCallback::Argument(3,"[");
+        let words=["for","x","in","items","{","x"];
+        let source=|local: bool,origin: option<EditorCallback>,steps: text|
+            editor_receiver(5,0,"module",|i| words[i],|_| none(),|_| none(),|_| false,|_,_,_| none(),
+                |i,_,path| some(EditorKey::Item(words[i],path)),|_,_,_,_,_| none(),|_,_,_,_,_| none(),
+                |_| some((1,local,some(name))),|_| none(),|_,_,_| none(),|_| false,
+                |_| origin,|_| none(),|_,_,_,_| none(),|_,_| none(),steps);
+        test.equal(source(true,none(),"["),none::<EditorKey>());
+        test.equal(source(false,some(record),""),some(EditorKey::Api("api."+name)));
+        test.equal(source(false,some(record),"["),none::<EditorKey>());
+        test.equal(source(false,some(argument),"?"),some(EditorKey::Item("items","[?")));
+        test.equal(source(false,none(),"?"),some(EditorKey::Item("items","[?")));
+        let bare=["fn",name,",","other","{",name];
+        test.equal(editor_receiver(5,0,"module",|i| bare[i],|_| none(),|_| none(),|_| false,
+            |_,_,_| none(),|_,_,_| none(),|_,_,_,_,_| none(),|_,_,_,_,_| none(),
+            |_| some((1,false,none::<text>())),|_| none(),|i,_,path| some(EditorKey::Item(bare[i],path)),
+            |_| false,|_| none(),|_| none(),|_,_,_,_| none(),|_,_| none(),"["),
+            some(EditorKey::Item(name,"[")));
+        let tokens=["outer","(","inner","(",")",")","|","row","|","row"];
+        let lookup=|end: int,origin: EditorCallback| editor_field_receiver(end,
+            |i| if i==9 { some(7) } else { none() },|i| tokens[i],|_| none(),|_| none(),
+            |i| if i==2 { some("inner") } else { none() },|_| some(("list<"+name+">",false)),
+            |_| some(origin),|i,_,_| if i==0 { some((4,"[")) } else { none() });
+        test.equal(lookup(9,record),some("api."+name));
+        test.equal(lookup(9,EditorCallback::Argument(4,"[")),some(name));
+        test.equal(lookup(5,record),some(name));
+        ok(())
+    })
+}
+
+// A constructor used as a statement remains a reference. A partial
+// argument list cannot be positively identified as a pattern.
+fn test_editor_partial_references() -> result<unit> {
+    trials(|n| {
+        let name="item"+int_text(n);
+        for tokens in [["{","ok","(",name],["{","ok","(",name,")",";"]] {
+            test.equal(editor_sdk_references(1,2,|_| some("ok"),
+                |i| option_unwrap_or(list_get(tokens,i),""),|_,_| true),"{\"names\":[\"ok\"],\"more\":false}");
+        }
+        test.equal(editor_sdk_references(1,2,|_| some("ok"),
+            |i| if i==0 { "{" } else { "(" },|_,_| true),"{\"names\":[\"ok\"],\"more\":false}");
+        test.equal(list_len(editor_index([name,"=","(",name,")"],false,[])),0);
+        ok(())
+    })
+}
+
+fn test_partial_method_index() -> result<unit> {
+    trials(|n| {
+        let owner="Record"+int_text(n);
+        let tokens=["type","Incomplete",";","trait","Clear","{","fn","reset","(","self",")","{","}","}",
+                    "struct",owner,";","impl","Clear","for",owner,"{","}"];
+        let index=method_defaults(discover_source(method_index(),tokens,"pkg",true,false,[],
+            |_,_,_| false,|_,_| {}),[]);
+        test.equal(map_get(index.aliases,"Incomplete"),none::<text>());
+        let key=method_key(owner,"reset");
+        test.equal(map_get(index.inherited,key),some("@Clear.reset"));
+        test.equal(map_get(index.outputs,key),none::<text>());
+        test.equal(set_contains(index.exported,key),false);
+        let path=["self",".","unavailable"];
+        test.equal(indexed_receiver(index,3,|i| path[i],|_| some("Incomplete")),none::<text>());
+        test.expect(is_err(method_lookup(index,some("Incomplete"),"missing","pkg",false,false,
+                    |_,_| false)),"incomplete alias should not supply a method");
+        ok(())
+    })
+}
