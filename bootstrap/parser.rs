@@ -4114,32 +4114,24 @@ impl Parser {
     fn local_store(&mut self, scope: &Scope, code: &mut String) -> bool {
         let first = self.words.pos;
         let words = &self.words.all;
-        let store = syntax::rv_local_assignment(
-            syntax::shared_tokens(words.clone()), first as u64, self.trace.is_some(), scope.counter_guard.is_some(),
-            |pos| {
-                let slot = scope.bindings.lookup(&words[pos as usize])?;
-                let writable = match slot.p_binding {
-                    Some(Binding::v_Mutable) => true,
-                    Some(Binding::v_Immutable) => false,
-                    _ => return None,
-                };
-                Some((writable, slot.p_ty.unwrap_or(0)))
-            },
-            |to, from| {
-                scope.access(&words[first], first, true);
-                scope.record(&words[first + 2], first + 2);
+        let (end, store) = syntax::rv_local_assignment(
+            syntax::shared_tokens(words.clone()), first as u64, self.trace.is_some(),
+            scope.counter_guard.is_some(), self.probes.is_some(), scope.bindings.table(),
+            |pos, to, from| {
+                let at = pos as usize;
+                scope.access(&words[at], at, true);
+                scope.record(&words[at + 2], at + 2);
                 let graph = &mut self.declarations.typing.graph;
-                let pos = first as u64;
-                let (_, snapshot) = syntax::rv_store_check(
-                    "=".into(), pos + 1, (pos, to), (pos + 2, from),
-                    graph.is_copy_scalar(from), |action| graph.operand_action(action),
-                ).ok()?;
-                Some(snapshot)
+                let (_, snapshot) = syntax::rv_constrain_operation(
+                    syntax::rv_Opcode::v_Store, true, graph.is_copy_scalar(from),
+                    pos + 1, (pos, to), (pos + 2, from), |action| graph.operand_action(action),
+                );
+                snapshot
             },
         );
-        let Some(store) = store else { return false };
+        if end == first as u64 { return false; }
         code.push_str(&store);
-        self.words.pos += 4;
+        self.words.pos = end as usize;
         true
     }
 

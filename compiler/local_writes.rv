@@ -1,19 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Recognize a complete local store before trying the general assignment
-// grammar. Accessing a field, guarding a counter or tracing an expression
-// needs the full parser. Keep operands as positions until both qualify.
-fn local_assignment(list<text> tokens, int first, bool traced, bool guarded,
-                    fn(int) -> option<(bool,int)> binding,
-                    mut fn(int,int) -> option<bool> check) -> option<text> {
+// Keep a name borrowed until the emitter needs it. A list with a single
+// owner, a callback and a loan all need the full assignment parser.
+fn store_local(map<text,ScopeLocal> locals, list<text> tokens, int at) -> option<(bool,int)> {
+    if at>=list_len(tokens) { return none(); }
+    let slot = map_get(locals,tokens[at])?;
+    let binding = slot.binding?;
+    let writable = match binding {
+        ScopeBinding::Mutable { true }
+        ScopeBinding::Immutable { false }
+        _ { return none(); }
+    };
+    some((writable,option_unwrap_or(slot.ty,0)))
+}
+
+// Adjacent plain stores cannot change the set of names or their type
+// slots. When a source becomes the next destination, reuse its lookup
+// but still require it to be writable. Each store keeps its own sites,
+// access checks and snapshot decision. Never cross a coverage probe.
+fn local_assignment(list<text> tokens, int first, bool traced, bool guarded, bool probes,
+                    map<text,ScopeLocal> locals, mut fn(int,int,int) -> bool check) -> (int,text) {
     let size = list_len(tokens);
-    if traced || guarded || first>=size || size-first<4 { return none(); }
-    if tokens[first+1]!="=" || tokens[first+3]!=";" { return none(); }
-    let (writable,destination) = binding(first)?;
-    if !writable { return none(); }
-    let (_,source) = binding(first+2)?;
-    let snapshot = check(destination,source)?;
-    let left = tokens[first];
-    let right = tokens[first+2];
-    if snapshot { return some(text_join(["p_",left," = Clone::clone(&p_",right,");\n"],"")); }
-    some(text_join(["p_",left," = p_",right,";\n"],""))
+    if traced || guarded || first>=size { return (first,""); }
+    let mut at = first;
+    let mut previous = none::<(bool,int)>();
+    let mut code = "";
+    while size-at>=4 {
+        if tokens[at+1]!="=" || tokens[at+3]!=";" { break; }
+        let target = if at>first && tokens[at]==tokens[at-2] {
+            previous
+        } else { store_local(locals,tokens,at) };
+        let some((writable,destination)) = target else { break; };
+        if !writable { break; }
+        let right = at+2;
+        previous = store_local(locals,tokens,right);
+        let some((_,source)) = previous else { break; };
+        let snapshot = check(at,destination,source);
+        text_append(code,"p_");
+        text_append(code,tokens[at]);
+        if snapshot {
+            text_append(code," = Clone::clone(&p_");
+            text_append(code,tokens[right]);
+            text_append(code,");\n");
+        } else {
+            text_append(code," = p_");
+            text_append(code,tokens[right]);
+            text_append(code,";\n");
+        }
+        at += 4;
+        if probes { break; }
+    }
+    (at,code)
 }

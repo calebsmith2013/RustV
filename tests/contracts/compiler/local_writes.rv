@@ -1,47 +1,84 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 
+fn test_compiler_store_operands() -> result<unit> {
+    trials(|n| {
+        let mut table = map<text,ScopeLocal>();
+        let name = "p"+int_text(n);
+        let words = [name];
+        test.equal(store_local(table,words,0),none());
+        put(table,name,ScopeLocal(none(),some(n),1));
+        test.equal(store_local(table,words,0),none());
+        for slot in [ScopeBinding::Lent(true),ScopeBinding::Lent(false),ScopeBinding::LocalList(n),
+                     ScopeBinding::Callback(n,false),ScopeBinding::Callback(n,true),ScopeBinding::FrozenCallback] {
+            put(table,name,ScopeLocal(some(slot),some(n),1));
+            test.equal(store_local(table,words,0),none());
+        }
+        put(table,name,ScopeLocal(some(ScopeBinding::Mutable),some(n),1));
+        test.equal(store_local(table,words,0),some((true,n)));
+        test.equal(store_local(table,words,1),none());
+        put(table,name,ScopeLocal(some(ScopeBinding::Immutable),none(),1));
+        test.equal(store_local(table,words,0),some((false,0)));
+        ok(())
+    })
+}
+
 fn test_compiler_local_writes() -> result<unit> {
     trials(|n| {
         let name = "target"+int_text(n);
-        let other = if n%2==0 { name } else { "value" };
-        let tokens = ["{",name,"=",other,";","}"];
-        let right = n%100;
-        for copy in [false,true] {
-            for mutable in [false,true] {
+        let mut table = map<text,ScopeLocal>();
+        put(table,name,ScopeLocal(some(ScopeBinding::Mutable),some(n),0));
+        put(table,"other",ScopeLocal(some(ScopeBinding::Immutable),some(n%100),0));
+        let tokens = ["{",name,"=","other",";","}"];
+        for snapshot in [false,true] {
+            for rhs in [name,"other"] {
                 let mut calls = 0;
-                let code = local_assignment(tokens,1,false,false,|at| {
-                    if at==1 { return some((true,n)); }
-                    test.equal(at,3);
-                    some((mutable,right))
-                },|left,source| {
-                    calls+=1;
-                    test.equal((left,source),(n,right));
-                    some(copy)
+                let words = ["{",name,"=",rhs,";","}"];
+                let (end,code) = local_assignment(words,1,false,false,false,table,|at,left,source| {
+                    calls += 1;
+                    test.equal((at,left,source),(1,n,if rhs==name { n } else { n%100 }));
+                    snapshot
                 });
-                let rhs = if copy { "Clone::clone(&p_"+other+")" } else { "p_"+other };
-                test.equal(code,some("p_"+name+" = "+rhs+";\n"));
+                let value = if snapshot { "Clone::clone(&p_"+rhs+")" } else { "p_"+rhs };
+                test.equal((end,code),(5,"p_"+name+" = "+value+";\n"));
                 test.equal(calls,1);
             }
         }
-        let skip = |i| { test.expect(false,"unexpected binding lookup"); none::<(bool,int)>() };
-        let reject = |a,b| { test.expect(false,"unexpected store"); none::<bool>() };
-        let missing = none::<text>();
+        let reject = |at,a,b| { test.expect(false,"unexpected store"); false };
         for i in [0,2,3,4,5,6,7,18446744073709551615] {
-            test.equal(local_assignment(tokens,i,false,false,skip,reject),missing);
+            test.equal(local_assignment(tokens,i,false,false,false,table,reject),(i,""));
         }
-        test.equal(local_assignment(tokens,1,true,false,skip,reject),missing);
-        test.equal(local_assignment(tokens,1,false,true,skip,reject),missing);
-        for words in [["x","=","v","."],["x","+=","v",";"],["x","=","f","("]] {
-            test.equal(local_assignment(words,0,false,false,skip,reject),missing);
+        test.equal(local_assignment(tokens,1,true,false,false,table,reject),(1,""));
+        test.equal(local_assignment(tokens,1,false,true,false,table,reject),(1,""));
+        for words in [[name,"=","other","."],[name,"+=","other",";"],[name,"=","f","("],
+                      ["x","=","other",";"],["other","=",name,";"],[name,"=","missing",";"]] {
+            test.equal(local_assignment(words,0,false,false,false,table,reject),(0,""));
         }
-        test.equal(local_assignment(tokens,1,false,false,|at| none(),reject),missing);
-        test.equal(local_assignment(tokens,1,false,false,|at| some((false,n)),reject),missing);
-        test.equal(local_assignment(tokens,1,false,false,|at| {
-            if at==1 { return some((true,n)); }
-            none()
-        },reject),missing);
-        test.equal(local_assignment(tokens,1,false,false,|at| some((true,n)),|a,b| none()),missing);
+        ok(())
+    })
+}
+
+fn test_compiler_store_run() -> result<unit> {
+    trials(|n| {
+        let mut table = map<text,ScopeLocal>();
+        put(table,"x",ScopeLocal(some(ScopeBinding::Mutable),some(n),0));
+        put(table,"y",ScopeLocal(some(ScopeBinding::Mutable),some(5),0));
+        put(table,"z",ScopeLocal(some(ScopeBinding::Immutable),some(9),0));
+        let words = ["x","=","y",";","y","=","x",";","y","=","z",";","z","=","x",";"];
+        for probes in [true,false] {
+            let mut calls = list<(int,int,int)>();
+            let (end,code) = local_assignment(words,0,false,false,probes,table,|at,a,b| {
+                push(calls,(at,a,b));
+                at==4
+            });
+            if probes {
+                test.equal((end,code),(4,"p_x = p_y;\n"));
+                test.equal(calls,[(0,n,5)]);
+            } else {
+                test.equal((end,code),(12,"p_x = p_y;\np_y = Clone::clone(&p_x);\np_y = p_z;\n"));
+                test.equal(calls,[(0,n,5),(4,5,n),(8,5,9)]);
+            }
+        }
         ok(())
     })
 }
