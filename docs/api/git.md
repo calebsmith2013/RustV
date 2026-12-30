@@ -471,6 +471,10 @@ Fetch and prepare an update only for the supplied origin address. A different co
 
 Apply a fetched fast-forward after rechecking the branch, upstream and worktree. A successful fast-forward reports `pulled`. A plan with no pending move returns its status. Ref changes during the operation can cause an error.
 
+An existing index lock stops checkout before it writes worktree files.
+Avoid running another writer during the update. In particular, a large
+checkout can write files before acquiring its own index lock.
+
 On Linux, a fast-forward that adds a submodule can create an empty
 directory for it. The update records the child commit in the parent
 index without downloading the child repository.

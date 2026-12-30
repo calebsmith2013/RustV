@@ -234,6 +234,14 @@ impl Repository {
             let commit = owned(ffi::git_object_free, |out| {
                 ffi::git_object_lookup(out, repo, &target.raw(), ffi::GIT_OBJECT_COMMIT)
             })?;
+            // The fallback writes the worktree before taking index.lock.
+            // Never start those writes with an existing lock, including
+            // a dangling symlink or a lock owned by another application.
+            match self.path().join("index.lock").symlink_metadata() {
+                ok(_) => return err(Error::new(rustv::rv__install_lock_error(true, String::new()))),
+                err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                err(e) => return err(Error::new(rustv::rv__install_lock_error(false, e.to_string()))),
+            }
             let opts = checkout_options(false);
             check(ffi::git_checkout_tree(repo, commit.raw, &opts))?;
         }

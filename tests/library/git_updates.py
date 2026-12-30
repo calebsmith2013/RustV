@@ -2106,6 +2106,48 @@ def exercise(app, work):
 
     check_retirement()
 
+    # The fallback checkout handles more than 128 changes. It must
+    # check an existing lock before editing even the first file.
+    def check_provider_lock():
+        source = work / "large-change"
+        dest = work / "large-update"
+        git(work, "init", "-q", "-b", "main", source)
+        original = commit(source, "a")
+        git(work, "clone", "-q", source, dest)
+        (source / "a").write_bytes(b"replacement")
+        (source / "batch").mkdir()
+        for i in range(128):
+            (source / "batch" / str(i)).write_bytes(b"new")
+        git(source, "add", ".")
+        git(source, "commit", "-qm", "large change")
+
+        def update():
+            return subprocess.check_output([app, "update", str(source)], cwd=dest,
+                                           env=env, text=True, timeout=30).strip()
+
+        index = dest / ".git/index"
+        previous = index.read_bytes()
+        lock = index.with_name("index.lock")
+        for kind in (("file", "link") if os.name == "posix" else ("file",)):
+            if kind == "link":
+                lock.symlink_to("missing")
+            else:
+                lock.write_bytes(b"other writer")
+            answer = update()
+            assert answer.startswith("error the index is locked"), answer
+            assert not (dest / "batch").exists() and (dest / "a").read_bytes() == b"a"
+            assert index.read_bytes() == previous and git(dest, "rev-parse", "HEAD") == original
+            if kind == "link":
+                assert lock.is_symlink() and not (lock.parent / "missing").exists()
+            else:
+                assert lock.read_bytes() == b"other writer"
+            lock.unlink()
+        assert update() == "pulled"
+        assert git(dest, "write-tree") == git(source, "rev-parse", "HEAD^{tree}")
+        assert (dest / "a").read_bytes() == b"replacement" and (dest / "batch/127").read_bytes() == b"new"
+
+    check_provider_lock()
+
     # Start without an index, then add several children under new and
     # existing folders. No checkout file may be created before index.lock.
     first = work / "initial-tree"
