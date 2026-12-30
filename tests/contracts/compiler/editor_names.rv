@@ -165,3 +165,74 @@ fn test_editor_project_resolve() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_reference_slots() -> result<unit> {
+    trials(|n| {
+        let rows = [1,4,5,6,7,8,9];
+        let count = list_len(rows);
+        let hidden = n%count;
+        test.equal(editor_declaration_slot(count,|i| i==hidden),some(hidden));
+        test.equal(editor_declaration_slot(count,|i| false),none::<int>());
+        let lookup = |kind,first| editor_named_reference(kind,4,8,count,|i| rows[i],|i| i>=first);
+        test.equal(lookup(6,0),some(2));
+        test.equal(lookup(12,3),some(3));
+        test.equal(lookup(13,0),none::<int>());
+        test.equal(lookup(6,5),none::<int>());
+        let here = EditorKey::Binding("caller",n);
+        let owner = EditorKey::Item("pkg","entry");
+        let argument = EditorKey::Binding("callee",n);
+        let call = |label,found,visible,known| editor_reference_target(9,label,
+            || if found { some(5) } else { none() },
+            |i| if i==9 { some(here) } else if visible { some(owner) } else { none() },
+            |key| if key==owner && known { some(argument) } else { none() });
+        test.equal(call(false,true,true,true),some(here));
+        test.equal(call(true,false,true,true),some(here));
+        test.equal(call(true,true,true,true),some(argument));
+        test.equal(is_none(call(true,true,true,false)),true);
+        test.equal(is_none(call(true,true,false,true)),true);
+        ok(())
+    })
+}
+
+fn test_editor_reference_names() -> result<unit> {
+    trials(|n| {
+        let name = "get"+int_text(n);
+        let spelling = |key| editor_reference_spelling(key,"a",|i| "get"+int_text(i),|| some("remote"));
+        for key in [EditorKey::Item("pkg",name),EditorKey::Field("pkg","T",name),
+                EditorKey::Method("pkg","T",name),EditorKey::Variant("pkg","T",name),
+                EditorKey::Binding("a",n),EditorKey::Api("std.map."+name),EditorKey::Api(name)] {
+            test.equal(spelling(key),some(name));
+        }
+        test.equal(spelling(EditorKey::Module("pkg")),none::<text>());
+        test.equal(spelling(EditorKey::Binding("b",n)),some("remote"));
+        test.equal(editor_reference_spelling(EditorKey::Binding("lost",n),"x",|i| "",|| none()),none::<text>());
+        test.equal(spelling(EditorKey::Api("partial.")),some(""));
+        ok(())
+    })
+}
+
+fn test_editor_reference_renames() -> result<unit> {
+    trials(|n| {
+        let name = "act"+int_text(n);
+        let method = EditorKey::Method("pkg","T",name);
+        let module = EditorKey::Module("pkg");
+        let item = EditorKey::Item("base","Action");
+        let group = |key| editor_method_contract(method,name,some(4),|i| key);
+        test.equal(group(some(item)),some(EditorKey::Method("base","Action",name)));
+        test.equal(is_none(group(some(module))),true);
+        test.equal(is_none(group(none())),true);
+        test.equal(editor_method_contract(method,name,none(),|i| none()),some(method));
+        test.equal(editor_rename_allowed(method,false),false);
+        test.equal(editor_rename_allowed(method,true),true);
+        test.equal(editor_rename_allowed(module,true),false);
+        test.equal(editor_rename_allowed(EditorKey::Api(name),true),false);
+        test.equal(editor_rename_allowed(EditorKey::Item("","main"),true),false);
+        test.equal(editor_rename_allowed(EditorKey::Item("pkg","main"),true),true);
+        test.equal(editor_rename_allowed(EditorKey::Item("",name),true),true);
+        test.equal(editor_alias_target(item,|| true,|| true),false);
+        test.equal(editor_alias_target(module,|| false,|| true),false);
+        test.equal(editor_alias_target(module,|| true,|| false),false);
+        test.equal(editor_alias_target(module,|| true,|| true),true);
+        ok(())
+    })
+}

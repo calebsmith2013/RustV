@@ -191,3 +191,79 @@ fn editor_inherited(int count, fn(int) -> (text,bool) candidate, fn(text) -> boo
     }
     result
 }
+
+// Definitions are kept in source order. The host retains the exact
+// document and definition, including any data borrowed by the caller.
+fn editor_declaration_slot(int count, fn(int) -> bool matches) -> option<int> {
+    for i in 0..count {
+        if matches(i) { return some(i); }
+    }
+    none()
+}
+
+// Named arguments bind only inside the callee's own signature. Ignore a
+// same-named declaration at the opening token or after the parameter list.
+fn editor_named_reference(int kind, int start, int limit, int count,
+                          fn(int) -> int position, fn(int) -> bool named) -> option<int> {
+    if kind!=6 && kind!=12 { return none(); }
+    for i in 0..count {
+        let at = position(i);
+        if start<at && at<limit && named(i) { return some(i); }
+    }
+    none()
+}
+
+// A label in a call resolves through the target. Never capture a local
+// of the same spelling when the callee or its named parameter is missing.
+fn editor_reference_target(int at, bool label, fn() -> option<int> callee,
+                           fn(int) -> option<EditorKey> resolve,
+                           fn(EditorKey) -> option<EditorKey> parameter) -> option<EditorKey> {
+    if label {
+        if let some(i) = callee() { return parameter(resolve(i)?); }
+    }
+    resolve(at)
+}
+
+// Use the cheapest available spelling to filter tokens before resolving
+// them. Module imports can introduce a different spelling in every file.
+fn editor_reference_spelling(EditorKey key, text uri, fn(int) -> text local,
+                             fn() -> option<text> remote) -> option<text> {
+    match key {
+        EditorKey::Module(_) { none() }
+        EditorKey::Item(_,name) { some(name) }
+        EditorKey::Method(_,_,name) { some(name) }
+        EditorKey::Variant(_,_,name) { some(name) }
+        EditorKey::Field(_,_,name) { some(name) }
+        EditorKey::Api(path) { list_last(text_split(path,".")) }
+        EditorKey::Binding(file,i) {
+            if file==uri { some(local(i)) } else { remote() }
+        }
+    }
+}
+
+// A standalone method keeps its key. An implementation refers back to
+// the trait declaration, which must resolve to an item.
+fn editor_method_contract(EditorKey key, text name, option<int> parent,
+                          fn(int) -> option<EditorKey> resolve) -> option<EditorKey> {
+    let some(i) = parent else { return some(key); };
+    let EditorKey::Item(module,owner) = resolve(i)? else { return none(); };
+    some(EditorKey::Method(module,owner,name))
+}
+
+// A root entry point, a module name and installed API symbols cannot
+// participate in a project-wide rename. An explicit alias is separate.
+fn editor_rename_allowed(EditorKey key, bool valid) -> bool {
+    if !valid { return false; }
+    match key {
+        EditorKey::Module(_) | EditorKey::Api(_) { false }
+        EditorKey::Item(module,name) { module!="" || name!="main" }
+        _ { true }
+    }
+}
+
+// Aliases belong to the importing document, including when the module
+// declaration lives outside the active project.
+fn editor_alias_target(EditorKey key, fn() -> bool explicit, fn() -> bool editable) -> bool {
+    let EditorKey::Module(_) = key else { return false; };
+    explicit() && editable()
+}

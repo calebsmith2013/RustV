@@ -31,6 +31,15 @@ fn allowed_name(name: &str) -> bool {
 
 // A trait, its implementations and named calls on bounded parameters
 // share method and parameter names. Keep ordinary methods separate.
+#[cfg(rv_scanner)]
+fn contract(index: &Index, doc: &Document, method: &Definition) -> Option<Key> {
+    scanner::rv_editor_method_contract(
+        method.key.clone(), method.name.clone(), doc.contracts.get(&method.index).map(|&i| i as u64),
+        |i| index.resolve(doc, i as usize),
+    )
+}
+
+#[cfg(not(rv_scanner))]
 fn contract(index: &Index, doc: &Document, method: &Definition) -> Option<Key> {
     let Some(pos) = doc.contracts.get(&method.index) else {
         return Some(method.key.clone());
@@ -49,6 +58,11 @@ fn position(doc: &Document, i: u64) -> (u64, u64, u64) {
 
 fn family(index: &Index, key: &Key) -> Option<BTreeSet<Key>> {
     let (doc, def) = index.find(key)?;
+    #[cfg(rv_scanner)]
+    if !scanner::rv_editor_rename_allowed(key.clone(), allowed_name(&def.name)) {
+        return None;
+    }
+    #[cfg(not(rv_scanner))]
     if !allowed_name(&def.name)
         || matches!(key, Key::v_Module(..) | Key::v_Api(..))
         || matches!(key, Key::v_Item(ns, name) if ns.is_empty() && name == "main")
@@ -129,6 +143,13 @@ fn family(index: &Index, key: &Key) -> Option<BTreeSet<Key>> {
     (found.len() == keys.len()).then_some(keys)
 }
 
+#[cfg(rv_scanner)]
+fn alias(index: &Index, doc: &Document, i: usize, key: &Key) -> bool {
+    scanner::rv_editor_alias_target(key.clone(), || doc.explicit_alias(i),
+        || index.owned.iter().any(|p| index.files[p].uri == doc.uri))
+}
+
+#[cfg(not(rv_scanner))]
 fn alias(index: &Index, doc: &Document, i: usize, key: &Key) -> bool {
     matches!(key, Key::v_Module(_))
         && doc.explicit_alias(i)

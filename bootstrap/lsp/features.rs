@@ -609,6 +609,24 @@ fn label_at(doc: &Document, i: usize) -> bool {
         && doc.word(i + 1) == ":" && doc.word(i + 2) != ":"
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn reference_key(index: &Index, doc: &Document, i: usize) -> Option<Key> {
+    scanner::rv_editor_reference_target(i as u64, label_at(doc, i),
+        || call_site(doc, i).map(|(callee, _, _)| callee as u64),
+        |pos| index.resolve(doc, pos as usize),
+        |key| {
+            let (source, owner) = index.find(&key)?;
+            let row = scanner::rv_editor_named_reference(
+                owner.kind as u64, owner.index as u64, owner.limit as u64, source.definitions.len() as u64,
+                |j| source.definitions[j as usize].index as u64,
+                |j| source.definitions[j as usize].name == doc.word(i),
+            )?;
+            Some(source.definitions[row as usize].key.clone())
+        },
+    )
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn reference_key(index: &Index, doc: &Document, i: usize) -> Option<Key> {
     if label_at(doc, i) {
         if let Some((callee, _, _)) = call_site(doc, i) {
@@ -661,6 +679,12 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
 }
 
 pub(super) fn references(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<usize> {
+    #[cfg(rv_scanner)]
+    let spelling = scanner::rv_editor_reference_spelling(
+        key.clone(), doc.uri.clone(), |i| doc.word(i as usize).to_owned(),
+        || index.find(key).map(|(_, d)| d.name.clone()),
+    );
+    #[cfg(not(rv_scanner))]
     let spelling = match key {
         Key::v_Item(_, name)
         | Key::v_Method(_, _, name)
@@ -676,7 +700,7 @@ pub(super) fn references(index: &Index, doc: &Document, key: &Key, declare: bool
         scanner::rv_editor_references(
             doc.names.len() as u64,
             declare,
-            |i| spelling.is_none_or(|name| name == doc.word(i as usize)),
+            |i| spelling.as_deref().is_none_or(|name| name == doc.word(i as usize)),
             |i| doc.definitions.iter().any(|d| d.index == i as usize),
             |i| reference_key(index, doc, i as usize).as_ref() == Some(key),
         ).into_vec().into_iter().map(|i| i as usize).collect()

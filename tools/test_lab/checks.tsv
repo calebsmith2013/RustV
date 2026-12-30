@@ -2803,3 +2803,6 @@ Integrity	compiler.editor_names	test_editor_variant_owners	compiler.editor_varia
 Integrity	compiler.editor_names	test_editor_method_choices	compiler.editor_default_method compiler.editor_member_key compiler.editor_inherited	Let overrides suppress inherited defaults and choose between methods and fields at a use.
 Integrity	compiler.editor_names	test_editor_project_names	compiler.editor_project_name compiler.editor_record_field	Resolve unqualified items in root scope and distinguish enum payloads from record fields.
 Integrity	compiler.editor_names	test_editor_project_resolve	compiler.editor_resolve	Resolve qualified calls, labels and imports while rejecting ambiguous or inaccessible members.
+Integrity	compiler.editor_names	test_editor_reference_slots	compiler.editor_declaration_slot compiler.editor_named_reference compiler.editor_reference_target	Resolve call labels only against parameters inside the callee signature
+Integrity	compiler.editor_names	test_editor_reference_names	compiler.editor_reference_spelling	Filter project references by declaration name without losing aliases
+Integrity	compiler.editor_names	test_editor_reference_renames	compiler.editor_method_contract compiler.editor_rename_allowed compiler.editor_alias_target	Keep trait method renames together and restrict module aliases to owned documents

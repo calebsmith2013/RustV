@@ -999,6 +999,15 @@ impl Index {
             }
         }
     }
+    #[cfg(rv_scanner)]
+    pub fn find(&self, key: &Key) -> Option<(&Document, &Definition)> {
+        self.files.values().find_map(|doc| {
+            let row = scanner::rv_editor_declaration_slot(doc.definitions.len() as u64,
+                |i| &doc.definitions[i as usize].key == key)?;
+            Some((doc, &doc.definitions[row as usize]))
+        })
+    }
+    #[cfg(not(rv_scanner))]
     pub fn find(&self, key: &Key) -> Option<(&Document, &Definition)> {
         self.files.values().find_map(|doc| {
             doc.definitions
