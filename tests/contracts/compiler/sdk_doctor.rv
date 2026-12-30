@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_doctor_inventory() -> result<unit> {
+    trials(|n| {
+        let portable = n%2==0;
+        let engine = n/2%2==0;
+        let host = n/4%2==0;
+        let fail = n/8%2==0;
+        let mut seen = list<(bool,text)>();
+        let mut messages = list<text>();
+        let runtime = if host { "host-toolchain\r\n" } else { "host-toolchain-extras\r\n" };
+        let profile = doctor_inventory(2,portable,|i| if i==0 { "first" } else { "" },
+            |_,path| if path=="lantern-engine/librustv_visual.rlib" { engine }
+                     else { path!="librustv_modules.rlib" },
+            |i| if i==0 { "prebuilt-runtime\r\nheadless\r\n"+runtime } else { "headless \n" },
+            |i,data| if fail || i!=0 || data!="prebuilt-runtime\r\nheadless\r\n"+runtime {
+                err("checksum")
+            } else { ok(()) },
+            |good,label| { push(seen,(good,label)); },|line| { push(messages,line); });
+        test.equal((profile.prebuilt,profile.headless),(!host,portable));
+        test.equal(messages[0],"target: first");
+        test.equal(seen[2],(false,"librustv_modules.rlib"));
+        if portable {
+            test.equal(list_len(seen),10);
+            test.equal(messages[1],"headless  QR, raster, SDL and Lantern omitted");
+            if fail { test.equal(seen[3],(false,"first runtime (checksum)")); }
+            else { test.equal(seen[3],(true,"prebuilt runtime and LLD")); }
+            test.equal(seen[8],(true,"librustv_visual_check.rmeta"));
+            test.equal(seen[9],(true,"librustv_visual_check.rlib"));
+        } else {
+            test.equal(list_len(messages),1);
+            test.equal(list_len(seen),if engine { 8 } else { 12 });
+            test.equal(seen[3],(true,"librustv_lantern.rlib"));
+        }
+        ok(())
+    })
+}
+
+fn test_doctor_toolchain() -> result<unit> {
+    trials(|n| {
+        let version = "rustc "+int_text(n);
+        let mut seen = list<(bool,text)>();
+        let mut messages = list<text>();
+        doctor_toolchain(version+"\r\nhost: test\r\nhost: other",false,true,|| false,|| false,
+            |_| some(version),|good,label| { push(seen,(good,label)); },|s| { push(messages,s); });
+        test.equal(seen,[(true,"bundled "+version)]);
+        test.equal(messages,["host: test","optional  Cargo omitted from the prebuilt runtime kit"]);
+        for identity in ["",version+"x","rustc"] {
+            let mut broken = list<(bool,text)>();
+            doctor_toolchain(identity,true,false,|| false,|| true,
+                |tool| if tool=="cargo" { none() } else { some(version) },
+                |good,label| { push(broken,(good,label)); },|_| {});
+            test.equal(broken,[(false,"bundled "+version),(false,"bundled cargo")]);
+        }
+        let mut tools = list<bool>();
+        doctor_toolchain("rustc",false,true,|| true,|| false,
+            |name| if name=="cargo" { some("cargo 2") } else { some("other") },
+            |good,_| { push(tools,good); },|_| {});
+        test.equal(tools,[false,true]);
+        let mut local = list<text>();
+        for packaged in [true,false] {
+            doctor_toolchain("",false,false,|| true,|| packaged,|_| none(),
+                |_,_| {},|s| { push(local,s); });
+        }
+        test.equal(local,["packaged Linux backend","using the host Rust toolchain"]);
+        ok(())
+    })
+}
+
+fn test_doctor_components() -> result<unit> {
+    trials(|n| {
+        let active = n%2==0;
+        let mut status = list<text>();
+        doctor_components(true,false,|_,_| active,|_| active,|s| { push(status,s); });
+        test.equal(status[0],"ok  offline manual and browser player");
+        if active {
+            test.equal(status[1],"ok  Lantern native windows");
+            test.equal(status[2],"ok  Lantern compiled WebAssembly");
+            test.equal(status[3],"ok  console WebAssembly");
+            test.equal(status[4],"ok  HTTP and HTTPS client");
+        } else {
+            test.equal(list_len(status),2);
+            test.equal(status[1],"Lantern core. Use rustv web --playground for the browser. Native windows need an engine build.");
+        }
+        let mut missing = list<text>();
+        doctor_components(false,true,|name,_| name=="lantern-engine",
+            |file| list_contains(["components/lantern.sha256","components/console.sha256","components/http.sha256"],file),
+            |s| { push(missing,s); });
+        test.equal(missing[0],"optional  matching manual missing. Run make docs or set RUSTV_DOCS.");
+        test.equal(missing[1],"No Lantern in headless packs.");
+        test.equal(missing[2],"optional  Add native and compiled web targets with rustv sdk add lantern");
+        test.equal(missing[3],"optional  Compile text programs for the web with rustv sdk add console");
+        test.equal(missing[4],"optional  Add the HTTP client with rustv sdk add http");
+        ok(())
+    })
+}

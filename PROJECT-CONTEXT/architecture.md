@@ -99,6 +99,12 @@ During declaration discovery, `json sparse struct` has the same JSON capabilitie
 
 `compiler/preview_files.rv` discovers test fixtures per source file, including aliases, before `bootstrap/preview_tests.rs` resolves paths and rejects symlinks. Count all source bytes, including files already in the player. Only test files and assets count against the attachment limit. `preview_reply` consumes the sorted names and files lazily. Both the browser exporter and test preview call `web_payload`, which uses the synchronous `std encoding` implementation. Keep the standalone Base64 writer confined to stage zero. Run `RUSTV_DOCS=build/site python3 tests/sdk/play_server.py build/rustv2` with the matching offline manual.
 
+`compiler/sdk_doctor.rv` selects the per-target files, tool versions and
+optional component notices for `rustv doctor`. It uses `sdk_runtime` for
+the same prebuilt and host markers as the linker. `bootstrap/sdk.rs`
+retains filesystem and process access, including the live compilation
+check. Run `compiler.sdk_doctor` and `tests/sdk/sdk_commands.py`.
+
 `compiler/driver_commands.rv` parses `rustv docs`, checks anchor names and
 escapes UTF-8 bytes in local file URLs. `bootstrap/sdk.rs` canonicalizes
 the path and opens the browser. Compare `tests/sdk/sdk_commands.py` with

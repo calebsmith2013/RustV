@@ -64,6 +64,17 @@ with tempfile.TemporaryDirectory(prefix="RustV SDK ") as tmp:
             (work / "librustv_visual_check.rlib").touch()
             (work / "librustv_visual_check.rmeta").unlink()
             run("doctor", "--quick", cmd=detached, fail="librustv_visual_check.rmeta")
+            # A receipt advertises a download. Installed files take precedence.
+            (work / "librustv_visual_check.rmeta").touch()
+            http = work / "components/http"
+            http.mkdir(parents=True)
+            (work / "components/http.sha256").touch()
+            (work / "sdk.version").write_bytes(b"rustc test\r\nhost: local\r\nhost: ignored\r\n")
+            missing = run("doctor", "--quick", cmd=detached)
+            assert "rustv sdk add http" in missing and "host: local" in missing and "host: ignored" not in missing
+            (http / "librustv_http.rlib").touch()
+            installed = run("doctor", "--quick", cmd=detached)
+            assert "HTTP and HTTPS client" in installed and "rustv sdk add http" not in installed
     env.pop("RUSTV_DOCS")
     dest = work / "chosen kit"
     assert "newer SDK" in run("update", "--check", "--version", "9.9.9", "--prefix", dest)

@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Inspect native and portable kits in target order. All paths are relative
+// to a pack or to the SDK. The host retains its own path representation.
+use std text as utf8;
+
+struct DoctorProfile(bool prebuilt, bool headless);
+
+// A single prebuilt target can require the bundled compiler. A single
+// headless target disables the general notice about native windows.
+fn doctor_inventory(int count, bool portable, fn(int) -> text target,
+                    fn(int,text) -> bool file, fn(int) -> text manifest,
+                    fn(int,text) -> result<unit> verify,
+                    mut fn(bool,text) -> unit check, mut fn(text) -> unit show) -> DoctorProfile {
+    let mut prebuilt = false;
+    let mut headless = false;
+    for index in 0..count {
+        let name = target(index);
+        if name!="" { show("target: "+name); }
+        for path in ["sdk.version","librustv_std.rlib","librustv_modules.rlib"] {
+            check(file(index,path),path);
+        }
+        let identity = manifest(index);
+        if portable && list_contains(utf8.lines(identity),"headless") {
+            headless = true;
+            show("headless  QR, raster, SDL and Lantern omitted");
+        } else {
+            let core = "librustv_lantern.rlib";
+            check(file(index,core),core);
+            if portable || !file(index,"lantern-engine/librustv_visual.rlib") {
+                for path in ["librustv_visual_check.rmeta","librustv_visual_check.rlib"] {
+                    check(file(index,path),path);
+                }
+            }
+        }
+        let flags = sdk_runtime(identity);
+        if flags.exportable { prebuilt = true; }
+        if portable && flags.prebuilt {
+            match verify(index,identity) {
+                ok(_) { check(true,"prebuilt runtime and LLD"); }
+                err(reason) { check(false,name+" runtime ("+reason+")"); }
+            }
+        }
+    }
+    DoctorProfile(prebuilt,headless)
+}
+
+// Require an exact compiler version. Cargo may be omitted only from a
+// prebuilt kit. If an executable exists but fails, report it as broken.
+fn doctor_toolchain(text identity, bool bundled, bool prebuilt, fn() -> bool cargo,
+                    fn() -> bool backend, fn(text) -> option<text> version,
+                    mut fn(bool,text) -> unit check, mut fn(text) -> unit show) {
+    let lines = utf8.lines(identity);
+    for line in lines {
+        if utf8.starts_with(line,"host: ") { show(line); break; }
+    }
+    if bundled || prebuilt {
+        for tool in ["rustc","cargo"] {
+            if prebuilt && tool=="cargo" && !cargo() {
+                show("optional  Cargo omitted from the prebuilt runtime kit");
+                continue;
+            }
+            if let some(value) = version(tool) {
+                let good = utf8.starts_with(value,tool) &&
+                           (tool!="rustc" || (list_len(lines)>0 && lines[0]==value));
+                check(good,"bundled "+value);
+            } else {
+                check(false,"bundled "+tool);
+            }
+        }
+    } else if backend() {
+        show("packaged Linux backend");
+    } else {
+        show("using the host Rust toolchain");
+    }
+}
+
+// The local manual and downloaded components provide information only.
+// A receipt permits offering a download but never proves installation.
+fn doctor_components(bool manual, bool headless, fn(text,text) -> bool library,
+                     fn(text) -> bool file, mut fn(text) -> unit show) {
+    if manual { show("ok  offline manual and browser player"); }
+    else { show("optional  matching manual missing. Run make docs or set RUSTV_DOCS."); }
+    if headless { show("No Lantern in headless packs."); }
+    else if library("lantern-engine","librustv_visual.rlib") { show("ok  Lantern native windows"); }
+    else { show("Lantern core. Use rustv web --playground for the browser. Native windows need an engine build."); }
+    if library("lantern-web","lib/librustv_web.rlib") {
+        show("ok  Lantern compiled WebAssembly");
+    } else if file("components/lantern.sha256") {
+        show("optional  Add native and compiled web targets with rustv sdk add lantern");
+    }
+    if file("components/console/lib/librustv_web.rlib") {
+        show("ok  console WebAssembly");
+    } else if file("components/console.sha256") {
+        show("optional  Compile text programs for the web with rustv sdk add console");
+    }
+    if file("components/http/librustv_http.rlib") {
+        show("ok  HTTP and HTTPS client");
+    } else if file("components/http.sha256") {
+        show("optional  Add the HTTP client with rustv sdk add http");
+    }
+}

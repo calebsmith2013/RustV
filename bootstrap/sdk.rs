@@ -193,105 +193,154 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
     let packs = super::targets::installed(kit).map_err(|e| format!("SDK checks failed. {e}"))?;
     #[cfg(not(portable_sdk))]
     let packs = vec![(String::new(), kit.to_owned())];
-    let mut prebuilt = false;
-    let mut headless = false;
-    for (target, root) in &packs {
-        if !target.is_empty() {
-            println!("  target: {target}");
-        }
-        for file in ["sdk.version", "librustv_std.rlib", "librustv_modules.rlib"] {
-            check(root.join(file).is_file(), file);
-        }
-        let manifest = fs::read_to_string(root.join("sdk.version")).unwrap_or_default();
-        if cfg!(portable_sdk) && manifest.lines().any(|line| line == "headless") {
-            headless = true;
-            println!("  headless  QR, raster, SDL and Lantern omitted");
-        } else {
-            let core = "librustv_lantern.rlib";
-            check(root.join(core).is_file(), core);
-            // Core kits use separate interfaces for checking a game and running its tests.
-            if cfg!(portable_sdk) || !root.join("lantern-engine/librustv_visual.rlib").is_file() {
-                for file in ["librustv_visual_check.rmeta", "librustv_visual_check.rlib"] {
-                    check(root.join(file).is_file(), file);
+    #[cfg(rv_scanner)]
+    let profile = super::scanner::rv_doctor_inventory(
+        packs.len() as u64, cfg!(portable_sdk),
+        |i| packs[i as usize].0.clone(),
+        |i, file| packs[i as usize].1.join(file).is_file(),
+        |i| fs::read_to_string(packs[i as usize].1.join("sdk.version")).unwrap_or_default(),
+        #[cfg(portable_sdk)]
+        |i, manifest| {
+            let (target, root) = &packs[i as usize];
+            super::platform_runtime::verify(root, target, &manifest)
+        },
+        #[cfg(not(portable_sdk))]
+        |_, _| unreachable!(),
+        |ok, name| check(ok, &name),
+        |notice| println!("  {notice}"),
+    );
+    #[cfg(rv_scanner)]
+    let (prebuilt, headless) = (profile.p_prebuilt, profile.p_headless);
+    #[cfg(not(rv_scanner))]
+    let (prebuilt, headless) = {
+        let mut prebuilt = false;
+        let mut headless = false;
+        for (target, root) in &packs {
+            if !target.is_empty() {
+                println!("  target: {target}");
+            }
+            for file in ["sdk.version", "librustv_std.rlib", "librustv_modules.rlib"] {
+                check(root.join(file).is_file(), file);
+            }
+            let manifest = fs::read_to_string(root.join("sdk.version")).unwrap_or_default();
+            if cfg!(portable_sdk) && manifest.lines().any(|line| line == "headless") {
+                headless = true;
+                println!("  headless  QR, raster, SDL and Lantern omitted");
+            } else {
+                let core = "librustv_lantern.rlib";
+                check(root.join(core).is_file(), core);
+                // Core kits use separate interfaces for checking a game and running its tests.
+                if cfg!(portable_sdk) || !root.join("lantern-engine/librustv_visual.rlib").is_file() {
+                    for file in ["librustv_visual_check.rmeta", "librustv_visual_check.rlib"] {
+                        check(root.join(file).is_file(), file);
+                    }
+                }
+            }
+            if manifest.lines().any(|line| line == "prebuilt-runtime") {
+                prebuilt |= !manifest.lines().any(|line| line == "host-toolchain");
+                #[cfg(portable_sdk)]
+                match super::platform_runtime::verify(root, target, &manifest) {
+                    Ok(()) => check(true, "prebuilt runtime and LLD"),
+                    Err(reason) => check(false, &format!("{target} runtime ({reason})")),
                 }
             }
         }
-        if manifest.lines().any(|line| line == "prebuilt-runtime") {
-            prebuilt |= !manifest.lines().any(|line| line == "host-toolchain");
-            #[cfg(portable_sdk)]
-            match super::platform_runtime::verify(root, target, &manifest) {
-                Ok(()) => check(true, "prebuilt runtime and LLD"),
-                Err(reason) => check(false, &format!("{target} runtime ({reason})")),
-            }
-        }
-    }
+        (prebuilt, headless)
+    };
     check(
         kit.join(format!("rustv-import{suffix}")).is_file(),
         "RustV.toml reader",
     );
     let tools = kit.join("toolchain/rust/bin");
     let identity = fs::read_to_string(packs[0].1.join("sdk.version")).unwrap_or_default();
-    if let Some(host) = identity.lines().find(|s| s.starts_with("host: ")) {
-        println!("  {host}");
-    }
-    if tools.is_dir() || prebuilt {
-        for tool in ["rustc", "cargo"] {
-            if prebuilt && tool == "cargo" && !tools.join(format!("cargo{suffix}")).exists() {
-                println!("  optional  Cargo omitted from the prebuilt runtime kit");
-                continue;
-            }
-            let version = Command::new(tools.join(format!("{tool}{suffix}")))
-                .arg("--version")
-                .output();
-            let value = version
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
-            let good = value.as_ref().is_some_and(|s| {
-                s.starts_with(tool)
-                    && (tool != "rustc" || identity.lines().next() == Some(s.as_str()))
-            });
-            check(
-                good,
-                &format!("bundled {}", value.as_deref().unwrap_or(tool)),
-            );
+    #[cfg(rv_scanner)]
+    super::scanner::rv_doctor_toolchain(
+        identity, tools.is_dir(), prebuilt,
+        || tools.join(format!("cargo{suffix}")).exists(),
+        || kit.join("backend").is_dir(),
+        |tool| Command::new(tools.join(format!("{tool}{suffix}")))
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()),
+        |ok, name| check(ok, &name),
+        |notice| println!("  {notice}"),
+    );
+    #[cfg(not(rv_scanner))]
+    {
+        if let Some(host) = identity.lines().find(|s| s.starts_with("host: ")) {
+            println!("  {host}");
         }
-    } else if kit.join("backend").is_dir() {
-        println!("  packaged Linux backend");
-    } else {
-        println!("  using the host Rust toolchain");
+        if tools.is_dir() || prebuilt {
+            for tool in ["rustc", "cargo"] {
+                if prebuilt && tool == "cargo" && !tools.join(format!("cargo{suffix}")).exists() {
+                    println!("  optional  Cargo omitted from the prebuilt runtime kit");
+                    continue;
+                }
+                let version = Command::new(tools.join(format!("{tool}{suffix}")))
+                    .arg("--version")
+                    .output();
+                let value = version
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+                let good = value.as_ref().is_some_and(|s| {
+                    s.starts_with(tool)
+                        && (tool != "rustc" || identity.lines().next() == Some(s.as_str()))
+                });
+                check(
+                    good,
+                    &format!("bundled {}", value.as_deref().unwrap_or(tool)),
+                );
+            }
+        } else if kit.join("backend").is_dir() {
+            println!("  packaged Linux backend");
+        } else {
+            println!("  using the host Rust toolchain");
+        }
     }
     let manual = site(&driver);
     let matching = fs::read(manual.join("compiled/playground.json"))
         .ok()
         .and_then(|raw| json::parse(&raw).ok())
         .is_some_and(|m| m.field("version").and_then(|s| s.text()).ok() == Some(version));
-    if matching && manual.join("index.html").is_file() {
-        println!("  ok  offline manual and browser player");
-    } else {
-        println!("  optional  matching manual missing. Run make docs or set RUSTV_DOCS.");
-    }
-    if headless {
-        println!("  No Lantern in headless packs.");
-    } else if super::lantern_target(kit, "lantern-engine").join("librustv_visual.rlib").is_file() {
-        println!("  ok  Lantern native windows");
-    } else {
-        println!("  Lantern core. Use rustv web --playground for the browser. Native windows need an engine build.");
-    }
-    if super::lantern_target(kit, "lantern-web").join("lib/librustv_web.rlib").is_file() {
-        println!("  ok  Lantern compiled WebAssembly");
-    } else if kit.join("components/lantern.sha256").is_file() {
-        println!("  optional  Add native and compiled web targets with rustv sdk add lantern");
-    }
-    if kit.join("components/console/lib/librustv_web.rlib").is_file() {
-        println!("  ok  console WebAssembly");
-    } else if kit.join("components/console.sha256").is_file() {
-        println!("  optional  Compile text programs for the web with rustv sdk add console");
-    }
-    if kit.join("components/http/librustv_http.rlib").is_file() {
-        println!("  ok  HTTP and HTTPS client");
-    } else if kit.join("components/http.sha256").is_file() {
-        println!("  optional  Add the HTTP client with rustv sdk add http");
+    #[cfg(rv_scanner)]
+    super::scanner::rv_doctor_components(
+        matching && manual.join("index.html").is_file(), headless,
+        |component, file| super::lantern_target(kit, &component).join(file).is_file(),
+        |file| kit.join(file).is_file(),
+        |notice| println!("  {notice}"),
+    );
+    #[cfg(not(rv_scanner))]
+    {
+        if matching && manual.join("index.html").is_file() {
+            println!("  ok  offline manual and browser player");
+        } else {
+            println!("  optional  matching manual missing. Run make docs or set RUSTV_DOCS.");
+        }
+        if headless {
+            println!("  No Lantern in headless packs.");
+        } else if super::lantern_target(kit, "lantern-engine").join("librustv_visual.rlib").is_file() {
+            println!("  ok  Lantern native windows");
+        } else {
+            println!("  Lantern core. Use rustv web --playground for the browser. Native windows need an engine build.");
+        }
+        if super::lantern_target(kit, "lantern-web").join("lib/librustv_web.rlib").is_file() {
+            println!("  ok  Lantern compiled WebAssembly");
+        } else if kit.join("components/lantern.sha256").is_file() {
+            println!("  optional  Add native and compiled web targets with rustv sdk add lantern");
+        }
+        if kit.join("components/console/lib/librustv_web.rlib").is_file() {
+            println!("  ok  console WebAssembly");
+        } else if kit.join("components/console.sha256").is_file() {
+            println!("  optional  Compile text programs for the web with rustv sdk add console");
+        }
+        if kit.join("components/http/librustv_http.rlib").is_file() {
+            println!("  ok  HTTP and HTTPS client");
+        } else if kit.join("components/http.sha256").is_file() {
+            println!("  optional  Add the HTTP client with rustv sdk add http");
+        }
     }
     if !quick {
         let scratch = launch::Work::new(&env::temp_dir())?;
