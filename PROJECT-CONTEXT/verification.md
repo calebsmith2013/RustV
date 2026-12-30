@@ -293,6 +293,9 @@ covers one-shot calls, input validation and authentication failures
 independently of the external TLS package.
 The same provider check pairs the local client and server with Rustls
 over all eight groups and each hybrid's separate ECDHE component.
+It also checks 257 records each way for the six suites whose 32-byte keys
+can be supplied through the public Rustls API. All nine suites have
+independent fixed vectors in `tests/contracts/tls_provider_device.rv`.
 
 Run `make check-task-host` for the host and task pool integration tests.
 Run `python3 tools/contracts.py stdlib.shared_dispatch stdlib.shared_signals stdlib.shared_stream stdlib.shared_runtime --stage 2 --sdk-coverage`

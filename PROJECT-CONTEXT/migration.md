@@ -261,6 +261,10 @@ component selection, lengths and ordering to `core/net/tls_groups.rv`.
 X25519MLKEM768 sends the KEM first. The two NIST hybrids use the
 opposite order. Group choice still needs the handshake's advertised
 list and retry checks. The current handshake uses Rustls.
+The new `records` adapter keeps distinct, non-cloneable opening and
+sealing keys. `core/net/tls_frames.rv` sets record ceilings and builds
+associated data. A sender must reserve a final record to rekey or close.
+The handshake must still reject application data before authentication.
 The source pin is in `tools/repack_aws_lc.py`. To reproduce the native
 archive see `stdlib/vendor/README.md`. The archive keeps the generated
 universal ABI and x64 Windows objects paired with the prefixed C sources.

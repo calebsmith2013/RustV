@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// TLS 1.3 and ECDHE-only TLS 1.2. Sizes below are octet counts. The
+// signature family is unrestricted in TLS 1.3, RSA or EC in TLS 1.2.
+copy struct _TlsSuite(int id, int version, int key, int digest, bool chacha,
+                      int explicit_iv, int signature, int limit);
+
+// Keep the preference order separate from the wire code mapping.
+fn _tls_suites() -> list<int> {
+    [0x1302,0x1301,0x1303,0xc02c,0xc02b,0xcca9,0xc030,0xc02f,0xcca8]
+}
+
+// AES-GCM record limits apply to each direction and key generation.
+fn _tls_suite(int id) -> option<_TlsSuite> {
+    let (key,digest,poly) = match id {
+        0x1301 | 0xc02b | 0xc02f { (16,32,false) }
+        0x1302 | 0xc02c | 0xc030 { (32,48,false) }
+        0x1303 | 0xcca9 | 0xcca8 { (32,32,true) }
+        _ { return none(); }
+    };
+    let signature=match id {
+        0xc02b | 0xc02c | 0xcca9 { 3 }
+        0xc02f | 0xc030 | 0xcca8 { 1 }
+        _ { 0 }
+    };
+    let version=if signature==0 { 0x0304 } else { 0x0303 };
+    let explicit_iv=if signature==0 || poly { 0 } else { 8 };
+    let limit=if poly { 0xffffffffffffffff } else { 1<<24 };
+    some(_TlsSuite(id,version,key,digest,poly,explicit_iv,signature,limit))
+}
+
+// Limit an incomplete outer record before allocating its payload. The
+// initial ClientHello can use a legacy record version. The handshake
+// checks that exception and the negotiated version at the point of use.
+fn _tls_record(int available, fn(int) -> int at) -> option<(int,int,int)> {
+    if available<5 { return none(); }
+    let kind=at(0);
+    if kind<20 || kind>23 || at(1)!=3 { return none(); }
+    let size=at(3)*256+at(4);
+    if size>18432 || (size==0 && kind!=23) { return none(); }
+    some((kind,768+at(2),size))
+}
+
+// TLSPlaintext.fragment and TLSInnerPlaintext.content share a limit.
+// Only application data may have an empty fragment.
+fn _tls_fragment(int kind, int size) -> bool {
+    size<=16384 && kind>=21 && kind<=23 && (size!=0 || kind==23)
+}
+
+// TLS 1.3 authenticates the outer header. TLS 1.2 authenticates the
+// sequence number, content type, record version and plaintext length.
+fn _tls_header(int kind, int size) -> list<int> {
+    [kind,3,3,size>>8,size&255]
+}
+
+// The counter is big endian. For TLS 1.2 GCM the sender also transmits
+// these octets as the explicit nonce. A receiver uses the wire nonce.
+fn _tls_counter(int sequence) -> list<int> {
+    [for i in 0..8 { (sequence>>(56-8*i))&255 }]
+}
+
+// Input length includes the tag and explicit nonce when opening.
+// Output is the outer type and wire length, the public counter bytes
+// and the associated data for this record.
+fn _tls_frame(_TlsSuite suite, int sequence, int kind, int size, bool opening)
+        -> option<(int,int,list<int>,list<int>)> {
+    if sequence>=suite.limit { return none(); }
+    let modern=suite.version==0x0304;
+    let cost=16+suite.explicit_iv+if modern { 1 } else { 0 };
+    let mut plain=size;
+    if opening {
+        if size<cost || (modern && kind!=23) { return none(); }
+        plain=size-cost;
+    }
+    if !_tls_fragment(kind,plain) { return none(); }
+    let count=plain+cost;
+    let seq=_tls_counter(sequence);
+    if modern { return some((23,count,seq,_tls_header(23,count))); }
+    let mut aad=seq;
+    for byte in _tls_header(kind,plain) { push(aad,byte); }
+    some((kind,count,seq,aad))
+}
+
+// Scan padding only after a successful authentication. The final
+// nonzero octet identifies the content type. This byte and all zero
+// padding count towards the TLS 1.3 inner plaintext limit.
+fn _tls_inner(int size, fn(int) -> int at) -> option<(int,int)> {
+    if size>16385 { return none(); }
+    let mut i=size;
+    while i>0 {
+        i-=1;
+        let kind=at(i);
+        if kind==0 { continue; }
+        if !_tls_fragment(kind,i) { return none(); }
+        return some((kind,i));
+    }
+    none()
+}

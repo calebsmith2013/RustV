@@ -427,6 +427,7 @@ def files(name):
             paths.update((*CERT_POLICY, "core/net/distrusted_spki.bin", *CERT_DATA))
         if name == TLS_PROVIDER:
             paths.update(("core/net/tls_material.rv", "core/net/hpke_schedule.rv", "core/net/tls_groups.rv",
+                          "core/net/tls_frames.rv",
                           "tests/contracts/tls_records.rv", "tests/contracts/tls_signers.rv"))
         if name == AWS_LC:
             paths.add("core/system/aws_lc_errors.rv")
@@ -663,7 +664,8 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == TLS_PROVIDER:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/net/tls_material.rv",
-            root / "core/net/hpke_schedule.rv", root / "core/net/tls_groups.rv", "-o", "tls_material.rs")
+            root / "core/net/hpke_schedule.rv", root / "core/net/tls_groups.rv",
+            root / "core/net/tls_frames.rv", "-o", "tls_material.rs")
         for unit in ("tls_records", "tls_signers"):
             (work / f"{unit}.rs").write_text(lower(f"tests/contracts/{unit}.rv"), encoding="utf-8")
     if name == AWS_LC:

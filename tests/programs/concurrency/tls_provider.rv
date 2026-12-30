@@ -166,6 +166,48 @@ fn exchange_groups() {
     }
 }
 
+// Compare public provider interfaces wherever Rustls accepts an imported
+// 32-byte key. The standalone provider tests also cover AES-128.
+fn cross_records() {
+    use ::aws_lc_rs::records;
+    use rustls::{ContentType,ProtocolVersion,SupportedCipherSuite};
+    use rustls::crypto::cipher::{AeadKey,Iv,OutboundChunks,OutboundPlainMessage,InboundOpaqueMessage};
+    let suites=records::suites();
+    assert_eq!(suites.len(),ALL_CIPHER_SUITES.len());
+    for (suite,other) in suites.iter().zip(ALL_CIPHER_SUITES) {
+        assert_eq!(suite.id(),u16::from(other.suite()));
+        if suite.key_size()!=32 { continue; }
+        let key=[suite.id() as u8;32];
+        let iv=[(suite.id()>>8) as u8;12];
+        let fixed=&iv[..suite.iv_size()];
+        let (mut encrypt,mut decrypt)=match other {
+            SupportedCipherSuite::Tls13(s)=>(
+                s.aead_alg.encrypter(AeadKey::from(key),Iv::from(iv)),
+                s.aead_alg.decrypter(AeadKey::from(key),Iv::from(iv))),
+            SupportedCipherSuite::Tls12(s)=>(
+                s.aead_alg.encrypter(AeadKey::from(key),fixed,&iv[suite.iv_size()..]),
+                s.aead_alg.decrypter(AeadKey::from(key),fixed)),
+        };
+        let mut seal=suite.sealer(&key,fixed).unwrap();
+        let mut open=suite.opener(&key,fixed).unwrap();
+        for i in 0..=256 {
+            let data=vec![i as u8;64*i];
+            let version=ProtocolVersion::TLSv1_2;
+            let typ=if i%2==0 { ContentType::ApplicationData } else { ContentType::Handshake };
+            let plain=OutboundPlainMessage{typ,version,payload:OutboundChunks::Single(&data)};
+            let packet=encrypt.encrypt(plain,i as u64).unwrap().encode();
+            let (kind,body)=open.open(&packet).unwrap();
+            assert_eq!(kind,u8::from(typ));
+            assert!(body==data);
+            let mut packet=seal.seal(kind,&body).unwrap();
+            let incoming=InboundOpaqueMessage::new(ContentType::from(packet[0]),version,&mut packet[5..]);
+            let plain=decrypt.decrypt(incoming,i as u64).unwrap();
+            assert_eq!(plain.typ,typ);
+            assert!(plain.payload==data.as_slice());
+        }
+    }
+}
+
 // The peer helper creates a local CA and independent RSA and ECDSA identities.
 fn main() {
     let ca = std::fs::read("ca.der").unwrap();
@@ -176,6 +218,7 @@ fn main() {
     }
     hpke();
     exchange_groups();
+    cross_records();
     interoperate();
-    println!("132 TLS handshakes, 8 exchange groups, 12 HPKE suites and 6168 cross-provider messages passed");
+    println!("132 TLS handshakes, 8 exchange groups, 12 HPKE suites, 3084 records and 6168 cross-provider messages passed");
 }

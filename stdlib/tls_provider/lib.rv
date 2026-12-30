@@ -146,3 +146,8 @@ pub mod hpke {
 pub mod kx {
     include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_groups.rs"));
 }
+
+#[forbid(unsafe_code)]
+pub mod records {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/provider_frames.rs"));
+}

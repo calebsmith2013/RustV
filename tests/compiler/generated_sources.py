@@ -308,7 +308,7 @@ def source_inputs():
             if name == "tls_material":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/net/tls_material.rv", ROOT / "core/net/hpke_schedule.rv",
-                                   ROOT / "core/net/tls_groups.rv"]
+                                   ROOT / "core/net/tls_groups.rv", ROOT / "core/net/tls_frames.rv"]
             if name == "aws-lc-rs" or name.startswith("provider_"):
                 assert options == ("project", "lower")
                 stem = "lib" if name == "aws-lc-rs" else name

@@ -18,9 +18,16 @@ provider and makes no FIPS validation claim.
 | Records and QUIC | [AEAD](provider_aead.rv), [header protection](provider_quic.rv) |
 | Session tickets | [IV](provider_iv.rv), [cipher](provider_cipher.rv) |
 | Key exchange and HPKE | [Handle lifetime](provider_keys.rv), [agreement](provider_agreement.rv), [curves](provider_curves.rv), [encoding](provider_encoding.rv), [ML-KEM](provider_kem.rv) |
+| TLS records | [Cipher suites and framing](../../core/net/tls_frames.rv), [directional keys](provider_frames.rv) |
 | TLS key shares | [Group policy and wire format](../../core/net/tls_groups.rv), [one-use key handles](provider_groups.rv) |
 | Base-mode HPKE | [Profiles](provider_hpke.rv), [schedule](../../core/net/hpke_schedule.rv), [secret handles](provider_hpke_schedule.rv), [message contexts](provider_hpke_context.rv) |
 | Certificates and handshake signatures | [Key selection](provider_signature.rv), [RSA](provider_rsa.rv), [signing and verification](provider_signed.rv) |
+
+TLS record keys keep separate sequence numbers per direction and
+generation. [TLS 1.2 AES-GCM](https://www.rfc-editor.org/rfc/rfc5288.html)
+transmits the final eight nonce bytes. [ChaCha20-Poly1305](https://www.rfc-editor.org/rfc/rfc7905.html)
+and [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html) combine the
+fixed IV with the sequence number. A failed opening retires its key.
 
 The [named groups](https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml)
 include P-256, P-384, X25519, ML-KEM-768, ML-KEM-1024 and their
