@@ -36,6 +36,7 @@ const SOURCES: &[(&str, &str)] = &[
         "archive.rv",
         include_str!("../tools/application_archive.rv"),
     ),
+    ("paths.rv", include_str!("../compiler/bundle_paths.rv")),
     ("zip.rv", include_str!("../core/compression/zip_layout.rv")),
 ];
 const LOADER: &str = "ld-linux-x86-64.so.2";
@@ -93,7 +94,17 @@ fn invoke(tool: &Path, inputs: &[&Path]) -> Result<Vec<u8>> {
     Ok(run.stdout)
 }
 
+#[cfg(rv_scanner)]
 fn component(name: &str) -> Result<()> {
+    if super::scanner::rv_bundle_component(name.into()) {
+        Ok(())
+    } else {
+        Err(format!("invalid application file name {name:?}"))
+    }
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn component(name: &str) -> Result<()> {
     let base = name
         .split('.')
         .next()
@@ -107,6 +118,7 @@ fn component(name: &str) -> Result<()> {
         || matches!(
             base.as_str(),
             "con" | "prn" | "aux" | "nul" | "conin$" | "conout$"
+                | "com¹" | "com²" | "com³" | "lpt¹" | "lpt²" | "lpt³"
         )
         || matches!(
             base.as_bytes(),
@@ -176,10 +188,12 @@ impl Stage {
         if !self.seen.insert(name.to_lowercase()) {
             return Err(format!("duplicate application file {name}"));
         }
-        self.size += size;
-        if self.size > 2 << 30 || self.files.len() >= 4095 {
-            return Err("application exceeds 2 GiB or 4096 files".into());
-        }
+        #[cfg(rv_scanner)]
+        let next = super::scanner::rv_bundle_capacity(self.size, self.files.len() as u64, size);
+        #[cfg(not(rv_scanner))]
+        let next = self.size.checked_add(size)
+            .filter(|&n| n <= 2 << 30 && self.files.len() < 4095);
+        self.size = next.ok_or("application exceeds 2 GiB or 4096 files")?;
         let path = self.root.join(relative);
         fs::create_dir_all(path.parent().unwrap()).map_err(error)?;
         let mut file = fs::File::create_new(&path).map_err(|e| format!("{name}: {e}"))?;
@@ -345,6 +359,9 @@ impl Stage {
 // Linux first runs the loader from the application directory, so the
 // kernel never needs a path to a particular SDK installation. Keep the
 // loader beside the executable for process.executable().parent().
+#[cfg(rv_scanner)]
+use super::scanner::rv_bundle_launcher as launcher;
+#[cfg(not(rv_scanner))]
 fn launcher(runtime: bool) -> String {
     let start = r#"#!/bin/sh
 set -eu
@@ -382,11 +399,16 @@ fn automatic(kit: &Path, provided: &mut BTreeMap<String, PathBuf>) -> Result<()>
         for item in fs::read_dir(kit.join(dir)).map_err(error)? {
             let entry = item.map_err(error)?;
             let name = text(&entry.file_name())?.to_owned();
-            if entry.file_type().map_err(error)?.is_file()
-                && ((dir == "backend/native" && name.contains(".so."))
-                    || name == "librustv_sdk.so"
-                    || (name.starts_with("libstd-") && name.ends_with(".so")))
-            {
+            if !entry.file_type().map_err(error)?.is_file() {
+                continue;
+            }
+            #[cfg(rv_scanner)]
+            let selected = super::scanner::rv_bundle_automatic(dir == "backend/native", name.clone());
+            #[cfg(not(rv_scanner))]
+            let selected = (dir == "backend/native" && name.contains(".so."))
+                || name == "librustv_sdk.so"
+                || (name.starts_with("libstd-") && name.ends_with(".so"));
+            if selected {
                 if provided.insert(name.clone(), entry.path()).is_some() {
                     return Err(format!("duplicate SDK library {name}"));
                 }

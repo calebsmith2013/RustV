@@ -5,6 +5,15 @@ installing RustV, Cargo or your build directory. Build once on each
 operating system and architecture you support. The command targets the
 local SDK host on Linux, macOS and Windows, on x86-64 and ARM64.
 
+Use relative names of at most 240 UTF-8 bytes for packaged files.
+Rename files whose names end in a space or period, or whose base names
+are [reserved on Windows](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
+This includes `COM¹`, `COM²`, `COM³`, `LPT¹`, `LPT²` and `LPT³` even
+with an extension. The playground also rejects `CONIN$`, `CONOUT$`,
+`COM0` and `LPT0` and ignores trailing whitespace before the first
+extension when checking these names. These limits also apply to shared
+library files.
+
 ## Make a folder or ZIP
 
 From a source checkout with the compiler on your path, try the

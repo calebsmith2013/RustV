@@ -440,6 +440,13 @@ in the distribution. Unrecognised loader paths and missing libraries
 must fail before publication. Run `python3 tests/stages/application_images.py`
 for a native image and all three fixture formats on each stage.
 
+`compiler/bundle_paths.rv` checks archive members in the compiler and
+the embedded RustV ZIP writer. The playground and the library command
+use the same relative-path check. Keep the seed in `bootstrap/bundle.rs`
+and the separate archive reader in `core/compression/library_archive.rv`
+aligned for Windows devices, including superscript port digits. Run
+`python3 tools/contracts.py compiler.bundle_paths stdlib.library_archive`.
+
 `core/compression/zip_layout.rv` writes the ZIP32 fields and fixed timestamp. The SDK shares this code and uses its ZIP64 extensions for larger archives. The
 application writer in `tools/application_archive.rv` stores UTF-8 names
 and Unix file modes. It hashes one staged file at a time and writes the

@@ -146,8 +146,10 @@ fn test_library_portable_names() -> result<unit> {
         let name = base+text.repeat("é",count/2)+text.repeat("x",count%2);
         test.equal(text.byte_len(name),240);
         test.expect(library_name(name) && !library_name(name+"x"),"path byte limit");
+        test.expect(library_name(base+"COM⁴.txt") && library_name(base+"lpt¹0"),"ordinary Unicode");
         let digit = n%10;
         for part in ["..",".","NUL","lPt"+int_text(digit)+".txt","COM"+int_text(digit),
+                     "cOm¹.log","CoM²","com³.bin","LpT¹","lpt² .cfg","LPT³.txt",
                      "CONOUT$","a\x00b","x|y","trailing.","space ","over:ride","x?","x\\y"] {
             test.expect(!library_name(base+part),"portable component");
         }

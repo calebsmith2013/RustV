@@ -129,6 +129,9 @@ fn main() -> result<int> {
 }''')
     call("lock", project)
     archive = work / "application.zip"
+    for device in ("cOm¹.log", "COM²", "com³.bin", "lPt¹", "lpt² .cfg", "LPT³.txt"):
+        call("bundle", project, "--host-library", device, "-o", archive, error="invalid application file name")
+        assert not archive.exists()
     dependent = work / "requires_sdk.rv"
     dependent.write_text('fn main() { let _ = sdk_path(); }')
     call("bundle", dependent, "-o", archive, error="fs.application_dir()")

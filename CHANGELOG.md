@@ -549,6 +549,7 @@
 ### Fixed
 
 - Linux service and developer SDKs honor `SSL_CERT_DIR` for HTTPS, including directories with non-UTF-8 names. Explicit paths replace default roots. Unset `SSL_CERT_DIR` for applications intended to trust only `SSL_CERT_FILE`.
+- Application bundles, library archives and playground exports reject reserved Windows device names with superscript digits. The playground also rejects `CONIN$`, `CONOUT$`, `COM0`, `LPT0` and device names padded with whitespace before the extension. [Rename these files](docs/application-bundles.md) before distributing a project.
 - Fixed a worker stack overflow when a native [HTTP](docs/api/http.md) handler made an outbound request. Response reads reuse a heap buffer and nested [task](docs/api/task.md) waits borrow the pending operation. The server regression test now covers a relay request on a 256 KiB worker stack. Worker defaults are unchanged.
 - Test Lab now matches all 12 optional service-client calls to their full SDK packages. Checking a portable target reports unsupported client imports before linking.
 - Git revision lookup rejects empty components such as `topic//child` even when the corrected branch exists. A malformed describe label can no longer select a valid object by suffix.

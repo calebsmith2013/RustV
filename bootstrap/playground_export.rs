@@ -52,24 +52,14 @@ fn assignment(folder: &Path, file: &str, key: &str) -> Result<String> {
 
 // Names must remain safe to download as a project on another platform.
 // The asset reader has already excluded absolute paths, . and .. parts.
+#[cfg(rv_scanner)]
 pub(crate) fn portable(name: &str) -> bool {
-    name.len() <= 240
-        && !name.contains(['"', '*', '?', '<', '>', '|', ':', '\\'])
-        && !name.chars().any(char::is_control)
-        && name.split('/').all(|part| {
-            let stem = part
-                .split('.')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            !part.is_empty()
-                && !part.ends_with(['.', ' '])
-                && !matches!(stem.as_str(), "con" | "aux" | "nul" | "prn")
-                && !matches!(
-                    stem.as_bytes(),
-                    [b'c', b'o', b'm', b'1'..=b'9'] | [b'l', b'p', b't', b'1'..=b'9']
-                )
-        })
+    super::super::scanner::rv_bundle_path(name.to_owned())
+}
+
+#[cfg(not(rv_scanner))]
+pub(crate) fn portable(name: &str) -> bool {
+    name.len() <= 240 && name.split('/').all(|part| super::super::bundle::component(part).is_ok())
 }
 
 impl Playground {

@@ -2857,3 +2857,6 @@ Integrity	compiler.backend_excerpts	test_backend_visible	compiler.backend_visibl
 Integrity	compiler.backend_messages	test_backend_headlines	compiler.backend_title compiler.backend_related	Select diagnostics for mismatches and private fields and retain relevant secondary locations
 Integrity	compiler.backend_messages	test_backend_traits	compiler.backend_trait_message compiler.backend_json_bound compiler.backend_title	Translate backend trait failures using RustV operators and type bounds
 Integrity	compiler.backend_messages	test_backend_suggestions	compiler.backend_bound compiler.backend_fix	Suggest declarations, names and bounds while excluding generated paths
+Integrity	compiler.bundle_paths	test_bundle_names	compiler.bundle_device compiler.bundle_component compiler.bundle_path	Keep downloaded names portable across separators, controls, multibyte path limits and device aliases
+Integrity	compiler.bundle_paths	test_bundle_budget	compiler.bundle_capacity	Reserve the checksum entry and reject overflowing byte counts before adding
+Integrity	compiler.bundle_paths	test_bundle_runtime	compiler.bundle_automatic compiler.bundle_launcher	Select only runtime libraries and preserve Linux launcher argument forwarding

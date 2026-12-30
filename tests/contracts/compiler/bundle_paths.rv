@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_bundle_names() -> result<unit> {
+    trials(|n| {
+        let prefix = "folder/"+int_text(n)+"/";
+        let digit = int_text(n%10);
+        let ok_name = prefix+"letter."+digit;
+        test.equal(bundle_path(ok_name),true);
+        for name in ["con","pRn","AUX.f","NUL","conin$","CONOUT$.cfg","com"+digit,"LPT"+digit+".bin",
+                    "com¹","COM² .a","com³","LPt¹.md","lpt²","lpt³","CoM³ .txt"] {
+            test.equal(bundle_device(name),true);
+            test.equal(bundle_path(prefix+name),false);
+        }
+        for name in ["com","lpt","COM10","LPT⁴","com¹0","file.NUL","COM3a",
+                     "console",".bin","δοκιμή","my file","π.ø","auxiliary"] {
+            test.equal(bundle_component(name),true);
+            test.equal(bundle_path(prefix+name),true);
+        }
+        for name in ["",".","..","x ","x.","a/b","a\\b","a:b","\"","a*","a?","<",">","|","a\nb","a\0","x\x7f"] {
+            test.equal(bundle_component(name),false);
+        }
+        for name in ["","/file","one/../two","./two","foo/bar/","one//two","x/./y"] {
+            test.equal(bundle_path(name),false);
+        }
+        let exact = text.repeat("é",120);
+        test.equal(bundle_path(exact),true);
+        test.equal(bundle_path(exact+"a"),false);
+        ok(())
+    })
+}
+
+fn test_bundle_budget() -> result<unit> {
+    trials(|n| {
+        let len = n%1024;
+        test.equal(bundle_capacity(2147483648-len,4094,len),some(2147483648));
+        test.equal(bundle_capacity(2147483648-len,4094,len+1),none());
+        test.equal(bundle_capacity(2147483649,0,0),none());
+        test.equal(bundle_capacity(0,4095,len),none());
+        test.equal(bundle_capacity(1,2,18446744073709551615),none());
+        ok(())
+    })
+}
+
+fn test_bundle_runtime() -> result<unit> {
+    trials(|n| {
+        let file = "lib"+"app.so."+int_text(n);
+        test.equal(bundle_automatic(true,file),true);
+        test.equal(bundle_automatic(false,file),false);
+        for active in [true,false] {
+            test.equal(bundle_automatic(active,"librustv_sdk.so"),true);
+            test.equal(bundle_automatic(active,"libstd-test.so"),true);
+            test.equal(bundle_automatic(active,"libstd-test.rlib"),false);
+            test.equal(bundle_automatic(active,"libfoo.so"),false);
+            let script = bundle_launcher(active);
+            test.equal(text_contains(script,"\"$program\" \"$@\"\n"),true);
+            test.equal(text_contains(script,"SSL_CERT_FILE+x"),active);
+            test.equal(text_contains(script,"--inhibit-cache"),active);
+            test.equal(text_contains(script,"export LD_LIBRARY_PATH="),!active);
+        }
+        ok(())
+    })
+}

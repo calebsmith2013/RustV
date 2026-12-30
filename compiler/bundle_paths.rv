@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Windows checks the name before the first extension, ignoring case
+// and trailing whitespace. Superscript digits can also denote a device.
+fn bundle_device(text name) -> bool {
+    let stem = utf8.ascii_lower(utf8.trim_end(text_split(name,".")[0]));
+    if list_contains(["con","prn","aux","nul","conin$","conout$"],stem) { return true; }
+    for prefix in ["com","lpt"] {
+        if let some(tail) = utf8.strip_prefix(stem,prefix) {
+            return list_contains(["0","1","2","3","4","5","6","7","8","9","¹","²","³"],tail);
+        }
+    }
+    false
+}
+
+// Reject forbidden characters on the producing host, before creating
+// a file which may become a different path after extraction.
+fn bundle_component(text name) -> bool {
+    if name=="" || utf8.ends_with(name,".") || utf8.ends_with(name," ") { return false; }
+    if utf8.has_control(name) { return false; }
+    for sep in ["/","\\",":","\"","*","?","<",">","|"] {
+        if text_contains(name,sep) { return false; }
+    }
+    !bundle_device(name)
+}
+
+// All members have relative slash-separated names. Count UTF-8 bytes
+// before splitting so a malformed, oversized name cannot grow the list.
+fn bundle_path(text name) -> bool {
+    if utf8.byte_len(name)>240 { return false; }
+    for part in text_split(name,"/") {
+        if !bundle_component(part) { return false; }
+    }
+    true
+}
+
+// Reserve one of 4096 entries for SHA256SUMS. Bound the subtraction
+// before adding an untrusted length to the expanded data size.
+fn bundle_capacity(int total, int count, int size) -> option<int> {
+    if count>=4095 || total>2147483648 || size>2147483648-total { return none(); }
+    some(total+size)
+}
+
+// Native SDK directories contain versioned libraries. The toolchain
+// directories contribute only the RustV and Rust runtime libraries.
+fn bundle_automatic(bool native, text file) -> bool {
+    (native && text_contains(file,".so.")) || file=="librustv_sdk.so" ||
+        (utf8.starts_with(file,"libstd-") && utf8.ends_with(file,".so"))
+}
+
+// Keep every path relative to the installed application. Preserve the
+// caller's certificate override when launching the bundled loader.
+fn bundle_launcher(bool runtime) -> text {
+    let start = "#!/bin/sh\nset -eu\ncase \"$0\" in */*) parent=${0%/*} ;; *) parent=. ;; esac\ncase \"$parent\" in /*) ;; *) parent=./$parent ;; esac\nbase=$(CDPATH= cd -P \"$parent\" && pwd -P)\ncase \"$base\" in *:*|*';'*) echo \"unsupported separator in application directory\" >&2; exit 126 ;; esac\nprogram=\"$base/${0##*/}.bin\"\n";
+    if runtime {
+        return start+"if [ -z \"${SSL_CERT_FILE+x}\" ]; then\n    export SSL_CERT_FILE=\"$base/lib/ca-certificates.crt\"\nfi\nexec \"$base/ld-linux-x86-64.so.2\" --inhibit-cache --library-path \"$base/lib\" \"$program\" \"$@\"\n";
+    }
+    start+"export LD_LIBRARY_PATH=\"$base/lib\"\nexec \"$program\" \"$@\"\n"
+}

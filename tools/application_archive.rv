@@ -20,14 +20,6 @@ fn write_member(io.Writer out, text name, bytes data, int offset, bool executabl
     ok((zip_header(info, true)?, offset + buf.len(header) + n))
 }
 
-fn portable_member(text name) -> bool {
-    if strings.contains_any(name, [0, 10, 13, 58, 92]) { return false; }
-    for part in text_split(name, "/") {
-        if part == "" || part == "." || part == ".." { return false; }
-    }
-    true
-}
-
 fn package_files(Contents contents, path root, option<io.Writer> archive) -> result<unit> {
     if list_len(contents.files) >= 4096 { return err("application exceeds 4096 files"); }
     let mut seen = set_from(["sha256sums"]);
@@ -36,7 +28,7 @@ fn package_files(Contents contents, path root, option<io.Writer> archive) -> res
     let mut offset = 0;
     let mut available = 2147483648;
     for name in contents.files {
-        if !portable_member(name) || !set_insert(seen, strings.lower(name)) {
+        if !bundle_path(name) || !set_insert(seen, strings.lower(name)) {
             return err("invalid or duplicate application file " + name);
         }
         let limit = if available < 536870912 { available } else { 536870912 };

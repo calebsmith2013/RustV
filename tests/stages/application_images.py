@@ -104,6 +104,7 @@ def check(driver, work):
     tool = work / ("dependencies" + SUFFIX)
     subprocess.run([driver, "build", ROOT / "tools/application_image.rv",
                     ROOT / "tools/application_dependencies.rv", ROOT / "core/compression/zip_layout.rv",
+                    ROOT / "compiler/bundle_paths.rv",
                     ROOT / "tools/application_archive.rv", "-o", tool], check=True, timeout=180)
     manifest = work / "plan.json"
     inputs = dict(entry="station.exe", program=str(work / "pe"), platform="windows",

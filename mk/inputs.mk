@@ -12,7 +12,7 @@ COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/sou
 COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api bootstrap/standalone.api
 COMPILER_SOURCES += bootstrap/console.rs tools/console.rv compiler/names.rv compiler/fields.rv
 COMPILER_SOURCES += bootstrap/project_tools.rs $(wildcard tools/project/*.rv)
-COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv \
+COMPILER_SOURCES += bootstrap/bundle.rs compiler/bundle_paths.rv tools/application_image.rv tools/application_dependencies.rv \
     tools/application_archive.rv core/compression/zip_layout.rv LICENSE core/color/LICENSE.color.txt core/math/LICENSE.math.txt \
     core/syntax/LICENSE.syntax.txt core/unicode/LICENSE.unicode.txt core/net/LICENSE.roots.txt core/time/LICENSE.zones.txt
 COMPILER_SOURCES += bootstrap/api.rs tools/api_diff.rv compiler/scanner.rv compiler/integers.rv compiler/bound_proof.rv

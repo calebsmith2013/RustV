@@ -23,7 +23,8 @@ fn library_name(text name) -> bool {
     for part in text_split(name, "/") {
         if utf8.ends_with(part, ".") || utf8.ends_with(part, " ") { return false; }
         let stub = utf8.ascii_lower(utf8.trim_end(text_split(part, ".")[0]));
-        if list_contains(["con", "prn", "aux", "nul", "conin$", "conout$"], stub) {
+        if list_contains(["con", "prn", "aux", "nul", "conin$", "conout$",
+                          "com¹", "com²", "com³", "lpt¹", "lpt²", "lpt³"], stub) {
             return false;
         }
         if utf8.byte_len(stub) == 4 && (utf8.starts_with(stub, "com") || utf8.starts_with(stub, "lpt")) {

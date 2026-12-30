@@ -1448,6 +1448,11 @@ modes because generated JSON record traits and private engine fields
 can differ. Run `python3 tools/contracts.py compiler.backend_messages`
 and `python3 tests/stages/detailed_errors.py`.
 
+`compiler/bundle_paths.rv` selects Linux SDK libraries, emits launchers
+and bounds the staged file count and size. Keep path decoding, metadata
+and file publication in the host. See the application packaging notes
+in `projects.md`.
+
 The bundled Linux driver also uses `compiler/driver_receipts.rv` for
 reuse exclusions, asset deferral and the versioned input order. Only
 the bundled build uses these rules. The adapter in `bootstrap/build_reuse.rs`
