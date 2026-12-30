@@ -661,7 +661,6 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
 }
 
 pub(super) fn references(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<usize> {
-    let mut found = vec![];
     let spelling = match key {
         Key::Item(_, name)
         | Key::Method(_, _, name)
@@ -672,18 +671,32 @@ pub(super) fn references(index: &Index, doc: &Document, key: &Key, declare: bool
         Key::Binding(..) => index.find(key).map(|(_, d)| d.name.as_str()),
         Key::Module(_) => None,
     };
-    for i in 0..doc.names.len() {
-        if spelling.is_some_and(|s| s != doc.word(i)) {
-            continue;
-        }
-        if !declare && doc.definitions.iter().any(|d| d.index == i) {
-            continue;
-        }
-        if reference_key(index, doc, i).as_ref() == Some(key) {
-            found.push(i);
-        }
+    #[cfg(rv_scanner)]
+    {
+        scanner::rv_editor_references(
+            doc.names.len() as u64,
+            declare,
+            |i| spelling.is_none_or(|name| name == doc.word(i as usize)),
+            |i| doc.definitions.iter().any(|d| d.index == i as usize),
+            |i| reference_key(index, doc, i as usize).as_ref() == Some(key),
+        ).into_vec().into_iter().map(|i| i as usize).collect()
     }
-    found
+    #[cfg(not(rv_scanner))]
+    {
+        let mut found = vec![];
+        for i in 0..doc.names.len() {
+            if spelling.is_some_and(|s| s != doc.word(i)) {
+                continue;
+            }
+            if !declare && doc.definitions.iter().any(|d| d.index == i) {
+                continue;
+            }
+            if reference_key(index, doc, i).as_ref() == Some(key) {
+                found.push(i);
+            }
+        }
+        found
+    }
 }
 
 // Match core fields, since editors may drop the code and related notes.
@@ -812,15 +825,37 @@ pub(super) fn request(
     }
     if method == "textDocument/formatting" {
         let after = super::super::format::format(&doc.text)?;
-        if after == doc.text {
-            return Ok("[]".into());
+        #[cfg(rv_scanner)]
+        return Ok(scanner::rv_editor_format(after != doc.text, after, || {
+            doc.lines.range(&doc.text, 0, doc.text.len())
+        }));
+        #[cfg(not(rv_scanner))]
+        {
+            if after == doc.text {
+                return Ok("[]".into());
+            }
+            return Ok(format!(
+                "[{{\"range\":{},\"newText\":{}}}]",
+                doc.lines.range(&doc.text, 0, doc.text.len()),
+                quote(&after)
+            ));
         }
-        return Ok(format!(
-            "[{{\"range\":{},\"newText\":{}}}]",
-            doc.lines.range(&doc.text, 0, doc.text.len()),
-            quote(&after)
+    }
+    #[cfg(rv_scanner)]
+    if method == "textDocument/documentSymbol" {
+        return Ok(scanner::rv_editor_document_symbols(
+            doc.definitions.len() as u64,
+            |i| {
+                let d = &doc.definitions[i as usize];
+                (d.index as u64, d.kind as u64)
+            },
+            |i| {
+                let d = &doc.definitions[i as usize];
+                (d.name.clone(), d.detail.clone(), doc.range(d.index))
+            },
         ));
     }
+    #[cfg(not(rv_scanner))]
     if method == "textDocument/documentSymbol" {
         let mut symbols = doc
             .definitions
@@ -833,6 +868,12 @@ pub(super) fn request(
             format!("{{\"name\":{},\"kind\":{},\"detail\":{},\"range\":{range},\"selectionRange\":{range}}}",quote(&d.name),d.kind,quote(&d.detail))
         })));
     }
+    #[cfg(rv_scanner)]
+    let offset = scanner::rv_editor_cursor(params.clone(), usize::MAX as u64, |line, col| {
+        let pos = Position { line: line as usize, character: col as usize };
+        doc.lines.offset(&doc.text, pos) as u64
+    })? as usize;
+    #[cfg(not(rv_scanner))]
     let offset = doc
         .lines
         .offset(&doc.text, Position::read(params.field("position")?)?);
@@ -854,6 +895,12 @@ pub(super) fn request(
         "textDocument/rename" => {
             super::rename::rename(index, doc, i, &key, params.field("newName")?.text()?)
         }
+        #[cfg(rv_scanner)]
+        "textDocument/documentHighlight" => {
+            let hits = references(index, doc, &key, true).into_iter().map(|i| i as u64).collect();
+            Ok(scanner::rv_editor_highlights(scanner::RvList::new(hits), |i| doc.range(i as usize)))
+        }
+        #[cfg(not(rv_scanner))]
         "textDocument/documentHighlight" => Ok(array(
             references(index, doc, &key, true)
                 .into_iter()
@@ -863,6 +910,9 @@ pub(super) fn request(
             Ok(definition.map_or("null".into(), |(file, d)| file.location(d.index)))
         }
         "textDocument/references" => {
+            #[cfg(rv_scanner)]
+            let declare = scanner::rv_editor_reference_declaration(params.clone());
+            #[cfg(not(rv_scanner))]
             let declare = matches!(
                 params
                     .field("context")
@@ -875,6 +925,30 @@ pub(super) fn request(
                     .map(|i| d.location(i))
             })))
         }
+        #[cfg(rv_scanner)]
+        "textDocument/hover" => {
+            let detail = if let Some((file, d)) = definition {
+                Some(scanner::rv_editor_hover_local(
+                    d.kind as u64, d.detail.clone(), d.docs.clone(),
+                    || hints.lookup(index, file, d.index).map(str::to_owned),
+                ))
+            } else if let Key::Api(name) = key {
+                let ty = api.types.get(&name);
+                let item = api.entries.get(&name);
+                let slot = ty.is_some() && item.is_some() && i >= 2 && library_type_slot(doc, i - 2);
+                scanner::rv_editor_hover_api(
+                    ty.cloned(), slot,
+                    item.map(|e| (e.signature.clone(), e.summary.clone(), e.browser)),
+                    || api.fields.get(&name).map(|fields| scanner::RvList::new(fields.iter()
+                        .map(|(label, ty)| (label.clone(), ty.clone())).collect())),
+                    || super::super::capabilities::describe(&name),
+                )
+            } else {
+                None
+            };
+            Ok(scanner::rv_editor_hover(detail, || doc.range(i)))
+        }
+        #[cfg(not(rv_scanner))]
         "textDocument/hover" => {
             let text = if let Some((file, d)) = definition {
                 if d.kind == 13 {

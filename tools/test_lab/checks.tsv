@@ -2783,3 +2783,7 @@ Integrity	compiler.reference_index	test_reference_index	compiler.reference_kind 
 Integrity	compiler.reference_index	test_reference_graph	compiler.reference_edges compiler.reference_modules	Resolve marker traits and aggregate each module source once.
 Integrity	compiler.reference_index	test_reference_rows	compiler.reference_imports compiler.reference_names compiler.reference_truth compiler.reference_row	Preserve local imports, JSON field order, flags, required methods and relation lists.
 Integrity	compiler.reference_index	test_reference_json	compiler.reference_json	Emit module summaries and visible declarations in the project reference snapshot.
+Integrity	compiler.editor_features	test_editor_references	compiler.editor_references compiler.editor_reference_declaration compiler.editor_highlights	Keep highlights ordered and exclude declarations unless the request explicitly includes them.
+Integrity	compiler.editor_features	test_editor_local_hover	compiler.editor_hover_local compiler.editor_hover	Show inferred types for locals and preserve host verification notes as plaintext.
+Integrity	compiler.editor_features	test_editor_api_hover	compiler.editor_hover_api	Choose the record or function in context and show target and playground availability.
+Integrity	compiler.editor_features	test_editor_feature_positions	compiler.editor_document_symbols compiler.editor_format compiler.editor_cursor	Keep a stable outline, skip unchanged edits and validate cursor positions.

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Test the cheap spelling predicate before looking up a declaration or
+// resolving a token. An import alias can match a key from another file.
+fn editor_references(int count, bool declare, fn(int) -> bool matches_name,
+                     fn(int) -> bool declaration, fn(int) -> bool matches_key) -> list<int> {
+    let mut hits = list<int>();
+    for i in 0..count {
+        if !matches_name(i) { continue; }
+        if !declare && declaration(i) { continue; }
+        if matches_key(i) { push(hits,i); }
+    }
+    hits
+}
+
+// Highlights retain the order in which tokens appear in the document.
+fn editor_highlights(list<int> hits, fn(int) -> text location) -> text {
+    "["+text_join([for i in hits { "{\"range\":"+location(i)+"}" }],",")+"]"
+}
+
+// A missing or malformed optional context keeps declarations hidden.
+fn editor_reference_declaration(DriverValue params) -> bool {
+    let ok(context) = editor_field(params,"context") else { return false; };
+    let ok(DriverValue::Bool(include)) = editor_field(context,"includeDeclaration") else { return false; };
+    include
+}
+
+// Only locals can trigger a background type lookup. Host definitions
+// still require verification by the target toolchain.
+fn editor_hover_local(int kind, text detail, text docs, mut fn() -> option<text> lookup) -> text {
+    if kind==13 {
+        let some(ty) = lookup() else { return detail; };
+        return detail+": "+ty;
+    }
+    let mut value = detail;
+    if docs!="" { text_append(value,"\n\n"+docs); }
+    if utf8.starts_with(detail,"host fn ") {
+        text_append(value,"\n\nCompile the host to verify this implementation.");
+    }
+    value
+}
+
+// Some catalog names denote both records and functions. Preserve the
+// order of the catalog's fields and distinguish unknown browser support.
+fn editor_hover_api(option<text> record, bool type_slot,
+                    option<(text,text,option<bool>)> item, fn() -> option<list<(text,text)>> fields,
+                    fn() -> option<text> capabilities) -> option<text> {
+    if let some(ty) = record {
+        if is_none(item) || type_slot {
+            let mut value = ty;
+            if let some(rows) = fields() {
+                text_append(value,"\n");
+                for (name,field) in rows { text_append(value,"\n"+field+" "+name); }
+            }
+            return some(value);
+        }
+    }
+    let some((signature,summary,browser)) = item else { return none(); };
+    let mut value = signature;
+    if let some(targets) = capabilities() { text_append(value,"\n\n"+targets); }
+    if summary!="" { text_append(value,"\n\n"+summary); }
+    if let some(supported) = browser {
+        if supported { text_append(value,"\n\nPlayground supported"); }
+        else { text_append(value,"\n\nOutside the playground"); }
+    }
+    some(value)
+}
+
+// Unknown names have no hover. Never interpret user comments as markup.
+fn editor_hover(option<text> value, fn() -> text location) -> text {
+    let some(detail) = value else { return "null"; };
+    "{\"range\":"+location()+",\"contents\":{\"kind\":\"plaintext\",\"value\":"+editor_quote(detail)+"}}"
+}
+
+// Use the original ordinal to break ties between coincident declarations.
+// Request display strings only for declarations visible in the outline.
+fn editor_document_symbols(int count, fn(int) -> (int,int) key, fn(int) -> (text,text,text) details) -> text {
+    let mut order = list<(int,int,int)>();
+    for i in 0..count {
+        let (token,kind) = key(i);
+        if kind!=13 { push(order,(token,i,kind)); }
+    }
+    list_sort(order);
+    let mut rows = list<text>();
+    for row in order {
+        let (name,detail,span) = details(row.1);
+        push(rows,"{\"name\":"+editor_quote(name)+",\"kind\":"+int_text(row.2)+",\"detail\":"+editor_quote(detail)+
+            ",\"range\":"+span+",\"selectionRange\":"+span+"}");
+    }
+    "["+text_join(rows,",")+"]"
+}
+
+// Leave cursor positions untouched when formatting changes no bytes.
+fn editor_format(bool changed, text after, fn() -> text location) -> text {
+    if !changed { return "[]"; }
+    "[{\"range\":"+location()+",\"newText\":"+editor_quote(after)+"}]"
+}
+
+// Check the wire coordinates before translating a UTF-16 cursor.
+fn editor_cursor(DriverValue params, int maximum, fn(int,int) -> int offset) -> result<int> {
+    let (line,column) = editor_location(editor_field(params,"position")?,maximum)?;
+    ok(offset(line,column))
+}

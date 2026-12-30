@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_references() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        test.equal(!editor_reference_declaration(DriverValue::Null),true);
+        test.equal(!editor_reference_declaration(decode("{\"context\":{\"includeDeclaration\":1}}")?),true);
+        test.equal(!editor_reference_declaration(decode("{\"context\":{\"includeDeclaration\":false}}")?),true);
+        test.equal(editor_reference_declaration(decode("{\"context\":{\"includeDeclaration\":true}}")?),true);
+        let hits = editor_references(5,false,|i| i!=1,|i| i==2,|i| i!=3);
+        test.equal(hits,[0,4]);
+        let all = editor_references(5,true,|i| i!=1,|i| i==2,|i| i!=3);
+        test.equal(all,[0,2,4]);
+        let prefix = int_text(n);
+        test.equal(editor_highlights(hits,|i| "\""+prefix+int_text(i)+"\""),
+            "[{\"range\":\""+prefix+"0\"},{\"range\":\""+prefix+"4\"}]");
+        test.equal(editor_highlights(list<int>(),|i| int_text(i)),"[]");
+        ok(())
+    })
+}
+
+fn test_editor_local_hover() -> result<unit> {
+    trials(|n| {
+        let name = "x"+int_text(n);
+        let mut asked = false;
+        test.equal(editor_hover_local(13,name,"doc",|| { asked=true; some("int") }),name+": int");
+        test.equal(asked,true);
+        test.equal(editor_hover_local(13,name,"doc",|| none::<text>()),name);
+        asked=false;
+        test.equal(editor_hover_local(12,name,"",|| { asked=true; none::<text>() }),name);
+        test.equal(!asked,true);
+        let host = "host fn "+name;
+        test.equal(editor_hover_local(12,host,"note",|| none::<text>()),
+            host+"\n\nnote\n\nCompile the host to verify this implementation.");
+        test.equal(editor_hover(none(),|| "ignored"),"null");
+        test.equal(editor_hover(some(name+" *\"\n"),|| "7"),
+            "{\"range\":7,\"contents\":{\"kind\":\"plaintext\",\"value\":\""+name+" *\\\"\\n\"}}");
+        ok(())
+    })
+}
+
+fn test_editor_api_hover() -> result<unit> {
+    trials(|n| {
+        let name = "Item"+int_text(n);
+        let entry = some((name,"use",some(true)));
+        test.equal(editor_hover_api(none(),false,none(),|| none::<list<(text,text)>>(),|| none::<text>()),none::<text>());
+        test.equal(editor_hover_api(some(name),false,none(),|| none::<list<(text,text)>>(),|| none::<text>()),some(name));
+        test.equal(editor_hover_api(some(name),true,entry,|| some([("a","text"),("b","int")]),|| none::<text>()),
+            some(name+"\n\ntext a\nint b"));
+        test.equal(editor_hover_api(some("record"),false,entry,|| none::<list<(text,text)>>(),|| some("linux")),
+            some(name+"\n\nlinux\n\nuse\n\nPlayground supported"));
+        test.equal(editor_hover_api(none(),false,some((name,"",some(false))),|| none::<list<(text,text)>>(),|| none::<text>()),
+            some(name+"\n\nOutside the playground"));
+        test.equal(editor_hover_api(none(),false,some((name,"",none())),|| none::<list<(text,text)>>(),|| none::<text>()),some(name));
+        ok(())
+    })
+}
+
+fn test_editor_feature_positions() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let token = int_text(n);
+        let params = decode("{\"position\":{\"line\":"+token+",\"character\":0}}")?;
+        test.equal(editor_cursor(params,n,|line,col| line+col),ok(n));
+        test.equal(editor_cursor(decode("{}")?,n,|a,b| a),err("missing position"));
+        test.equal(editor_cursor(decode("{\"position\":{}}")?,n,|a,b| a),err("missing line"));
+        test.equal(editor_format(false,token,|| "7"),"[]");
+        test.equal(editor_format(true,token+"\n",|| "7"),"[{\"range\":7,\"newText\":\""+token+"\\n\"}]");
+        let key = [(4,12),(1,13),(3,7),(3,2)];
+        let symbols = editor_document_symbols(4,|i| key[i],|i| (token,"doc\"",int_text(i)));
+        let row = |kind,i| "{\"name\":\""+token+"\",\"kind\":"+kind+",\"detail\":\"doc\\\"\",\"range\":"+i+",\"selectionRange\":"+i+"}";
+        test.equal(symbols,"["+row("7","2")+","+row("2","3")+","+row("12","0")+"]");
+        test.equal(editor_document_symbols(0,|i| key[i],|i| ("","","")),"[]");
+        ok(())
+    })
+}
