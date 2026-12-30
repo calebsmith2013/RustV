@@ -3,6 +3,7 @@
 //! borrow a caller's locals, so they cannot escape into a stored closure.
 use super::super::{inference::Id, semantic_types};
 use super::{Binding, ClosureMode, Parser, Result, Scope};
+#[cfg(not(rv_scanner))]
 use std::collections::BTreeMap;
 #[cfg(not(rv_scanner))]
 use std::fmt::Write;
@@ -209,26 +210,26 @@ impl Parser {
     fn captures(
         &mut self, scope: &Scope, uses: Uses, mode: ClosureMode, escaping: bool,
     ) -> Result<syntax::rv_ClosureParts> {
-        let writable = matches!(mode, ClosureMode::Borrowed { writable: true, .. });
-        let (implicit, owned, constrain) = syntax::rv_capture_policy(
-            closure_style(mode), writable, self.synchronous, escaping,
-        );
-        let mut uses = std::mem::take(&mut *uses.borrow_mut()).into_iter();
-        let next = || loop {
-            let (name, (pos, write)) = uses.next()?;
-            let Some(binding) = scope.bindings.get(&name) else { continue };
-            scope.access(&name, pos, write);
-            if implicit { continue; }
-            if constrain {
-                if let Some(&ty) = scope.bindings.ty(&name) {
-                    self.declarations.typing.graph.bound(pos, ty, "send", None);
-                }
-            }
-            let kind = syntax::rv_capture_kind(*binding, owned, || self.move_callback(scope, pos, &name));
-            return Some(syntax::rv_CaptureUse { p_name: name, p_write: write, p_kind: kind });
+        let site = syntax::rv_CaptureContext {
+            p_style: closure_style(mode),
+            p_writable: matches!(mode, ClosureMode::Borrowed { writable: true, .. }),
+            p_synchronous: self.synchronous,
+            p_escaping: escaping,
+            p_action: scope.action,
+            p_refs: scope.callback_refs,
+            p_nested: scope.in_callback,
+            p_repeated: scope.loop_kind != super::LoopKind::Outside,
+            p_body: scope.callback_body as u64,
         };
-        let result = syntax::rv_closure_captures(
-            closure_style(mode), scope.action, scope.callback_refs, next,
+        let uses = uses.borrow_mut().take().unwrap_or_else(syntax::RvMap::new);
+        let result = syntax::rv_resolve_captures(
+            site, syntax::shared_tokens(self.words.all.clone()), scope.bindings.table(), uses,
+            |name, at, write, bound| {
+                scope.access(&name, at as usize, write);
+                if let Some(ty) = bound {
+                    self.declarations.typing.graph.bound(at as usize, ty, "send", None);
+                }
+            },
         )?;
         self.shared_callbacks.extend(result.p_shared.into_vec());
         Ok(result.p_parts)
@@ -461,6 +462,11 @@ impl Captures {
 
 // All blocks in one closure contribute their first use and any writes.
 // Recording resolved names avoids treating field labels as captures.
+#[cfg(rv_scanner)]
+type Accesses = syntax::RvMap<String, (u64, bool)>;
+#[cfg(rv_scanner)]
+pub(super) type Uses = std::rc::Rc<std::cell::RefCell<Option<Accesses>>>;
+#[cfg(not(rv_scanner))]
 pub(super) type Uses = std::rc::Rc<std::cell::RefCell<BTreeMap<String, (usize, bool)>>>;
 
 impl Scope {
@@ -503,6 +509,16 @@ impl Scope {
         self.access(name, pos, false);
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn access(&self, name: &str, pos: usize, write: bool) {
+        if let Some(uses) = &self.uses {
+            let mut state = uses.borrow_mut();
+            let map = state.take().unwrap_or_else(Accesses::new);
+            *state = Some(syntax::rv_record_access(map, name.to_owned(), pos as u64, write));
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn access(&self, name: &str, pos: usize, write: bool) {
         if let Some(uses) = &self.uses {
             let mut uses = uses.borrow_mut();

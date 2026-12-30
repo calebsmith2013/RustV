@@ -130,3 +130,13 @@ fn capture_locals(map<text,ScopeLocal> locals, bool action, bool writable) -> ma
     }
     table
 }
+
+// Track the first resolved reference and any later writes, including
+// writes in nested closures. A field label is never a resolved reference.
+fn record_access(mut map<text,(int,bool)> uses, text name, int at, bool write)
+    -> map<text,(int,bool)> {
+    if let some((start,changed)) = map_get(uses,name) {
+        if write && !changed { put(uses,name,(start,true)); }
+    } else { put(uses,name,(at,write)); }
+    uses
+}

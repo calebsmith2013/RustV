@@ -135,3 +135,82 @@ fn test_capture_locals() -> result<unit> {
         ok(())
     })
 }
+
+fn test_record_access() -> result<unit> {
+    trials(|sample| {
+        let n = sample%1000000;
+        let name = "p"+int_text(n);
+        let empty = map<text,(int,bool)>();
+        let first = record_access(empty,name,n,false);
+        let second = record_access(first,name,n+1,false);
+        let other = record_access(second,"q",n+2,true);
+        let nested = record_access(other,name,n+3,true);
+        let final_access = record_access(nested,name,n+4,n%2==0);
+        test.equal(map_len(empty),0);
+        test.equal(second,first);
+        test.equal(map_get(other,name),some((n,false)));
+        test.equal(map_get(final_access,name),some((n,true)));
+        test.equal(map_get(final_access,"q"),some((n+2,true)));
+        test.equal(map_len(final_access),2);
+        ok(())
+    })
+}
+
+fn test_resolve_captures() -> result<unit> {
+    trials(|sample| {
+        let n = sample%1000000;
+        let mut outer = map<text,ScopeLocal>();
+        put(outer,"a",ScopeLocal(some(ScopeBinding::Mutable),some(n+1),0));
+        put(outer,"b",ScopeLocal(none(),some(n+2),0));
+        put(outer,"c",ScopeLocal(some(ScopeBinding::Immutable),none(),n));
+        let mut uses = map<text,(int,bool)>();
+        for key in ["x","c","b","a"] { uses = record_access(uses,key,n,false); }
+        uses = record_access(uses,"a",n+1,true);
+        for style in [ClosureStyle::Borrowed,ClosureStyle::Stored,ClosureStyle::Action,ClosureStyle::Job] {
+            let sync = n%2==1;
+            let writable = n%3==1;
+            let escapes = n%5!=0;
+            let site = CaptureContext(style,writable,sync,escapes,false,false,false,false,0);
+            let mut rows = list<(text,int,bool,option<int>)>();
+            let plan = resolve_captures(site,[],outer,uses,|name,at,write,ty| {
+                push(rows,(name,at,write,ty));
+            })?;
+            let constraint = escapes && (style==ClosureStyle::Stored || style==ClosureStyle::Job);
+            let bound = if constraint { some(n+1) } else { none() };
+            test.equal(rows,[("a",n,true,bound),("c",n,false,none())]);
+            let implicit = style==ClosureStyle::Borrowed && (sync || writable);
+            test.equal(plan.parts.setup=="",implicit || style==ClosureStyle::Action);
+            test.equal(plan.parts.states!="",style==ClosureStyle::Action);
+        }
+        ok(())
+    })
+}
+
+fn test_capture_order() -> result<unit> {
+    trials(|sample| {
+        let n = sample%1000000;
+        let mut outer = map<text,ScopeLocal>();
+        let mut uses = map<text,(int,bool)>();
+        let name = "callback"+int_text(n);
+        put(outer,"z",ScopeLocal(some(ScopeBinding::Immutable),some(n+1),0));
+        put(outer,name,ScopeLocal(some(ScopeBinding::Callback(n,false)),some(n+2),0));
+        put(uses,"z",(2,false));
+        put(uses,name,(1,false));
+        let tokens = ["{",name,"z","}"];
+        let mut seen = list<text>();
+        let stored = CaptureContext(ClosureStyle::Stored,false,false,true,false,false,false,false,0);
+        let result = resolve_captures(stored,tokens,outer,uses,|key,_,_,_| { push(seen,key); });
+        let err(message) = result else { return err("borrowed callback escaped"); };
+        test.equal(message,"stored function cannot capture borrowed callback "+name);
+        test.equal(seen,[name]);
+        for repeated in [true,false] {
+            let site = CaptureContext(ClosureStyle::Action,false,false,true,false,false,false,repeated,0);
+            let mut keys = list<text>();
+            let plan = resolve_captures(site,tokens,outer,uses,|key,_,_,_| { push(keys,key); })?;
+            test.equal(keys,[name,"z"]);
+            test.equal(plan.shared,if repeated { [name] } else { [] });
+            test.equal(text_contains(plan.parts.setup,"let p_"+name+" = p_"+name+";"),!repeated);
+        }
+        ok(())
+    })
+}

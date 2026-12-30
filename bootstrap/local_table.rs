@@ -67,6 +67,10 @@ impl Locals {
             .map(|(name, _)| name)
     }
 
+    pub fn table(&self) -> Table {
+        self.0.clone().unwrap_or_else(Table::new)
+    }
+
     pub fn capture(&mut self, action: bool, writable: bool) {
         self.0 = self.0.take().map(|table| rv_capture_locals(table, action, writable));
     }

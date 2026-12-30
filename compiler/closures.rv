@@ -126,3 +126,32 @@ fn closure_captures(ClosureStyle style, bool outer_action, bool callback_refs,
     }
     ok(CapturePlan(ClosureParts(setup,each,states,loans),shared))
 }
+
+struct CaptureContext(ClosureStyle style, bool writable, bool synchronous, bool escaping,
+                      bool action, bool refs, bool nested, bool repeated, int body);
+
+// Visit outer bindings in name order. Propagate the access and any Send
+// requirement before checking the loan. An invalid loan stops later uses.
+fn resolve_captures(CaptureContext site, list<text> tokens,
+                    map<text,ScopeLocal> outer, map<text,(int,bool)> uses,
+                    mut fn(text,int,bool,option<int>) -> unit observe) -> result<CapturePlan> {
+    let (implicit,owned,constrain) = capture_policy(site.style,site.writable,site.synchronous,site.escaping);
+    let names = map_keys(uses);
+    let mut index = 0;
+    closure_captures(site.style,site.action,site.refs,|| {
+        while index<list_len(names) {
+            let name = names[index];
+            index += 1;
+            let some(slot) = map_get(outer,name) else { continue; };
+            let some(binding) = slot.binding else { continue; };
+            let (at,write) = option_unwrap_or(map_get(uses,name),(0,false));
+            observe(name,at,write,if constrain { slot.ty } else { none() });
+            if implicit { continue; }
+            let kind = capture_kind(binding,owned,|| {
+                move_callback(tokens,site.body,at,name,site.refs,site.synchronous,site.nested,site.repeated)
+            });
+            return some(CaptureUse(name,write,kind));
+        }
+        none()
+    })
+}
