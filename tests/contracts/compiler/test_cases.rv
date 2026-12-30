@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+use std encoding;
+
+fn collected_cases(text path,text s,text prefix) -> result<list<(text,text,text,bool)>> {
+    let mut rows=list<(text,text,text,bool)>();
+    let spans=scan_tokens(encoding.bytes(s));
+    discover_cases(path,prefix,list_len(spans),
+        |i| text_byte_at(s,spans[i].start),|i| s[spans[i].start..spans[i].end],
+        |i| spans[i].start,|i| text_byte_at(s,i),|item| {
+            push(rows,(item.name,item.location,item.symbol,item.boolean));
+            none()
+        })?;
+    ok(rows)
+}
+
+fn test_discover_cases() -> result<unit> {
+    trials(|n| {
+        let pad=text.repeat("  // λ\n",n%37);
+        let suffix=int_text(n);
+        let label="test_value"+suffix;
+        let path="α/part.rv";
+        let collect=|s,prefix| collected_cases(path,s,prefix);
+        test.equal(case_word("_1"+suffix),true);
+        test.equal(case_word("bad-name"),false);
+        let content="module alpha;\nfn first(){ fn test_inner(){} }\n"+
+            "[(fn test_another())] } false\n"+pad+"fn "+label+"()->bool{true}\n"+
+            "fn test_item()->result<unit>{ok(())} fn bench_other(){} fn";
+        let rows=collect(content,"test_")?;
+        test.equal(rows,[("alpha."+label,path+":"+int_text(n%37+4),"__rv_local_5_alpha_"+label,true),
+                         ("alpha.test_item",path+":"+int_text(n%37+5),"__rv_local_5_alpha_test_item",false)]);
+        test.equal(collect("fn bench_x()","bench_")?,[("bench_x",path+":1","bench_x",false)]);
+        test.equal(list_len(collect("fn","test_")?),0);
+        let x=collect("module @; fn test_x(){}","test_")?;
+        let y=collect("module err fn test_y(){}","test_")?;
+        test.equal(x[0].0,"test_x");
+        test.equal(y[0].0,"test_y");
+        for rest in [""," {}","(int x){}","=>3"] {
+            test.equal(collect("fn "+label+rest,"test_"),err(path+":1: expected fn "+label+"() without parameters"));
+        }
+        let words=["fn",label,"(",")","-","<","bool"];
+        let mut slot="";
+        let duplicate=discover_cases(path,"test_",7,|i| text_byte_at(words[i],0),|i| words[i],
+            |i| 0,|i| 0,|item| { slot=item.name; some("old.rv:42") });
+        test.equal(duplicate,err(path+":1: duplicate "+label+", first declared at old.rv:42"));
+        test.equal(slot,label);
+        test.equal(list_len(collect("fn test_first() => 1","test_")?),1);
+        ok(())
+    })
+}

@@ -28,7 +28,37 @@ pub(super) fn discover(
 ) -> Result<Vec<String>> {
     let mut starts = vec![];
     let words = tokens(source, &mut starts).map_err(|e| format!("{}: {e}", file.display()))?;
-    let namespace = match words.as_slice() {
+    #[cfg(rv_scanner)]
+    super::scanner::rv_discover_cases(
+        file.display().to_string(), prefix.into(), words.len() as u64,
+        |i| words[i as usize].as_bytes().first().map_or(256, |&c| u64::from(c)),
+        |i| words[i as usize].clone(),
+        |i| starts[i as usize] as u64,
+        |i| u64::from(source.as_bytes()[i as usize]),
+        |item| {
+            use std::collections::btree_map::Entry;
+            match cases.entry(item.p_name) {
+                Entry::Occupied(prior) => Some(prior.get().location.clone()),
+                Entry::Vacant(slot) => {
+                    slot.insert(Case {
+                        location: item.p_location, boolean: item.p_boolean, symbol: item.p_symbol,
+                    });
+                    None
+                }
+            }
+        },
+    )?;
+    #[cfg(not(rv_scanner))]
+    discover_seed(file, source, prefix, cases, &words, &starts)?;
+    Ok(words)
+}
+
+#[cfg(not(rv_scanner))]
+fn discover_seed(
+    file: &Path, source: &str, prefix: &str, cases: &mut BTreeMap<String, Case>,
+    words: &[String], starts: &[usize],
+) -> Result<()> {
+    let namespace = match words {
         [keyword, module, end, ..]
             if keyword == "module"
                 && end == ";"
@@ -83,7 +113,7 @@ pub(super) fn discover(
             _ => (),
         }
     }
-    Ok(words)
+    Ok(())
 }
 
 #[cfg(rv_scanner)]

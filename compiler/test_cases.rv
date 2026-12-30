@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Discovery also runs on incomplete programs in the preview. Keep the
+// scanner's spelling rules here. The parser checks reserved names later.
+use std text as utf8;
+
+fn case_word(text name) -> bool {
+    for i in 0..utf8.byte_len(name) {
+        if !word_byte(text_byte_at(name,i)) { return false; }
+    }
+    true
+}
+
+struct SuiteCase(text name, text location, text symbol, bool boolean);
+
+// Ask for whole words only at a possible declaration. The caller owns
+// the tokens for the preview's later scan of literal fixture paths.
+fn discover_cases(text file, text prefix, int count, fn(int) -> int first,
+                  fn(int) -> text word, fn(int) -> int offset, fn(int) -> int read,
+                  mut fn(SuiteCase) -> option<text> register) -> result<unit> {
+    let mut owner="";
+    if count>=3 && word(0)=="module" && word(2)==";" && case_word(word(1)) {
+        owner=word(1);
+    }
+    let mut depth=0;
+    let mut line=1;
+    let mut cursor=0;
+    for i in 0..count {
+        match first(i) {
+            123 | 40 | 91 { depth+=1; }
+            125 | 41 | 93 { if depth>0 { depth-=1; } }
+            102 {
+                if depth!=0 || i+1==count || word(i)!="fn" { continue; }
+                let label=word(i+1);
+                if !utf8.starts_with(label,prefix) { continue; }
+                // Each source byte contributes to at most one line count.
+                let stop=offset(i);
+                while cursor<stop {
+                    if read(cursor)==10 { line+=1; }
+                    cursor+=1;
+                }
+                let location=file+":"+int_text(line);
+                let left=count-i;
+                if !case_word(label) || left<4 || word(i+2)!="(" || word(i+3)!=")" {
+                    return err(location+": expected fn "+label+"() without parameters");
+                }
+                let boolean=left>=7 && word(i+4)=="-" && word(i+5)==">" && word(i+6)=="bool";
+                let name=if owner=="" { label } else { owner+"."+label };
+                let symbol=module_symbol(owner,label);
+                if let some(prior)=register(SuiteCase(name,location,symbol,boolean)) {
+                    return err(location+": duplicate "+name+", first declared at "+prior);
+                }
+            }
+            _ {}
+        }
+    }
+    ok(())
+}
