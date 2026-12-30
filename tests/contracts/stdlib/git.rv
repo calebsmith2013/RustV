@@ -5401,7 +5401,7 @@ fn test_git_pattern_classes() -> result<unit> {
                         "x{,4}", "x{2,1}", "x{00", "x{0000}", "x\\", "x\\b", "x\\x20", "x}"] {
             test.expect(is_none(_message_pattern(false,pattern)),pattern);
         }
-        test.equal(_message_class(b"[^A-F]X",1),some(6));
+        test.equal(_message_class(false,b"[^A-F]X",1),some(6));
         test.equal(_message_repeat(b"a{1,20}b",2),some(7));
         let raw = encoding.bytes(suffix);
         let spec = ":/^[0-9]{1,3} "+suffix;
@@ -6760,7 +6760,7 @@ fn test_git_named_message_classes() -> result<unit> {
                      "space","upper","xdigit"] {
             let token = "[:" + name + ":]";
             let whole = "[" + token + "]";
-            test.equal(_message_class(encoding.bytes(whole),1),some(text.byte_len(whole)));
+            test.equal(_message_class(false,encoding.bytes(whole),1),some(text.byte_len(whole)));
             for pattern in [whole,"[^" + token + "]","[-" + token + "]","[" + token + "-]",
                             "[" + token + "A-Z]","[" + token + "[:digit:]]"] {
                 test.expect(is_some(_message_pattern(false,pattern)),pattern);
@@ -7649,6 +7649,45 @@ fn test_git_revision_candidates() -> result<unit> {
 
 // PCRE2 uses byte classes in the bundled provider. A system build
 // keeps provider-specific escapes on its own revision parser.
+fn test_git_message_escapes() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n);
+        let byte = encoding.hex(encoding.bytes(digits)[..1]);
+        test.equal(_message_hex(encoding.bytes("x"+byte),1),true);
+        test.equal(_message_hex(b"x0",1),false);
+        test.equal(_message_hex(b"0g",0),false);
+        test.equal(_message_ending(b"a$))",2),true);
+        test.equal(_message_ending(b"a$)+",2),false);
+        for end in ["$","\\Z"] {
+            let base = "(?s:(?i-s:"+digits;
+            test.equal(_message_pattern(true,base+end+"))"),some(base+"\\n?\\z))"));
+            test.equal(_message_pattern(true,base+end+"))+"),none::<text>());
+            test.equal(_message_pattern(true,base+end+")\\n)"),none::<text>());
+        }
+        for flags in ["is)","si:","i-s:","s-i)","-i:","-is)","-si:",":"] {
+            test.equal(_message_flags(encoding.bytes(flags),0),true);
+            let pattern = "(?"+flags+digits+if text.ends_with(flags,":") { ")" } else { "" };
+            test.equal(_message_pattern(true,pattern),some(pattern));
+            test.equal(_message_pattern(false,pattern),none::<text>());
+        }
+        for flags in [")","-:","i-)","--i:","ii:","ss)","s-s)","i-i:","i","m:","=",">"] {
+            test.equal(_message_flags(encoding.bytes(flags),0),false);
+        }
+        for part in ["[\\[\\]]","[\\-\\]]","[\\x00-\\x7f]","[\\w\\s]","[^\\x"+byte+"\\D]",
+                     "[\\d\\S]","[\\W_]","[\\\\]","[\\^\\$]","[\\t\\r\\n\\a\\f]","[\\x80-\\xFF]",
+                     "[[:digit:]\\-]","[\\]]+\\["] {
+            let pattern = "(?is:"+part+")"+digits+"$";
+            test.equal(_message_pattern(true,pattern),some("(?is:"+part+")"+digits+"\\n?\\z"));
+            test.equal(_message_pattern(false,part),none::<text>());
+        }
+        test.equal(_message_class(true,b"[\\]\\-]z",1),some(6));
+        for bad in ["[\\b]","[\\1]","[\\v]","[\\x]","[\\xa]","[\\xGg]","[\\","[\\]","[\\Q-\\E]"] {
+            test.equal(_message_pattern(true,bad),none::<text>());
+        }
+        ok(())
+    })
+}
+
 fn test_git_message_quotes() -> result<unit> {
     trials(|n| {
         let digits = int_text(n);

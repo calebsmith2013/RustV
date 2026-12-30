@@ -5,10 +5,54 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
+// Byte mode accepts exactly two hexadecimal digits here. A shorter
+// escape or a braced code point has different rules across engines.
+fn _message_hex(bytes raw, int at) -> bool {
+    for i in at..at+2 {
+        if i>=buf.len(raw) || !buf.contains(b"0123456789abcdefABCDEF",byte_at(raw,i)) { return false; }
+    }
+    true
+}
+
+// A bundled search can enable or disable case folding and dot-all
+// together. Keep other modes and repeated flags for the full parser.
+fn _message_flags(bytes raw, int start) -> bool {
+    let mut fold = false;
+    let mut dot = false;
+    let mut negative = false;
+    let mut pending = false;
+    for at in start..buf.len(raw) {
+        match byte_at(raw,at) {
+            58 { return !pending; }
+            41 { return !pending && (fold || dot); }
+            45 {
+                if negative { return false; }
+                negative=true;
+                pending=true;
+                continue;
+            }
+            105 { if fold { return false; } fold=true; }
+            115 { if dot { return false; } dot=true; }
+            _ { return false; }
+        }
+        pending=false;
+    }
+    false
+}
+
+// A final anchor can sit inside a group. Its optional LF must never
+// consume input that some following token may need to match.
+fn _message_ending(bytes raw, int at) -> bool {
+    for i in at..buf.len(raw) {
+        if byte_at(raw,i)!=41 { return false; }
+    }
+    true
+}
+
 // Keep byte classes in the common Git syntax. Apart from POSIX names,
 // nested brackets and doubled set operators differ between engines.
 // A leading or trailing dash is a literal.
-fn _message_class(bytes raw, mut int at) -> option<int> {
+fn _message_class(bool bundled, bytes raw, mut int at) -> option<int> {
     let size = buf.len(raw);
     if at<size && byte_at(raw,at)==94 { at+=1; }
     let start = at;
@@ -29,6 +73,20 @@ fn _message_class(bytes raw, mut int at) -> option<int> {
             if is_none(_wild_class(raw[at+2..stop-1],0,false)) { return none(); }
             at=stop+1;
             if at+1<size && byte_at(raw,at)==45 && byte_at(raw,at+1)!=93 { return none(); }
+            continue;
+        }
+        if c==92 && bundled {
+            if at+1>=size { return none(); }
+            let escape = byte_at(raw,at+1);
+            if escape==120 {
+                if !_message_hex(raw,at+2) { return none(); }
+                at+=4;
+            } else {
+                // A closing bracket or dash here is a class member.
+                // PCRE2 handles \b as a backspace inside a class.
+                if !buf.contains(b"\\.[](){}^$|?*+-afnrtdDsSwW",escape) { return none(); }
+                at+=2;
+            }
             continue;
         }
         if c<32 || c>126 || c==92 || c==123 || c==125 { return none(); }
@@ -106,13 +164,14 @@ fn _message_quoted(bytes raw, mut int at) -> option<(int,text)> {
 
 // Keep portable expressions on either provider. The bundled PCRE2
 // configuration uses byte classes and LF. A final $ or \Z may also
-// match before one LF. Only consume it at the very end of the pattern.
+// match before one LF. Only closing parentheses may follow that match.
 fn _message_pattern(bool bundled, text pattern) -> option<text> {
     let raw = encoding.bytes(pattern);
     let size = buf.len(raw);
     if size==0 { return none(); }
     let mut i = 0;
     let mut end = size;
+    let mut after = size;
     let mut start = 0;
     let mut parts = list<text>();
     while i<size {
@@ -121,16 +180,10 @@ fn _message_pattern(bool bundled, text pattern) -> option<text> {
         if c==40 && i+1<size {
             let next = byte_at(raw,i+1);
             if next==42 { return none(); }
-            if next==63 {
-                if !bundled { return none(); }
-                let rest = raw[i+2..];
-                if !buf.starts_with(rest,b":") && !buf.starts_with(rest,b"i:") &&
-                   !buf.starts_with(rest,b"i)") && !buf.starts_with(rest,b"s:") &&
-                   !buf.starts_with(rest,b"s)") { return none(); }
-            }
+            if next==63 && (!bundled || !_message_flags(raw,i+2)) { return none(); }
         }
         if c==91 {
-            let some(stop) = _message_class(raw,i+1) else { return none(); };
+            let some(stop) = _message_class(bundled,raw,i+1) else { return none(); };
             i=stop;
             continue;
         }
@@ -141,8 +194,9 @@ fn _message_pattern(bool bundled, text pattern) -> option<text> {
             continue;
         }
         if c==36 {
-            if !bundled || i+1!=size { return none(); }
+            if !bundled || !_message_ending(raw,i+1) { return none(); }
             end=i;
+            after=i+1;
             break;
         }
         if c==92 {
@@ -159,12 +213,13 @@ fn _message_pattern(bool bundled, text pattern) -> option<text> {
                     i=next;
                     continue;
                 }
-                if escape==90 && i+1==size { end=i-1; break; }
+                if escape==90 && _message_ending(raw,i+1) {
+                    end=i-1;
+                    after=i+1;
+                    break;
+                }
                 if escape==120 {
-                    if size-i<3 { return none(); }
-                    for digit in [byte_at(raw,i+1),byte_at(raw,i+2)] {
-                        if !buf.contains(b"0123456789abcdefABCDEF",digit) { return none(); }
-                    }
+                    if !_message_hex(raw,i+1) { return none(); }
                     i+=2;
                 } else if buf.contains(b"AzbB",escape) {
                     if i+1<size && buf.contains(b"*?+{",byte_at(raw,i+1)) { return none(); }
@@ -179,7 +234,7 @@ fn _message_pattern(bool bundled, text pattern) -> option<text> {
     if !bundled { return some(pattern); }
     let tail = _message_bytes(pattern[start..end]);
     let body = if start==0 { tail } else { text_join(parts,"")+tail };
-    if end<size { return some(body+"\\n?\\z"); }
+    if end<size { return some(body+"\\n?\\z"+pattern[after..]); }
     some(body)
 }
 
