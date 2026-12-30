@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Keep a handle to the indexed declaration for its source, signature
+// and trait information. The public ID can differ from its spelling.
+struct ReferenceRow(int document, int definition, text file, text kind,
+                    text qualified, text id, text owner, bool visible);
+
+// Only a root-level main is an entry point. A module may export main.
+fn reference_kind(int code, text namespace, text name, bool associated) -> option<text> {
+    match code {
+        6 { if associated { some("associated function") } else { some("method") } }
+        8 { some("field") }
+        10 { some("enum") }
+        11 { some("trait") }
+        12 { if namespace=="" && name=="main" { none() } else { some("function") } }
+        14 { some("constant") }
+        22 { some("variant") }
+        23 { some("struct") }
+        26 { some("alias") }
+        _ { none() }
+    }
+}
+
+// Select only visible declarations in project-owned documents. Assign
+// duplicate spellings in source order before sorting by module and kind.
+fn reference_index(bool private, int count, fn(int) -> result<(text,text,int)> document,
+                   fn(int,int) -> (int,text,bool) symbol, fn(int,int) -> option<(text,bool)> visibility)
+        -> result<list<ReferenceRow>> {
+    let mut seen = set<text>();
+    let mut rows = list<ReferenceRow>();
+    let mut order = list<(text,text,text,int)>();
+    for i in 0..count {
+        let (namespace,file,size) = document(i)?;
+        for j in 0..size {
+            let (code,name,associated) = symbol(i,j);
+            let some(kind) = reference_kind(code,namespace,name,associated) else { continue; };
+            let some((owner,visible)) = visibility(i,j) else { continue; };
+            if !private && !visible { continue; }
+            let prefix = if owner=="" { namespace } else { owner };
+            let qualified = if code==22 { owner+"::"+name } else { editor_qualified(prefix,name) };
+            let mut id = qualified;
+            if !set_insert(seen,id) {
+                id=qualified+"-"+kind;
+                if !set_insert(seen,id) { return err("duplicate declaration "+qualified); }
+            }
+            push(order,(namespace,qualified,kind,list_len(rows)));
+            push(rows,ReferenceRow(i,j,file,kind,qualified,id,owner,visible));
+        }
+    }
+    list_sort(order);
+    ok([for entry in order { rows[entry.3] }])
+}
+
+// Resolve both ends within the selected view, including empty marker
+// implementations and direct supertraits. True marks a supertrait edge.
+fn reference_edges(list<(int,text)> items, list<(text,text)> implementations,
+                   fn(int) -> list<text> parents) -> list<(int,int,bool)> {
+    let mut types = map<text,int>();
+    let mut edges = list<(int,int,bool)>();
+    for i in 0..list_len(items) {
+        let (kind,name) = items[i];
+        if kind==10 || kind==11 || kind==23 { put(types,name,i); }
+    }
+    for (owner,contract) in implementations {
+        let some(child) = map_get(types,owner) else { continue; };
+        let some(parent) = map_get(types,contract) else { continue; };
+        push(edges,(child,parent,false));
+    }
+    for i in 0..list_len(items) {
+        if items[i].0!=11 { continue; }
+        for name in parents(i) {
+            if let some(parent) = map_get(types,name) { push(edges,(i,parent,true)); }
+        }
+    }
+    edges
+}
+
+// Each source contributes once, in the order of its first visible item.
+// Retain an empty module description for JSON consumers.
+fn reference_modules(int count, fn(int) -> (text,text) source, fn(int) -> text description)
+        -> list<(text,text)> {
+    let mut seen = set<text>();
+    let mut summaries = map<text,text>();
+    for i in 0..count {
+        let (namespace,uri) = source(i);
+        if namespace=="" || !set_insert(seen,uri) { continue; }
+        let mut summary = option_unwrap_or(map_take(summaries,namespace),"");
+        let details = description(i);
+        if details!="" {
+            if summary!="" { text_append(summary,"\n\n"); }
+            text_append(summary,details);
+        }
+        put(summaries,namespace,summary);
+    }
+    [for name in map_keys(summaries) { (name,option_unwrap_or(map_get(summaries,name),"")) }]
+}
+
+// Record each local alias once in lexical order. The v1 JSON format
+// considers all dotted words in the signature, even inside a default.
+fn reference_imports(text signature, fn(text) -> option<text> local) -> text {
+    let mut aliases = set<text>();
+    let mut at = 0;
+    let size = utf8.byte_len(signature);
+    while at<size {
+        let first = at;
+        while word_byte(text_byte_at(signature,at)) { at+=1; }
+        if text_byte_at(signature,at)==46 {
+            if at>first { set_insert(aliases,signature[first..at]); }
+            while word_byte(text_byte_at(signature,at)) || text_byte_at(signature,at)==46 { at+=1; }
+        } else { at+=1; }
+    }
+    let mut entries = list<text>();
+    for alias in set_values(aliases) {
+        if let some(name) = local(alias) { push(entries,editor_quote(alias)+":"+editor_quote(name)); }
+    }
+    if list_len(entries)==0 { return ""; }
+    ",\"imports\":{"+text_join(entries,",")+"}"
+}
+
+// Parameters always use an array. Empty trait relations are omitted.
+fn reference_names(text key, list<text> values) -> text {
+    if key!="" && list_len(values)==0 { return ""; }
+    let label = if key=="" { "" } else { ","+editor_quote(key)+":" };
+    label+"["+text_join([for name in values { editor_quote(name) }],",")+"]"
+}
+
+// JSON flags are literals.
+fn reference_truth(bool flag) -> text {
+    if flag { "true" } else { "false" }
+}
+
+// Keep field order stable for checked-in references and API snapshots.
+// Only methods on traits distinguish required and default declarations.
+fn reference_row(ReferenceItem item, set<text> traits, list<text> params, bool required,
+                 fn(text) -> option<text> local, fn(int) -> list<text> related) -> text {
+    let mut row = "{\"name\":"+editor_quote(item.name)+",\"qualified\":"+editor_quote(item.qualified)+
+        ",\"id\":"+editor_quote(item.id)+",\"kind\":"+editor_quote(item.kind)+
+        ",\"module\":"+editor_quote(item.namespace)+",\"owner\":"+editor_quote(item.owner)+
+        ",\"trait\":"+editor_quote(item.contract)+",\"public\":"+reference_truth(item.visible)+
+        ",\"file\":"+editor_quote(item.file)+",\"line\":"+int_text(item.line)+
+        ",\"signature\":"+editor_quote(item.declaration)+",\"params\":"+reference_names("",params)+
+        ",\"docs\":"+editor_quote(item.notes);
+    if (item.kind=="method" || item.kind=="associated function") && set_contains(traits,item.owner) {
+        text_append(row,",\"required\":"+reference_truth(required));
+    }
+    text_append(row,reference_imports(item.declaration,local));
+    text_append(row,reference_names("implements",related(0)));
+    text_append(row,reference_names("implemented_by",related(1)));
+    text_append(row,reference_names("supertraits",related(3)));
+    text_append(row,reference_names("required_by",related(2)));
+    text_append(row,"}");
+    row
+}
+
+// The caller supplies the same format marker used for safe replacement.
+fn reference_json(text header_marker, text name, bool private, list<ReferenceItem> items,
+                  list<(text,text)> modules, fn(int) -> (list<text>,bool) parameters,
+                  fn(int,text) -> option<text> local, fn(int,int) -> list<text> related) -> text {
+    let mut descriptions = list<text>();
+    for (ns,docs) in modules { push(descriptions,editor_quote(ns)+":"+editor_quote(docs)); }
+    let mut traits = set<text>();
+    for item in items {
+        if item.kind=="trait" { set_insert(traits,item.qualified); }
+    }
+    let mut rows = list<text>();
+    for i in 0..list_len(items) {
+        let (params,required) = parameters(i);
+        push(rows,reference_row(items[i],traits,params,required,|alias| local(i,alias),|kind| related(i,kind)));
+    }
+    header_marker+"\"project\":"+editor_quote(name)+",\"private\":"+reference_truth(private)+
+        ",\"modules\":{"+text_join(descriptions,",")+"},\"items\":["+text_join(rows,",")+"]}\n"
+}

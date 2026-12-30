@@ -116,13 +116,8 @@ fn notes(item: &Item<'_>, names: &Targets<'_>) -> String {
 }
 
 #[cfg(rv_scanner)]
-fn contents(
-    name: &str,
-    private: bool,
-    items: &[Item<'_>],
-    summaries: &super::documentation::Modules,
-) -> (String, String, String, String, String) {
-    let rows = items.iter().map(|item| scanner::rv_ReferenceItem {
+pub(super) fn rows(items: &[Item<'_>]) -> scanner::RvList<scanner::rv_ReferenceItem> {
+    scanner::RvList::new(items.iter().map(|item| scanner::rv_ReferenceItem {
         p_id: item.id.clone(),
         p_qualified: item.qualified.clone(),
         p_owner: item.owner.clone(),
@@ -130,30 +125,46 @@ fn contents(
         p_name: item.def.name.clone(),
         p_declaration: item.def.detail.clone(),
         p_notes: item.def.docs.clone(),
-        p_kind: item.kind.to_owned(),
+        p_kind: item.kind.clone(),
         p_symbol: item.def.kind as u64,
         p_visible: item.public,
         p_contract: item.contract.clone(),
         p_file: item.file.clone(),
         p_line: item.line as u64,
-    }).collect();
+    }).collect())
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn local(item: &Item<'_>, alias: &str) -> Option<String> {
+    let (true, ns) = item.doc.imports.get(alias)? else { return None };
+    Some(ns.clone())
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn related(item: &Item<'_>, kind: u64) -> scanner::RvList<String> {
+    let links = &item.links;
+    let names = match kind {
+        0 => &links.implements,
+        1 => &links.implemented_by,
+        2 => &links.required_by,
+        _ => &links.supertraits,
+    };
+    scanner::RvList::new(names.iter().cloned().collect())
+}
+
+#[cfg(rv_scanner)]
+fn contents(
+    name: &str,
+    private: bool,
+    items: &[Item<'_>],
+    summaries: &super::documentation::Modules,
+) -> (String, String, String, String, String) {
     scanner::rv_reference_page(
         name.to_owned(),
         private,
-        scanner::RvList::new(rows),
-        |i, alias| {
-            let (true, ns) = items[i as usize].doc.imports.get(&alias)? else { return None };
-            Some(ns.clone())
-        },
-        |i, kind| {
-            let links = &items[i as usize].links;
-            let names = match kind {
-                0 => &links.implements,
-                1 => &links.implemented_by,
-                _ => &links.required_by,
-            };
-            scanner::RvList::new(names.iter().cloned().collect())
-        },
+        rows(items),
+        |i, alias| local(&items[i as usize], &alias),
+        |i, kind| related(&items[i as usize], kind),
         |ns| summaries.get(&ns).cloned().unwrap_or_default(),
     )
 }

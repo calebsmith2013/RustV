@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_reference_index() -> result<unit> {
+    trials(|n| {
+        let tag = "T"+int_text(n);
+        for (kind,name) in [(6,"method"),(8,"field"),(10,"enum"),(11,"trait"),(12,"function"),
+                            (14,"constant"),(22,"variant"),(23,"struct"),(26,"alias")] {
+            test.equal(reference_kind(kind,"m","main",false),some(name));
+        }
+        test.equal(reference_kind(6,"",tag,true),some("associated function"));
+        test.equal(reference_kind(12,"","main",false),none::<text>());
+        test.equal(reference_kind(13,"",tag,false),none::<text>());
+        let defs = [(12,"main",false),(23,tag,false),(8,"a",false),(6,"a",false),
+                    (22,"Yes",false),(12,"hidden",false),(8,"skip",false)];
+        let doc = |i| ok(("","lib.rv",7));
+        let visible = |i,j| {
+            if j==6 { return none::<(text,bool)>(); }
+            some((if 2<=j && j<=4 { tag } else { "" },j!=5))
+        };
+        let rows = reference_index(false,1,doc,|i,j| defs[j],visible)?;
+        test.equal(list_len(rows),4);
+        test.equal((rows[0].id,rows[0].definition,rows[0].file),(tag,1,"lib.rv"));
+        test.equal(rows[1].id,tag+".a");
+        test.equal(rows[2].id,tag+".a-method");
+        test.equal(rows[3].qualified,tag+"::Yes");
+        let all = reference_index(true,1,doc,|i,j| defs[j],visible)?;
+        test.equal(list_len(all),5);
+        test.equal(all[4].visible,false);
+        let duplicate = reference_index(true,1,doc,|i,j| (23,tag,false),|i,j| some(("",true)));
+        test.equal(is_err(duplicate),true);
+        let absent = reference_index(false,1,|i| err("file"),|i,j| defs[j],visible);
+        test.equal(is_err(absent),true);
+        ok(())
+    })
+}
+
+fn test_reference_graph() -> result<unit> {
+    trials(|n| {
+        let tag = "T"+int_text(n);
+        let items = [(10,"Flag"),(11,"Label"),(23,tag),(11,"Mark"),(26,"Alias")];
+        let impls = [(tag,"Label"),("Alias","Label"),("Flag","Missing"),("Flag","Mark")];
+        let edges = reference_edges(items,impls,|i| if i==1 { ["Mark","Hidden"] } else { list<text>() });
+        test.equal(edges,[(2,1,false),(0,3,false),(1,3,true)]);
+        let docs = [("","root"),("b","b.rv"),("a","one"),("a","one"),("a","two")];
+        let summaries = reference_modules(5,|i| docs[i],|i| if i==1 { "" } else { tag+int_text(i) });
+        test.equal(summaries,[("a",tag+"2\n\n"+tag+"4"),("b","")]);
+        ok(())
+    })
+}
+
+fn test_reference_rows() -> result<unit> {
+    trials(|n| {
+        let tag = "T"+int_text(n);
+        let alias = |a| if a=="a" || a=="b" { some("local."+a) } else { none::<text>() };
+        test.equal(reference_imports("λ b.Other(a.X, b.Nested.a, \"a.test\", x.Hidden, .stuff)",alias),
+            ",\"imports\":{\"a\":\"local.a\",\"b\":\"local.b\"}");
+        test.equal(reference_imports("plain() text",alias),"");
+        test.equal(reference_names("key",[]),"");
+        test.equal(reference_names("key",[tag,"a\"b"]),",\"key\":[\""+tag+"\",\"a\\\"b\"]");
+        test.equal(reference_names("",[]),"[]");
+        test.equal(reference_truth(true),"true");
+        test.equal(reference_truth(false),"false");
+        let mut traits = set<text>();
+        set_insert(traits,"Trait");
+        let item = |kind| ReferenceItem("Trait.f","Trait.f","Trait","","f","f()","doc",kind,
+                                        6,true,"","m.rv",n);
+        let related = |kind| if kind==2 { ["Child"] } else { list<text>() };
+        let rendered = reference_row(item("method"),traits,["x"],true,alias,related);
+        test.equal(rendered,"{\"name\":\"f\",\"qualified\":\"Trait.f\",\"id\":\"Trait.f\",\"kind\":\"method\","+
+            "\"module\":\"\",\"owner\":\"Trait\",\"trait\":\"\",\"public\":true,\"file\":\"m.rv\",\"line\":"+
+            int_text(n)+",\"signature\":\"f()\",\"params\":[\"x\"],\"docs\":\"doc\",\"required\":true,\"required_by\":[\"Child\"]}");
+        let other = reference_row(item("associated function"),set<text>(),[],false,alias,related);
+        test.equal(text_contains(other,"\"required\":"),false);
+        ok(())
+    })
+}
+
+fn test_reference_json() -> result<unit> {
+    trials(|n| {
+        let tag = "T"+int_text(n);
+        let parent = ReferenceItem(tag,tag,"","",tag,"trait "+tag,"","trait",11,true,"","m.rv",1);
+        let child = ReferenceItem(tag+".f",tag+".f",tag,"","f","fn f()","doc",
+                                  "associated function",6,true,"","m.rv",2);
+        let render = |items| reference_json("{","P",false,items,[("x","y")],|i| (list<text>(),false),
+            |i,key| none::<text>(),|i,k| if i==0 && k==3 { ["Base"] } else { list<text>() });
+        test.equal(render(list<ReferenceItem>()),"{\"project\":\"P\",\"private\":false,\"modules\":{\"x\":\"y\"},\"items\":[]}\n");
+        let json = render([parent,child]);
+        test.equal(text_contains(json,"\"supertraits\":[\"Base\"]"),true);
+        test.equal(text_contains(json,"\"required\":false"),true);
+        test.equal(is_ok(driver_json(|i| text_byte_at(json,i),|a,b| json[a..b])),true);
+        ok(())
+    })
+}

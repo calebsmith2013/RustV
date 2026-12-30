@@ -2779,3 +2779,7 @@ Integrity	compiler.reference_page	test_reference_targets	compiler.reference_esca
 Integrity	compiler.reference_page	test_reference_signatures	compiler.reference_string_end compiler.reference_signature compiler.reference_notes	Link only complete inline references and preserve quoted defaults, Unicode and punctuation.
 Integrity	compiler.reference_page	test_reference_articles	compiler.reference_related compiler.reference_article	Pair navigation entries with escaped declaration details and visible trait links.
 Integrity	compiler.reference_page	test_reference_page	compiler.reference_page	Preserve declaration order by module, module summaries, singular counts and empty pages.
+Integrity	compiler.reference_index	test_reference_index	compiler.reference_kind compiler.reference_index	Keep project visibility, duplicate IDs, kind selection and stable output order.
+Integrity	compiler.reference_index	test_reference_graph	compiler.reference_edges compiler.reference_modules	Resolve marker traits and aggregate each module source once.
+Integrity	compiler.reference_index	test_reference_rows	compiler.reference_imports compiler.reference_names compiler.reference_truth compiler.reference_row	Preserve local imports, JSON field order, flags, required methods and relation lists.
+Integrity	compiler.reference_index	test_reference_json	compiler.reference_json	Emit module summaries and visible declarations in the project reference snapshot.
