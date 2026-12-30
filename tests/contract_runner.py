@@ -203,6 +203,8 @@ for suite_name, required in {
     "stdlib.host_values": {"stdlib/modules/test/adapter.rv", "tests/contracts/values_fixture.rv",
                            "core/error/error.rv", "core/math/elementary.rv"},
     "stdlib.host_url": {"tests/contracts/url_fixture.rv", "stdlib/host_url/lib.rv"},
+    "stdlib.byte_input": {"tests/contracts/byte_input_fixture.rv", "tests/contracts/byte_input_device.rv",
+                          "stdlib/byte_input/lib.rv", "core/bytes/input_cursor.rv"},
     "stdlib.windows_host": {"tests/contracts/windows_host_fixture.rv", "tests/contracts/windows_host_device.rv",
                             "stdlib/modules/platform/windows_arguments.rv", "stdlib/modules/fs/fs_lexical.rv",
                             "stdlib/modules/fs/glob.rv", "stdlib/modules/fs/fs_paths.rv",
@@ -403,6 +405,9 @@ assert outputs["rustv_git_build.rs"] == ["tools/git_build.rv"]
 assert outputs["git_build.rs"] == ["core/system/native_tools.rv", "core/git/git_build.rv"]
 assert outputs["aws_lc_build.rs"] == ["core/system/native_tools.rv", "core/system/aws_lc_build.rv"]
 assert outputs["aws_lc_errors.rs"] == ["core/system/aws_lc_errors.rv"]
+assert outputs["input_cursor.rs"] == ["core/bytes/input_cursor.rv"]
+assert outputs["untrusted.rs"] == ["stdlib/byte_input/lib.rv"]
+assert {"input_cursor.rs", "untrusted.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["aws-lc-sys.rs"] == ["stdlib/aws_lc_driver/lib.rv"]
 assert outputs["aws-lc-sys_build.rs"] == ["tools/aws_lc_build.rv"]
 assert {"aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
@@ -2351,7 +2356,8 @@ impl<T: Writer> Writer for Buffer<T> {
     assert sources["executed"] == 2 and note in sources["shared"]
     # Standalone provider files have their own probes. Registering a
     # probe must never count as executing the provider.
-    for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.aws_lc", "stdlib.platform_verifier", "stdlib.service_providers"):
+    for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.aws_lc", "stdlib.byte_input",
+                  "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
             assert bodies and bodies <= set(sources["missing"])
@@ -2626,7 +2632,11 @@ impl<T: Writer> Writer for Buffer<T> {
     lc_helpers = {f"core/system/{stem}.rv/{name}" for stem in ("aws_lc_build", "aws_lc_errors")
                   for name in contract_coverage.definitions(frozen / f"core/system/{stem}.rv")}
     assert lc_helpers and lc_helpers <= set(adapters["sources"]["missing"])
-    assert set(adapters["library"]["untouched"]) == archive_helpers | board_helpers | recipe | git_helpers | lc_helpers
+    cursor_helpers = {"core/bytes/input_cursor.rv/" + name
+                      for name in contract_coverage.definitions(frozen / "core/bytes/input_cursor.rv")}
+    assert cursor_helpers and cursor_helpers <= set(adapters["sources"]["missing"])
+    assert set(adapters["library"]["untouched"]) == (
+        archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers)
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
     # The standalone decoder shares two helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.

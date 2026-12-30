@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn input_trial(bytes data, int split) -> result<unit>;
+
+fn test_byte_input() -> result<unit> {
+    trials(|n| {
+        test.equal(input_trial(b"",n),ok(()));
+        test.equal(input_trial(hex"00ff015275737456",n),ok(()));
+        test.equal(input_trial(hex"ff00",1),ok(()));
+        ok(())
+    })
+}

@@ -55,6 +55,8 @@ EXTRA_MODULE_SUITES = {
     "stdlib.net_tls": ("net",),
     "stdlib.git_build": ("git",),
     "stdlib.aws_lc_build": ("crypto",),
+    "stdlib.input_cursor": ("bytes",),
+    contract_adapters.BYTE_INPUT: ("bytes",),
     contract_adapters.GIT_EXPORTS: ("git",),
     contract_adapters.FILE_WORKERS: ("encoding",),
     contract_adapters.TEXTURE: ("raster",),
@@ -182,6 +184,7 @@ TARGET_SOURCES = {
     # exercise the same source as the native build adapter.
     "stdlib.git_build": ("git_build",),
     "stdlib.aws_lc_build": ("aws_lc_build", "aws_lc_errors"),
+    "stdlib.input_cursor": ("input_cursor",),
     "stdlib.sqlite": ("native_tools", "sqlite_build"),
 }
 # Link pure sources for helpers which normally run behind platform
@@ -1752,6 +1755,7 @@ def source_coverage(root, suites, measurement):
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_GIT].values(),
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_SQLITE].values(),
                      *contract_adapters.SOURCES[contract_adapters.AWS_LC].values(),
+                     *contract_adapters.SOURCES[contract_adapters.BYTE_INPUT].values(),
                      *contract_coverage.CODEC_ADAPTERS.values(),
                      *contract_coverage.METRIC_ADAPTERS.values(), *contract_coverage.SYSTEM_ADAPTERS.values()}
     for path in source_files(root):

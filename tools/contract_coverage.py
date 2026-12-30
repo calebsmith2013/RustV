@@ -81,6 +81,7 @@ SYSTEM_ADAPTERS = {stem + ".rs": path.relative_to(ROOT).as_posix()
 # The Git startup check is shared by the engine rlib and developer
 # kit. The system fixture reaches both startup errors and success.
 STANDALONE_OUTPUTS = {"host_git_system.rs", "rustv_git.rs", "git_build.rs", "rustv_git_build.rs",
+                      "untrusted.rs", "input_cursor.rs",
                       "aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs",
                        "sqlite_build.rs", "rustv_sqlite_build.rs", "native_archive.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
@@ -123,7 +124,7 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   "stdlib/runtime/", "stdlib/prelude/", "stdlib/lib.rv", "stdlib/sdk.rv",
                   "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
                   "tools/sqlite_build.rv", "tools/native_archive.rv", "tools/git_build.rv",
-                  "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/",
+                  "tools/aws_lc_build.rv", "stdlib/aws_lc_driver/", "stdlib/byte_input/",
                   # The test targets live beside their library. Count only
                   # production inputs used by the portable SDK.
                   *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))

@@ -4233,6 +4233,13 @@ Exercise the installed Linux profile with `make check-service-sdk`. Include
 compatibility run `python3 tests/library/vault_files.py OLD_DRIVER build/rustv2 build/service-sdk/rustv`
 on Linux. Each ordered pair reads and edits a separate disposable vault.
 
+For the TLS byte reader run `python3 tools/contracts.py stdlib.input_cursor stdlib.byte_input stdlib.net_tls stdlib.https --stage 2 --sdk-coverage`.
+`tests/contracts/byte_input_device.rv` checks borrowed ranges, short reads,
+partial callbacks and missing versus empty input. Only the measured copy
+of the constant constructor uses runtime probes. `tests/sdk/direct_records.py build`
+checks that the SDK contains the local reader. `python3 tests/sdk/vendor_sources.py`
+checks the source inventory and package graph.
+
 The SQLite fixture measures the standalone SQL text copy token even when
 there is no system library. Lower the real command SDK driver for the linked
 test, overwrite the parameter before stepping and check empty strings and

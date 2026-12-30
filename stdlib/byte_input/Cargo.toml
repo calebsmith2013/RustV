@@ -1,0 +1,12 @@
+[package]
+name = "untrusted"
+version = "0.9.0+rustv"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[lints.rust]
+unsafe_code = "forbid"

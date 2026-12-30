@@ -57,6 +57,14 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 
 ## Native TLS provider
 
+The local `untrusted` adapter in `stdlib/byte_input/lib.rv` provides the
+borrowed `Input` and `Reader` interfaces for `rustls-webpki`. Keep advances,
+end checks and lookahead in `core/bytes/input_cursor.rv`. A short read
+must leave the cursor where it was. A callback that has already read bytes
+keeps that progress on error. Standalone `read_all` rejects trailing input.
+Keep the constructor constant for static verifier data. Certificate path
+and signature verification remain with the existing providers.
+
 The `stdlib` workspace patches `aws-lc-sys` to `stdlib/aws_lc_driver`.
 Only TLS now needs `aws-lc-rs` through `rustls` and its verifier. Keep their
 native cryptographic provider and its bindings visible in migration reports.

@@ -1,7 +1,7 @@
 [workspace]
 # These SDK sources are independent repositories with their own lockfiles.
 exclude = ["lantern", "rustv-sdl"]
-members = ["modules", "audio", "audio_device", "aws_lc_driver", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
+members = ["modules", "audio", "audio_device", "aws_lc_driver", "byte_input", "host_url", "git_driver", "parquet", "sqlite_driver", "temporary", "snap", "zstd", "packages/*"]
 resolver = "2"
 
 [package]
@@ -40,3 +40,5 @@ contract-probes = []
 # Use the SDK's native provider recipe and the same prefixed ABI.
 [patch.crates-io]
 aws-lc-sys = { path = "aws_lc_driver" }
+# The TLS verifier consumes the RustV reader through its borrowed interface.
+untrusted = { path = "byte_input" }

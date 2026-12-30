@@ -198,6 +198,12 @@ def source_inputs():
         callbacks = {"host_canvas", "host_engine"}
 
         def record(name, sources, *options):
+            if name == "input_cursor":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/bytes/input_cursor.rv"]
+            if name == "untrusted":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/byte_input/lib.rv"]
             if name in ("aws_lc_build", "aws_lc_errors"):
                 prefix = [ROOT / "core/system/native_tools.rv"] if name == "aws_lc_build" else []
                 assert sources == [*prefix, ROOT / f"core/system/{name}.rv"]

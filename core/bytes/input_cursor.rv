@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A checked cursor over a borrowed byte string. The TLS verifier owns
+// the bytes. Only offsets and single-byte lookahead enter this module.
+
+// A missing width consumes the remaining input. Test by subtraction
+// before forming an end offset, even for a full-width unsigned count.
+fn _input_window(int size, int start, option<int> width) -> option<(int,int)> {
+    if start>size { return none(); }
+    if let some(count) = width {
+        if count>size-start { return none(); }
+        return some((start,start+count));
+    }
+    some((start,size))
+}
+
+// A complete parse is distinct from a successful prefix parse.
+fn _input_complete(int size, int position) -> bool {
+    position==size
+}
+
+// Never read the byte beyond an empty or exhausted window.
+fn _input_peek(int size, int position, int expected, fn(int) -> int read) -> bool {
+    position<size && read(position)==expected
+}

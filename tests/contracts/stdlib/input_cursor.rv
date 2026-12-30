@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_input_cursor() -> result<unit> {
+    trials(|n| {
+        let max = 0xffffffffffffffff;
+        let size = n%131;
+        let start = size/2;
+        test.equal(_input_window(size,start,none()),some((start,size)));
+        test.equal(_input_window(size,size,some(0)),some((size,size)));
+        test.equal(_input_window(size,start,some(size-start)),some((start,size)));
+        test.equal(_input_window(size,start,some(size-start+1)),none());
+        test.equal(_input_window(size,size+1,none()),none());
+        test.equal(_input_window(max,1,some(max)),none());
+        test.equal(_input_window(max,1,some(max-1)),some((1,max)));
+        test.equal(_input_window(max,max,none()),some((max,max)));
+        test.equal(_input_complete(size,size),true);
+        test.equal(_input_complete(size+1,size),false);
+        test.equal(_input_peek(size,size,42,|_| 42),false);
+        test.equal(_input_peek(size+1,size,size,|at| at),true);
+        test.equal(_input_peek(size+1,size,255,|at| at),false);
+        ok(())
+    })
+}

@@ -1,0 +1,125 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Preserve the borrowed Rust interface consumed by the TLS certificate
+// verifier. The provider keeps control of certificate and signature checks.
+use std::fmt;
+
+#[allow(unused, nonstandard_style)]
+mod cursor {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/input_cursor.rs"));
+}
+
+#[derive(Clone, Copy)]
+pub struct Input<'a>(&'a [u8]);
+
+impl fmt::Debug for Input<'_> {
+    // Never log the contents of an input.
+    fn fmt(&self, &mut fmt::Formatter<'_> output) -> fmt::Result { output.write_str("Input") }
+}
+
+impl<'a> From<&'a [u8]> for Input<'a> {
+    // Borrow the caller's slice without allocating.
+    fn from(&'a [u8] source) -> Self { Self(source) }
+}
+
+impl<'a> Input<'a> {
+    // Constants in the verifier can refer directly to static input.
+    pub const fn from(&'a [u8] source) -> Self { Self(source) }
+
+    // Report the number of bytes in this view.
+    pub fn len(&self) -> usize { self.0.len() }
+
+    // An empty view still has a position in the original allocation.
+    pub fn is_empty(&self) -> bool { self.0.is_empty() }
+
+    // Lend the original slice only at an explicit request from the caller.
+    pub fn as_slice_less_safe(&self) -> &'a [u8] { self.0 }
+
+    // Forward parser errors unchanged. Reject trailing bytes on success.
+    pub fn read_all<F,T,E>(&self, E trailing, F parse) -> result<T,E>
+    where F: FnOnce(&mut Reader<'a>) -> result<T,E> {
+        let mut reader = Reader::new(*self);
+        let item = parse(&mut reader)?;
+        if reader.at_end() { ok(item) } else { err(trailing) }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EndOfInput;
+
+pub struct Reader<'a> {
+    &'a [u8] source,
+    usize at,
+}
+
+impl fmt::Debug for Reader<'_> {
+    // Reader diagnostics omit the underlying slice and cursor.
+    fn fmt(&self, &mut fmt::Formatter<'_> output) -> fmt::Result { output.write_str("Reader") }
+}
+
+impl<'a> Reader<'a> {
+    // Start at the beginning of this view.
+    pub fn new(Input<'a> input) -> Self { Self { source: input.0, at: 0 } }
+
+    // Query consumption without moving the cursor.
+    pub fn at_end(&self) -> bool {
+        cursor::rv__input_complete(self.source.len() as int,self.at as int)
+    }
+
+    // Test the next byte without consuming it.
+    pub fn peek(&self, u8 expected) -> bool {
+        cursor::rv__input_peek(self.source.len() as int,self.at as int,expected as int,
+            |i| self.source[i as usize] as int)
+    }
+
+    // Advance only after a bounded, borrowed view has been obtained.
+    fn take(&mut self, option<int> count) -> result<Input<'a>,EndOfInput> {
+        let (first,last) = cursor::rv__input_window(self.source.len() as int,self.at as int,count)
+            .ok_or(EndOfInput)?;
+        let part = self.source.get(first as usize..last as usize).ok_or(EndOfInput)?;
+        self.at = last as usize;
+        ok(Input(part))
+    }
+
+    // Consume exactly one byte.
+    pub fn read_byte(&mut self) -> result<u8,EndOfInput> {
+        self.take(some(1))?.0.first().copied().ok_or(EndOfInput)
+    }
+
+    // A short read leaves the original cursor unchanged.
+    pub fn read_bytes(&mut self, usize count) -> result<Input<'a>,EndOfInput> {
+        self.take(some(count as int))
+    }
+
+    // Every reachable cursor is within its borrowed slice.
+    pub fn read_bytes_to_end(&mut self) -> Input<'a> {
+        self.take(none()).expect("valid input cursor")
+    }
+
+    // Preserve progress on parser errors. A successful callback returns
+    // the exact consumed prefix alongside its value.
+    pub fn read_partial<F,T,E>(&mut self, F parse) -> result<(Input<'a>,T),E>
+    where F: FnOnce(&mut Reader<'a>) -> result<T,E> {
+        let first = self.at;
+        let item = parse(self)?;
+        ok((Input(&self.source[first..self.at]),item))
+    }
+
+    // Discard an exact span, keeping the position if it does not fit.
+    pub fn skip(&mut self, usize count) -> result<(),EndOfInput> {
+        self.read_bytes(count).map(|_| ())
+    }
+
+    // Consume any remaining input, including an empty remainder.
+    pub fn skip_to_end(&mut self) { self.read_bytes_to_end(); }
+}
+
+// Absent input reaches the callback as absent. A supplied empty slice
+// still has a reader and must satisfy the normal completion rule.
+pub fn read_all_optional<'a,F,T,E>(option<Input<'a>> input, E trailing, F parse) -> result<T,E>
+where F: FnOnce(option<&mut Reader<'a>>) -> result<T,E> {
+    match input {
+        some(value) => value.read_all(trailing,|reader| parse(some(reader))),
+        none() => parse(none()),
+    }
+}

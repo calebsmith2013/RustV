@@ -1,0 +1,49 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the same borrowed callbacks and result types as the verifier.
+mod adapter { include!("untrusted.rs"); }
+use adapter::{Input,Reader,EndOfInput,read_all_optional};
+
+// Check both consumption and the exact borrowed byte windows.
+pub async fn rv_input_trial(std::sync::Arc<[u8]> data, int split) -> result<(),text> {
+    let raw = &data[..];
+    let input = Input::from(raw);
+    let converted: Input<'_> = raw.into();
+    let mut reader = Reader::new(converted);
+    assert_eq!(format!("{input:?} {reader:?}"),"Input Reader");
+    assert_eq!(input.len(),raw.len());
+    assert_eq!(reader.at_end(),input.is_empty());
+    assert!(reader.read_bytes(usize::MAX).is_err());
+    assert_eq!(reader.read_bytes(0).unwrap().len(),0);
+    assert_eq!(reader.peek(0),raw.first()==Some(&0));
+    let first = split as usize % (raw.len()+1);
+    let (prefix,amount) = reader.read_partial(|r| r.skip(first).map(|_| first)).unwrap();
+    assert_eq!(amount,first);
+    assert_eq!(prefix.as_slice_less_safe(),&raw[..first]);
+    assert_eq!(prefix.as_slice_less_safe().as_ptr(),raw.as_ptr());
+    assert_eq!(reader.skip(usize::MAX),Err(EndOfInput));
+    if first<raw.len() {
+        assert!(reader.peek(raw[first]));
+        let failed = reader.read_partial(|r| {
+            r.read_byte()?;
+            Err::<(),_>(EndOfInput)
+        });
+        assert!(failed.is_err());
+        assert_eq!(reader.read_bytes_to_end().as_slice_less_safe(),&raw[first+1..]);
+    } else {
+        assert!(reader.read_bytes_to_end().is_empty());
+    }
+    assert_eq!(reader.read_byte(),Err(EndOfInput));
+    assert_eq!(input.read_all("unread",|_| Err::<(),_>("parse")),Err("parse"));
+    let state = input.read_all("unread",|_| ok(()));
+    assert_eq!(state,if raw.is_empty() { Ok(()) } else { Err("unread") });
+    let empty = read_all_optional(none(),EndOfInput,|r| ok(r.is_none()));
+    assert_eq!(empty,Ok(true));
+    let length = read_all_optional(some(input),EndOfInput,|opt| {
+        let reader = opt.ok_or(EndOfInput)?;
+        reader.skip_to_end();
+        ok(reader.at_end())
+    });
+    assert_eq!(length,Ok(true));
+    ok(())
+}
