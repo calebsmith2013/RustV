@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+eq struct DriverSources(bool runtime_sites, bool check_output, bool diagnostics, bool complete_types);
+eq enum DriverTranslation { Ordinary, Synchronous, Slices, Header, Library }
+
+// Only executables own their runtime hook. Portable builds validate
+// output paths separately for each target. Source maps have a single
+// RustV input and are checked before reading the source.
+fn driver_sources(DriverMode mode, bool portable, bool synchronous, bool web,
+                  bool host, bool native, bool source_map, int count, fn(int) -> bool rustv)
+                  -> result<DriverSources> {
+    if source_map && (count!=1 || !rustv(0)) {
+        return err("emit-sync --source-map expects one .rv source");
+    }
+    let application = mode==DriverMode::Build || mode==DriverMode::Check;
+    let sites = mode==DriverMode::Build && !synchronous && !web;
+    let output = !portable || !application;
+    if application || mode==DriverMode::BuildLib {
+        for i in 0..count {
+            if !rustv(i) { return ok(DriverSources(sites,output,false,false)); }
+        }
+        return ok(DriverSources(sites,output,true,!host && !native));
+    }
+    ok(DriverSources(sites,output,false,false))
+}
+
+// A full application check must have an entry point even when all
+// files compiled successfully. Library checks omit this requirement.
+fn driver_entry_point(DriverMode mode, bool library, bool main) -> result<unit> {
+    if mode==DriverMode::Check && !library && !main {
+        return err("expected fn main(). Use rustv1 check --lib to check functions without an entry point.");
+    }
+    ok(())
+}
+
+// A slice interface takes precedence over the usual header and library
+// emitters. Synchronous host modules use their own translation.
+fn driver_translation(DriverMode mode, bool native, bool slices, bool synchronous) -> DriverTranslation {
+    if native {
+        if slices { return DriverTranslation::Slices; }
+        if mode==DriverMode::EmitHeader { return DriverTranslation::Header; }
+        return DriverTranslation::Library;
+    }
+    if synchronous { return DriverTranslation::Synchronous; }
+    DriverTranslation::Ordinary
+}
+
+// Apply import restrictions after translation, before updating either
+// the generated source or its map.
+fn driver_emit(DriverMode mode, bool external, bool packages) -> result<bool> {
+    if mode!=DriverMode::EmitModule && mode!=DriverMode::EmitSync && mode!=DriverMode::EmitHeader {
+        return ok(false);
+    }
+    if external || packages {
+        return err("emitted modules support standard and Lantern imports only");
+    }
+    ok(true)
+}

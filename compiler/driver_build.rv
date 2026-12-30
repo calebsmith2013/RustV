@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-eq enum DriverMode { Version, Sdl, Lantern, Check, Build, Other }
+eq enum DriverMode { Version, Sdl, Lantern, Check, Build, BuildLib, EmitModule, EmitSync, EmitHeader, Other }
 eq enum DriverCache { Off, Explicit, Configured }
 eq enum DriverHost { Default, Standalone(bool,bool), Linked(bool) }
 
@@ -17,6 +17,10 @@ fn driver_mode(text name, int count) -> DriverMode {
     }
     if name=="check" { return DriverMode::Check; }
     if name=="build" { return DriverMode::Build; }
+    if name=="build-lib" { return DriverMode::BuildLib; }
+    if name=="emit-module" { return DriverMode::EmitModule; }
+    if name=="emit-sync" { return DriverMode::EmitSync; }
+    if name=="emit-header" { return DriverMode::EmitHeader; }
     DriverMode::Other
 }
 

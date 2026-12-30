@@ -2839,3 +2839,7 @@ Integrity	compiler.receipt_target	test_receipt_target	compiler.receipt_target	Ke
 Integrity	compiler.receipt_tree	test_receipt_libraries	compiler.receipt_libraries	Sort only root library names and preserve raw filename bytes
 Integrity	compiler.receipt_tree	test_receipt_stamp	compiler.receipt_stamp	Keep every field and both halves of each file time in order
 Integrity	compiler.receipt_tree	test_receipt_tree	compiler.receipt_tree	Visit roots in order, follow only regular file links and stop on missing inputs
+Integrity	compiler.driver_sources	test_driver_sources	compiler.driver_sources	Match RustV-only diagnostics, web runtime sites and per-target output checks
+Integrity	compiler.driver_sources	test_driver_entry_point	compiler.driver_entry_point	Require main only for non-library check invocations
+Integrity	compiler.driver_sources	test_driver_translation	compiler.driver_translation	Prioritize slices over headers and native libraries over host modules
+Integrity	compiler.driver_sources	test_driver_emit	compiler.driver_emit	Reject external and package imports before writing emitted modules

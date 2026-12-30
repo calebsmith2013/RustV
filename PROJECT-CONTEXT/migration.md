@@ -1349,6 +1349,15 @@ mode ignores inherited directories. Keep the target lookup lazy and
 diagnose malformed standalone host options first. Compare
 `tests/stages/incremental.py`, `tests/stages/launch_plan.py` and
 `tests/contracts/compiler/driver_build.rv` against the independent seed.
+
+`compiler/driver_sources.rv` selects runtime sites, output path checks,
+diagnostic sources, complete type checks and the final translation.
+Validate source maps before opening inputs. Check the entry point after
+source compilation and reject external imports after translation.
+`bootstrap/driver_seed.rs` supplies the independent stage-zero plan.
+Run `python3 tools/contracts.py compiler.driver_build compiler.driver_sources`
+and `python3 tests/stages/source_diagnostics.py` after changing the order.
+
 The bundled Linux driver also uses `compiler/driver_receipts.rv` for
 reuse exclusions, asset deferral and the versioned input order. Only
 the bundled build uses these rules. The adapter in `bootstrap/build_reuse.rs`

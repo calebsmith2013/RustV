@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Independent command selection until the seed can compile driver_commands.rv and driver_build.rv.
+//! Independent command and source planning before the RustV driver is available.
 #![allow(non_camel_case_types)]
 
 pub(super) enum Entry { v_Image, v_Diagnostics, v_Command }
@@ -67,7 +67,7 @@ pub(super) fn select(
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) enum Mode { v_Version, v_Sdl, v_Lantern, v_Check, v_Build, v_Other }
+pub(super) enum Mode { v_Version, v_Sdl, v_Lantern, v_Check, v_Build, v_BuildLib, v_EmitModule, v_EmitSync, v_EmitHeader, v_Other }
 pub(super) enum Cache { v_Off, v_Explicit, v_Configured }
 pub(super) enum Host { v_Default, v_Standalone(bool, bool), v_Linked(bool) }
 
@@ -78,6 +78,10 @@ pub(super) fn mode(name: String, count: u64) -> Mode {
         "--lantern" if count == 1 => Mode::v_Lantern,
         "check" => Mode::v_Check,
         "build" => Mode::v_Build,
+        "build-lib" => Mode::v_BuildLib,
+        "emit-module" => Mode::v_EmitModule,
+        "emit-sync" => Mode::v_EmitSync,
+        "emit-header" => Mode::v_EmitHeader,
         _ => Mode::v_Other,
     }
 }
@@ -128,4 +132,56 @@ pub(super) fn host(
         return Err("expected --lantern-host HOST.rv|DIRECTORY|HOST.rs SOURCE.rv ... -o OUTPUT".into());
     }
     Ok(Host::v_Linked(tests))
+}
+
+pub(super) struct Sources {
+    pub p_runtime_sites: bool,
+    pub p_check_output: bool,
+    pub p_diagnostics: bool,
+    pub p_complete_types: bool,
+}
+
+pub(super) fn sources(
+    mode: Mode, portable: bool, synchronous: bool, web: bool, host: bool, native: bool,
+    source_map: bool, count: u64, rustv: impl Fn(u64) -> bool,
+) -> super::Result<Sources> {
+    if source_map && (count != 1 || !rustv(0)) {
+        return Err("emit-sync --source-map expects one .rv source".into());
+    }
+    let application = matches!(mode, Mode::v_Build | Mode::v_Check);
+    let diagnostics = (application || mode == Mode::v_BuildLib) && (0..count).all(rustv);
+    Ok(Sources {
+        p_runtime_sites: mode == Mode::v_Build && !synchronous && !web,
+        p_check_output: !portable || !application,
+        p_diagnostics: diagnostics,
+        p_complete_types: diagnostics && !host && !native,
+    })
+}
+
+pub(super) fn entry_point(mode: Mode, library: bool, main: bool) -> super::Result<()> {
+    if mode == Mode::v_Check && !library && !main {
+        return Err("expected fn main(). Use rustv1 check --lib to check functions without an entry point.".into());
+    }
+    Ok(())
+}
+
+#[derive(PartialEq)]
+pub(super) enum Translation { v_Ordinary, v_Synchronous, v_Slices, v_Header, v_Library }
+
+pub(super) fn translation(mode: Mode, native: bool, slices: bool, synchronous: bool) -> Translation {
+    match mode {
+        _ if native && slices => Translation::v_Slices,
+        Mode::v_EmitHeader if native => Translation::v_Header,
+        _ if native => Translation::v_Library,
+        _ if synchronous => Translation::v_Synchronous,
+        _ => Translation::v_Ordinary,
+    }
+}
+
+pub(super) fn emit(mode: Mode, external: bool, packages: bool) -> super::Result<bool> {
+    let emit = matches!(mode, Mode::v_EmitModule | Mode::v_EmitSync | Mode::v_EmitHeader);
+    if emit && (external || packages) {
+        return Err("emitted modules support standard and Lantern imports only".into());
+    }
+    Ok(emit)
 }

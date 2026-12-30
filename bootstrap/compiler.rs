@@ -1287,11 +1287,15 @@ mod driver_seed;
 #[cfg(not(rv_scanner))]
 use driver_seed::{
     cache as driver_cache, host as driver_host, mode as driver_mode,
+    sources as driver_sources, entry_point as driver_entry_point, emit as driver_emit,
+    translation as driver_translation, Translation as DriverTranslation,
     Cache as DriverCache, Host as DriverHost, Mode as DriverMode,
 };
 #[cfg(rv_scanner)]
 use scanner::{
     rv_driver_cache as driver_cache, rv_driver_host as driver_host, rv_driver_mode as driver_mode,
+    rv_driver_sources as driver_sources, rv_driver_entry_point as driver_entry_point, rv_driver_emit as driver_emit,
+    rv_driver_translation as driver_translation, rv_DriverTranslation as DriverTranslation,
     rv_DriverCache as DriverCache, rv_DriverHost as DriverHost, rv_DriverMode as DriverMode,
 };
 
@@ -1690,9 +1694,12 @@ fn compile_command(
         libraries.target = Some(target.for_bundle());
     }
     libraries.test_harness = harness.is_some();
-    // Emitted modules can be used with a separate host. Only executable
-    // builds own the runtime hook and the matching source table.
-    libraries.runtime_sites = application && !checking && !synchronous && !libraries.compiled_web;
+    let plan = driver_sources(
+        mode.clone(), cfg!(portable_sdk), synchronous, libraries.compiled_web, host.is_some(), native,
+        source_map, (args.len() - 3) as u64,
+        |i| Path::new(&args[i as usize + 1]).extension().is_some_and(|ext| ext == "rv"),
+    )?;
+    libraries.runtime_sites = plan.p_runtime_sites;
     #[cfg(not(target_arch = "wasm32"))]
     let mut harness = harness;
     #[cfg(not(target_arch = "wasm32"))]
@@ -1700,9 +1707,6 @@ fn compile_command(
         libraries.coverage = runner.coverage.take();
     }
     if source_map {
-        if args.len() != 4 || input.extension().is_none_or(|s| s != "rv") {
-            return Err("emit-sync --source-map expects one .rv source".into());
-        }
         libraries.origins = Some(diagnostics::Sources::default());
     }
     let mut sources: Vec<_> = args[1..args.len() - 2].iter().map(Path::new).collect();
@@ -1711,7 +1715,7 @@ fn compile_command(
     sources.sort_by(|left, right| left.file_name().cmp(&right.file_name()).then_with(|| left.cmp(right)));
     let sources: Vec<_> = sources.into_iter().map(|file| {
         // Portable builds check the resolved output in each target directory.
-        if !cfg!(portable_sdk) || !application {
+        if plan.p_check_output {
             check_output(file, output)?;
         }
         if let Some(buffers) = buffers {
@@ -1722,7 +1726,7 @@ fn compile_command(
     }).collect::<Result<_>>()?;
     #[cfg(bundled_driver)]
     let reuse = scanner::rv_receipt_mode(
-        mode, distribute, host.is_some(), harness.is_some(), cache_dir.is_some(),
+        mode.clone(), distribute, host.is_some(), harness.is_some(), cache_dir.is_some(),
         || env::var_os("RUSTV_FORCE_REBUILD").is_some() || env::var_os("RUSTV_INCREMENTAL_DIR").is_some(),
         || sources.iter().any(|(_, source)| source.contains("embed_bytes") || source.contains("embed_text")),
     );
@@ -1732,10 +1736,9 @@ fn compile_command(
     let mut key = if reuse == scanner::rv_ReceiptMode::v_Early { receipt(&libraries.assets) } else { None };
     #[cfg(bundled_driver)]
     if key.as_ref().is_some_and(|key| key.matches(output)) { return Ok(()); }
-    if (application || args[0] == "build-lib") &&
-        sources.iter().all(|(path, _)| path.extension().is_some_and(|ext| ext == "rv")) {
+    if plan.p_diagnostics {
         libraries.origins = diagnostics::Sources::enabled();
-        libraries.complete_types = host.is_none() && !native;
+        libraries.complete_types = plan.p_complete_types;
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(game) = &playground {
@@ -1750,16 +1753,14 @@ fn compile_command(
             items.push_str(&aliases);
         }
     }
-    if checking && !module_only && !libraries.has_main {
-        return Err("expected fn main(). Use rustv1 check --lib to check functions without an entry point.".into());
-    }
+    driver_entry_point(mode.clone(), module_only, libraries.has_main)?;
     #[cfg(not(target_arch = "wasm32"))]
     let page = playground.map(|game| {
         let mut portable = sources.clone();
         game.ownership.standalone(&mut portable)?;
         game.prepare(&portable, &libraries)
     }).transpose()?;
-    if !cfg!(portable_sdk) || !application {
+    if plan.p_check_output {
         libraries.assets.check_output(output)?;
     }
     if let Some(preview) = env::var_os("RUSTV_LANTERN_PREVIEW_FILE") {
@@ -1771,21 +1772,17 @@ fn compile_command(
         if key.as_ref().is_some_and(|key| key.matches(output)) { return Ok(()); }
     }
     libraries.assets.append(&mut items, !application);
+    let translation = driver_translation(mode.clone(), libraries.abi.is_some(), slices, synchronous);
     if let Some(abi) = &libraries.abi {
-        items = if slices {
-            abi.slices(&items)?
-        } else if args[0] == "emit-header" {
-            abi.header()?
-        } else {
-            abi.library(&items)?
+        items = match translation {
+            DriverTranslation::v_Slices => abi.slices(&items)?,
+            DriverTranslation::v_Header => abi.header()?,
+            _ => abi.library(&items)?,
         };
-    } else if synchronous {
+    } else if translation == DriverTranslation::v_Synchronous {
         items = synchronous::module(&items, &libraries, host.is_some())?;
     }
-    if args[0] == "emit-module" || args[0] == "emit-sync" || args[0] == "emit-header" {
-        if libraries.external || !libraries.packages.is_empty() {
-            return Err("emitted modules support standard and Lantern imports only".into());
-        }
+    if driver_emit(mode, libraries.external, !libraries.packages.is_empty())? {
         if source_map {
             if let Some(map) = &mut libraries.origins {
                 map.write_map(&items)?;

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_driver_sources() -> result<unit> {
+    trials(|n| {
+        let plain = DriverSources(false,true,false,false);
+        let invalid = err::<DriverSources>("emit-sync --source-map expects one .rv source");
+        let sync = DriverMode::EmitSync;
+        test.equal(driver_sources(sync,true,true,false,false,false,true,0,|i| true),invalid);
+        test.equal(driver_sources(sync,false,true,false,false,false,true,1,|i| false),invalid);
+        test.equal(driver_sources(sync,false,true,false,false,false,true,n%8+2,|i| true),invalid);
+        test.equal(driver_sources(sync,true,true,false,false,false,true,1,|i| i==0),ok(plain));
+        for mode in [DriverMode::Check,DriverMode::Build,DriverMode::BuildLib,DriverMode::EmitModule] {
+            let build = mode==DriverMode::Build;
+            let application = build || mode==DriverMode::Check;
+            let inspect = application || mode==DriverMode::BuildLib;
+            for i in 0..32 {
+                let portable = (i&1)!=0;
+                let synchronous = (i&2)!=0;
+                let web = (i&4)!=0;
+                let host = (i&8)!=0;
+                let native = (i&16)!=0;
+                let sites = build && !web && !synchronous;
+                let check = !portable || !application;
+                let full = inspect && !host && !native;
+                let size = n%8+1;
+                test.equal(driver_sources(mode,portable,synchronous,web,host,native,false,size,|at| true),
+                    ok(DriverSources(sites,check,inspect,full)));
+                let index = n%size;
+                test.equal(driver_sources(mode,portable,synchronous,web,host,native,false,size,|at| at!=index),
+                    ok(DriverSources(sites,check,false,false)));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_driver_entry_point() -> result<unit> {
+    trials(|n| {
+        let message = "expected fn main(). Use rustv1 check --lib to check functions without an entry point.";
+        test.equal(driver_entry_point(DriverMode::Check,false,false),err::<unit>(message));
+        test.equal(driver_entry_point(DriverMode::Check,true,n%2==0),ok(()));
+        test.equal(driver_entry_point(DriverMode::Check,false,true),ok(()));
+        test.equal(driver_entry_point(DriverMode::Build,n%2==0,false),ok(()));
+        ok(())
+    })
+}
+
+fn test_driver_translation() -> result<unit> {
+    trials(|n| {
+        let sync = n%2==0;
+        test.equal(driver_translation(DriverMode::EmitHeader,true,true,sync),DriverTranslation::Slices);
+        test.equal(driver_translation(DriverMode::EmitHeader,true,false,sync),DriverTranslation::Header);
+        test.equal(driver_translation(DriverMode::BuildLib,true,false,sync),DriverTranslation::Library);
+        test.equal(driver_translation(DriverMode::Build,false,false,true),DriverTranslation::Synchronous);
+        test.equal(driver_translation(DriverMode::EmitModule,false,false,false),DriverTranslation::Ordinary);
+        ok(())
+    })
+}
+
+fn test_driver_emit() -> result<unit> {
+    trials(|n| {
+        let invalid = err::<bool>("emitted modules support standard and Lantern imports only");
+        for mode in [DriverMode::EmitHeader,DriverMode::EmitSync,DriverMode::EmitModule] {
+            test.equal(driver_emit(mode,false,false),ok(true));
+            test.equal(driver_emit(mode,true,n%2==0),invalid);
+            test.equal(driver_emit(mode,false,true),invalid);
+        }
+        for mode in [DriverMode::Build,DriverMode::Check,DriverMode::BuildLib] {
+            test.equal(driver_emit(mode,n%2==0,true),ok(false));
+        }
+        ok(())
+    })
+}

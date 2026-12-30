@@ -9,7 +9,10 @@ fn test_driver_mode() -> result<unit> {
         test.equal(driver_mode("--sdl",2),DriverMode::Other);
         test.equal(driver_mode("check",n),DriverMode::Check);
         test.equal(driver_mode("build",n),DriverMode::Build);
-        test.equal(driver_mode("emit-module",1),DriverMode::Other);
+        test.equal(driver_mode("build-lib",n),DriverMode::BuildLib);
+        test.equal(driver_mode("emit-module",n),DriverMode::EmitModule);
+        test.equal(driver_mode("emit-sync",n),DriverMode::EmitSync);
+        test.equal(driver_mode("emit-header",n),DriverMode::EmitHeader);
         test.equal(driver_mode("",0),DriverMode::Other);
         ok(())
     })
