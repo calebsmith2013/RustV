@@ -2790,3 +2790,6 @@ Integrity	compiler.editor_features	test_editor_feature_positions	compiler.editor
 Integrity	compiler.editor_actions	test_editor_action_keys	compiler.editor_action_key compiler.editor_action_kinds	Check both positions and the exact diagnostic source and honor the requested action kinds.
 Integrity	compiler.editor_actions	test_editor_action_selection	compiler.editor_action_candidates	Match only published messages and spans, even when a client changes the code or omits related notes.
 Integrity	compiler.editor_actions	test_editor_action_edits	compiler.editor_action_token compiler.editor_action_edit compiler.editor_actions	Select fixes only at exact tokens, retain preference flags and remove duplicate edits in order.
+Integrity	compiler.editor_traits	test_editor_trait_parents	compiler.editor_trait_parents compiler.editor_trait_walk	Separate built-in and qualified parents and visit each ancestor once in declaration order.
+Integrity	compiler.editor_traits	test_editor_trait_exclusions	compiler.editor_trait_conflict compiler.editor_trait_exclusions	Reject direct and inherited conflicts and cycles without hiding unrelated names.
+Integrity	compiler.editor_traits	test_editor_trait_roots	compiler.editor_trait_scope compiler.editor_trait_roots compiler.editor_receivers	Collect generic receiver methods from inline and trailing bounds in the nearest declaration.

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_trait_parents() -> result<unit> {
+    trials(|n| {
+        let ns = "p"+int_text(n);
+        let words = ["Child",":","a",".","Root","+","ord","+","Local","+","x",".","T","{",":","_"];
+        let word = |i| if i<list_len(words) { words[i] } else { "" };
+        let alias = |name| if name=="a" { some("m") } else { none() };
+        let known = |name| name=="ord";
+        let (parents,bounds) = editor_trait_parents(0,ns,word,alias,known);
+        test.equal(parents,[("m","Root"),(ns,"Local")]);
+        test.equal(bounds,[6]);
+        for at in [1,13,15] {
+            let (empty,base) = editor_trait_parents(at,ns,word,alias,known);
+            test.equal((list_len(empty),list_len(base)),(0,0));
+        }
+        let (_,last) = editor_trait_parents(0,ns,|i| if i==1 { ":" } else { "ord" },alias,known);
+        test.equal(last,[2]);
+        let a = (ns,"A");
+        let b = (ns,"B");
+        let c = (ns,"C");
+        let root = ("lib","A");
+        let mut visits = 0;
+        let ordered = editor_trait_walk([a,b,(ns,"unknown")],|owner,name| {
+            visits+=1;
+            if (owner,name)==a { return some([b,c]); }
+            if name=="B" || name=="C" { return some([root]); }
+            if owner=="lib" { return some([a]); }
+            none()
+        });
+        test.equal(ordered,[a,b,root,c]);
+        test.equal(visits,5);
+        ok(())
+    })
+}
+
+fn test_editor_trait_exclusions() -> result<unit> {
+    trials(|n| {
+        let ns = "p"+int_text(n);
+        let a = (ns,"A");
+        let b = (ns,"B");
+        let c = (ns,"C");
+        let d = (ns,"D");
+        let other = ("lib","A");
+        test.equal(editor_trait_conflict(["integer"],["ord","eq"]),false);
+        test.equal(editor_trait_conflict(["eq","float"],["eq","ord"]),true);
+        let mut rows = [(a,[c],["eq"]),(b,[a],["integer"]),(c,[b,a],["eq"]),
+                        (other,[("lib","Z")],["float"]),(d,[b],["eq"])];
+        let mut untouched = rows;
+        test.equal(list_len(editor_trait_exclusions(none(),[],|| list_pop(untouched))),0);
+        test.equal(list_len(untouched),5);
+        test.equal(editor_trait_exclusions(none(),["float"],|| list_pop(rows)),[a,b,c,d]);
+        test.equal(editor_trait_exclusions(some(a),[],|| list_pop(untouched)),[a,b,c,d]);
+        ok(())
+    })
+}
+
+fn test_editor_trait_roots() -> result<unit> {
+    trials(|n| {
+        let ns = "p"+int_text(n);
+        let words = ["f","<","T",":","a",".","A","+","eq",">","(","T","v",")",
+                     "where","T",":","B","+","C",",","T",":",":","Ignored"];
+        let word = |i| if i<list_len(words) { words[i] } else { "" };
+        let lookup = |i| if i==8 { none::<(text,text)>() } else { some((ns,word(i))) };
+        let entries = [(12,0,25),(6,1,23),(13,2,21),(12,12,19),(6,0,12)];
+        let decl = |i| entries[i];
+        test.equal(editor_trait_scope(5,12,decl),some((1,23)));
+        test.equal(editor_trait_scope(1,12,decl),some((0,25)));
+        test.equal(editor_trait_scope(0,12,decl),none::<(int,int)>());
+        let wanted = [(ns,"A"),(ns,"B"),(ns,"C")];
+        test.equal(editor_trait_roots(12,0,25,word,lookup),wanted);
+        test.equal(list_len(editor_trait_roots(0,0,2,word,lookup)),0);
+        test.equal(list_len(editor_trait_roots(12,0,13,word,lookup)),1);
+        let available = |module,name| name=="X";
+        let expand = |roots| {
+            let mut result = roots;
+            push(result,(ns,"Inherited"));
+            result
+        };
+        let receivers = |concrete,size,at| editor_receivers(concrete,available,|| at,size,decl,word,lookup,expand);
+        test.equal(receivers(some((ns,"X")),5,none()),[(ns,"X"),(ns,"Inherited")]);
+        test.equal(receivers(some((ns,"Y")),5,none()),[(ns,"Y")]);
+        test.equal(list_len(receivers(none(),5,none())),0);
+        test.equal(list_len(receivers(none(),0,some(12))),0);
+        test.equal(receivers(none(),1,some(12)),expand(wanted));
+        ok(())
+    })
+}

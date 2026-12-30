@@ -795,6 +795,21 @@ type TraitName = (String, String);
 impl Document {
     // Resolve aliases in the declaring file. Keep built-ins separate
     // from user traits, even when the parent is in the root module.
+    #[cfg(rv_scanner)]
+    pub(super) fn parents(&self, d: &Definition) -> (Vec<TraitName>, Vec<&str>) {
+        let (names, bounds) = scanner::rv_editor_trait_parents(
+            d.index as u64, self.namespace.clone(),
+            |i| self.word(i as usize).to_owned(),
+            |name| match self.imports.get(&name) {
+                Some((true, module)) => Some(module.clone()),
+                _ => None,
+            },
+            |name| super::super::constraints::BOUNDS.iter().any(|&(b, _)| b == name),
+        );
+        (names.into_vec(), bounds.as_slice().iter().map(|&i| self.word(i as usize)).collect())
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn parents(&self, d: &Definition) -> (Vec<TraitName>, Vec<&str>) {
         let mut names = Vec::new();
         let mut builtins = Vec::new();
@@ -1151,6 +1166,20 @@ impl Index {
 
     // Incomplete editor buffers can contain cycles. Keep module names
     // on each link and visit a common ancestor just once.
+    #[cfg(rv_scanner)]
+    pub fn trait_bounds(&self, roots: Vec<TraitName>) -> (Vec<TraitName>, BTreeSet<&str>) {
+        let mut builtins = BTreeSet::new();
+        let names = scanner::rv_editor_trait_walk(scanner::RvList::new(roots), |module, name| {
+            let (file, d) = self.find(&Key::Item(module, name))?;
+            if d.kind != 11 { return None; }
+            let (parents, bounds) = file.parents(d);
+            builtins.extend(bounds);
+            Some(scanner::RvList::new(parents))
+        });
+        (names.into_vec(), builtins)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn trait_bounds(&self, mut roots: Vec<TraitName>) -> (Vec<TraitName>, BTreeSet<&str>) {
         let mut names = Vec::new();
         let mut builtins = BTreeSet::new();
@@ -1171,6 +1200,26 @@ impl Index {
 
     // Walk from invalid parents to their children once per completion
     // request. This also excludes any choice that would create a cycle.
+    #[cfg(rv_scanner)]
+    pub fn excluded_traits(
+        &self, owner: Option<TraitName>, active: &BTreeSet<&str>,
+    ) -> BTreeSet<TraitName> {
+        let mut traits = self.files.values().flat_map(|file| {
+            file.definitions.iter().filter(|d| d.kind == 11).map(move |d| (file, d))
+        });
+        let active = scanner::RvList::new(active.iter().map(|s| (*s).to_owned()).collect());
+        scanner::rv_editor_trait_exclusions(owner, active, || {
+            let (file, d) = traits.next()?;
+            let (parents, bounds) = file.parents(d);
+            Some((
+                (file.namespace.clone(), d.name.clone()),
+                scanner::RvList::new(parents),
+                scanner::RvList::new(bounds.into_iter().map(str::to_owned).collect()),
+            ))
+        }).into_vec().into_iter().collect()
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn excluded_traits(
         &self, owner: Option<TraitName>, active: &BTreeSet<&str>,
     ) -> BTreeSet<TraitName> {
@@ -1186,13 +1235,6 @@ impl Index {
                     children.entry(parent).or_default().push(name.clone());
                 }
                 if bounds.iter().any(|bound| active.iter().any(|current| {
-                    #[cfg(rv_scanner)]
-                    {
-                        use super::super::scanner::{rv_bound_proof, rv_BoundProof};
-                        matches!(rv_bound_proof((*current).to_owned(), (*bound).to_owned()),
-                            rv_BoundProof::v_Conflict)
-                    }
-                    #[cfg(not(rv_scanner))]
                     super::super::obligations::conflicts_with(current, bound)
                 })) {
                     pending.push(name);
@@ -1209,6 +1251,29 @@ impl Index {
         result
     }
 
+    #[cfg(rv_scanner)]
+    pub fn receivers(&self, doc: &Document, end: usize) -> Vec<TraitName> {
+        let is_trait = |ns, name| {
+            self.find(&Key::Item(ns, name)).is_some_and(|(_, d)| d.kind == 11)
+        };
+        scanner::rv_editor_receivers(
+            self.receiver(doc, end, 0), is_trait,
+            || doc.binding_at(doc.word(end), end).map(|d| d.index as u64),
+            doc.definitions.len() as u64,
+            |i| {
+                let d = &doc.definitions[i as usize];
+                (d.kind as u64, d.index as u64, d.limit as u64)
+            },
+            |i| doc.word(i as usize).to_owned(),
+            |i| {
+                let Key::Item(ns, name) = doc.key(i as usize)? else { return None };
+                is_trait(ns.clone(), name.clone()).then_some((ns, name))
+            },
+            |roots| scanner::RvList::new(self.trait_bounds(roots.into_vec()).0),
+        ).into_vec()
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn receivers(&self, doc: &Document, end: usize) -> Vec<(String, String)> {
         if let Some(concrete) = self.receiver(doc, end, 0) {
             if self.find(&Key::Item(concrete.0.clone(), concrete.1.clone())).is_some_and(|(_, d)| d.kind == 11) {

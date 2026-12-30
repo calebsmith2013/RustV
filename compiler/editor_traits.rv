@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Resolve a parent relative to the declaring module. Keep the positions
+// of built-in bounds so callers can borrow their original spelling.
+fn editor_trait_parents(int index, text namespace, fn(int) -> text word, fn(text) -> option<text> alias,
+                        fn(text) -> bool builtin) -> (list<(text,text)>,list<int>) {
+    let mut names = list<(text,text)>();
+    let mut direct = list<int>();
+    let mut i = index+1;
+    if word(i)==":" {
+        loop {
+            i+=1;
+            let name = word(i);
+            if word(i+1)=="." {
+                let some(module) = alias(name) else { break; };
+                i+=2;
+                push(names,(module,word(i)));
+            } else if builtin(name) { push(direct,i); }
+            else if editor_identifier(text_byte_at(name,0),text_byte_at(name,1)) {
+                push(names,(namespace,name));
+            } else { break; }
+            if word(i+1)!="+" { break; }
+            i+=1;
+        }
+    }
+    (names,direct)
+}
+
+// Walk each qualified name once, in source order. Incomplete buffers
+// can contain cycles and unresolved parent names.
+fn editor_trait_walk(mut list<(text,text)> roots, mut fn(text,text) -> option<list<(text,text)>> parents)
+        -> list<(text,text)> {
+    let mut names = list<(text,text)>();
+    let mut seen = set<(text,text)>();
+    list_reverse(roots);
+    while let some(item) = list_pop(roots) {
+        if !set_insert(seen,item) { continue; }
+        let some(edges) = parents(item.0,item.1) else { continue; };
+        push(names,item);
+        let mut size = list_len(edges);
+        while size>0 {
+            size-=1;
+            push(roots,edges[size]);
+        }
+    }
+    names
+}
+
+// An implied bound is harmless here. Only a contradiction prevents
+// offering an additional trait in a completion list.
+fn editor_trait_conflict(list<text> active, list<text> bounds) -> bool {
+    for bound in bounds {
+        for current in active {
+            if let BoundProof::Conflict = bound_proof(current,bound) { return true; }
+        }
+    }
+    false
+}
+
+// Reverse the edges once to exclude every descendant of the trait
+// under construction and of a trait with conflicting built-in bounds.
+fn editor_trait_exclusions(option<(text,text)> owner, list<text> active,
+        mut fn() -> option<((text,text),list<(text,text)>,list<text>)> next) -> list<(text,text)> {
+    if is_none(owner) && list_len(active)==0 { return []; }
+    let mut pending = list<(text,text)>();
+    if let some(current) = owner { push(pending,current); }
+    let mut children = map<(text,text),list<(text,text)>>();
+    while let some((name,parents,bounds)) = next() {
+        for parent in parents {
+            let mut edges = option_unwrap_or(map_take(children,parent),list<(text,text)>());
+            push(edges,name);
+            put(children,parent,edges);
+        }
+        if editor_trait_conflict(active,bounds) { push(pending,name); }
+    }
+    let mut excluded = set<(text,text)>();
+    while let some(name) = list_pop(pending) {
+        if !set_insert(excluded,name) { continue; }
+        if let some(edges) = map_take(children,name) {
+            for child in edges { push(pending,child); }
+        }
+    }
+    set_values(excluded)
+}
+
+// Local parameters belong to the innermost function or method that
+// contains their definition.
+fn editor_trait_scope(int count, int binding, fn(int) -> (int,int,int) declaration) -> option<(int,int)> {
+    let mut i = count;
+    while i>0 {
+        i-=1;
+        let (kind,start,limit) = declaration(i);
+        if (kind==6 || kind==12) && start<binding && binding<limit { return some((start,limit)); }
+    }
+    none()
+}
+
+// Collect inline and where-clause constraints. A double colon is a
+// path separator. A single dot selects a module-qualified trait.
+fn editor_trait_roots(int binding, int first, int limit, fn(int) -> text word,
+                      fn(int) -> option<(text,text)> lookup) -> list<(text,text)> {
+    let param = word(if binding>0 { binding-1 } else { 0 });
+    let mut predicates = limit;
+    for i in binding..limit {
+        if word(i)=="where" { predicates=i; break; }
+    }
+    let mut roots = list<(text,text)>();
+    for (start,end) in [(first+1,binding),(predicates,limit)] {
+        for at in start..end {
+            if word(at)!=param || word(at+1)!=":" || word(at+2)==":" { continue; }
+            let mut i = at+2;
+            while i<limit {
+                if word(i+1)=="." { i+=2; }
+                if let some(item) = lookup(i) { push(roots,item); }
+                if word(i+1)!="+" { break; }
+                i+=2;
+            }
+        }
+    }
+    roots
+}
+
+// A concrete type has its own methods. For a trait or generic parameter,
+// include inherited methods in the same order as bound completion.
+fn editor_receivers(option<(text,text)> concrete, fn(text,text) -> bool is_trait,
+                    fn() -> option<int> binding, int count, fn(int) -> (int,int,int) declaration,
+                    fn(int) -> text word, fn(int) -> option<(text,text)> lookup,
+                    fn(list<(text,text)>) -> list<(text,text)> expand) -> list<(text,text)> {
+    if let some(item) = concrete {
+        if is_trait(item.0,item.1) { return expand([item]); }
+        return [item];
+    }
+    let some(at) = binding() else { return []; };
+    let some((first,limit)) = editor_trait_scope(count,at,declaration) else { return []; };
+    expand(editor_trait_roots(at,first,limit,word,lookup))
+}
