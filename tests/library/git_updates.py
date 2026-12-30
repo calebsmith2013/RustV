@@ -1942,6 +1942,44 @@ def exercise(app, work):
             assert not git(dst, "status", "--porcelain")
             git(dst, "fsck", "--no-dangling")
 
+    # A commit can advance with no tree changes. Keep the complete
+    # existing index, including its tree cache, and still respect its lock.
+    if sys.platform.startswith("linux"):
+        same_tree = work / "identical-tree"
+        same_copy = work / "identical-checkout"
+        git(work, "init", "-q", "-b", "main", same_tree)
+        git(same_tree, "commit", "--allow-empty", "-qm", "start")
+        git(work, "clone", "-q", same_tree, same_copy)
+        git(same_tree, "commit", "--allow-empty", "-qm", "still empty")
+        cached = same_copy / ".git/index"
+        cached.unlink(missing_ok=True)
+
+        def advance():
+            return subprocess.check_output([app, "update", str(same_tree)], cwd=same_copy, env=env,
+                                           text=True, timeout=30).strip()
+
+        assert advance() == "pulled" and cached.read_bytes()[:4] == b"DIRC"
+        first_tip = commit(same_tree, "unchanged")
+        assert advance() == "pulled"
+        for version in (2, 3, 4):
+            git(same_copy, "update-index", "--index-version", str(version))
+            git(same_copy, "write-tree")
+            image = cached.read_bytes()
+            stamp = (same_copy / "unchanged").stat()
+            git(same_tree, "commit", "--allow-empty", "-qm", "same files")
+            held = cached.with_name("index.lock")
+            held.write_bytes(b"existing writer")
+            assert advance().startswith("error the index is locked")
+            assert held.read_bytes() == b"existing writer" and cached.read_bytes() == image
+            assert git(same_copy, "rev-parse", "HEAD") == first_tip
+            held.unlink()
+            assert advance() == "pulled" and cached.read_bytes() == image
+            first_tip = git(same_tree, "rev-parse", "HEAD")
+            assert git(same_copy, "rev-parse", "HEAD") == first_tip
+            after = (same_copy / "unchanged").stat()
+            assert (after.st_ino, after.st_mtime_ns) == (stamp.st_ino, stamp.st_mtime_ns)
+        git(same_copy, "fsck", "--no-dangling")
+
     # Start without an index, then add several children under new and
     # existing folders. No checkout file may be created before index.lock.
     first = work / "initial-tree"

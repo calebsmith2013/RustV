@@ -365,7 +365,11 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         put(updates,key,(item,previous));
     }
     let changes = map_len(updates)+map_len(original);
-    if changes==0 || changes>128 { return none(); }
+    if changes==0 {
+        let moves = _InstallMoves(0,[],[],[],[],[]);
+        return some((_InstallPlan(version,policy.symlinks,kept,[]),[],moves));
+    }
+    if changes>128 { return none(); }
     // Checkout removes deleted files first. Then write in raw path order,
     // so an earlier sibling still uses the previous rules. Always verify
     // original files against the unchanged snapshot.
@@ -500,4 +504,27 @@ fn _install_index(_InstallPlan plan, mut fn(bytes,int,bytes) -> result<list<int>
     let payload = buf.join(parts,b"");
     let checksum = _ref_oid(digest(payload))?;
     ok(buf.concat(payload,checksum))
+}
+
+// Even an unchanged tree takes the index lock. Match the transport's
+// diagnostic and do not remove a lock owned by another writer.
+fn _install_lock_error(bool occupied, text detail) -> text {
+    if occupied {
+        return _git_report(10,-14i64,"the index is locked; this might be due to a concurrent or crashed process");
+    }
+    "cannot lock Git index: "+detail
+}
+
+// On an empty fast-forward, preserve the exact verified index including
+// its tree extension. A deletion reduces the retained entry count. An
+// initial empty tree without an index still needs a new index and digest.
+fn _install_update(_InstallPlan plan, option<bytes> original,
+                   mut fn(bytes,int,bytes) -> result<list<int>> create,
+                   fn(bytes) -> text digest) -> result<bytes> {
+    if list_len(plan.added)==0 {
+        if let some(image) = original {
+            if encoding.read_uint_be(image,8,4)==some(map_len(plan.kept)) { return ok(image); }
+        }
+    }
+    _install_index(plan,create,digest)
 }

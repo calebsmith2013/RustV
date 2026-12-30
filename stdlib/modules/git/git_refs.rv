@@ -932,7 +932,8 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
     use std::os::unix::fs::OpenOptionsExt;
     let path = destination.with_file_name("index.lock");
     let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(permissions & 0o666)
-        .open(&path).map_err(|e| format!("cannot lock Git index: {e}"))?;
+        .open(&path).map_err(|e| rustv::rv__install_lock_error(
+            e.kind() == std::io::ErrorKind::AlreadyExists, e.to_string()))?;
     let mut lock = LockedReference {
         key: "index".into(), destination, path: some(path), file: some(file),
     };
@@ -956,7 +957,7 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
     #[cfg(target_os = "linux")]
     let mut dirs = CheckoutFolders::prepare(root, folders)?;
     let mut files = Vec::new();
-    let payload = rustv::rv__install_index(plan, |key, mode, data| {
+    let payload = rustv::rv__install_update(plan, original.clone(), |key, mode, data| {
         let relative = Path::new(stored_git_name(&key).ok_or("invalid Git checkout path")?);
         let leaf = relative.file_name().ok_or("missing Git checkout name")?;
         let folder = relative.parent().ok_or("missing Git checkout directory")?;

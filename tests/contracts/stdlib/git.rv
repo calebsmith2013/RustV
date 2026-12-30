@@ -7732,7 +7732,7 @@ fn test_git_install_plan() -> result<unit> {
         test.expect(is_none(_install_plan(some(image),files,target,attrs,false,plain,read)),"staged");
         test.expect(is_some(_install_plan(some(image),files,target,attrs,true,_InstallPolicy(true,true,true),read)),"automatic");
         test.expect(is_none(_install_plan(some(image),files,target,attrs,true,plain,|key,limit| none())),"missing blob");
-        for entries in [[current],[current,extra,extra],[current;130],[extra,extra],
+        for entries in [[current,extra,extra],[current;130],[extra,extra],
                         [_StatusEntry(b"z",id,0o120000),extra],
                         [_StatusEntry(b"z",text.repeat("b",39),0o100644),extra]] {
             test.expect(is_none(_install_plan(some(image),files,entries,attrs,true,plain,|key,limit| some(b""))),"no usable change");
@@ -9439,6 +9439,40 @@ fn test_git_clone_submodules() -> result<unit> {
         for rows in [[child,nested],[nested,child]] {
             test.expect(is_none(_clone_checkout(rows,cfg,[],|_,_| some(b"next"))),"checkout within gitlink");
         }
+        ok(())
+    })
+}
+
+fn test_git_install_identical() -> result<unit> {
+    trials(|n| {
+        let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let id = encoding.hex(oid);
+        let file = _InstallFile(b"x",oid,0o100644,b"x");
+        let stat = [1,2,3,4,5,6,7,n,1];
+        let initial = _InstallPlan(2+n%3,true,map<bytes,bytes>(),[file]);
+        let raw = _install_index(initial,|_,_,_| ok(stat),|_| id)?;
+        let image = bytes.join([raw[..bytes.len(raw)-20],b"TREE",hex"0000001900",b"1 0\n",oid,oid],b"");
+        let some(files) = _status_index(some(image),|_| id) else { return err("index"); };
+        let some(attrs) = _attribute_table([],[],[],b"",false,|_| none()) else { return err("attributes"); };
+        let plain = _InstallPolicy(false,false,true);
+        let same = [_StatusEntry(b"x",id,0o100644)];
+        let skip = |name,mode,data| err::<list<int>>("unexpected write");
+        let some((plan,prior,moves)) = _install_plan(some(image),files,same,attrs,true,plain,|_,_| none())
+            else { return err("same tree"); };
+        test.equal((list_len(prior),moves.replacements,list_len(moves.create),list_len(moves.prune)),(0,0,0,0));
+        test.equal(_install_update(plan,some(image),skip,|_| "unexpected digest"),ok(image));
+        test.equal(is_none(_install_plan(some(image),files,same,attrs,false,plain,|_,_| none())),true);
+        let some((gone,_,_)) = _install_plan(some(image),files,[],attrs,true,plain,|_,_| some(b"x"))
+            else { return err("removed file"); };
+        let empty = _install_update(gone,some(image),skip,|_| id)?;
+        test.equal(bytes.len(empty),32);
+        let some((missing,_,_)) = _install_plan(none(),[],[],attrs,true,plain,|_,_| none())
+            else { return err("absent index"); };
+        test.equal(bytes.len(_install_update(missing,none(),skip,|_| id)?),32);
+        test.equal(_install_update(initial,some(empty),|_,_,_| ok(stat),|_| id),ok(raw));
+        test.equal(_install_lock_error(true,"ignored"),
+            "the index is locked; this might be due to a concurrent or crashed process; class=Index (10); code=Locked (-14)");
+        test.equal(_install_lock_error(false,id),"cannot lock Git index: "+id);
         ok(())
     })
 }
