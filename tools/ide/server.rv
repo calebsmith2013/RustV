@@ -9,7 +9,11 @@ use std time;
 // The one-time catalog warmup after initialize (request 1) must
 // never own the user's interactive query slot.
 const CATALOG_QUERY=2;
-struct Tracked(text name, int version, int due);
+struct Tracked(text name, int version, int due, int revision);
+
+fn overlay_current(Tracked file) -> bool {
+    file.due==0 && file.revision==source_revision("doc:"+file.name)
+}
 struct Inquiry(int id, text command, text file, int offset, list<text> snapshot, text receiver);
 struct Service(int job, bool ready, bool filter_prefix, bool check_edit, bool sdk_references, int version, int next_check, list<Tracked> files,
                list<Diagnostic> diagnostics, ProblemView problems, Inquiry query, option<DesignSources> design, Suggestions help);
@@ -84,6 +88,9 @@ fn schedule(mut Service lsp, text action, text data) -> Service {
         let some(name) = text.strip_prefix(data,"doc:") else { return lsp; };
         if language(name)!="rustv" { return lsp; }
         if let some(i) = track_index(lsp,name) {
+            // A forced sync can precede this notification. Avoid
+            // sending the same text again and invalidating a fresh check.
+            if lsp.files[i].revision==source_revision(data) { return lsp; }
             lsp.files[i].due = now+220;
             return due_soon(lsp,now+220);
         }
@@ -112,10 +119,10 @@ fn sync_overlays(mut Service lsp, Workspace w, int now, bool flush) -> result<Se
             }
             let params = "{\"textDocument\":"+text_document_id(uri)?+"}";
             job_write(lsp.job,lsp_message("textDocument/didClose",params),false)?;
-        } else if doc.due!=0 && (now>=doc.due || flush) {
+        } else if doc.due!=0 && now>=doc.due || flush && !overlay_current(doc) {
             lsp.version+=1;
             job_write(lsp.job,change_packet(uri,lsp.version,value("doc:"+doc.name))?,false)?;
-            push(retained,Tracked(doc.name,lsp.version,0));
+            push(retained,Tracked(doc.name,lsp.version,0,source_revision("doc:"+doc.name)));
         } else {
             push(retained,doc);
             if doc.due!=0 { lsp = due_soon(lsp,doc.due); }
@@ -134,7 +141,7 @@ fn sync_overlays(mut Service lsp, Workspace w, int now, bool flush) -> result<Se
             let params="{\"textDocument\":"+text_document_id(uri)?+",\"position\":{\"line\":0,\"character\":0}}";
             job_write(lsp.job,lsp_message("textDocument/hover",params,CATALOG_QUERY),false)?;
         }
-        push(lsp.files,Tracked(doc.name,lsp.version,0));
+        push(lsp.files,Tracked(doc.name,lsp.version,0,source_revision("doc:"+doc.name)));
         if list_len(lsp.diagnostics)>0 { lsp.problems.mark=true; }
     }
     ok(lsp)
@@ -146,7 +153,7 @@ fn diagnostics(mut Studio s, json.Value packet) -> result<Studio> {
     if let some(version) = jint(packet,"/params/version") {
         let some(i) = track_index(s.server,name) else { return ok(s); };
         let doc = s.server.files[i];
-        if version!=doc.version || doc.due!=0 { return ok(s); }
+        if version!=doc.version || !overlay_current(doc) { return ok(s); }
     }
     let some(items)=json.pointer(packet,"/params/diagnostics") else { return ok(s); };
     let previous=[for issue in s.server.diagnostics if issue.file==name && is_none(issue.lint) { issue }];

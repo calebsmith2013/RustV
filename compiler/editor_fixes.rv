@@ -124,6 +124,98 @@ fn editor_apply(text source, list<(int,int,text)> edits) -> option<text> {
     some(body)
 }
 
+// Recognize a complete, misspelled unit variant without consuming a
+// valid imported pattern. The editor can reuse these token boundaries.
+fn pattern_variant_spelling(int start, fn(int) -> text word) -> option<(text,int,int,bool)> {
+    let first=word(start);
+    if !identifier_spelling(first) || reserved_name(first) { return none(); }
+    let mut owner=first;
+    let mut separator=start+1;
+    if word(separator)=="." && (word(start+3)=="." || word(start+3)==":") {
+        let name=word(start+2);
+        if !identifier_spelling(name) { return none(); }
+        owner+="."+name;
+        separator+=2;
+    }
+    let dotted=word(separator)==".";
+    if !dotted && (word(separator)!=":" || word(separator+1)!=":") { return none(); }
+    let choice=separator+if dotted { 1 } else { 2 };
+    let name=word(choice);
+    if !identifier_spelling(name) || reserved_name(name) { return none(); }
+    let after=choice+1;
+    let arrow=word(after)=="=" && word(after+1)==">";
+    if !arrow && (!dotted || word(after)!="{") { return none(); }
+    some((owner+"::"+name,separator,after,arrow))
+}
+
+// An arrow-style arm can be converted only when we can bound its
+// expression. Decline blocks, generics and other ambiguous separators.
+// A comma in a call or tuple is part of the expression.
+fn editor_arm_end(int first, fn(int) -> text word) -> option<int> {
+    let mut depth=0;
+    for i in first..first+128 {
+        let token=word(i);
+        if token=="" || token=="{" || token==";" || token=="=" ||
+            token=="[" || token=="]" || token=="<" || token==">" { return none(); }
+        if token=="}" || token=="," && depth==0 {
+            if depth==0 && i>first { return some(i); }
+            return none();
+        }
+        if token=="(" { depth+=1; }
+        if token==")" {
+            if depth==0 { return none(); }
+            depth-=1;
+        }
+    }
+    none()
+}
+
+// Use only the current document for edits. A published diagnostic
+// identifies the first token. Preserve all other bytes, including
+// comments, aliases and CRLF. Offer one reviewable replacement.
+fn editor_variant_fix(text source, int first, text message, fn(int) -> text word,
+                      fn(int) -> int at, fn(int) -> int finish) -> option<(text,int,int,text)> {
+    if utf8.first_segment(message,"\n")!="invalid enum pattern starting at `"+word(first)+"`" { return none(); }
+    let (path,separator,_,arrow)=pattern_variant_spelling(first,word)?;
+    if !arrow {
+        let start=at(separator);
+        if text_byte_at(source,start)!=46 { return none(); }
+        return some(("Use "+path,start,start+1,"::"));
+    }
+    let owner=utf8.first_segment(path,"::");
+    let start=at(first);
+    let mut i=first;
+    let mut edits=list<(int,int,text)>();
+    for _ in 0..32 {
+        let (choice,split,after,has_arrow)=pattern_variant_spelling(i,word)?;
+        if !has_arrow || utf8.first_segment(choice,"::")!=owner { return none(); }
+        let left=at(split);
+        let mark=at(after);
+        if left<start || mark<left || text_byte_at(source,mark)!=61 || text_byte_at(source,mark+1)!=62 { return none(); }
+        if word(split)=="." {
+            if text_byte_at(source,left)!=46 { return none(); }
+            push(edits,(left-start,left-start+1,"::"));
+        }
+        let gap=if finish(after-1)==mark { " " } else { "" };
+        let pad=if at(after+2)==mark+2 { " " } else { "" };
+        push(edits,(mark-start,mark-start+2,gap+"{"+pad));
+        let last=editor_arm_end(after+2,word)?;
+        let comma=word(last)==",";
+        let close=if comma { at(last) } else { finish(last-1) };
+        if close<mark+2 || close>start+16384 || close>utf8.byte_len(source) { return none(); }
+        if comma && text_byte_at(source,close)!=44 { return none(); }
+        let stop=if comma { close+1 } else { close };
+        i=if comma { last+1 } else { last };
+        let space=if at(i)==stop { " " } else { "" };
+        push(edits,(close-start,stop-start," }"+space));
+        if word(i)=="}" {
+            let updated=editor_apply(source[start..stop],edits)?;
+            return some(("Use RustV match arms for "+owner,start,stop,updated));
+        }
+    }
+    none()
+}
+
 // Bounds change the caller's contract. Keep those edits available
 // explicitly while marking ordinary corrections as preferred actions.
 fn editor_quick_fix(text title, bool preferred, text uri, text range, text replacement) -> text {

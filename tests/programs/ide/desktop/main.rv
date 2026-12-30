@@ -2178,6 +2178,7 @@ fn mcp_completion_owners(mut Studio s) -> result<Studio> {
     let id="doc:main.rv";
     for (prefix,kind,name,proof) in [
         ("use std webapp as site; fn main(){site.Status::noT","variant","webapp.Status","webapp.Status::MethodNotAllowed"),
+        ("use std webapp as site; fn main(){print(\"🌙\"); site.Status.noT","variant","webapp.Status","webapp.Status::Found"),
         ("use std bigdecimal as b; fn main(){b.Rounding::haLfe","variant","bigdecimal.Rounding","bigdecimal.Rounding::HalfEven"),
         ("use std multipart; fn file(multipart.Batch b){b.pieces[0].part.fil","field","multipart.Part","option<text> filename")
     ] {
@@ -2205,6 +2206,28 @@ fn mcp_completion_owners(mut Studio s) -> result<Studio> {
         s=dispatch(s,"mcp-close","")?;
     }
     print("ok  MCP opens SDK enum and nested field owners without accepting suggestions");
+    let code="use std webapp as site; fn main(){print(\"🌙\"); site.Status";
+    let source=code+".noT}";
+    set_value(id,source);
+    focus(id);
+    select_range(id,text.char_count(source)-1,text.char_count(source)-1);
+    // Request immediately, before the queued changed event. Delivery
+    // of that same event must not dirty the exact text just submitted.
+    s=dispatch(s,"complete","")?;
+    let at=option_ok_or(track_index(s.server,"main.rv"),"Missing open overlay.")?;
+    let seen=s.server.files[at];
+    if !overlay_current(seen) { return err("Completion used the previous document."); }
+    s=wait_suggestions(s)?;
+    s=pump(s,280)?;
+    if seen.version!=s.server.files[at].version || !overlay_current(s.server.files[at]) {
+        return err("Queued change resubmitted an unchanged document.");
+    }
+    if value(id)!=source || !visible("suggest-replace") || !text_contains(value("suggest-replace"),"::") {
+        return err("Missing enum replacement notice.");
+    }
+    s=dispatch(s,"suggest-apply","")?;
+    if value(id)!=code+"::NotFound}" { return err("The variant must preserve its alias and replace only .noT."); }
+    print("ok  dotted enum completion previews and inserts RustV syntax after Unicode");
     ok(s)
 }
 
@@ -2460,8 +2483,9 @@ fn checked_apply_checks(mut Studio s, path tmp) -> result<Studio> {
     s.editor=activate_file(s.editor,"main.rv");
     s=pump(s,240)?;
     s=checked_proposal(s,original,"16")?;
+    // A background check can finish before the queued change reaches
+    // schedule. Compare the actual version of the GTK document.
     set_value("doc:helper.rv",module+"// new work\n");
-    s.server=schedule(s.server,"changed","doc:helper.rv");
     s=checked_edit_events(s,time.monotonic_ms());
     if is_some(s.chat.applying) || list_len(s.chat.changes)!=1 || s.chat.flow.stage!="Review needed" ||
         value(id)!=original { return err("The check missed a changed editor overlay."); }
@@ -2579,9 +2603,12 @@ fn proposal_check_tests(mut Studio s, path tmp) -> result<Studio> {
         if text_contains(item.name,"absent") { return err("A proposal polluted live diagnostics."); }
     }
     let checked=unbox(option_ok_or(s.editing,"Missing failed check.")?);
-    let mut changed=s;
-    changed.server=schedule(s.server,"changed","doc:helper.rv");
-    if is_ok(repair_draft(changed,checked)) { return err("Draft fix accepted a stale check."); }
+    set_value("doc:helper.rv",module+"// changed before dispatch\n");
+    if is_ok(repair_draft(s,checked)) { return err("Draft fix accepted a stale check."); }
+    set_value("doc:helper.rv",module);
+    s=pump(s,250)?;
+    if is_ok(repair_draft(s,checked)) { return err("Restoring the text revived a retired check."); }
+    s=wait_edit_check(dispatch(s,"revision-recheck","")?,"errors")?;
     s.chat.grant=["earlier"];
     s=dispatch(s,"revision-repair","")?;
     if list_len(s.chat.grant)!=0 || list_len(s.chat.refs)!=2 || !text_contains(s.chat.refs[0].body,"Update the welcome") {
@@ -2998,6 +3025,21 @@ fn refactor_checks(mut Studio s, path tmp) -> result<Studio> {
     if value(id)!=typo || !text_contains(value("patch-body"),"name: text") { return err("Missing compiler quick fix."); }
     s=dispatch(s,"patch-apply","")?;
     if value(id)!=text_replace(typo,"txt","text") || s.chat.job!=0 || !modified(id) { return err("Incorrect quick fix."); }
+    let head="enum Day { Sun, Mon }\nfn day(Day d) -> int {\n    match d {\n";
+    let tail="\n    }\n}\nfn main() {}\n";
+    let bad=head+"        Day.Sun => 1, // 🌙\n        Day.Mon => 2,"+tail;
+    let fixed=head+"        Day::Sun { 1 } // 🌙\n        Day::Mon { 2 }"+tail;
+    set_value(id,bad);
+    let until=time.monotonic_ms()+45000;
+    while list_len(s.server.diagnostics)==0 || !text_contains(s.server.diagnostics[0].name,"invalid enum pattern") {
+        s=pump(s,35)?;
+        if time.monotonic_ms()>until { return err("Missing enum pattern diagnostic."); }
+    }
+    s=wait_patch(dispatch(s,"local-fix:"+problem_key(s.server,0),"")?)?;
+    if value(id)!=bad || !text_contains(value("patch-body"),"Day::Mon { 2 }") { return err("Missing match arm preview."); }
+    s=dispatch(s,"patch-apply","")?;
+    if value(id)!=fixed || !modified(id) || s.chat.job!=0 { return err("Unexpected local match arm fix."); }
+    print("ok  preview and fix adjacent match arms while preserving comments");
     pump(s,280)
 }
 

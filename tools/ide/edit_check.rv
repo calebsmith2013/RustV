@@ -36,7 +36,7 @@ fn draw_check_controls(EditReview review) {
 }
 
 fn revision_versions(Service server) -> list<(text,int)> {
-    [for file in server.files { (file.name,if file.due==0 { file.version } else { 0 }) }]
+    [for file in server.files { (file.name,if overlay_current(file) { file.version } else { 0 }) }]
 }
 
 fn revision_current(Service server, RevisionCheck check) -> bool {

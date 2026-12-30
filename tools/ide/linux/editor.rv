@@ -39,9 +39,33 @@ fn editing_spans() -> bool {
     BATCH.with(|flag|flag.get()) || REPLACING.with(|flag|flag.get())
 }
 
+// GTK edits are synchronous. The language client can request the
+// current tab before the corresponding queued event has been handled.
+// Allocate a fresh serial on reopen as well, even at the same path.
+type SourceRevision=int;
+thread_local! {
+    static SERIAL: std::cell::Cell<SourceRevision> = const { std::cell::Cell::new(0) };
+    static REVISIONS: std::cell::RefCell<std::collections::HashMap<String,SourceRevision>> = Default::default();
+}
+
+fn next_revision() -> int {
+    SERIAL.with(|serial| {
+        let number=serial.get().wrapping_add(1).max(1);
+        serial.set(number);
+        number
+    })
+}
+
+pub async fn rv_source_revision(text id) -> int {
+    REVISIONS.with_borrow(|all|all.get(&id).copied().unwrap_or_default())
+}
+
 unsafe extern "C" fn changed(Obj _buffer, Obj data) {
-    if BATCH.with(|flag|flag.get()) { return; }
     let id=unsafe { event_id(data) };
+    REVISIONS.with_borrow_mut(|all| {
+        if let Some(slot)=all.get_mut(id) { *slot=next_revision(); }
+    });
+    if BATCH.with(|flag|flag.get()) { return; }
     PROBLEM_TIPS.with_borrow_mut(|all|all.remove(id));
     send("changed",id);
 }
@@ -177,11 +201,13 @@ pub async fn rv_source_buffer(text id, text contents) {
         fill_buffer(buffer,true,&contents);
         connect(buffer,c"changed",changed as *const (),&id);
         connect(buffer,c"modified-changed",modified as *const (),&id);
+        REVISIONS.with_borrow_mut(|all|all.insert(id.clone(),next_revision()));
         assert!(PENDING.with_borrow_mut(|all|all.insert(id,Pending(buffer))).is_none());
     }
 }
 
 pub fn release_buffer(&str id) -> bool {
+    REVISIONS.with_borrow_mut(|all|all.remove(id));
     PROBLEM_TIPS.with_borrow_mut(|all|all.remove(id));
     PENDING.with_borrow_mut(|all|all.remove(id)).is_some()
 }

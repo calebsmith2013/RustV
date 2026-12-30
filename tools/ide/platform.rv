@@ -22,6 +22,7 @@ host fn terminal_selected(text id) -> bool;
 host fn terminal_selection(text id) -> text;
 host fn terminal_find(text id, text query, bool reset, bool previous) -> bool;
 host fn source_buffer(text id, text contents);
+host fn source_revision(text id) -> int;
 host fn remove_widget(text id);
 host fn show(text id, bool visible);
 host fn visible(text id) -> bool;

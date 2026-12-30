@@ -460,7 +460,7 @@ Limits	compiler.constants	test_constant_token_limits	compiler.constant_name comp
 Limits	compiler.syntax	test_compiler_statements	compiler.assignment_at compiler.binding_statement compiler.parse_statement	Keep statement and binding cursors in range and reject truncated assignments
 Input	compiler.syntax	test_compiler_primary	compiler.byte_expression compiler.parse_primary	Reject half bytes, bound emitted hex literal size and stop the expression cursor at the token limit
 Input	compiler.syntax	test_compiler_field_projections	compiler.field_projection compiler.explicit_type_arguments	Check named fields, tuple index limits, generic call lookahead and field error positions
-Limits	compiler.syntax	test_compiler_patterns	compiler.int_from_flag compiler.parse_pattern_field compiler.parse_pattern_head compiler.parse_pattern_path	Enforce the 96-level nesting limit and check cursor positions at the end of a truncated pattern
+Limits	compiler.syntax	test_compiler_patterns	compiler.int_from_flag compiler.parse_pattern_field compiler.parse_pattern_head compiler.parse_pattern_path compiler.pattern_variant_spelling	Enforce the 96-level nesting limit and check cursor positions at the end of a truncated pattern
 Integrity	compiler.syntax	test_compiler_record_attributes	compiler.field_default compiler.record_attributes	Preserve each record layout and return the declared type from optional and required field defaults
 Integrity	compiler.syntax	test_compiler_records	compiler.render_csv_schema compiler.render_record compiler.render_sdk_alias compiler.source_unit	Check constructor visibility, export scope, generic SDK aliases and CSV field order
 Input	compiler.syntax	test_compiler_literal_and_pattern_heads	compiler.byte_expression compiler.collection_at compiler.literal_code compiler.parse_primary compiler.record_layout compiler.render_csv_schema compiler.required_token compiler.wrap_primary	Distinguish invalid generic arguments and incomplete expressions while preserving byte literals, cursor positions and CSV aliases
@@ -2765,6 +2765,7 @@ Integrity	compiler.editor_calls	test_editor_callback_source	compiler.editor_call
 Integrity	compiler.editor_calls	test_editor_call_arguments	compiler.editor_call_site	Find enclosing arguments across callbacks, nested calls and collection expressions.
 Integrity	compiler.editor_calls	test_editor_record_fields	compiler.editor_label compiler.editor_record_label	Resolve labels without mistaking paths and nested expressions for record fields.
 Integrity	compiler.editor_calls	test_editor_parameter_help	compiler.editor_signature	Render signature help using the named parameter or the nearest valid positional index.
+Integrity	compiler.editor_fixes	test_editor_match_arms	compiler.editor_arm_end compiler.editor_variant_fix	Convert simple variant arms with exact token boundaries and reject ambiguous expressions.
 Integrity	compiler.editor_fixes	test_editor_suggestions	compiler.editor_mention compiler.editor_suggestion compiler.editor_use compiler.editor_import_layout	Require exact token hints, preserve import locations and limit replacements to the suggested member.
 Integrity	compiler.editor_fixes	test_editor_hints	compiler.editor_hint compiler.editor_quick_fix	Screen diagnostics for automatic fixes and quote explicit workspace actions.
 Integrity	compiler.editor_fixes	test_editor_semicolon	compiler.editor_semicolon	Match the URI, message and exact range of a discarded final semicolon.
@@ -2807,7 +2808,7 @@ Integrity	compiler.editor_types	test_editor_tuple_receivers	compiler.editor_tupl
 Integrity	compiler.editor_types	test_editor_receiver	compiler.editor_receiver	Resolve member chains with a finite depth limit and prefer imported names to local receivers.
 Integrity	compiler.editor_names	test_editor_binding_at	compiler.editor_binding_at compiler.editor_associated	Select the last visible binding and check whether a method takes a receiver.
 Integrity	compiler.editor_names	test_editor_import_names	compiler.editor_explicit_alias compiler.editor_document_key	Separate imported APIs from local items, explicit aliases and bindings.
-Integrity	compiler.editor_names	test_editor_variant_owners	compiler.editor_variant_start compiler.editor_variant_owner compiler.editor_exported	Resolve accessible enum owners and exported trait implementations.
+Integrity	compiler.editor_names	test_editor_variant_owners	compiler.editor_variant_start compiler.editor_variant_owner compiler.editor_variant_subject compiler.editor_exported	Resolve accessible enum owners and exported trait implementations.
 Integrity	compiler.editor_names	test_editor_method_choices	compiler.editor_default_method compiler.editor_member_key compiler.editor_inherited	Let overrides suppress inherited defaults and choose between methods and fields at a use.
 Integrity	compiler.editor_names	test_editor_project_names	compiler.editor_project_name compiler.editor_record_field	Resolve unqualified items in root scope and distinguish enum payloads from record fields.
 Integrity	compiler.editor_names	test_editor_project_resolve	compiler.editor_resolve	Resolve qualified calls, labels and imports while rejecting ambiguous or inaccessible members.
@@ -2827,7 +2828,7 @@ Integrity	compiler.editor_completions	test_editor_module_items	compiler.editor_m
 Integrity	compiler.editor_completions	test_editor_core_result	compiler.editor_core_owner compiler.editor_core_result	Complete bare core type expressions with an explicit replacement range and shadow checks.
 Integrity	compiler.editor_completions	test_editor_completion_context	compiler.editor_completion_word compiler.editor_completion_zone compiler.editor_completion_context	Classify declarations, imports, paths and bounds at the typed prefix
 Integrity	compiler.editor_completions	test_editor_completion_words	compiler.editor_scope_words	Keep constructor signatures in expressions and suggest types in annotations
-Integrity	compiler.editor_completions	test_editor_completion_edits	compiler.editor_import_completion compiler.editor_completion_matches compiler.editor_completion_result	Escape auto-import edits and preserve sorted matching completion entries
+Integrity	compiler.editor_completions	test_editor_completion_edits	compiler.editor_import_completion compiler.editor_completion_matches compiler.editor_completion_result compiler.editor_variant_completion	Escape auto-import edits and preserve sorted matching completion entries
 Integrity	compiler.editor_completions	test_editor_bound_roots	compiler.editor_bound_roots	Resolve local trait roots separately from active source spellings
 Integrity	compiler.editor_completions	test_editor_trait_aliases	compiler.editor_bound_aliases compiler.editor_project_trait	Prefer explicit standard aliases and respect project trait visibility
 Integrity	compiler.editor_completions	test_editor_trait_choices	compiler.editor_bound_choices	Exclude active, inherited and conflicting suggestions across namespaces

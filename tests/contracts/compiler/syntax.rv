@@ -69,6 +69,15 @@ fn test_compiler_primary() -> result<unit> {
 }
 
 fn test_compiler_patterns() -> result<unit> {
+    let alias=["w",".","State",".","One","=",">"];
+    test.equal(pattern_variant_spelling(0,|i| type_token(alias,i)),some(("w.State::One",3,5,true)));
+    let PatternHead::Failure(why)=parse_pattern_head(alias,0,0,false,false,false).form
+        else { return err("Expected a dotted pattern diagnostic."); };
+    test.expect(text_contains(why,"w.State::One { ... }") && text_contains(why,"trailing comma"),"Show the complete arm.");
+    let valid=["w",".","State",":",":","One","{"];
+    test.equal(pattern_variant_spelling(0,|i| type_token(valid,i)),none::<(text,int,int,bool)>());
+    let PatternHead::Named=parse_pattern_head(valid,0,0,false,false,true).form
+        else { return err("A valid qualified pattern must keep its meaning."); };
     let PatternHead::Empty = parse_pattern_head(["none", "(", ")"], 0, 0, false, false, false).form
         else { return err("empty pattern"); };
     let PatternHead::Wrapped(word) = parse_pattern_head(["some", "("], 0, 0, false, false, false).form

@@ -1242,32 +1242,28 @@ impl Index {
     }
 
     #[cfg(rv_scanner)]
-    fn variant_subject(&self, doc: &Document, i: usize) -> Option<Key> {
+    pub fn variant_subject(&self, doc: &Document, i: usize, dotted: bool) -> Option<Key> {
         let pos = scanner::rv_editor_variant_start(
             i as u64, |i| doc.word(i as usize).to_owned(),
             |i| super::features::type_arguments_start(doc, i as usize).map(|n| n as u64),
+            |name| doc.imports.contains_key(&name), dotted,
         )?;
         let pos = pos as usize;
         if pos > 0 && doc.word(pos - 1) == "." || doc.binding_at(doc.word(pos), pos).is_some() {
             return None;
         }
-        self.declared_type(doc, pos, 0, String::new())
-    }
-
-    #[cfg(rv_scanner)]
-    pub fn sdk_variant_owner(&self, doc: &Document, i: usize) -> Option<String> {
-        let Key::v_Api(name) = self.variant_subject(doc, i)? else { return None };
-        Some(name)
+        let name = scanner::rv_editor_declared_name(0, doc.namespace.clone(), pos as u64,
+            |i| doc.word(i as usize).to_owned(), |alias| doc.imports.get(&alias).cloned())?;
+        scanner::rv_editor_variant_subject(doc.namespace.clone(), name, |ns, ty| {
+            let (_, owner) = self.find(&Key::v_Item(ns, ty))?;
+            Some((owner.kind as u64, owner.public))
+        }, || self.declared_type(doc, pos, 0, String::new()))
     }
 
     #[cfg(rv_scanner)]
     pub fn variant_owner(&self, doc: &Document, i: usize) -> Option<TraitName> {
-        let Key::v_Item(ns, name) = self.variant_subject(doc, i)? else { return None };
-        let key = (ns, name);
-        scanner::rv_editor_variant_owner(doc.namespace.clone(), key, |ns, ty| {
-            let (_, owner) = self.find(&Key::v_Item(ns, ty))?;
-            Some((owner.kind as u64, owner.public))
-        })
+        let Key::v_Item(ns, name) = self.variant_subject(doc, i, false)? else { return None };
+        Some((ns, name))
     }
 
     #[cfg(not(rv_scanner))]

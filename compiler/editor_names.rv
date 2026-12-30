@@ -65,16 +65,27 @@ fn editor_document_key(int i, text namespace, fn(int) -> text word, fn(int) -> o
 }
 
 // Resolve a variant against the start of its possibly qualified,
-// generic enum name. Skip both tokens of the double colon.
-fn editor_variant_start(int i, fn(int) -> text word, fn(int) -> option<int> arguments) -> option<int> {
-    if i<3 || word(i-2)!=":" || word(i-1)!=":" { return none(); }
-    let mut pos = i-3;
+// generic enum name. Only completion may treat a dot as an unfinished
+// selector. References and navigation still require both colons.
+fn editor_variant_start(int i, fn(int) -> text word, fn(int) -> option<int> arguments,
+                        fn(text) -> bool imported, bool dotted=false) -> option<int> {
+    let width=if dotted { 2 } else { 3 };
+    if i<width { return none(); }
+    if dotted {
+        if word(i-1)!="." { return none(); }
+    } else if word(i-2)!=":" || word(i-1)!=":" { return none(); }
+    let mut pos = i-width;
     if word(pos)==">" {
         let start = arguments(pos)?;
         if start==0 { return none(); }
         pos=start-1;
     }
-    if pos>=2 && word(pos-1)=="." { pos-=2; }
+    if !identifier_spelling(word(pos)) { return none(); }
+    if pos>=2 && word(pos-1)=="." {
+        if !imported(word(pos-2)) { return none(); }
+        pos-=2;
+    }
+    if pos>=2 && word(pos-1)==":" && word(pos-2)==":" { return none(); }
     some(pos)
 }
 
@@ -85,6 +96,31 @@ fn editor_variant_owner(text namespace, (text,text) key,
     let (kind,visible) = lookup(module,name)?;
     if kind==10 && (module==namespace || visible) { return some(key); }
     none()
+}
+
+// A selector needs a type name. Expand visible aliases only, so a
+// function returning an enum cannot masquerade as its declaration.
+fn editor_variant_subject(text namespace, EditorKey key, fn(text,text) -> option<(int,bool)> lookup,
+                          fn() -> option<EditorKey> expand) -> option<EditorKey> {
+    match key {
+        EditorKey::Api(_) { return some(key); }
+        EditorKey::Item(module,name) {
+            let (kind,visible)=lookup(module,name)?;
+            if !visible && module!=namespace { return none(); }
+            if kind==10 { return some(key); }
+            if kind!=26 { return none(); }
+        }
+        _ { return none(); }
+    }
+    let resolved=expand()?;
+    match resolved {
+        EditorKey::Api(_) { some(resolved) }
+        EditorKey::Item(module,name) {
+            let _=editor_variant_owner(namespace,(module,name),lookup)?;
+            some(resolved)
+        }
+        _ { none() }
+    }
 }
 
 // Implementations of exported traits are public without a second pub.

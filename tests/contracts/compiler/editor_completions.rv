@@ -46,6 +46,11 @@ fn test_editor_completion_edits() -> result<unit> {
         let name = "to"+int_text(n);
         let detail = "to(x) (import std text)";
         let range = "{\"line\":"+int_text(n)+"}";
+        let choice=editor_variant_completion(name,"T::"+name,"","pkg.T",range);
+        test.expect(text_contains(choice,"\"newText\":\"::"+name+"\"") &&
+            text_contains(choice,"\"range\":"+range) && text_contains(choice,"\"rustvSdkOwner\":\"pkg.T\""),
+            "An enum dot edit must carry the selector, span and owner.");
+        test.equal(editor_variant_completion(name,"T::"+name,"","",""),editor_completion(name,20,"T::"+name,""));
         let entry = editor_import_completion(name,3,"to(x)","a\"b","text",range,"use std text;\n");
         test.equal(entry,"{\"label\":\""+name+"\",\"kind\":3,\"detail\":\""+detail+
             "\",\"documentation\":\"a\\\"b\",\"additionalTextEdits\":[{\"range\":"+range+

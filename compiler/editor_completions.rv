@@ -66,6 +66,17 @@ fn editor_core_result(text owner, text prefix, text range,
     "["+text_join(conversions,",")+"]"
 }
 
+// A dotted selector on a resolved enum offers the same choices as ::.
+// Replace only the dot and requested prefix, preserving aliases and
+// generic arguments. Include the dot in filterText for LSP clients.
+fn editor_variant_completion(text name, text detail, text docs, text owner, text range) -> text {
+    let extra=if range=="" { "" } else {
+        ",\"filterText\":"+editor_quote("."+name)+",\"textEdit\":{\"range\":"+range+
+            ",\"newText\":"+editor_quote("::"+name)+"}"
+    };
+    editor_completion(name,20,detail,docs,extra,owner)
+}
+
 // Move only over ASCII identifier bytes. A non-ASCII scalar immediately
 // before the token must remain entirely in the preceding text.
 fn editor_completion_word(text source) -> int {

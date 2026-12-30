@@ -6,7 +6,7 @@ use std text;
 
 const SUGGESTION_ROWS=7;
 struct CompletionMenu(Inquiry request, list<Completion> items, list<int> matches,
-                      int offset, int selected, int rows, bool enter);
+                      int offset, int selected, int rows, bool enter, bool variant);
 struct Suggestions(text trigger, bool pending, option<CompletionMenu> menu, bool parameter, int progress, option<Inquiry> unmatched);
 
 fn no_suggestions() -> Suggestions { Suggestions("",false,none(),false,0,none()) }
@@ -162,8 +162,9 @@ fn render_suggestions(CompletionMenu menu, Word word) {
     let start=(menu.selected/menu.rows)*menu.rows;
     let prefix=text.ascii_lower(word.prefix);
     let receiver=menu.request.receiver;
-    show("suggest-replace",receiver!="");
-    if receiver!="" { set_value("suggest-replace",f"Core functions   ·   Replaces {receiver}.{word.prefix}"); }
+    show("suggest-replace",receiver!="" || menu.variant);
+    if menu.variant { set_value("suggest-replace","Enum choices   ·   Replaces . with ::"); }
+    else if receiver!="" { set_value("suggest-replace",f"Core functions   ·   Replaces {receiver}.{word.prefix}"); }
     for i in 0..SUGGESTION_ROWS {
         let id=f"suggest-pick:{i}";
         let at=start+i;
@@ -252,6 +253,7 @@ fn filter_menu(mut Service server, CompletionMenu previous, Word word) -> Servic
 fn offer_completions(mut Studio s, mut Inquiry request, json.Value data) -> result<Studio> {
     let some(word)=matching_menu(s.editor,request) else { return ok(s); };
     let mut items=list<Completion>();
+    let mut variant=false;
     if request.receiver!="" {
         items=core_candidates(completion_items(data,"")?,request.receiver);
     } else {
@@ -259,9 +261,10 @@ fn offer_completions(mut Studio s, mut Inquiry request, json.Value data) -> resu
         // grew. Retain all choices for the originally requested prefix.
         let records=json.array(data)?;
         if list_len(records)>0 && is_some(json.get(records[0],"textEdit")) {
-            request.receiver=core_receiver(request.snapshot[0],word);
+            variant=jint(records[0],"/kind")==some(20);
+            if !variant { request.receiver=core_receiver(request.snapshot[0],word); }
             let end=if s.server.filter_prefix { request.offset } else { word.start };
-            items=core_edits(data,request.snapshot[0],word,request.receiver,end)?;
+            items=completion_edits(data,request.snapshot[0],word,request.receiver,end,variant)?;
         } else if list_len(records)==0 && !s.server.filter_prefix {
             // Older SDKs need a separate scope lookup for conversions.
             let receiver=core_receiver(request.snapshot[0],word);
@@ -276,7 +279,7 @@ fn offer_completions(mut Studio s, mut Inquiry request, json.Value data) -> resu
         return ok(s);
     }
     let rows=if height("window")<740 { 5 } else { SUGGESTION_ROWS };
-    let menu=CompletionMenu(request,items,[],0,0,rows,false);
+    let menu=CompletionMenu(request,items,[],0,0,rows,false,variant);
     s.server=filter_menu(s.server,menu,word);
     ok(s)
 }
@@ -373,7 +376,10 @@ fn navigate_suggestions(mut Studio s, text action) -> result<Studio> {
         let source=value(id);
         s.server=dismiss_suggestions(s.server);
         let mut target=word;
-        if menu.request.receiver!="" {
+        if menu.variant {
+            if word.start==0 || text.slice_chars(source,word.start-1,word.start)!=some(".") { return ok(s); }
+            target.start-=1;
+        } else if menu.request.receiver!="" {
             if core_receiver(source,word)!=menu.request.receiver { return ok(s); }
             target.start-=text.byte_len(menu.request.receiver)+1;
         }

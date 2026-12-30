@@ -82,6 +82,13 @@ pub(super) fn suggestion(doc: &Document, i: usize, message: &str) -> Option<(Str
     if doc.text.get(span.clone())? != old {
         return None;
     }
+    if message.starts_with("invalid enum pattern ") {
+        let (title, start, end, text) = scanner::rv_editor_variant_fix(
+            doc.text.clone(), i as u64, message.to_owned(), |j| doc.word(j as usize).to_owned(),
+            |j| doc.offset(j as usize) as u64, |j| doc.end(j as usize) as u64,
+        )?;
+        return Some((title, Edit::new(start as usize..end as usize, text)));
+    }
     let (title, start, end, text) = scanner::rv_editor_suggestion(
         message.to_owned(), old.to_owned(), span.start as u64, span.end as u64,
         i.checked_sub(1).map(|j| (doc.word(j).to_owned(), doc.end(j) as u64)),

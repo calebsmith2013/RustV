@@ -128,12 +128,12 @@ fn target_advice(text docs) -> option<text> {
 
 fn completion_text(json.Value item, text key) -> option<text> { json.text(json.get(item,key)?) }
 
-fn completion_items(json.Value response, text typed, bool core=false) -> result<list<Completion>> {
+fn completion_items(json.Value response, text typed, bool allow_edits=false) -> result<list<Completion>> {
     let mut items = list<Completion>();
     let prefix=text.ascii_lower(typed);
     for record in json.array(response)? {
         // A textEdit cannot be treated as an ordinary insert at the caret.
-        if !core && is_some(json.get(record,"textEdit")) { continue; }
+        if !allow_edits && is_some(json.get(record,"textEdit")) { continue; }
         let some(label) = completion_text(record,"label") else { continue; };
         if prefix!="" && !text.starts_with(text.ascii_lower(label),prefix) { continue; }
         let detail = option_unwrap_or(completion_text(record,"detail"),"");
@@ -189,16 +189,24 @@ fn core_candidates(list<Completion> scope, text owner, bool verified=false) -> l
     conversions
 }
 
-// Only accept the server's single-span core replacements, with the
-// advertised function name and the exact UTF-16 range of the bare type.
-// The range stops at the original request, even when typing continued.
-fn core_edits(json.Value data, text source, Word word, text owner, int requested) -> result<list<Completion>> {
-    if owner=="" || owner!=core_receiver(source,word) { return ok([]); }
+// Accept exactly two server edit shapes. A core function replaces the
+// bare type and dot. An enum variant replaces only the dot with ::.
+// Both consume the prefix present at the original request, even when
+// typing continued. All choices must share a single UTF-16 range.
+fn completion_edits(json.Value data, text source, Word word, text owner, int requested, bool variant) -> result<list<Completion>> {
+    if variant {
+        if word.start==0 || requested<word.start ||
+            text.slice_chars(source,word.start-1,word.start)!=some(".") { return ok([]); }
+    } else if owner=="" || owner!=core_receiver(source,word) { return ok([]); }
     let mut span=none::<(int,int,int,int)>();
     for record in json.array(data)? {
         let some(value)=json.get(record,"textEdit") else { return ok([]); };
         let edit: Replacement=json.from_value(value)?;
-        if completion_text(record,"label")!=some(edit.newText) { return ok([]); }
+        let some(label)=completion_text(record,"label") else { return ok([]); };
+        if variant {
+            if jint(record,"/kind")!=some(20) || !rename_identifier(label) || edit.newText!="::"+label ||
+                is_some(json.get(record,"additionalTextEdits")) || is_some(json.get(record,"insertText")) { return ok([]); }
+        } else if label!=edit.newText { return ok([]); }
         let start=edit.range.start;
         let end=edit.range.end;
         let coords=(start.line,start.character,end.line,end.character);
@@ -206,11 +214,15 @@ fn core_edits(json.Value data, text source, Word word, text owner, int requested
             if first!=coords { return ok([]); }
         } else {
             let (a,b)=offsets(source,edit.range)?;
-            if b!=requested || a+text.byte_len(owner)+1!=word.start { return ok([]); }
+            let width=if variant { 1 } else { text.byte_len(owner)+1 };
+            if b!=requested || a+width!=word.start { return ok([]); }
             span=some(coords);
         }
     }
-    ok(core_candidates(completion_items(data,"",true)?,owner,true))
+    let mut items=completion_items(data,"",true)?;
+    if !variant { return ok(core_candidates(items,owner,true)); }
+    for i in 0..list_len(items) { items[i].insert="::"+items[i].label; }
+    ok(items)
 }
 
 fn completion_match(text label, text prefix, text owner) -> option<int> {

@@ -43,6 +43,13 @@ fn parse_pattern_head(list<text> tokens, int start, int depth, bool constant, bo
     if !letter(first) {
         return ParsedPattern(PatternHead::Failure("expected a pattern, got " + word), pos);
     }
+    if depth==0 && (next=="." || qualified) {
+        if let some((path,_,_,arrow))=pattern_variant_spelling(start,|i| type_token(tokens,i)) {
+            let advice=if arrow { " Match arms use braces without `=>` or a trailing comma." } else { "" };
+            let message="invalid enum pattern starting at `"+word+"`\n  = write `"+path+" { ... }`."+advice;
+            return ParsedPattern(PatternHead::Failure(message),pos);
+        }
+    }
     if imported { return ParsedPattern(PatternHead::Imported, pos); }
     if qualified || library { return ParsedPattern(PatternHead::Named, pos); }
     if depth > 0 && next != "(" { return ParsedPattern(PatternHead::Local, pos); }

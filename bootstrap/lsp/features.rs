@@ -156,6 +156,41 @@ fn completion_context(source: &str) -> (String, u64, Zone) {
     (prefix.to_owned(), before.len() as u64, zone)
 }
 
+#[cfg(rv_scanner)]
+fn complete_variants(
+    doc: &Document, index: &Index, api: &Catalog, i: usize, range: &str, prefix: &str,
+) -> Option<String> {
+    let subject = index.variant_subject(doc, i, !range.is_empty())?;
+    let mut list = BTreeMap::new();
+    let mut add = |name: &str, detail: &str, docs: &str, owner: &str| {
+        if !prefix.is_empty() && !scanner::rv_editor_completion_matches(name.to_owned(), prefix.to_owned()) {
+            return;
+        }
+        list.insert(name.to_owned(), scanner::rv_editor_variant_completion(
+            name.to_owned(), detail.to_owned(), docs.to_owned(), owner.to_owned(), range.to_owned(),
+        ));
+    };
+    match subject {
+        Key::v_Api(key) => {
+            for name in api.enums.get(&key)? {
+                add(name, &format!("{key}::{name}"), api.warning(&key), &key);
+            }
+        }
+        Key::v_Item(ns, ty) => {
+            for file in index.files.values().filter(|file| file.namespace == ns) {
+                for def in &file.definitions {
+                    if matches!(&def.key, Key::v_Variant(_, owner, _) if owner == &ty) {
+                        add(&def.name, &def.detail, &def.docs, "");
+                    }
+                }
+            }
+        }
+        _ => return None,
+    }
+    let mut entries = list.into_iter();
+    Some(scanner::rv_editor_completion_result(prefix.to_owned(), || entries.next()))
+}
+
 fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
     let source = &doc.text[..offset];
     #[cfg(rv_scanner)]
@@ -276,13 +311,8 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     } else if matches!(zone, Zone::v_Variants) {
         let i = doc.starts.partition_point(|&n| n < before.len());
         #[cfg(rv_scanner)]
-        if let Some(key) = index.sdk_variant_owner(doc, i) {
-            if let Some(choices) = api.enums.get(&key) {
-                for name in choices.iter().filter(|name| matches(name)) {
-                    completion_owner(&mut list, name, 20, &format!("{key}::{name}"), api.warning(&key), &key);
-                }
-            }
-        }
+        return complete_variants(doc, index, api, i, "", &prefix).unwrap_or_else(|| "[]".into());
+        #[cfg(not(rv_scanner))]
         if let Some((ns, ty)) = index.variant_owner(doc, i) {
             for file in index.files.values().filter(|f| f.namespace == ns) {
                 for def in &file.definitions {
@@ -328,6 +358,15 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 }
             }
         } else if let Some(end) = owner {
+            #[cfg(rv_scanner)]
+            if !bound && !implementation && !shadowed && before.ends_with('.') && doc.end(end) == before.len() - 1
+                && !library_type_slot(doc, end)
+            {
+                let range = doc.lines.range(&doc.text, before.len() - 1, offset);
+                if let Some(items) = complete_variants(doc, index, api, end + 2, &range, &prefix) {
+                    return items;
+                }
+            }
             if !shadowed
                 && !alias.is_empty()
                 && !index.files.values().any(|f| {

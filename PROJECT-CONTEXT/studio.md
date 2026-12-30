@@ -96,6 +96,19 @@ both the editor and terminal on a desktop keyboard.
   type or constructor. Run `G_DEBUG=fatal-criticals make check-ide-desktop`.
   See `tests/programs/ide/protocol.rv`, `receiver_checks` and
   `retry_completions` in the desktop tests.
+- GTK mutates a buffer before its change event reaches Studio. The
+  `source_revision` serial in `tools/ide/linux/editor.rv` advances even
+  inside grouped edits and on reopening a path. `server.rv` compares the
+  serial with the last LSP version before forced requests. A delayed
+  notification for the same revision needs no second `didChange`.
+  `overlay_current` also rejects stale diagnostics and edit checks. Keep
+  the immediate completion and sibling-edit cases in `make check-ide-desktop`
+  free of a preliminary event pump.
+- `completion_edits` in `tools/ide/protocol.rv` validates a second shape
+  for dotted enum choices. Require kind 20, a single span from the dot
+  to the requested position and exactly `::` plus the advertised name.
+  Keep the typed prefix for filtering, and replace the dot in the same
+  undo step. See `test_variant_completion_edits` and `mcp_completion_owners`.
 - `Completion.owner` reads `data.rustvSdkOwner` on SDK fields and variants.
   Validate the canonical name in `mcp.rv` before Ctrl+M. Never interpret
   arbitrary field names or local variants as SDK paths. Keep keyboard focus

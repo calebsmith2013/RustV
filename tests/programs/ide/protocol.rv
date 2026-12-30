@@ -180,6 +180,35 @@ fn test_browse_inferred_types() -> result<unit> {
     ok(())
 }
 
+fn test_variant_completion_edits() -> result<unit> {
+    let first="    print(\"🌙\"); site.Status";
+    let query="fn main() {\r\n"+first+".no";
+    let offset=text.char_count(query);
+    let source=query+"T";
+    let word=option_ok_or(continued_word(query,offset,source,offset+1),"Expected continued typing.")?;
+    let start=position(query,1,text.char_count(first))?;
+    let end=Point(1,start.character+3);
+    let offered=|a,b,body| ok("{\"label\":\"NotFound\",\"kind\":20,\"data\":{\"rustvSdkOwner\":\"webapp.Status\"},\"textEdit\":"+
+        json.encode_record(Replacement(Span(a,b),body))?+"}");
+    let raw=offered(start,end,"::NotFound")?;
+    let data=json.parse("["+raw+"]")?;
+    let items=completion_edits(data,query,word,"",offset,true)?;
+    test.equal(list_len(items),1);
+    test.equal(mcp_signature_name(items[0]),some("webapp.Status"));
+    let edit=complete_word(source,Word(word.prefix,word.start-1,word.end),items[0])?;
+    test.equal(edit.updated,"fn main() {\r\n"+first+"::NotFound");
+    test.equal(edit.cursor,text.char_count(edit.updated));
+    test.equal(list_len(completion_items(data,"")?),0);
+    test.equal(list_len(completion_edits(data,query,word,"",offset-1,true)?),0);
+    test.equal(list_len(completion_edits(data,text_replace(query,".no",":no"),word,"",offset,true)?),0);
+    for bad in [offered(start,end,"::Other")?,offered(Point(1,start.character-1),end,"::NotFound")?,
+        text_replace(raw,"20,","3,"), text_replace(raw,"\"kind\":","\"additionalTextEdits\":[],\"kind\":"),
+        raw+","+offered(start,Point(1,end.character-1),"::NotFound")?] {
+        test.equal(list_len(completion_edits(json.parse("["+bad+"]")?,query,word,"",offset,true)?),0);
+    }
+    ok(())
+}
+
 fn test_core_completion_edits() -> result<unit> {
     let input="fn main() {\n    print(\"🌙\"); int.te";
     let word=current_word(input,text.char_count(input))?;
@@ -190,17 +219,17 @@ fn test_core_completion_edits() -> result<unit> {
         json.encode_record(Replacement(Span(a,b),body))?+"}");
     let raw=item(start,end,name)?;
     let data=json.parse("["+raw+"]")?;
-    let direct=core_edits(data,input,word,"int",word.start)?;
+    let direct=completion_edits(data,input,word,"int",word.start,false)?;
     test.equal(list_len(direct),1);
     test.equal(direct[0].label,name);
     let typed=json.parse("["+item(start,Point(1,end.character+2),name)?+"]")?;
-    test.equal(list_len(core_edits(typed,input,word,"int",word.start+2)?),1);
-    test.equal(list_len(core_edits(typed,input,word,"int",word.start)?),0);
+    test.equal(list_len(completion_edits(typed,input,word,"int",word.start+2,false)?),1);
+    test.equal(list_len(completion_edits(typed,input,word,"int",word.start,false)?),0);
     test.equal(list_len(completion_items(data,"")?),0);
-    test.equal(list_len(core_edits(data,input,word,"list",word.start)?),0);
+    test.equal(list_len(completion_edits(data,input,word,"list",word.start,false)?),0);
     for changed in [item(Point(1,start.character-1),end,name)?,item(start,end,"other")?,
         raw+","+item(start,Point(1,end.character+1),name)?] {
-        test.equal(list_len(core_edits(json.parse("["+changed+"]")?,input,word,"int",word.start)?),0);
+        test.equal(list_len(completion_edits(json.parse("["+changed+"]")?,input,word,"int",word.start,false)?),0);
     }
     ok(())
 }

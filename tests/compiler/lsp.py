@@ -99,6 +99,14 @@ def check_catalog(complete):
             item = found[value]
             assert item["kind"] == 20 and item["detail"] == f"{owner}::{value}", (owner, item)
             assert item["data"]["rustvSdkOwner"] == owner
+        qualified = f"{statement}\nfn main() {{ {owner}.completion_point }}"
+        dotted = complete(qualified)
+        assert set(dotted) == set(values), (owner, dotted)
+        start = position(qualified, ".completion_point")
+        end = position(qualified, "completion_point")
+        for value, item in dotted.items():
+            assert item["kind"] == 20 and item["data"]["rustvSdkOwner"] == owner
+            assert item["textEdit"] == dict(range=dict(start=start, end=end), newText="::" + value), item
         choices += len(values)
     print(f"Verified {len(api)} call signatures, {sum(map(len, types.values()))} library types, "
           f"{choices} enum choices and {sum(map(len, records.values()))} record fields over stdio")
@@ -113,6 +121,22 @@ def check_receivers(complete):
     web = "use std webapp as site; "
     assert at(web + "fn f(){site.Sta@}")["Status"]["kind"] == 13
     assert set(at(web + "fn f(){site.Status::nO@}")) == {"NotFound"}
+    source = web + 'fn f(){ print("🌙"); site.Status.nOt@ }'
+    item = at(source)["NotFound"]
+    assert item["filterText"] == ".NotFound" and item["data"]["rustvSdkOwner"] == "webapp.Status"
+    assert item["textEdit"] == dict(range=dict(start=position(source, ".nOt"), end=position(source, "@")),
+                                    newText="::NotFound")
+    assert set(at(web + "type Code=site.Status; fn f(){Code.f@}")) == {"Found"}
+    assert set(at("enum Day{Sun,Mon} fn f(){Day.@}")) == {"Sun", "Mon"}
+    assert set(at("enum Day<T>{Sun(T),Mon} fn f(){Day::<int>.S@}")) == {"Sun"}
+    assert set(at("enum Day<T>{Sun(T),Mon} fn f(){Day::<list<int>>.m@}")) == {"Mon"}
+    assert not at("enum Day<T>{Sun(T),Mon} fn f(){Day<int>.S@}")
+    for selector in ("Day.other.", "Day.other::", "Day.other::<int>.", "Day::Sun.", "Day::Sun::"):
+        assert not at("enum Day{Sun,Mon} enum Sun{Heat} fn f(){" + selector + "@}"), selector
+    for part in ("let site=0; site.Status.", "let it=site.Status::Found; it.", "obj.site.Status.",
+                 "site.Status. ", "site.Status..", 'print("site.Status.', "// site.Status."):
+        assert not at(web + "fn f(int obj){" + part + "@}"), part
+    assert not at(web + "fn code()->site.Status{site.Status::Found} fn f(){code.@}")
     assert set(at(web + "type ResultCode=site.Status; fn f(){ResultCode::@}")) == {
         "Found", "NotFound", "MethodNotAllowed", "Options"
     }
@@ -1665,7 +1689,43 @@ fn local(int site) { site.query(code); }
         assert limited == dict(names=["text." + name for name in names[:8]], more=True), limited
         edit(129, " " * 65537)
         sdk_names(dict(line=0, character=0), dict(line=0, character=65537), error=-32602)
-        edit(130, 'fn main() { let n =')
+        # An invalid match in a proposed edit should explain both the enum
+        # selector and the arm syntax. Only published diagnostics can edit.
+        sample = 'use std webapp as w;\r\nfn code(w.Status s)->int { match s {\r\n'
+        wrong = ('w.Status.Found => 200,  // 🌙\r\n    w.Status.NotFound => 404,\r\n'
+                 '    w.Status.MethodNotAllowed => 405,\r\n    w.Status.Options => 204,')
+        right = ('w.Status::Found { 200 }  // 🌙\r\n    w.Status::NotFound { 404 }\r\n'
+                 '    w.Status::MethodNotAllowed { 405 }\r\n    w.Status::Options { 204 }')
+        before = sample + '    '
+        after = '\r\n} }\r\nfn main() {}\r\n'
+        clean = before + right + after
+        bad = before + wrong + after
+        edit(130, clean)
+        assert diagnostics(130) == []
+        preview = check_edit(bad, version=130)
+        issue = preview["after"]["items"][0]["diagnostic"]
+        assert 'w.Status::Found { ... }' in issue["message"] and "trailing comma" in issue["message"], issue
+        assert feature("codeAction", context=dict(diagnostics=[issue])) == []
+        edit(131, bad)
+        errors = diagnostics(131)
+        actions = feature("codeAction", context=dict(diagnostics=errors))
+        assert len(actions) == 1, (errors, actions)
+        change, = actions[0]["edit"]["changes"][uri]
+        assert change == dict(newText=right, range=dict(start=position(bad, "w.Status.Found"),
+                                                       end=position(bad, "204,", 4))), change
+        edit(132, clean)
+        assert feature("codeAction", context=dict(diagnostics=errors)) == []
+        assert diagnostics(132) == []
+        edit(133, bad.replace("200,", "if true { 200 } else { 201 },"))
+        errors = diagnostics(133)
+        assert errors and feature("codeAction", context=dict(diagnostics=errors)) == [], errors
+        part = clean.replace("::Found", ".Found")
+        edit(134, part)
+        errors = diagnostics(134)
+        action, = feature("codeAction", context=dict(diagnostics=errors))
+        assert action["edit"]["changes"][uri] == [dict(newText="::", range=dict(
+            start=position(part, ".Found"), end=position(part, ".Found", 1)))], action
+        edit(135, 'fn main() { let n =')
         shutdown()
     finally:
         if proc.poll() is None:
