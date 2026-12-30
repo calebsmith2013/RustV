@@ -37,8 +37,9 @@ fn show_warning(Progress flow) {
     follow_output("events-log");
 }
 
-fn start_progress(int now, text provider, int chat_id=0) -> Progress {
-    let stage = if provider=="Ollama" { "Connecting to local model" } else { "Starting "+provider };
+fn start_progress(int now, text provider, int chat_id=0, bool sdk=false) -> Progress {
+    let stage = if provider=="Ollama" { "Connecting to local model" }
+        else if provider=="Codex" && sdk { "Starting Codex and RustV SDK tools" } else { "Starting "+provider };
     if chat_id==0 {
         set_value("agent-stage",stage);
         tip("agent-stage",stage);
@@ -107,7 +108,11 @@ fn report(mut Progress flow, Signal update, int now, bool edit, int chat_id=0) -
     }
     flow.events+=1;
     if kind=="message" || kind=="snapshot" {
-        progress_line("event",if edit { "Checking edit" } else { "Message received" },now-flow.start,chat_id);
+        // Codex can send a public progress message before the first
+        // lookup. Only a structured proposal is awaiting validation.
+        let trimmed=text.trim_start(message);
+        let proposal=edit && (text.starts_with(trimmed,"{") || text.starts_with(trimmed,"```"));
+        progress_line("event",if proposal { "Edit proposal received" } else { "Message received" },now-flow.start,chat_id);
         let previous = text_join(flow.response,"");
         let same = text.trim(previous)==text.trim(message);
         if flow.writing && !edit { end_stream(previous,chat_id); }
@@ -115,9 +120,8 @@ fn report(mut Progress flow, Signal update, int now, bool edit, int chat_id=0) -
         flow.complete_message=true;
         flow.bytes = text.byte_len(message);
         flow.writing = false;
-        flow.stage = if edit { "Checking proposed edit" } else { "Working   ·   message received" };
-        if !same && (!edit || !text.starts_with(text.trim(message),"{")
-            && !text.starts_with(text.trim(message),"```")) {
+        flow.stage = if proposal { "Checking proposed edit" } else { "Working   ·   message received" };
+        if !same && !proposal {
             append_output(reply_id(chat_id),"\n");
             display_message(message,chat_id);
         }

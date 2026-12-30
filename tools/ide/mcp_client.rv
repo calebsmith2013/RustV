@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// One bounded, read-only SDK connection while the browser is open.
-// Serialize tool calls and retire obsolete replies before showing data.
+// Keep a single read-only SDK process for nearby lookups. A project
+// connection, query, result or draft marker must never enter IdleSdk.
+use std fs;
 use std text;
 use std time;
 
-struct McpPanel(int job, bool project, text version, int sequence, int pending, int deadline,
+struct IdleSdk(path driver, int job, text version, McpFeatures features, int sequence, int expires);
+
+struct McpPanel(int job, bool project, McpFeatures features, text version, int sequence, int pending, int deadline,
     text buffer, McpQuery sent, McpQuery query, int due, option<McpPage> page, int selected, text problem, option<McpMarker> marker);
 
 fn mcp_waiting(McpPanel panel) -> bool {
@@ -13,14 +16,44 @@ fn mcp_waiting(McpPanel panel) -> bool {
 
 fn mcp_gate(McpPanel panel) -> bool { panel.query.tool=="project_environment" && !panel.project }
 
-fn mcp_connect(path driver, Project p, McpQuery query, bool project=false) -> McpPanel {
+fn release_sdk(mut Studio s) -> Studio {
+    if let some(idle)=s.idle_sdk {
+        stop_job(unbox(idle).job);
+        s.idle_sdk=none();
+    }
+    s
+}
+
+fn expire_sdk(Studio s, int now) -> Studio {
+    if let some(slot)=s.idle_sdk {
+        if now>=unbox(slot).expires { return release_sdk(s); }
+    }
+    s
+}
+
+fn mcp_connect(path driver, Project p, McpQuery query, bool project=false, option<box<IdleSdk>> reuse=none()) -> McpPanel {
     let now=time.monotonic_ms();
-    let mut panel=McpPanel(0,project,"",1,1,now+20000,"",query,query,0,none(),0,"",none());
+    let mut panel=McpPanel(0,project,McpFeatures(false,[]),"",1,1,now+20000,"",query,query,0,none(),0,"",none());
+    if let some(slot)=reuse {
+        let saved=unbox(slot);
+        if !project && saved.driver==driver && now<saved.expires {
+            let (kind,_)=job_event(saved.job);
+            if kind=="" {
+                panel.job=saved.job;
+                panel.version=saved.version;
+                panel.features=saved.features;
+                panel.sequence=saved.sequence;
+                panel.pending=0;
+                return mcp_lookup(panel,query);
+            }
+        }
+        stop_job(saved.job);
+    }
     if project && p.target=="" {
         panel.problem="Open a RustV project to inspect setting names.";
         return panel;
     }
-    let root=if p.target=="" { path(".") } else { p.root };
+    let root=if project { p.root } else { option_unwrap_or(fs.parent(driver),path(".")) };
     match start_job(driver,mcp_args(project),root,[],"pipe",mcp_initialize()) {
         ok(id) {
             panel.job=id;
@@ -44,7 +77,7 @@ fn mcp_lookup(mut McpPanel panel, McpQuery query, int delay=0) -> McpPanel {
     panel.problem="";
     if mcp_gate(panel) { return panel; }
     if text.char_count(query.input)>128 {
-        panel.problem="Use a prefix of up to 128 characters.";
+        panel.problem="Search with up to 128 characters.";
         return panel;
     }
     panel.due=time.monotonic_ms()+delay;
@@ -62,9 +95,9 @@ fn mcp_receive(mut McpPanel panel, text line, int now) -> result<McpPanel> {
         panel.pending=2;
         panel.deadline=now+12000;
     } else if id==2 {
-        mcp_tools(data,panel.project)?;
+        panel.features=mcp_tools(data,panel.project)?;
     } else if panel.sent==panel.query && panel.due==0 && !mcp_gate(panel) {
-        match mcp_page(data,panel.sent) {
+        match mcp_page(data,panel.sent,panel.features.ranked) {
             ok(page) { panel.page=some(page); panel.problem=""; }
             err(why) { panel.problem=why; }
         }
@@ -89,12 +122,22 @@ fn mcp_poll(mut McpPanel panel, int now) -> result<McpPanel> {
     }
     if panel.pending!=0 && now>=panel.deadline { return err("RustV MCP timed out. Reconnect to try again."); }
     if panel.pending==0 && panel.due!=0 && now>=panel.due && !mcp_gate(panel) {
+        panel.due=0;
+        if mcp_ranked(panel.query,panel.features.ranked) &&
+            list_len([for word in text.iter_words(panel.query.input) { word }])>6 {
+            panel.problem="Use up to six words to search SDK names.";
+            return ok(panel);
+        }
+        if panel.query.tool=="rustv_syntax" &&
+            !list_contains([for section in mcp_topics(panel.features.topics) { section.0 }],panel.query.input) {
+            panel.problem="Choose a guide provided by this SDK.";
+            return ok(panel);
+        }
         panel.sequence+=1;
         panel.sent=panel.query;
-        panel.due=0;
         panel.pending=panel.sequence;
         panel.deadline=now+12000;
-        job_write(panel.job,mcp_request(panel.sequence,panel.sent,panel.project)?,false)?;
+        job_write(panel.job,mcp_request(panel.sequence,panel.sent,panel.project,panel.features.ranked)?,false)?;
     }
     ok(panel)
 }

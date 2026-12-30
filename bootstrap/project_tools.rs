@@ -93,7 +93,7 @@ pub(super) fn run(server: bool, options: &[OsString]) -> Result<()> {
     }
     if server {
         let catalog = work.0.join("standard.json");
-        fs::write(&catalog, lsp::console_signatures()).map_err(|e| e.to_string())?;
+        fs::write(&catalog, lsp::mcp_catalog()).map_err(|e| e.to_string())?;
         command
             .arg(catalog)
             .arg(include_str!("../VERSION").trim())

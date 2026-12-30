@@ -130,11 +130,16 @@ both the editor and terminal on a desktop keyboard.
   Run `make check-ide-desktop` for `tests/programs/ide/lint.rv` and
   `lint_checks` with the SDK, real buffers and a stale file.
 - `mcp_client.rv` runs the [SDK tools](projects.md) over newline-delimited
-  JSON-RPC in a separate process while the MCP browser is open. Start
-  with `--no-project`. Only **Read setting names** starts a project session.
-  Disconnect when leaving Environment. Keep tool calls serialized, skip
-  obsolete results and never print replies or stderr in Output.
-  `mcp.rv` validates the SDK and constructs setting snapshots only from
+  JSON-RPC. Start with `--no-project`. Only **Read setting names** starts
+  a project session. Disconnect when leaving Environment. To avoid repeating
+  cold startup on every Ctrl+M, keep only the idle SDK process, identity,
+  negotiated features and request counter for 60 seconds after a successful
+  lookup. Never keep a draft marker, query, response or project session.
+  Release on Ctrl+D, project change or exit. Keep tool calls serialized,
+  skip obsolete results and never print replies or stderr in Output.
+  `mcp.rv` resolves import aliases and checks the advertised query and
+  guide schemas. Preserve prefix search for older SDKs. Validate imports
+  and public fields before attachment. Construct setting snapshots only from
   a valid name, presence state and template flag. `mcp_actions.rv` can
   hand a snapshot to chat drafts without changing provider permissions.
   Preserve the inline `@name` until the original, unchanged draft receives
@@ -148,7 +153,8 @@ both the editor and terminal on a desktop keyboard.
   and two allowed tools. Preserve the rustup home and toolchain selection
   so the MCP child can use the compiler matching the kit libraries.
   A missing required server must fail visibly. `activity.rv` pairs generic
-  Codex events and nested lookups by ID, keeping raw tool data out of Chat.
+  Codex events and nested lookups by ID. Show only counts and recognized
+  guide titles from structured results. Keep raw tool data out of Chat.
   Run `make check-ide-desktop` for `sdk_chat_checks` and tool stream fixtures.
   These checks use no provider account.
 - Design opens `layout.form` directly. `canvas.rv` and `form_layout.rv`

@@ -7,7 +7,13 @@ use std io;
 use std json;
 use std text;
 
-struct Catalog(text version, bool project, list<text> calls, map<text, text> signatures);
+json struct SdkIndex(map<text,text> signatures, map<text,text> types, map<text,list<text>> fields, list<text> packages);
+struct SearchName(text name, text folded);
+struct Catalog(text version, bool project, list<text> calls, list<SearchName> names, SdkIndex sdk);
+ord struct CatalogMatch(int rank, text name);
+json struct ApiItem(text name, text signature, text importLine, list<text> fields);
+json struct ApiPage(int total, int offset, option<int> nextOffset, list<ApiItem> matches);
+json struct ApiBatch(list<ApiItem> matches, list<text> missing);
 json struct ToolHints(bool readOnlyHint, bool destructiveHint, bool openWorldHint);
 json struct ToolDefinition(text name, text description, json.Value inputSchema, ToolHints annotations);
 json struct ToolList(list<ToolDefinition> tools);
@@ -24,17 +30,31 @@ json struct Resources(list<Resource> resources);
 json struct Document(text uri, text mimeType, text text);
 json struct Documents(list<Document> contents);
 
-// Use the editor's built-in signature table. Load it once, in a fixed
-// order, so repeated prefix lookups have deterministic pagination.
+// Keep the legacy call list separate. Query results also include
+// types, traits and records. A constructor and its type share one row.
+fn sdk_catalog(text version, bool project, SdkIndex sdk) -> Catalog {
+    let mut calls=map_keys(sdk.signatures);
+    list_sort(calls);
+    let mut names=calls;
+    for name in map_keys(sdk.types) {
+        if !map_contains(sdk.signatures,name) { push(names,name); }
+    }
+    for name in map_keys(sdk.fields) {
+        if !map_contains(sdk.signatures,name) && !map_contains(sdk.types,name) { push(names,name); }
+    }
+    let indexed=[for name in names { SearchName(name,text.ascii_lower(name)) }];
+    Catalog(version,project,calls,indexed,sdk)
+}
+
+// Use the editor's built-in signature table, independently of any
+// installed manual or project source.
 fn main() -> result<unit> {
     let arguments = args();
     if list_len(arguments) != 3 { return err("expected the SDK catalog, version and project mode"); }
     let source = fs.read_text_bounded(arguments[0], 8388608)?;
-    let signatures = json.decode::<map<text, text>>(source)?;
-    let mut calls = map_keys(signatures);
-    list_sort(calls);
+    let sdk = json.decode::<SdkIndex>(source)?;
     let version = option_unwrap_or(fs.to_text(arguments[1]), "development");
-    let catalog = Catalog(version, arguments[2] == path("project"), calls, signatures);
+    let catalog = sdk_catalog(version, arguments[2] == path("project"), sdk);
     let input = io.stdin();
     let mut phase = 0;
     loop {
@@ -54,10 +74,16 @@ fn main() -> result<unit> {
 fn tool_list(bool project) -> result<json.Value> {
     let hints = ToolHints(true, false, false);
     let search = json.parse("{\"type\":\"object\",\"properties\":{\"prefix\":{\"type\":\"string\",\"maxLength\":128},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":64}},\"additionalProperties\":false}")?;
-    let topics = json.parse("{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\",\"enum\":[\"basics\",\"errors\",\"projects\",\"environment\",\"testing\"]}},\"additionalProperties\":false}")?;
+    let api = json.parse("{\"type\":\"object\",\"properties\":{"+
+        "\"names\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":8,\"items\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128},"+
+        "\"description\":\"Look up exact names together, such as http.Request and http.html_reply. Use names alone.\"},"+
+        "\"query\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128,\"description\":\"A qualified name or up to six search terms. Omit prefix.\"},"+
+        "\"prefix\":{\"type\":\"string\",\"maxLength\":128,\"description\":\"Case-sensitive call prefix only. Omit query.\"},"+
+        "\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":64}},\"additionalProperties\":false}")?;
+    let topics = json.parse("{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\",\"enum\":[\"basics\",\"errors\",\"projects\",\"environment\",\"testing\",\"web\",\"collections\"]}},\"additionalProperties\":false}")?;
     let mut definitions = [
-        ToolDefinition("rustv_syntax", "Get RustV syntax, project commands and runnable examples.", topics, hints),
-        ToolDefinition("rustv_api", "Find built-in calls by name prefix, for example http. or tensor. Follow nextOffset for more.", search, hints)
+        ToolDefinition("rustv_syntax", "Get a compact RustV guide and runnable example. Use web for query parsing and HTML, collections for lists and maps.", topics, hints),
+        ToolDefinition("rustv_api", "Read installed SDK signatures, imports and public fields. Prefer names for 1–8 exact names in one call. Use query for discovery, e.g. webapp query or trim (8 results). Use prefix for case-sensitive calls only (32). Follow nextOffset for more search results.", api, hints)
     ];
     if project {
         push(definitions, ToolDefinition("project_environment",
@@ -74,12 +100,25 @@ fn lesson(text topic) -> result<Lesson> {
         "errors" { "Use result<T> with ok or err. Propagate errors with ? inside a result function. Match option<T> with some and none." }
         "projects" { "Start with rustv new demo or rustv new --lib demo. RustV.toml selects the project. Use rustv check --fast, rustv test and rustv run from that directory. Use rustv --modules --json to inspect target availability." }
         "environment" { "Invite the user to configure values with rustv env. Resolve names locally with std dotenv. Never send credentials to an agent or store real values in a template." }
+        "web" { "http.Request.query is raw. webapp.query decodes form-style pairs. webapp.single rejects duplicates, preserves an empty value and returns none() for a missing key. Invalid percent escapes can be rejected before routing. Use html.block with plain text for escaped html.Markup, then http.html_reply. Use html.render only when you need text." }
+        "collections" { "Use list<T> and map<K,V>. push and put mutate a let mut binding. list_get and map_get return option values. Match some(value) or use option_unwrap_or for a default. A direct index must be in bounds." }
         "testing" { "Save this in a file ending in _test.rv. Run rustv test, then rustv test --coverage. Test boundary inputs and explicit failures as well as successes." }
         _ { return err("unknown topic"); }
     };
     let example = match topic {
         "errors" { "use std io;\nfn main() -> result<unit> {\n    io.write_line(\"Ready\")?;\n    ok(())\n}" }
         "environment" { "use std dotenv;\nfn main() -> result<unit> {\n    let values = dotenv.load(path(\".env\"))?;\n    let some(key) = dotenv.lookup(values, \"API_KEY\") else { return err(\"missing API_KEY\"); };\n    if key == \"\" { return err(\"empty API_KEY\"); }\n    ok(())\n}" }
+        "web" {
+            "use std http;\nuse std webapp;\nuse std html;\n"+
+            "fn summary(text query) -> result<html.Markup> {\n"+
+            "    let term = webapp.single(webapp.query(query)?, \"q\")?;\n"+
+            "    html.block(\"p\", option_unwrap_or(term, \"All items\"))\n}\n"+
+            "fn search(http.Request req) -> result<http.Reply> {\n"+
+            "    let ok(page) = summary(req.query) else { return http.plain(400, \"Bad query\"); };\n"+
+            "    http.html_reply(200, page)\n}\n"+
+            "fn main() -> result<unit> {\n    print(html.render(summary(\"q=A%26B\")?));\n    ok(())\n}"
+        }
+        "collections" { "fn main() {\n    let mut scores = map<text, int>();\n    put(scores, \"sky\", 7);\n    let mut rows = list<int>();\n    if let some(n) = map_get(scores, \"sky\") { push(rows, n); }\n    print(int_text(option_unwrap_or(list_get(rows, 0), 0)));\n}" }
         "testing" { "use std test;\nfn test_addition() {\n    test.equal(2 + 3, 5);\n}" }
         _ { "use std io;\nfn double(int n) -> int { n * 2 }\nfn main() -> result<unit> {\n    let answer = double(21);\n    io.write_line(f\"Answer {answer}\")\n}" }
     };
@@ -100,12 +139,95 @@ fn find_calls(Catalog catalog, text prefix, int offset, int limit) -> result<jso
     for name in catalog.calls {
         if !text.starts_with(name, prefix) { continue; }
         if count >= offset && list_len(entries) < limit {
-            let signature = option_unwrap_or(map_get(catalog.signatures, name), "");
+            let signature = option_unwrap_or(map_get(catalog.sdk.signatures, name), "");
             push(entries, CallEntry(name, signature));
         }
         count += 1;
     }
     json.value(Calls(count, offset, next_offset(offset, list_len(entries), count), entries))
+}
+
+// Return a complete import statement for the installed SDK. A bare
+// core call needs no import. sdk_path is provided by std process.
+fn api_import(text name, list<text> packages) -> text {
+    if name=="sdk_path" { return "use std process;"; }
+    let ok(parts)=text.split_once(name,".") else { return ""; };
+    let group=parts[0];
+    if list_contains(packages,group) { return "use sdk "+group+";"; }
+    match group {
+        "lantern" { "use lantern;" }
+        "engine" { "use lantern engine;" }
+        "native" { "use native;" }
+        _ { "use std "+group+";" }
+    }
+}
+
+fn api_item(SdkIndex sdk, text name) -> ApiItem {
+    let signature=if let some(call)=map_get(sdk.signatures,name) { call }
+        else { option_unwrap_or(map_get(sdk.types,name),name) };
+    let fields=option_unwrap_or(map_get(sdk.fields,name),[]);
+    ApiItem(name,signature,api_import(name,sdk.packages),fields)
+}
+
+// Exact lookups are ordered, bounded and independent of search ranking.
+// A miss is explicit, including case mismatches such as http.REQUEST.
+fn api_batch(SdkIndex sdk, json.Value input) -> result<json.Value> {
+    let rows=json.array(input)?;
+    if list_len(rows)==0 || list_len(rows)>8 { return err("expected one to eight names"); }
+    let mut entries=list<ApiItem>();
+    let mut missing=list<text>();
+    let mut seen=set<text>();
+    for item in rows {
+        let some(name)=json.text(item) else { return err("expected a name"); };
+        if text.byte_len(name)>128 { return err("name too long"); }
+        let parts=text_split(name,".");
+        if list_len(parts)>2 { return err("invalid SDK name"); }
+        for part in parts { if !dotenv.valid_name(part) { return err("invalid name"); } }
+        if set_contains(seen,name) { continue; }
+        set_insert(seen,name);
+        if map_contains(sdk.signatures,name) || map_contains(sdk.types,name) || map_contains(sdk.fields,name) {
+            push(entries,api_item(sdk,name));
+        } else { push(missing,name); }
+    }
+    json.value(ApiBatch(entries,missing))
+}
+
+// All words must occur in the same qualified name. Exact spelling
+// breaks ties like http.Request and http.request before lexical order.
+fn api_rank(SearchName item, text query, list<text> words) -> option<int> {
+    if item.name==query { return some(0); }
+    let folded=item.folded;
+    if list_len(words)==1 && folded==words[0] { return some(1); }
+    for word in words { if !text_contains(folded,word) { return none(); } }
+    let leaf=text.last_segment(folded,".");
+    let mut rank=if text.starts_with(folded,words[0]) { 4 } else { 6 };
+    for word in words {
+        if word==leaf { rank=2; }
+        else if rank>3 && text.starts_with(leaf,word) { rank=3; }
+        else if rank>5 && text_contains(leaf,word) { rank=5; }
+    }
+    some(rank)
+}
+
+fn search_api(Catalog catalog, text query, int offset, int limit) -> result<json.Value> {
+    if text.char_count(query)>128 { return err("query too long"); }
+    let key=text.trim(query);
+    let words=[for token in text.iter_words(key) { text.ascii_lower(token) }];
+    if list_len(words)==0 || list_len(words)>6 { return err("expected one to six words"); }
+    let mut order=list<CatalogMatch>();
+    for item in catalog.names {
+        if let some(rank)=api_rank(item,key,words) { push(order,CatalogMatch(rank,item.name)); }
+    }
+    list_sort(order);
+    let total=list_len(order);
+    let mut entries=list<ApiItem>();
+    if offset<total {
+        for i in offset..total {
+            if list_len(entries)==limit { break; }
+            push(entries,api_item(catalog.sdk,order[i].name));
+        }
+    }
+    json.value(ApiPage(total,offset,next_offset(offset,list_len(entries),total),entries))
 }
 
 // Compare two fixed regular files. Keep credential bytes inside this
@@ -165,7 +287,14 @@ fn call_tool(Catalog catalog, json.Value params) -> result<json.Value> {
         } else { "basics" };
         return tool_result(json.value(lesson(topic)?)?, false);
     }
+    if tool=="rustv_api" {
+        if let some(names)=json.get(arguments,"names") {
+            if list_len(keys)!=1 { return err("use names alone"); }
+            return tool_result(api_batch(catalog.sdk,names)?,false);
+        }
+    }
     for key in keys {
+        if tool=="rustv_api" && key=="query" { continue; }
         if !list_contains(["prefix", "offset", "limit"], key) { return err("unexpected key"); }
     }
     let mut prefix = "";
@@ -175,8 +304,14 @@ fn call_tool(Catalog catalog, json.Value params) -> result<json.Value> {
         prefix = query;
     }
     let offset = integer_field(arguments, "offset", 0)?;
-    let limit = integer_field(arguments, "limit", 32)?;
+    let ranked = map_has(arguments,"query");
+    let limit = integer_field(arguments, "limit", if ranked { 8 } else { 32 })?;
     if limit == 0 || limit > 64 { return err("page size out of range"); }
+    if ranked {
+        if tool!="rustv_api" || map_has(arguments,"prefix") { return err("use query or prefix"); }
+        let some(query)=string_field(arguments,"query") else { return err("expected query"); };
+        return tool_result(search_api(catalog,query,offset,limit)?,false);
+    }
     if tool == "rustv_api" { return tool_result(find_calls(catalog, prefix, offset, limit)?, false); }
     if tool == "project_environment" && catalog.project {
         let ok(page) = environment_page(prefix, offset, limit) else {
@@ -199,7 +334,7 @@ fn resource_list(bool project) -> result<json.Value> {
 // Match exact URIs, including when the caller supplies encoded separators.
 fn read_resource(bool project, text uri) -> result<json.Value> {
     let body = if uri == "rustv://language/quickstart" {
-        json.encode_record([lesson("basics")?, lesson("errors")?, lesson("projects")?, lesson("environment")?, lesson("testing")?])?
+        json.encode_record([lesson("basics")?, lesson("errors")?, lesson("projects")?, lesson("environment")?, lesson("testing")?, lesson("web")?, lesson("collections")?])?
     } else if project && uri == "rustv://project/environment" {
         json.encode(environment_page("", 0, 64)?)
     } else { return err("unknown resource"); };

@@ -2096,12 +2096,17 @@ fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {
     if value("mcp-item")!="text.trim" || !text_contains(value("mcp-source"),"text.trim(") {
         return err("Reconnect did not look up the qualified completion.");
     }
+    let connected=unbox(option_ok_or(s.mcp,"Missing SDK session.")?);
     s=dispatch(s,"mcp-close","")?;
+    if is_none(s.idle_sdk) { return err("An idle SDK lookup should be reusable."); }
     if is_some(s.server.help.menu) || value(id)!=unfinished { return err("MCP lookup edited the source."); }
     set_value(id,original);
     s=pump(s,220)?;
     s=wait_mcp(dispatch(s,"mcp","")?)?;
     let initial=unbox(option_ok_or(s.mcp,"Missing MCP browser.")?);
+    if initial.job!=connected.job || initial.sequence<=connected.sequence || is_some(s.idle_sdk) {
+        return err("The next lookup did not reuse just the SDK connection.");
+    }
     if initial.project || initial.pending!=0 || value("mcp-item")=="" || !text_contains(value("mcp-status"),"SDK only") {
         return err("MCP opened an unexpected scope.");
     }
@@ -2113,6 +2118,24 @@ fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {
     if rejected.job!=initial.job || rejected.problem=="" || is_some(mcp_selected(rejected)) || value("mcp-source")!="" {
         return err("An invalid prefix should clear results and keep the SDK session.");
     }
+    if !initial.features.ranked { return err("The installed SDK did not advertise ranked search."); }
+    set_value("mcp-query","one two three four five six seven");
+    s=dispatch(s,"mcp-query","")?;
+    s=pump(s,300)?;
+    let invalid=unbox(option_ok_or(s.mcp,"Lost MCP during an invalid query.")?);
+    if invalid.job!=initial.job || invalid.problem=="" || mcp_waiting(invalid) {
+        return err("A long query should leave the SDK connection ready to retry.");
+    }
+    set_value("mcp-query","http.Request");
+    s=wait_mcp(dispatch(s,"filter:mcp-query","")?)?;
+    if value("mcp-item")!="http.Request" || !text_contains(value("mcp-source"),"use std http;") ||
+        !text_contains(value("mcp-source"),"text query") { return err("Missing SDK record import or fields."); }
+    set_value("mcp-query","webapp QUER");
+    s=wait_mcp(dispatch(s,"filter:mcp-query","")?)?;
+    if value("mcp-item")!="webapp.query" || !text_contains(value("mcp-source"),"use std webapp;") {
+        return err("Ranked SDK lookup did not find the expected call and import.");
+    }
+    print("ok  live ranked SDK search, imports, record fields and retry on one connection");
     s=dispatch(s,"mcp-prefix:webapp.","")?;
     s=mcp_events(s,time.monotonic_ms()+1);
     set_value("mcp-query","http.");
@@ -2129,6 +2152,10 @@ fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"mcp-tool:rustv_syntax","")?;
     s=wait_mcp(dispatch(s,"mcp-pick:3","")?)?;
     if !text_contains(value("mcp-source"),"fn test_") { return err("Wrong MCP guide."); }
+    s=wait_mcp(dispatch(s,"mcp-pick:5","")?)?;
+    if !text_contains(value("mcp-source"),"webapp.single") { return err("Missing SDK web example."); }
+    s=wait_mcp(dispatch(s,"mcp-pick:6","")?)?;
+    if !text_contains(value("mcp-source"),"map_get") { return err("Missing SDK collections example."); }
     if height("mcp-sheet")>height("window") { return err("A guide expanded beyond the browser window."); }
     s=dispatch(s,"mcp-tool:project_environment","")?;
     let before=unbox(option_ok_or(s.mcp,"Expected project gate.")?);
@@ -2145,14 +2172,22 @@ fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {
     if !text_contains(value("mcp-source"),"missing") { return err("Template-only name was lost."); }
     s=wait_mcp(dispatch(s,"mcp-tool:rustv_api","")?)?;
     let after=unbox(option_ok_or(s.mcp,"Missing MCP session.")?);
-    if after.project || after.job==env.job || text_contains(value("logs"),"private-test-value") {
+    if after.project || after.job==env.job || is_some(s.idle_sdk) || text_contains(value("logs"),"private-test-value") {
         return err("Leaving the Environment tab retained project access.");
     }
     s=dispatch(s,"mcp-choose","")?;
     if is_some(s.mcp) || is_none(s.chats.targets) || s.chat.job!=0 { return err("Missing MCP chat target review."); }
     s=dispatch(s,"target-cancel","")?;
+    let idle=unbox(option_ok_or(s.idle_sdk,"Missing idle SDK process.")?);
+    s=expire_sdk(s,idle.expires+1);
+    if is_some(s.idle_sdk) { return err("An idle SDK process outlived its timeout."); }
     s=dispatch(s,"mcp","")?;
     s=dispatch(s,"escape","")?;
+    if is_some(s.idle_sdk) { return err("A pending MCP call was retained."); }
+    s=wait_mcp(dispatch(s,"mcp","")?)?;
+    s=dispatch(s,"mcp-disconnect","")?;
+    if is_some(s.mcp) || is_some(s.idle_sdk) { return err("Disconnect left an active SDK session."); }
+    print("ok  SDK-only process reuse, expiration, cancellation and explicit disconnect");
     if is_some(s.mcp) || list_len(s.chat.refs)!=1 { return err("Closing a pending lookup changed a chat."); }
     s=sdk_chat_checks(s)?;
     print("ok  RustV MCP completion lookup, reconnect, paging, stale results, guides, opt-in setting names and unsent chat context");
@@ -2173,7 +2208,10 @@ fn edit_outcome_checks(mut Studio s) -> result<unit> {
         let summary="Looks good as written.";
         let edits=if invalid { [Change("unknown target","wrong")] } else { list<Change>() };
         let payload=json.encode_record(Proposal(summary,edits))?;
+        chat.flow=report(chat.flow,signal("message","I'll check the SDK."),chat.flow.start,true);
+        if text_contains(chat.flow.stage,"edit") { return err("A progress message was treated as an edit."); }
         chat.flow=report(chat.flow,signal("message",payload),chat.flow.start,true);
+        if chat.flow.stage!="Checking proposed edit" { return err("Missing proposal status."); }
         s.chat=chat;
         s=finish_response(s,"0",chat.flow.start+100);
         if value("doc:main.rv")!=original || list_len(s.chat.changes)!=0 || s.chat.flow.failed!=invalid {

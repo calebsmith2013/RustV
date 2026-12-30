@@ -54,7 +54,7 @@ fn welcome(Catalog catalog, json.Value params) -> result<json.Value> {
     let selected = if list_contains(supported, version) { version } else { "2025-11-25" };
     let caps = json.parse("{\"tools\":{\"listChanged\":false},\"resources\":{\"subscribe\":false,\"listChanged\":false}}")?;
     let info = ServerInfo("rustv", catalog.version);
-    let note = "Local read-only RustV SDK. Use rustv_api for signatures. Configure secrets locally with rustv env. Do not request or transmit values.";
+    let note = "Local read-only RustV SDK. Use rustv_api names to check several calls and types together, or query for discovery. Use rustv_syntax for runnable examples such as web or collections. Configure secrets locally with rustv env. Do not request or transmit values.";
     json.value(Welcome(selected, caps, info, note))
 }
 

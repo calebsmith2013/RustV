@@ -401,7 +401,7 @@ Choose **+ Context** or press **Ctrl+Shift+A** to see a preview as you browse. S
 For three or more references, **Manage** opens the selected group. You can also remove an attachment with its **×**. The edit target, **Open notes** and **History** have separate controls.
 
 - In a Codex chat, type `@sdk` and press **Enter** to let Codex look up installed APIs and syntax guides during a request. You can also choose **Context → SDK → RustV SDK tools**.
-- Type `@webapp.` in a draft and press **Ctrl+M** to [browse SDK calls](#browse-the-rustv-sdk-with-mcp) by prefix. If no project reference matches, **Enter** opens **Browse MCP** for a dotted name. Attaching a result to this chat removes the typed reference. **Esc** keeps your text.
+- Type `@webapp.` in a draft and press **Ctrl+M** to [browse matching SDK names](#browse-the-rustv-sdk-with-mcp). If no project reference matches, **Enter** opens **Browse MCP** for a dotted name. Attaching a result to this chat removes the typed reference. **Esc** keeps your text.
 - **Ctrl+L** attaches the selection or current file. **Ctrl+I** pins the current file as an edit target and includes your selection. You can now browse other files without changing the destination.
 - Drag a file, tab, search result, diagnostic or open note thumbnail to Assistant. Ctrl-click a file or tab to attach it without switching files. Click an attached name to inspect the contents or screenshot.
 - **Project symbols** lets you search declarations across files and attach the matching source lines.
@@ -419,19 +419,19 @@ File references use the latest open buffer, including unsaved changes. Selected 
 
 Press **Ctrl+M** or click **MCP** in the bottom bar or Assistant. Studio opens the [local Model Context Protocol server](toolchain.md#connect-a-local-assistant) in your RustV SDK. You can use it without an AI account. In a RustV tab, select a name or right-click a call and choose **Look up name in RustV MCP**.
 
-- **API** (**Ctrl+1**) searches installed signatures by prefix. Choose `webapp.` and type `ro` to narrow the list. Use **Up** and **Down** to select a match, or **Page Up** and **Page Down** to browse pages.
-- **Guides** (**Ctrl+2**) shows examples for imports, errors, projects, tests and configuration.
+- **API** (**Ctrl+1**) searches installed calls and types. Try `webapp query` or `trim`. Studio ignores case during search and puts the exact spelling first, so `http.Request` finds the record before the `http.request` function. Studio follows import aliases when you look up a name in code. Older SDKs support call prefixes such as `webapp.ro`. Use **Up** and **Down** to select a match, or **Page Up** and **Page Down** to browse pages.
+- **Guides** (**Ctrl+2**) lists examples available in your SDK, including imports, errors, projects, tests, configuration, web requests and collections.
 - **Environment** (**Ctrl+3**) asks before inspecting a project. **Read setting names** compares `.env` with `.env.example` and shows which names are set, empty or missing. Values and comments stay private. Leaving the tab closes project access.
 
 ![RustV MCP showing the installed webapp.room signature and matching calls for webapp.ro](assets/rustv-studio-mcp.png)
 
-**Copy** copies the displayed signature, example or setting status. **Attach** (**Ctrl+L**) adds a snapshot to the current draft. **Choose chats…** lets you preview it for several drafts. Review setting names before sharing, since they can reveal services you use. Attaching a result leaves the draft unsent and gives the assistant no permission to run tools.
+**Copy** copies the displayed signature, example or setting status. API results include the import and public fields when available. **Attach** (**Ctrl+L**) adds a snapshot to the current draft. **Choose chats…** lets you preview it for several drafts. Review setting names before sharing, since they can reveal services you use. Attaching a result leaves the draft unsent and gives the assistant no permission to run tools.
 
 **Use with Codex** adds a tools chip to the current chat. Preview the request before sending. Studio starts the SDK with `--no-project` for that Codex request and enables only `rustv_api` and `rustv_syntax`. The provider’s own file permissions still depend on its mode and configuration. Studio leaves your Codex configuration unchanged.
 
-Remove the chip with **×** to stop offering these tools on future requests. Switching providers also removes it. If Codex cannot start this SDK, check the connection with **Ctrl+M** or remove the chip and attach a signature instead. Activity lists SDK lookups, syntax guides and any cached input tokens the CLI reports.
+Remove the chip with **×** to stop offering these tools on future requests. Switching providers also removes it. If Codex cannot start this SDK, check the connection with **Ctrl+M** or remove the chip and attach a signature instead. Activity shows SDK lookups, match counts, guide titles and cached input tokens when the CLI reports them.
 
-Use **Ctrl+R** to reconnect, or **Esc** to disconnect and close the browser. **Copy config** copies a client configuration for this SDK with `--no-project`, even while you’re viewing setting names.
+Press **Esc** to close the browser. After a successful SDK lookup, Studio keeps the connection ready for up to one minute. Project access always ends when you leave Environment. Use **Ctrl+D** to disconnect immediately and close the browser. Use **Ctrl+R** to reconnect after upgrading the SDK. **Copy config** copies a client configuration for this SDK with `--no-project`, even while you’re viewing setting names.
 
 ### Manage chats and agents
 

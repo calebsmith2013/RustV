@@ -187,6 +187,24 @@ fn test_codex_tool_call_stream() {
     test.equal(guide[0].body,"Done   ·   RustV syntax guide");
 }
 
+fn test_codex_sdk_tool_outcomes() -> result<unit> {
+    let head="{\"type\":\"item.completed\",\"item\":{\"type\":\"mcp_tool_call\",\"id\":\"lookup\",\"server\":\"rustv_studio\","+
+        "\"tool\":\"rustv_api\",\"arguments\":{\"query\":\"private\"},\"result\":{\"structured_content\":";
+    let page=head+"{\"matches\":[{}],\"total\":10}}}}";
+    let event=provider_event("Codex",page)[0];
+    test.equal(event.body,"Done   ·   RustV API lookup   ·   1 of 10");
+    test.equal(unbox(option_ok_or(event.tool,"Expected an SDK event.")?).outcome,"1 of 10");
+    let batch=head+"{\"matches\":[{},{}],\"missing\":[\"private\"]}}}}";
+    test.equal(provider_event("Codex",batch)[0].body,"Done   ·   RustV API lookup   ·   2 found, 1 missing");
+    let none_found=head+"{\"matches\":[]}}}}";
+    test.equal(provider_event("Codex",none_found)[0].body,"Done   ·   RustV API lookup   ·   No matches");
+    let lesson=text_replace(text_replace(head,"rustv_api","rustv_syntax"),"structured_content","structuredContent");
+    test.equal(provider_event("Codex",lesson+"{\"topic\":\"web\"}}}}")[0].body,"Done   ·   RustV syntax guide   ·   Web requests");
+    test.equal(provider_event("Codex",lesson+"{\"topic\":\"private\"}}}}")[0].body,"Done   ·   RustV syntax guide");
+    test.equal(provider_event("Codex",text_replace(page,"rustv_studio","other"))[0].body,"Done   ·   rustv_api");
+    ok(())
+}
+
 fn test_codex_noninteractive_notice() {
     let info="WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n"+
         "- To review requests yourself, use a terminal.\n- To change the thread's saved reviewer, update settings.\n"+

@@ -96,6 +96,35 @@ fn codex_approval_notice(text message) -> bool {
         text.starts_with(lines[3],"- To disable approval prompts for this and future turns,")
 }
 
+// Only report aggregate counts and the titles of known public guides.
+// Arguments, result text, missing names and other server data stay out.
+fn sdk_outcome(json.Value packet, text tool) -> text {
+    for key in ["/item/result/structuredContent","/item/result/structured_content"] {
+        let some(data)=json.pointer(packet,key) else { continue; };
+        if tool=="rustv_syntax" {
+            let topic=field(data,"/topic");
+            for group in mcp_topics(["web","collections"]) {
+                if group.0==topic { return group.1; }
+            }
+        } else if tool=="rustv_api" {
+            let some(entries)=json.get(data,"matches") else { continue; };
+            let ok(matches)=json.array(entries) else { continue; };
+            let count=list_len(matches);
+            if count>64 { return ""; }
+            if let some(raw)=json.get(data,"missing") {
+                let ok(missing)=json.array(raw) else { return ""; };
+                if list_len(missing)>0 && list_len(missing)+count<=8 { return f"{count} found, {list_len(missing)} missing"; }
+            }
+            if count==0 { return "No matches"; }
+            if let some(total)=jint(data,"/total") {
+                if total>count { return f"{count} of {total}"; }
+            }
+            return if count==1 { "1 match" } else { f"{count} matches" };
+        }
+    }
+    ""
+}
+
 fn codex_event(json.Value v) -> list<Signal> {
     let event = field(v,"/type");
     if event=="thread.started" { return [signal("step","Connected to Codex")]; }
@@ -180,7 +209,9 @@ fn codex_event(json.Value v) -> list<Signal> {
         let problem=failed || kind=="mcp_tool_call" &&
             (mcp_flag(v,"/item/result/isError")==some(true) || mcp_flag(v,"/item/result/is_error")==some(true));
         if problem { return [tool_signal(key,"Failed   ·   "+label,label,"","failed","")]; }
-        return [tool_signal(key,prefix+"   ·   "+label,label,"",state,"")];
+        let outcome=if sdk && done { sdk_outcome(v,tool) } else { "" };
+        let body=prefix+"   ·   "+label+if outcome=="" { "" } else { "   ·   "+outcome };
+        return [tool_signal(key,body,label,"",state,outcome)];
     }
     []
 }

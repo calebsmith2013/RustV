@@ -27,11 +27,34 @@ mod reference;
 mod rename;
 mod search;
 
-pub(super) fn console_signatures() -> String {
-    let entries = catalog::builtins().entries.into_iter()
-        .map(|(name, call)| format!("{}:{}", quote(&name), quote(&call.signature)))
+fn signatures(api: &catalog::Catalog) -> String {
+    let entries = api.entries.iter()
+        .map(|(name, call)| format!("{}:{}", quote(name), quote(&call.signature)))
         .collect::<Vec<_>>();
     format!("{{{}}}", entries.join(","))
+}
+
+pub(super) fn console_signatures() -> String {
+    signatures(&catalog::builtins())
+}
+
+// Pass only the embedded public catalog to the RustV MCP process. Use
+// the compiler's package registry so SDK imports stay in sync.
+pub(super) fn mcp_catalog() -> String {
+    let api = catalog::builtins();
+    let types = api.types.iter()
+        .map(|(key, detail)| format!("{}:{}", quote(key), quote(detail)))
+        .collect::<Vec<_>>();
+    let fields = api.fields.iter().map(|(key, members)| {
+        let rows = members.iter().map(|(field, ty)| quote(&format!("{ty} {field}"))).collect::<Vec<_>>();
+        format!("{}:[{}]", quote(key), rows.join(","))
+    }).collect::<Vec<_>>();
+    let groups: std::collections::BTreeSet<_> = api.entries.keys().chain(api.types.keys())
+        .filter_map(|key| key.split_once('.').map(|(group, _)| group)).collect();
+    let packages = groups.into_iter().filter(|group| super::semantic_types::sdk_package(group))
+        .map(quote).collect::<Vec<_>>();
+    format!(r#"{{"signatures":{},"types":{{{}}},"fields":{{{}}},"packages":[{}]}}"#,
+        signatures(&api), types.join(","), fields.join(","), packages.join(","))
 }
 
 pub(super) fn document(args: &[OsString]) -> Result<()> {

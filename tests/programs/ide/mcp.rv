@@ -11,6 +11,15 @@ fn test_mcp_names_at_caret() -> result<unit> {
     test.equal(mcp_qualified(aliases,"w.asset"),"webapp.asset");
     test.equal(mcp_qualified(aliases,"w."),"webapp.");
     test.equal(mcp_qualified(aliases,"page"),"page");
+    let imports="module sky;\nuse lantern as art;\nuse lantern engine as scene;\nuse sdk gzip // data\n as gz;\nuse std http as h;\n";
+    test.equal(mcp_qualified(imports,"art.frame"),"lantern.frame");
+    test.equal(mcp_qualified(imports,"scene.blend"),"engine.blend");
+    test.equal(mcp_qualified(imports,"gz.compress"),"gzip.compress");
+    test.equal(mcp_qualified(imports,"h.Request"),"http.Request");
+    test.equal(mcp_qualified("use local file as h; fn f(){ }","h.Request"),"h.Request");
+    test.equal(mcp_signature_name(Completion("compress","await_rust(gzip.compress(bytes data, int level)) -> result<bytes>","compress",[],3,"")),some("gzip.compress"));
+    test.equal(mcp_signature_name(Completion("Request","http.Request (import std http)","Request",[],25,"")),some("http.Request"));
+    test.equal(mcp_signature_name(Completion("Graph","ord graph.Graph<int>","Graph",[],25,"")),some("graph.Graph"));
     test.equal(mcp_qualified("use local as w;\nfn x() {}\nuse std webapp as w;","w.asset"),"w.asset");
     test.equal(mcp_signature_name(Completion("trim","text.trim(text value) -> text","trim",[],3,"")),some("text.trim"));
     test.expect(is_none(mcp_signature_name(Completion("work","fn work(int x)","work",[],3,""))),"Local declaration");
@@ -45,9 +54,39 @@ fn test_mcp_transport_and_scope() -> result<unit> {
     test.expect(is_err(mcp_welcome(mcp_response(text_replace(message,"rustv","foreign"),1)?)),"Check connected SDK");
     let flags="\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":false,\"openWorldHint\":false}";
     let list="{\"tools\":[{\"name\":\"rustv_syntax\","+flags+"},{\"name\":\"rustv_api\","+flags+"}]}";
-    mcp_tools(json.parse(list)?,false)?;
+    let legacy=mcp_tools(json.parse(list)?,false)?;
+    test.expect(!legacy.ranked && list_len(mcp_topics(legacy.topics))==5,"Old SDK fallback");
+    let api="{\"name\":\"rustv_api\",\"inputSchema\":{\"properties\":{\"query\":{\"type\":\"string\"}}},"+flags+"}";
+    let guides="{\"name\":\"rustv_syntax\",\"inputSchema\":{\"properties\":{\"topic\":{\"enum\":[\"web\",\"unknown\"]}}},"+flags+"}";
+    let current=mcp_tools(json.parse("{\"tools\":["+api+","+guides+"]}")?,false)?;
+    test.expect(current.ranked && list_len(mcp_topics(current.topics))==6,"Only known advertised topics");
+    test.expect(is_err(mcp_tools(json.parse("{\"tools\":["+api+","+api+","+guides+"]}")?,false)),"Duplicate tool");
+    let ranked=json.parse(mcp_request(9,McpQuery("rustv_api","webapp q",24),false,current.ranked)?)?;
+    test.equal(jtext(ranked,"/params/arguments/query"),some("webapp q"));
+    test.equal(jint(ranked,"/params/arguments/offset"),some(24));
+    test.equal(jtext(ranked,"/params/arguments/prefix"),none());
+    let keys=json.parse(mcp_request(10,McpQuery("project_environment","KEY",0),true,true)?)?;
+    test.equal(jtext(keys,"/params/arguments/prefix"),some("KEY"));
+    test.equal(jtext(keys,"/params/arguments/query"),none());
     test.expect(is_err(mcp_tools(json.parse(list)?,true)),"Require requested project capability");
     test.expect(is_err(mcp_tools(json.parse(text_replace(list,"true","false"))?,false)),"Reject unverified tools");
+    ok(())
+}
+
+fn test_mcp_ranked_results() -> result<unit> {
+    let query=McpQuery("rustv_api","HTTP REQ",0);
+    let raw="{\"isError\":false,\"structuredContent\":{\"offset\":0,\"total\":1,\"nextOffset\":null,"+
+        "\"matches\":[{\"name\":\"http.Request\",\"signature\":\"http.Request\",\"importLine\":\"use std http;\",\"fields\":[\"text path\",\"text query\"]}]}}";
+    let data=json.parse(raw)?;
+    let item=mcp_page(data,query,true)?.items[0];
+    test.equal(item.body,"use std http;\n\nhttp.Request\n\n// Public fields\ntext path\ntext query");
+    test.equal(mcp_reference(query,item).body,item.body);
+    test.equal(mcp_highlight(item.title,query.input),(5,8));
+    test.equal(mcp_highlight("webapp.query","query"),(7,12));
+    test.expect(is_err(mcp_page(data,query)),"Old servers require a literal prefix");
+    test.expect(is_err(mcp_page(data,McpQuery(query.tool,"HTTP body",0),true)),"All terms are required");
+    test.expect(is_err(mcp_page(json.parse(text_replace(raw,"use std http;","use std os;"))?,query,true)),"Unexpected import");
+    test.expect(is_err(mcp_page(json.parse(text_replace(raw,"\"text query\"","5"))?,query,true)),"Unexpected field");
     ok(())
 }
 

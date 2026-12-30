@@ -2,6 +2,7 @@
 // Exercise the embedded RustV server without inspecting the host project.
 use std json;
 use std test;
+use std text;
 
 // A fixed signature order makes offsets, empty pages and limits observable.
 fn fixture_catalog() -> Catalog {
@@ -9,7 +10,13 @@ fn fixture_catalog() -> Catalog {
     map_set(entries, "demo.first", "demo.first() -> text");
     map_set(entries, "demo.last", "demo.last() -> int");
     map_set(entries, "other.call", "other.call() -> unit");
-    Catalog("test", false, ["demo.first", "demo.last", "other.call"], entries)
+    let mut types=map<text,text>();
+    put(types,"demo.First","demo.First");
+    put(types,"demo.last","demo.last");
+    let mut fields=map<text,list<text>>();
+    put(fields,"demo.First",["int count"]);
+    put(fields,"demo.last",["int value"]);
+    sdk_catalog("test",false,SdkIndex(entries,types,fields,["other"]))
 }
 
 // Construct a request, deliver a complete frame and require one reply.
@@ -64,12 +71,68 @@ fn test_mcp_tools() -> result<unit> {
         let (state, error) = response(2, "tools/call", query)?;
         test.expect(text_contains(error, "-32602") && !text_contains(error, "private_sentinel"), "invalid parameters");
     }
-    for topic in ["basics", "projects", "testing", "environment", "errors"] {
+    for topic in ["basics", "projects", "testing", "environment", "errors", "web", "collections"] {
         let example = lesson(topic)?;
         test.expect(text_contains(example.example, "fn "), "missing example");
     }
     let (state, error) = response(2, "resources/read", "{\"uri\":\"file:///private_sentinel\"}")?;
     test.expect(!text_contains(error, "private_sentinel") && text_contains(error, "\"error\""), "resource traversal");
+    ok(())
+}
+
+// Exercise exactly the same result shape as a client that reads
+// structuredContent. Do not mix the legacy prefix and ranked pages.
+fn test_mcp_search() -> result<unit> {
+    let catalog=fixture_catalog();
+    let lookup=|q,offset,limit| json.decode::<ApiPage>(json.encode(search_api(catalog,q,offset,limit)?));
+    let page=lookup("demo.first",0,1)?;
+    test.equal(page.total,2);
+    test.equal(page.nextOffset,some(1));
+    test.equal(page.matches[0].name,"demo.first");
+    test.equal(page.matches[0].importLine,"use std demo;");
+    let rest=lookup("demo.first",1,1)?;
+    test.equal(rest.nextOffset,none());
+    test.equal(rest.matches[0].fields,["int count"]);
+    test.equal(lookup("demo.First",0,2)?.matches[0].name,"demo.First");
+    test.equal(lookup("OTHER  cAl",0,2)?.matches[0].importLine,"use sdk other;");
+    test.equal(lookup("last",0,8)?.total,1);
+    test.equal(lookup("last",0,8)?.matches[0].fields,["int value"]);
+    test.equal(lookup("no match",0,3)?.total,0);
+    test.equal(list_len(lookup("DEMo",18446744073709551615,1)?.matches),0);
+    test.equal(api_import("engine.blend",[]),"use lantern engine;");
+    test.equal(api_import("lantern.frame",[]),"use lantern;");
+    test.equal(api_import("sdk_path",[]),"use std process;");
+    test.equal(api_import("native.start",[]),"use native;");
+    test.equal(api_import("print",[]),"");
+    let (phase,accepted)=response(2,"tools/call","{\"name\":\"rustv_api\",\"arguments\":{\"query\":\"demo.First\",\"limit\":1}}")?;
+    test.expect(text_contains(accepted,"int count") && !text_contains(accepted,"demo.first()"),"Search through tools/call");
+    for bad in ["\" \"","123","false","null","[]","\"a b c d e f g\"","\"demo\",\"prefix\":\"\""] {
+        let (state,refused)=response(2,"tools/call","{\"name\":\"rustv_api\",\"arguments\":{\"query\":"+bad+"}}")?;
+        test.expect(text_contains(refused,"-32602"),"Reject invalid query");
+    }
+    let mut project=catalog;
+    project.project=true;
+    let params=json.parse("{\"name\":\"project_environment\",\"arguments\":{\"query\":\"KEY\"}}")?;
+    test.expect(is_err(call_tool(project,params)),"Environment stays prefix-only");
+    test.expect(is_err(search_api(catalog,text.repeat("a",129),0,1)),"Bound query size");
+    ok(())
+}
+
+fn test_mcp_exact_lookups() -> result<unit> {
+    let catalog=fixture_catalog();
+    let raw=json.value(["other.call","demo.first","demo.First","other.call","demo.missing"])?;
+    let answer=json.decode::<ApiBatch>(json.encode(api_batch(catalog.sdk,raw)?))?;
+    test.equal([for item in answer.matches { item.name }],["other.call","demo.first","demo.First"]);
+    test.equal(answer.missing,["demo.missing"]);
+    test.equal(answer.matches[2].fields,["int count"]);
+    let (phase,page)=response(2,"tools/call","{\"name\":\"rustv_api\",\"arguments\":{\"names\":[\"demo.first\",\"other.call\"]}}")?;
+    test.expect(text_contains(page,"demo.first()") && text_contains(page,"use sdk other;"),"Exact lookups");
+    for bad in ["[]","null","[1]","[\"\"]","[\"A.\"]","[\"a.b.c\"]","[\"/private_sentinel\"]",
+            "[\"demo.last\"],\"offset\":1","[\"demo.last\"],\"query\":\"a\"","[\"demo.last\"],\"prefix\":\"\"",
+            "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\"]"] {
+        let (state,problem)=response(2,"tools/call","{\"name\":\"rustv_api\",\"arguments\":{\"names\":"+bad+"}}")?;
+        test.expect(text_contains(problem,"-32602") && !text_contains(problem,"private_sentinel"),"Reject invalid batch");
+    }
     ok(())
 }
 

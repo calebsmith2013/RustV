@@ -11,14 +11,15 @@ struct Studio(path driver, Workspace editor, Runner runner, int command, text op
     option<box<EditReview>> editing, option<box<FileReview>> files, Chats chats, LogFind reading, bool keys, option<box<MergeReview>> merge,
     option<box<Retest>> retest, option<box<Mention>> mention, option<box<ContextPicker>> picker, option<box<TimelineView>> timeline,
     option<box<BlockPanel>> block, option<box<ReplaceReview>> replacing, option<box<ProjectEdit>> last_edit, option<box<FormCanvas>> canvas, option<box<TrialScreen>> trial, option<box<PairView>> pair, PromptState prompts, option<box<BrowserList>> quick, Shells shells, option<box<Settings>> settings, Launcher launcher,
-    option<box<Creation>> creating, option<box<Runner>> rebuilding, LintState lint, option<box<McpPanel>> mcp);
+    option<box<Creation>> creating, option<box<Runner>> rebuilding, LintState lint, option<box<McpPanel>> mcp,
+    option<box<IdleSdk>> idle_sdk);
 
 fn reviewing(Studio s) -> bool {
     is_some(s.mcp) || is_some(s.creating) || is_some(s.launcher.panel) || is_some(s.chats.targets) || s.shells.paste!=0 || is_some(s.settings) || is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge) || is_some(s.retest) || is_some(s.picker) || is_some(s.block) || is_some(s.replacing) || is_some(s.prompts.panel) || is_some(s.quick)
 }
 
 fn close_reviews(mut Studio s) -> Studio {
-    s=close_mcp(s);
+    s=release_sdk(close_mcp(s));
     s=close_creation(close_palette(close_targets(close_paste(s))));
     s=close_settings(close_quick(close_prompts(close_pair(s))));
     s=stop_mentions(close_context(close_retest(s)));
@@ -508,7 +509,7 @@ fn initialize_studio(path driver, path assets) -> result<Studio> {
     shortcuts();
     ok(Studio(driver,empty_workspace(),idle(),0,"",0,default_options(),empty_browser(),empty_book(),
         empty_archive(),empty_chat(),no_server(),model_menu(),empty_search(),ViewState(none(),default_preferences()),
-        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none(),none(),none(),none(),none(),none(),empty_prompts(),none(),no_shells(),none(),Launcher(none(),[]),none(),none(),empty_lint(),none()))
+        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none(),none(),none(),none(),none(),none(),empty_prompts(),none(),no_shells(),none(),Launcher(none(),[]),none(),none(),empty_lint(),none(),none()))
 }
 
 fn update_layout(mut Studio s) -> Studio {
@@ -578,6 +579,7 @@ fn update_studio(mut Studio s, int now) -> Studio {
     if s.server.job!=0 { s = service_events(s,now); }
     if s.lint.due!=0 && now>=s.lint.due { s=lint_events(s,now); }
     if is_some(s.mcp) { s=mcp_events(s,now); }
+    if is_some(s.idle_sdk) { s=expire_sdk(s,now); }
     if is_some(s.quick) { s=quick_events(s,now); }
     if s.refactor.phase!="" { s=check_refactor(s); }
     if s.search.due!=0 || is_some(s.search.job) { s=search_events(s,now); }

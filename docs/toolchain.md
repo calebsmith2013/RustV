@@ -265,11 +265,21 @@ Configure a client that supports the Model Context Protocol over standard input 
 
 | Tool | What the assistant can request |
 | --- | --- |
-| `rustv_syntax` | Select `topic` from `basics`, `errors`, `projects`, `environment` or `testing` for an explanation and example. |
-| `rustv_api` | Filter the installed driver's signature catalog by `prefix` such as `webapp.`. Check target availability with `rustv capabilities`. |
+| `rustv_syntax` | Select `topic` from `basics`, `errors`, `projects`, `environment`, `testing`, `web` or `collections` for an explanation and example. |
+| `rustv_api` | Find calls and types in the installed SDK. Check target availability with `rustv capabilities`. |
 | `project_environment` | Compare names in `.env` and `.env.example` and report `set`, `empty` or `missing`. Available only with a project. |
 
-Both search tools accept `prefix`, `offset` and `limit`. The default page has 32 rows and the maximum is 64. Use `nextOffset` until it is null. Clients can also read `rustv://language/quickstart` and, with a project, the first 64 names from `rustv://project/environment`.
+Choose one search mode per `rustv_api` call.
+
+| Arguments | Result |
+| --- | --- |
+| `{"names":["http.Request","webapp.query","http.html_reply"]}` | Check up to eight exact names together. Each distinct name appears once in `matches` or `missing` in request order. Pass `names` alone. |
+| `{"query":"webapp query"}` | Find calls and types containing all one to six terms, ignoring ASCII case. Exact spelling ranks first. The default page has eight rows. |
+| `{"prefix":"webapp."}` | List calls starting with this case-sensitive prefix. The default page has 32 rows. |
+
+Both `names` and `query` return a signature, an `importLine` and a list of public `fields` for each match. An empty import means the name is already available. Use `prefix` for the original name and signature format. The settings tool also accepts `prefix` with 32 rows by default.
+
+For paged results, set `limit` between 1 and 64 and use `nextOffset` as the next `offset` until it is null. Clients can also read `rustv://language/quickstart` and, with a project, the first 64 names from `rustv://project/environment`.
 
 The server provides names and presence metadata. It never supplies credential values, comments or inherited environment variables. It accepts no arbitrary file paths, commands or writes. Names can reveal which services a project uses. Use `--no-project` if you prefer to keep even those details local. Configure actual values yourself through `rustv env`.
 

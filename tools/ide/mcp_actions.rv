@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text;
+use std time;
 
 fn close_mcp(mut Studio s) -> Studio {
     if let some(slot)=s.mcp {
-        mcp_stop(unbox(slot));
+        let panel=unbox(slot);
+        if !panel.project && panel.job!=0 && !mcp_waiting(panel) && panel.buffer=="" &&
+            is_some(panel.page) && panel.problem=="" {
+            s=release_sdk(s);
+            s.idle_sdk=some(box(IdleSdk(s.driver,panel.job,panel.version,panel.features,panel.sequence,
+                time.monotonic_ms()+60000)));
+        } else { mcp_stop(panel); }
         s.mcp=none();
         remove_widget("mcp-sheet");
         if is_some(unbox(slot).marker) { focus("request"); }
@@ -50,7 +57,8 @@ fn browse_mcp(mut Studio s, text prefix, option<McpMarker> marker) -> Studio {
     s.server=dismiss_suggestions(s.server);
     mcp_controls();
     if prefix!="" { set_value("mcp-query",prefix); }
-    let mut panel=mcp_connect(s.driver,s.editor.project,McpQuery("rustv_api",prefix,0));
+    let mut panel=mcp_connect(s.driver,s.editor.project,McpQuery("rustv_api",prefix,0),false,s.idle_sdk);
+    s.idle_sdk=none();
     panel.marker=marker;
     s=show_mcp(s,panel);
     present_sheet("mcp-sheet");
@@ -94,6 +102,7 @@ fn mcp_action(mut Studio s, text action) -> Studio {
     let some(slot)=s.mcp else { return s; };
     let mut panel=unbox(slot);
     let query=panel.query;
+    if action=="mcp-disconnect" { return release_sdk(close_mcp(s)); }
     if action=="mcp-close" || action=="escape" { return close_mcp(s); }
     if action=="mcp-codex" {
         if value("provider")!="Codex" || includes_sdk(s.chat.refs) || panel.project || mcp_gate(panel) || panel.job==0 ||
@@ -171,9 +180,10 @@ fn mcp_action(mut Studio s, text action) -> Studio {
             return show_mcp(s,mcp_lookup(panel,McpQuery(query.tool,query.input,query.offset-MCP_PAGE)));
         }
     }
-    let count=if guide { list_len(mcp_topics()) } else { list_len(page.items) };
+    let guides=mcp_topics(panel.features.topics);
+    let count=if guide { list_len(guides) } else { list_len(page.items) };
     if count==0 { return s; }
-    let mut at=if guide { mcp_guide_index(query.input) } else { panel.selected };
+    let mut at=if guide { mcp_guide_index(query.input,guides) } else { panel.selected };
     if let some(index)=text.strip_prefix(action,"mcp-pick:") {
         let ok(i)=parse_int(index) else { return s; };
         if i>=count { return s; }
@@ -182,7 +192,6 @@ fn mcp_action(mut Studio s, text action) -> Studio {
     else if action=="mcp-up" { at=(at+count-1)%count; }
     else { return s; }
     if guide {
-        let guides=mcp_topics();
         panel=mcp_lookup(panel,McpQuery(query.tool,guides[at].0,0));
     } else { panel.selected=at; }
     show_mcp(s,panel)

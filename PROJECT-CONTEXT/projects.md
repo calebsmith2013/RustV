@@ -49,7 +49,7 @@ temporary directory with spaces and checks rollback on an existing
 
 A new Lantern project includes `.gitignore` alongside `main.rv` and `RustV.toml`. Keep its dotenv exclusions intact when exporting to WebAssembly. Check all three starter files before and after export with `python3 tests/sdk/web_target.py`.
 
-Only the fixed project files `.env` and `.env.example` feed the MCP settings tool. A reply can contain names and presence states. Keep comments, values, filesystem diagnostics and inherited variables out of every response. The catalog comes from the same driver metadata as the native console. Run `make check-project-tools` for the keyboard, protocol, redaction and cross-stage checks and `python3 tools/contracts.py stdlib.dotenv --stage 2` for the document contract.
+Only the fixed project files `.env` and `.env.example` feed the MCP settings tool. A reply can contain names and presence states. Keep comments, values, filesystem diagnostics and inherited variables out of every response. For API lookups, `bootstrap/lsp/mod.rs::mcp_catalog` exports installed signatures, types, public fields and package names to the embedded worker. Leave the console catalog and prefix response shape unchanged. `tools/project/mcp.rv` ranks qualified names, handles up to eight exact lookups in one request and supplies runnable web and collections guides. Keep the schema, guide list and Studio capability checks in sync. Run `make check-project-tools` for the keyboard, protocol, redaction and cross-stage checks and `python3 tools/contracts.py stdlib.dotenv --stage 2` for the document contract.
 
 ## Shared synchronous runtime
 

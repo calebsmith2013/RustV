@@ -10,7 +10,8 @@ fn main() -> result<unit> {
     if list_len(inputs) != 1 { return err("expected the server transcript"); }
     let transcript = fs.read_text_bounded(inputs[0], 65536)?;
     if text_contains(transcript, "synthetic_fixture") { return err("response contains a value"); }
-    let expected = ["protocolVersion", "DEMO_KEY", "dotenv.load", "DEMO_KEY", "-32002"];
+    let expected = ["protocolVersion", "DEMO_KEY", "dotenv.load", "DEMO_KEY", "-32002",
+                    "text query", "webapp.query", "use sdk gzip;", "http.html_reply", "map_get", "nonexistent.test"];
     let mut count = 0;
     for line in text.iter_lines(transcript) {
         let response = json.parse(line)?;

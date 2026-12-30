@@ -14,6 +14,7 @@ fn mcp_controls() {
     button("mcp-titlebar","mcp-config","Copy config","compact quiet","edit-copy",
         "Copy a client configuration for this SDK with project access disabled");
     button("mcp-titlebar","mcp-reconnect","","icon quiet","view-refresh","Reconnect and repeat the current lookup   Ctrl+R");
+    button("mcp-titlebar","mcp-disconnect","","icon quiet","media-playback-stop","Disconnect now and close   Ctrl+D");
     row("mcp-head","mcp-tabs",4);
     for (key,name,hint) in [("rustv_api","API","Search installed SDK signatures   Ctrl+1"),
         ("rustv_syntax","Guides","Read syntax and examples   Ctrl+2"),
@@ -25,8 +26,8 @@ fn mcp_controls() {
         "Add read-only SDK tools to this chat. Codex can look up signatures and guides when you send.");
     column("mcp-panel","mcp-content",9,"request-content",true);
     row("mcp-content","mcp-search",6);
-    widget("mcp-search","mcp-query","search","Name prefix","finder-entry",true);
-    control_name("mcp-query","Search SDK names by prefix");
+    widget("mcp-search","mcp-query","search","Search names","finder-entry",true);
+    control_name("mcp-query","Search SDK names");
     for name in ["webapp.","http.","text."] { button("mcp-search","mcp-prefix:"+name,name,"compact quiet keep"); }
     column("mcp-content","mcp-gate",10,"mcp-gate",true);
     label("mcp-gate","mcp-gate-title","Compare environment settings","title");
@@ -72,11 +73,11 @@ fn mcp_controls() {
     label("mcp-footer","mcp-info","","caption",true);
     button("mcp-footer","mcp-copy","Copy","compact quiet","edit-copy","Copy signature, example or setting status");
     button("mcp-footer","mcp-choose","Choose chats…","compact outline","chat-message-new","Attach to one or more drafts");
-    button("mcp-footer","mcp-close","Close","compact quiet","","Disconnect   Esc");
+    button("mcp-footer","mcp-close","Close","compact quiet","","Close the browser   Esc");
     button("mcp-footer","mcp-attach","Attach","primary compact","mail-attachment","Add to this chat draft   Ctrl+L");
     sheet_keys("mcp-sheet",[("<Control>1","mcp-tool:rustv_api"),("<Control>2","mcp-tool:rustv_syntax"),
         ("<Control>3","mcp-tool:project_environment"),("<Control>l","mcp-attach"),
-        ("<Control>Return","mcp-attach"),("<Control>r","mcp-reconnect"),
+        ("<Control>Return","mcp-attach"),("<Control>r","mcp-reconnect"),("<Control>d","mcp-disconnect"),
         ("<Alt>Up","mcp-up"),("<Alt>Down","mcp-down")]);
 }
 
@@ -94,8 +95,8 @@ fn mcp_selected(McpPanel panel) -> option<McpItem> {
     some(page.items[at])
 }
 
-fn mcp_guide_index(text topic) -> int {
-    for i,guide in mcp_topics() { if guide.0==topic { return i; } }
+fn mcp_guide_index(text topic, list<(text,text,text)> guides) -> int {
+    for i,guide in guides { if guide.0==topic { return i; } }
     0
 }
 
@@ -111,7 +112,9 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
         else { "Connected   ·   "+panel.version+"   ·   "+if panel.project { "Project names" } else { "SDK only" } };
     show("mcp-busy",busy);
     set_value("mcp-status",status);
-    tip("mcp-status",status);
+    tip("mcp-status",if ready && !panel.project { status+"   ·   Studio keeps this SDK connection for up to one minute after closing." }
+        else { status });
+    enable("mcp-disconnect",panel.job!=0);
     class("mcp-status","accent",ready);
     set_value("mcp-capability","   "+query.tool+"   ·   Read only");
     for key in ["rustv_api","rustv_syntax","project_environment"] { class("mcp-tool:"+key,"active",query.tool==key); }
@@ -140,10 +143,13 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
         mcp_info(if project { "Project access is off" } else { "Open a RustV project to compare names." });
         return;
     }
-    let groups=mcp_topics();
+    let ranked=api && panel.features.ranked;
+    tip("mcp-query",if ranked { "Search SDK names with up to six words. Try http.Request or webapp query." }
+        else if api { "This SDK accepts case-sensitive call prefixes." } else { "Search setting names by prefix." });
+    let groups=mcp_topics(panel.features.topics);
     let page=option_unwrap_or(panel.page,McpPage([],0,none()));
     let count=if guide { list_len(groups) } else { list_len(page.items) };
-    let at=if guide { mcp_guide_index(query.input) } else { panel.selected };
+    let at=if guide { mcp_guide_index(query.input,groups) } else { panel.selected };
     let total=if guide { count } else { page.total };
     let summary=if count==0 { if busy { "Searching…" } else { "No results" } }
         else { f"{query.offset+at+1} of {total}" };
@@ -164,7 +170,9 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
         icon(id+"-face",if guide { "user-bookmarks-symbolic" } else if api { "text-editor-symbolic" }
             else { "preferences-system-symbolic" });
         class(id,"chosen",at==i);
-        highlight_label(id+"-name",0,if !guide { text.byte_len(query.input) } else { 0 });
+        let (first,last)=if ranked { mcp_highlight(name,query.input) }
+            else { (0,if !guide { text.byte_len(query.input) } else { 0 }) };
+        highlight_label(id+"-name",first,last);
         tip(id,name+"\n"+detail);
     }
     if count>0 { reveal_item("mcp-scroll",f"mcp-pick:{at}"); }
@@ -176,13 +184,16 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
         let title=if guide { groups[at].1 } else { entry.title };
         set_value("mcp-item",title);
         tip("mcp-item",title);
-        set_value("mcp-description",if guide { entry.detail } else if api { "Installed SDK signature" } else { "Name and status only" });
+        set_value("mcp-description",if guide { entry.detail }
+            else if api && text_contains(entry.body,"// Public fields") { "Installed SDK   ·   Record fields" }
+            else if api { "Installed SDK signature" } else { "Name and status only" });
         code_preview("mcp-source",if api || guide { "rustv" } else { "" },entry.body,guide);
     } else {
         let empty=if panel.job==0 { "Use Reconnect to try again." }
             else if text.char_count(query.input)>128 { "Shorten the search to 128 characters." }
             else if panel.problem!="" { "Check the message below or retry with Ctrl+R." }
             else if busy { "Waiting for the local RustV SDK…" }
+            else if ranked { "Try a name like http.Request or words like webapp query." }
             else if api { "Try a prefix such as webapp. or http." }
             else { "No matching setting names" };
         set_value("mcp-empty",empty);
@@ -190,5 +201,6 @@ fn mcp_draw(McpPanel panel, bool project, bool connected) {
     if panel.problem!="" { mcp_info(panel.problem,true); }
     else if busy { mcp_info("Reading from the local SDK…"); }
     else if panel.project { mcp_info("No values   ·   Attach shares only the selected name and status"); }
+    else if ranked && query.input=="" { mcp_info("Search by name or keywords   ·   Try http.Request or webapp query"); }
     else { mcp_info(if project { "Attach adds a snapshot to your draft   ·   Ctrl+L" } else { "Open a project to attach results." }); }
 }

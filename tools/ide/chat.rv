@@ -400,7 +400,7 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     if source!="" { append_styled(result_view,source+"\n","event"); }
     append_styled(result_view,"\n"+title+"\n","author");
     let now=time.monotonic_ms();
-    chat.flow=start_progress(now,provider,chat_id);
+    chat.flow=start_progress(now,provider,chat_id,sdk_key!="");
     if agent {
         show("edits-tab",true);
         chat_count("edits",0);

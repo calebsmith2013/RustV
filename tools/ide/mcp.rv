@@ -11,9 +11,11 @@ const MCP_VERSION="2025-11-25";
 const MCP_LIMIT=262144;
 
 eq struct McpQuery(text tool, text input, int offset);
+struct McpFeatures(bool ranked, list<text> topics);
 struct McpItem(text title, text detail, text body);
 struct McpPage(list<McpItem> items, int total, option<int> more);
 json struct McpSearch(text prefix, int offset, int limit);
+json struct McpLookup(text query, int offset, int limit);
 json struct McpTopic(text topic);
 json struct McpCall(text name, json.Value arguments);
 json struct McpServer(text command, list<text> args);
@@ -29,8 +31,15 @@ fn mcp_name(text candidate) -> option<text> {
 }
 
 fn mcp_signature_name(Completion item) -> option<text> {
-    let mark=text.find(item.detail,"(")?;
-    let name=mcp_name(item.detail[0..mark])?;
+    let details=option_unwrap_or(text.strip_prefix(item.detail,"await_rust("),item.detail);
+    let mut head=text.first_segment(details,"(");
+    if item.kind==25 || item.kind==8 {
+        head=text.first_segment(head,"<");
+        if let some(plain)=text.strip_prefix(head,"ord ") { head=plain; }
+        if let some(plain)=text.strip_prefix(head,"trait ") { head=plain; }
+        if !text_contains(head,".") { return none(); }
+    } else if !text_contains(details,"(") { return none(); }
+    let name=mcp_name(text.trim(head))?;
     if name==item.label || text.ends_with(name,"."+item.label) { return some(name); }
     none()
 }
@@ -39,15 +48,27 @@ fn mcp_signature_name(Completion item) -> option<text> {
 // and existing calls, expand explicit aliases in the import header only.
 fn mcp_qualified(text source, text candidate) -> text {
     let ok(pair)=text.split_once(candidate,".") else { return candidate; };
+    let mut header="";
     for line in text.iter_trimmed_lines(source) {
-        let code=text.first_segment(line,"//");
-        for part in text.iter_split(code,";") {
-            let words=[for word in text.iter_words(part) { word }];
-            if list_len(words)==0 { continue; }
+        let code=text.trim(text.first_segment(line,"//"));
+        if code=="" { continue; }
+        header+=code;
+        while let ok(parts)=text.split_once(header,";") {
+            let words=[for word in text.iter_words(parts[0]) { word }];
+            header=text.trim_start(parts[1]);
+            let count=list_len(words);
+            if count==0 || count==2 && words[0]=="module" { continue; }
             if words[0]!="use" { return candidate; }
-            if list_len(words)==5 && words[1]=="std" && words[3]=="as" && words[4]==pair[0] && rename_identifier(words[2]) {
-                return option_unwrap_or(mcp_name(words[2]+"."+pair[1]),candidate);
+            if count<4 || words[count-2]!="as" || words[count-1]!=pair[0] { continue; }
+            if count==4 && (words[1]=="lantern" || words[1]=="native") ||
+               count==5 && (words[1]=="sdk" || words[1]=="std" || words[1]=="lantern" && words[2]=="engine") {
+                return option_unwrap_or(mcp_name(words[count-3]+"."+pair[1]),candidate);
             }
+        }
+        if header!="" {
+            let first=option_unwrap_or(list_get([for word in text.iter_words(header) { word }],0),"");
+            if first!="use" && first!="module" { return candidate; }
+            header+=" ";
         }
     }
     candidate
@@ -69,10 +90,15 @@ fn mcp_source_name(text source, int at) -> option<text> {
     mcp_name(name)
 }
 
-fn mcp_topics() -> list<(text,text,text)> {
-    [("basics","Language basics","Functions and imports"),("errors","Error handling","Results and options"),
-     ("projects","Projects","Create, check and run"),("testing","Testing","Write a test"),
-     ("environment","Configuration","Load settings in RustV")]
+// Keep the original guide order on older SDKs. Only show new topics
+// after the current server has advertised them in tools/list.
+fn mcp_topics(list<text> available=[]) -> list<(text,text,text)> {
+    let mut items=[("basics","Language basics","Functions and imports"),("errors","Error handling","Results and options"),
+        ("projects","Projects","Create, check and run"),("testing","Testing","Write a test"),
+        ("environment","Configuration","Load settings in RustV")];
+    if list_contains(available,"web") { push(items,("web","Web requests","Query strings and HTML")); }
+    if list_contains(available,"collections") { push(items,("collections","Collections","Lists, maps and lookups")); }
+    items
 }
 
 fn mcp_args(bool project) -> list<text> {
@@ -91,9 +117,9 @@ fn mcp_config(path driver) -> result<text> {
 fn sdk_tools() -> Reference {
     Reference("sdk","RustV SDK tools",
         "Use the local rustv_studio MCP tools for this request. Discover them if needed. "+
-        "Verify unfamiliar calls and imports with rustv_api before writing RustV. "+
-        "Look up a module prefix such as webapp. if a guessed name has no matches. "+
-        "Use rustv_syntax for language examples. These tools only read the SDK.")
+        "For web handlers start with rustv_syntax topic web. For lists and maps use collections when available. "+
+        "Check related signatures, imports and public fields together with rustv_api names (up to 8 exact names). "+
+        "Discover unknowns with query and a small limit. On older SDKs use prefix. These tools only read the SDK.")
 }
 
 fn includes_sdk(list<Reference> refs) -> bool {
@@ -127,13 +153,18 @@ fn mcp_discover() -> text {
         "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
 }
 
-fn mcp_request(int id, McpQuery query, bool project) -> result<text> {
+fn mcp_ranked(McpQuery query, bool supported) -> bool {
+    supported && query.tool=="rustv_api" && text.trim(query.input)!=""
+}
+
+fn mcp_request(int id, McpQuery query, bool project, bool ranked=false) -> result<text> {
     let allowed=query.tool=="rustv_api" || query.tool=="rustv_syntax" || project && query.tool=="project_environment";
     if !allowed { return err("This tool is outside the active RustV MCP session."); }
-    if text.char_count(query.input)>128 { return err("Use a prefix of up to 128 characters."); }
-    let mut arguments=json.value(McpSearch(query.input,query.offset,MCP_PAGE))?;
+    if text.char_count(query.input)>128 { return err("Search with up to 128 characters."); }
+    let mut arguments=if mcp_ranked(query,ranked) { json.value(McpLookup(query.input,query.offset,MCP_PAGE))? }
+        else { json.value(McpSearch(query.input,query.offset,MCP_PAGE))? };
     if query.tool=="rustv_syntax" {
-        if !list_contains([for section in mcp_topics() { section.0 }],query.input) { return err("Choose a RustV guide."); }
+        if !list_contains([for section in mcp_topics(["web","collections"]) { section.0 }],query.input) { return err("Choose a RustV guide."); }
         arguments=json.value(McpTopic(query.input))?;
     }
     let call=json.encode_record(McpCall(query.tool,arguments))?;
@@ -157,7 +188,8 @@ fn mcp_welcome(json.Value reply) -> result<text> {
 
 fn mcp_flag(json.Value record, text key) -> option<bool> { json.bool(json.pointer(record,key)?) }
 
-fn mcp_tools(json.Value reply, bool project) -> result<unit> {
+fn mcp_tools(json.Value reply, bool project) -> result<McpFeatures> {
+    let mut features=McpFeatures(false,[]);
     let mut tools=list<text>();
     let listed=option_ok_or(json.get(reply,"tools"),"Missing MCP tool list.")?;
     for record in json.array(listed)? {
@@ -168,14 +200,73 @@ fn mcp_tools(json.Value reply, bool project) -> result<unit> {
             mcp_flag(record,"/annotations/openWorldHint")!=some(false) {
             return err("Expected read-only, local RustV MCP tools.");
         }
+        if list_contains(tools,name) { return err("Duplicate RustV MCP tool."); }
+        if name=="rustv_api" {
+            features.ranked=jtext(record,"/inputSchema/properties/query/type")==some("string");
+        } else if name=="rustv_syntax" {
+            if let some(topics)=json.pointer(record,"/inputSchema/properties/topic/enum") {
+                for raw in json.array(topics)? {
+                    if let some(topic)=json.text(raw) { push(features.topics,topic); }
+                }
+            }
+        }
         push(tools,name);
     }
     if !list_contains(tools,"rustv_api") || !list_contains(tools,"rustv_syntax") ||
         list_contains(tools,"project_environment")!=project { return err("RustV MCP tools do not match the selected scope."); }
-    ok(())
+    ok(features)
 }
 
-fn mcp_page(json.Value result, McpQuery query) -> result<McpPage> {
+fn mcp_hit(text name, text query, bool ranked) -> bool {
+    if !ranked { return text.starts_with(name,query); }
+    let key=text.ascii_lower(name);
+    for word in text.iter_words(text.ascii_lower(query)) {
+        if !text_contains(key,word) { return false; }
+    }
+    true
+}
+
+// Prefer the matched leaf over a module prefix when there are several
+// words. highlight_label takes byte offsets in the displayed name.
+fn mcp_highlight(text name, text query) -> (int,int) {
+    let key=text.ascii_lower(name);
+    let mut start=0;
+    let mut end=0;
+    for word in text.iter_words(text.ascii_lower(query)) {
+        if let some(at)=text.find(key,word) {
+            if at>=start { start=at; end=at+text.byte_len(word); }
+        }
+    }
+    (start,end)
+}
+
+// Display and attach the same SDK data. Keep record fields separate
+// from the call signature since they need not be constructor arguments.
+fn mcp_api_item(json.Value record, text name, bool ranked) -> result<McpItem> {
+    let bad="Malformed SDK entry.";
+    let signature=option_ok_or(jtext(record,"/signature"),bad)?;
+    if !ranked { return ok(McpItem(name,signature,signature)); }
+    let line=option_ok_or(jtext(record,"/importLine"),bad)?;
+    let group=text.first_segment(name,".");
+    let mut body="";
+    if line!="" {
+        let special=(name=="sdk_path" && line=="use std process;") ||
+            (group=="engine" && line=="use lantern engine;") ||
+            (group=="lantern" && line=="use lantern;") || (group=="native" && line=="use native;");
+        if !special && (!rename_identifier(group) || !text_contains(name,".") ||
+            line!="use std "+group+";" && line!="use sdk "+group+";") { return err(bad); }
+        body=line+"\n\n";
+    }
+    body+=signature;
+    let fields=json.array(option_ok_or(json.get(record,"fields"),bad)?)?;
+    if list_len(fields)>0 {
+        body+="\n\n// Public fields";
+        for field in fields { body+="\n"+option_ok_or(json.text(field),bad)?; }
+    }
+    ok(McpItem(name,signature,body))
+}
+
+fn mcp_page(json.Value result, McpQuery query, bool ranked=false) -> result<McpPage> {
     let bad="Malformed data from RustV MCP.";
     if mcp_flag(result,"/isError")!=some(false) {
         return err(if query.tool=="project_environment" { "Could not read setting names. Check .env and .env.example with rustv env --check." }
@@ -203,7 +294,7 @@ fn mcp_page(json.Value result, McpQuery query) -> result<McpPage> {
     let mut items=list<McpItem>();
     for record in records {
         let name=option_ok_or(jtext(record,"/name"),bad)?;
-        if name=="" || !text.starts_with(name,query.input) { return err(bad); }
+        if name=="" || !mcp_hit(name,query.input,mcp_ranked(query,ranked)) { return err(bad); }
         if environment {
             // Construct the complete output from an identifier, an enum
             // and a flag. Never display or attach the rest of the record.
@@ -213,8 +304,7 @@ fn mcp_page(json.Value result, McpQuery query) -> result<McpPage> {
             let example=if declared { "Listed in .env.example" } else { "Absent from .env.example" };
             push(items,McpItem(name,state+"   ·   "+example,name+"   ·   "+state+"\n"+example));
         } else {
-            let signature=option_ok_or(jtext(record,"/signature"),bad)?;
-            push(items,McpItem(name,signature,signature));
+            push(items,mcp_api_item(record,name,mcp_ranked(query,ranked))?);
         }
     }
     ok(McpPage(items,total,more))
