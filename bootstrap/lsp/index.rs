@@ -1116,6 +1116,25 @@ fn record_label(doc: &Document, i: usize) -> Option<usize> {
 // Resolve receivers against the current editor buffers, including incomplete
 // calls. Limit traversal through aliases and bindings in a malformed buffer.
 impl Index {
+    #[cfg(rv_scanner)]
+    fn declared_type(&self, doc: &Document, pos: usize, depth: usize) -> Option<TraitName> {
+        let name = scanner::rv_editor_declared_name(
+            depth as u64, doc.namespace.clone(), pos as u64, |i| doc.word(i as usize).to_owned(),
+            |alias| match doc.imports.get(&alias) {
+                Some((true, ns)) => Some(ns.clone()),
+                _ => None,
+            },
+        )?;
+        let (file, item) = self.find(&Key::Item(name.0.clone(), name.1.clone()))?;
+        scanner::rv_editor_declared_type(
+            name, depth as u64, item.kind as u64, item.index as u64, item.limit as u64,
+            |i| file.word(i as usize).to_owned(),
+            |i, level| self.declared_type(file, i as usize, level as usize),
+            |level| self.return_type(file, item, level as usize),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     fn declared_type(&self, doc: &Document, pos: usize, depth: usize) -> Option<(String, String)> {
         if depth > 32 { return None; }
         let (ns, name) = if let Some((true, module)) = doc.imports.get(doc.word(pos))
@@ -1137,6 +1156,20 @@ impl Index {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn return_type(&self, doc: &Document, item: &Definition, depth: usize) -> Option<TraitName> {
+        scanner::rv_editor_return_type(
+            depth as u64, item.index as u64, item.limit as u64,
+            |i| doc.word(i as usize).to_owned(),
+            || match &item.key {
+                Key::Method(ns, owner, _) => Some((ns.clone(), owner.clone())),
+                _ => None,
+            },
+            |i, level| self.declared_type(doc, i as usize, level as usize),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     fn return_type(&self, doc: &Document, item: &Definition, depth: usize) -> Option<(String, String)> {
         let arrow = (item.index..item.limit).rev()
             .find(|&i| doc.word(i) == "-" && doc.word(i + 1) == ">")?;
@@ -1148,6 +1181,27 @@ impl Index {
         self.declared_type(doc, arrow + 2, depth + 1)
     }
 
+    #[cfg(rv_scanner)]
+    pub fn type_path(&self, doc: &Document, end: usize) -> Option<TraitName> {
+        scanner::rv_editor_type_path(
+            end as u64, doc.namespace.clone(), |i| doc.word(i as usize).to_owned(),
+            |i| super::features::type_arguments_start(doc, i as usize).map(|n| n as u64),
+            |pos| scanner::rv_editor_method_owner(doc.definitions.len() as u64, pos, |i| {
+                let def = &doc.definitions[i as usize];
+                match &def.key {
+                    Key::Method(ns, owner, _) => Some((def.index as u64, ns.clone(), owner.clone())),
+                    _ => None,
+                }
+            }),
+            |i| {
+                let key @ Key::Item(..) = doc.key(i as usize)? else { return None };
+                let (file, item) = self.find(&key)?;
+                Some((file.namespace.clone(), item.name.clone(), item.kind as u64, item.public))
+            },
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn type_path(&self, doc: &Document, mut end: usize) -> Option<(String, String)> {
         if doc.word(end) == ">" {
             end = super::features::type_arguments_start(doc, end)?.checked_sub(1)?;
@@ -1308,6 +1362,41 @@ impl Index {
         self.trait_bounds(result).0
     }
 
+    #[cfg(rv_scanner)]
+    fn receiver(&self, doc: &Document, end: usize, depth: usize) -> Option<TraitName> {
+        scanner::rv_editor_receiver(
+            end as u64, depth as u64, doc.namespace.clone(),
+            |i| doc.word(i as usize).to_owned(),
+            |i| super::features::type_arguments_start(doc, i as usize).map(|n| n as u64),
+            |i| self.type_path(doc, i as usize),
+            |name| doc.imports.contains_key(&name),
+            |i, level| self.declared_type(doc, i as usize, level as usize),
+            |i, level| self.receiver(doc, i as usize, level as usize),
+            |module, owner, name, level| {
+                let key = self.method(module.clone(), owner.clone(), &name);
+                let (file, item) = self.find(&key)?;
+                scanner::rv_editor_method_return(
+                    module, owner, item.limit as u64,
+                    |i| file.word(i as usize).to_owned(),
+                    || self.return_type(file, item, level as usize),
+                )
+            },
+            |module, owner, name, level| {
+                let (file, field) = self.find(&Key::Field(module, owner, name))?;
+                self.type_before(file, field.index, level as usize)
+            },
+            |i| {
+                let binding = doc.binding_at(doc.word(i as usize), i as usize)?;
+                let local = binding.name == "self";
+                let owner = if local { binding.detail.split_whitespace().next().map(str::to_owned) } else { None };
+                Some((binding.index as u64, local, owner))
+            },
+            |i| doc.initializer_last(i as usize).map(|j| j as u64),
+            |i, level| self.type_before(doc, i as usize, level as usize),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     fn receiver(&self, doc: &Document, mut end: usize, depth: usize) -> Option<(String, String)> {
         if depth > 32 { return None; }
         if let Some(ty) = self.type_path(doc, end) { return Some(ty); }
@@ -1369,6 +1458,13 @@ impl Index {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn type_before(&self, doc: &Document, i: usize, depth: usize) -> Option<TraitName> {
+        let pos = scanner::rv_editor_type_before(i as u64, |n| doc.word(n as usize).to_owned())?;
+        self.declared_type(doc, pos as usize, depth)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn type_before(&self, doc: &Document, i: usize, depth: usize) -> Option<(String, String)> {
         let mut pos = i.checked_sub(1)?;
         if doc.word(pos) == ">" {

@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// An incomplete alias may lead back to itself. Apply the same depth
+// budget to calls, bindings and transitions between source files.
+fn editor_declared_name(int depth, text namespace, int at, fn(int) -> text word, fn(text) -> option<text> local)
+        -> option<(text,text)> {
+    if depth>32 { return none(); }
+    let name = word(at);
+    if word(at+1)=="." {
+        if let some(module) = local(name) { return some((module,word(at+2))); }
+    }
+    some((namespace,name))
+}
+
+// Look for '=' only inside the alias that was found. Resolve it in its
+// own document, which can import a different module under the same name.
+fn editor_declared_type((text,text) key, int depth, int kind, int first, int limit, fn(int) -> text word,
+                        fn(int,int) -> option<(text,text)> declared, fn(int) -> option<(text,text)> output)
+        -> option<(text,text)> {
+    match kind {
+        10 | 23 { some(key) }
+        26 {
+            for i in first..limit {
+                if word(i)=="=" { return declared(i+1,depth+1); }
+            }
+            none()
+        }
+        6 | 12 { output(depth+1) }
+        _ { none() }
+    }
+}
+
+// Use the last arrow in the signature. Earlier arrows can belong to
+// callback arguments. A method can refer to its declaring type by Self.
+fn editor_return_type(int depth, int first, int limit, fn(int) -> text word,
+                      fn() -> option<(text,text)> owner, fn(int,int) -> option<(text,text)> declared)
+        -> option<(text,text)> {
+    let mut i = limit;
+    while i>first {
+        i-=1;
+        if word(i)!="-" || word(i+1)!=">" { continue; }
+        if word(i+2)=="Self" {
+            if let some(item) = owner() { return some(item); }
+        }
+        return declared(i+2,depth+1);
+    }
+    none()
+}
+
+// An unfinished method body may not have a matching closing brace.
+fn editor_method_owner(int count, int end, fn(int) -> option<(int,text,text)> method)
+        -> option<(text,text)> {
+    let mut i = count;
+    while i>0 {
+        i-=1;
+        let some((at,ns,name)) = method(i) else { continue; };
+        if at<end { return some((ns,name)); }
+    }
+    none()
+}
+
+// A path to a private type is only visible inside its namespace.
+fn editor_type_path(int end, text namespace, fn(int) -> text word, fn(int) -> option<int> arguments,
+                    fn(int) -> option<(text,text)> owner,
+                    fn(int) -> option<(text,text,int,bool)> lookup) -> option<(text,text)> {
+    let mut at = end;
+    if word(at)==">" {
+        let start = arguments(at)?;
+        if start==0 { return none(); }
+        at=start-1;
+    }
+    if word(at)=="Self" { return owner(at); }
+    let (ns,name,kind,visible) = lookup(at)?;
+    if (kind==10 || kind==23) && (visible || ns==namespace) { return some((ns,name)); }
+    none()
+}
+
+// A field or parameter type can contain nested type arguments. They do
+// not require the double colon used in a call expression.
+fn editor_type_before(int index, fn(int) -> text word) -> option<int> {
+    if index==0 { return none(); }
+    let mut pos = index-1;
+    if word(pos)==">" {
+        let mut depth = 1;
+        while depth>0 {
+            if pos==0 { return none(); }
+            pos-=1;
+            match word(pos) {
+                ">" { depth+=1; }
+                "<" { depth-=1; }
+                _ {}
+            }
+        }
+        if pos==0 { return none(); }
+        pos-=1;
+    }
+    if pos>=2 && word(pos-1)=="." { pos-=2; }
+    some(pos)
+}
+
+// Locate the callee before a balanced argument list, preserving the
+// distinction between fields and method calls.
+fn editor_receiver_end(int index, fn(int) -> text word, fn(int) -> option<int> arguments) -> option<(int,bool)> {
+    if word(index)!=")" { return some((index,false)); }
+    let mut end = index;
+    let mut level = 1;
+    while level>0 {
+        if end==0 { return none(); }
+        end-=1;
+        match word(end) {
+            ")" { level+=1; }
+            "(" { level-=1; }
+            _ {}
+        }
+    }
+    if end==0 { return none(); }
+    end-=1;
+    if word(end)==">" {
+        let start = arguments(end)?;
+        if start==0 { return none(); }
+        end=start-1;
+    }
+    some((end,true))
+}
+
+// Prefer the result of a completed method chain over its initial value.
+// Do not follow a partial initializer past the current use of a binding.
+fn editor_binding_type(int at, int end, int depth, fn(int) -> text word,
+                       fn(int) -> option<int> last, fn(int,int) -> option<(text,text)> declared,
+                       fn(int,int) -> option<(text,text)> receiver, fn(int,int) -> option<(text,text)> before)
+        -> option<(text,text)> {
+    if word(at+1)==":" { return declared(at+2,depth); }
+    if word(at+1)=="=" && at>0 && (word(at-1)=="let" || word(at-1)=="mut") {
+        let start = at+2;
+        if let some(i) = last(at) {
+            if i>=start && i<end && (word(i)==")" || (i>start && word(i-1)==".")) {
+                return receiver(i,depth+1);
+            }
+        }
+        if let some(item) = declared(start,depth) { return some(item); }
+        return receiver(start,depth+1);
+    }
+    before(at,depth)
+}
+
+// A trait's Self result follows its concrete receiver.
+fn editor_method_return(text namespace, text owner, int limit, fn(int) -> text word,
+                        fn() -> option<(text,text)> output) -> option<(text,text)> {
+    if limit>0 && word(limit-1)=="Self" { return some((namespace,owner)); }
+    output()
+}
+
+// Imports, fields and method calls can all use a dot. Check imported
+// modules before asking for a receiver to the left of the dot.
+fn editor_receiver(int index, int depth, text namespace, fn(int) -> text word,
+                   fn(int) -> option<int> arguments, fn(int) -> option<(text,text)> direct, fn(text) -> bool imported,
+                   fn(int,int) -> option<(text,text)> declared, fn(int,int) -> option<(text,text)> receiver,
+                   fn(text,text,text,int) -> option<(text,text)> method,
+                   fn(text,text,text,int) -> option<(text,text)> field,
+                   fn(int) -> option<(int,bool,option<text>)> binding,
+                   fn(int) -> option<int> last, fn(int,int) -> option<(text,text)> before)
+        -> option<(text,text)> {
+    if depth>32 { return none(); }
+    if let some(item) = direct(index) { return some(item); }
+    let (end,call) = editor_receiver_end(index,word,arguments)?;
+    if end>=2 && word(end-1)=="." {
+        if imported(word(end-2)) { return declared(end-2,if call { depth } else { depth+1 }); }
+        let (ns,owner) = receiver(end-2,depth+1)?;
+        if call { return method(ns,owner,word(end),depth); }
+        return field(ns,owner,word(end),depth+1);
+    }
+    let some((at,local,owner)) = binding(end) else { return declared(end,depth); };
+    if local { return some((namespace,owner?)); }
+    editor_binding_type(at,end,depth,word,last,declared,receiver,before)
+}

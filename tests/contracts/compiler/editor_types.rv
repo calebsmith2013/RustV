@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_declared_types() -> result<unit> {
+    trials(|n| {
+        let ns = "local"+int_text(n);
+        let words = ["alias",".","A","=","B","-",">","-",">","Self","-",">","int"];
+        let word = |i| if i<list_len(words) { words[i] } else { "" };
+        let alias = |name| if name=="alias" { some("unit") } else { none() };
+        let key = ("unit","A");
+        test.equal(editor_declared_name(32,ns,0,word,alias),some(key));
+        test.equal(editor_declared_name(0,ns,0,word,|s| none()),some((ns,"alias")));
+        test.equal(editor_declared_name(0,ns,4,word,alias),some((ns,"B")));
+        test.equal(is_none(editor_declared_name(33,ns,0,word,alias)),true);
+        let declared = |i,level| some((word(i),int_text(level)));
+        let result_of = |level| some(("result",int_text(level)));
+        let kind = |k,limit| editor_declared_type(key,5,k,2,limit,word,declared,result_of);
+        test.equal(kind(10,4),some(key));
+        test.equal(kind(23,4),some(key));
+        test.equal(kind(26,4),some(("B","6")));
+        test.equal(is_none(kind(26,3)),true);
+        test.equal(kind(6,6),some(("result","6")));
+        test.equal(kind(12,6),some(("result","6")));
+        test.equal(is_none(kind(13,6)),true);
+        let returns = |start,limit,method| editor_return_type(7,start,limit,word,|| method,declared);
+        test.equal(returns(4,10,some(key)),some(key));
+        test.equal(returns(4,10,none()),some(("Self","8")));
+        test.equal(returns(4,13,some(key)),some(("int","8")));
+        test.equal(is_none(returns(0,4,some(key))),true);
+        ok(())
+    })
+}
+
+fn test_editor_type_paths() -> result<unit> {
+    trials(|n| {
+        let ns = "m"+int_text(n);
+        let method = |i| if i==1 { none::<(int,text,text)>() } else { some((i+1,ns,int_text(i))) };
+        test.equal(editor_method_owner(3,3,method),some((ns,"0")));
+        test.equal(is_none(editor_method_owner(3,1,method)),true);
+        let words = ["m",".","A","<","B","<","C",">",">","Self","A",":",":","<","int",">"];
+        let word = |i| if i<list_len(words) { words[i] } else { "" };
+        let lookup = |i| some((ns,word(i),23,false));
+        let owner = |i| some(("root",int_text(i)));
+        test.equal(is_none(editor_type_path(15,ns,word,|i| some(0),owner,lookup)),true);
+        test.equal(editor_type_path(15,ns,word,|i| editor_arguments(i,word),owner,lookup),some((ns,"A")));
+        test.equal(editor_type_path(9,ns,word,|i| editor_arguments(i,word),owner,lookup),some(("root","9")));
+        test.equal(is_none(editor_type_path(8,ns,word,|i| editor_arguments(i,word),owner,lookup)),true);
+        test.equal(is_none(editor_type_path(2,"outside",word,|i| editor_arguments(i,word),owner,lookup)),true);
+        test.equal(is_none(editor_type_path(2,ns,word,|i| editor_arguments(i,word),owner,|i| none())),true);
+        test.equal(is_none(editor_type_path(2,ns,word,|i| editor_arguments(i,word),owner,|i| some((ns,"x",11,true)))),true);
+        test.equal(editor_type_path(2,"other",word,|i| editor_arguments(i,word),owner,|i| some((ns,"Enum",10,true))),some((ns,"Enum")));
+        test.equal(editor_type_before(9,word),some(0));
+        test.equal(editor_type_before(3,word),some(0));
+        test.equal(editor_type_before(11,word),some(10));
+        test.equal(editor_type_before(0,word),none::<int>());
+        test.equal(editor_type_before(2,|i| if i==0 { "<" } else { ">" }),none::<int>());
+        test.equal(editor_type_before(3,|i| ">"),none::<int>());
+        ok(())
+    })
+}
+
+fn test_editor_binding_types() -> result<unit> {
+    trials(|n| {
+        let ns = "m"+int_text(n);
+        let words = ["let","x","=","foo",":",":","<","T",">","(","(",")",")",".","key",
+                     "x",":","A","mut","y","=","x","Self"];
+        let word = |i| if i<list_len(words) { words[i] } else { "" };
+        test.equal(editor_receiver_end(12,word,|i| editor_arguments(i,word)),some((3,true)));
+        test.equal(editor_receiver_end(1,word,|i| editor_arguments(i,word)),some((1,false)));
+        test.equal(editor_receiver_end(0,|i| ")",|i| none()),none::<(int,bool)>());
+        let bad = |i| if i==0 { ">" } else if i==1 { "(" } else { ")" };
+        test.equal(is_none(editor_receiver_end(2,bad,|i| none())),true);
+        test.equal(is_none(editor_receiver_end(2,bad,|i| some(0))),true);
+        test.equal(is_none(editor_receiver_end(1,|i| bad(i+1),|i| none())),true);
+        let declared = |i,depth| some((word(i),int_text(depth)));
+        let follow = |i,depth| some((int_text(i),int_text(depth)));
+        let before = |i,depth| some((ns,int_text(i)));
+        let pick = |i,last| editor_binding_type(i,23,4,word,|at| last,declared,follow,before);
+        test.equal(pick(1,some(12)),some(("12","5")));
+        test.equal(pick(1,some(14)),some(("14","5")));
+        test.equal(pick(1,some(5)),some(("foo","4")));
+        test.equal(pick(1,some(23)),some(("foo","4")));
+        test.equal(pick(1,some(1)),some(("foo","4")));
+        test.equal(pick(15,none()),some(("A","4")));
+        test.equal(pick(19,some(21)),some(("x","4")));
+        test.equal(pick(6,none()),some((ns,"6")));
+        test.equal(editor_binding_type(1,9,8,word,|at| none(),|i,d| none(),follow,before),some(("3","9")));
+        let out = || some(("fallback","ty"));
+        test.equal(editor_method_return(ns,"Type",23,word,out),some((ns,"Type")));
+        test.equal(editor_method_return(ns,"Type",0,word,out),out());
+        test.equal(editor_method_return(ns,"Type",1,word,out),out());
+        ok(())
+    })
+}
+
+fn test_editor_receiver() -> result<unit> {
+    trials(|n| {
+        let ns = "m"+int_text(n);
+        let words = ["obj",".","field","(",")","alias",".","build","(",")","value",":","A","self","self","other","direct","bad",".","field",")"];
+        let word = |i| if i<list_len(words) { words[i] } else { "" };
+        let binding = |i| if i==13 { some((i,true,some("Item"))) } else if i==14 {
+            some((i,true,none::<text>()))
+        } else if i==10 { some((i,false,none::<text>())) } else { none::<(int,bool,option<text>)>() };
+        let resolve = |at,level| editor_receiver(at,level,ns,word,|i| editor_arguments(i,word),
+            |i| if i==16 { some((ns,"direct")) } else { none() },|name| name=="alias",
+            |i,d| some((word(i),int_text(d))),|i,d| if i==0 { some(("pkg","Obj")) } else { none() },
+            |m,ty,name,d| some((m+"."+ty+"()",name+int_text(d))),
+            |m,ty,name,d| some((m+"."+ty,name+int_text(d))),binding,
+            |i| none(),|i,d| none());
+        test.equal(resolve(2,0),some(("pkg.Obj","field1")));
+        test.equal(resolve(4,2),some(("pkg.Obj()","field2")));
+        test.equal(resolve(7,1),some(("alias","2")));
+        test.equal(resolve(9,1),some(("alias","1")));
+        test.equal(resolve(10,0),some(("A","0")));
+        test.equal(resolve(13,0),some((ns,"Item")));
+        test.equal(resolve(15,5),some(("other","5")));
+        test.equal(resolve(16,32),some((ns,"direct")));
+        test.equal(is_none(resolve(16,33)),true);
+        test.equal(is_none(resolve(14,1)),true);
+        test.equal(is_none(resolve(19,1)),true);
+        test.equal(is_none(resolve(20,1)),true);
+        ok(())
+    })
+}
