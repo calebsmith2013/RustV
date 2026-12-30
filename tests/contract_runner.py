@@ -392,10 +392,11 @@ for name, path in contract_coverage.SYSTEM_ADAPTERS.items():
 assert outputs["rustv_std.rs"] == ["stdlib/lib.rv"]
 assert outputs["rustv_sdk.rs"] == ["stdlib/sdk.rv"]
 assert outputs["rustv_sqlite_build.rs"] == ["tools/sqlite_build.rv"]
-assert outputs["sqlite_build.rs"] == ["core/database/sqlite_build.rv"]
+assert outputs["sqlite_build.rs"] == ["core/system/native_tools.rv", "core/database/sqlite_build.rv"]
+assert outputs["native_archive.rs"] == ["tools/native_archive.rv"]
 assert outputs["host_git_system.rs"] == ["stdlib/modules/git/git_system.rv"]
 assert "host_git_system.rs" in contract_coverage.STANDALONE_OUTPUTS
-assert {"rustv_sqlite_build.rs", "sqlite_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert {"native_archive.rs", "rustv_sqlite_build.rs", "sqlite_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["http_component.rs"] == ["stdlib/http_component.rv"]
 assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]
 assert outputs["http_listener.rs"] == ["stdlib/modules/http/http_listener.rv"]
@@ -2157,7 +2158,7 @@ fn test_fixed() -> bool { "trials(" != "" }
     for path in rules:
         assert (frozen / path).read_bytes() == (ROOT / path).read_bytes()
     generator = [Path("bootstrap/native_builder.rs"),
-                 Path("bootstrap/native_build.rs"), Path("tools/sqlite_build.rv"),
+                 Path("bootstrap/native_build.rs"), Path("tools/sqlite_build.rv"), Path("tools/native_archive.rv"),
                  Path("stdlib/sqlite_driver/sqlite3.c.xz"),
                  *(p.relative_to(ROOT) for p in sorted((ROOT / "tools/native").glob("*.rv")))]
     assert Path("tools/native/lower.rv") in generator
@@ -2234,15 +2235,15 @@ fn test_fixed() -> bool { "trials(" != "" }
     original = sink.read_text(encoding="utf-8")
     sink.write_text(original.replace("RustV trials done", "RustV snapshot done"), encoding="utf-8")
     recorder = first / "build/runtime_contract_probes.rs"
-    adapter = first / "tools/sqlite_build.rv"
+    adapter = first / "tools/native_archive.rv"
     marker = "snapshot SQLite adapter"
     adapter.write_text(adapter.read_text().replace("unsupported MSVC target", marker))
-    sqlite = first / "build/rustv_sqlite_build.rs"
+    sqlite = first / "build/native_archive.rs"
     contract_coverage.emit_modules(first, [output, *streams, *codecs, *wrappers, blocks, recorder, sqlite],
                                    sites, native=True)
     assert marker in sqlite.read_text() and "contract_probes::" not in sqlite.read_text()
-    assert marker not in (frozen / "tools/sqlite_build.rv").read_text()
-    adapter.write_bytes((frozen / "tools/sqlite_build.rv").read_bytes())
+    assert marker not in (frozen / "tools/native_archive.rv").read_text()
+    adapter.write_bytes((frozen / "tools/native_archive.rv").read_bytes())
     assert (first / "build/native_builder.rs").is_file()
     assert (first / "build/rustv-native").is_file()
     assert "RustV snapshot done" in recorder.read_text(encoding="utf-8")
@@ -2333,7 +2334,8 @@ impl<T: Writer> Writer for Buffer<T> {
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
             assert bodies and bodies <= set(sources["missing"])
     recipe = {"core/database/sqlite_build.rv/" + name for name in (
-        "_sqlite_tool_keys", "_sqlite_engine_defines", "_sqlite_engine_options", "_sqlite_engine_outputs")}
+        "_sqlite_engine_defines", "_sqlite_engine_options", "_sqlite_engine_outputs")}
+    recipe.add("core/system/native_tools.rv/_native_tool_keys")
     assert recipe <= set(sources["missing"])
     trials = [dict(results=dict(build=dict(hits=sorted(recipe), inputs=1, trial_hits=sorted(recipe))))]
     attributed = contracts.source_coverage(extra_copy, trials, measured)

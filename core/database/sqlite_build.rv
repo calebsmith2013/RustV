@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// A target-specific tool wins over the global setting. The portable
-// builder supplies a separate compiler and archiver for each Zig target.
-fn _sqlite_tool_keys(text tool, text target, bool cross) -> list<text> {
-    let scope = if cross { "TARGET_" } else { "HOST_" };
-    [tool+"_"+target,tool+"_"+text_replace(target,"-","_"),scope+tool,tool]
-}
-
 // Keep the bundled engine's dialect and connection defaults stable.
 // In particular R-trees, FTS, column metadata and foreign keys are
 // visible to databases created by earlier SDKs.

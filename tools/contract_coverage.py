@@ -79,7 +79,7 @@ SYSTEM_ADAPTERS = {stem + ".rs": path.relative_to(ROOT).as_posix()
 # runtime exists. Exercise its branches as direct stdlib.sqlite source tests.
 # The shared Git declarations have executable startup code only for
 # the system provider. Measure that code in the system fixture.
-STANDALONE_OUTPUTS = {"host_git_system.rs", "sqlite_build.rs", "rustv_sqlite_build.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
+STANDALONE_OUTPUTS = {"host_git_system.rs", "sqlite_build.rs", "rustv_sqlite_build.rs", "native_archive.rs", *SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
 
 def worker_environment(parent, *, timed=False):
@@ -119,7 +119,7 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   "stdlib/parquet/", "stdlib/snap/", "stdlib/zstd/", "stdlib/sqlite_driver/",
                   "stdlib/runtime/", "stdlib/prelude/", "stdlib/lib.rv", "stdlib/sdk.rv",
                   "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
-                  "tools/sqlite_build.rv",
+                  "tools/sqlite_build.rv", "tools/native_archive.rv",
                   # The test targets live beside their library. Count only
                   # production inputs used by the portable SDK.
                   *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))

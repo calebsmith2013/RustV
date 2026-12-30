@@ -177,8 +177,8 @@ build/mount_table.rs: core/system/mount_table.rv build/rustv0 $(GENERATOR_RULES)
 build/pressure_scope.rs: core/system/pressure_scope.rv $(METRIC_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $< $(METRIC_SOURCES))
 
-build/sqlite_build.rs: core/database/sqlite_build.rv build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-sync --inline $<)
+build/sqlite_build.rs: core/system/native_tools.rv core/database/sqlite_build.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
 build/sqlite3.c: tools/sqlite_source.py tools/vendor_sdk.py stdlib/sqlite_driver/sqlite3.c.xz
 	python3 tools/sqlite_source.py
@@ -290,8 +290,9 @@ build/sqlite_binding.rs: stdlib/packages/sqlite/binding.rv
 build/rustv_sqlite.rs: stdlib/sqlite_driver/lib.rv
 build/sqlite_system.rs: stdlib/sqlite_driver/system.rv
 build/rustv_sqlite_build.rs: tools/sqlite_build.rv
+build/native_archive.rs: tools/native_archive.rv
 build/rustv_host_url.rs: stdlib/host_url/lib.rv
-PACKAGE_ADAPTERS += build/entry_stamp.rs build/read_prefix.rs build/sqlite_binding.rs build/rustv_sqlite.rs build/sqlite_system.rs build/rustv_sqlite_build.rs build/rustv_host_url.rs
+PACKAGE_ADAPTERS += build/entry_stamp.rs build/read_prefix.rs build/sqlite_binding.rs build/rustv_sqlite.rs build/sqlite_system.rs build/rustv_sqlite_build.rs build/rustv_host_url.rs build/native_archive.rs
 build/host_metrics_linux.rs: stdlib/packages/host_metrics/linux.rv
 build/host_metrics_macos.rs: stdlib/packages/host_metrics/macos.rv
 build/host_metrics_observed.rs: stdlib/packages/host_metrics/observed.rv

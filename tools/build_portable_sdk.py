@@ -443,7 +443,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
               ("decimal_parse", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
     sqlite_source.prepare(generated)
     translate("sqlite_policy", [core_source("sqlite_policy")], "emit-sync")
-    translate("sqlite_build", [core_source("sqlite_build")], "emit-sync", "--inline")
+    translate("sqlite_build", [core_source("native_tools"), core_source("sqlite_build")], "emit-sync", "--inline")
     translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
     for name, source in (("snap", "snap/lib"), ("snap_raw", "snap/raw"),

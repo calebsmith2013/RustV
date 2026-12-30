@@ -177,7 +177,7 @@ TARGET_SOURCES = {
     "stdlib.library_archive": ("library_archive",),
     # The engine recipe runs before the SDK exists. Its direct trials
     # exercise the same source as the native build adapter.
-    "stdlib.sqlite": ("sqlite_build",),
+    "stdlib.sqlite": ("native_tools", "sqlite_build"),
 }
 # Link pure sources for helpers which normally run behind platform
 # adapters or require very large files. Keep these out of the SDK tally.
@@ -413,6 +413,7 @@ def snapshot_files(root):
     # itself also invalidates reports with unchanged RustV probe names.
     yield root / "bootstrap/native_build.rs"
     yield root / "tools/sqlite_build.rv"
+    yield root / "tools/native_archive.rv"
     yield root / "stdlib/sqlite_driver/sqlite3.c.xz"
     yield from (root / "tests/contracts").rglob("*.rv")
     for name in contract_winhttp.ANDROID_JAVA:
