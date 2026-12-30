@@ -1,0 +1,31 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+mod adapter { include!("zmij.rs"); }
+
+// Read the RustV spelling back at the requested width. Compare bits to
+// distinguish both zeros. Nonfinite spellings are for diagnostics only.
+pub async fn rv_float_trial(int bits) -> result<(),text> {
+    let mut buffer = adapter::Buffer::new();
+    let single = f32::from_bits(bits as u32);
+    let double = f64::from_bits(bits);
+    if single.is_finite() {
+        let raw = buffer.format_finite(single);
+        assert_eq!(raw.parse::<f32>().unwrap().to_bits(),single.to_bits());
+    }
+    if double.is_finite() {
+        let raw = buffer.format_finite(double);
+        assert_eq!(raw.parse::<f64>().unwrap().to_bits(),double.to_bits());
+    }
+    for (value,want) in [(f64::NAN,"NaN"),(f64::INFINITY,"inf"),(f64::NEG_INFINITY,"-inf"),
+                         (-0.0,"-0.0"),(1e16,"1e+16"),(1e15,"1000000000000000.0"),
+                         (1e-5,"0.00001"),(1e-6,"1e-6"),(f64::from_bits(1),"5e-324"),
+                         (f64::MAX,"1.7976931348623157e+308")] {
+        assert_eq!(buffer.format(value),want);
+    }
+    for (value,want) in [(0.1f32,"0.1"),(1e12,"1000000000000.0"),(1e13,"1e+13"),
+                         (1e-6,"0.000001"),(1e-7,"1e-7"),(f32::from_bits(1),"1e-45"),
+                         (f32::MAX,"3.4028235e+38")] {
+        assert_eq!(buffer.format_finite(value),want);
+    }
+    ok(())
+}

@@ -188,6 +188,7 @@ PACKAGE_SUPPORT = {
     "once_cell": "stdlib/once_value/lib.rv",
     "itoa": "stdlib/integer_text/lib.rv",
     "memchr": "stdlib/byte_matches/lib.rv",
+    "zmij": "stdlib/float_text/lib.rv",
     "untrusted": "stdlib/byte_input/lib.rv",
     "aws-lc-sys": "stdlib/aws_lc_driver/lib.rv",
     "aws-lc-sys_build": "tools/aws_lc_build.rv",
@@ -203,7 +204,7 @@ DIRECT_FEATURES = (
     "--no-default-features", "--features",
     "rustv_std/standalone-runtime,rustv_modules/full,rustv_host_url/std",
 )
-SERDE_CRATES = frozenset(("serde", "serde_core", "serde_derive", "serde_json", "itoa", "memchr"))
+SERDE_CRATES = frozenset(("serde", "serde_core", "serde_derive", "serde_json", "itoa", "memchr", "zmij"))
 
 
 class HostLibraries:

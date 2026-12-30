@@ -1,0 +1,21 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    pub use rustv_float_text_device::rv_float_trial;
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_float_text()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_float_text");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_float_text");
+        std::process::ExitCode::SUCCESS
+    }))
+}

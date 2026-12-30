@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn float_trial(int bits) -> result<unit>;
+
+fn test_float_text() -> result<unit> {
+    trials(|n| {
+        test.equal(float_trial(n),ok(()));
+        test.equal(float_trial(draw(n,1)),ok(()));
+        test.equal(float_trial((n%2048)<<52),ok(()));
+        test.equal(float_trial(0xffffffffffffffff-n),ok(()));
+        ok(())
+    })
+}

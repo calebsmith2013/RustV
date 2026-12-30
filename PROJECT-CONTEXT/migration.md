@@ -70,6 +70,13 @@ delimiters, line positions and the optional web parser. Keep the
 locks still require the older archive. Do not replace their pins when
 updating the SDK.
 
+`core/csv/csv_float.rv` writes the same shortest round-tripping digits
+for JSON and CSV. Only JSON requests a plus sign for a positive exponent.
+`core/json/json_compact.rv` maps nonfinite values to null before calling
+the shared kernel. Diagnostics can still spell infinities and NaN.
+`stdlib/float_text/lib.rv` passes the original precision and bits through
+the optional `zmij` interface. The Gitbox export still pins the archive.
+
 ## Native TLS provider
 
 `stdlib/once_value/lib.rv` supplies the hosted `once_cell` interfaces

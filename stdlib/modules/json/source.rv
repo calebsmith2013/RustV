@@ -7,7 +7,7 @@ mod host {
 
     // Render the original single- or double-precision bit pattern as decimal.
     pub(super) fn rv_float_digits(int bits, bool single) -> text {
-        crate::csv_format::codec::rv__float(bits, single)
+        crate::csv_format::codec::rv__json_float(bits, single)
     }
 
     // Transfer the input string's bytes to shared scanner storage.

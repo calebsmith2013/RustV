@@ -4,7 +4,7 @@
 use std text as utf8;
 use std math;
 
-// Obtain the decimal digits for the selected floating-point bit width.
+// Obtain a decimal spelling with an explicit sign on each exponent.
 host fn float_digits(int bits, bool single) -> text;
 
 // Render finite floating-point bits with signed exponents and represent nonfinite values as
@@ -12,13 +12,7 @@ host fn float_digits(int bits, bool single) -> text;
 fn _number(int bits, bool single) -> text {
     let mask = if single { 0x7f800000 } else { 0x7ff0000000000000 };
     if (bits & mask) == mask { return "null"; }
-    let digits = float_digits(bits, single);
-    if let some(at) = utf8.find(digits, "e") {
-        if text_byte_at(digits, at + 1) != 45 {
-            return utf8.take_chars(digits, at + 1) + "+" + utf8.drop_chars(digits, at + 1);
-        }
-    }
-    digits
+    float_digits(bits, single)
 }
 
 enum _Compact {

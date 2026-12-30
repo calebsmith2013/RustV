@@ -206,6 +206,7 @@ with tempfile.TemporaryDirectory() as td:
     assert "memchr" not in resolved
     assert not any(p["name"] == "memchr" for p in vendor_sdk.packages(ROOT / "web/Cargo.lock"))
     assert not (ROOT / "stdlib/vendor/memchr-2.8.4.crate").exists()
+    assert "zmij" not in resolved
     assert "untrusted" not in resolved
     assert not list((ROOT / "stdlib/vendor").glob("untrusted-*.crate"))
     assert "rustls" in resolved and resolved.isdisjoint(verifier)

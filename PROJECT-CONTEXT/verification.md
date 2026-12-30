@@ -241,6 +241,10 @@ to compare forward and reverse positions, iterator offsets and counts
 on unaligned inputs. The browser's optional `combine` parser also uses
 the three-byte search.
 
+Run `python3 tools/contracts.py stdlib.float_text stdlib.state_files stdlib.json_serde stdlib.csv_records --stage 2 --sdk-coverage`
+to check exponent boundaries, signed zeros, precision and nonfinite
+values. `make check-serde-sdk` exercises external callers and raw values.
+
 Run `make check-standalone-sdk` for native commands with no third-party
 runtime crates. `tests/sdk/standalone.py` starts with just the compiler,
 its two manifests and the four base libraries from `mk/standalone.mk`.

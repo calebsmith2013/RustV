@@ -20,6 +20,7 @@ for entry in FILES:
 assert not list((SDK / "stdlib-deps").glob("*serde*"))
 assert not list((SDK / "stdlib-deps").glob("libitoa*"))
 assert not list((SDK / "stdlib-deps").glob("libmemchr*"))
+assert not list((SDK / "stdlib-deps").glob("libzmij*"))
 assert not any(entry.startswith("stdlib-deps/") and "tokio" in entry for entry in FILES)
 assert any("libgitbox_storage.rlib" in entry for entry in FILES)
 assert any(Path(entry).name == "librustv_git.rlib" for entry in FILES)

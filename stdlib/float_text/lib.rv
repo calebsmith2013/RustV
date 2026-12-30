@@ -1,0 +1,41 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the bit pattern intact until the RustV decimal kernel selects
+// and rounds digits. The host only owns the returned UTF-8 string.
+#[allow(unused, nonstandard_style)]
+mod decimal {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/float_digits.rs"));
+}
+
+#[derive(Clone, Default)]
+pub struct Buffer(String);
+
+impl Buffer {
+    // No allocation until the first write.
+    pub fn new() -> Self { Self::default() }
+
+    // Error messages may also include NaN or either infinity.
+    pub fn format<F: Float>(&mut self, F value) -> &str {
+        let (bits,single) = value.parts();
+        self.0 = decimal::rv__json_float(bits,single);
+        &self.0
+    }
+
+    // Serde has already checked finiteness before writing a JSON number.
+    pub fn format_finite<F: Float>(&mut self, F value) -> &str { self.format(value) }
+}
+
+pub trait Float: Copy {
+    // Pair raw bits with their original precision.
+    fn parts(self) -> (int,bool);
+}
+
+impl Float for f32 {
+    // Zero-extend single-precision bits without promoting the value.
+    fn parts(self) -> (int,bool) { (self.to_bits() as int,true) }
+}
+
+impl Float for f64 {
+    // Preserve both the sign bit and all 52 fraction bits.
+    fn parts(self) -> (int,bool) { (self.to_bits(),false) }
+}

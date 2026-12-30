@@ -47,6 +47,7 @@ SYSTEM_GIT = "stdlib.git_system"
 SYSTEM_SQLITE = "stdlib.sqlite_system"
 AWS_LC = "stdlib.aws_lc"
 BYTE_INPUT = "stdlib.byte_input"
+FLOAT_TEXT = "stdlib.float_text"
 BYTE_MATCHES = "stdlib.byte_matches"
 INTEGER_TEXT = "stdlib.integer_text"
 ONCE_VALUE = "stdlib.once_value"
@@ -63,6 +64,11 @@ JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/js
              "text/decimal_parse", "json/json_numbers", "json/json_parse", "json/json_typed",
              "json/json_access", "json/json_compact", "json/json_binding", "json/json_groups")
 JSON_DECIMAL = ("text/decimal_parse", "text/decimal_shortest", "csv/csv_float")
+RECORD_FORMATS = {
+    INTEGER_TEXT: ("integer_digits.rs", ("json/integer_digits",)),
+    BYTE_MATCHES: ("matching_bytes.rs", ("bytes/byte_search", "bytes/matching_bytes")),
+    FLOAT_TEXT: ("float_digits.rs", JSON_DECIMAL),
+}
 JSON_ENCODER = ("json/json", "runtime/record_values", "runtime/record_adapter", "json/json_encode")
 JSON_SUPPORT = {
     "json_source_host.rs": "stdlib/modules/json/source.rv",
@@ -101,6 +107,7 @@ DEVICES = {
     PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     AWS_LC: "aws_lc_device",
     BYTE_INPUT: "byte_input_device",
+    FLOAT_TEXT: "float_text_device",
     BYTE_MATCHES: "byte_matches_device",
     INTEGER_TEXT: "integer_text_device",
     ONCE_VALUE: "once_value_device",
@@ -151,6 +158,7 @@ HOST = {
     SYSTEM_SQLITE: "tests/contracts/sqlite_system_fixture.rv",
     AWS_LC: "tests/contracts/aws_lc_fixture.rv",
     BYTE_INPUT: "tests/contracts/byte_input_fixture.rv",
+    FLOAT_TEXT: "tests/contracts/float_text_fixture.rv",
     BYTE_MATCHES: "tests/contracts/byte_matches_fixture.rv",
     INTEGER_TEXT: "tests/contracts/integer_text_fixture.rv",
     ONCE_VALUE: "tests/contracts/once_value_fixture.rv",
@@ -264,6 +272,7 @@ SOURCES = {
     SYSTEM_SQLITE: {"sqlite_system.rs": "stdlib/sqlite_driver/system.rv"},
     AWS_LC: {"aws_lc_driver.rs": "stdlib/aws_lc_driver/lib.rv"},
     BYTE_INPUT: {"untrusted.rs": "stdlib/byte_input/lib.rv"},
+    FLOAT_TEXT: {"zmij.rs": "stdlib/float_text/lib.rv"},
     BYTE_MATCHES: {"memchr.rs": "stdlib/byte_matches/lib.rv"},
     INTEGER_TEXT: {"itoa.rs": "stdlib/integer_text/lib.rv"},
     ONCE_VALUE: {"once_cell.rs": "stdlib/once_value/lib.rv"},
@@ -349,10 +358,8 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
-        if name == BYTE_MATCHES:
-            paths.update(("core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv"))
-        if name == INTEGER_TEXT:
-            paths.add("core/json/integer_digits.rv")
+        if name in RECORD_FORMATS:
+            paths.update(f"core/{stem}.rv" for stem in RECORD_FORMATS[name][1])
         if name == PKI:
             paths.update(("core/net/pki_names.rv", "core/net/pki_pem.rv", "core/url/url_address.rv"))
         if name == WIN_HOST:
@@ -393,8 +400,9 @@ def files(name):
     if name in (JSON_DIRECT, JSON_SERDE):
         kernels = {f"core/{stem}.rv" for stem in (*JSON_SCAN, *JSON_DECIMAL, *JSON_ENCODER)}
         if name == JSON_SERDE:
-            kernels.update((*SOURCES[INTEGER_TEXT].values(), "core/json/integer_digits.rv"))
-            kernels.update((*SOURCES[BYTE_MATCHES].values(), "core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv"))
+            for adapter, (_, parts) in RECORD_FORMATS.items():
+                kernels.update(SOURCES[adapter].values())
+                kernels.update(f"core/{stem}.rv" for stem in parts)
         return {HOST[name], JSON_API, *SOURCES[name].values(), *JSON_SUPPORT.values(), *kernels}
     if name == CODECS:
         kernels = {f"core/compression/{stem}.rv" for group in contract_coverage.CODEC_MODULES.values()
@@ -554,19 +562,15 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/input_cursor.rv", "-o", "input_cursor.rs")
     build_records = name == JSON_SERDE and not dependency(sdk, "serde_json")
-    if name == INTEGER_TEXT or build_records:
-        # The direct SDK has no Serde libraries. Cargo builds its test
-        # dependencies against the same frozen sources as the fixture.
-        child["RUSTV_CORE_DIR"] = str(work)
-        run(driver, "emit-sync", "--inline", root / "core/json/integer_digits.rv", "-o", "integer_digits.rs")
-        if name == JSON_SERDE:
-            (work / "itoa.rs").write_text(lower(SOURCES[INTEGER_TEXT]["itoa.rs"]), encoding="utf-8")
-    if name == BYTE_MATCHES or build_records:
-        child["RUSTV_CORE_DIR"] = str(work)
-        run(driver, "emit-sync", "--inline", root / "core/bytes/byte_search.rv",
-            root / "core/bytes/matching_bytes.rv", "-o", "matching_bytes.rs")
-        if name == JSON_SERDE:
-            (work / "memchr.rs").write_text(lower(SOURCES[BYTE_MATCHES]["memchr.rs"]), encoding="utf-8")
+    # Direct kits omit Serde. Build its test-only dependencies against the
+    # same frozen sources used to exercise each adapter independently.
+    for adapter, (kernel, parts) in RECORD_FORMATS.items():
+        if name == adapter or build_records:
+            child["RUSTV_CORE_DIR"] = str(work)
+            run(driver, "emit-sync", "--inline", *(root / f"core/{stem}.rv" for stem in parts), "-o", kernel)
+            if build_records:
+                for target, path in SOURCES[adapter].items():
+                    (work / target).write_text(lower(path), encoding="utf-8")
     if name == PKI:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/net/pki_names.rv",
@@ -678,7 +682,10 @@ def build(work, root, driver, suite, timeout, env, measured):
         def kernels(parts):
             return (root / f"core/{stem}.rv" for stem in parts)
 
-        run(driver, "emit-sync", "--inline", *kernels(JSON_DECIMAL), "-o", "csv.rs")
+        if build_records:
+            (work / "csv.rs").write_bytes((work / "float_digits.rs").read_bytes())
+        else:
+            run(driver, "emit-sync", "--inline", *kernels(JSON_DECIMAL), "-o", "csv.rs")
         run(driver, "emit-module", *kernels(JSON_ENCODER), "-o", "json.rs")
         run(driver, "emit-sync", *kernels(JSON_SCAN), "-o", "json_scan.rs")
         for file, source in JSON_SUPPORT.items():

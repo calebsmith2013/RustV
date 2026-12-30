@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Typed CSV keeps the original precision, the .0 suffix for small
+// Typed CSV and JSON keep the original precision, the .0 suffix for small
 // integers and distinct exponent thresholds for singles and doubles.
 use std text as utf8;
 
-// Format decimal digits and exponent in the CSV floating-point spelling.
-fn _spell(int value, int zeros, int scale, bool small) -> text {
+// JSON requires a sign on positive exponents. CSV omits the plus sign.
+fn _spell(int value, int zeros, int scale, bool small, bool plus) -> text {
     if value == 0 { return "0.0"; }
     let digits = int_text(value);
     let n = utf8.byte_len(digits);
@@ -21,10 +21,17 @@ fn _spell(int value, int zeros, int scale, bool small) -> text {
     }
     let head = if n == 1 { digits } else { utf8.take_chars(digits, 1) + "." + utf8.drop_chars(digits, 1) };
     if scale >= end { return head + "e-" + int_text(scale - end + 1); }
-    head + "e" + int_text(end - scale - 1)
+    let exponent = if plus { "e+" } else { "e" };
+    head + exponent + int_text(end - scale - 1)
 }
 
 // Convert a floating-point bit pattern to its shortest round-trippable CSV representation.
 fn _float(int bits, bool small) -> text {
-    _shortest(bits, small, false, |value, zeros, scale| _spell(value, zeros, scale, small))
+    _shortest(bits, small, false, |value, zeros, scale| _spell(value, zeros, scale, small, false))
+}
+
+// Preserve the input precision for JSON, including signed zero. The
+// writer chooses null for nonfinite values before calling this helper.
+fn _json_float(int bits, bool small) -> text {
+    _shortest(bits, small, false, |value, zeros, scale| _spell(value, zeros, scale, small, true))
 }

@@ -167,8 +167,31 @@ fn test_timer_json_refusals() -> result<unit> {
     })
 }
 
-// Match the snapshot writer's call to the RustV CSV formatter.
-fn float_digits(int bits, bool single) -> text { _float(bits,single) }
+// Use the same exponent policy as the snapshot writer.
+fn float_digits(int bits, bool single) -> text { _json_float(bits,single) }
+
+// Snapshot writers and Serde share signed JSON exponents. CSV keeps
+// its own exponent spelling and numeric inputs retain their precision.
+fn test_json_decimal_notation() -> result<unit> {
+    trials(|n| {
+        let raw = draw(n,0);
+        let single = n%2==0;
+        let bits = if single { raw & 0xffffffff } else { raw };
+        let digits = _float(bits,single);
+        let mut expected = digits;
+        if let some(at) = text.find(digits,"e") {
+            if text_byte_at(digits,at+1)!=45 {
+                expected = text.take_chars(digits,at+1)+"+"+text.drop_chars(digits,at+1);
+            }
+        }
+        test.equal(_json_float(bits,single),expected);
+        test.equal(_number(0x7f800000,true),"null");
+        test.equal(_number(0xfff8000000000000,false),"null");
+        test.equal(_number(0x4341c37937e08000,false),"1e+16");
+        test.equal(_float(0x4341c37937e08000,false),"1e16");
+        ok(())
+    })
+}
 
 // Label the bytes while constructing tokens. Delimiters and closing
 // quotes end tokens. A slash run of odd length escapes the next byte.

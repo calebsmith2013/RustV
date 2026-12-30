@@ -220,6 +220,13 @@ def source_inputs():
             if name == "memchr":
                 assert options == ("project", "lower")
                 assert sources == [ROOT / "stdlib/byte_matches/lib.rv"]
+            if name == "float_digits":
+                assert options == ("emit-sync", "--inline")
+                assert sources == [ROOT / "core/text/decimal_parse.rv", ROOT / "core/text/decimal_shortest.rv",
+                                   ROOT / "core/csv/csv_float.rv"]
+            if name == "zmij":
+                assert options == ("project", "lower")
+                assert sources == [ROOT / "stdlib/float_text/lib.rv"]
             if name == "input_cursor":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/bytes/input_cursor.rv"]

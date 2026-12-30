@@ -205,6 +205,9 @@ for suite_name, required in {
     "stdlib.host_url": {"tests/contracts/url_fixture.rv", "stdlib/host_url/lib.rv"},
     "stdlib.byte_input": {"tests/contracts/byte_input_fixture.rv", "tests/contracts/byte_input_device.rv",
                           "stdlib/byte_input/lib.rv", "core/bytes/input_cursor.rv"},
+    "stdlib.float_text": {"tests/contracts/float_text_fixture.rv", "tests/contracts/float_text_device.rv",
+                          "stdlib/float_text/lib.rv", "core/csv/csv_float.rv",
+                          "core/text/decimal_parse.rv", "core/text/decimal_shortest.rv"},
     "stdlib.byte_matches": {"tests/contracts/byte_matches_fixture.rv", "tests/contracts/byte_matches_device.rv",
                             "stdlib/byte_matches/lib.rv", "core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv"},
     "stdlib.integer_text": {"tests/contracts/integer_text_fixture.rv", "tests/contracts/integer_text_device.rv",
@@ -296,6 +299,7 @@ for suite_name, required in {
         "stdlib/modules/json/record_pages.rv", "stdlib/modules/json/api.rv", "stdlib/modules/json/value.rv",
     },
     "stdlib.json_serde": {
+        "stdlib/float_text/lib.rv", "core/csv/csv_float.rv",
         "stdlib/byte_matches/lib.rv", "core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv",
         "stdlib/integer_text/lib.rv", "core/json/integer_digits.rv",
         "tests/contracts/serde_fixture.rv", "core/json/json_encode.rv", "core/json/json_binding.rv",
@@ -424,6 +428,10 @@ assert outputs["aws_lc_errors.rs"] == ["core/system/aws_lc_errors.rv"]
 assert outputs["input_cursor.rs"] == ["core/bytes/input_cursor.rv"]
 assert outputs["untrusted.rs"] == ["stdlib/byte_input/lib.rv"]
 assert {"input_cursor.rs", "untrusted.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert outputs["float_digits.rs"] == ["core/text/decimal_parse.rv", "core/text/decimal_shortest.rv",
+                                       "core/csv/csv_float.rv"]
+assert outputs["zmij.rs"] == ["stdlib/float_text/lib.rv"]
+assert {"float_digits.rs", "zmij.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["matching_bytes.rs"] == ["core/bytes/byte_search.rv", "core/bytes/matching_bytes.rv"]
 assert outputs["memchr.rs"] == ["stdlib/byte_matches/lib.rv"]
 assert {"matching_bytes.rs", "memchr.rs"} <= contract_coverage.STANDALONE_OUTPUTS
@@ -2399,6 +2407,7 @@ impl<T: Writer> Writer for Buffer<T> {
     for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.aws_lc", "stdlib.byte_input",
                   "stdlib.pki_types", "stdlib.secret_memory", "stdlib.tls_compare",
                   "stdlib.once_value", "stdlib.integer_text", "stdlib.byte_matches",
+                  "stdlib.float_text",
                   "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
