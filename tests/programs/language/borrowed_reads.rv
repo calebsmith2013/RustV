@@ -17,6 +17,8 @@ fn main() -> result<unit> {
     let page = Page(b"a  b", ["red", "blue"], table, set_from(["blue", "red"]));
     let at = 0;
     if byte_at(page.data, at) != 97 || byte_at(page.data, at + 1) != 32 ||
+       byte_at(page.data, 4) != 256 || byte_at(page.data, 4294967296) != 256 ||
+       whitespace_width(page.data, 4) != 0 || whitespace_width(page.data, 4294967297) != 0 ||
        whitespace_width(page.data, 1) != 1 || byte_at(page.data, 18446744073709551615) != 256 {
         return err("byte lookup");
     }

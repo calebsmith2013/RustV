@@ -73,10 +73,9 @@ impl RvRead {
 
     #[inline]
     fn byte_at(data: &[u8], index: u64) -> u64 {
-        usize::try_from(index)
-            .ok()
-            .and_then(|i| data.get(i))
-            .map_or(256, |b| u64::from(*b))
+        // Compare at the language's full width before narrowing for wasm32.
+        if index >= data.len() as u64 { return 256; }
+        u64::from(data[index as usize])
     }
 }
 
@@ -237,10 +236,9 @@ pub async fn rv_whitespace_width(data: Arc<[u8]>, index: u64) -> u64 {
 impl RvRead {
     #[inline]
     pub fn rv_whitespace_width(data: &Arc<[u8]>, index: u64) -> u64 {
-        let Some(rest) = usize::try_from(index).ok().and_then(|i| data.get(i..)) else {
-            return 0;
-        };
-        let Some(&first) = rest.first() else { return 0 };
+        if index >= data.len() as u64 { return 0; }
+        let rest = &data[index as usize..];
+        let first = rest[0];
         if first < 128 {
             return u64::from(char::from(first).is_whitespace());
         }
