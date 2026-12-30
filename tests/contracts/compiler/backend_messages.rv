@@ -158,6 +158,33 @@ fn test_backend_report() -> result<unit> {
             test.equal(backend_report(plain,"",locate),ok("src:"+int_text(n)+": error: oops\nline"));
         }
         let bound = "{\"message\":\"required by a bound in `rv_f`\"}";
+        // A decoded wire object can still omit required properties or
+        // supply the wrong kind. Keep the original printable diagnostic.
+        let positions="\"spans\":["+main_site+"]";
+        let header=positions+",\"level\":\"error\"";
+        let message=header+",\"message\":\"detail\"";
+        let invalid=[("\"other\":0","missing spans"),("\"spans\":false","expected JSON array"),
+                     ("\"spans\":[]","no primary RustV span"),(positions,"missing level"),
+                     (positions+",\"level\":null","expected JSON string"),(header,"missing message"),
+                     (header+",\"message\":[]","expected JSON string"),(message,"missing children"),
+                     (message+",\"children\":0","expected JSON array")];
+        let original="backend "+int_text(n);
+        let feedback=BackendFeedback(false,none());
+        for (fields,why) in invalid {
+            let row=decode("{"+fields+",\"rendered\":\""+original+"\"}")?;
+            let result=backend_report(row,"",locate);
+            test.equal(result,err(why));
+            let (_,rendered)=backend_output(feedback,row,result);
+            test.equal(rendered,some(original));
+        }
+        for field in ["\"message\":\"function defined here\"","\"level\":\"help\""] {
+            for (tail,why) in [("","missing spans"),(",\"spans\":null","expected JSON array")] {
+                let child="{"+field+tail+"}";
+                test.equal(backend_notes(decode(child)?,"","","",locate),err(why));
+                let row=decode(report(simple,"","detail",child))?;
+                test.equal(backend_report(row,"",locate),err(why));
+            }
+        }
         let constrained = decode(report(simple,code("E0277"),"RvAdd",names+","+bound))?;
         test.equal(backend_report(constrained,"",locate),ok("src:"+int_text(n)+
             ": error[E0277]: the `add` bound requires text or numbers\nline\n  = available fields include `x`"));
