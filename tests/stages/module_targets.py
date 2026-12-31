@@ -63,15 +63,16 @@ def sources(name):
             yield ROOT / "compiler" / (stem + ".rv")
 
 
-# Fail on new companion files even if they only repeat existing imports.
+# Check module ownership and order, including repeated inputs shared by
+# two modules. A global set of files would miss swaps and duplicates.
 registry = (ROOT / "bootstrap/synchronous.rs").read_text(encoding="utf-8")
-registry_body = registry.split("fn compile_imports(", 1)[1].split("\n}\n", 1)[0]
-included = set(re.findall(r'include_str!\("\.\./((?:core|compiler)/(?:\w+/)*\w+\.rv)"\)', registry_body))
-companions = {CORE[stem].relative_to(ROOT).as_posix() for group in PARTS.values() for stem in group}
-companions.update(f"compiler/{stem}.rv" for stem in LEXER)
-assert included == companions, included ^ companions
-
-
+table = registry.split("companion_sources! {", 1)[1].split("\n}", 1)[0]
+entries = re.findall(r'"(\w+)"\s*=>\s*\[([^\]]*)\]', table)
+assert Counter(name for name, _ in entries) == Counter([*PARTS, "source"])
+for module, values in entries:
+    actual = re.findall(r'"([^"]+)"', values)
+    expected = [path.relative_to(ROOT).as_posix() for path in list(sources(module))[1:]]
+    assert actual == expected, (module, actual, expected)
 def dependencies(name):
     # Independent check from the RustV imports, including aliases and
     # the stats module's self-import for its host functions.

@@ -33,3 +33,25 @@ fn embedded_imports(mut list<text> pending, fn(text) -> list<text> dependencies)
     }
     imports
 }
+
+// Build from source in registry order. An import discovered later in a
+// pass can run immediately if its slot is still ahead, otherwise on the
+// next pass. Host-only names stay visible even without a source slot.
+fn embedded_build(list<text> registry, list<text> roots,
+                  mut fn(int) -> result<list<text>> compile) -> result<list<text>> {
+    let mut needed = set<text>();
+    let mut built = set<text>();
+    for root in roots { set_insert(needed,root); }
+    loop {
+        let before = set_len(needed);
+        let mut i = 0;
+        for name in registry {
+            if set_contains(needed,name) && set_insert(built,name) {
+                let imports = compile(i)?;
+                for dependency in imports { set_insert(needed,dependency); }
+            }
+            i+=1;
+        }
+        if set_len(needed)==before { return ok(set_values(needed)); }
+    }
+}

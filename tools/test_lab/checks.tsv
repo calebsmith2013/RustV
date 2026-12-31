@@ -288,6 +288,7 @@ Integrity	compiler.reads	test_compiler_comparison_bounds	compiler.read_compariso
 Integrity	compiler.dispatch	test_capability_inventory	compiler.capability_index compiler.capability_entry compiler.capability_rule compiler.capability_lookup compiler.capability_package	Read a sorted target table, validate rows and check standalone and portable archives
 Input	compiler.dispatch	test_capability_queries	compiler.capability_issue compiler.capability_check compiler.capability_report compiler.capability_labels	Compare exact queries with full profiles and share installed command rules with diagnostics
 Input	compiler.dispatch	test_command_capabilities	compiler.command_access compiler.target_problem	Check provider-dependent calls, missing modules, engine and package availability against the command SDK
+Integrity	compiler.dispatch	test_compiler_embedded_build	compiler.embedded_build	Build embedded modules once in registry passes and stop at the first failed import
 Integrity	compiler.dispatch	test_compiler_embedded_imports	compiler.embedded_imports	Resolve overlapping imports and cycles once per reachable module.
 Integrity	compiler.dispatch	test_native_host_libraries	compiler.native_artifact compiler.host_libraries	Validate complete artifact names and each explicit native record profile before linking
 Input	stdlib.bytes	test_mutated_utf8	bytes.valid_utf8 bytes.plain_utf8 bytes.utf8_lossy	Check scalar boundaries, invalid prefixes and the exact number of replacements after byte mutations

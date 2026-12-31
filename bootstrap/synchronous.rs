@@ -472,189 +472,157 @@ embedded_modules! {
     "url" => "pub type Ip = rv_Ip;\npub type Network = rv_Network;\n",
 }
 
-// A RustV library can import other libraries. Follow their declarations
-// until no import is new. Compile each module once, including self-imports
-// for host functions. Emit by registry order, never by hash iteration.
+// Keep each diagnostic path and its compile-time include together.
+// The order here is part of the generated SDK image.
+macro_rules! companion_sources {
+    ($($module:literal => [$($path:literal),+ $(,)?]),+ $(,)?) => {
+        fn companion_sources(name: &str) -> &'static [(&'static str, &'static str)] {
+            match name {
+                $($module => &[$(($path, include_str!(concat!("../", $path)))),+],)+
+                _ => &[],
+            }
+        }
+    };
+}
+
+companion_sources! {
+    "arduino" => [
+        "core/arduino/arduino_records.rv", "core/arduino/arduino_blocks.rv",
+        "core/arduino/arduino_control.rv", "core/arduino/arduino_avr.rv", "core/arduino/arduino_pins.rv",
+    ],
+    "autodiff" => [
+        "core/tensor/autodiff_ops.rv", "core/tensor/autodiff_recurrent.rv",
+        "core/autodiff/autodiff_lora.rv",
+    ],
+    "bytes" => [
+        "core/bytes/byte_search.rv", "core/bytes/byte_runs.rv", "core/bytes/byte_segments.rv",
+        "core/bytes/utf8_decode.rv",
+    ],
+    "datagrid" => ["core/datagrid/datagrid_edits.rv"],
+    "disk" => ["core/uefi/disk_tables.rv"],
+    "encoding" => [
+        "core/bytes/utf8_decode.rv", "core/bytes/utf8_text.rv", "core/bytes/encoding_sync.rv",
+    ],
+    "error" => ["core/runtime/error_context.rv"],
+    "fat" => ["core/uefi/fat_tables.rv"],
+    "forms" => [
+        "core/forms/forms_review.rv", "core/forms/forms_design.rv", "core/forms/forms_pages.rv",
+        "core/forms/forms_draft.rv",
+    ],
+    "http_stream" => [
+        "core/time/civil_calendar.rv", "core/time/utc.rv", "core/http/http_date.rv",
+        "core/http/http_content.rv", "core/http/http_response.rv", "core/http/http_tus.rv",
+    ],
+    "initrd" => ["core/initrd/cpio.rv"],
+    "modbus" => ["core/modbus/modbus_gateway.rv"],
+    "music" => ["core/music/notes.rv"],
+    "physics" => ["core/physics/physics_contacts.rv", "core/physics/physics_solver.rv"],
+    "random" => ["core/random/random_draw.rv", "core/random/seeded.rv"],
+    "safetensors" => ["core/json/json_literal.rv"],
+    "sensors" => ["core/arduino/sensors_trace.rv"],
+    "source" => [
+        "compiler/scanner.rv", "compiler/integers.rv", "compiler/escapes.rv", "compiler/names.rv",
+    ],
+    "stats" => ["core/stats/stats_series.rv"],
+    "tensor" => [
+        "core/tensor/tensor_quantized.rv", "core/tensor/tensor_spatial.rv", "core/tensor/tensor_views.rv",
+        "core/tensor/tensor_sparse.rv", "core/tensor/tensor_attention.rv",
+        "core/tensor/tensor_vectors.rv",
+    ],
+    "text" => [
+        "core/bytes/byte_search.rv", "core/text/text_case.rv", "core/text/text_views.rv",
+        "core/text/text_segments.rv", "core/text/text_ranges.rv", "core/text/text_storage.rv",
+        "core/text/decimal_parse.rv", "core/text/decimal_shortest.rv", "core/text/text_decimal.rv",
+    ],
+    "tracing" => ["core/json/json_string.rv"],
+    "transformer" => [
+        "core/transformer/transformer_lora.rv", "core/transformer/transformer_batch.rv",
+    ],
+    "uefi" => [
+        "core/uefi/uefi_serial.rv", "core/uefi/uefi_ata.rv", "core/uefi/uefi_virtio.rv",
+        "core/uefi/uefi_io.rv", "core/uefi/uefi_timer.rv", "core/uefi/uefi_events.rv",
+        "core/uefi/uefi_fault.rv", "core/uefi/uefi_link.rv",
+    ],
+    "ui" => [
+        "core/ui/ui_view.rv", "core/ui/ui_overlay.rv", "core/ui/ui_canvas.rv", "core/ui/ui_input.rv",
+        "core/ui/ui_display.rv",
+    ],
+    "url" => ["core/url/url_address.rv"],
+    "webapp" => [
+        "core/webapp/webapp_service.rv", "core/webapp/webapp_coding.rv", "core/webapp/webapp_json.rv",
+        "core/webapp/webapp_document.rv", "core/webapp/webapp_room.rv", "core/json/json_string.rv",
+        "core/json/json_literal.rv",
+    ],
+}
+
+// Regenerate the image from source on every stage, including when the
+// compiler can already read an earlier snapshot for ordinary programs.
 fn compile_imports(
     imports: &mut HashSet<String>,
     mut remember: impl FnMut(&'static str, &HashSet<String>),
 ) -> Result<HashMap<&'static str, String>> {
     let mut modules = HashMap::new();
-    loop {
-        let before = imports.len();
-        for &(name, source, _) in EMBEDDED {
-            if !imports.contains(name) || modules.contains_key(name) {
-                continue;
-            }
-            let filename = format!("core/{name}/{name}.rv");
-            let mut dependencies = Libraries {
-                synchronous: true,
-                host_declarations: true,
-                ..Default::default()
-            };
-            let mut inputs = vec![(Path::new(&filename), source)];
-            if name == "tracing" {
-                inputs.push((Path::new("core/json/json_string.rv"), include_str!("../core/json/json_string.rv")));
-            }
-            if name == "url" {
-                inputs.push((Path::new("core/url/url_address.rv"), include_str!("../core/url/url_address.rv")));
-            }
-            if name == "stats" {
-                inputs.push((Path::new("core/stats/stats_series.rv"), include_str!("../core/stats/stats_series.rv")));
-            }
-            if name == "error" {
-                inputs.push((Path::new("core/runtime/error_context.rv"), include_str!("../core/runtime/error_context.rv")));
-            }
-            if matches!(name, "bytes" | "text") {
-                inputs.push((Path::new("core/bytes/byte_search.rv"), include_str!("../core/bytes/byte_search.rv")));
-            }
-            if name == "text" {
-                let source = Path::new("core/text/text_case.rv");
-                inputs.push((source, include_str!("../core/text/text_case.rv")));
-                inputs.push((Path::new("core/text/text_views.rv"), include_str!("../core/text/text_views.rv")));
-                inputs.push((Path::new("core/text/text_segments.rv"), include_str!("../core/text/text_segments.rv")));
-                inputs.push((Path::new("core/text/text_ranges.rv"), include_str!("../core/text/text_ranges.rv")));
-                inputs.push((Path::new("core/text/text_storage.rv"), include_str!("../core/text/text_storage.rv")));
-                inputs.push((Path::new("core/text/decimal_parse.rv"), include_str!("../core/text/decimal_parse.rv")));
-                inputs.push((Path::new("core/text/decimal_shortest.rv"), include_str!("../core/text/decimal_shortest.rv")));
-                inputs.push((Path::new("core/text/text_decimal.rv"), include_str!("../core/text/text_decimal.rv")));
-                dependencies.assets = super::assets::Assets::bundled(
-                    source,
-                    "unicode_case.bin",
-                    include_bytes!("../core/text/unicode_case.bin"),
-                );
-            }
-            if name == "bytes" {
-                inputs.push((Path::new("core/bytes/byte_runs.rv"), include_str!("../core/bytes/byte_runs.rv")));
-                inputs.push((Path::new("core/bytes/byte_segments.rv"), include_str!("../core/bytes/byte_segments.rv")));
-                inputs.push((Path::new("core/bytes/utf8_decode.rv"), include_str!("../core/bytes/utf8_decode.rv")));
-            }
-            if name == "tensor" {
-                inputs.push((Path::new("core/tensor/tensor_quantized.rv"), include_str!("../core/tensor/tensor_quantized.rv")));
-                inputs.push((Path::new("core/tensor/tensor_spatial.rv"), include_str!("../core/tensor/tensor_spatial.rv")));
-                inputs.push((Path::new("core/tensor/tensor_views.rv"), include_str!("../core/tensor/tensor_views.rv")));
-                inputs.push((Path::new("core/tensor/tensor_sparse.rv"), include_str!("../core/tensor/tensor_sparse.rv")));
-                inputs.push((Path::new("core/tensor/tensor_attention.rv"), include_str!("../core/tensor/tensor_attention.rv")));
-                inputs.push((Path::new("core/tensor/tensor_vectors.rv"), include_str!("../core/tensor/tensor_vectors.rv")));
-            }
-            if name == "autodiff" {
-                inputs.push((Path::new("core/tensor/autodiff_ops.rv"), include_str!("../core/tensor/autodiff_ops.rv")));
-                inputs.push((Path::new("core/tensor/autodiff_recurrent.rv"), include_str!("../core/tensor/autodiff_recurrent.rv")));
-                inputs.push((Path::new("core/autodiff/autodiff_lora.rv"), include_str!("../core/autodiff/autodiff_lora.rv")));
-            }
-            if name == "transformer" {
-                inputs.push((Path::new("core/transformer/transformer_lora.rv"), include_str!("../core/transformer/transformer_lora.rv")));
-                inputs.push((Path::new("core/transformer/transformer_batch.rv"), include_str!("../core/transformer/transformer_batch.rv")));
-            }
-            if name == "disk" {
-                inputs.push((Path::new("core/uefi/disk_tables.rv"), include_str!("../core/uefi/disk_tables.rv")));
-            }
-            if name == "fat" {
-                inputs.push((Path::new("core/uefi/fat_tables.rv"), include_str!("../core/uefi/fat_tables.rv")));
-            }
-            if name == "uefi" {
-                inputs.push((Path::new("core/uefi/uefi_serial.rv"), include_str!("../core/uefi/uefi_serial.rv")));
-                inputs.push((Path::new("core/uefi/uefi_ata.rv"), include_str!("../core/uefi/uefi_ata.rv")));
-                inputs.push((Path::new("core/uefi/uefi_virtio.rv"), include_str!("../core/uefi/uefi_virtio.rv")));
-                inputs.push((Path::new("core/uefi/uefi_io.rv"), include_str!("../core/uefi/uefi_io.rv")));
-                inputs.push((Path::new("core/uefi/uefi_timer.rv"), include_str!("../core/uefi/uefi_timer.rv")));
-                inputs.push((Path::new("core/uefi/uefi_events.rv"), include_str!("../core/uefi/uefi_events.rv")));
-                inputs.push((Path::new("core/uefi/uefi_fault.rv"), include_str!("../core/uefi/uefi_fault.rv")));
-                inputs.push((Path::new("core/uefi/uefi_link.rv"), include_str!("../core/uefi/uefi_link.rv")));
-            }
-            if name == "modbus" {
-                inputs.push((Path::new("core/modbus/modbus_gateway.rv"), include_str!("../core/modbus/modbus_gateway.rv")));
-            }
-            if name == "forms" {
-                inputs.push((Path::new("core/forms/forms_review.rv"), include_str!("../core/forms/forms_review.rv")));
-                inputs.push((Path::new("core/forms/forms_design.rv"), include_str!("../core/forms/forms_design.rv")));
-                inputs.push((Path::new("core/forms/forms_pages.rv"), include_str!("../core/forms/forms_pages.rv")));
-                inputs.push((Path::new("core/forms/forms_draft.rv"), include_str!("../core/forms/forms_draft.rv")));
-            }
-            if name == "datagrid" {
-                inputs.push((Path::new("core/datagrid/datagrid_edits.rv"), include_str!("../core/datagrid/datagrid_edits.rv")));
-            }
-            if name == "webapp" {
-                inputs.push((Path::new("core/webapp/webapp_service.rv"), include_str!("../core/webapp/webapp_service.rv")));
-                inputs.push((Path::new("core/webapp/webapp_coding.rv"), include_str!("../core/webapp/webapp_coding.rv")));
-                inputs.push((Path::new("core/webapp/webapp_json.rv"), include_str!("../core/webapp/webapp_json.rv")));
-                inputs.push((Path::new("core/webapp/webapp_document.rv"), include_str!("../core/webapp/webapp_document.rv")));
-                inputs.push((Path::new("core/webapp/webapp_room.rv"), include_str!("../core/webapp/webapp_room.rv")));
-                inputs.push((Path::new("core/json/json_string.rv"), include_str!("../core/json/json_string.rv")));
-            }
-            if matches!(name, "safetensors" | "webapp") {
-                inputs.push((Path::new("core/json/json_literal.rv"), include_str!("../core/json/json_literal.rv")));
-            }
-            if name == "ui" {
-                inputs.push((Path::new("core/ui/ui_view.rv"), include_str!("../core/ui/ui_view.rv")));
-                inputs.push((Path::new("core/ui/ui_overlay.rv"), include_str!("../core/ui/ui_overlay.rv")));
-                inputs.push((Path::new("core/ui/ui_canvas.rv"), include_str!("../core/ui/ui_canvas.rv")));
-                inputs.push((Path::new("core/ui/ui_input.rv"), include_str!("../core/ui/ui_input.rv")));
-                inputs.push((Path::new("core/ui/ui_display.rv"), include_str!("../core/ui/ui_display.rv")));
-            }
-            if name == "initrd" {
-                inputs.push((Path::new("core/initrd/cpio.rv"), include_str!("../core/initrd/cpio.rv")));
-            }
-            if name == "sensors" {
-                inputs.push((Path::new("core/arduino/sensors_trace.rv"), include_str!("../core/arduino/sensors_trace.rv")));
-            }
-            if name == "physics" {
-                inputs.push((Path::new("core/physics/physics_contacts.rv"), include_str!("../core/physics/physics_contacts.rv")));
-                inputs.push((Path::new("core/physics/physics_solver.rv"), include_str!("../core/physics/physics_solver.rv")));
-            }
-            if name == "http_stream" {
-                inputs.push((Path::new("core/time/civil_calendar.rv"), include_str!("../core/time/civil_calendar.rv")));
-                inputs.push((Path::new("core/time/utc.rv"), include_str!("../core/time/utc.rv")));
-                inputs.push((Path::new("core/http/http_date.rv"), include_str!("../core/http/http_date.rv")));
-                inputs.push((Path::new("core/http/http_content.rv"), include_str!("../core/http/http_content.rv")));
-                inputs.push((Path::new("core/http/http_response.rv"), include_str!("../core/http/http_response.rv")));
-                inputs.push((Path::new("core/http/http_tus.rv"), include_str!("../core/http/http_tus.rv")));
-            }
-            if name == "encoding" {
-                inputs.push((Path::new("core/bytes/utf8_decode.rv"), include_str!("../core/bytes/utf8_decode.rv")));
-                inputs.push((Path::new("core/bytes/utf8_text.rv"), include_str!("../core/bytes/utf8_text.rv")));
-                inputs.push((Path::new("core/bytes/encoding_sync.rv"), include_str!("../core/bytes/encoding_sync.rv")));
-            }
-            if name == "random" {
-                inputs.push((Path::new("core/random/random_draw.rv"), include_str!("../core/random/random_draw.rv")));
-                inputs.push((Path::new("core/random/seeded.rv"), include_str!("../core/random/seeded.rv")));
-            }
-            if name == "arduino" {
-                dependencies.assets = super::assets::Assets::bundled(
-                    Path::new("core/arduino/arduino.rv"),
-                    "avr_settings.rv",
-                    include_bytes!("../core/arduino/avr_settings.rv"),
-                );
-                inputs.push((Path::new("core/arduino/arduino_records.rv"), include_str!("../core/arduino/arduino_records.rv")));
-                inputs.push((Path::new("core/arduino/arduino_blocks.rv"), include_str!("../core/arduino/arduino_blocks.rv")));
-                inputs.push((Path::new("core/arduino/arduino_control.rv"), include_str!("../core/arduino/arduino_control.rv")));
-                inputs.push((Path::new("core/arduino/arduino_avr.rv"), include_str!("../core/arduino/arduino_avr.rv")));
-                inputs.push((Path::new("core/arduino/arduino_pins.rv"), include_str!("../core/arduino/arduino_pins.rv")));
-            }
-            if name == "source" {
-                inputs.push((Path::new("compiler/scanner.rv"), include_str!("../compiler/scanner.rv")));
-                inputs.push((Path::new("compiler/integers.rv"), include_str!("../compiler/integers.rv")));
-                inputs.push((Path::new("compiler/escapes.rv"), include_str!("../compiler/escapes.rv")));
-                inputs.push((Path::new("compiler/names.rv"), include_str!("../compiler/names.rv")));
-            }
-            if name == "music" {
-                inputs.push((Path::new("core/music/notes.rv"), include_str!("../core/music/notes.rv")));
-            }
-            let mut items = compile_sources(&inputs, &mut dependencies)?;
-            dependencies.assets.append(&mut items, true);
-            if name == "text" {
-                items.push_str(concat!("\n/*\n", include_str!("../core/unicode/LICENSE.unicode.txt"), "*/\n"));
-            }
-            remember(name, &dependencies.standard);
-            modules.insert(name, items);
-            imports.extend(dependencies.standard);
+    if imports.is_empty() { return Ok(modules); }
+    let mut compile = |index: usize| -> Result<HashSet<String>> {
+        let (name, source, _) = EMBEDDED[index];
+        let filename = format!("core/{name}/{name}.rv");
+        let mut dependencies = Libraries {
+            synchronous: true,
+            host_declarations: true,
+            ..Default::default()
+        };
+        let mut inputs = vec![(Path::new(&filename), source)];
+        for &(path, contents) in companion_sources(name) {
+            inputs.push((Path::new(path), contents));
         }
-        if before == imports.len() {
-            return Ok(modules);
+        if name == "text" {
+            dependencies.assets = super::assets::Assets::bundled(
+                Path::new("core/text/text_case.rv"),
+                "unicode_case.bin",
+                include_bytes!("../core/text/unicode_case.bin"),
+            );
+        }
+        if name == "arduino" {
+            dependencies.assets = super::assets::Assets::bundled(
+                Path::new("core/arduino/arduino.rv"),
+                "avr_settings.rv",
+                include_bytes!("../core/arduino/avr_settings.rv"),
+            );
+        }
+        let mut items = compile_sources(&inputs, &mut dependencies)?;
+        dependencies.assets.append(&mut items, true);
+        if name == "text" {
+            items.push_str(concat!("\n/*\n", include_str!("../core/unicode/LICENSE.unicode.txt"), "*/\n"));
+        }
+        remember(name, &dependencies.standard);
+        modules.insert(name, items);
+        Ok(dependencies.standard)
+    };
+    #[cfg(rv_scanner)]
+    {
+        use super::scanner::{rv_embedded_build, RvList};
+        let registry = RvList::new(EMBEDDED.iter().map(|&(name, _, _)| name.to_owned()).collect());
+        let roots = RvList::new(imports.drain().collect());
+        imports.extend(rv_embedded_build(registry, roots, |index| {
+            Ok(RvList::new(compile(index as usize)?.into_iter().collect()))
+        })?.into_vec());
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        let mut built = [false; EMBEDDED.len()];
+        loop {
+            let before = imports.len();
+            for (index, &(name, _, _)) in EMBEDDED.iter().enumerate() {
+                if !built[index] && imports.contains(name) {
+                    built[index] = true;
+                    imports.extend(compile(index)?);
+                }
+            }
+            if imports.len() == before { break; }
         }
     }
+    Ok(modules)
 }
-
 // Only the bootstrap reads and translates the SDK sources for each
 // import. A staged driver includes an immutable snapshot from that exact
 // build. Generate from source on every stage so the bootstrap comparison

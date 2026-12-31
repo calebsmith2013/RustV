@@ -718,3 +718,36 @@ fn test_command_capabilities() -> result<unit> {
         ok(())
     })
 }
+
+// The compiler emits later imports in the same pass and revisits earlier
+// slots next time. Self-imports, cycles and host names cannot force a retry.
+fn test_compiler_embedded_build() -> result<unit> {
+    trials(|n| {
+        let base = "base"+int_text(n);
+        let registry = [base,"unused","app","helper","theme"];
+        let mut visits = list<int>();
+        let answer = embedded_build(registry,["theme","app","app","host"],|i| {
+            push(visits,i);
+            match i {
+                2 { ok(["app","helper",base]) }
+                3 { ok(["theme","host"]) }
+                4 { ok(["app","external",base]) }
+                0 { ok([base,"theme"]) }
+                _ { err("unused") }
+            }
+        });
+        test.equal(visits,[2,3,4,0]);
+        test.equal(answer,ok(["app",base,"external","helper","host","theme"]));
+        test.equal(embedded_build([],["native","native"],|_| err("host")),ok(["native"]));
+        test.equal(embedded_build(registry,[],|_| err("empty")),ok([]));
+        let mut calls = list<int>();
+        let failed = embedded_build(registry,["app","theme"],|i| {
+            push(calls,i);
+            if i==2 { return ok(["helper"]); }
+            err(base)
+        });
+        test.equal(failed,err(base));
+        test.equal(calls,[2,3]);
+        ok(())
+    })
+}

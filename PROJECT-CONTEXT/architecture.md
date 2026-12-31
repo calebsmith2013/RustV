@@ -826,7 +826,12 @@ from `compiler/embedded.rv` and the web frontend's component paths.
 Rebuild the driver after changes to the registry, its dependencies or
 the compiler. Native and portable SDK builders do the same.
 
-`compiler/embedded.rv` walks the requested imports once per name. Emit
+`embedded_build` in `compiler/embedded.rv` schedules source translations in
+registry order. Earlier slots discovered during a pass wait for the next pass.
+The seed keeps its own loop. `companion_sources!` in `bootstrap/synchronous.rs`
+declares the ordered paths used for both diagnostics and inclusion.
+`python3 tests/stages/module_targets.py` checks each owner's list separately.
+For a prebuilt image `embedded_imports` walks the requested imports once per name. Emit
 bodies in registry order. Resolve text usage after lowering the program
 and Lantern. Math has two variants because fixed-point formatting needs
 text. Hosts using an imported runtime keep the original re-export path.
