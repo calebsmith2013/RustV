@@ -75,7 +75,13 @@ Tokio instance to all participants. `tools/stdlib_progress.py` follows the
 resolved edges so a patched registry requirement counts the selected source.
 
 Keep the borrowed root on its caller's thread. `shared_dispatch.rv` alternates
-it with queued work on a current-thread host. The registry retains detached
+it with queued work on a current-thread host. `_host_role` claims the
+queue and clock for one local driver, with failure taking precedence
+over shutdown. The owner alone can release them. `_host_step` distinguishes
+a timed OS wait from a virtual clock advance. `shared_engine.rv` must
+perform these transitions under the same mutex as notification. Run
+`python3 tools/contracts.py stdlib.shared_dispatch stdlib.shared_runtime --stage 2`.
+The registry retains detached
 tasks until completion, abort or shutdown. Late wakers refer to jobs weakly.
 `core/runtime/ready_tasks.rv` selects the first failure for shared and
 standalone jobs. Catch polling, future cleanup and discarded output

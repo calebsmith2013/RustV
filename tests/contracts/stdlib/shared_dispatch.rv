@@ -50,24 +50,75 @@ fn test_host_dispatch() -> result<unit> {
     })
 }
 
-// Exercise all 128 combinations independently of the random seed.
+// A driver can hand off the clock without transferring a borrowed root.
+// A failed host still reports the original panic if it is also closed.
+fn test_host_driver() -> result<unit> {
+    trials(|n| {
+        let owner = some(n);
+        let other = some(n^1);
+        let absent = none::<int>();
+        for held in [absent,owner,other] {
+            for caller in [absent,owner,other] {
+                for closed in [false,true] {
+                    test.equal(_host_role(true,closed,true,held,caller),(held,_HostRole::Failed));
+                }
+                test.equal(_host_role(false,true,true,held,caller),(held,_HostRole::Stopped));
+                let (next,role) = _host_role(false,false,true,held,caller);
+                if caller==absent || (is_some(held) && caller!=held) {
+                    test.equal((next,role),(held,_HostRole::Root));
+                } else {
+                    test.equal((next,role),(caller,_HostRole::Driver));
+                }
+            }
+            test.equal(_host_role(false,false,false,held,absent),(held,_HostRole::Driver));
+            let (later,wake) = _host_release(held,n);
+            test.equal(wake,held==owner);
+            test.equal(later,if wake { absent } else { held });
+        }
+        let (taken,_) = _host_role(false,false,true,absent,owner);
+        let (free,woke) = _host_release(taken,n);
+        test.expect(woke,"driver release");
+        test.equal(_host_role(false,false,true,free,other),(other,_HostRole::Driver));
+
+        for last in [_HostPoll::Finished,_HostPoll::Failed,_HostPoll::Stopped] {
+            let mut turns = list<bool>();
+            let answer = _host_drive(|first| {
+                push(turns,first);
+                match list_len(turns) {
+                    1 { _HostPoll::Pending }
+                    2 { _HostPoll::Pending }
+                    3 { _HostPoll::Dispatched }
+                    4 { _HostPoll::Dispatched }
+                    _ { last }
+                }
+            });
+            test.equal(turns,[true,false,false,true,true]);
+            if last==_HostPoll::Finished { test.equal(answer,ok(())); }
+            else if last==_HostPoll::Failed { test.equal(answer,err("runtime stopped after a task panic")); }
+            else { test.equal(answer,err("runtime has shut down")); }
+        }
+        ok(())
+    })
+}
+
+// Exercise all 64 combinations independently of the random seed.
 fn test_host_turn() -> result<unit> {
     trials(|n| {
-        for i in 0..128 {
-            let stopped = i%2==1;
-            let root = (i/2)%2==1;
-            let job = (i/4)%2==1;
-            let first = (i/8)%2==1;
-            let frozen = (i/16)%2==1;
-            let timed = (i/32)%2==1;
-            let busy = i>=64;
+        for i in 0..64 {
+            let root = i%2==1;
+            let job = (i/2)%2==1;
+            let first = (i/4)%2==1;
+            let frozen = (i/8)%2==1;
+            let timed = (i/16)%2==1;
+            let busy = i>=32;
             let mut inspected = false;
-            let step = _host_step(stopped,root,job,first,frozen,timed,|| { inspected=true; busy });
-            test.equal(inspected,!stopped && !root && !job && frozen && timed);
-            if stopped { test.equal(step,_HostStep::Stop); }
-            else if root && (first || !job) { test.equal(step,_HostStep::Poll); }
+            let step = _host_step(root,job,first,frozen,timed,|| { inspected=true; busy });
+            test.equal(inspected,!root && !job && frozen && timed);
+            if root && (first || !job) { test.equal(step,_HostStep::Poll); }
             else if job { test.equal(step,_HostStep::Dispatch); }
-            else if !frozen || busy || !timed { test.equal(step,_HostStep::Park); }
+            else if !timed { test.equal(step,_HostStep::Park); }
+            else if !frozen { test.equal(step,_HostStep::ParkUntil); }
+            else if busy { test.equal(step,_HostStep::Park); }
             else { test.equal(step,_HostStep::Advance); }
         }
         let limit = 1+draw(n,3)%42;
@@ -103,7 +154,7 @@ fn test_host_blocking_order() -> result<unit> {
             test.equal(value,i);
             test.equal(taken.active,1);
             let busy=_host_occupied(taken);
-            test.equal(_host_step(false,false,false,false,true,true,|| busy!=0),_HostStep::Park);
+            test.equal(_host_step(false,false,false,true,true,|| busy!=0),_HostStep::Park);
             pool=_host_return(taken);
             test.equal(_host_occupied(pool),busy-1);
             if i<size {

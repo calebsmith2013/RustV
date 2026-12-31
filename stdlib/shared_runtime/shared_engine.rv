@@ -1,7 +1,8 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    alarms::{self,rv__TimerStep as Tick}, dispatch::{self,rv__HostDelivery as Delivery,rv__HostStep as Step},
+    alarms::{self,rv__TimerStep as Tick}, dispatch::{self,rv__HostDelivery as Delivery,
+        rv__HostStep as Step,rv__HostRole as Role,rv__HostPoll as Turn},
     runtime::{Builder,Drive,Handle,Id}, task::{coop,Runnable},
 };
 use std::{
@@ -80,10 +81,9 @@ impl Drop for Driver<'_> {
     // A suspended current-thread runtime can resume on a different thread.
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
-        if state.driver==Some(self.1) {
-            state.driver=None;
-            self.0.ready.notify_all();
-        }
+        let (next,wake) = dispatch::rv__host_release(state.driver,self.1);
+        state.driver = next;
+        if wake { self.0.ready.notify_all(); }
     }
 }
 
@@ -210,20 +210,22 @@ impl Engine {
         let wake = Waker::from(root.clone());
         let mut cx = Context::from_waker(&wake);
         let mut future = std::pin::pin!(main);
-        let mut first = true;
-        loop {
+        let mut result = None;
+        dispatch::rv__host_drive(|first| {
             match self.next(Some(&root),driver.as_ref(),first) {
-                Action::Main => {
-                    first=false;
-                    if let Poll::Ready(output) = coop::turn(|| future.as_mut().poll(&mut cx)) {
-                        return output;
+                Action::Main => match coop::turn(|| future.as_mut().poll(&mut cx)) {
+                    Poll::Ready(value) => {
+                        result = Some(value);
+                        Turn::v_Finished
                     }
-                }
-                Action::Run(task) => { first=true; task.run(); }
-                Action::Failed => panic!("runtime stopped after a task panic"),
-                Action::Stop => panic!("runtime has shut down"),
+                    Poll::Pending => Turn::v_Pending,
+                },
+                Action::Run(task) => { task.run(); Turn::v_Dispatched }
+                Action::Failed => Turn::v_Failed,
+                Action::Stop => Turn::v_Stopped,
             }
-        }
+        }).unwrap_or_else(|issue| panic!("{issue}"));
+        result.expect("finished host application")
     }
 
     // Timer registration and the transition into a wait share one lock.
@@ -231,11 +233,14 @@ impl Engine {
     fn next(&self,Option<&Root> root,Option<&Driver<'_>> driver,bool first) -> Action {
         let mut state = self.state.lock().unwrap();
         loop {
-            if state.failed { return Action::Failed; }
-            if state.closed { return Action::Stop; }
-            let drives = match driver {
-                Some(owner) => *state.driver.get_or_insert(owner.1)==owner.1,
-                None => root.is_none(),
+            let (owner,role) = dispatch::rv__host_role(state.failed,state.closed,root.is_some(),
+                                                       state.driver,driver.map(|guard| guard.1));
+            state.driver = owner;
+            let drives = match role {
+                Role::v_Failed => return Action::Failed,
+                Role::v_Stopped => return Action::Stop,
+                Role::v_Driver => true,
+                Role::v_Root => false,
             };
             let at = if drives {
                 match state.tick() {
@@ -251,10 +256,9 @@ impl Engine {
             } else { None };
             let signalled = root.is_some_and(|r| r.ready.load(Ordering::Acquire));
             let ready = drives && dispatch::rv__host_ready(state.jobs.as_ref().unwrap().clone());
-            match dispatch::rv__host_step(state.closed,signalled,ready,first,state.paused.is_some(),
+            match dispatch::rv__host_step(signalled,ready,first,state.paused.is_some(),
                                           at.is_some(),
                                           || dispatch::rv__host_occupied(state.blocking.as_ref().unwrap().clone())!=0) {
-                Step::v_Stop => return Action::Stop,
                 Step::v_Poll => {
                     root.unwrap().ready.store(false,Ordering::Release);
                     return Action::Main;
@@ -265,14 +269,11 @@ impl Engine {
                     if let Some(work) = job { return Action::Run(work); }
                 }
                 Step::v_Advance => state.paused=at,
-                Step::v_Park => {
-                    state = match at {
-                        Some(deadline) if state.paused.is_none() => {
-                            self.ready.wait_timeout(state,deadline.saturating_duration_since(Instant::now())).unwrap().0
-                        }
-                        _ => self.ready.wait(state).unwrap(),
-                    };
+                Step::v_ParkUntil => {
+                    let delay = at.unwrap().saturating_duration_since(Instant::now());
+                    state = self.ready.wait_timeout(state,delay).unwrap().0;
                 }
+                Step::v_Park => state=self.ready.wait(state).unwrap(),
             }
         }
     }

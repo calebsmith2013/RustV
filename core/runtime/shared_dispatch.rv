@@ -2,7 +2,7 @@
 // Native futures stay opaque. Only the registry owns a suspended job.
 // Ready lists contain numbers, so a late wake never extends a job's life.
 struct _HostJobs<T>(map<int,T> jobs, list<int> incoming, list<int> batch);
-eq enum _HostStep { Stop, Poll, Dispatch, Advance, Park }
+eq enum _HostStep { Poll, Dispatch, Advance, ParkUntil, Park }
 
 // Construct an empty run queue and registry for one runtime.
 fn _host_jobs<T>() -> _HostJobs<T> {
@@ -57,15 +57,56 @@ fn _host_close<T>(mut _HostJobs<T> q) -> list<T> {
     jobs
 }
 
-// Alternate the borrowed root with queued jobs. Paused clocks cannot
+// Only one local caller may run the queue and clock. A second caller
+// can poll its own borrowed future while the driver is active. A worker
+// has no borrowed root. It can always service the queue while running.
+eq enum _HostRole { Failed, Stopped, Driver, Root }
+
+// Preserve the original failure when shutdown also closes the host.
+fn _host_role<T: eq>(bool failed, bool closed, bool root, option<T> owner, option<T> caller)
+    -> (option<T>,_HostRole) {
+    if failed { return (owner,_HostRole::Failed); }
+    if closed { return (owner,_HostRole::Stopped); }
+    if !root { return (owner,_HostRole::Driver); }
+    if is_some(caller) && (!is_some(owner) || owner==caller) {
+        return (caller,_HostRole::Driver);
+    }
+    (owner,_HostRole::Root)
+}
+
+// Only the current owner can release the clock and wake other drivers.
+fn _host_release<T: eq>(option<T> owner, T caller) -> (option<T>,bool) {
+    if owner==some(caller) { return (none::<T>(),true); }
+    (owner,false)
+}
+
+// Alternate the borrowed root with queued jobs. A virtual clock cannot
 // overtake a ready job or a blocking worker that could still signal one.
-fn _host_step(bool stopped, bool root, bool ready, bool root_first,
-              bool paused, bool timed, mut fn() -> bool blocking) -> _HostStep {
-    if stopped { return _HostStep::Stop; }
+fn _host_step(bool root, bool ready, bool root_first, bool paused, bool timed,
+              mut fn() -> bool blocking) -> _HostStep {
     if ready && (!root || !root_first) { return _HostStep::Dispatch; }
     if root { return _HostStep::Poll; }
-    if paused && timed && !blocking() { return _HostStep::Advance; }
+    if timed && !paused { return _HostStep::ParkUntil; }
+    if timed && !blocking() { return _HostStep::Advance; }
     _HostStep::Park
+}
+
+// Reconsider the root after every dispatched job. A wake during a
+// pending poll lets one queued task go first on the next turn.
+eq enum _HostPoll { Finished, Pending, Dispatched, Failed, Stopped }
+
+// Keep polling until the borrowed root returns or the runtime stops.
+fn _host_drive(mut fn(bool) -> _HostPoll turn) -> result<unit> {
+    let mut first = true;
+    loop {
+        match turn(first) {
+            _HostPoll::Finished { return ok(()); }
+            _HostPoll::Pending { first = false; }
+            _HostPoll::Dispatched { first = true; }
+            _HostPoll::Failed { return err("runtime stopped after a task panic"); }
+            _HostPoll::Stopped { return err("runtime has shut down"); }
+        }
+    }
 }
 
 // One blocking worker may reserve each outstanding request. Extra work
