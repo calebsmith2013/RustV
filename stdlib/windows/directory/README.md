@@ -37,7 +37,8 @@ Call `Directory::open(controller, base, group)` on a blocking worker using
 a trusted controller's full DNS name. Use a dedicated account with only the
 permissions needed in the selected organizational unit. The [WinLDAP
 adapter](winldap.rv) opens LDAPS on port 636 with Windows certificate
-validation. [Negotiate](https://learn.microsoft.com/en-us/windows/win32/api/winldap/nf-winldap-ldap_bind_sw)
+validation. It checks for TLS 1.2 or 1.3 before sign-in.
+[Negotiate](https://learn.microsoft.com/en-us/windows/win32/api/winldap/nf-winldap-ldap_bind_sw)
 uses the current Windows identity and the system's authentication policy.
 There is no password parameter, certificate override or cleartext fallback.
 Keep the controller under local administrative control. A remote request

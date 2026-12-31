@@ -121,7 +121,7 @@ impl Session {
                 return err(Error::Connect);
             }
         }
-        for (option, expected) in [(0x11, 3u32), (0x0a, 1), (0x91, 0), (0x08, 0)] {
+        for (option, expected) in [(0x11, 3u32), (0x91, 0), (0x08, 0)] {
             let mut value = u32::MAX;
             // SAFETY: each option writes a single ULONG.
             if unsafe { ldap_get_optionW(raw, option, (&mut value as *mut u32).cast()) } != 0
@@ -133,9 +133,16 @@ impl Session {
     pub(super) fn connect(&str server) -> result<Self, Error> {
         let session = Self::configure(server)?;
         let raw = session.0;
-        // SAFETY: the SSL session and timeout remain valid for both calls.
-        // A null DN and credentials select the caller via LDAP_AUTH_NEGOTIATE.
+        // SAFETY: the SSL session and timeout remain valid during connect.
         if unsafe { ldap_connect(raw, &TIMEOUT) } != 0 { return err(Error::Connect); }
+        // LDAP_OPT_SSL describes an established connection. Query the TLS
+        // protocol after the handshake, before providing a Windows identity.
+        let mut info = [0u32; 7];
+        // SAFETY: SecPkgContext_ConnectionInfo consists of seven DWORDs,
+        // starting with dwProtocol. Accept only TLS 1.2 or 1.3 client mode.
+        if unsafe { ldap_get_optionW(raw, 0x93, info.as_mut_ptr().cast()) } != 0
+            || !matches!(info[0], 0x0800 | 0x2000) { return err(Error::Connect); }
+        // SAFETY: a null DN and credentials select the caller via LDAP_AUTH_NEGOTIATE.
         if unsafe { ldap_bind_sW(raw, null(), null(), 0x0486) } != 0 {
             return err(Error::SignIn);
         }

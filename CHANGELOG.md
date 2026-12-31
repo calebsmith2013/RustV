@@ -9,7 +9,7 @@
 
 ### Added
 
-- Read and update [Active Directory contacts](stdlib/windows/directory/README.md) from native Win64 applications. The optional `compiler-winldap` source target uses the signed-in Windows identity over LDAPS and checks each contact update against a previously read profile. Run `make check-winldap-host` for offline tests.
+- Read and update [Active Directory contacts](stdlib/windows/directory/README.md) from native Win64 applications. The optional `compiler-winldap` source target uses the signed-in Windows identity over LDAPS with TLS 1.2 or 1.3 and checks each contact update against a previously read profile. Run `make check-winldap-host` for offline tests.
 - The [RustV Runtime Exception](RUNTIME-EXCEPTION.md) lets authors license independent applications on their own terms. Read the [application guide](docs/toolchain.md#licensing-your-application), [contributor terms](CONTRIBUTORS.md) and [component credits](CREDITS.md). SDKs, application bundles, target exports and web players include the exception and credits alongside the GPL.
 - The [AI training preference](AI-TRAINING.md) asks model developers to exclude repository material from training. The published manual stays open for crawling and retrieval.
 - Read [Gregorian and ISO week dates](docs/api/calendar.md), find upcoming [cron times](docs/api/cron.md), compare [semantic versions](docs/api/semver.md) and select versions that satisfy Cargo or npm ranges.
