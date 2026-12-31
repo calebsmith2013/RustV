@@ -250,3 +250,123 @@ fn test_compiler_dependency_depth() -> result<unit> {
         ok(())
     })
 }
+
+fn test_edit_snapshot() -> result<unit> {
+    trials(|n| {
+        let key="input"+int_text(n);
+        let words=["pub","fn","a","(",")","{","}","impl","Row","{",
+                   "pub","fn","b","(","int",key,"=","a","(",")",")","{",key,"+",key,"}","}",
+                   "fn","c","(",")","{","embed_bytes","(","path",")","}"];
+        let (index,bodies)=edit_snapshot(words);
+        test.equal(index.api.headers,[("","a"),("Row","b"),("","c")]);
+        test.equal(index.api.structure,["impl","Row","{","pub","fn","b","(","int",key,"=","a","(",")",")",
+                                       "{","@elided","}","}"]);
+        let duplicate=edit_interface([],[("","a"),("","a")]);
+        test.equal(map_len(duplicate.slots),1);
+        test.equal(map_get(index.api.slots,("Row","b")),some(1));
+        test.equal(index.spans,[(0,5),(11,22),(26,30)]);
+        test.equal([for b in bodies { (b.opening,b.closing,b.external_input) }],
+                   [(5,6,false),(21,25,false),(31,36,true)]);
+        test.equal(index.users,[("int",[1]),(key,[1]),("a",[1]),("embed_bytes",[2]),("path",[2])]);
+        let (broken,empty)=edit_snapshot(words[0..36]);
+        test.equal(list_len(empty),0);
+        test.equal(broken.api.structure,words[0..36]);
+        test.equal(broken.api.headers,[]);
+        let (twice,_)=edit_snapshot(["fn","a","(",")","{",key,"}","fn","b","(",")","{",key,"}"]);
+        test.equal(twice.users,[(key,[0,1])]);
+        ok(())
+    })
+}
+
+fn test_edit_declarations() -> result<unit> {
+    trials(|n| {
+        let key="field"+int_text(n);
+        let record=["struct","Row","<","T",">","(","T",key,",","text","title",")",";"];
+        let some(item)=edit_definition(record) else { return err("record definition"); };
+        test.equal((item.name,item.members),("Row",[key,"title"]));
+        let block=["impl","<","T",">","catalog",".","Index","<","T",">","for","Row","<","T",">",
+                   "{","type","Key","=","text",";","fn","iter","(",")","{","@elided","}","}"];
+        let some(owner)=edit_definition(block) else { return err("implementation"); };
+        test.equal((owner.name,owner.members),("Row",["catalog","Index","Key","iter","for"]));
+        let some(inherent)=edit_definition(["impl","Row","{","fn","read","(",")","{","}","}"])
+            else { return err("inherent method"); };
+        test.equal((inherent.name,inherent.members),("Row",["read"]));
+        let some(contract)=edit_definition(["trait","Size","{","fn","length","(",")",";","}"])
+            else { return err("trait"); };
+        test.equal((contract.name,contract.members),("Size",["length"]));
+        for invalid in [[],["struct"],["impl","Row",";"],["impl","<","T",">","{","}"],
+                        ["struct","Bad","(","int",")",";"],["const","*",";"]] {
+            test.expect(is_none(edit_definition(invalid)),"ambiguous definition");
+        }
+        let some(old)=edit_declarations(["pub","const","Count","=","1",";"])
+            else { return err("old declarations"); };
+        let some(current)=edit_declarations(["pub","const","Count","=","2",";"])
+            else { return err("new declarations"); };
+        test.equal(current.other,["pub","const",";"]);
+        test.equal(edit_changes(old,current),some(["Count"]));
+        test.equal(edit_changes(old,old),some([]));
+        for changed in [["const","Count","=","1",";"],["pub","const","Size","=","1",";"],
+                        ["pub","type","Count","=","int",";"],["use","std","test",";"]] {
+            let some(found)=edit_declarations(changed) else { return err("comparison"); };
+            test.equal(edit_changes(old,found),none());
+        }
+        test.equal(edit_changes(old,EditDeclarations(old.other,[])),none());
+        ok(())
+    })
+}
+
+fn test_edit_headers() -> result<unit> {
+    trials(|n| {
+        let a=("","name"+int_text(n));
+        let b=("","helper");
+        let c=("Row","read");
+        let d=("Book","read");
+        let e=("","new_name");
+        let previous=edit_interface([],[a,b,c,d]);
+        let some((order,updates))=edit_headers(previous,edit_interface([],[d,c,b,a]),|i,j| i+j==3)
+            else { return err("reordered headers"); };
+        test.equal(order,[some(3),some(2),some(1),some(0)]);
+        test.equal(updates,[]);
+        let some((changed,names))=edit_headers(previous,edit_interface([],[b,d,e]),|_,_| false)
+            else { return err("changed headers"); };
+        test.equal(changed,[none(),none(),none()]);
+        test.equal(names,[b.1,e.1,a.1]);
+        let repeated=if n%2==0 { a } else { c };
+        test.expect(is_none(edit_headers(edit_interface([],[repeated,repeated]),previous,|_,_| true)),"old duplicate");
+        test.expect(is_none(edit_headers(previous,edit_interface([],[repeated,repeated]),|_,_| true)),"new duplicate");
+        ok(())
+    })
+}
+
+fn test_edit_reuse() -> result<unit> {
+    trials(|n| {
+        let key="item"+int_text(n);
+        let leaf=edit_interface([],[("",key)]);
+        let callers=edit_interface([],[("","alias"),("","reader"),("","alone")]);
+        let direct=EditFile(leaf,leaf,[]);
+        let users=EditFile(callers,callers,[(key,[0]),("alias",[1]),("reader",[0]),("untouched",[2])]);
+        let same=|i,j,k| j==k;
+        test.equal(edit_reuse([direct,users],same),some([[some(0)],[some(0),some(1),some(2)]]));
+        test.equal(edit_reuse([direct,users],|i,j,k| i!=0),some([[none()],[none(),none(),some(2)]]));
+        test.equal(edit_reuse([EditFile(leaf,edit_interface([],[]),[]),users],same),
+                   some([[],[none(),none(),some(2)]]));
+        test.expect(is_none(edit_reuse([EditFile(leaf,leaf,[(key,[1])])],same)),"stale caller");
+        let old=edit_interface(["struct","Row","(","text",key,")",";"],[]);
+        let next=edit_interface(["struct","Row","(","text","other",")",";"],[]);
+        test.equal(edit_reuse([EditFile(old,next,[]),users],same),some([[],[none(),none(),some(2)]]));
+        let foreign=edit_interface(["use","lib",key,";"],[]);
+        test.expect(is_none(edit_reuse([EditFile(old,next,[]),EditFile(foreign,foreign,[])],same)),
+                    "unmodeled import");
+        let prior=edit_interface(["type","Field","=","int",";"],[]);
+        let current=edit_interface(["type","Field","=","text",";"],[]);
+        let forward=edit_interface(["type","Value","=","Field",";","struct","Box","(","Value",key,")",";"],[]);
+        test.equal(edit_reuse([EditFile(prior,current,[]),EditFile(forward,forward,[]),users],same),
+                   some([[],[],[none(),none(),some(2)]]));
+        let before=edit_interface(["impl","Row","{","fn","iter","(",")","{","@elided","}","}"],[("Row","iter")]);
+        let after=edit_interface(["impl","Row","{","}"],[]);
+        let loops=EditFile(callers,callers,[("for",[1])]);
+        test.equal(edit_reuse([EditFile(before,after,[]),loops],same),some([[],[some(0),none(),some(2)]]));
+        test.expect(is_none(edit_reuse([EditFile(old,current,[])],same)),"definition replacement");
+        ok(())
+    })
+}

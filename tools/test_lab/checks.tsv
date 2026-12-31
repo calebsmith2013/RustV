@@ -622,6 +622,10 @@ Integrity	compiler.graphs	test_compiler_await_files	compiler.plan_awaits	Keep di
 Limits	compiler.graphs	test_compiler_dependency_depth	compiler.direct_calls	Compare deferred call costs against independent four-level expansions of mixed graphs
 Limits	compiler.graphs	test_compiler_stale_call_edges	compiler.call_body compiler.direct_calls	Preserve a stale callee in the scan and prevent expansion through an invalid graph edge
 Limits	compiler.graphs	test_compiler_call_budget	compiler.direct_calls	Check both the cost of a leaf and the combined cost of expanding a call at the size limit
+Integrity	compiler.graphs	test_edit_snapshot	compiler.edit_snapshot compiler.edit_interface	Preserve original header offsets, hidden dependencies, empty methods and external inputs across snapshots
+Integrity	compiler.graphs	test_edit_declarations	compiler.edit_definition compiler.edit_declarations compiler.edit_changes	Keep modifiers and delimiters stable, follow generic record members and reject changes to declaration sets
+Input	compiler.graphs	test_edit_headers	compiler.edit_headers	Match top-level functions and owned methods without assuming source order or accepting duplicates
+Integrity	compiler.graphs	test_edit_reuse	compiler.edit_reuse	Invalidate transitive callers across snapshots, including old members and implicit iteration
 Limits	compiler.graphs	test_compiler_stale_dependencies	compiler.dependent_bodies	Reconsider every body if a changed node or a reachable dependency is out of range
 Integrity	compiler.graphs	test_layout_index	compiler.layout_site compiler.layout_index	Assign declaration-order slots to records, variants and aliases and reject duplicate names
 Input	compiler.graphs	test_layout_rules	compiler.layout_rules compiler.layout_index	Propagate inline and indirect use independently through generic fields and unknown declarations

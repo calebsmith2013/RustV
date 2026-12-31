@@ -27,3 +27,69 @@ fn function_bodies(list<text> words, list<int> openings) -> list<FunctionBody> {
     }
     bodies
 }
+
+// A snapshot keeps token offsets into the elided source. The host
+// borrows exact header slices on demand and keeps byte offsets for
+// diagnostics. Reuse these indexes until the file changes again.
+struct EditInterface(list<text> structure, list<(text,text)> headers, map<(text,text),int> slots);
+struct EditIndex(EditInterface api, list<(int,int)> spans, list<(text,list<int>)> users);
+
+fn edit_interface(list<text> structure, list<(text,text)> headers) -> EditInterface {
+    let mut slots=map<(text,text),int>();
+    for i in 0..list_len(headers) { put(slots,headers[i],i); }
+    EditInterface(structure,headers,slots)
+}
+
+fn edit_snapshot(list<text> words) -> (EditIndex,list<FunctionBody>) {
+    let mut symbols=list<SourceSymbol>();
+    let mut openings=list<int>();
+    for item in source_symbols(words) {
+        if words[item.first]=="fn" && item.end<list_len(words) && words[item.end]=="{" {
+            push(symbols,item);
+            push(openings,item.end);
+        }
+    }
+    let bodies=function_bodies(words,openings);
+    let mut headers=list<(text,text)>();
+    let mut spans=list<(int,int)>();
+    let mut users=list<(text,list<int>)>();
+    let mut names=map<text,int>();
+    let mut structure=list<text>();
+    let mut first=0;
+    let mut offset=0;
+    for i in 0..list_len(bodies) {
+        let item=symbols[i];
+        let body=bodies[i];
+        let start=if item.first>first && words[item.first-1]=="pub" { item.first-1 } else { item.first };
+        let name=words[item.first+1];
+        let owner=if item.owner==0 { "" } else { words[item.owner] };
+        push(headers,(owner,name));
+        let open=offset+(body.opening-first);
+        push(spans,(offset+(start-first),open));
+        // Leave methods in the enclosing declaration. A free function
+        // can move independently, including alongside its visibility.
+        if item.owner==0 {
+            for p in first..start { push(structure,words[p]); }
+        } else {
+            for p in first..body.opening+1 { push(structure,words[p]); }
+            push(structure,"@elided");
+            push(structure,"}");
+        }
+        first=body.closing+1;
+        offset=open+3;
+        // Keep spellings with no matching declaration. Another file
+        // can introduce one in a later edit. Include parameter defaults.
+        for p in item.first+2..body.closing {
+            let word=words[p];
+            if !identifier_spelling(word) { continue; }
+            if let some(slot)=map_get(names,word) {
+                if list_last(users[slot].1)!=some(i) { push(users[slot].1,i); }
+            } else {
+                put(names,word,list_len(users));
+                push(users,(word,[i]));
+            }
+        }
+    }
+    for p in first..list_len(words) { push(structure,words[p]); }
+    (EditIndex(edit_interface(structure,headers),spans,users),bodies)
+}

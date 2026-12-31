@@ -89,6 +89,7 @@ pub(super) mod recovery;
 #[path = "dependencies.rs"]
 mod dependencies;
 
+#[cfg(not(rv_scanner))]
 struct Header {
     start: usize,
     name: usize,
@@ -148,7 +149,11 @@ struct Snapshot {
     text: String,
     interface: Source,
     bodies: Vec<Range<usize>>,
+    #[cfg(rv_scanner)]
+    index: super::scanner::rv_EditIndex,
+    #[cfg(not(rv_scanner))]
     headers: Vec<Header>,
+    #[cfg(not(rv_scanner))]
     references: dependencies::References,
     external: bool,
 }
@@ -160,6 +165,39 @@ struct Edit {
 }
 
 impl Edit {
+    #[cfg(rv_scanner)]
+    fn read(path: &Path, text: &str, report: Option<&Report>) -> Result<Self> {
+        use super::scanner::{rv_edit_snapshot, with_words};
+        let mut file = tokenize_file(path, text, report)?;
+        let (index, items) = with_words(&mut file.words, rv_edit_snapshot);
+        let mut interface = Source::default();
+        let mut ranges = Vec::with_capacity(items.len());
+        let mut bodies = Vec::with_capacity(items.len());
+        let mut first = 0;
+        for item in items.elements() {
+            let open = item.p_opening as usize;
+            let close = item.p_closing as usize;
+            interface.words.extend_from_slice(&file.words[first..=open]);
+            interface.starts.extend_from_slice(&file.starts[first..=open]);
+            interface.words.push("@elided".into());
+            interface.starts.push(file.starts[open]);
+            ranges.push(file.starts[open]..file.starts[close]);
+            bodies.push(Body { open, close, external: item.p_external_input });
+            first = close;
+        }
+        interface.words.extend_from_slice(&file.words[first..]);
+        interface.starts.extend_from_slice(&file.starts[first..]);
+        let snapshot = Snapshot {
+            text: text.to_owned(),
+            interface,
+            bodies: ranges,
+            index,
+            external: bodies.iter().any(|body| body.external),
+        };
+        Ok(Self { file, bodies, snapshot })
+    }
+
+    #[cfg(not(rv_scanner))]
     fn read(path: &Path, text: &str, report: Option<&Report>) -> Result<Self> {
         let mut file = tokenize_file(path, text, report)?;
         let symbols: Vec<_> = super::symbols::source_symbols(&mut file.words)

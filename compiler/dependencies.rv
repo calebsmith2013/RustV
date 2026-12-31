@@ -62,3 +62,187 @@ fn definition_ranges(list<text> words) -> list<(int, int)> {
     }
     ranges
 }
+
+struct EditFile(EditInterface prior, EditInterface current, list<(text,list<int>)> users);
+struct EditDefinition(text name, list<text> words, list<text> members);
+struct EditDeclarations(list<text> other, list<EditDefinition> items);
+
+// A field read, a method or an associated type may use a declaration
+// without naming the owner. Record both ends of these implicit edges.
+fn edit_definition(list<text> words) -> option<EditDefinition> {
+    let count=list_len(words);
+    if count<3 { return none(); }
+    let mut name=words[1];
+    let mut members=list<text>();
+    if words[0]=="struct" {
+        for field in record_layout(words)? { push(members,words[field]); }
+    } else if words[0]=="impl" || words[0]=="trait" {
+        let mut open=2;
+        while open<count && words[open]!="{" { open+=1; }
+        if open>=count { return none(); }
+        if words[0]=="impl" {
+            let first=after_arguments(words,1,open);
+            let owner=implementation_owner(words,1,open);
+            if first>=open || owner==0 || owner>=open { return none(); }
+            if owner!=first {
+                push(members,words[first]);
+                if first+2<open && words[first+1]=="." { push(members,words[first+2]); }
+            }
+            name=words[owner];
+        }
+        for p in open..count-1 {
+            if words[p]!="fn" && words[p]!="type" { continue; }
+            let member=words[p+1];
+            if identifier_spelling(member) {
+                push(members,member);
+                if member=="iter" { push(members,"for"); }
+            }
+        }
+    }
+    if !identifier_spelling(name) { return none(); }
+    some(EditDefinition(name,words,members))
+}
+
+// Keep the declaration keyword, modifiers and closing delimiter in
+// the exact comparison of everything the dependency graph cannot model.
+fn edit_declarations(list<text> words) -> option<EditDeclarations> {
+    let mut other=list<text>();
+    let mut items=list<EditDefinition>();
+    let mut first=0;
+    for (name,end) in definition_ranges(words) {
+        for i in first..name { push(other,words[i]); }
+        push(items,edit_definition(words[name-1..end+1])?);
+        first=end;
+    }
+    for i in first..list_len(words) { push(other,words[i]); }
+    some(EditDeclarations(other,items))
+}
+
+// Pair by owner and spelling, even after a reorder. Only changes to
+// free functions enter the graph here. The enclosing declaration below
+// accounts for method edits, including methods removed from an impl.
+fn edit_headers(EditInterface prior, EditInterface current, fn(int,int) -> bool same)
+        -> option<(list<option<int>>,list<text>)> {
+    if map_len(prior.slots)!=list_len(prior.headers) || map_len(current.slots)!=list_len(current.headers) {
+        return none();
+    }
+    let mut changed=list<text>();
+    let mut indexes=list<option<int>>();
+    if prior.headers==current.headers {
+        for i in 0..list_len(current.headers) {
+            if same(i,i) { push(indexes,some(i)); continue; }
+            let key=current.headers[i];
+            if key.0=="" { push(changed,key.1); }
+            push(indexes,none());
+        }
+        return some((indexes,changed));
+    }
+    for i in 0..list_len(current.headers) {
+        let key=current.headers[i];
+        if let some(j)=map_get(prior.slots,key) {
+            if same(j,i) { push(indexes,some(j)); continue; }
+        }
+        if key.0=="" { push(changed,key.1); }
+        push(indexes,none());
+    }
+    for key in prior.headers {
+        if key.0=="" && !map_contains(current.slots,key) { push(changed,key.1); }
+    }
+    some((indexes,changed))
+}
+
+// Include old members when a record, trait or implementation changes.
+// Even unchanged files can forward a changed name through an alias.
+fn edit_changes(EditDeclarations prior, EditDeclarations current) -> option<list<text>> {
+    if prior.other!=current.other || list_len(prior.items)!=list_len(current.items) { return none(); }
+    let mut changed=list<text>();
+    for i in 0..list_len(current.items) {
+        let item=current.items[i];
+        if prior.items[i].name!=item.name { return none(); }
+        if prior.items[i].words!=item.words { push(changed,item.name); }
+    }
+    some(changed)
+}
+
+// Follow changes through direct callers and implicit dependencies. Decline
+// reuse if a changed symbol escapes into an unmodeled declaration.
+fn edit_reuse(list<EditFile> files, fn(int,int,int) -> bool same) -> option<list<list<option<int>>>> {
+    let mut plans=list<list<option<int>>>();
+    let mut changed=list<text>();
+    let mut ids=map<text,int>();
+    let mut declarations=false;
+    for i in 0..list_len(files) {
+        let file=files[i];
+        let (indexes,updates)=edit_headers(file.prior,file.current,|a,b| same(i,a,b))?;
+        push(plans,indexes);
+        for name in updates { push(changed,name); }
+        for key in file.current.headers {
+            if !map_contains(ids,key.1) { put(ids,key.1,map_len(ids)); }
+        }
+        if file.prior.headers!=file.current.headers {
+            for key in file.prior.headers {
+                if !map_contains(ids,key.1) { put(ids,key.1,map_len(ids)); }
+            }
+        }
+        if file.prior.structure!=file.current.structure { declarations=true; }
+    }
+    let mut items=list<EditDefinition>();
+    let mut other=list<text>();
+    if declarations {
+        for file in files {
+            let current=edit_declarations(file.current.structure)?;
+            if file.prior.structure!=file.current.structure {
+                let prior=edit_declarations(file.prior.structure)?;
+                for name in edit_changes(prior,current)? { push(changed,name); }
+                for item in prior.items { push(items,item); }
+            }
+            for word in current.other { push(other,word); }
+            for item in current.items { push(items,item); }
+        }
+        for item in items {
+            if !map_contains(ids,item.name) { put(ids,item.name,map_len(ids)); }
+            for member in item.members {
+                if !map_contains(ids,member) { put(ids,member,map_len(ids)); }
+            }
+        }
+    }
+    let mut callers=[for _ in 0..map_len(ids) { list<int>() }];
+    for item in items {
+        let owner=map_get(ids,item.name)?;
+        for i in 1..list_len(item.words) {
+            if let some(id)=map_get(ids,item.words[i]) {
+                if owner!=id && list_last(callers[id])!=some(owner) { push(callers[id],owner); }
+            }
+        }
+        for member in item.members {
+            let caller=map_get(ids,member)?;
+            if caller!=owner && list_last(callers[owner])!=some(caller) { push(callers[owner],caller); }
+        }
+    }
+    for file in files {
+        for (word,users) in file.users {
+            let some(id)=map_get(ids,word) else { continue; };
+            for index in users {
+                if index>=list_len(file.current.headers) { return none(); }
+                let caller=map_get(ids,file.current.headers[index].1)?;
+                if caller!=id && list_last(callers[id])!=some(caller) { push(callers[id],caller); }
+            }
+        }
+    }
+    let mut touched=list<int>();
+    for name in changed { push(touched,map_get(ids,name)?); }
+    let affected=dependent_bodies(callers,touched);
+    for word in other {
+        if let some(id)=map_get(ids,word) {
+            if affected[id] { return none(); }
+        }
+    }
+    for i in 0..list_len(files) {
+        let headers=files[i].current.headers;
+        for j in 0..list_len(headers) {
+            let id=map_get(ids,headers[j].1)?;
+            if affected[id] { plans[i][j]=none(); }
+        }
+    }
+    some(plans)
+}

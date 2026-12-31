@@ -226,6 +226,8 @@ The median of seven `perf` counts fell by **38.88%** for a constant, **38.91%** 
 
 Use the current `tools/bench_edits.py --emit-stream` with each of `constant`, `alias`, `signature` and `edit` and pass `--rounds 70`. Use `--emit-stream constant --rounds 0` for the opening alone. Alternate driver order and redirect the saved input again for each process.
 
+The RustV snapshot and declaration graph in `compiler/interfaces.rv` and `compiler/dependencies.rv` were measured separately against `a83af4afc`. Repeat the streams above with `perf stat -e instructions:u build/rustv2 lsp --check-stream`. The median of seven runs fell by 2.97% for both constant and alias edits and by 3.68% for adding a function. It rose by 0.12% for body edits and 1.71% for the opening alone. Replies matched byte for byte on all five streams. CPU frequency varied enough that elapsed times were inconclusive.
+
 ### Reproduce the measurements
 
 Use two source directories at the revisions above. In each, build a stage-one driver with the same toolchain.

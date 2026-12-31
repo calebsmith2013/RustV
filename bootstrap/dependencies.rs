@@ -3,10 +3,11 @@
 //! including uses inside interpolated text. Identical spellings across
 //! namespaces may cause extra work, never an assumption about name binding.
 use super::Snapshot;
+#[cfg(not(rv_scanner))]
 use std::collections::{BTreeMap, HashMap};
 
 #[cfg(rv_scanner)]
-use super::super::scanner::{definition_ranges, dependent_bodies};
+use super::super::scanner::{rv_EditFile, rv_edit_reuse, RvList};
 
 #[cfg(not(rv_scanner))]
 fn dependent_bodies(callers: Vec<Vec<usize>>, mut changes: Vec<usize>) -> Vec<bool> {
@@ -73,6 +74,7 @@ fn definition_ranges(words: &[&str]) -> Vec<(usize, usize)> {
 
 // Split only after a structural change. Keep the kind, visibility and
 // delimiters of each definition in the surrounding structure.
+#[cfg(not(rv_scanner))]
 struct Definition<'a> {
     name: &'a str,
     words: &'a [&'a str],
@@ -81,6 +83,7 @@ struct Definition<'a> {
     members: Vec<&'a str>,
 }
 
+#[cfg(not(rv_scanner))]
 impl<'a> Definition<'a> {
     fn read(words: &'a [&'a str]) -> Option<Self> {
         let mut name = *words.get(1)?;
@@ -124,11 +127,13 @@ impl<'a> Definition<'a> {
     }
 }
 
+#[cfg(not(rv_scanner))]
 struct Definitions<'a> {
     other: Vec<&'a str>,
     items: Vec<Definition<'a>>,
 }
 
+#[cfg(not(rv_scanner))]
 impl<'a> Definitions<'a> {
     fn read(words: &'a [&str]) -> Option<Self> {
         let mut other = Vec::new();
@@ -149,6 +154,7 @@ impl<'a> Definitions<'a> {
     }
 }
 
+#[cfg(not(rv_scanner))]
 struct Headers<'a> {
     // Retain non-function declarations, methods, imports and constants.
     structure: Vec<&'a str>,
@@ -156,6 +162,7 @@ struct Headers<'a> {
     methods: BTreeMap<(&'a str, &'a str), (usize, &'a [String])>,
 }
 
+#[cfg(not(rv_scanner))]
 impl<'a> Headers<'a> {
     fn read(file: &'a Snapshot) -> Option<Self> {
         let words = &file.interface.words;
@@ -192,8 +199,31 @@ impl<'a> Headers<'a> {
 // Per snapshot, group each distinct identifier by the bodies that refer
 // to it. The scanner has already expanded interpolations and removed
 // comments. Literal text has no users, even in generated files.
+#[cfg(not(rv_scanner))]
 pub(super) type References = Vec<(Box<str>, Box<[usize]>)>;
 
+// The RustV index is already part of the saved snapshot. Only lend
+// the matching header slices, without copying defaults or parameters.
+#[cfg(rv_scanner)]
+pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<usize>>>> {
+    let snapshots = files.iter().map(|(a, b)| {
+        rv_EditFile(a.index.p_api.clone(), b.index.p_api.clone(), b.index.p_users.clone())
+    }).collect();
+    let plans = rv_edit_reuse(RvList::new(snapshots), |file, old, new| {
+        let (before, after) = files[file as usize];
+        if old == new && std::ptr::eq(before, after) {
+            return true;
+        }
+        let (a, b) = before.index.p_spans.element(old);
+        let (c, d) = after.index.p_spans.element(new);
+        before.interface.words[a as usize..b as usize] == after.interface.words[c as usize..d as usize]
+    })?;
+    Some(plans.elements().map(|row| {
+        row.elements().map(|previous| previous.map(|i| i as usize)).collect()
+    }).collect())
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<usize>>>> {
     let mut structures = Vec::new();
     let mut indexes = Vec::new();
