@@ -2524,6 +2524,10 @@ neural	fit_scaler	result<neural.Scaler>	tensor.Tensor
 neural	forward	result<tensor.Tensor>	neural.Network	tensor.Tensor
 neural	from_parameters	result<neural.Network>	list<int>	neural.Activation	list<f64>
 neural	gradients	result<neural.Gradient>	neural.Network	tensor.Tensor	tensor.Tensor	neural.Loss
+neural	grouped_gradients	result<neural.Gradient>	neural.Network	tensor.Tensor	list<int>	list<int>
+neural	grouped_loss	result<f64>	neural.Network	tensor.Tensor	list<int>	list<int>
+neural	grouped_probabilities	result<tensor.Tensor>	neural.Network	tensor.Tensor	list<int>
+neural	grouped_step	result<neural.Trainer>	neural.Trainer	tensor.Tensor	list<int>	list<int>	f64	f64
 neural	initialize	result<neural.Network>	list<int>	neural.Activation	int
 neural	loss	result<f64>	neural.Network	tensor.Tensor	tensor.Tensor	neural.Loss
 neural	model	neural.Network	neural.Trainer

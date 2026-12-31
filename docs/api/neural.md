@@ -125,6 +125,63 @@ Take a snapshot of the trainer’s current network. Later updates preserve the s
 
 Read the number of completed mini-batches. Adam uses it to correct its moment estimates.
 
+## Rank groups of alternatives
+
+Use a single output for each candidate. Pack complete groups in consecutive
+rows, with one positive length per group and one zero-based winning row
+**within** each group. Here two searches returned two and three results.
+The preferred results are the second and first respectively. Their flat row
+indices would be 1 and 2. Keep each group intact when shuffling or batching.
+
+```rustv playground
+use std neural as n;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let net = n.from_parameters([1,1], n.Activation::Linear, [0f64,0f64])?;
+    let x = t.create([5,1], [1f64,3f64, 4f64,2f64,0f64])?;
+    let lengths = [2,3];
+    let winners = [1,0];
+    let p = t.data(n.grouped_probabilities(net,x,lengths)?);
+    let g = n.grouped_gradients(net,x,lengths,winners)?;
+    let fit = n.grouped_step(n.adam(net),x,lengths,winners,0.1f64,1f64)?;
+    let loss = n.grouped_loss(n.model(fit),x,lengths,winners)?;
+    print(f"initial probabilities {p[1]:.2} and {p[2]:.2}");
+    print(f"lower loss {loss < g.loss}");
+    ok(())
+}
+```
+
+```text
+initial probabilities 0.50 and 0.33
+lower loss true
+```
+
+### `neural.grouped_probabilities`
+
+Normalize the single output column separately for each group. The result
+has shape `[rows,1]` in the original row order. Lengths must be positive
+and sum to the number of input rows. Add an explicit alternative to a group
+if “none of these” can win.
+
+### `neural.grouped_loss`
+
+Calculate mean negative log probability of the selected rows using
+log-sum-exp. Every group has the same weight regardless of length. A group
+of one contributes zero loss and counts toward the mean.
+
+### `neural.grouped_gradients`
+
+Return the grouped loss and derivatives in the same order and shapes as
+`neural.gradients`. Each row's score derivative is its probability minus
+its target indicator, divided by the number of groups.
+
+### `neural.grouped_step`
+
+Apply one Adam update with the same rate, global clipping and checkpoint
+format as `neural.step`. Supply complete groups. `neural.epoch` shuffles
+individual rows and is unsuitable for grouped targets.
+
 ## Resume a shuffled epoch
 
 Save an optimizer checkpoint between epochs. Supply the same data, next shuffle seed, batch size, objective and learning options to reproduce the next epoch. Deploy a smaller network-only file when training is complete.

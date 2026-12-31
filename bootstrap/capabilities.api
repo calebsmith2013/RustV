@@ -2913,6 +2913,10 @@ call	neural.fit_scaler	FPSWB	-
 call	neural.forward	FPSWB	-
 call	neural.from_parameters	FPSWB	-
 call	neural.gradients	FPSWB	-
+call	neural.grouped_gradients	FPSWB	-
+call	neural.grouped_loss	FPSWB	-
+call	neural.grouped_probabilities	FPSWB	-
+call	neural.grouped_step	FPSWB	-
 call	neural.initialize	FPSWB	-
 call	neural.loss	FPSWB	-
 call	neural.model	FPSWB	-

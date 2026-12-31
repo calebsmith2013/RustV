@@ -8,6 +8,7 @@ Train a dense network. Import with `use std neural;`.
 | --- | --- |
 | Inspect a prediction | `neural.from_parameters`, `neural.parameter_count`, `neural.widths` |
 | Train one batch | `neural.initialize`, `neural.one_hot`, `neural.loss` |
+| Rank groups of alternatives | `neural.grouped_probabilities`, `neural.grouped_loss`, `neural.grouped_step` |
 | Resume a shuffled epoch | `neural.epoch`, `neural.encode`, `neural.decode` |
 | Scale features and assess predictions | `neural.fit_scaler`, `neural.standardize`, `neural.unscale` |
 

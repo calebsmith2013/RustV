@@ -9,6 +9,7 @@
 
 ### Added
 
+- [Rank variable-size groups of alternatives](docs/api/neural.md#rank-groups-of-alternatives) with a single output per candidate. `std neural` now provides group probabilities, mean cross entropy, derivatives and an Adam step without padding.
 - The [RustV Runtime Exception](RUNTIME-EXCEPTION.md) lets authors license independent applications on their own terms. Read the [application guide](docs/toolchain.md#licensing-your-application), [contributor terms](CONTRIBUTORS.md) and [component credits](CREDITS.md). SDKs, application bundles, target exports and web players include the exception and credits alongside the GPL.
 - The [AI training preference](AI-TRAINING.md) asks model developers to exclude repository material from training. The published manual stays open for crawling and retrieval.
 - Read [Gregorian and ISO week dates](docs/api/calendar.md), find upcoming [cron times](docs/api/cron.md), compare [semantic versions](docs/api/semver.md) and select versions that satisfy Cargo or npm ranges.
