@@ -2130,6 +2130,9 @@ Limits	compiler.match_history	test_match_history_word_gap	compiler.history_empty
 Limits	compiler.match_history	test_match_history_length_gap	compiler.history_patterns compiler.history_slice	Join fixed lengths to open suffixes without counting constrained items or guarded arms as full coverage
 Limits	compiler.match_history	test_match_history_child_slots	compiler.history_group compiler.history_visit compiler.history_lookup compiler.history_present compiler.history_branch	Preserve the first slot across guards and keep missing groups and opposite branches empty at both ends of the word range
 Limits	compiler.match_history	test_match_history_level_count	compiler.history_observe compiler.history_check compiler.history_projected compiler.history_lookup	Allocate one level per singleton tuple, defer the final product and require a fallback for projected fields
+Integrity	compiler.match_bindings	test_binding_payloads	compiler.binding_payload	Instantiate optional, result and user variant payloads without coupling the two result slots
+Integrity	compiler.match_bindings	test_binding_types	compiler.binding_types	Infer nested list elements and captures in source order and constrain the whole rest list
+Integrity	compiler.match_bindings	test_binding_fields	compiler.binding_types	Match named fields by constructor label and skip omitted labels in declaration order
 Integrity	compiler.match_bindings	test_binding_parameters	compiler.binding_projected compiler.binding_parameter	Check callback parameters and skip only unmatched filtered loop items
 Integrity	compiler.match_bindings	test_binding_declarations	compiler.binding_test compiler.binding_local	Scope local projections, write access and failure branches
 Integrity	compiler.match_bindings	test_binding_chains	compiler.binding_chain	Keep each conditional expression and successful binding in the enclosing scope

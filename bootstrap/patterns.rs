@@ -517,8 +517,8 @@ struct Arm {
     body: String,
 }
 
-// Keep coverage and inferred types on the checked cases. Give the
-// self-hosted renderer only ordered child indices and literal spellings.
+// Type inference, coverage and rendering consume the same projection.
+// Keep child positions and the normalized host spelling of each literal.
 #[cfg(rv_scanner)]
 impl Case {
     fn push_part(&self, parts: &mut Vec<syntax::rv_MatchPart>) -> u64 {

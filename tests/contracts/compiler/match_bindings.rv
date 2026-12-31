@@ -132,3 +132,95 @@ fn test_condition_sequence() -> result<unit> {
         ok(())
     })
 }
+
+fn test_binding_payloads() -> result<unit> {
+    trials(|n| {
+        let base=1+n%400;
+        for tag in ["Option::Some","Result::Ok","Result::Err","Item"] {
+            let mut next=base;
+            let mut seen=list<BindingType>();
+            let slots=binding_payload(tag,|request| {
+                push(seen,request);
+                if let BindingType::Signature(_,named)=request {
+                    test.expect(!named,"positional tag");
+                    return BindingSlots(1000,[200,300],[]);
+                }
+                next+=1;
+                BindingSlots(next,[],[])
+            });
+            if tag=="Item" {
+                test.equal(seen,[BindingType::Signature("Item",false)]);
+                test.equal((slots.output,slots.inputs),(1000,[200,300]));
+            } else if tag=="Option::Some" {
+                test.equal(seen,[BindingType::Fresh,BindingType::Term("option",[base+1])]);
+                test.equal((slots.output,slots.inputs),(base+2,[base+1]));
+            } else {
+                test.equal(seen,[BindingType::Fresh,BindingType::Fresh,BindingType::Term("result",[base+1,base+2])]);
+                let selected=if tag=="Result::Ok" { base+1 } else { base+2 };
+                test.equal((slots.output,slots.inputs),(base+3,[selected]));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_binding_types() -> result<unit> {
+    trials(|n| {
+        let value=100+n%100;
+        let name="saved"+int_text(n);
+        let nodes=[MatchPart::Local("left"),MatchPart::Local("right"),
+                   MatchPart::Slice([0],some("rest"),[1]),MatchPart::Capture(name,2),
+                   MatchPart::Range("0","9","u64"),MatchPart::Tuple([]),MatchPart::Tuple([3,4,5])];
+        let mut requests=list<BindingType>();
+        let mut slot=0;
+        binding_types(MatchTree(nodes,6),value,|request| {
+            push(requests,request);
+            if let BindingType::Expect(_,_)=request { return BindingSlots(0,[],[]); }
+            slot+=1;
+            BindingSlots(slot,[],[])
+        });
+        test.equal(requests,[
+            BindingType::Fresh,BindingType::Fresh,BindingType::Fresh,
+            BindingType::Term("tuple",[1,2,3]),BindingType::Expect(value,4),
+            BindingType::Local(name,1),BindingType::Expect(5,1),BindingType::Fresh,
+            BindingType::Term("list",[6]),BindingType::Expect(1,7),
+            BindingType::Local("rest",7),BindingType::Expect(8,7),
+            BindingType::Local("left",6),BindingType::Expect(9,6),
+            BindingType::Local("right",6),BindingType::Expect(10,6),
+            BindingType::Atom("int"),BindingType::Expect(2,11),
+            BindingType::Atom("unit"),BindingType::Expect(3,12)]);
+        let ignored=[MatchPart::Any,MatchPart::Truth(true),MatchPart::Tag("None"),MatchPart::Quoted("s"),
+                     MatchPart::Slice([0,1],some("_"),[2,3])];
+        let mut count=0;
+        binding_types(MatchTree(ignored,4),value,|request| {
+            count+=1;
+            BindingSlots(count,[],[])
+        });
+        test.equal(count,3);
+        ok(())
+    })
+}
+
+fn test_binding_fields() -> result<unit> {
+    trials(|n| {
+        let tag="Point"+int_text(n);
+        let items=[MatchPart::Local("lat"),MatchPart::Local("lon"),MatchPart::Local("extra"),
+                   MatchPart::Named(tag,[("x",0),("y",1),("m",2)],true),
+                   MatchPart::Payload(tag,[3,2])];
+        let mut calls=list<BindingType>();
+        binding_types(MatchTree(items,4),1,|request| {
+            push(calls,request);
+            match request {
+                BindingType::Signature(_,true) { return BindingSlots(3,[4,5,6,7],["p_y","p_z","m","p_x","p_m"]); }
+                BindingType::Signature(_,false) { return BindingSlots(9,[2],[]); }
+                _ {}
+            }
+            BindingSlots(8,[],[])
+        });
+        test.equal(calls,[BindingType::Signature(tag,false),BindingType::Expect(1,9),
+                          BindingType::Signature(tag,true),BindingType::Expect(2,3),
+                          BindingType::Local("lon",4),BindingType::Expect(8,4),
+                          BindingType::Local("lat",7),BindingType::Expect(8,7)]);
+        ok(())
+    })
+}

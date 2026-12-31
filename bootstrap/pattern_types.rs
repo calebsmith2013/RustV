@@ -4,6 +4,36 @@
 use super::{Case, Id, Parser, Scope};
 
 impl Case {
+    #[cfg(rv_scanner)]
+    pub(super) fn bind_types(&self, parser: &mut Parser, scope: &mut Scope, pos: usize, input: Id) {
+        use super::syntax::{rv_binding_types, rv_BindingSlots as Slots, rv_BindingType as Step, RvList};
+        let types = &mut parser.declarations.typing;
+        let empty = Slots(0, RvList::new(Vec::new()), RvList::new(Vec::new()));
+        rv_binding_types(self.match_tree(), input, |step| {
+            let output = match step {
+                Step::v_Fresh => types.graph.fresh(),
+                Step::v_Atom(name) => types.graph.atom(&name),
+                Step::v_Term(name, fields) => types.graph.term(&name, fields.as_slice()),
+                Step::v_Local(name, value) => scope.bindings.infer(&name, value),
+                Step::v_Expect(expected, actual) => {
+                    types.graph.expect(pos, expected, actual);
+                    return empty.clone();
+                }
+                Step::v_Signature(tag, named) => {
+                    let signature = types.interface(&tag, Some(pos));
+                    let labels = if named {
+                        types.constructor_fields(&tag).unwrap_or_default().to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    return Slots(signature.output, RvList::new(signature.inputs), RvList::new(labels));
+                }
+            };
+            Slots(output, empty.p_inputs.clone(), empty.p_labels.clone())
+        });
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn bind_types(&self, parser: &mut Parser, scope: &mut Scope, pos: usize, input: Id) {
         let types = &mut parser.declarations.typing;
         let graph = &mut types.graph;

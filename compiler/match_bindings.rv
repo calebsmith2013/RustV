@@ -113,3 +113,101 @@ fn binding_condition(list<text> tokens, int start,
     }
     ok((pos,binding_chain(tests,map_keys(bound))))
 }
+
+// Operations on the current inference graph. A signature carries its
+// constructor labels in declaration order, including omitted fields.
+eq enum BindingType {
+    Fresh, Atom(text), Term(text,list<int>), Local(text,int),
+    Expect(int,int), Signature(text,bool),
+}
+struct BindingSlots(int output, list<int> inputs, list<text> labels);
+
+// A list rest binds the entire list. A capture preserves its subject,
+// even when the nested pattern projects a different type.
+fn binding_types(MatchTree tree, int input, mut fn(BindingType) -> BindingSlots apply) {
+    let mut pending=[(tree.root,input)];
+    while let some((at,value))=list_pop(pending) {
+        match tree.nodes[at] {
+            MatchPart::Any | MatchPart::Truth(_) | MatchPart::Quoted(_) | MatchPart::Tag(_) {}
+            MatchPart::Range(_,_,width) {
+                // The renderer spells the RustV word as a host u64.
+                let name=if width=="u64" { "int" } else { width };
+                let expected=apply(BindingType::Atom(name)).output;
+                apply(BindingType::Expect(value,expected));
+            }
+            MatchPart::Local(name) | MatchPart::Capture(name,_) {
+                let local=apply(BindingType::Local(name,value)).output;
+                apply(BindingType::Expect(local,value));
+                if let MatchPart::Capture(_,child)=tree.nodes[at] { push(pending,(child,value)); }
+            }
+            MatchPart::Tuple(items) {
+                if list_len(items)==0 {
+                    let unit=apply(BindingType::Atom("unit")).output;
+                    apply(BindingType::Expect(value,unit));
+                    continue;
+                }
+                let mut fields=list<int>();
+                for _ in items { push(fields,apply(BindingType::Fresh).output); }
+                let tuple=apply(BindingType::Term("tuple",fields)).output;
+                apply(BindingType::Expect(value,tuple));
+                let mut i=list_len(items);
+                while i>0 { i-=1; push(pending,(items[i],fields[i])); }
+            }
+            MatchPart::Slice(before,rest,after) {
+                let element=apply(BindingType::Fresh).output;
+                let whole=apply(BindingType::Term("list",[element])).output;
+                apply(BindingType::Expect(value,whole));
+                if let some(name)=rest {
+                    if name!="_" {
+                        let local=apply(BindingType::Local(name,whole)).output;
+                        apply(BindingType::Expect(local,whole));
+                    }
+                }
+                for items in [after,before] {
+                    let mut i=list_len(items);
+                    while i>0 { i-=1; push(pending,(items[i],element)); }
+                }
+            }
+            MatchPart::Payload(tag,items) {
+                let fields=binding_payload(tag,apply);
+                apply(BindingType::Expect(value,fields.output));
+                let mut i=list_len(items);
+                if list_len(fields.inputs)<i { i=list_len(fields.inputs); }
+                while i>0 { i-=1; push(pending,(items[i],fields.inputs[i])); }
+            }
+            MatchPart::Named(tag,items,_) {
+                let fields=apply(BindingType::Signature(tag,true));
+                apply(BindingType::Expect(value,fields.output));
+                let mut positions=map<text,int>();
+                for (name,child) in items { put(positions,"p_"+name,child); }
+                // Push in reverse order so shared bindings and the first
+                // reported conflict follow declaration order.
+                let mut i=list_len(fields.labels);
+                if list_len(fields.inputs)<i { i=list_len(fields.inputs); }
+                while i>0 {
+                    i-=1;
+                    if let some(child)=map_get(positions,fields.labels[i]) {
+                        push(pending,(child,fields.inputs[i]));
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A result constrains both sides while binding just one payload.
+// Other enum variants use the constructor's instantiated signature.
+fn binding_payload(text tag, mut fn(BindingType) -> BindingSlots apply) -> BindingSlots {
+    if tag=="Option::Some" {
+        let item=apply(BindingType::Fresh).output;
+        let whole=apply(BindingType::Term("option",[item])).output;
+        return BindingSlots(whole,[item],[]);
+    }
+    if tag=="Result::Ok" || tag=="Result::Err" {
+        let value=apply(BindingType::Fresh).output;
+        let issue=apply(BindingType::Fresh).output;
+        let whole=apply(BindingType::Term("result",[value,issue])).output;
+        return BindingSlots(whole,[if tag=="Result::Ok" { value } else { issue }],[]);
+    }
+    apply(BindingType::Signature(tag,false))
+}
