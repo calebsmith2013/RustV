@@ -1,42 +1,37 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 impl Session {
-    // Called only through the RustV transition table. A proof always
-    // sees the pre-message transcript. Key derivation includes the new
-    // message, even for coalesced or fragmented records.
-    fn receive(&mut self,Phase phase,&[u8] message) -> Checked<()> {
-        let kind=message[0];
-        let body=Bytes::from(&message[4..]);
-        match phase {
-            Phase::v_Offer|Phase::v_OfferAgain=>return self.offered(message),
-            Phase::v_Answer|Phase::v_AnswerAgain=>return self.answer(message),
-            Phase::v_Encrypted=>self.encrypted(body)?,
-            Phase::v_RequestOrChain|Phase::v_RequestOrDone if kind==13=>self.requested(body)?,
-            Phase::v_RequestOrChain|Phase::v_ServerChain|Phase::v_ClientChain|
-            Phase::v_LegacyChain|Phase::v_LegacyClientChain=>self.credentials(body)?,
-            Phase::v_ServerProof|Phase::v_ClientProof|Phase::v_LegacyProof=>self.verify_proof(body)?,
-            Phase::v_LegacyStatus=>self.status=policy::rv__hs_ocsp(body)?,
-            Phase::v_ServerKey=>self.server_key(body)?,
-            Phase::v_RequestOrDone|Phase::v_ServerDone=>{
-                if !body.is_empty() { return Err(50); }
-                self.track(message)?;
-                return self.server_done();
+    // Only the selected operation may read a body or change the
+    // transcript. Track and the hello/finished callbacks borrow the wire.
+    fn receive(&mut self,policy::rv__MessageStep step,&[u8] message) -> Checked<()> {
+        use policy::rv__MessageStep as Step;
+        let body=|| Bytes::from(&message[4..]);
+        match step {
+            Step::v_Offer=>self.offered(message),
+            Step::v_Answer=>self.answer(message),
+            Step::v_Encrypted=>self.encrypted(body()),
+            Step::v_Request=>self.requested(body()),
+            Step::v_Chain=>self.credentials(body()),
+            Step::v_Proof=>self.verify_proof(body()),
+            Step::v_Status=>{
+                self.status=policy::rv__hs_ocsp(body())?;
+                Ok(())
             }
-            Phase::v_ClientKey=>{
-                self.track(message)?;
-                return self.client_key(body);
+            Step::v_ServerKey=>self.server_key(body()),
+            Step::v_ServerDone=>self.server_done(),
+            Step::v_ClientKey=>self.client_key(body()),
+            Step::v_Ticket=>{
+                self.new_ticket=Some(policy::rv__hs_ticket12(body())?);
+                Ok(())
             }
-            Phase::v_Ticket=>self.new_ticket=Some(policy::rv__hs_ticket12(body)?),
-            Phase::v_ServerFinished|Phase::v_ClientFinished=>return self.peer_finished(message),
-            Phase::v_FromClient|Phase::v_FromServer=>{
-                if kind==24 { return self.update(body); }
-                if kind==4 { return self.store_ticket(body); }
-                if kind==0 && !body.is_empty() { return Err(50); }
+            Step::v_Finished=>self.peer_finished(message),
+            Step::v_Update=>self.update(body()),
+            Step::v_Store=>self.store_ticket(body()),
+            Step::v_Refuse=>{
                 self.limits=policy::rv__hs_refuse(self.limits)?;
-                return self.queue(21,&[1,100]);
+                self.queue(21,&[1,100])
             }
-            Phase::v_SwitchServer|Phase::v_SwitchClient=>return Err(10),
+            Step::v_Track=>self.track(message),
         }
-        self.track(message)
     }
 }

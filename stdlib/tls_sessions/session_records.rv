@@ -71,8 +71,8 @@ impl Session {
             if rest.len()<end { break; }
             let message=&rest[..end];
             let active=policy::rv__hs_active(self.phase);
-            self.phase=policy::rv__hs_advance(self.phase,kind,self.flow.p_modern,rest.len()==end,|phase|{
-                self.receive(phase,message)?;
+            self.phase=policy::rv__hs_advance(self.phase,kind,len,self.flow.p_modern,rest.len()==end,|step|{
+                self.receive(step,message)?;
                 Ok(self.flow)
             })?;
             if !active && policy::rv__hs_active(self.phase) { self.retire(); }

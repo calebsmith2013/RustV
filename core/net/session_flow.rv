@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A phase names the next input, never a pending output. Keep the
-// transcript, traffic keys and proof checks in the receiving callback.
-// Only a successful callback can move the session to the next phase.
+// key material and transcript bytes in the receiving callback. Advance
+// only after all callbacks required for the message succeed.
 copy enum _Phase {
     Offer, OfferAgain, Answer, AnswerAgain,
     Encrypted, RequestOrChain, ServerChain, ServerProof, ClientChain, ClientProof,
@@ -17,37 +17,74 @@ fn _hs_active(_Phase phase) -> bool {
     phase==_Phase::FromClient || phase==_Phase::FromServer
 }
 
-// Use the wire handshake type. The two ChangeCipherSpec states accept
-// no handshake input. Renegotiation requests are handled as warnings.
-fn _hs_expected(_Phase phase, int kind, bool modern) -> bool {
-    match phase {
-        _Phase::Offer | _Phase::OfferAgain { kind==1 }
-        _Phase::Answer | _Phase::AnswerAgain { kind==2 }
-        _Phase::Encrypted { kind==8 }
-        _Phase::RequestOrChain { kind==11 || kind==13 }
-        _Phase::ServerChain | _Phase::ClientChain |
-        _Phase::LegacyChain | _Phase::LegacyClientChain { kind==11 }
-        _Phase::ServerProof | _Phase::ClientProof | _Phase::LegacyProof { kind==15 }
-        _Phase::ServerFinished | _Phase::ClientFinished { kind==20 }
-        _Phase::LegacyStatus { kind==22 }
-        _Phase::ServerKey { kind==12 }
-        _Phase::RequestOrDone { kind==13 || kind==14 }
-        _Phase::ServerDone { kind==14 }
-        _Phase::ClientKey { kind==16 }
-        _Phase::Ticket { kind==4 }
-        _Phase::FromServer { if modern { kind==4 || kind==24 } else { kind==0 } }
-        _Phase::FromClient { if modern { kind==24 } else { kind==1 } }
-        _Phase::SwitchServer | _Phase::SwitchClient { false }
-    }
+// The phase and wire type select one operation. In particular a TLS
+// 1.2 resumption ticket participates in the handshake transcript while
+// a TLS 1.3 ticket received after Finished does not.
+copy enum _MessageStep {
+    Offer, Answer, Encrypted, Request, Chain, Proof, Status, ServerKey,
+    ServerDone, ClientKey, Ticket, Finished, Update, Store, Refuse, Track,
 }
 
-// Validate the transition before invoking a verifier or key exchange.
-// No trailing handshake bytes may cross a potential change of keys.
-fn _hs_advance(_Phase phase, int kind, bool modern, bool aligned,
-               mut fn(_Phase) -> result<_Flow,int> accept) -> result<_Phase,int> {
-    if !_hs_expected(phase,kind,modern) { return err(10); }
+// Reject messages from the wrong peer, version or handshake phase.
+fn _hs_expected(_Phase phase, int kind, bool modern) -> option<_MessageStep> {
+    match phase {
+        _Phase::Offer | _Phase::OfferAgain { if kind==1 { return some(_MessageStep::Offer); } }
+        _Phase::Answer | _Phase::AnswerAgain { if kind==2 { return some(_MessageStep::Answer); } }
+        _Phase::Encrypted { if kind==8 { return some(_MessageStep::Encrypted); } }
+        _Phase::RequestOrChain {
+            if kind==11 { return some(_MessageStep::Chain); }
+            if kind==13 { return some(_MessageStep::Request); }
+        }
+        _Phase::ServerChain | _Phase::ClientChain |
+        _Phase::LegacyChain | _Phase::LegacyClientChain { if kind==11 { return some(_MessageStep::Chain); } }
+        _Phase::ServerProof | _Phase::ClientProof | _Phase::LegacyProof {
+            if kind==15 { return some(_MessageStep::Proof); }
+        }
+        _Phase::ServerFinished | _Phase::ClientFinished { if kind==20 { return some(_MessageStep::Finished); } }
+        _Phase::LegacyStatus { if kind==22 { return some(_MessageStep::Status); } }
+        _Phase::ServerKey { if kind==12 { return some(_MessageStep::ServerKey); } }
+        _Phase::RequestOrDone {
+            if kind==13 { return some(_MessageStep::Request); }
+            if kind==14 { return some(_MessageStep::ServerDone); }
+        }
+        _Phase::ServerDone { if kind==14 { return some(_MessageStep::ServerDone); } }
+        _Phase::ClientKey { if kind==16 { return some(_MessageStep::ClientKey); } }
+        _Phase::Ticket { if kind==4 { return some(_MessageStep::Ticket); } }
+        _Phase::FromServer {
+            if modern && kind==4 { return some(_MessageStep::Store); }
+            if modern && kind==24 { return some(_MessageStep::Update); }
+            if !modern && kind==0 { return some(_MessageStep::Refuse); }
+        }
+        _Phase::FromClient {
+            if modern && kind==24 { return some(_MessageStep::Update); }
+            if !modern && kind==1 { return some(_MessageStep::Refuse); }
+        }
+        _Phase::SwitchServer | _Phase::SwitchClient { return none(); }
+    }
+    none()
+}
+
+// A proof sees the pre-message transcript. In TLS 1.2 ServerHelloDone
+// and ClientKeyExchange must already be tracked when the callback
+// constructs the next flight. Hello and Finished update their transcript
+// internally. Post-handshake messages never extend it.
+fn _hs_advance(_Phase phase, int kind, int size, bool modern, bool aligned,
+               mut fn(_MessageStep) -> result<_Flow,int> accept) -> result<_Phase,int> {
+    let some(step)=_hs_expected(phase,kind,modern) else { return err(10); };
     if !aligned && (kind==1 || kind==20 || kind==24) { return err(10); }
-    let flow=accept(phase)?;
+    if (kind==0 || kind==14) && size!=0 { return err(50); }
+    let flow=match step {
+        _MessageStep::ServerDone | _MessageStep::ClientKey {
+            accept(_MessageStep::Track)?;
+            accept(step)?
+        }
+        _MessageStep::Offer | _MessageStep::Answer | _MessageStep::Finished |
+        _MessageStep::Store | _MessageStep::Update | _MessageStep::Refuse { accept(step)? }
+        _ {
+            accept(step)?;
+            accept(_MessageStep::Track)?
+        }
+    };
     // A TLS 1.2 ServerHello may share a record with the certificate.
     if kind==2 && flow.modern && !aligned { return err(10); }
     match phase {

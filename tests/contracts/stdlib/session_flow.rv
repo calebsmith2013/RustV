@@ -10,7 +10,7 @@ fn walk_session(_Phase start, list<int> messages, _Flow flow) -> result<_Phase,i
             let (next,_)=_hs_change(phase,false,hex"01",_hs_limits(false))?;
             phase=next;
         } else {
-            phase=_hs_advance(phase,kind,flow.modern,true,|_| ok(flow))?;
+            phase=_hs_advance(phase,kind,0,flow.modern,true,|_| ok(flow))?;
         }
     }
     ok(phase)
@@ -37,7 +37,7 @@ fn test_session_transitions() -> result<unit> {
         test.equal(walk_session(offer,[1,1],retry),err(47));
         test.equal(walk_session(answer,[2,2],retry),err(47));
         let message=n%256;
-        test.equal(_hs_expected(_Phase::ServerProof,message,true),message==15);
+        test.equal(is_some(_hs_expected(_Phase::ServerProof,message,true)),message==15);
         if message!=20 {
             test.equal(walk_session(offer,[1,message],plain),err(10));
         }
@@ -45,10 +45,10 @@ fn test_session_transitions() -> result<unit> {
         test.equal(walk_session(answer,[2,8,20],plain),err(10));
         test.equal(walk_session(offer,[1,11,20],full),err(10));
         test.equal(walk_session(answer,[2,8,11,20],full),err(10));
-        test.equal(_hs_advance(_Phase::ServerProof,15,true,true,|_| err(51)),err(51));
-        test.equal(_hs_advance(_Phase::ClientFinished,20,true,true,|_| err(51)),err(51));
+        test.equal(_hs_advance(_Phase::ServerProof,15,0,true,true,|_| err(51)),err(51));
+        test.equal(_hs_advance(_Phase::ClientFinished,20,0,true,true,|_| err(51)),err(51));
         for (phase,kind) in [(answer,2),(offer,1),(from_client,24),(_Phase::ServerFinished,20)] {
-            test.equal(_hs_advance(phase,kind,true,false,|_| ok(full)),err(10));
+            test.equal(_hs_advance(phase,kind,0,true,false,|_| ok(full)),err(10));
         }
         ok(())
     })
@@ -71,7 +71,7 @@ fn test_session_legacy() -> result<unit> {
         test.equal(walk_session(client,[1,11,16,0,20],full),err(10));
         test.equal(walk_session(client,[1,16,20],plain),err(10));
         test.equal(walk_session(server,[2,11,12,14,20],plain),err(10));
-        test.equal(_hs_advance(server,2,false,false,|_| ok(plain)),ok(_Phase::LegacyChain));
+        test.equal(_hs_advance(server,2,0,false,false,|_| ok(plain)),ok(_Phase::LegacyChain));
         ok(())
     })
 }
@@ -137,6 +137,83 @@ fn test_session_limits() -> result<unit> {
         test.equal(_hs_update(hex"0000",base),err(50));
         test.equal(_hs_refuse(exhausted),err(10));
         test.equal(_hs_refuse(base),ok(_Limits(0,2,4,0,32,0)));
+        ok(())
+    })
+}
+
+// Record the exact operations before opening a socket. Cover both uses
+// of the ticket opcode, both optional requests and both transcript orders.
+fn test_session_messages() -> result<unit> {
+    trials(|n| {
+        let track=_MessageStep::Track;
+        let proof=_MessageStep::Proof;
+        let chain=_MessageStep::Chain;
+        let request=_MessageStep::Request;
+        let done=_MessageStep::ServerDone;
+        let finished=_MessageStep::Finished;
+        let refuse=_MessageStep::Refuse;
+        let update=_MessageStep::Update;
+        let cases=[
+            (_Phase::Offer,1,true,[_MessageStep::Offer]),
+            (_Phase::OfferAgain,1,true,[_MessageStep::Offer]),
+            (_Phase::Answer,2,false,[_MessageStep::Answer]),
+            (_Phase::AnswerAgain,2,true,[_MessageStep::Answer]),
+            (_Phase::Encrypted,8,true,[_MessageStep::Encrypted,track]),
+            (_Phase::RequestOrChain,11,true,[chain,track]),
+            (_Phase::RequestOrChain,13,true,[request,track]),
+            (_Phase::ServerChain,11,true,[chain,track]),
+            (_Phase::ClientChain,11,true,[chain,track]),
+            (_Phase::ServerProof,15,true,[proof,track]),
+            (_Phase::ClientProof,15,true,[proof,track]),
+            (_Phase::LegacyChain,11,false,[chain,track]),
+            (_Phase::LegacyStatus,22,false,[_MessageStep::Status,track]),
+            (_Phase::ServerKey,12,false,[_MessageStep::ServerKey,track]),
+            (_Phase::RequestOrDone,13,false,[request,track]),
+            (_Phase::RequestOrDone,14,false,[track,done]),
+            (_Phase::ServerDone,14,false,[track,done]),
+            (_Phase::LegacyClientChain,11,false,[chain,track]),
+            (_Phase::ClientKey,16,false,[track,_MessageStep::ClientKey]),
+            (_Phase::LegacyProof,15,false,[proof,track]),
+            (_Phase::Ticket,4,false,[_MessageStep::Ticket,track]),
+            (_Phase::ServerFinished,20,true,[finished]),
+            (_Phase::ClientFinished,20,false,[finished]),
+            (_Phase::FromServer,4,true,[_MessageStep::Store]),
+            (_Phase::FromServer,24,true,[update]),
+            (_Phase::FromClient,24,true,[update]),
+            (_Phase::FromServer,0,false,[refuse]),
+            (_Phase::FromClient,1,false,[refuse])
+        ];
+        for (phase,kind,modern,expected) in cases {
+            let flow=_Flow(modern,false,false,false,false,false);
+            let size=if kind==0 || kind==14 { 0 } else { 1+n%65535 };
+            let mut calls=list<_MessageStep>();
+            let result=_hs_advance(phase,kind,size,modern,true,|op| {
+                push(calls,op);
+                ok(flow)
+            });
+            test.expect(is_ok(result),"expected message");
+            test.equal(calls,expected);
+            for fail in 0..list_len(expected) {
+                let mut seen=list<_MessageStep>();
+                let rejected=_hs_advance(phase,kind,size,modern,true,|op| {
+                    push(seen,op);
+                    if list_len(seen)==fail+1 { return err(51); }
+                    ok(flow)
+                });
+                test.equal(rejected,err(51));
+                test.equal(seen,expected[..fail+1]);
+            }
+        }
+        // A malformed empty-body message must not touch the transcript.
+        let length=1+n%65535;
+        for (phase,kind) in [(_Phase::FromServer,0),(_Phase::RequestOrDone,14),(_Phase::ServerDone,14)] {
+            test.equal(_hs_advance(phase,kind,length,false,true,|_| err(51)),err(50));
+        }
+        for (phase,kind,modern) in [(_Phase::FromServer,4,false),(_Phase::FromServer,0,true),
+                                    (_Phase::FromClient,1,true),(_Phase::FromClient,4,true),
+                                    (_Phase::SwitchClient,n%256,false),(_Phase::SwitchServer,n%256,false)] {
+            test.equal(_hs_advance(phase,kind,length,modern,true,|_| err(51)),err(10));
+        }
         ok(())
     })
 }

@@ -313,8 +313,13 @@ The [certificate adapter](../stdlib/certificate_checks/README.md) supplies
 `rustls-webpki` locally. That also removes the optional `ring` branch from
 the workspace lock. The SDK still needs native libraries.
 `core/net/session_flow.rv` accepts an input only in the expected phase.
-The callback authenticates the original message, updates its transcript
-and prepares any response before the phase can advance. Never allow
+`_hs_expected` selects one operation for the phase and input. `_hs_advance`
+orders the transcript step before TLS 1.2 ServerHelloDone and ClientKeyExchange,
+after proof verification and never for post-handshake tickets. Hello and
+Finished callbacks maintain their own transcript. The callback borrows
+the wire bytes for tracking and only copies bodies needed by an operation.
+Test with `python3 tools/contracts.py stdlib.session_flow --stage 2` and
+`python3 tests/library/tls_provider.py`. Never allow
 trailing bytes after a message which changes the incoming key. Keep the
 compatibility CCS budget independent of the TLS 1.2 key switch and forbid
 interleaving records while a handshake fragment is pending.

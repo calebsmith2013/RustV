@@ -8,7 +8,7 @@ identities authenticate on every connection.
 
 | Responsibility | Implementation |
 | --- | --- |
-| TLS 1.2 and 1.3 handshake ordering | [Transitions](../../core/net/session_flow.rv) and [message handling](session_messages.rv) |
+| TLS 1.2 and 1.3 handshake ordering | [Message selection, transcript order and transitions](../../core/net/session_flow.rv) and [session callbacks](session_messages.rv) |
 | Version, cipher, ALPN, group and certificate status negotiation | [RustV policy](../../core/net/session_negotiation.rv), [client](session_initiator.rv) and [server](session_responder.rv) |
 | Chain and name verification, proof of possession | [Peer authentication](session_authentication.rv) and [certificate checks](../certificate_checks/README.md) |
 | Transcript, key changes and protected records | [Traffic keys](session_traffic.rv), [records](session_records.rv) and [provider](../tls_provider/README.md) |
