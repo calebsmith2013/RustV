@@ -11,7 +11,7 @@ a supplied password and performs a single profile lookup.
 
 Use a source checkout, GNU Make, a backend with the
 `x86_64-pc-windows-gnu` target and MinGW-w64. Cross-build on a supported
-Unix host. The library links the Windows system library `Wldap32`.
+Unix host. The library uses the Windows system libraries `Wldap32`, `Userenv` and `Kernel32`.
 
 ```sh
 make check-winldap-host
@@ -82,6 +82,30 @@ the operation. Do not pass its session between threads.
   not describe primary or transitive membership. Never authorize a user
   with this information. The library rejects ranged responses and limits
   each group list to 1,500 values. Ordinary contact reads omit these fields.
+
+* `policy_affiliations(ids)` adds optional `Affiliation.policy` context.
+  Request it only with explicit permission. It reads descriptions of up to
+  128 direct same-domain groups and up to 128 user policy links on the
+  account's domain and ancestor OUs, including ancestors of the selected
+  base. Linked objects must be in that domain's Policies container. Reads
+  are exact base lookups with a 512-entry cache per batch. No share or
+  remote computer is opened. Inspect `incomplete` for skipped or unavailable
+  context. Missing descriptions and links do not prove absence.
+  If constructing an `Affiliation` directly, initialize `policy` to `none()`.
+
+A link's `state` is `linked`, `link_disabled`, `user_disabled` or `blocked`.
+The library recognizes client extension categories, not individual setting
+values. It respects [link flags and inheritance](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpol/08090b22-bc16-49f4-8e10-f27a8fb16d18)
+and keeps one eligible placement where possible. It does not simulate site
+links, loopback processing, security filters, WMI or item-level targeting.
+
+On Windows, [GetAppliedGPOListW](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getappliedgpolistw)
+is queried only for the selected user's valid binary SID and recognized
+extensions on this computer. Matching local history sets `computer` and
+the link's `applied` categories. A missing SID or unavailable history
+leaves those fields empty. This reports what the machine recorded when
+it processed policy. It cannot prove a particular setting won or that
+the account can use a resource. The SID stays inside the read.
 
 A controller may deny individual attributes without returning an error.
 Use an identity with the necessary read permissions. `MissingBase` identifies

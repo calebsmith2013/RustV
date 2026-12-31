@@ -11,6 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod winldap;
 #[cfg(test)]
 mod checks;
+mod policy;
+pub use policy::{PolicyEvidence, PolicyLink};
 
 /// Errors carry no user names, contact values, filters or system diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +131,7 @@ pub struct Affiliation {
     pub employee_type: text,
     pub manager: text,
     pub groups: Vec<text>,
+    pub policy: option<PolicyEvidence>,
 }
 
 /// A read snapshot, bound to the exact scope, identity and requested fields.
@@ -271,7 +274,7 @@ impl Entry {
         }
         groups.sort_unstable();
         groups.dedup();
-        ok(Affiliation { user, version, groups, company: self.string("company")?,
+        ok(Affiliation { user, version, groups, policy: none(), company: self.string("company")?,
             city: self.string("l")?, region: self.string("st")?, country: self.string("co")?,
             employee_type: self.string("employeeType")?, manager: self.string("manager")? })
     }
@@ -318,6 +321,7 @@ struct Replacement {
 /// Supply a direct group DN to limit every user read to direct members.
 pub struct Directory {
     session: Box<dyn Transport>,
+    domain: text,
     scope: Scope,
     writable: bool,
 }
@@ -355,7 +359,7 @@ impl Directory {
             !check.entries[0].string("distinguishedName")?.eq_ignore_ascii_case(base) {
             return err(Error::Scope);
         }
-        ok(Self { session, writable, scope: Scope { server: controller.to_ascii_lowercase(),
+        ok(Self { session, writable, domain: domain.clone(), scope: Scope { server: controller.to_ascii_lowercase(),
             base: base.to_owned(), group: group.map(str::to_owned) } })
     }
 
@@ -412,6 +416,17 @@ impl Directory {
     /// Fetch direct group names and organization details only on request.
     /// No contact fields are read or writable through this operation.
     pub fn affiliations(&mut self, &[Guid] ids) -> result<Vec<Affiliation>, Error> {
+        self.read_affiliations(ids, false)
+    }
+
+    /// Include same-domain group descriptions, domain and OU user policy
+    /// links and matching local user policy evidence. This extra projection
+    /// never authorizes access or changes any directory value.
+    pub fn policy_affiliations(&mut self, &[Guid] ids) -> result<Vec<Affiliation>, Error> {
+        self.read_affiliations(ids, true)
+    }
+
+    fn read_affiliations(&mut self, &[Guid] ids, bool include_policy) -> result<Vec<Affiliation>, Error> {
         let mut wanted: BTreeSet<_> = ids.iter().copied().collect();
         if !(1..=LOOKUP).contains(&ids.len()) || wanted.len() != ids.len() {
             return err(Error::Invalid);
@@ -420,13 +435,20 @@ impl Directory {
         let predicate = self.scope.predicate(&format!("(|{selector})"));
         let mut attributes = IDENTITY.to_vec();
         attributes.extend(ORGANIZATION);
+        if include_policy { attributes.push("objectSid"); }
+        let mut lookup = policy::Lookup::default();
         let page = self.session.query(&self.scope.base, &predicate, &attributes, true,
             none(), ids.len())?;
         let mut output = Vec::new();
         for entry in page.entries {
             if let Some(user) = entry.user(&self.scope)? {
                 if !wanted.remove(&user.id) { return err(Error::Incomplete); }
-                output.push(entry.affiliation(user)?);
+                let mut data = entry.affiliation(user)?;
+                if include_policy {
+                    data.policy = some(lookup.read(self.session.as_mut(), &self.domain, &data,
+                        entry.scalar("objectSid")?));
+                }
+                output.push(data);
             }
         }
         ok(output)

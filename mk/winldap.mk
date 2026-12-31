@@ -13,12 +13,12 @@ build/winldap/%.rs: stdlib/windows/directory/%.rv $(WINLDAP_NATIVE) mk/winldap.m
 	$(call emit_source,"$(WINLDAP_NATIVE)" $<,,,stdout)
 
 .PHONY: compiler-winldap check-winldap-host check-winldap
-compiler-winldap: build/winldap/lib.rs build/winldap/winldap.rs
+compiler-winldap: build/winldap/lib.rs build/winldap/winldap.rs build/winldap/policy.rs
 	@mkdir -p build/windows
 	"$(WINLDAP_BACKEND)" $(WINLDAP_FLAGS) $(WINLDAP_TARGET) --crate-name rustv_winldap \
 		--crate-type=rlib -Copt-level=2 $< -o build/windows/librustv_winldap.rlib
 
-check-winldap-host: build/winldap/lib.rs build/winldap/checks.rs
+check-winldap-host: build/winldap/lib.rs build/winldap/checks.rs build/winldap/policy.rs
 	"$(WINLDAP_BACKEND)" $(WINLDAP_FLAGS) --test $< -o build/winldap/host-tests
 	build/winldap/host-tests
 

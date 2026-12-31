@@ -58,6 +58,19 @@ impl Transport for Fake {
         match self.calls {
             0 => assert!(!subtree && base.is_empty() && cookie.is_none()),
             1 => assert!(!subtree && base == BASE && cookie.is_none()),
+            _ if !subtree => {
+                assert!(cookie.is_none() && limit == 1 && inside(base, DOMAIN));
+                assert!(names.contains(&"distinguishedName"));
+                assert!(!names.contains(&"objectSid") && !names.contains(&"member"));
+                assert!(match predicate {
+                    "(objectClass=group)" => base == GROUP && names.contains(&"description"),
+                    "(objectClass=groupPolicyContainer)" => base.contains(",CN=Policies,CN=System,")
+                        && names.contains(&"gPCUserExtensionNames"),
+                    "(|(objectClass=organizationalUnit)(objectClass=domainDNS))" =>
+                        [BASE, DOMAIN].contains(&base) && names.contains(&"gPLink"),
+                    _ => false,
+                });
+            }
             _ if names == CONTAINERS => {
                 assert!(subtree && base == BASE);
                 assert!(predicate.contains("objectClass=organizationalUnit"));
@@ -143,6 +156,7 @@ fn affiliations_are_separate_and_bounded() {
     assert_eq!(profile.user.id, id);
     assert_eq!(profile.company, "Example");
     assert_eq!(profile.groups, [GROUP]);
+    assert!(profile.policy.is_none());
     assert_eq!(profile.version, 12);
     assert!(matches!(client.affiliations(&[id, id]), Err(Error::Invalid)));
     let mut row = user(0x33, 12, "");
@@ -289,4 +303,59 @@ fn verify_one_modification_and_never_retry_a_lost_reply() {
         if let Ok(updated) = result { assert_eq!(updated.value(Field::Telephone), Some("200")); }
         assert_eq!(writes.get(), 1);
     }
+}
+
+#[test]
+fn user_policy_links_preserve_blocks_exclusions_and_direct_group_descriptions() {
+    let id = Guid::parse(FIRST).unwrap();
+    let mut account = user(0x33, 12, "");
+    add(&mut account, "memberOf", GROUP);
+    let path = |n: u8| format!("CN={{00112233-4455-6677-8899-aabbccddee0{n}}},CN=Policies,CN=System,{DOMAIN}");
+    let link = |n: u8, flags: u8| format!("[LDAP://{};{flags}]", path(n));
+    let policy = |n: u8, flags: &str| {
+        let mut row = Entry(Values::new());
+        add(&mut row, "distinguishedName", &path(n));
+        add(&mut row, "flags", flags);
+        add(&mut row, "displayName", &format!("Sample {n}"));
+        add(&mut row, "gPCUserExtensionNames", "[{5794DAFD-BE60-433f-88A2-1A31939AC01F}]");
+        Ok(page(vec![row], &[]))
+    };
+    let mut child = Entry(Values::new());
+    add(&mut child, "distinguishedName", BASE);
+    add(&mut child, "gPOptions", "1");
+    add(&mut child, "gPLink", &(link(1, 0) + &link(2, 1) + &link(3, 0)));
+    let mut root_scope = Entry(Values::new());
+    add(&mut root_scope, "distinguishedName", DOMAIN);
+    add(&mut root_scope, "gPLink", &(link(4, 0) + &link(5, 2) + &link(1, 0)));
+    let mut group = Entry(Values::new());
+    add(&mut group, "distinguishedName", GROUP);
+    add(&mut group, "description", "Review\nlab documents");
+    let mut client = open(fake(root(false), vec![
+        Ok(page(vec![account], &[])), Ok(page(vec![child], &[])),
+        policy(1, "2"), policy(2, "0"), policy(3, "1"),
+        Ok(page(vec![root_scope], &[])), policy(4, "0"), policy(5, "0"),
+        Ok(page(vec![group], &[])),
+    ], false)).unwrap();
+    let context = client.policy_affiliations(&[id]).unwrap().pop().unwrap().policy.unwrap();
+    assert!(!context.incomplete && context.computer.is_empty());
+    assert_eq!(context.descriptions[GROUP], "Review lab documents");
+    assert_eq!(context.links.len(), 5);
+    assert_eq!(context.links.iter().map(|x| x.state.as_str()).collect::<Vec<_>>(),
+        ["linked", "link_disabled", "user_disabled", "blocked", "linked"]);
+    assert_eq!(context.links[0].container, BASE);
+    assert!(context.links[4].enforced);
+    assert!(context.links.iter().all(|x| x.applied.is_empty() && x.extensions == ["drives"]));
+}
+
+#[test]
+fn no_cross_domain_follow_or_fallback_to_another_user() {
+    let id = Guid::parse(FIRST).unwrap();
+    let mut row = user(0x33, 12, "");
+    add(&mut row, "memberOf", "CN=Outside,DC=other,DC=org");
+    let mut client = open(fake(root(false), vec![
+        Ok(page(vec![row], &[])), Err(Error::Denied),
+    ], false)).unwrap();
+    let context = client.policy_affiliations(&[id]).unwrap().pop().unwrap().policy.unwrap();
+    assert!(context.incomplete && context.links.is_empty() && context.descriptions.is_empty());
+    assert!(context.computer.is_empty());
 }
