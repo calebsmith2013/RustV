@@ -248,13 +248,15 @@ fn _fetch_prune(bytes packed, list<_FetchPrune> stale, text remote) -> result<op
 
 eq enum _FetchStep {
     Stage(text,bytes), Check(text,option<bytes>), Validate, Pack,
-    Append(text,bytes), Commit(text,bool), Lock(text), Filter(list<_FetchPrune>),
-    ReplacePacked, Prune(text,bytes)
+    Append(text,bytes), Commit(int,text,option<int>), Lock(text), Packed(bytes),
+    Prune(text,option<bytes>)
 }
 
-// Lock in byte order and check all prior IDs again. A pack must be
-// visible before refs can point at it. Commit FETCH_HEAD last.
+// Locks for changes follow the optional FETCH_HEAD lock. Stale names
+// follow the changes, with packed-refs last. Only logged changes consume
+// an append slot. The host checks both the slot and the key on install.
 fn _fetch_publish(_FetchPlan plan, _GitSettings settings, int epoch, int local,
+                  mut fn() -> result<bytes> packed,
                   mut fn(_FetchStep) -> result<unit> run) -> result<unit> {
     if is_some(plan.head) {
         if is_none(_tracking_prefix(plan.remote)) { return err("invalid tracking remote"); }
@@ -265,7 +267,17 @@ fn _fetch_publish(_FetchPlan plan, _GitSettings settings, int epoch, int local,
         run(_FetchStep::Stage(change.key,data))?;
     }
     for entry in plan.stale { run(_FetchStep::Lock(entry.key))?; }
-    if list_len(plan.stale)>0 { run(_FetchStep::Filter(plan.stale))?; }
+    let mut original = none::<bytes>();
+    let mut replace = false;
+    if list_len(plan.stale)>0 {
+        run(_FetchStep::Lock("packed-refs"))?;
+        let table = packed()?;
+        if let some(data) = _fetch_prune(table,plan.stale,plan.remote)? {
+            run(_FetchStep::Packed(data))?;
+            replace=true;
+        }
+        original=some(table);
+    }
     for entry in plan.stale { run(_FetchStep::Check(entry.key,some(entry.prior)))?; }
     for change in plan.changes { run(_FetchStep::Check(change.key,change.prior))?; }
     run(_FetchStep::Validate)?;
@@ -279,10 +291,30 @@ fn _fetch_publish(_FetchPlan plan, _GitSettings settings, int epoch, int local,
         let row = buf.join([ids,author,stamp],b"");
         run(_FetchStep::Append("logs/"+change.key,row))?;
     }
-    for change in plan.changes { run(_FetchStep::Commit(change.key,change.log))?; }
-    // Never expose the older packed target by deleting the loose ref first.
-    if list_len(plan.stale)>0 { run(_FetchStep::ReplacePacked)?; }
-    for entry in plan.stale { run(_FetchStep::Prune(entry.key,entry.prior))?; }
-    if is_some(plan.head) { run(_FetchStep::Commit("FETCH_HEAD",false))?; }
+    // Detect a stale table while all refs and log appends can still be
+    // rolled back. Even an initially loose-only ref could now be packed.
+    let conflict = "packed references changed during fetch";
+    if let some(table) = original {
+        if packed()?!=table { return err(conflict); }
+    }
+    let mut slot = if is_some(plan.head) { 1 } else { 0 };
+    let mut log = 0;
+    for change in plan.changes {
+        let row = if change.log { some(log) } else { none() };
+        run(_FetchStep::Commit(slot,change.key,row))?;
+        slot+=1;
+        if change.log { log+=1; }
+    }
+    if let some(table) = original {
+        if list_len(plan.changes)>0 && packed()?!=table { return err(conflict); }
+        if replace { run(_FetchStep::Commit(slot+list_len(plan.stale),"packed-refs",none()))?; }
+    }
+    // Remove the packed copy before its loose shadow. Bare mirrors keep
+    // the destination's own reflog policy.
+    for entry in plan.stale {
+        run(_FetchStep::Prune(entry.key,some(entry.prior)))?;
+        if is_some(plan.head) { run(_FetchStep::Prune("logs/"+entry.key,none()))?; }
+    }
+    if is_some(plan.head) { run(_FetchStep::Commit(0,"FETCH_HEAD",none()))?; }
     ok(())
 }

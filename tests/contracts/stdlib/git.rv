@@ -8551,14 +8551,42 @@ fn test_git_current_fetch() -> result<unit> {
         test.equal(_current_fetch(origin,[before],remote,|_,_| some(false)),some(plan));
         let settings = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
         let mut removal = list<_FetchStep>();
-        _fetch_publish(pruned,settings,n,n,|step| { push(removal,step); ok(()) })?;
+        _fetch_publish(pruned,settings,n,n,|| ok(table),|step| { push(removal,step); ok(()) })?;
         test.equal(removal,[_FetchStep::Stage("FETCH_HEAD",option_unwrap_or(pruned.head,b"")),
-                   _FetchStep::Lock(retired.key),_FetchStep::Filter([retired]),
+                   _FetchStep::Lock(retired.key),_FetchStep::Lock("packed-refs"),
+                   _FetchStep::Packed(encoding.bytes(header+line_b)),
                    _FetchStep::Check(retired.key,some(other)),_FetchStep::Validate,
-                   _FetchStep::ReplacePacked,_FetchStep::Prune(retired.key,other),
-                   _FetchStep::Commit("FETCH_HEAD",false)]);
+                   _FetchStep::Commit(2,"packed-refs",none()),_FetchStep::Prune(retired.key,some(other)),
+                   _FetchStep::Prune("logs/"+retired.key,none()),_FetchStep::Commit(0,"FETCH_HEAD",none())]);
+
+        // A table can change before the first install or between installs.
+        // A new packed row beneath a loose-only branch also invalidates it.
+        let combined = _FetchPlan("origin",pruned.head,[changed,add],true,[retired]);
+        let conflict = "packed references changed during fetch";
+        for snapshot in [table,b""] {
+            for turn in [2,3] {
+                let mut reads = 0;
+                let mut installed = list<text>();
+                let status = _fetch_publish(combined,settings,n,n,|| {
+                    reads+=1;
+                    if reads==turn { return ok(encoding.bytes(line_a)); }
+                    ok(snapshot)
+                },|step| {
+                    match step {
+                        _FetchStep::Commit(_,key,_) { push(installed,key); }
+                        _FetchStep::Prune(_,_) { return err("removed changed reference"); }
+                        _ {}
+                    }
+                    ok(())
+                });
+                test.equal(status,err(conflict));
+                test.equal(reads,turn);
+                test.equal(installed,if turn==2 { list<text>() } else { [changed.key,add.key] });
+            }
+        }
+        test.equal(_fetch_publish(combined,settings,n,n,|| err("read table"),|step| ok(())),err("read table"));
         let mut sequence = list<_FetchStep>();
-        _fetch_publish(plan,settings,n,n,|step| { push(sequence,step); ok(()) })?;
+        _fetch_publish(plan,settings,n,n,|| err("unneeded packed table"),|step| { push(sequence,step); ok(()) })?;
         let line = encoding.hex(other)+" "+encoding.hex(id)+" unknown <unknown> "+int_text(n)+" +0000\tfetch origin\n";
         test.equal(sequence,[
             _FetchStep::Stage("FETCH_HEAD",option_unwrap_or(plan.head,b"")),
@@ -8573,11 +8601,11 @@ fn test_git_current_fetch() -> result<unit> {
                 encoding.bytes("0000000000000000000000000000000000000000 "+encoding.hex(other)+
                                " unknown <unknown> "+int_text(n)+" +0000\tfetch origin\n")),
             _FetchStep::Append("logs/"+changed.key,encoding.bytes(line)),
-            _FetchStep::Commit(change.key,true),_FetchStep::Commit(changed.key,true),
-            _FetchStep::Commit(add.key,false),_FetchStep::Commit("FETCH_HEAD",false)]);
+            _FetchStep::Commit(1,change.key,some(0)),_FetchStep::Commit(2,changed.key,some(1)),
+            _FetchStep::Commit(3,add.key,none()),_FetchStep::Commit(0,"FETCH_HEAD",none())]);
         let stop = n%list_len(sequence);
         let mut calls = 0;
-        let result = _fetch_publish(plan,settings,n,n,|step| {
+        let result = _fetch_publish(plan,settings,n,n,|| err("unneeded packed table"),|step| {
             test.equal(step,sequence[calls]);
             calls+=1;
             if calls>stop { return err("stop"); }
@@ -8618,14 +8646,14 @@ fn test_git_mirror_plan() -> result<unit> {
         test.equal(_mirror_plan(unchanged,remote,|_| none()),some((_FetchPlan("",none(),[],false,[]),list<bytes>())));
         let settings = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
         let mut steps = list<_FetchStep>();
-        _fetch_publish(plan,settings,n,n,|step| { push(steps,step); ok(()) })?;
+        _fetch_publish(plan,settings,n,n,|| ok(b""),|step| { push(steps,step); ok(()) })?;
         test.equal(steps,[_FetchStep::Stage(name,encoding.bytes(encoding.hex(id)+"\n")),
                           _FetchStep::Stage(new,encoding.bytes(encoding.hex(old)+"\n")),
-                          _FetchStep::Lock(other),_FetchStep::Filter([stale]),
+                          _FetchStep::Lock(other),_FetchStep::Lock("packed-refs"),
                           _FetchStep::Check(other,some(id)),_FetchStep::Check(name,some(old)),
                           _FetchStep::Check(new,none()),_FetchStep::Validate,_FetchStep::Pack,
-                          _FetchStep::Commit(name,false),_FetchStep::Commit(new,false),
-                          _FetchStep::ReplacePacked,_FetchStep::Prune(other,id)]);
+                          _FetchStep::Commit(0,name,none()),_FetchStep::Commit(1,new,none()),
+                          _FetchStep::Prune(other,some(id))]);
         let table = encoding.bytes(encoding.hex(id)+" "+other+"\n^"+encoding.hex(old)+"\n");
         test.equal(_fetch_prune(table,[stale],""),ok(some(b"")));
         test.expect(is_err(_fetch_prune(table,[_FetchPrune("HEAD",id)],"")),"remove HEAD");
@@ -9263,7 +9291,7 @@ fn test_git_named_fetch() -> result<unit> {
         test.expect(is_err(_fetch_prune(packed,plan.stale,"bad/name")),"invalid remote");
         let mut logs = list<bytes>();
         let settings = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
-        _fetch_publish(plan,settings,n,n,|step| {
+        _fetch_publish(plan,settings,n,n,|| ok(packed),|step| {
             if let _FetchStep::Append(key,value) = step {
                 test.equal(key,"logs/"+tracking+"main");
                 push(logs,value);

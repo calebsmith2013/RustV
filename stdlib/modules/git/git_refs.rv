@@ -1327,14 +1327,11 @@ impl Transaction<'_> {
     fn publish_transfer(&mut self, rustv::rv__FetchPlan plan, option<rustv::rv__PackOutput> pack,
                   impl Fn() -> result<(), text> validate) -> result<(), text> {
         use rustv::rv__FetchStep as Step;
-        let mirror = plan.p_head.is_none();
-        let remote = plan.p_remote.clone();
+        let repo = self.repo;
         let settings = self.repo.configuration(true).map_err(|e| e.to_string())?;
         let (epoch, local) = reflog_clock();
         let mut pack = pack;
-        let mut committed = 0;
-        let mut packed = none();
-        rustv::rv__fetch_publish(plan, settings, epoch, local, |action| {
+        rustv::rv__fetch_publish(plan, settings, epoch, local, || repo.packed_table(), |action| {
             match action {
                 Step::v_Stage(key, data) => {
                     self.lock_ref(&key)?;
@@ -1351,27 +1348,12 @@ impl Transaction<'_> {
                     }
                 }
                 Step::v_Lock(key) => self.lock_ref(&key)?,
-                Step::v_Filter(stale) => {
-                    self.lock_ref("packed-refs")?;
-                    let table = self.repo.packed_table()?;
-                    if let some(data) = rustv::rv__fetch_prune(table.clone(), stale, remote.clone())? {
-                        self.locks.last_mut().ok_or("missing packed-refs lock")?.stage(&data)?;
-                        packed = some(table);
-                    }
+                Step::v_Packed(data) => {
+                    let lock = self.locks.last_mut().filter(|item| item.key == "packed-refs")
+                        .ok_or("missing packed-refs lock")?;
+                    lock.stage(&data)?;
                 }
-                Step::v_ReplacePacked => {
-                    if let some(table) = packed.take() {
-                        if self.repo.packed_table()? != table { return err("packed references changed during fetch".into()); }
-                        let lock = self.locks.last_mut().ok_or("missing packed-refs lock")?;
-                        if lock.key != "packed-refs" { return err("unexpected Git fetch lock".into()); }
-                        lock.install()?;
-                    }
-                }
-                Step::v_Prune(key, prior) => {
-                    let dir = self.repo.commondir();
-                    prune_loose(&dir, &key, some(&prior))?;
-                    if !mirror { prune_loose(&dir, &format!("logs/{key}"), none())?; }
-                }
+                Step::v_Prune(key, prior) => prune_loose(&self.repo.commondir(), &key, prior.as_deref())?,
                 Step::v_Validate => validate()?,
                 Step::v_Pack => {
                     install_fetch_pack(&self.repo.path(), pack.take().ok_or("missing Git fetch pack")?)?;
@@ -1382,13 +1364,13 @@ impl Transaction<'_> {
                     log.append(&data)?;
                     self.logs.push(log);
                 }
-                Step::v_Commit(name, logged) => {
-                    let lock = self.locks.iter_mut().find(|item| item.key == name).ok_or("unlocked Git reference")?;
+                Step::v_Commit(slot, name, logged) => {
+                    let lock = self.locks.get_mut(slot as usize).filter(|item| item.key == name)
+                        .ok_or("unlocked Git reference")?;
+                    let log = logged.map(|index| self.logs.get_mut(index as usize)
+                        .ok_or("missing Git reflog")).transpose()?;
                     lock.install()?;
-                    if logged {
-                        self.logs[committed].pending = false;
-                        committed += 1;
-                    }
+                    if let some(log) = log { log.pending = false; }
                 }
             }
             ok(())
