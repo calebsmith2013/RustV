@@ -53,7 +53,7 @@ fn a_ready_value_can_beat_an_expired_timer_but_not_a_stop_signal() {
             state.set(1);
             9
         };
-        assert_eq!(race(job, ready(()), true).await, None);
+        assert_eq!(race(std::pin::pin!(job), ready(()), true).await, None);
         assert_eq!(state.get(), 0);
         assert_eq!(race(ready(9), ready(()), false).await, Some(9));
         assert_eq!(race(pending::<()>(), ready(()), false).await, None);
@@ -91,7 +91,7 @@ fn cancellation_drops_both_pending_inputs() {
             let _guard = Guard(&released);
             await_rust(pending::<()>())
         };
-        let mut job = Box::pin(race(wait(), wait(), false));
+        let mut job = Box::pin(race(Box::pin(wait()), Box::pin(wait()), false));
         poll_fn(|cx| {
             assert!(job.as_mut().poll(cx).is_pending());
             Poll::Ready(())

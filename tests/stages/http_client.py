@@ -2,6 +2,7 @@
 """Exercise pooled HTTP/1.1, streaming and cancellation against a local peer."""
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -147,7 +148,8 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([driver, "build", ROOT / "tests/programs/network/http_client.rv", "-o", app],
                        cwd=work, timeout=180, check=True)
         with peer(check_reuse=True) as base:
-            output = subprocess.check_output([app, base], encoding="utf-8", timeout=30)
+            env = dict(os.environ, RUST_MIN_STACK=str(256 * 1024))
+            output = subprocess.check_output([app, base], encoding="utf-8", timeout=30, env=env)
             assert output == "client\n", (driver, output)
     if len(STAGES) == 3:
         # Run the same download and process-local CA checks as the installed component.

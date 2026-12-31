@@ -3,27 +3,25 @@ use rust native;
 // Shared waits use the SDK clock and the current executor's poll budget.
 // RustV chooses the polling order without spawning either future.
 use super::task_cache::state::{self, rv__Outcome as Outcome, rv__WaitFor as WaitFor};
-use std::{future::{poll_fn, Future}, task::Poll, time::Duration};
+use std::{future::{poll_fn, Future}, pin::Pin, task::Poll, time::Duration};
 use rustv_std::budget::{has_budget_remaining, now, sleep_until, unconstrained, Instant};
 
 // Cancellation probes the stop condition first. Deadlines allow a ready
 // job to finish even when the timer also fires on that poll.
-pub(super) async fn race<T>(
-    impl Future<Output = T> job,
-    impl Future<Output = ()> limit,
-    bool cancellable,
-) -> Option<T> {
-    let mut job = std::pin::pin!(job);
-    let mut limit = std::pin::pin!(limit);
-    await_rust(poll_fn(|cx| {
+pub(super) fn race<T, J, L>(J job, L limit, bool cancellable) -> impl Future<Output = Option<T>>
+where
+    J: Future<Output = T> + Unpin,
+    L: Future<Output = ()> + Unpin,
+{
+    // The caller pins each input once. Returning the poller directly
+    // keeps nested waits from passing the result through an extra future.
+    let mut job = job;
+    let mut limit = limit;
+    poll_fn(move |cx| {
         let available = has_budget_remaining();
-        if cancellable && !available {
-            cx.waker().wake_by_ref();
-            return Poll::Pending;
-        }
         let mut output = None;
         let probe = |input| match input {
-            WaitFor::v_Job => match job.as_mut().poll(cx) {
+            WaitFor::v_Job => match Pin::new(&mut job).poll(cx) {
                 Poll::Ready(value) => {
                     output = Some(value);
                     true
@@ -33,18 +31,20 @@ pub(super) async fn race<T>(
             // A job can consume a full budget on every poll. Still
             // check the deadline, lifting the limit for one timer poll.
             WaitFor::v_Limit if available && !has_budget_remaining() => {
-                std::pin::pin!(unconstrained(limit.as_mut())).poll(cx).is_ready()
+                std::pin::pin!(unconstrained(Pin::new(&mut limit))).poll(cx).is_ready()
             }
-            WaitFor::v_Limit => limit.as_mut().poll(cx).is_ready(),
+            WaitFor::v_Limit => Pin::new(&mut limit).poll(cx).is_ready(),
         };
-        let state = if cancellable { state::rv_run_until(probe) }
-                    else { state::rv_timeout(probe) };
-        match state {
-            Outcome::v_Pending => Poll::Pending,
-            Outcome::v_Interrupted => Poll::Ready(None),
-            Outcome::v_Finished => Poll::Ready(output),
+        match state::rv__wait_turn(cancellable, available, probe) {
+            None => {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
+            Some(Outcome::v_Pending) => Poll::Pending,
+            Some(Outcome::v_Interrupted) => Poll::Ready(None),
+            Some(Outcome::v_Finished) => Poll::Ready(output),
         }
-    }))
+    })
 }
 
 // A request may spend part of its deadline waiting for a connection.
@@ -59,6 +59,10 @@ pub async fn timeout_at<T>(Instant at, impl Future<Output = T> job) -> Result<T,
 // for the first poll. Out-of-range deadlines cannot expire on this host.
 pub fn timeout<T>(Duration limit, impl Future<Output = T> job) -> impl Future<Output = Result<T, ()>> {
     let at = now().checked_add(limit);
+    // Keep a large unoptimized transport or application future out of
+    // the caller's deadline state. The deadline still starts above.
+    #[cfg(debug_assertions)]
+    let job = Box::pin(job);
     async move {
         match at {
             Some(when) => await_rust(timeout_at(when, std::pin::pin!(job))),

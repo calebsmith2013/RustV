@@ -194,8 +194,33 @@ fn wire(text base, http.Client pool) -> result<unit> {
     ok(())
 }
 
+// Keep six deadline and cancellation pairs pending around a real
+// request. The worker must finish the body before unwinding the waits.
+fn waited<T>(option<option<T>> pair) -> result<T> {
+    option_ok_or(option_ok_or(pair,"deadline")?,"cancelled")
+}
+
+fn nested_request(text base) -> result<text> {
+    let pool = http.client(1, 5000)?;
+    let stop = task.cancellation();
+    let request = http.request("GET", f"{base}/echo?nested")?;
+    let pending = task.timeout(request,10000,|a| task.run_until(a,stop,|b|
+        task.timeout(b,10000,|c| task.run_until(c,stop,|d|
+        task.timeout(d,10000,|e| task.run_until(e,stop,|f|
+        task.timeout(f,10000,|g| task.run_until(g,stop,|h|
+        task.timeout(h,10000,|i| task.run_until(i,stop,|j|
+        task.timeout(j,10000,|k| task.run_until(k,stop,|call|
+            http.send(pool,call,64)))))))))))));
+    let first = waited(waited(waited(pending)?)?)?;
+    let response = waited(waited(waited(first)?)?)??;
+    ok(response.body)
+}
+
 fn main() -> result<unit> {
     let base = path_text(args()[0])?;
+    let jobs: task.Group<result<text>> = task.group();
+    task.submit(jobs,base,nested_request);
+    if task.try_gather(jobs)?!=["/echo?nested "] { return err("nested request"); }
     let pool = http.client(3, 5000)?;
     requests(base, pool)?;
     bodies(base, pool)?;

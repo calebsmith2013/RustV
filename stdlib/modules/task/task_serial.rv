@@ -53,16 +53,16 @@ impl Signal {
 // Keep non-Send futures pinned on the caller and return their output by move.
 pub(super) fn drive<F: Future>(F main) -> F::Output {
     let _restore = Restore(RUNNING.with(|flag| flag.replace(true)));
-    wait_main(main)
+    wait_main(std::pin::pin!(main))
 }
 
 // A standalone parent may also wait here while child workers run. Keep
 // its blocking policy separate from this notification loop.
-pub(super) fn wait_main<F: Future>(F main) -> F::Output {
+pub(super) fn wait_main<F: Future>(std::pin::Pin<&mut F> main) -> F::Output {
     let signal = Arc::new(Signal::default());
     let waker = Waker::from(signal.clone());
     let mut context = Context::from_waker(&waker);
-    let mut future = std::pin::pin!(main);
+    let mut future = main;
     let mut result = None;
     super::blocking_policy::rv__drive_serial(|| {
         match super::budget::turn(|| future.as_mut().poll(&mut context)) {

@@ -2102,7 +2102,11 @@ and file filters against the active backend on every host.
 ## Tasks
 
 Pin callback and transport futures before passing them to nested waits.
-A pinned borrow keeps one copy of the state without allocating per wait.
+`task_clock.rv` returns the poller directly. `_wait_turn` in
+`core/runtime/task_schedule.rv` decides whether to yield or probe the
+deadline or cancellation input. Debug builds box nested callback futures
+to bound stack growth. Builds without debug assertions pin them inline.
+The standalone and serial drivers borrow the main future in `wait_main`.
 In `task_jobs.rv`, cancellation must still precede callback construction.
 In `task_pool.rv`, drop the body before joining children that may need its
 resources.

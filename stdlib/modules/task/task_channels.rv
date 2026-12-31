@@ -290,14 +290,9 @@ use policy::rv__Timer as Timer;
 // Apply one bounded poll or install the requested timer.
 async fn limited<T>(Timer mode, impl Future<Output = T> job) -> Option<T> {
     let Timer::v_Timed(ms) = mode else {
-        return await_rust(race(job, std::future::ready(()), false));
+        return await_rust(race(std::pin::pin!(job), std::future::ready(()), false));
     };
     await_rust(timeout(Duration::from_millis(ms), job)).ok()
-}
-
-// Share the same duration policy with tasks, sockets and HTTP.
-pub(super) async fn timed<T>(u64 ms, impl Future<Output = T> job) -> Option<T> {
-    await_rust(limited(await_rust(policy::rv__timer(ms)), job))
 }
 
 // Borrow the pinned future for a single decision. Dropping either adapter
@@ -380,7 +375,9 @@ pub async fn rv_receive<T>(Receiver<T> receiver) -> Option<T> {
     match state::rv_receive(!queue.is_empty(), closing.stopped()) {
         Take::v_Drain => return await_rust(queue.recv()),
         Take::v_Listen => {
-            if let Some(message) = await_rust(race(queue.recv(), closing.local(), true)) {
+            let next = std::pin::pin!(queue.recv());
+            let closed = std::pin::pin!(closing.local());
+            if let Some(message) = await_rust(race(next, closed, true)) {
                 return message;
             }
         }

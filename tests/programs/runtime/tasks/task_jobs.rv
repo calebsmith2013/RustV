@@ -26,6 +26,9 @@ fn nested_waits_keep_one_callback_state() {
     let empty = nested_wait_size::<0>();
     let large = nested_wait_size::<1024>();
     let growth = large.abs_diff(empty);
+    #[cfg(debug_assertions)]
+    assert!(growth <= 64, "boxed job grew from {empty} to {large}");
+    #[cfg(not(debug_assertions))]
     assert!(growth.abs_diff(1024) <= 64, "nested job grew from {empty} to {large}");
 }
 

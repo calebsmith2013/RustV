@@ -582,6 +582,25 @@ fn test_job_and_limit_order() -> result<unit> {
                     test.equal(clock, [_WaitFor::Job, _WaitFor::Limit]);
                     test.equal(timed, if stopped { _Outcome::Interrupted } else { _Outcome::Pending });
                 }
+                for available in [false,true] {
+                    for cancellable in [false,true] {
+                        let mut seen = list<_WaitFor>();
+                        let result_in = _wait_turn(cancellable,available,|input| {
+                            push(seen,input);
+                            if input==_WaitFor::Limit { stopped } else { done }
+                        });
+                        if cancellable && !available {
+                            test.equal(result_in,none::<_Outcome>());
+                            test.equal(list_len(seen),0);
+                        } else if cancellable {
+                            test.equal(result_in,some(outcome));
+                            test.equal(seen,order);
+                        } else {
+                            test.equal(result_in,some(timed));
+                            test.equal(seen,clock);
+                        }
+                    }
+                }
             }
         }
         let mut checks = 0;

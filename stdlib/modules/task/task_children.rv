@@ -40,7 +40,7 @@ pub(super) fn active() -> bool { ACTIVE.with(Cell::get) }
 // The main future may borrow the caller and must stay on its thread.
 pub fn drive<F: Future>(F main) -> F::Output {
     let _enter = Enter::new();
-    super::serial_driver::wait_main(main)
+    super::serial_driver::wait_main(std::pin::pin!(main))
 }
 
 // Route all child, worker and timer requests to the test's own queue

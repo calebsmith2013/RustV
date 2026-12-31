@@ -2,7 +2,9 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Native task groups, ordered concurrency and cancellable operations.
 use super::task_cache::state;
-use super::task_channels::{timed, until, Cancellation, Timed, Until};
+use super::task_channels::{until, Cancellation, Timed, Until};
+use super::task_clock::race;
+use rustv_std::budget::{now, sleep_until};
 use rustv_std::RvList;
 use std::{future::Future, sync::Arc, time::Duration};
 use super::task_set::Jobs;
@@ -299,10 +301,20 @@ pub async fn rv_timeout<T, U>(
     u64 milliseconds,
     impl AsyncFnOnce(T) -> U function,
 ) -> Option<U> {
-    // Own the callback state once. Nested deadline and cancellation
-    // adapters only need to poll a pinned reference to it.
+    // Unoptimized builds reserve stack slots for every enclosing
+    // callback at each level of a deeply nested wait.
+    #[cfg(debug_assertions)]
+    let job = Box::pin(function(value));
+    #[cfg(not(debug_assertions))]
     let job = std::pin::pin!(function(value));
-    await_rust(timed(milliseconds, job))
+    let policy::rv__Timer::v_Timed(ms) = await_rust(policy::rv__timer(milliseconds)) else {
+        return await_rust(race(job, std::future::ready(()), false));
+    };
+    let Some(at) = now().checked_add(Duration::from_millis(ms)) else {
+        return Some(await_rust(job));
+    };
+    let timer = std::pin::pin!(sleep_until(at));
+    await_rust(race(job, timer, false))
 }
 
 // Give cancellation priority over starting the callback.
@@ -313,7 +325,12 @@ pub async fn rv_run_until<T, U>(
 ) -> Option<U> {
     // Keep invocation lazy so a cancelled token skips even construction.
     let job = async { await_rust(function(value)) };
-    await_rust(until(&token, std::pin::pin!(job)))
+    #[cfg(debug_assertions)]
+    let job = Box::pin(job);
+    #[cfg(not(debug_assertions))]
+    let job = std::pin::pin!(job);
+    let stopped = std::pin::pin!(token.wait());
+    await_rust(race(job, stopped, true))
 }
 
 // Keep mutable callbacks in the caller's future. The same RustV policy

@@ -257,6 +257,16 @@ fn timeout(mut fn(_WaitFor) -> bool ready) -> _Outcome {
     _Outcome::Pending
 }
 
+// A cancellation wait yields before polling either input when the
+// cooperative budget is spent. A deadline must still give the job
+// one poll and then check the clock, even with no budget left.
+fn _wait_turn(bool cancellable, bool available, mut fn(_WaitFor) -> bool ready)
+    -> option<_Outcome> {
+    if !cancellable { return some(timeout(ready)); }
+    if !available { return none(); }
+    some(run_until(ready))
+}
+
 // A group may still contain cancelled jobs after aborting. Skip just
 // these completions. A pending poll has registered the consumer's waker,
 // while an empty group completes the current call immediately.
