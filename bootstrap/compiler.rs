@@ -2171,9 +2171,7 @@ fn link(
                     generated = incremental::application(&mut backend, directory, plan, output)?;
                 }
                 DriverIncremental::v_Host => {
-                    let mut flag = std::ffi::OsString::from("incremental=");
-                    flag.push(directory);
-                    backend.arg("-C").arg(flag);
+                    backend.arg("-C").arg(incremental::argument(directory)?);
                 }
                 DriverIncremental::v_Disabled => {}
             }

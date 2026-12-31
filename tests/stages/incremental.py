@@ -74,6 +74,13 @@ def exercise(driver, work):
         return log
 
     run("check", app, RUSTV_INCREMENTAL_DIR=str(ignored))
+    if os.name != "nt":
+        invalid = work / os.fsdecode(b"cache-\xff")
+        issue = "UTF-8 incremental directory"
+        errors = run("check", app, "--incremental-dir", invalid, fail=issue)
+        errors += run("build", app, "-o", output, RUSTV_INCREMENTAL_DIR=str(invalid), fail=issue)
+        assert "panicked" not in errors and not invalid.exists(), errors
+        run("check", app, RUSTV_INCREMENTAL_DIR=str(invalid))
     run("check", app, *flags)
     run("build", *flags, *flags, app, "-o", output, fail="duplicate")
     run("build", "--incremental-dir", "", app, "-o", output, fail="--incremental-dir")

@@ -37,9 +37,26 @@ with tempfile.TemporaryDirectory(prefix="RustV watch ") as tmp:
     run("watch", "run", "pond", "--filter", "test", fail="usage")
     run("watch", "test", "--filter", fail="expected a value")
     run("watch", "--incremental-dir", "", fail="usage")
-    run("watch", "--once", "pond", "--incremental-dir", "check cache")
-    assert any(p.is_file() for p in (root / "check cache").rglob("*"))
+    run("watch", "--once", "pond", "--incremental-dir", "check cache ✓")
+    assert any(p.is_file() for p in (root / "check cache ✓").rglob("*"))
     run("watch", "--interval", "0", fail="polling interval")
+    for interval in ("+0050", "60000"):
+        run("watch", "--interval", interval, "--fast", "--once", "pond")
+    for interval in ("-50", "60001", "1_00"):
+        run("watch", "--interval", interval, fail="polling interval")
+    run("watch", "--interval", "50", "--interval", "60", fail="duplicate --interval")
+    run("watch", "--fast", "--incremental-dir", "ignored", "--once", "pond", fail="usage")
+    assert not (root / "ignored").exists()
+    if os.name != "nt":
+        cache = root / os.fsdecode(b"watch-\xff")
+        run("watch", "--once", "pond", "--incremental-dir", cache, fail="UTF-8 incremental directory")
+        assert not cache.exists()
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as pipe:
+            closed = subprocess.run([driver, "watch", "--fast", "--once", "pond"], cwd=root,
+                                    stdout=pipe, stderr=subprocess.PIPE, timeout=30)
+        assert closed.returncode and closed.stderr and b"panicked" not in closed.stderr, closed
     run("watch", "build", "--lib", fail="usage")
     run("package", "--native", "pond")
     binary = pond / ".rustv/dist" / ("pond.exe" if os.name == "nt" else "pond")

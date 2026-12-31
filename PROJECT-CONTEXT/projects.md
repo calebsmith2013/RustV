@@ -168,6 +168,9 @@ the current contents. Key modules by relative path to keep unaffected
 names stable across source-list edits, including sibling dependencies.
 An explicit `--incremental-dir` takes precedence over `RUSTV_INCREMENTAL_DIR`.
 Checks require the flag and use a separate directory from executable builds.
+`bootstrap/incremental.rs` validates selected cache paths before passing
+`-C incremental` to rustc. The backend reads these arguments as Unicode
+and panics on an undecodable path. Leave an unused environment value alone.
 
 Run `python3 tests/stages/incremental.py` for the three stages or pass one
 portable driver. The Linux case compares objects in successive backend
@@ -855,7 +858,7 @@ hard link for new recordings. Compare the independent seed
 with `python3 tests/stages/launch_plan.py` and run
 `python3 tools/contracts.py compiler.launch_plan --stage 2`.
 
-`bootstrap/watch.rs` watches the resolved project graph and literal embedded asset paths. Recompute the graph on changes, retaining the last watch list if a manifest is invalid. Use file contents for RustV sources, manifests, locks and small assets. Larger assets use metadata to limit polling cost. Keep `--locked` on the child command so an invalidated project can still observe repairs. `watch test --filter` passes a test name through. `watch --incremental-dir` forwards a flag to `check` and sets `RUSTV_INCREMENTAL_DIR` for builds, tests and runs. Metadata checks use only an explicitly selected cache. Avoid creating directories in a project during editor checks. `tests/sdk/launch.py` verifies the contents of the project before and after both kinds of check. `tests/library/watch.py` swaps a large source atomically with the timestamp preserved, then checks lock recovery. `tests/sdk/installers.py` runs an incremental library check on each portable host.
+`compiler/watch_plan.rv` selects watch arguments, retries checks, finds literal embedded assets and fixtures, and selects files for content hashing. `bootstrap/watch.rs` resolves the graph, holds native paths, runs child commands and sleeps between polls. Compare the seed and later stages with `python3 tests/library/watch.py build/rustv2` and run `python3 tools/contracts.py compiler.watch_plan --stage 2`. Recompute the graph on changes, retaining the last watch list if a manifest is invalid. Use file contents for RustV sources, manifests, locks and small assets. Larger assets use metadata to limit polling cost. Keep `--locked` on the child command so an invalidated project can still observe repairs. `watch test --filter` passes a test name through. `watch --incremental-dir` forwards a flag to `check` and sets `RUSTV_INCREMENTAL_DIR` for builds, tests and runs. Metadata checks use only an explicitly selected cache. Avoid creating directories in a project during editor checks. `tests/sdk/launch.py` verifies the contents of the project before and after both kinds of check. `tests/library/watch.py` swaps a large source atomically with the timestamp preserved, then checks lock recovery. `tests/sdk/installers.py` runs an incremental library check on each portable host.
 
 `bootstrap/play.rs` serves a loopback preview with fixed routes. The preview shell in `web/preview.html` reloads the last successful player on a new build and samples frame presentation intervals. Keep networking out of exported HTML. Preview failures must leave the last good page intact.
 

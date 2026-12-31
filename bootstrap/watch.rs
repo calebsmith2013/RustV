@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Portable project watching. Re-resolve the graph only when a source,
 //! manifest, embedded file or set of sibling filenames changes.
-use super::{assets, driver_path, launch::option, tokens, workspace, Result};
+#[cfg(not(rv_scanner))]
+use super::assets;
+#[cfg(rv_scanner)]
+use super::scanner::{self, RvList};
+use super::{driver_path, launch::option, tokens, workspace, Result};
 use std::collections::{hash_map::DefaultHasher, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
@@ -47,11 +51,20 @@ fn file_fingerprint(path: &Path, state: &mut DefaultHasher) {
     meta.len().hash(state);
     // Keep large media files cheap to watch. All RustV sources, manifests
     // and lock files use their contents, regardless of size.
+    #[cfg(rv_scanner)]
+    let inspect = scanner::rv_watch_contents(
+        meta.is_file(), path.extension().is_some_and(|ext| ext == "rv"), meta.len(),
+        || path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_owned(),
+        super::lockfile::NAME.into(),
+    );
+    #[cfg(not(rv_scanner))]
     let source = path.extension().is_some_and(|ext| ext == "rv")
         || path
             .file_name()
             .is_some_and(|name| name == "RustV.toml" || name == super::lockfile::NAME);
-    if meta.is_file() && (source || meta.len() <= 131072) {
+    #[cfg(not(rv_scanner))]
+    let inspect = meta.is_file() && (source || meta.len() <= 131072);
+    if inspect {
         if let Ok(hash) = contents(path, meta.len()) {
             Some(hash).hash(state);
             return;
@@ -112,6 +125,15 @@ impl Watch {
                 // compile must immediately repair a running preview.
                 if text.contains("embed_") || tests && text.contains("fixture") {
                     if let Ok(words) = tokens(&text, &mut vec![]) {
+                        #[cfg(rv_scanner)]
+                        for (fixture, name) in scanner::rv_watch_inputs(RvList::new(words), tests).elements() {
+                            watch.files.insert(if fixture {
+                                root.join("tests/fixtures").join(name)
+                            } else {
+                                path.with_file_name(name)
+                            });
+                        }
+                        #[cfg(not(rv_scanner))]
                         for call in words.windows(3) {
                             if let Some(relative) = assets::embedded_path(call) {
                                 watch.files.insert(path.with_file_name(relative));
@@ -161,6 +183,11 @@ impl Watch {
 }
 
 pub(super) fn interval(args: &mut Vec<OsString>) -> Result<Duration> {
+    #[cfg(rv_scanner)]
+    let ms = scanner::rv_watch_interval(
+        option(args, "--interval")?.map(|arg| arg.to_string_lossy().into_owned()),
+    )?;
+    #[cfg(not(rv_scanner))]
     let ms = if let Some(value) = option(args, "--interval")? {
         value
             .to_str()
@@ -182,10 +209,77 @@ pub(super) fn take(args: &mut Vec<OsString>, name: &str) -> bool {
     }
 }
 
+fn help() -> Result<()> {
+    use std::io::Write;
+    writeln!(std::io::stdout().lock(), "usage: {USAGE}\n  --lib selects a library check. --filter selects tests by name.\n  --fast rechecks changed RustV bodies without a native backend.\n  --locked verifies RustV.lock on each pass.\n  --incremental-dir reuses compiler data in the given directory.").map_err(|e| e.to_string())
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn run(args: Vec<OsString>) -> Result<()> {
+    use std::io::Write;
+    // Preserve undecodable paths. Only flag and action spellings are text.
+    let words = args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    let Some(plan) = scanner::rv_watch_plan(RvList::new(words), format!("usage: {USAGE}"))? else {
+        return help();
+    };
+    let sources = plan.p_selection.elements().map(|i| args[i as usize].clone()).collect::<Vec<_>>();
+    let tests = plan.p_action == "test";
+    let mut watch = Watch::new(&sources, tests, &[])?;
+    let mut cmd = Command::new(driver_path()?);
+    cmd.arg(&plan.p_action);
+    for (flag, value) in plan.p_flags.elements() {
+        cmd.arg(flag);
+        if let Some(i) = value {
+            cmd.arg(&args[i as usize]);
+        }
+    }
+    if let Some(i) = plan.p_environment {
+        cmd.env("RUSTV_INCREMENTAL_DIR", &args[i as usize]);
+    }
+    cmd.args(&sources);
+    let mut session = super::frontend::Session::default();
+    scanner::rv_watch_run(
+        plan.clone(),
+        || {
+            if !plan.p_fast {
+                return cmd.status().map(|s| s.success()).map_err(|e| format!("cannot run the compiler: {e}"));
+            }
+            let mut inputs = sources.clone();
+            if plan.p_locked {
+                inputs.push("--locked".into());
+            }
+            let result = workspace::expand(&mut inputs, None).and_then(|project| {
+                session.check(
+                    &inputs, plan.p_library, None, None,
+                    &project.map(|p| p.packages).unwrap_or_default(),
+                )
+            });
+            if let Err(message) = result {
+                eprintln!("rustv: {message}");
+                return Ok(false);
+            }
+            Ok(true)
+        },
+        |ms| {
+            std::thread::sleep(Duration::from_millis(ms));
+            if !watch.changed() {
+                return Ok(false);
+            }
+            // Keep the previous graph when a broken manifest prevents
+            // resolution, so an editor can repair it without a restart.
+            if let Ok(next) = Watch::new(&sources, tests, &[]) {
+                watch = next;
+            }
+            Ok(true)
+        },
+        |message| writeln!(std::io::stdout().lock(), "{message}").map_err(|e| e.to_string()),
+    )
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("usage: {USAGE}\n  --lib selects a library check. --filter selects tests by name.\n  --fast rechecks changed RustV bodies without a native backend.\n  --locked verifies RustV.lock on each pass.\n  --incremental-dir reuses compiler data in the given directory.");
-        return Ok(());
+        return help();
     }
     let interval = interval(&mut args)?;
     let once = take(&mut args, "--once");
@@ -237,7 +331,9 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     cmd.args(&args);
     let mut session = super::frontend::Session::default();
     loop {
-        println!("Running rustv {}", action.to_string_lossy());
+        use std::io::Write;
+        writeln!(std::io::stdout().lock(), "Running rustv {}", action.to_string_lossy())
+            .map_err(|e| e.to_string())?;
         let success = if fast {
             let mut sources = args.clone();
             if locked {
@@ -270,10 +366,10 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
                 Err(format!("{} failed", action.to_string_lossy()))
             };
         }
-        println!(
-            "{} · watching for changes (Ctrl+C to stop)",
+        writeln!(
+            std::io::stdout().lock(), "{} · watching for changes (Ctrl+C to stop)",
             if success { "Passed" } else { "Failed" }
-        );
+        ).map_err(|e| e.to_string())?;
         loop {
             std::thread::sleep(interval);
             if watch.changed() {

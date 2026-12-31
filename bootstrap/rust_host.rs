@@ -99,8 +99,7 @@ impl targets::Options {
             hash.update(host.as_os_str().as_encoded_bytes());
             let slot = hash.finish();
             let dir = root.join(target).join("rust-host").join(&slot[..24]);
-            let mut option = OsString::from("incremental=");
-            option.push(&dir);
+            let option = super::incremental::argument(&dir)?;
             // Avoid spawning hundreds of tiny codegen units for each
             // target when the driver is already linking in parallel.
             rustc.arg("-C").arg(option).arg("-Ccodegen-units=8");

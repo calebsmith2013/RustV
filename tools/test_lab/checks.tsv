@@ -2519,6 +2519,9 @@ Integrity	compiler.library_plan	test_library_arguments	compiler.library_argument
 Integrity	compiler.library_plan	test_library_install	compiler._library_publish compiler.library_install	Publish a library dependency and restore only files still owned by the failed import
 Integrity	compiler.library_plan	test_library_reuse	compiler.library_reusable	Reject a changed or unexpected library entry and propagate directory or file comparison errors
 Integrity	compiler.library_plan	test_library_directory_order	compiler.library_labels	Assign the package directory once and order dependencies by first route, including identical routes
+Input	compiler.watch_plan	test_watch_arguments	compiler.watch_interval compiler.watch_plan	Check interval bounds, action selection and native argument slots for child commands
+Integrity	compiler.watch_plan	test_watch_cycles	compiler.watch_run	Retry failed checks after a change and stop on a failed command, reporting error or one-shot result
+Limits	compiler.watch_plan	test_watch_inputs	compiler.watch_inputs compiler.watch_contents	Watch literal fixture and asset references and hash source and lock contents above the media threshold
 Input	compiler.launch_plan	test_launch_arguments	compiler.launch_value compiler._launch_take	Keep option operands in their original positions and report duplicate flags or missing values
 Integrity	compiler.launch_plan	test_launch_selection	compiler.launch_plan	Keep ordered program sources, select the frame and forward all words after the separator
 Input	compiler.launch_plan	test_launch_diagnostics	compiler.launch_plan	Check error precedence for conflicting task, replay, recording and preview options

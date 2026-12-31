@@ -26,6 +26,18 @@ pub(super) fn module_id(root: &Path, path: &Path, used: &mut BTreeSet<u64>) -> u
     id
 }
 
+// The native backend reads codegen options as Unicode. Refuse a
+// non-text directory before creating a cache or spawning that process.
+fn directory(path: &Path) -> super::Result<&str> {
+    path.to_str().ok_or_else(|| {
+        format!("the native compiler needs a UTF-8 incremental directory: {}", path.display())
+    })
+}
+
+pub(super) fn argument(dir: &Path) -> super::Result<String> {
+    Ok(format!("incremental={}", directory(dir)?))
+}
+
 // rustc tracks source paths as well as their contents.
 // Reuse the name, never the contents. A busy or stale name belongs to
 // someone else, so that build can still use the normal private stage.
@@ -33,10 +45,10 @@ pub(super) struct ModuleFile(pub(super) PathBuf);
 
 impl ModuleFile {
     pub(super) fn claim(dir: &Path, module: &str) -> super::Result<Option<Self>> {
+        let absolute = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        directory(&absolute)?;
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let path = std::path::absolute(dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?
-            .join("rustv-module.rs");
+        let path = absolute.join("rustv-module.rs");
         let mut options = fs::OpenOptions::new();
         options.create_new(true).write(true);
         #[cfg(unix)]
@@ -93,8 +105,7 @@ pub(super) fn application(
         "rustv-app"
     };
     let dir = root.join(kind).join(format!("{:016x}", hash.finish()));
-    let mut option = std::ffi::OsString::from("incremental=");
-    option.push(&dir);
+    let option = argument(&dir)?;
     // Merging a whole project into a few units invalidates most objects
     // when a new source is inserted. Leave room for separate modules
     // during development, while bounding the cost of multi-target links.

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_watch_arguments() -> result<unit> {
+    trials(|n| {
+        let interval=50+n%59951;
+        test.equal(watch_interval(none()),ok(300));
+        test.equal(watch_interval(some("+0"+int_text(interval))),ok(interval));
+        test.equal(watch_interval(some("60000")),ok(60000));
+        for bad in ["","0","49","60001","-50","1_00","18446744073709551616"] {
+            test.expect(is_err(watch_interval(some(bad))),"invalid interval");
+        }
+        let some(defaults)=watch_plan([],"usage")? else { return err("implicit check"); };
+        test.equal((defaults.action,defaults.selection,defaults.interval),("check",[],300));
+        let input=["--once","--interval",int_text(interval),"test","--locked","pond","--filter",
+                   "name","--incremental-dir","cache"];
+        let some(tests)=watch_plan(input,"usage")? else { return err("test selection"); };
+        test.equal((tests.action,tests.selection,tests.interval),("test",[5],interval));
+        test.equal(tests.flags,[("--locked",none()),("--filter",some(7))]);
+        test.equal(tests.environment,some(9));
+        test.expect(tests.once && !tests.fast && tests.locked,"test flags");
+        let some(check)=watch_plan(["check","--lib","--incremental-dir","cache","a","b"],"usage")?
+            else { return err("library check"); };
+        test.equal(check.selection,[4,5]);
+        test.equal(check.flags,[("--lib",none()),("--incremental-dir",some(3))]);
+        test.equal(check.environment,none());
+        let some(fast)=watch_plan(["--locked","--fast","--lib","p"],"usage")?
+            else { return err("fast check"); };
+        test.expect(fast.library && fast.locked && fast.fast && !fast.once,"fast flags");
+        for name in ["run","build"] {
+            let some(plan)=watch_plan(["--incremental-dir","cache",name,"x"],"usage")?
+                else { return err("build or run"); };
+            test.equal((plan.action,plan.environment,plan.selection),(name,some(1),[3]));
+        }
+        for args in [["--fast","run"],["--fast","--incremental-dir","x"],["--filter","x"],
+                     ["build","--lib"],["--incremental-dir",""],["--once","--once"],["--unknown"]] {
+            let err(issue)=watch_plan(args,"usage") else { return err("invalid selection"); };
+            test.equal(issue,"usage");
+        }
+        test.expect(is_none(watch_plan(["--help","--filter"],"usage")?),"help");
+        test.expect(is_err(watch_plan(["--filter"],"usage")),"missing operand");
+        test.expect(is_err(watch_plan(["--interval","50","--interval","300"],"usage")),"duplicate interval");
+        ok(())
+    })
+}
+
+fn test_watch_cycles() -> result<unit> {
+    trials(|n| {
+        let some(once)=watch_plan(["build","--once"],"usage")? else { return err("build plan"); };
+        let stop=|ms| err::<bool>("unexpected poll");
+        let silent=|line| ok(());
+        test.equal(watch_run(once,||ok(true),stop,silent),ok(()));
+        test.equal(watch_run(once,||ok(false),stop,silent),err::<unit>("build failed"));
+        test.equal(watch_run(once,||err("spawn"),stop,silent),err::<unit>("spawn"));
+        test.equal(watch_run(once,||err("spawn"),stop,|_|err("pipe")),err::<unit>("pipe"));
+        let some(watch)=watch_plan(["test","--interval","50"],"usage")? else { return err("watch plan"); };
+        let mut lines=list<text>();
+        let mut passes=0;
+        let mut polls=0;
+        let delay=1+n%17;
+        let result=watch_run(watch,|| {
+            passes+=1;
+            ok(passes>1)
+        },|ms| {
+            test.equal(ms,50);
+            polls+=1;
+            if polls>delay { return err("finished"); }
+            ok(polls==delay)
+        },|line| { push(lines,line); ok(()) });
+        test.equal(result,err::<unit>("finished"));
+        test.equal((passes,polls),(2,delay+1));
+        test.equal(lines,["Running rustv test","Failed · watching for changes (Ctrl+C to stop)",
+                          "Running rustv test","Passed · watching for changes (Ctrl+C to stop)"]);
+        ok(())
+    })
+}
+
+fn test_watch_inputs() -> result<unit> {
+    trials(|n| {
+        let name="images/"+int_text(n)+".bin";
+        let literal="\""+name+"\"";
+        let calls=["embed_text","(",literal,")","embed_bytes","(","\"bird\"",")",
+                   "test",".","fixture","(","\"data/x\"",")","fixture_bytes","(",literal,")",
+                   "embed_bytes","(","\"../bad\"",")","fixture","(","variable",")","other","(",literal,
+                   "embed_text","[",literal,"embed_text","("];
+        test.equal(watch_inputs(calls,true),[(false,name),(false,"bird"),(true,"data/x"),(true,name)]);
+        test.equal(watch_inputs(calls,false),[(false,name),(false,"bird")]);
+        test.equal(watch_inputs([],true),[]);
+        let unused=|| { test.expect(false,"unexpected filename lookup"); "" };
+        let big=131073+n%1000;
+        test.expect(!watch_contents(false,true,0,unused,"RustV.lock"),"directory");
+        test.expect(watch_contents(true,true,big,unused,"RustV.lock"),"source");
+        test.expect(watch_contents(true,false,131072,unused,"RustV.lock"),"small file");
+        for label in ["RustV.toml","RustV.lock","data"] {
+            test.equal(watch_contents(true,false,big,||label,"RustV.lock"),label!="data");
+        }
+        ok(())
+    })
+}

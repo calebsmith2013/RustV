@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The project watcher and live preview use the same polling interval
+// and input rules. Preserve native paths by reference to the arguments.
+use std text as utf8;
+
+struct WatchPlan(text action, bool once, bool fast, bool library, bool locked, int interval,
+                 list<int> selection, list<(text,option<int>)> flags, option<int> environment);
+
+fn watch_interval(option<text> value) -> result<int> {
+    let some(word)=value else { return ok(300); };
+    if let some(ms)=utf8.parse_u64(word) {
+        if ms>=50 && ms<=60000 { return ok(ms); }
+    }
+    err("choose a polling interval from 50 to 60000 milliseconds")
+}
+
+// Consume the first occurrence of each switch. A repeated one remains
+// an unexpected argument except when a later option takes it as data.
+fn watch_plan(list<text> words, text usage) -> result<option<WatchPlan>> {
+    for word in words {
+        if word=="-h" || word=="--help" { return ok(none()); }
+    }
+    let all=[for i in 0..list_len(words) { i }];
+    let (after_interval,number)=_launch_take(words,all,"--interval")?;
+    let interval=watch_interval(if let some(i)=number { some(words[i]) } else { none() })?;
+    let mut rest=list<int>();
+    let mut once=false;
+    let mut library=false;
+    let mut fast=false;
+    let mut locked=false;
+    for i in after_interval {
+        let word=words[i];
+        if word=="--once" && !once { once=true; }
+        else if word=="--lib" && !library { library=true; }
+        else if word=="--fast" && !fast { fast=true; }
+        else if word=="--locked" && !locked { locked=true; }
+        else { push(rest,i); }
+    }
+    let (after_filter,filter)=_launch_take(words,rest,"--filter")?;
+    let (inputs,cache)=_launch_take(words,after_filter,"--incremental-dir")?;
+    let mut action="check";
+    let mut selection=inputs;
+    if list_len(inputs)>0 {
+        let first=words[inputs[0]];
+        if first=="check" || first=="build" || first=="test" || first=="run" {
+            action=first;
+            selection=inputs[1..];
+        }
+    }
+    if (fast && (action!="check" || is_some(cache))) || (library && action!="check") ||
+       (is_some(filter) && action!="test") { return err(usage); }
+    for i in selection {
+        if text_byte_at(words[i],0)==45 { return err(usage); }
+    }
+    let mut flags=list<(text,option<int>)>();
+    if library { push(flags,("--lib",none())); }
+    if locked { push(flags,("--locked",none())); }
+    if is_some(filter) { push(flags,("--filter",filter)); }
+    let mut environment=none::<int>();
+    if let some(i)=cache {
+        if words[i]=="" { return err(usage); }
+        if action=="check" { push(flags,("--incremental-dir",cache)); }
+        else { environment=cache; }
+    }
+    ok(some(WatchPlan(action,once,fast,library,locked,interval,selection,flags,environment)))
+}
+
+// A failed check is a recoverable watch state. In one-shot mode, return
+// the action's exit status without sleeping or triggering another check.
+fn watch_run(WatchPlan plan, mut fn() -> result<bool> check, mut fn(int) -> result<bool> poll,
+             mut fn(text) -> result<unit> report) -> result<unit> {
+    loop {
+        report("Running rustv "+plan.action)?;
+        let success=check()?;
+        if plan.once {
+            if success { return ok(()); }
+            return err(plan.action+" failed");
+        }
+        let status=if success { "Passed" } else { "Failed" };
+        report(status+" · watching for changes (Ctrl+C to stop)")?;
+        while !poll(plan.interval)? {}
+    }
+}
+
+// Include missing files. A failed compilation can be repaired by adding
+// an asset without touching its source. Fixture paths use the project root.
+fn watch_inputs(list<text> words, bool tests) -> list<(bool,text)> {
+    let mut paths=list<(bool,text)>();
+    let count=list_len(words);
+    for p in 0..count {
+        if count-p<3 || words[p+1]!="(" { continue; }
+        let name=words[p];
+        let fixture=tests && (name=="fixture" || name=="fixture_bytes");
+        if !fixture && !asset_call(text_byte_at(name,0),true,||name) { continue; }
+        let literal=words[p+2];
+        if let ok((start,end))=asset_relative(literal) {
+            push(paths,(fixture,literal[start..end]));
+        }
+    }
+    paths
+}
+
+// Source files and lock inputs must detect a same-size edit even when
+// an editor restores timestamps. Bound polling costs for large media.
+fn watch_contents(bool regular, bool source, int size, fn() -> text filename, text lock) -> bool {
+    if !regular { return false; }
+    if source || size<=131072 { return true; }
+    let name=filename();
+    name=="RustV.toml" || name==lock
+}

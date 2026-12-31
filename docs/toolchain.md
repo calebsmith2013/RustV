@@ -665,6 +665,7 @@ The backend can reuse work for unchanged modules. Adding a sibling file
 keeps the other modules' names stable. Checks and executable builds have
 separate entries. Optimized builds also have their own entries.
 
+Choose a UTF-8 path for the incremental directory. Spaces are allowed.
 Set `RUSTV_INCREMENTAL_DIR` to enable this for builds in your shell.
 An explicit flag takes precedence. Plain `rustv check` ignores the variable
 to keep editor and command-line checks free of cache writes. Set
