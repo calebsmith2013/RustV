@@ -2,7 +2,11 @@
 //! One inventory for source diagnostics, SDK queries and editor help.
 //! Plain source checks need neither this index nor an installed SDK.
 use super::{json::quote, Result};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+#[cfg(not(rv_scanner))]
+use std::collections::BTreeMap;
+#[cfg(rv_scanner)]
+use super::scanner;
 use std::ffi::OsString;
 use std::sync::OnceLock;
 
@@ -17,14 +21,25 @@ const LABELS: [&str; 5] = [
 ];
 pub(super) const USAGE: &str = "usage: rustv capabilities [--json] [NAME]\n       rustv check --fast --for installed|full|portable|sync|web|playground [PROJECT | SOURCE...]";
 
+#[cfg(not(rv_scanner))]
 #[derive(Clone, Copy)]
 struct Rule {
     modes: &'static str,
     requirement: &'static str,
 }
 
+#[cfg(not(rv_scanner))]
 type Inventory = BTreeMap<&'static str, BTreeMap<&'static str, Rule>>;
 
+#[cfg(rv_scanner)]
+fn inventory() -> scanner::rv_CapabilityIndex {
+    static RULES: OnceLock<scanner::rv_CapabilityIndex> = OnceLock::new();
+    RULES.get_or_init(|| scanner::rv_capability_index(
+        include_str!("capabilities.api").into(), include_str!("standalone.api").into(),
+    ).expect("invalid built-in capability table")).clone()
+}
+
+#[cfg(not(rv_scanner))]
 fn inventory() -> &'static Inventory {
     static RULES: OnceLock<Inventory> = OnceLock::new();
     RULES.get_or_init(|| {
@@ -51,21 +66,11 @@ fn inventory() -> &'static Inventory {
 // used by check --for portable with the chosen pack's optional components.
 #[cfg(all(portable_sdk, rv_scanner))]
 pub(super) fn portable_standard(name: &str, graphics: bool, http: bool) -> bool {
-    let target = Target { column: 1, graphics, lantern: true, http, installed: false, command: None, bundle: false };
-    inventory().get("std").and_then(|rules| rules.get(name))
-        .is_some_and(|&rule| target.issue(rule, "std", name).is_empty())
-}
-
-#[cfg(rv_scanner)]
-fn access(rule: Rule, target: Target, installed: bool) -> String {
-    super::scanner::rv_target_access(
-        rule.modes.into(),
-        target.column as u64,
-        rule.requirement.into(),
-        target.graphics,
-        target.lantern,
-        installed,
-    )
+    scanner::rv_capability_lookup(inventory(), false, "std".into(), name.into())
+        .is_some_and(|rule| scanner::rv_target_access(
+            rule.p_modes, 1, rule.p_requirement.clone(), graphics, true,
+            rule.p_requirement != "http" || http,
+        ).is_empty())
 }
 
 #[cfg(not(rv_scanner))]
@@ -231,6 +236,15 @@ impl Target {
         self.command.is_some_and(|modules| modules.contains("git") && modules.contains("lfs"))
     }
 
+    #[cfg(rv_scanner)]
+    fn profile(self) -> scanner::rv_CapabilityHost {
+        scanner::rv_CapabilityHost(
+            self.column as u64, self.graphics, self.lantern, self.http,
+            self.installed, self.command.is_some(), self.services(), self.bundle,
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     fn issue(self, rule: Rule, kind: &str, name: &str) -> String {
         if let Some(modules) = self.command {
             let module = name.split('.').next().unwrap_or_default();
@@ -246,11 +260,6 @@ impl Target {
             // The Linux service kit provides all protected operations as one unit.
             let excluded = !self.services()
                 && include_str!("standalone.api").lines().any(|item| item == name);
-            #[cfg(rv_scanner)]
-            let allowed = super::scanner::rv_command_access(
-                kind.into(), name.into(), standard, present, excluded, package, self.lantern,
-            );
-            #[cfg(not(rv_scanner))]
             let allowed = match kind {
                 "feature" if name == "sdk-packages" => present,
                 "feature" => !matches!(name, "cargo" | "host-functions"),
@@ -271,8 +280,16 @@ impl Target {
         access(rule, self, installed)
     }
 
+    #[cfg(rv_scanner)]
     pub(super) fn check(self, kind: &str, name: &str) -> Option<String> {
-        #[cfg(not(rv_scanner))]
+        scanner::rv_capability_check(
+            inventory(), self.profile(), kind.into(), name.into(),
+            |module| self.command.is_some_and(|set| set.contains(&module)), has_package,
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
+    pub(super) fn check(self, kind: &str, name: &str) -> Option<String> {
         if self.bundle && kind == "call" && name == "sdk_path" {
             return Some("sdk_path() requires an installed SDK. Use fs.application_dir() for bundled assets.".into());
         }
@@ -288,13 +305,6 @@ impl Target {
             None => return None,
         };
         let reason = self.issue(rule, kind, name);
-        #[cfg(rv_scanner)]
-        {
-            super::scanner::rv_target_problem(
-                self.column as u64, self.bundle, kind.into(), name.into(), reason,
-            )
-        }
-        #[cfg(not(rv_scanner))]
         {
             if reason.is_empty() {
                 return None;
@@ -325,6 +335,21 @@ impl Target {
     }
 }
 
+#[cfg(rv_scanner)]
+fn has_package(name: String) -> bool {
+    let Ok(driver) = super::driver_path() else { return false };
+    let Some(root) = driver.parent() else { return false };
+    scanner::rv_capability_package(name, |path| root.join(path).is_file(), |file| {
+        #[cfg(portable_sdk)]
+        if let Ok(packs) = super::targets::installed(root) {
+            return !packs.is_empty() && packs.iter().all(|(_, folder)| folder.join(&file).is_file());
+        }
+        let _ = file;
+        false
+    })
+}
+
+#[cfg(not(rv_scanner))]
 fn has_package(name: &str) -> bool {
     let Ok(driver) = super::driver_path() else {
         return false;
@@ -357,13 +382,14 @@ fn supports(rule: Rule) -> impl Iterator<Item = &'static str> {
 }
 
 pub(super) fn describe(name: &str) -> Option<String> {
-    let rule = *inventory().get("call")?.get(name)?;
     #[cfg(rv_scanner)]
     {
-        Some(super::scanner::rv_capability_description(rule.modes.into(), rule.requirement.into()))
+        let rule = scanner::rv_capability_lookup(inventory(), false, "call".into(), name.into())?;
+        Some(scanner::rv_capability_description(rule.p_modes, rule.p_requirement))
     }
     #[cfg(not(rv_scanner))]
     {
+        let rule = *inventory().get("call")?.get(name)?;
         let mut text = format!("Targets include {}", supports(rule).collect::<Vec<_>>().join(", "));
         if rule.requirement != "-" {
             text.push_str(&format!("\nRequires {} support", rule.requirement));
@@ -382,19 +408,25 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         _ => return Err(USAGE.into()),
     };
     let selected = Target::named("installed")?;
+    #[cfg(rv_scanner)]
+    let body = scanner::rv_capability_report(
+        inventory(), selected.profile(), json, query.map(str::to_owned), TARGETS[selected.column].into(),
+        |module| selected.command.is_some_and(|set| set.contains(&module)), has_package,
+        |value| quote(&value),
+    )?;
+    #[cfg(not(rv_scanner))]
+    let body = seed_report(selected, query, json)?;
+    super::write_info(body)
+}
+
+#[cfg(all(not(rv_scanner), not(target_arch = "wasm32")))]
+fn seed_report(selected: Target, query: Option<&str>, json: bool) -> Result<String> {
     let mut rows = Vec::new();
     for (kind, table) in inventory() {
         for (&name, &rule) in table {
             if query.is_some_and(|q| q != name) {
                 continue;
             }
-            #[cfg(rv_scanner)]
-            rows.push(super::scanner::rv_capability_row(
-                json, selected.column as u64, kind.to_string(), name.into(),
-                rule.modes.into(), rule.requirement.into(), selected.issue(rule, kind, name),
-                |value| quote(&value),
-            ));
-            #[cfg(not(rv_scanner))]
             {
                 let ok = selected.issue(rule, kind, name).is_empty();
                 if json {
@@ -435,5 +467,5 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     } else {
         rows.join("\n")
     };
-    super::write_info(body)
+    Ok(body)
 }

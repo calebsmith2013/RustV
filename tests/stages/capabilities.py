@@ -17,6 +17,38 @@ def query(*args, success=True, packet=None):
     return run
 
 
+def command_profile(driver):
+    # Check the installed-file probes without building or executing a kit.
+    with TemporaryDirectory(dir=root) as directory:
+        kit = Path(directory)
+        tool = kit / driver.name
+        shutil.copy2(driver, tool)
+        (kit / "packages").mkdir()
+        (kit / "packages/libsqlite.rlib").touch()
+        modules = kit / "standalone.modules"
+        modules.write_text("hash\nencoding\n", encoding="utf-8")
+
+        def report(*args):
+            data = json.loads(subprocess.check_output(
+                [tool, "capabilities", "--json", *args], cwd=kit, env=env, timeout=20))
+            assert data["profile"] == "standalone"
+            return {(item["kind"], item["name"]): item["installed"] for item in data["entries"]}
+
+        partial = report()
+        package = [("feature", "sdk-packages"), ("sdk", "sqlite"), ("call", "sqlite.read_snapshot")]
+        assert not any(partial[key] for key in package)
+        assert not partial["call", "hash.equal"]
+        (kit / "stdlib-deps").mkdir()
+        (kit / "stdlib-deps/librustv_sqlite.rlib").touch()
+        modules.write_text("hash\nencoding\ncrypto\n", encoding="utf-8")
+        complete = report()
+        assert all(complete[key] for key in package)
+        assert complete["call", "hash.equal"]
+        assert not complete["sdk", "sqlite_store"]
+        for kind, name in package:
+            assert report(name) == {(kind, name): True}
+
+
 def early_reader():
     # Close the only reader before launch so the result is independent
     # of the amount of output and the scheduler.
@@ -74,6 +106,7 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
         compiler = root / f"driver{i}{driver.suffix}"
         shutil.copy2(driver, compiler)
         early_reader()
+        command_profile(compiler)
         assert query("--help").stdout == query("-h").stdout
         plain = query("capabilities").stdout
         structured = query("capabilities", "--json").stdout

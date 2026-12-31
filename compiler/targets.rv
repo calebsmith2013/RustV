@@ -43,6 +43,165 @@ fn command_access(text kind, text name, bool standard, bool present, bool exclud
     lantern || (name != "lantern" && !utf8.starts_with(name,"lantern."))
 }
 
+// tools/target_matrix.py writes rows sorted by kind, then name. Keep
+// the tab offsets so a named query only decodes matching rows.
+eq struct CapabilityRule(text modes, text requirement);
+struct CapabilityEntry(text row, int split, int end);
+struct CapabilityIndex(list<CapabilityEntry> rules, set<text> kinds, set<text> standard,
+                       set<text> packages, set<text> excluded);
+struct CapabilityHost(int column, bool graphics, bool lantern, bool http,
+                      bool installed, bool command, bool services, bool bundle);
+
+fn capability_index(text source, text limited) -> result<CapabilityIndex> {
+    let mut rules=list<CapabilityEntry>();
+    let mut kinds=set<text>();
+    let mut standard=set<text>();
+    let mut packages=set<text>();
+    let mut previous="";
+    let mut kind="";
+    for row in utf8.lines(source) {
+        if row=="" || text_byte_at(row,0)==35 { continue; }
+        let size=utf8.byte_len(row);
+        let mut split=0;
+        let mut end=0;
+        let mut tabs=0;
+        for i in 0..size {
+            if text_byte_at(row,i)!=9 { continue; }
+            tabs+=1;
+            if tabs==1 { split=i; }
+            else if tabs==2 { end=i+1; }
+            else if tabs!=3 || i!=end+5 { return err("invalid capability row "+row); }
+        }
+        if tabs!=3 || split==0 || end<=split+2 { return err("invalid capability row "+row); }
+        let key=row[..end];
+        if key<=previous { return err("duplicate or unordered capability "+key); }
+        if kind!=row[..split] {
+            kind=row[..split];
+            set_insert(kinds,kind);
+        }
+        if kind=="std" { set_insert(standard,row[split+1..end-1]); }
+        if kind=="sdk" { set_insert(packages,row[split+1..end-1]); }
+        push(rules,CapabilityEntry(row,split,end));
+        previous=key;
+    }
+    let mut excluded=set<text>();
+    for name in utf8.lines(limited) {
+        if name!="" && text_byte_at(name,0)!=35 { set_insert(excluded,name); }
+    }
+    ok(CapabilityIndex(rules,kinds,standard,packages,excluded))
+}
+
+// Include the separator after the name so a prefix cannot select a
+// longer operation. The stored boundary also rejects tabs in a query.
+fn capability_entry(CapabilityIndex index, text kind, text name) -> option<CapabilityEntry> {
+    let key=kind+"\t"+name+"\t";
+    let mut start=0;
+    let mut end=list_len(index.rules);
+    while start<end {
+        let mid=start+(end-start)/2;
+        if index.rules[mid].row<key { start=mid+1; } else { end=mid; }
+    }
+    if start>=list_len(index.rules) { return none(); }
+    let entry=index.rules[start];
+    if entry.split!=utf8.byte_len(kind) || entry.end!=utf8.byte_len(key) ||
+       entry.row[..entry.end]!=key { return none(); }
+    some(entry)
+}
+
+fn capability_rule(CapabilityEntry entry) -> CapabilityRule {
+    CapabilityRule(entry.row[entry.end..entry.end+5],entry.row[entry.end+6..])
+}
+
+// A standalone SQLite package also needs the shared native adapter.
+// In a portable kit each installed target must contain the package.
+fn capability_package(text name, fn(text) -> bool present, fn(text) -> bool packed) -> bool {
+    let file="packages/lib"+name+".rlib";
+    if !present(file) { return packed(file); }
+    if (name=="sqlite" || name=="sqlite_store") && present("standalone.modules") {
+        return present("stdlib-deps/librustv_sqlite.rlib");
+    }
+    true
+}
+
+// Ask about installed libraries only for package rules. Module checks
+// query the cached command manifest and never probe the filesystem.
+fn capability_issue(CapabilityIndex index, CapabilityHost host, CapabilityRule rule,
+                    text kind, text name, fn(text) -> bool included, fn(text) -> bool package) -> text {
+    let library=rule.requirement=="package";
+    let module=if host.command || (library && host.installed) {
+        if let some(dot)=utf8.find(name,".") { name[..dot] } else { name }
+    } else { "" };
+    let mut available=true;
+    if host.command {
+        let standard=set_contains(index.standard,module);
+        let mut present=true;
+        if library {
+            present=set_contains(index.packages,module) && package(module);
+        } else if kind=="feature" && name=="sdk-packages" {
+            present=false;
+            for item in set_values(index.packages) {
+                if package(item) { present=true; break; }
+            }
+        } else if standard { present=included(module); }
+        let excluded=!host.services && set_contains(index.excluded,name);
+        if !command_access(kind,name,standard,present,excluded,library,host.lantern) { return "command"; }
+    } else if library && host.installed { available=package(module); }
+    if rule.requirement=="http" { available=host.http; }
+    target_access(rule.modes,host.column,rule.requirement,host.graphics,host.lantern,available)
+}
+
+// Opaque standalone types follow the provider's rule. A local package
+// outside the public catalog still needs a native host and an archive.
+fn capability_lookup(CapabilityIndex index, bool command, text kind, text name) -> option<CapabilityRule> {
+    if let some(entry)=capability_entry(index,kind,name) { return some(capability_rule(entry)); }
+    if command && kind=="call" && set_contains(index.excluded,name) {
+        return some(CapabilityRule("F----","-"));
+    }
+    if kind=="sdk" {
+        let profile=capability_rule(capability_entry(index,"feature","sdk-packages")?);
+        return some(CapabilityRule(profile.modes,"package"));
+    }
+    none()
+}
+
+fn capability_check(CapabilityIndex index, CapabilityHost host, text kind, text name,
+                    fn(text) -> bool included, fn(text) -> bool package) -> option<text> {
+    let rule=capability_lookup(index,host.command,kind,name)?;
+    let issue=capability_issue(index,host,rule,kind,name,included,package);
+    target_problem(host.column,host.bundle,kind,name,issue)
+}
+
+// Look up at most one row per kind for a named query, including names
+// shared by calls and modules. Unfiltered output follows the file.
+fn capability_report(CapabilityIndex index, CapabilityHost host, bool json,
+                     option<text> query, text profile, fn(text) -> bool included,
+                     fn(text) -> bool package, fn(text) -> text quote) -> result<text> {
+    let mut selected=list<CapabilityEntry>();
+    if let some(name)=query {
+        for kind in set_values(index.kinds) {
+            if let some(entry)=capability_entry(index,kind,name) { push(selected,entry); }
+        }
+    } else { selected=index.rules; }
+    let mut rows=list<text>();
+    let mut groups=map<text,text>();
+    for entry in selected {
+        let rule=capability_rule(entry);
+        let kind=entry.row[..entry.split];
+        let name=entry.row[entry.split+1..entry.end-1];
+        let reason=capability_issue(index,host,rule,kind,name,included,package);
+        let labels=if let some(group)=map_get(groups,rule.modes) { group } else {
+            let rendered=capability_labels(json,rule.modes,quote);
+            put(groups,rule.modes,rendered);
+            rendered
+        };
+        push(rows,capability_row(json,host.column,kind,name,labels,rule.requirement,reason,quote));
+    }
+    if list_len(rows)==0 { return err("unknown capability "+option_unwrap_or(query,"")); }
+    if !json { return ok(text_join(rows,"\n")); }
+    let profile_name=if host.command { "standalone" } else { profile };
+    ok("{\"profile\":"+quote(profile_name)+",\"entries\":["+text_join(rows,",")+"]}")
+}
+
 // A host library is a single Cargo artifact name. Checking the complete
 // hexadecimal suffix keeps paths and unversioned files out of the SDK link.
 fn native_artifact(text file, text name) -> bool {
@@ -146,23 +305,27 @@ fn target_problem(int column, bool bundle, text kind, text name, text reason) ->
     some(text_join([label," is unavailable in ",target,"\n  = ",hint,modules],""))
 }
 
-// Text and JSON share the same availability decision. Ask the driver only
-// to quote the strings using the same JSON escapes as the rest of the CLI.
-fn capability_row(bool json, int column, text kind, text name, text modes, text requirement,
+// A report can have thousands of entries with the same five mode bits.
+// Render each list of labels once, using this report's quoting rules.
+fn capability_labels(bool json, text modes, fn(text) -> text quote) -> text {
+    let names=capability_targets(modes);
+    if !json { return text_join(names,", "); }
+    text_join([for item in names { quote(item) }],",")
+}
+
+fn capability_row(bool json, int column, text kind, text name, text labels, text requirement,
                   text reason, fn(text) -> text quote) -> text {
-    let targets = capability_targets(modes);
     if !json {
-        let row = text_join([kind," ",name,"  ",text_join(targets,", ")],"");
+        let row = text_join([kind," ",name,"  ",labels],"");
         if let some(note) = target_problem(column,false,kind,name,reason) {
             return row + "\n  " + note;
         }
         return row;
     }
-    let names = [for item in targets { quote(item) }];
     let required = if requirement=="-" { "null" } else { quote(requirement) };
     let installed = if reason=="" { "true" } else { "false" };
     text_join(["{\"kind\":",quote(kind),",\"name\":",quote(name),",\"targets\":[",
-               text_join(names,","),"],\"requires\":",required,",\"installed\":",installed,"}"],"")
+               labels,"],\"requires\":",required,",\"installed\":",installed,"}"],"")
 }
 
 // A target is a single ASCII identifier with an alphanumeric first byte.

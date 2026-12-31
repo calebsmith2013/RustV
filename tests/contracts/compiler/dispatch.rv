@@ -278,11 +278,12 @@ fn test_compiler_target_labels() -> result<unit> {
         test.equal(capability_description(modes,"-"),summary);
         test.equal(capability_description(modes,"graphics"),summary+"\nRequires graphics support");
         let name = "value"+int_text(n);
-        let row = capability_row(false,0,"call",name,modes,"-","",|s| "unused");
+        let quote=|s| "\""+s+"\"";
+        let row = capability_row(false,0,"call",name,capability_labels(false,modes,quote),"-","",quote);
         test.equal(row,"call "+name+"  "+text_join(accepted,", "));
-        let ok_row = capability_row(true,0,"std",name,"F----","-","",|s| "\""+s+"\"");
+        let ok_row = capability_row(true,0,"std",name,capability_labels(true,"F----",quote),"-","",quote);
         test.equal(ok_row,"{\"kind\":\"std\",\"name\":\""+name+"\",\"targets\":[\"full\"],\"requires\":null,\"installed\":true}");
-        let missing = capability_row(true,1,"sdk",name,"FP---","package","package",|s| "\""+s+"\"");
+        let missing = capability_row(true,1,"sdk",name,capability_labels(true,"FP---",quote),"package","package",quote);
         test.equal(missing,"{\"kind\":\"sdk\",\"name\":\""+name+"\",\"targets\":[\"full\",\"portable\"],\"requires\":\"package\",\"installed\":false}");
         ok(())
     })
@@ -301,7 +302,7 @@ fn test_compiler_target_hints() -> result<unit> {
                 test.expect(text_contains(message,key+" is unavailable in "+names[column]+"\n  = "),"target label");
                 test.expect(text_contains(message,word),"component hint");
                 test.equal(text_contains(message,"--modules --web"),column==3 && kind!="call");
-                let line = capability_row(false,column,kind,"work","-----","-",reason,|v| v);
+                let line = capability_row(false,column,kind,"work","","-",reason,|v| v);
                 test.equal(line,kind+" work  \n  "+message);
             }
         }
@@ -390,17 +391,15 @@ fn test_compiler_capability_limits() -> result<unit> {
             let joined = text_join(expected,", ");
             test.equal(capability_description(modes,"-"),"Targets include "+joined);
             let calls: task.Slot<int> = task.slot();
-            let plain = capability_row(false,MAX_INT,"call","edge",modes,"-","",|s| {
-                task.slot_publish(calls,0,1);
-                s
-            });
-            test.equal(plain,"call edge  "+joined);
-            test.equal(task.slot_read(calls).revision,0);
-            let row = capability_row(true,n,"std","edge",modes,"-","",|s| {
+            let quote=|s| {
                 let before = task.slot_read(calls).revision;
                 test.expect(task.slot_publish(calls,before,before),"untracked quote");
                 "\""+s+"\""
-            });
+            };
+            let plain = capability_row(false,MAX_INT,"call","edge",capability_labels(false,modes,quote),"-","",quote);
+            test.equal(plain,"call edge  "+joined);
+            test.equal(task.slot_read(calls).revision,0);
+            let row = capability_row(true,n,"std","edge",capability_labels(true,modes,quote),"-","",quote);
             let quoted = [for s in expected { "\""+s+"\"" }];
             test.equal(row,"{\"kind\":\"std\",\"name\":\"edge\",\"targets\":["+
                        text_join(quoted,",")+"],\"requires\":null,\"installed\":true}");
@@ -574,6 +573,101 @@ fn test_compiler_crate_limits() -> result<unit> {
             let problem = "index:"+int_text(count+1)+": invalid SDK crate version record";
             test.equal(sdk_versions("index",text_join(rows,"\n")),err(problem));
         }
+        ok(())
+    })
+}
+
+fn test_capability_inventory() -> result<unit> {
+    trials(|n| {
+        let name="local"+int_text(n);
+        let row="call\t"+name+"\tFP---\t-";
+        let table=capability_index("# title\r\n"+row+"\r\n\nfeature\tsdk-packages\tFP---\t-\n",
+                                   "# comment\n\nopaque.Type\n")?;
+        test.equal(capability_lookup(table,false,"call",name),some(CapabilityRule("FP---","-")));
+        test.equal(capability_lookup(table,true,"call","opaque.Type"),some(CapabilityRule("F----","-")));
+        test.equal(capability_lookup(table,false,"call","opaque.Type"),none());
+        test.equal(capability_lookup(table,false,"sdk",name),some(CapabilityRule("FP---","package")));
+        test.equal(capability_lookup(table,false,"std",name),none());
+        for item in ["kind","kind\tbad\tFP---","\titem\tF----\t-","std\t\tF----\t-","call\tx\tF\t-",
+                     "call\tx\tF----\t-\tmore"] {
+            test.expect(is_err(capability_index(item,"")),"malformed inventory");
+        }
+        test.expect(is_err(capability_index(row+"\n"+row,"")),"duplicate row");
+        test.expect(is_err(capability_index(row+"\ncall\ta\tFP---\t-","")),"reversed keys");
+        let some(item)=capability_entry(table,"call",name) else { return err("missing row"); };
+        test.equal(capability_rule(item),CapabilityRule("FP---","-"));
+        for missing in ["","local",name+"\tFP---",name+"x","zzzz"] {
+            test.expect(is_none(capability_entry(table,"call",missing)),"exact key");
+        }
+        for library in ["sqlite","sqlite_store",name] {
+            let path="packages/lib"+library+".rlib";
+            test.equal(capability_package(library,|file| file==path,|_| false),true);
+            test.equal(capability_package(library,|_| false,|file| file==path),true);
+            test.equal(capability_package(library,|_| false,|_| false),false);
+            test.equal(capability_package(library,|file| file==path || file=="standalone.modules",|_| true),
+                       library==name);
+            test.expect(capability_package(library,|_| true,|_| false),"all adapters available");
+        }
+        ok(())
+    })
+}
+
+fn test_capability_queries() -> result<unit> {
+    trials(|n| {
+        let name="extra"+int_text(n);
+        let source="call\thttp\tFP---\thttp\ncall\thttp.open\tFP---\thttp\n"+
+                   "call\tsdk_path\tF----\t-\nfeature\tsdk-packages\tFP---\t-\n"+
+                   "sdk\t"+name+"\tFP---\tpackage\nstd\thttp\tFP---\thttp\n";
+        let catalog=capability_index(source,"http.open\n")?;
+        let kit=CapabilityHost(0,true,false,true,true,true,false,false);
+        let service=CapabilityHost(0,true,false,true,true,true,true,false);
+        let native=CapabilityHost(0,true,true,true,true,false,false,true);
+        let portable=CapabilityHost(1,true,false,false,false,false,false,false);
+        let module=|item| item=="http";
+        let archive=|item| item==name;
+        let absent=|item| false;
+        let quote=|item| "\""+item+"\"";
+        let rule=CapabilityRule("FP---","package");
+        test.equal(capability_issue(catalog,kit,rule,"sdk",name,module,archive),"");
+        test.equal(capability_issue(catalog,kit,rule,"sdk",name,module,absent),"command");
+        test.equal(capability_check(catalog,native,"sdk",name,module,absent),
+                   target_problem(0,true,"sdk",name,"package"));
+        test.equal(capability_check(catalog,native,"call","sdk_path",module,absent),
+                   target_problem(0,true,"call","sdk_path",""));
+        test.equal(capability_check(catalog,kit,"call","http.open",module,archive),
+                   target_problem(0,false,"call","http.open","command"));
+        test.equal(capability_check(catalog,service,"call","http.open",module,archive),none());
+        test.equal(capability_check(catalog,kit,"std","http",absent,archive),
+                   target_problem(0,false,"std","http","command"));
+        test.equal(capability_check(catalog,portable,"std","http",absent,archive),
+                   target_problem(1,false,"std","http","http"));
+        test.equal(capability_check(catalog,kit,"feature","sdk-packages",module,archive),none());
+        test.equal(capability_check(catalog,kit,"feature","sdk-packages",module,absent),
+                   target_problem(0,false,"feature","sdk-packages","command"));
+        test.equal(capability_check(catalog,kit,"call","missing",absent,absent),none());
+        test.equal(capability_report(catalog,kit,false,some("http"),"full",module,archive,quote)?,
+                   "call http  full, portable\nstd http  full, portable");
+        test.equal(capability_report(catalog,native,false,some("unknown"),"full",module,archive,quote),
+                   err("unknown capability unknown"));
+        let row=capability_row(true,0,"sdk",name,capability_labels(true,"FP---",quote),"package","",quote);
+        test.equal(capability_report(catalog,kit,true,some(name),"full",module,archive,quote)?,
+                   "{\"profile\":\"standalone\",\"entries\":["+row+"]}");
+        let all=capability_report(catalog,native,true,none(),"full",module,archive,quote)?;
+        test.expect(text_contains(all,"\"profile\":\"full\"") && text_contains(all,row),"all packages");
+        let calls: task.Slot<int> = task.slot();
+        let counted=|value| {
+            let revision=task.slot_read(calls).revision;
+            test.expect(task.slot_publish(calls,revision,revision),"untracked quote");
+            quote(value)
+        };
+        let printed=capability_report(catalog,native,true,none(),"full",module,archive,counted)?;
+        test.equal(printed,all);
+        // Six pairs of kinds and names, four components, one profile,
+        // and the three target names from two distinct mode strings.
+        test.equal(task.slot_read(calls).revision,20);
+        test.equal(capability_report(catalog,native,false,some("sdk_path"),"full",module,archive,counted)?,
+                   "call sdk_path  full");
+        test.equal(task.slot_read(calls).revision,20);
         ok(())
     })
 }
