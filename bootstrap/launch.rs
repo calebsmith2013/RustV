@@ -350,6 +350,7 @@ pub(super) fn option(args: &mut Vec<OsString>, key: &str) -> Result<Option<OsStr
     }
 }
 
+#[cfg(not(rv_scanner))]
 struct RunOptions {
     preview: bool,
     optimize: bool,
@@ -362,30 +363,58 @@ struct RunOptions {
 }
 
 #[cfg(rv_scanner)]
-fn run_options(mut args: Vec<OsString>) -> Result<RunOptions> {
-    use super::scanner::{rv_launch_plan, RvList};
-    // An opaque word cannot be a flag or a frame number. Keep the original
-    // value for filesystem access, error displays and command forwarding.
-    let words = args.iter().map(|arg| arg.to_str().unwrap_or("").to_owned()).collect();
+pub(super) fn run(args: Vec<OsString>) -> Result<()> {
+    use super::scanner::{self, rv_LaunchCommand, rv_LaunchWord as Word, RvList};
+    let words = args.iter().map(|s| s.to_str().unwrap_or("").to_owned()).collect();
     let path = |i: u64| Path::new(&args[i as usize]);
-    let plan = rv_launch_plan(
+    let plan = scanner::rv_launch_plan(
         RvList::new(words), USAGE.into(),
         |i| path(i).symlink_metadata().is_ok(),
         |i| path(i).is_file(),
         |i, j| path(i) == path(j),
         |i| path(i).display().to_string(),
     )?;
-    let file = |i| path(i).to_owned();
-    Ok(RunOptions {
-        preview: plan.p_preview,
-        optimize: plan.p_optimize,
-        selection: plan.p_selection.into_vec().into_iter().map(|i| args[i as usize].clone()).collect(),
-        snapshot: plan.p_tasks.map(file),
-        replay: plan.p_replay.map(file),
-        record: plan.p_record.map(file),
-        capture: plan.p_output.map(|i| (file(i), plan.p_frame)),
-        program_args: args.split_off(plan.p_tail as usize),
-    })
+    let mut sources: Vec<_> = plan.p_selection.as_slice().iter().map(|&i| args[i as usize].clone()).collect();
+    super::workspace::expand(&mut sources, plan.p_output.map(path))?;
+    let driver = super::driver_path()?;
+    scanner::rv_launch_check(
+        plan.clone(), sources.len() as u64,
+        || Ok(super::lantern_target(driver.parent().ok_or("missing compiler directory")?, "lantern-engine")
+            .join("librustv_visual.rlib").is_file()),
+        |i, out| check_output(path(i), path(out)),
+        |i, out| check_output(Path::new(&sources[i as usize]), path(out)),
+        |out| path(out).symlink_metadata().is_ok_and(|meta| !meta.is_file()),
+    )?;
+
+    let work = Work::new(&std::env::temp_dir())?;
+    let word = |value| match value {
+        Word::v_Literal(s) => OsString::from(s),
+        Word::v_Original(i) => args[i as usize].clone(),
+        Word::v_Temporary(s) => work.0.join(s).into_os_string(),
+    };
+    let command = |exe: &Path, spec: rv_LaunchCommand| {
+        let mut cmd = Command::new(exe);
+        cmd.args(spec.p_arguments.into_vec().into_iter().map(word));
+        for (key, value) in spec.p_environment.into_vec() {
+            match value {
+                Some(v) => cmd.env(key, word(v)),
+                None => cmd.env_remove(key),
+            };
+        }
+        cmd.status()
+    };
+    let code = scanner::rv_launch_execute(
+        plan, args.len() as u64, std::env::consts::EXE_SUFFIX.into(),
+        |spec| command(&driver, spec).map(|s| s.success())
+            .map_err(|e| format!("cannot start compiler: {e}")),
+        |exe, spec| command(&work.0.join(exe), spec).map(|s| s.code().unwrap_or(1) as u32 as u64)
+            .map_err(|e| format!("cannot start program: {e}")),
+        |file| work.0.join(file).is_file(),
+        |file, out, replace| publish(&work.0.join(file), path(out), replace),
+    )?;
+    drop(work);
+    if code != 0 { std::process::exit(code as i32); }
+    Ok(())
 }
 
 #[cfg(not(rv_scanner))]
@@ -449,6 +478,7 @@ fn run_options(mut args: Vec<OsString>) -> Result<RunOptions> {
     Ok(RunOptions { preview, optimize, selection: args, program_args, snapshot, replay, record, capture })
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn run(args: Vec<OsString>) -> Result<()> {
     let RunOptions { preview, optimize, selection, program_args, snapshot, replay, record, capture } =
         run_options(args)?;
@@ -533,24 +563,28 @@ pub(super) fn run(args: Vec<OsString>) -> Result<()> {
                 "no frame was drawn. Use lantern.frame for a drawing or lantern.run or lantern.sketch for a game".into(),
             );
         }
-        // An existing image survives compilation errors and failed callbacks.
-        let parent = out
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new(OsStr::new(".")));
-        let staging = Work::new(parent)?;
-        let file = staging.0.join("result");
-        fs::copy(&source, &file)
-            .and_then(|_| {
-                if replace {
-                    fs::rename(file, &out)
-                } else {
-                    fs::hard_link(file, &out)
-                }
-            })
-            .map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+        publish(&source, &out, replace)?;
     }
     Ok(())
+}
+
+fn publish(source: &Path, out: &Path, replace: bool) -> Result<()> {
+    // An existing image survives compilation errors and failed callbacks.
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new(OsStr::new(".")));
+    let staging = Work::new(parent)?;
+    let file = staging.0.join("result");
+    fs::copy(source, &file)
+        .and_then(|_| {
+            if replace {
+                fs::rename(file, out)
+            } else {
+                fs::hard_link(file, out)
+            }
+        })
+        .map_err(|e| format!("cannot write {}: {e}", out.display()))
 }
 
 // The Rust seed can inspect snapshots before the compiler components exist.

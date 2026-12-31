@@ -100,3 +100,87 @@ fn _launch_switch(list<text> words, list<int> indices, text key) -> result<(list
     let some(at) = pos else { return ok((indices,false)); };
     ok(([for i in 0..list_len(indices) if i!=at { indices[i] }],true))
 }
+
+// Compiler flags and environment names are text. Paths selected by the
+// caller may not be UTF-8. Leave them indexed until process creation.
+eq enum LaunchWord { Literal(text), Original(int), Temporary(text) }
+struct LaunchCommand(list<LaunchWord> arguments, list<(text,option<LaunchWord>)> environment);
+
+// Check the expanded project for output conflicts, but pass the original
+// selection to build. Flattening the files would lose package boundaries.
+fn launch_check(LaunchPlan plan, int count, fn() -> result<bool> engine,
+                fn(int,int) -> result<unit> protect_replay, fn(int,int) -> result<unit> protect_source,
+                fn(int) -> bool blocked) -> result<unit> {
+    if plan.preview || is_some(plan.record) || is_some(plan.replay) {
+        let present = engine()?;
+        if !present { return err("preview, recording and replay need the Lantern SDK"); }
+    }
+    let some(output) = plan.output else { return ok(()); };
+    if let some(replay) = plan.replay { protect_replay(replay,output)?; }
+    for i in 0..count { protect_source(i,output)?; }
+    if blocked(output) { return err("preview output must be a regular file"); }
+    ok(())
+}
+
+// The build protects the requested image from overlapping project assets.
+// Only the child writes to the temporary image in this run's directory.
+fn launch_build(LaunchPlan plan, text program) -> LaunchCommand {
+    let mut arguments = [LaunchWord::Literal("build")];
+    if plan.optimize { push(arguments,LaunchWord::Literal("-O")); }
+    for index in plan.selection { push(arguments,LaunchWord::Original(index)); }
+    push(arguments,LaunchWord::Literal("-o"));
+    push(arguments,LaunchWord::Temporary(program));
+    let mut env = list<(text,option<LaunchWord>)>();
+    if let some(index) = plan.output {
+        push(env,("RUSTV_LANTERN_PREVIEW_FILE",some(LaunchWord::Original(index))));
+    }
+    LaunchCommand(arguments,env)
+}
+
+// A missing frame number must clear any inherited frame selection. Leave
+// every word after the separator untouched, even if it looks like a flag.
+fn launch_child(LaunchPlan plan, int count, text image, text tape) -> LaunchCommand {
+    let mut env = list<(text,option<LaunchWord>)>();
+    if let some(index) = plan.tasks {
+        push(env,("RUSTV_TASK_SNAPSHOT",some(LaunchWord::Original(index))));
+    }
+    if is_some(plan.record) {
+        push(env,("RUSTV_LANTERN_RECORD",some(LaunchWord::Temporary(tape))));
+    }
+    if let some(index) = plan.replay {
+        push(env,("RUSTV_LANTERN_REPLAY",some(LaunchWord::Original(index))));
+    }
+    if plan.preview {
+        let frame = if let some(n) = plan.frame { some(LaunchWord::Literal(int_text(n))) }
+                    else { none() };
+        push(env,("RUSTV_LANTERN_PREVIEW_FRAME",frame));
+        push(env,("RUSTV_LANTERN_PREVIEW_FILE",some(LaunchWord::Temporary(image))));
+    }
+    let words = [for i in plan.tail..count { LaunchWord::Original(i) }];
+    LaunchCommand(words,env)
+}
+
+// Publish only after a successful child exit. An image may replace a file,
+// whereas a recording must still be new at the moment it is installed.
+fn launch_execute(LaunchPlan plan, int count, text suffix,
+                  mut fn(LaunchCommand) -> result<bool> compile,
+                  mut fn(text,LaunchCommand) -> result<int> run, fn(text) -> bool exists,
+                  mut fn(text,int,bool) -> result<unit> publish) -> result<int> {
+    let program = "program"+suffix;
+    let built = compile(launch_build(plan,program))?;
+    if !built { return err("build failed"); }
+    let image = "frame.png";
+    let tape = "recording.json";
+    let code = run(program,launch_child(plan,count,image,tape))?;
+    if code!=0 { return ok(code); }
+    let (source,output,replace) = if let some(path) = plan.output {
+        (image,path,true)
+    } else if let some(path) = plan.record {
+        (tape,path,false)
+    } else { return ok(0); };
+    if !exists(source) {
+        return err("no frame was drawn. Use lantern.frame for a drawing or lantern.run or lantern.sketch for a game");
+    }
+    publish(source,output,replace)?;
+    ok(0)
+}

@@ -845,7 +845,13 @@ compiler.new_project compiler.launch_plan --stage 2` for the option rules.
 `run` and `preview`. Apply `--tasks`, `--replay` and `--record` in that order.
 A flag consumes the next word even if it looks like another flag. Forward the
 tail after `--` untouched. Keep the original OS strings in `bootstrap/launch.rs`
-for path comparisons, diagnostics and execution. Compare the independent seed
+for path comparisons, diagnostics and execution. `launch_check` tests the
+replay before expanded sources and the destination type. `launch_build`
+passes the original package selection, including `--locked`. `launch_child`
+clears an inherited preview frame when none is selected. `launch_execute`
+publishes the temporary artifact only on success. The host stages a copy
+next to the destination and uses rename for preview images and an exclusive
+hard link for new recordings. Compare the independent seed
 with `python3 tests/stages/launch_plan.py` and run
 `python3 tools/contracts.py compiler.launch_plan --stage 2`.
 

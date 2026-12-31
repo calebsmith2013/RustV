@@ -65,4 +65,17 @@ fn main() -> result<unit> {
         assert code == 0 and stdout == expected, (driver, code, stdout, stderr)
     assert occupied.read_bytes() == b"keep"
 
+    # A normal failing program exits through the child status path. The
+    # compiler must still remove its temporary build before returning.
+    source.write_text('fn main() -> result<unit> { err("child issue") }\n', encoding="utf-8")
+    failed = [execute(driver, folder, "run", source) for driver in DRIVERS]
+    for code, stdout, stderr in failed:
+        assert code != 0 and b"child issue" in stderr, (code, stdout, stderr)
+    assert len({result[0] for result in failed}) == 1
+    source.write_text("fn main() { let n = ; }\n", encoding="utf-8")
+    for driver in DRIVERS:
+        code, stdout, stderr = execute(driver, folder, "run", "--tasks", "not started", source)
+        assert code != 0 and b"build failed" in stderr, (driver, stdout, stderr)
+        assert not (folder / "not started").exists()
+
 print("All stages agree on run and preview options, path checks and forwarded arguments")

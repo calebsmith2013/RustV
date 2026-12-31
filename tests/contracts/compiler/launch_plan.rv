@@ -103,3 +103,102 @@ fn test_launch_switches() -> result<unit> {
         ok(())
     })
 }
+
+fn test_launch_checks() -> result<unit> {
+    trials(|n| {
+        let plain = sample_launch(["run","main.rv"])?;
+        let preview = sample_launch(["preview","-o","out","--replay","ready","main.rv"])?;
+        let denied = |a,b| err::<unit>(int_text(a)+":"+int_text(b));
+        let accept = |_,_| ok(());
+        let fail = || err::<bool>("kit");
+        let good = || ok(true);
+        test.equal(launch_check(plain,1,fail,denied,denied,|_| true),ok(()));
+        test.equal(launch_check(preview,1,fail,denied,denied,|_| true),err::<unit>("kit"));
+        let missing = "preview, recording and replay need the Lantern SDK";
+        for plan in [preview,sample_launch(["run","--record","tape"])?,
+                     sample_launch(["run","--replay","ready"])?] {
+            test.equal(launch_check(plan,1,|| ok(false),denied,denied,|_| true),err::<unit>(missing));
+        }
+        test.equal(launch_check(preview,3,good,denied,denied,|_| true),err::<unit>("4:2"));
+        let at = n%10;
+        let result = launch_check(preview,at+1,good,accept,|index,out| {
+            if index==at { return denied(index,out); }
+            ok(())
+        },|_| true);
+        test.equal(result,err::<unit>(int_text(at)+":2"));
+        let image = sample_launch(["preview","-o","out"])?;
+        test.equal(launch_check(image,1,good,denied,accept,|i| i==2),
+                   err::<unit>("preview output must be a regular file"));
+        test.equal(launch_check(preview,0,good,accept,denied,|_| false),ok(()));
+        ok(())
+    })
+}
+
+fn test_launch_commands() -> result<unit> {
+    trials(|n| {
+        let frame = int_text(n);
+        let words = ["preview","-O","--replay","ready","--locked","lib","-o","out",
+                     "--frame",frame,"--","-o",""];
+        let plan = sample_launch(words)?;
+        let request = launch_build(plan,"app.exe");
+        test.equal(request.arguments,[LaunchWord::Literal("build"),LaunchWord::Literal("-O"),
+            LaunchWord::Original(4),LaunchWord::Original(5),LaunchWord::Literal("-o"),
+            LaunchWord::Temporary("app.exe")]);
+        test.equal(request.environment,[("RUSTV_LANTERN_PREVIEW_FILE",some(LaunchWord::Original(7)))]);
+        let child = launch_child(plan,list_len(words),"image","tape");
+        test.equal(child.arguments,[LaunchWord::Original(11),LaunchWord::Original(12)]);
+        test.equal(child.environment,[
+            ("RUSTV_LANTERN_REPLAY",some(LaunchWord::Original(3))),
+            ("RUSTV_LANTERN_PREVIEW_FRAME",some(LaunchWord::Literal(frame))),
+            ("RUSTV_LANTERN_PREVIEW_FILE",some(LaunchWord::Temporary("image")))]);
+        let no_frame = sample_launch(["preview","-o","out"])?;
+        let clear = launch_child(no_frame,3,"image","tape");
+        test.equal(clear.environment[0],("RUSTV_LANTERN_PREVIEW_FRAME",none::<LaunchWord>()));
+        test.equal(list_len(clear.arguments),0);
+        let live = sample_launch(["run","--tasks","snap","--record","log","src"])?;
+        let build = launch_build(live,"app");
+        test.equal(list_len(build.environment),0);
+        test.equal(build.arguments[1],LaunchWord::Original(5));
+        let recording = launch_child(live,6,"image","tape");
+        test.equal(recording.environment,[
+            ("RUSTV_TASK_SNAPSHOT",some(LaunchWord::Original(2))),
+            ("RUSTV_LANTERN_RECORD",some(LaunchWord::Temporary("tape")))]);
+        ok(())
+    })
+}
+
+fn test_launch_results() -> result<unit> {
+    trials(|n| {
+        let plain = sample_launch(["run","lib"])?;
+        let image = sample_launch(["preview","-o","out"])?;
+        let tape = sample_launch(["run","--record","tape"])?;
+        let build = |_| ok(true);
+        let run = |_,_| ok(0);
+        let fail = |_,_| err::<int>("program");
+        let save = |_,_,_| err::<unit>("write");
+        let existing = |_| true;
+        test.equal(launch_execute(image,3,"",|_| err("compiler"),fail,existing,save),err::<int>("compiler"));
+        test.equal(launch_execute(image,3,"",|_| ok(false),fail,existing,save),err::<int>("build failed"));
+        test.equal(launch_execute(image,3,"",build,fail,existing,save),err::<int>("program"));
+        let exit_code = n%255+1;
+        test.equal(launch_execute(image,3,"",build,|_,_| ok(exit_code),existing,save),ok(exit_code));
+        test.equal(launch_execute(plain,2,"",build,run,existing,save),ok(0));
+        let missing = "no frame was drawn. Use lantern.frame for a drawing or lantern.run or lantern.sketch for a game";
+        test.equal(launch_execute(tape,3,"",build,run,|_| false,save),err::<int>(missing));
+        test.equal(launch_execute(tape,3,"",build,run,existing,save),err::<int>("write"));
+        for (plan,file,replace) in [(image,"frame.png",true),(tape,"recording.json",false)] {
+            let mut written = 0;
+            let status = launch_execute(plan,3,".exe",build,|exe,_| {
+                test.equal(exe,"program.exe");
+                ok(0)
+            },|name| name==file,|path,index,overwrite| {
+                test.equal((path,index,overwrite),(file,2,replace));
+                written+=1;
+                ok(())
+            });
+            test.equal(status,ok(0));
+            test.equal(written,1);
+        }
+        ok(())
+    })
+}
