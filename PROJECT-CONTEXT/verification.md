@@ -335,6 +335,11 @@ The same fixture verifies independently calculated Finished values and
 uses both traffic directions. `stdlib.tls_material` also runs the schedules
 on markers to check labels, lengths and input order without reading keys.
 
+The projection and record macro devices forward diagnostic markers from
+the compiler's expansion process. Count `stdlib/runtime/macro_input.rv`
+once across both devices. `python3 tests/contract_runner.py` checks that
+both expansions call `collect_words` during trials.
+
 Run `make check-task-host` for the host and task pool integration tests.
 Run `python3 tools/contracts.py stdlib.shared_dispatch stdlib.shared_signals stdlib.shared_stream stdlib.shared_runtime --stage 2 --sdk-coverage`
 to test queue order, permits, partial transfers and the native executor.

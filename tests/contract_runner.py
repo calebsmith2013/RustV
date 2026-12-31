@@ -2904,6 +2904,15 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["sources"]["executed"] == len(standalone)
     direct.origins.update({name: name for name in shared})
     assert contracts.source_coverage(frozen, adapters["suites"], direct)["executed"] == len(actual)
+    # Both macro crates read the same compiler token bridge. Registration
+    # alone is insufficient, and the two expansions count as one body.
+    bridge = "stdlib/runtime/macro_input.rv/collect_words"
+    assert bridge in adapters["sources"]["missing"]
+    macros = dict(suites=contracts.select(report["suites"], ["stdlib.record_macros", "stdlib.pin_projections"]))
+    assert contracts.execute(macros, native, contract_coverage.Measurement(ROOT / "build"), frozen), macros["suites"]
+    for suite in macros["suites"]:
+        assert any(bridge in case["trial_hits"] for case in suite["results"].values()), suite["name"]
+    assert bridge not in macros["sources"]["missing"] and bridge not in macros["sources"]["unassigned"]
     # A single replay must exercise the actual settings code with the
     # three device operations replaced, including the final commit byte.
     chip = dict(suites=contracts.select(report["suites"], ["stdlib.arduino_settings"]))

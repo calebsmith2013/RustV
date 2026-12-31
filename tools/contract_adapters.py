@@ -672,6 +672,11 @@ def build(work, root, driver, suite, timeout, env, measured):
     def lower(path):
         return run(driver, "project", "lower", root / path).decode("utf-8")
 
+    # Expansion and build processes cannot call into rustv_std.
+    # The device forwards their stderr within the current trial.
+    def macro_probe(key):
+        return f'\n    eprintln!("{contract_coverage.MARK}{key}");\n'
+
     run(driver, "emit-module", root / "tests/contracts/support.rv", root / suite["source"], "-o", "contract.rs")
     (work / "main.rs").write_text(lower(HOST[name]), encoding="utf-8")
     output = work
@@ -731,7 +736,12 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name in (SHARED, RECORD_MACROS, PIN_PROJECTIONS) or build_records:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / MACRO_BRIDGE[0], "-o", "macro_tokens.rs")
-        (work / "runtime_macro_input.rs").write_text(lower(MACRO_BRIDGE[1]), encoding="utf-8")
+        bridge = MACRO_BRIDGE[1]
+        code = lower(bridge)
+        if measured and name in (PIN_PROJECTIONS, RECORD_MACROS):
+            keys = {key: bridge + "/" + key for key in contract_coverage.definitions(root / bridge)}
+            code = contract_coverage.instrument_native(code, keys, macro_probe)
+        (work / "runtime_macro_input.rs").write_text(code, encoding="utf-8")
     if name == RECORD_MACROS or build_records:
         (work / "serde.rs").write_text(lower(RECORD_API), encoding="utf-8")
         for target, path in SOURCES[RECORD_TRAITS].items():
@@ -994,10 +1004,6 @@ def build(work, root, driver, suite, timeout, env, measured):
                        contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
             if name in (ASYNC_MACROS, PIN_PROJECTIONS, RECORD_MACROS) or file == "serde_core_build.rs":
-                # Macro expansions and build scripts run separately
-                # from rustv_std. Its stderr is forwarded by the test device.
-                def macro_probe(key):
-                    return f'\n    eprintln!("{contract_coverage.MARK}{key}");\n'
                 code = contract_coverage.instrument_native(code, keys, macro_probe)
             else:
                 code = contract_coverage.instrument_native(code, keys, include_browser=browser)
