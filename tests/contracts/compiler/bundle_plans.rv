@@ -43,9 +43,14 @@ fn test_bundle_helper() -> result<unit> {
                 test.equal(bundle_root_library(false,runtime,loader),runtime && loader);
             }
         }
-        test.equal(bundle_fast_tool(true,n),true);
-        test.equal(bundle_fast_tool(false,8388607-n%4096),false);
-        test.equal(bundle_fast_tool(false,8388608+n%4096),true);
+        let loose=n%4096;
+        test.equal(bundle_fast_tool(true,[]),true);
+        test.equal(bundle_fast_tool(false,[]),false);
+        test.equal(bundle_fast_tool(false,[8388607-loose]),false);
+        test.equal(bundle_fast_tool(false,[0,8388608+loose]),true);
+        test.equal(bundle_fast_tool(false,[loose,1048576,7340031-loose]),false);
+        test.equal(bundle_fast_tool(false,[loose,1048576,7340032-loose]),true);
+        test.equal(bundle_fast_tool(false,[loose,MAX_INT]),true);
         ok(())
     })
 }

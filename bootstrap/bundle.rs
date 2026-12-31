@@ -73,13 +73,13 @@ fn many(args: &mut Vec<OsString>, option: &str) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn tool(work: &Path, runtime: bool, staged: u64) -> Result<PathBuf> {
+fn tool(work: &Path, runtime: bool, sizes: Vec<u64>) -> Result<PathBuf> {
     let exe = work.join(format!("package{}", env::consts::EXE_SUFFIX));
     let mut args = vec!["build".into(), "--sdk-only".into()];
     #[cfg(rv_scanner)]
-    let optimize = super::scanner::rv_bundle_fast_tool(runtime, staged);
+    let optimize = super::scanner::rv_bundle_fast_tool(runtime, super::scanner::RvList::new(sizes));
     #[cfg(not(rv_scanner))]
-    let optimize = runtime || staged >= 8 << 20;
+    let optimize = runtime || sizes.into_iter().fold(0_u64, u64::saturating_add) >= 8 << 20;
     if optimize {
         args.push("-O".into());
     }
@@ -559,6 +559,7 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
         automatic(&kit, &mut provided)?;
     }
     let mut extra = vec![];
+    let mut sizes = vec![stage.size];
     let inputs = work.0.join("inputs");
     fs::create_dir(&inputs).map_err(error)?;
     for path in libraries {
@@ -569,7 +570,7 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
             return Err(format!("duplicate library {name}"));
         }
         regular(&path)?;
-        fs::copy(&path, &file).map_err(error)?;
+        sizes.push(fs::copy(&path, &file).map_err(error)?);
         extra.push(name);
     }
     let executable = match existing {
@@ -581,7 +582,8 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
         }
         None => program(&work.0, &source, locked, optimize)?,
     };
-    let helper = tool(&work.0, runtime, stage.size)?;
+    sizes.push(regular(&executable)?);
+    let helper = tool(&work.0, runtime, sizes)?;
     #[cfg(rv_scanner)]
     let request = {
         use super::scanner::{rv_bundle_request, rv_BundleRequest, RvList};

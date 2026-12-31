@@ -215,7 +215,7 @@
 
 - [`rustv console`](docs/toolchain.md#explore-a-library-in-the-native-console) opens a native session with the standard SDK or a local RustV library. Inspect signatures and inferred types, run expressions explicitly, keep bindings through errors and save the last successful experiment as a test.
 
-- [`rustv bundle`](docs/application-bundles.md) builds a native application folder or ZIP with assets, libraries, notices, checksums and a report of host requirements. The RustV dependency reader checks ELF64, PE32+ and thin 64-bit Mach-O binaries without executing them. The compiler checks the library list and host requirements before publishing either output. The Linux SDK can link against a relocatable runtime. Use [`fs.application_dir()`](docs/api/fs.md#locate-an-application-asset) to find files beside the executable.
+- [`rustv bundle`](docs/application-bundles.md) builds a native application folder or ZIP with assets, libraries, notices, checksums and a report of host requirements. The RustV dependency reader checks ELF64, PE32+ and thin 64-bit Mach-O binaries without executing them. The compiler checks the library list and host requirements before publishing either output. The 8 MiB cutoff for optimizing the checksum and ZIP helper now counts the executable and supplied libraries as well as assets. The Linux SDK can link against a relocatable runtime. Use [`fs.application_dir()`](docs/api/fs.md#locate-an-application-asset) to find files beside the executable.
 
 - Use [`rustv sdk add console`](docs/portable-sdk.md#compile-console-programs-for-the-web) to compile text programs to standalone HTML or raw WebAssembly without installing Lantern. Graphics imports still select the matching Lantern Web target.
 

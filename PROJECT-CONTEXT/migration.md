@@ -1801,7 +1801,9 @@ dependency and publication plans. Preserve sorted host maps, user list
 order and all control escapes. Decode both `bundled` and `host` before
 publishing either output. The RustV plan checks supplied names and
 loader presence, selects the launcher, executable and library locations
-and chooses the helper build mode. The host retains native file handles
+and chooses the helper build mode. Include the executable and copied
+libraries as well as staged assets when comparing to the 8 MiB threshold.
+An executable alone can dominate checksum time. The host retains native file handles
 and checks staged paths. Run
 `python3 tools/contracts.py compiler.bundle_plans --stage 2` and
 `python3 tests/stages/application_bundle.py`.

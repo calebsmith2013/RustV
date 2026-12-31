@@ -51,10 +51,16 @@ fn bundle_root_library(bool windows, bool runtime, bool loader) -> bool {
     windows || (runtime && loader)
 }
 
-// Amortize optimization of the private ZIP and checksum helper for the
-// Linux runtime and large asset trees. Keep short builds for small apps.
-fn bundle_fast_tool(bool runtime, int staged) -> bool {
-    runtime || staged>=8388608
+// Amortize the private helper build across all bytes it will checksum.
+// Stop at the threshold without relying on the sum fitting an integer.
+fn bundle_fast_tool(bool runtime, list<int> sizes) -> bool {
+    if runtime { return true; }
+    let mut needed=8388608;
+    for size in sizes {
+        if size>=needed { return true; }
+        needed-=size;
+    }
+    false
 }
 
 // Keep report order for both the copy plan and the final host summary.
