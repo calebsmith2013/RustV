@@ -136,6 +136,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     expected = {
         "Send a byte over TCP": "Ready\n",
+        "Pin one server certificate": "pin rejected\n",
         "Upgrade TCP to verified TLS": "closed\n",
         "Start a SQL Server connection": "invalid timeout\n",
         "Accept TLS connections": check_tls_server,

@@ -257,6 +257,10 @@ the separately pinned upstream derive and JSON implementation.
 
 ## Check TLS certificates
 
+Run `python3 tests/library/net.py` for the complete network guide. The
+pinning example checks that an empty certificate is rejected and that
+the socket cannot be reused to write plaintext.
+
 Run `python3 tools/contracts.py stdlib.session_flow --stage 2` for
 full, resumed and mutual authentication, missing or rejected proofs,
 dummy and real key switches, alerts, fragmentation and update limits.
