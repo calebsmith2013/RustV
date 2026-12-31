@@ -4,6 +4,30 @@
 eq enum ClosureStyle { Stored, Borrowed, Action, Job }
 struct ClosureParts(text setup, text each, text states, text loans);
 
+// Both waits poll one owned callback. A cancellation wait invokes it
+// only after checking the token. Other callbacks may borrow or repeat.
+fn wait_callback(text target) -> bool {
+    target=="rustv_modules::task::rv_timeout" || target=="rustv_modules::task::rv_run_until"
+}
+
+// A local input and a local token or literal duration need no user code
+// before polling. Nested closures build their own captures. Keep an
+// explicit async body for expressions, named arguments and references.
+fn wait_inputs(int count, fn(int) -> text word, fn(text) -> bool local) -> bool {
+    if count<8 || word(1)!="," || word(3)!="," || word(4)!="|" { return false; }
+    if !local(word(0)) { return false; }
+    let limit = word(2);
+    if limit=="" { return false; }
+    let first = text_byte_at(limit,0);
+    (first>=48 && first<=57) || local(limit)
+}
+
+// The expression already produces a pinned future. Return it directly
+// and preserve the capture setup and the invocation's source site.
+fn wait_closure(ClosureParts parts, text args, text body) -> text {
+    "{ "+parts.setup+"move |"+args+"| "+body+" }"
+}
+
 // Keep the return annotation on an owned synchronous closure. An async
 // function value names the boxed future and restores each captured local
 // before transferring ownership into the future.

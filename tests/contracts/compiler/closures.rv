@@ -118,3 +118,30 @@ fn test_closure_capture_lifetimes() -> result<unit> {
         ok(())
     })
 }
+
+// Only forward a nested wait with simple inputs and an inline callback.
+fn test_wait_closure() -> result<unit> {
+    trials(|n| {
+        for op in ["timeout","run_until"] {
+            test.expect(wait_callback("rustv_modules::task::rv_"+op),"task wait");
+            test.expect(!wait_callback("rustv_modules::other::rv_"+op),"different module");
+        }
+        test.expect(!wait_callback("rustv_modules::task::rv_retry_until"),"repeated callback");
+        let id = "value"+int_text(n);
+        for token in [int_text(n),"stop","unknown",""] {
+            let args = [id,",",token,",","|","item","|","item"];
+            let valid = |name| name==id || name=="stop";
+            test.equal(wait_inputs(list_len(args),|i| args[i],valid),token!="" && token!="unknown");
+            test.expect(!wait_inputs(7,|i| args[i],valid),"short call");
+            test.expect(!wait_inputs(8,|i| args[i],|name| false),"nonlocal input");
+            for pos in [1,3,4] {
+                test.expect(!wait_inputs(8,|i| if i==pos { "(" } else { args[i] },valid),"computed argument");
+            }
+        }
+        let setup = "let p_saved = Clone::clone(&p_saved); ";
+        let body = "{ Box::pin(wait("+id+")) }";
+        test.equal(wait_closure(ClosureParts(setup,"","",""),id,body),
+                   "{ "+setup+"move |"+id+"| "+body+" }");
+        ok(())
+    })
+}

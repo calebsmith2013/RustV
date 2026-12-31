@@ -609,7 +609,7 @@ impl Tokens {
 #[derive(Clone, Copy)]
 enum ClosureMode {
     Stored,
-    Borrowed { arity: usize, writable: bool },
+    Borrowed { arity: usize, writable: bool, wait: bool },
     Action { arity: usize },
     Job(usize),
 }
@@ -715,6 +715,9 @@ pub(super) struct Parser {
     pub(super) deferred_calls: HashSet<String>,
     pub(super) folded: Option<expression_ir::Constant>,
     pub(super) closure_inputs: super::semantic_types::Inputs,
+    // A complete, simple task wait can supply its enclosing callback's
+    // future. Require an exact span so a postfix or branch still awaits.
+    pub(super) wait_call: Option<(usize, usize)>,
     pub(super) shared_callbacks: BTreeSet<String>,
     pub(super) game_loop: bool,
     pub(super) canvas: bool,
@@ -2043,7 +2046,7 @@ impl Parser {
     ) -> Result<String> {
         let token = self.words.as_slice().first().cloned().unwrap_or_default();
         if syntax::rv_callback_literal(token, inline)? {
-            return self.closure(scope, ClosureMode::Borrowed { arity, writable });
+            return self.closure(scope, ClosureMode::Borrowed { arity, writable, wait: false });
         }
         let pos = self.words.pos;
         let name = self.name()?;
@@ -2154,14 +2157,14 @@ impl Parser {
         if !inline {
             return Err("this call requires a named callback".into());
         }
-        self.closure(scope, ClosureMode::Borrowed { arity, writable })
+        self.closure(scope, ClosureMode::Borrowed { arity, writable, wait: false })
     }
 
     fn closure(&mut self, scope: &Scope, mode: ClosureMode) -> Result<String> {
         let first = self.words.pos;
         let (expected, writable) = match mode {
             ClosureMode::Stored => (None, false),
-            ClosureMode::Borrowed { arity, writable } => (Some(arity), writable),
+            ClosureMode::Borrowed { arity, writable, .. } => (Some(arity), writable),
             ClosureMode::Action { arity, .. } => (Some(arity), true),
             ClosureMode::Job(arity) => (Some(arity), false),
         };
@@ -2267,13 +2270,21 @@ impl Parser {
         let id = self.declarations.typing.graph.closure(first, parts);
         let body_start = self.words.pos;
         self.flow.push(FlowOp::v_Closure);
+        let mut forward = false;
         let block = self.at("{");
         let body = if block {
             self.callable_body(inner, result.as_deref())?
         } else {
             self.probe(&mut setup);
-            let value = self.expression(&inner, 0)?;
+            let mut value = self.expression(&inner, 0)?;
             self.expect_expression(&inner, body_start, inner.return_type);
+            if matches!(mode, ClosureMode::Borrowed { writable: false, wait: true, .. })
+                && self.wait_call == Some((body_start, self.words.pos))
+                && setup.is_empty() && value.ends_with(".await")
+            {
+                value.truncate(value.len() - ".await".len());
+                forward = true;
+            }
             value
         };
         self.flow.close();
@@ -2286,7 +2297,7 @@ impl Parser {
             if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") }
         };
         let args = self.closure_inputs.register(id, params, tupled, self.synchronous);
-        self.finish_closure(scope, uses, mode, args, result, body)
+        self.finish_closure(scope, uses, mode, args, result, body, forward)
     }
 
     fn call_arguments(&mut self, target: &str, scope: &Scope, first: usize, types: &[super::inference::Id]) -> Result<Arguments> {
@@ -2329,6 +2340,7 @@ impl Parser {
         let pos = self.words.pos - 1;
         use syntax::rv_RuntimeFamily::*;
         let (family, lantern) = self.runtime_use(target)?;
+        let wait = matches!(family, v_Task) && !self.synchronous && syntax::rv_wait_callback(target.to_owned());
         let operations::Resolution { operation: standard, direct } = operations::lookup(target)?;
         if matches!(family, v_Job) {
             self.declarations.typing.graph.bound(pos, signature.output, "send", signature.definition);
@@ -2380,6 +2392,9 @@ impl Parser {
                     Route::v_Action => parser.action_argument(scope, arity, plan.p_stored)?,
                     Route::v_Stored => parser.forward_value(scope, arity)?,
                     Route::v_Job => parser.closure(scope, ClosureMode::Job(arity))?,
+                    Route::v_Named(true, _) if wait && name == "|" && !plan.p_writable => {
+                        parser.closure(scope, ClosureMode::Borrowed { arity, writable: false, wait: true })?
+                    }
                     Route::v_Named(inline, forward) => {
                         parser.callback_argument(scope, arity, inline, plan.p_writable, forward)?
                     }
@@ -2443,6 +2458,13 @@ impl Parser {
         // A record name can be separated from the call by type arguments.
         let constructor = if target.contains("::v_") { pos } else { first };
         self.declarations.value(constructor, target, Fields::Positional(arguments.values.len()), false);
+        if wait && arguments.setup.is_empty() && !arguments.omitted {
+            let input = &self.words.all[pos + 2..self.words.pos - 1];
+            if syntax::rv_wait_inputs(input.len() as u64, |i| input[i as usize].clone(),
+                |name| scope.bindings.contains_key(&name)) {
+                self.wait_call = Some((first, self.words.pos));
+            }
+        }
         Ok(arguments)
     }
 

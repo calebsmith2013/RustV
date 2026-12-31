@@ -563,7 +563,7 @@
 ### Fixed
 
 - The native compiler accepts worker callbacks with more nested timeouts and cancellation waits. The backend previously reported an `E0275` overflow when checking whether the callback could run on another thread.
-- Nested deadlines and cancellation waits use less stack space. Debug builds box the callback state for each wait. RustV keeps cancellation first and still polls the job once at a zero timeout.
+- Nested deadlines and cancellation waits use less stack space. The compiler forwards simple nested waits without an extra async frame. Debug builds box the callback state for each wait. RustV keeps cancellation first and still polls the job once at a zero timeout.
 - A child that panics during both polling and cleanup now reports the original failure to its parent. On builds with panic unwinding, standalone and shared workers release the future and any discarded output separately before waking the parent.
 - Incremental builds refresh the compiler after changes to library handling, package scope or embedded escape parsing. Editing closure or diagnostic bindings rebuilds later stages and the web frontend while leaving the independent seed up to date.
 - The compiler can check the editor's call and field helpers independently again. Project and library field queries share the same walk over nested argument lists, including calls with explicit type arguments. While a call is incomplete, the editor stops on inconsistent callback positions and ignores signatures with no result type. Input trials check qualified enum fixes, stale diagnostics and the 128-token limit for a match arm.

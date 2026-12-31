@@ -846,6 +846,7 @@ fn compile_file(
         has_spawn: false,
         deferred_calls: Default::default(),
         closure_inputs: Default::default(),
+        wait_call: None,
         folded: None,
         shared_callbacks: Default::default(),
         game_loop: false,

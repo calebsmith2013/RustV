@@ -552,9 +552,15 @@ impl Scope {
 impl Parser {
     pub(super) fn finish_closure(
         &mut self, scope: &Scope, uses: Uses, mode: ClosureMode, args: String,
-        result: Option<String>, body: String,
+        result: Option<String>, body: String, forward: bool,
     ) -> Result<String> {
         let captures = self.captures(scope, uses, mode, true)?;
+        if forward {
+            #[cfg(rv_scanner)]
+            return Ok(syntax::rv_wait_closure(captures, args, body));
+            #[cfg(not(rv_scanner))]
+            return Ok(format!("{{ {}move |{args}| {body} }}", captures.setup));
+        }
         #[cfg(rv_scanner)]
         {
             Ok(syntax::rv_closure_render(

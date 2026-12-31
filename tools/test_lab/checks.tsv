@@ -639,6 +639,7 @@ Integrity	compiler.callbacks	test_callback_files	compiler.plan_reentry	Mark only
 Integrity	compiler.callbacks	test_callback_cycles	compiler.callback_cycles compiler.callback_edges	Find direct and mutual recursion and leave calls into another cycle unmarked
 Integrity	compiler.callbacks	test_callback_parameter_ownership	compiler.relay_parameter compiler.relay_callback	Preserve a mutable callback loan and share read-only parameters across a recursive chain
 Integrity	compiler.callbacks	test_callback_signatures	compiler.relay_signature compiler.send_definition	Keep generic parameter order, mutable callback loans and output coercions in recursive entry points
+Integrity	compiler.closures	test_wait_closure	compiler.wait_callback compiler.wait_inputs compiler.wait_closure	Forward only simple nested task waits and keep captured values in the returned closure
 Integrity	compiler.closures	test_closure_ownership	compiler.closure_owned compiler.closure_render	Keep snapshots, action loans and return annotations in the right closure
 Integrity	compiler.closures	test_closure_references	compiler.closure_reference compiler.closure_forward compiler.closure_action	Distinguish synchronous argument lists from stored and mutable tuple calls
 Integrity	compiler.closures	test_closure_captures	compiler.closure_captures	Keep captured values separate from mutable and read-only loans under nested actions

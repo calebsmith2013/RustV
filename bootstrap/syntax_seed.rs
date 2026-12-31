@@ -81,6 +81,16 @@ pub(super) fn rv_finish_statement(
     }
 }
 
+// Independent seed for the two single-use wait callbacks.
+pub(super) fn rv_wait_callback(target: String) -> bool {
+    matches!(target.as_str(), "rustv_modules::task::rv_timeout" | "rustv_modules::task::rv_run_until")
+}
+
+pub(super) fn rv_wait_inputs(count: u64, word: impl Fn(u64) -> String, local: impl Fn(String) -> bool) -> bool {
+    count >= 8 && word(1) == "," && word(3) == "," && word(4) == "|" && local(word(0))
+        && (word(2).as_bytes().first().is_some_and(u8::is_ascii_digit) || local(word(2)))
+}
+
 // Independent seed for compiler/runtime_calls.rv.
 #[derive(Clone, Copy)]
 pub(super) enum rv_RuntimeFamily {

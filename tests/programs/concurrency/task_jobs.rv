@@ -31,6 +31,21 @@ fn tokens() -> result<unit> {
     let marks = task.signals();
     if task.run_until(4, b, |n| { task.mark(marks, "ran"); n }) != none() ||
        task.marked(marks, "ran") { return err("cancelled before start"); }
+    // A stopped outer wait must not poll an inner operation. For a
+    // stopped inner wait only the outer callback finishes.
+    let live = task.cancellation();
+    let first = task.run_until(5, b, |x| task.timeout(x, 0, |y| { task.mark(marks, "ran"); y }));
+    let next = task.timeout(5, 0, |x| task.run_until(x, b, |y| { task.mark(marks, "ran"); y }));
+    if first != none() || next != some(none()) || task.marked(marks, "ran") {
+        return err("nested cancellation");
+    }
+    let limit = 0;
+    let ready = task.run_until(5, live, |x| task.timeout(x, limit, |y| y + limit));
+    let post = task.run_until(5, live, |x| task.timeout(x, 0, |y| y) == some(x));
+    let computed = task.timeout(5, 0, |x| task.run_until(twice(x), live, |y| y));
+    if ready != some(some(5)) || post != some(true) || computed != some(some(10)) {
+        return err("nested wait expression");
+    }
     if task.run_until(2, task.cancellation(), twice) != some(4) ||
        task.timeout(1, 2000, |n| n + 3) != some(4) ||
        task.timeout(1, 1, |n| { sleep(20000); n }) != none() { return err("deadline"); }

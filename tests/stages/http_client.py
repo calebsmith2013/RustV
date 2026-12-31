@@ -148,7 +148,10 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([driver, "build", ROOT / "tests/programs/network/http_client.rv", "-o", app],
                        cwd=work, timeout=180, check=True)
         with peer(check_reuse=True) as base:
-            env = dict(os.environ, RUST_MIN_STACK=str(256 * 1024))
+            # Keep a portable default and let stack regression runs stress
+            # the worker without changing compiler or SDK thread settings.
+            stack_kib = int(os.environ.get("RUSTV_TEST_HTTP_STACK_KIB", "256"))
+            env = dict(os.environ, RUST_MIN_STACK=str(stack_kib * 1024))
             output = subprocess.check_output([app, base], encoding="utf-8", timeout=30, env=env)
             assert output == "client\n", (driver, output)
     if len(STAGES) == 3:

@@ -250,6 +250,15 @@ again after each suspension. Both native and compiled web SDKs export
 `core/iter/iter.rv`. The iterator cursor calls its RustV `next` function on
 both synchronous and asynchronous hosts.
 
+A nested single-use task wait can return its future directly. The parser
+records the exact span after resolving the inner operation. The match
+excludes blocks, extra expressions and callback setup such as probes.
+Keep the inner call site and owned snapshots. Computed arguments,
+retries, mutable callbacks and stored closures still use ordinary async
+lowering. Check `compiler.closures` and `tests/stages/task_channels.py`.
+On x86-64 Linux run `RUSTV_TEST_HTTP_STACK_KIB=128 python3 tests/stages/http_client.py`
+for the 12-wait loopback case. The portable default stays at 256 KiB.
+
 `bootstrap/function_values.rs` records resolved local uses in each closure
 and propagates writes through nested blocks. Give `rv_borrow!` a shared
 reference for reads and a mutable reference for writes. Keep these
