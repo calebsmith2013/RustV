@@ -491,7 +491,7 @@
 
 - All 35 [byte buffer functions](docs/api/bytes.md) have RustV implementations. Lazy and eager line reads share the same range rules. Printable runs retain the original byte offsets in both UTF-16 alignments. Native, embedded and browser builds preserve a leading byte order mark and replace malformed prefixes without losing the following character.
 
-- A returned standard library call such as `text.view(value)` can take ownership of its final input without copying the string. This also works inside positional constructors and through module aliases. Earlier reads still retain their snapshots.
+- A returned standard library call such as `text.view(value)` can take ownership of its final input without copying the string. This also works inside positional constructors and through module aliases. A call returning a tuple can reuse its first argument’s storage when unpacked directly and the caller has finished reading it. Earlier reads still retain their snapshots.
 
 - `text.trim`, `text.trim_start` and `text.trim_end` now stop at the first non-whitespace character on each requested end. All 30 [Unicode functions](docs/api/unicode.md) now have RustV implementations. Normalization, segmentation and column formatting use embedded Unicode 18 data. Lazy and eager traversal share one cluster reader with independent cursors. Word and grapheme views retain the source text. CSV tab stops preserve their per-scalar width and binary fallback. SDKs and application bundles include the Unicode data notice. Rust hosts that import `unicode-normalization`, `unicode-segmentation` or `unicode-width` should declare them in their own Cargo manifest.
 

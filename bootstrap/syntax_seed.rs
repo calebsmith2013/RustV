@@ -547,36 +547,36 @@ pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<u
     found.filter(|_| word(pos) == ";")
 }
 
-pub(super) fn final_match(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
-    if first >= words.len() { return None; }
+// Keep the source seed independent of the compiler being generated.
+fn final_tuple_input(words: &[String], call: usize) -> Option<usize> {
     let token = |i: usize| words.get(i).map(String::as_str);
     let name = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
-    let mut pos = first;
-    if token(pos)? == "let" {
+    let head = token(call)?;
+    if !name(head) || token(call + 1)? != "(" || rv_mutation_call(head.to_owned()).is_some() {
+        return None;
+    }
+    let input = call + 2;
+    let value = token(input)?;
+    if !name(value) || head == value { return None; }
+    let mut pos = input + 1;
+    while token(pos)? == "," {
         pos += 1;
-        if token(pos)? == "mut" { pos += 1; }
-        if token(pos)? == "(" {
-            pos += 1;
-            while token(pos)? != ")" {
-                if pos - first >= 24 || !name(token(pos)?) { return None; }
-                pos += 1;
-                if token(pos)? != "," { break; }
-                pos += 1;
-            }
-            if token(pos)? != ")" { return None; }
-        } else if !name(token(pos)?) {
+        if pos - input > 24 { return None; }
+        let arg = token(pos)?;
+        if arg == ")" { break; }
+        if arg == value || !(name(arg) || arg.starts_with(|c: char| c.is_ascii_digit())) {
             return None;
         }
-        if token(pos + 1)? != "=" { return None; }
-        pos += 2;
+        pos += 1;
     }
-    if token(pos)? != "match" || token(pos + 2)? != "{" { return None; }
-    let input = pos + 1;
-    let subject = token(input)?;
-    if !name(subject) { return None; }
-    let mut depth = 1;
-    for i in pos + 3..=input + 384 {
-        match token(i)? {
+    if token(pos)? != ")" || token(pos + 1)? != ";" { return None; }
+    final_scope(words, input, pos + 2, 0)
+}
+
+fn final_scope(words: &[String], input: usize, pos: usize, mut depth: usize) -> Option<usize> {
+    let subject = words.get(input)?;
+    for i in pos..=input + 384 {
+        match words.get(i)?.as_str() {
             word if word == subject => return None,
             "{" => depth += 1,
             "}" if depth == 0 => return Some(input),
@@ -586,6 +586,39 @@ pub(super) fn final_match(words: Arc<Vec<String>>, first: usize) -> Option<usize
         }
     }
     None
+}
+
+pub(super) fn final_match(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
+    if first >= words.len() { return None; }
+    let token = |i: usize| words.get(i).map(String::as_str);
+    let name = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+    let mut pos = first;
+    let mut tuple = false;
+    if token(pos)? == "let" {
+        pos += 1;
+        if token(pos)? == "mut" { pos += 1; }
+        if token(pos)? == "(" {
+            pos += 1;
+            while token(pos)? != ")" {
+                if pos - first >= 24 || !name(token(pos)?) { return None; }
+                pos += 1;
+                if token(pos)? != "," { break; }
+                tuple = true;
+                pos += 1;
+            }
+            if token(pos)? != ")" { return None; }
+        } else if !name(token(pos)?) {
+            return None;
+        }
+        if token(pos + 1)? != "=" { return None; }
+        pos += 2;
+    }
+    if tuple && token(pos)? != "match" { return final_tuple_input(&words, pos); }
+    if token(pos)? != "match" || token(pos + 2)? != "{" { return None; }
+    let input = pos + 1;
+    let subject = token(input)?;
+    if !name(subject) { return None; }
+    final_scope(&words, input, pos + 3, 1)
 }
 
 pub(super) fn index_receiver(words: Arc<Vec<String>>, first: usize) -> bool {
@@ -1351,6 +1384,7 @@ fn transfer_bounds() {
         assert_eq!(rebind_argument(empty.clone(), start), None);
         assert_eq!(return_end(empty.clone(), start, false, |_| true), 0);
         assert_eq!(final_match(empty.clone(), start), None);
+        assert_eq!(final_tuple_input(&empty, start), None);
         assert!(!index_receiver(empty.clone(), start));
         assert!(!field_binding(empty.clone(), start, start));
         assert_eq!(final_input(empty.clone(), start, 0), None);

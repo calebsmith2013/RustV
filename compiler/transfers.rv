@@ -297,38 +297,34 @@ fn final_read(list<text> tokens, int first, int end, int block, int declared) ->
     true
 }
 
-// A complete match subject can be consumed when it is no longer needed.
-// Only consider statement heads and direct initializers. Walk balanced
-// arms and the remaining block, including guards and fallback paths.
-// The caller checks ownership and the resolved declaration's block.
-fn final_match(list<text> tokens, int first) -> int {
+// For a tuple initializer, consume the first whole argument of a direct
+// call. Only accept flat positional arguments. In particular, a second
+// read of that binding or a call that mutates its receiver needs a snapshot.
+fn final_tuple_input(list<text> tokens, int call) -> int {
     let count = list_len(tokens);
-    if first >= count { return 0; }
-    let mut pos = first;
-    if tokens[pos] == "let" {
-        // Peek only inside the token range. An incomplete binding cannot
-        // prove a move, even when a prefix is valid tuple syntax.
-        pos += 1;
-        if pos < count && tokens[pos] == "mut" { pos += 1; }
-        if pos >= count { return 0; }
-        if tokens[pos] == "(" {
-            pos += 1;
-            while pos < count && tokens[pos] != ")" {
-                if pos-first >= 24 || !letter(text_byte_at(tokens[pos],0)) { return 0; }
-                pos += 1;
-                if pos >= count || tokens[pos] != "," { break; }
-                pos += 1;
-            }
-            if pos >= count || tokens[pos] != ")" { return 0; }
-        } else if !letter(text_byte_at(tokens[pos],0)) { return 0; }
-        if pos+1 >= count || tokens[pos+1] != "=" { return 0; }
-        pos += 2;
+    if call>=count || count-call<5 || tokens[call+1]!="(" { return 0; }
+    let input = call+2;
+    let name = tokens[input];
+    if !letter(text_byte_at(tokens[call],0)) || !letter(text_byte_at(name,0)) ||
+       tokens[call]==name || is_some(mutation_call(tokens[call])) { return 0; }
+    let mut pos = input+1;
+    while pos<count && tokens[pos]=="," {
+        pos+=1;
+        if pos>=count || pos-input>24 { return 0; }
+        if tokens[pos]==")" { break; }
+        let first = text_byte_at(tokens[pos],0);
+        if tokens[pos]==name || (!letter(first) && !digit(first)) { return 0; }
+        pos+=1;
     }
-    if pos+2 >= count || tokens[pos] != "match" || tokens[pos+2] != "{" { return 0; }
-    let input = pos+1;
-    if !letter(text_byte_at(tokens[input],0)) { return 0; }
-    pos += 3;
-    let mut depth = 1;
+    if pos+1>=count || tokens[pos]!=")" || tokens[pos+1]!=";" { return 0; }
+    _final_scope(tokens,input,pos+2,0)
+}
+
+// Walk the remaining block and nested branches, including guards.
+// A truncated stream, or a capture, cannot establish the final read.
+fn _final_scope(list<text> tokens, int input, mut int pos, mut int depth) -> int {
+    let count = list_len(tokens);
+    if input>=count || pos<=input { return 0; }
     while pos < count && pos-input <= 384 {
         if tokens[pos] == tokens[input] { return 0; }
         if tokens[pos] == "{" { depth += 1; }
@@ -341,6 +337,42 @@ fn final_match(list<text> tokens, int first) -> int {
         pos += 1;
     }
     0
+}
+
+// Consume a complete match subject or the first argument of a tuple call.
+// Only consider statement heads and direct initializers. Walk balanced
+// arms and the remaining block, including guards and fallback paths.
+// The caller checks ownership and the resolved declaration's block.
+fn final_match(list<text> tokens, int first) -> int {
+    let count = list_len(tokens);
+    if first >= count { return 0; }
+    let mut pos = first;
+    let mut tuple = false;
+    if tokens[pos] == "let" {
+        // Peek only inside the token range. An incomplete binding cannot
+        // prove a move, even when a prefix is valid tuple syntax.
+        pos += 1;
+        if pos < count && tokens[pos] == "mut" { pos += 1; }
+        if pos >= count { return 0; }
+        if tokens[pos] == "(" {
+            pos += 1;
+            while pos < count && tokens[pos] != ")" {
+                if pos-first >= 24 || !letter(text_byte_at(tokens[pos],0)) { return 0; }
+                pos += 1;
+                if pos >= count || tokens[pos] != "," { break; }
+                tuple = true;
+                pos += 1;
+            }
+            if pos >= count || tokens[pos] != ")" { return 0; }
+        } else if !letter(text_byte_at(tokens[pos],0)) { return 0; }
+        if pos+1 >= count || tokens[pos+1] != "=" { return 0; }
+        pos += 2;
+    }
+    if tuple && pos<count && tokens[pos]!="match" { return final_tuple_input(tokens,pos); }
+    if pos+2 >= count || tokens[pos] != "match" || tokens[pos+2] != "{" { return 0; }
+    let input = pos+1;
+    if !letter(text_byte_at(tokens[input],0)) { return 0; }
+    _final_scope(tokens,input,pos+3,1)
 }
 
 // Read a short scalar subscript from its receiver. Parentheses after a

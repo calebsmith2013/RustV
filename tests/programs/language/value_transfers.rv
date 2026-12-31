@@ -132,6 +132,43 @@ fn enum_updates() -> result<unit> {
     ok(())
 }
 
+// Only the final read at a direct tuple call can transfer the queue.
+// Neither a later branch, a repeated input nor a loop may lose its copy.
+fn consume_queue(mut list<int> jobs, int id) -> (int,list<int>) {
+    let count=list_len(jobs);
+    push(jobs,id);
+    (count,jobs)
+}
+
+fn submit(list<int> reserved, int id) -> list<int> {
+    let (before,current) = consume_queue(reserved,id);
+    if before==0 { return []; }
+    current
+}
+
+fn observe(list<int> saved, int id) -> list<int> {
+    let (before,current) = consume_queue(saved,id);
+    if before==1 { return saved; }
+    current
+}
+
+fn paired(list<int> a, list<int> b) -> (list<int>,list<int>) { (a,b) }
+
+fn duplicate_queue(list<int> original) -> list<int> {
+    let (a,b) = paired(original,original);
+    if a==b { return a; }
+    []
+}
+
+fn list_sizes(list<int> shared) -> list<int> {
+    let mut sizes = list<int>();
+    for i in 0..3 {
+        let (_,batch) = consume_queue(shared,i);
+        push(sizes,list_len(batch));
+    }
+    sizes
+}
+
 fn main() -> result<unit> {
     enum_updates()?;
     let mut b = list<bytes>();
@@ -202,6 +239,10 @@ fn main() -> result<unit> {
     line = suffix(line, "b");
     line = suffix(line, line);
     if keep() != "a" || line != "abab" { return err("text"); }
+    if submit([3],5)!=[3,5] || observe([3],5)!=[3] ||
+       duplicate_queue([4])!=[4] || list_sizes([2])!=[2,2,2] {
+        return err("tuple call snapshots");
+    }
     print("transfers ok");
     ok(())
 }

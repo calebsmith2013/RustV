@@ -426,3 +426,51 @@ fn test_compiler_binding_values() -> result<unit> {
         ok(())
     })
 }
+
+// A direct tuple initializer can transfer its first argument only after
+// the complete call and all following statements have been examined.
+fn test_compiler_tuple_input() -> result<unit> {
+    trials(|n| {
+        let name = "queue"+int_text(n);
+        let pad = [";";n%8];
+        let start = list_len(pad);
+        let prefix = [..pad,"let","(","tail",",","item",")","="];
+        let at = list_len(prefix);
+        let target = ["take","(",name];
+        let rest = [";", "if", "test","{","work","(",")",";","}","}"];
+        let input = at+2;
+        let ok_call = [..prefix,..target,",","id",",","5",",",")",..rest];
+        test.equal(final_match(ok_call,start),input);
+        test.equal(final_tuple_input(ok_call,at),input);
+        test.equal(final_tuple_input(ok_call,MAX_INT),0);
+        test.equal(final_tuple_input([],0),0);
+        test.equal(_final_scope(ok_call,input,start,0),0);
+        test.equal(_final_scope([],0,0,0),0);
+        for end in start..list_len(ok_call) {
+            test.equal(final_match(ok_call[..end],start),0);
+        }
+        for i in input+1..list_len(ok_call) {
+            test.equal(final_match([..ok_call[..i],name,..ok_call[i..]],start),0);
+        }
+        for tail in [[",",name,")"],[".","items",")"],[",","f","(",")",")"],
+                     [",","x",":","3",")"],[")","?"],[")",".","0"],[")","+"],
+                     [",","other","+","1",")"],[")",";","spawn","{","}"]] {
+            test.equal(final_match([..prefix,..target,..tail,..rest],start),0);
+        }
+        for head in ["push","list_pop","1",name] {
+            test.equal(final_match([..prefix,head,"(",name,")",..rest],start),0);
+        }
+        let one = [..prefix,..target,")",";","}"];
+        test.equal(final_match(one,start),input);
+        let many = [..prefix,..target];
+        let mut args = many;
+        for i in 0..13 { list_extend(args,[",","x"]); }
+        test.equal(final_match([..args,")",..rest],start),0);
+        let block = start+1;
+        let plan = |position| statement_transfer(one,start,block,none(),|_| false,|_| true,|_| position);
+        test.equal(plan(some(block)),(block,0,some(input)));
+        test.equal(plan(some(block-1)),(block,0,none::<int>()));
+        test.equal(plan(none::<int>()),(block,0,none::<int>()));
+        ok(())
+    })
+}
