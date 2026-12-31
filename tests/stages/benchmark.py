@@ -71,6 +71,24 @@ fn bench_noise() -> bool {
         histories.append(bench(project, "--history"))
     assert all(line == histories[0] for line in histories)
     assert "a.bench_clock" in histories[0]
+    if high > 2**63:
+        # Each operand rounds in a different direction in isolation.
+        # Native and self-hosted displays must round the 65-bit sum once.
+        a, b = 2**63 + 1024, 2**63 + 1025
+        boundary = dict(data, samples=2, iterations=1, cases=[
+            {"name": "clock.z", "elapsed_ns": [a, b]},
+            {"name": "clock", "elapsed_ns": [0, 1]},
+        ])
+        edge.write_text(json.dumps(boundary))
+        for driver in STAGES:
+            history = bench(project, "--history")
+            assert "  clock  0.50 ns/iteration\n  clock.z  9223372036854777856.00 ns/iteration" in history, history
+    for driver in STAGES:
+        for key, value, reason in (("--samples", "0", "1 to 101 samples"),
+                                   ("--samples", "102", "1 to 101 samples"),
+                                   ("--max-regression", "1.1", "whole regression"),
+                                   ("--max-regression", "0", "needs --compare")):
+            bench(project, key, value, error=reason)
     for bad in [
             dict(example, cases=example["cases"] * 2), dict(example, samples=102),
             dict(example, host="h" * 129), dict(example, version="x y"),

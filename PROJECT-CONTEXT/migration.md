@@ -1769,7 +1769,11 @@ in `projects.md`.
 driver document accessors and keeps original sample order on disk.
 The middle pair can total 65 bits. Compare scaled pairs in base 2^32
 to keep all products exact through the CLI limit of 1,000,000 percent.
-`bootstrap/benchmark.rs` retains the Rust seed, file I/O and presentation.
+`timing_total` converts both limbs separately and rounds the 65-bit sum
+once for display. `timing_record` returns the run even for incomplete
+input. The host transfers its case map by value on each call. Keep
+`bootstrap/benchmark_seed.rs` independent and share only path, file and
+process operations in `bootstrap/benchmark.rs`.
 Run `python3 tools/contracts.py compiler.benchmark_reports --stage 2`
 and `python3 tests/stages/benchmark.py` for cross-stage report exchange.
 

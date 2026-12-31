@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text as utf8;
+use std math;
 
-// Report rows arrive in file order. The host keeps a sorted map between
-// reads and writes so history and saved reports use stable case order.
+// Decode report rows in file order. Sort labels only for display and publication.
 struct BenchReport(text version, text host, int iterations, int samples, list<(text,list<int>)> cases);
 
 // File labels allow hyphens. Host and version fields also allow dots
@@ -128,4 +128,133 @@ fn timing_timings(text name, text raw, int expected) -> result<(list<int>,(int,i
     let middle = timing_middle(values);
     if middle==(0,0) { return err(f"{name}: increase --iterations to exceed clock resolution"); }
     ok((values,middle))
+}
+
+// A missing word and a non-UTF-8 word have different meanings. The
+// host supplies the latter as an empty string, invalid for every option.
+struct BenchOptions(option<text> save, option<text> compare, option<int> samples, option<int> limit);
+struct BenchRun(text version, text host, int iterations, int samples, map<text,list<int>> cases,
+                map<text,(int,int)> previous, option<int> limit, list<text> regressions);
+
+// Extract options in the same order as the seed so the first diagnostic
+// does not depend on the presence of unrelated test filters.
+fn timing_options(mut fn(text) -> result<option<text>> take) -> result<BenchOptions> {
+    let mut names=list<option<text>>();
+    for key in ["--save","--compare"] {
+        let value=take(key)?;
+        if let some(name)=value {
+            if !timing_label(name,true,false) || utf8.starts_with(name,"-") {
+                return err(key+" needs a name of 1 to 64 letters, digits, underscores or hyphens");
+            }
+        }
+        push(names,value);
+    }
+    let mut samples=none::<int>();
+    if let some(word)=take("--samples")? {
+        let issue="choose 1 to 101 samples";
+        let ok(count)=parse_int(word) else { return err(issue); };
+        if count<1 || count>101 { return err(issue); }
+        samples=some(count);
+    }
+    let mut limit=none::<int>();
+    if let some(word)=take("--max-regression")? {
+        let issue="choose a whole regression percentage from 0 to 1000000";
+        let ok(percent)=parse_int(word) else { return err(issue); };
+        if percent>1000000 { return err(issue); }
+        if is_none(names[1]) { return err("--max-regression needs --compare"); }
+        limit=some(percent);
+    }
+    ok(BenchOptions(names[0],names[1],samples,limit))
+}
+
+// Index only the medians needed for comparison. Retain each measured
+// run's own samples, in original order, for the optional new report.
+fn timing_plan(text version, text host, BenchOptions options, option<int> count,
+               mut fn() -> list<text> names, fn(text) -> result<BenchReport> read,
+               mut fn(text) -> unit show) -> result<BenchRun> {
+    let mut previous=map<text,(int,int)>();
+    let mut iterations=option_unwrap_or(count,100);
+    let mut samples=option_unwrap_or(options.samples,5);
+    if let some(name)=options.compare {
+        let base=read(name)?;
+        for (key,times) in base.cases { put(previous,key,timing_middle(times)); }
+        let title=timing_compare(name,base.host,host,base.iterations,base.samples,
+            count,options.samples,names(),|key| is_some(map_get(previous,key)))?;
+        show(title+" (RustV "+base.version+", "+base.host+")");
+        iterations=base.iterations;
+        samples=base.samples;
+    }
+    ok(BenchRun(version,host,iterations,samples,map<text,list<int>>(),previous,options.limit,[]))
+}
+
+// Form the 65-bit sum before rounding. Each limb is exactly representable
+// in binary64, so the final addition is the only rounding operation.
+fn timing_total((int,int) pair) -> f64 {
+    let (high,low)=timing_scaled(pair,1);
+    math.real(high)*4294967296f64+math.real(low)
+}
+
+// Round for display only. A difference too small to display can still
+// exceed the requested regression limit.
+fn timing_record(mut BenchRun run, text name, text data) -> (BenchRun,result<text>) {
+    let (values,pair)=match timing_timings(name,data,run.samples) {
+        ok(found) { found }
+        err(reason) { return (run,err(reason)); }
+    };
+    let now=timing_total(pair);
+    let per=now/(2f64*math.real(run.iterations));
+    let mut label=f"{name}: {per:.2} ns/iteration (median of {run.samples} samples × {run.iterations} iterations)";
+    if let some(prior)=map_get(run.previous,name) {
+        let percent=100f64*(now/timing_total(prior)-1f64);
+        label+=f"  {percent:+.2}%";
+        if let some(limit)=run.limit {
+            if timing_over(pair,prior,limit) { push(run.regressions,name); }
+        }
+    }
+    put(run.cases,name,values);
+    (run,ok(label))
+}
+
+// Never touch the saved report after a failed comparison. A successful
+// measurement without --save need not serialize its samples.
+fn timing_finish(BenchRun run, bool save, int maximum) -> result<option<text>> {
+    if let some(limit)=run.limit {
+        if list_len(run.regressions)>0 {
+            return err("benchmark regression over "+int_text(limit)+"% in "+text_join(run.regressions,", "));
+        }
+    }
+    if !save { return ok(none()); }
+    let mut keys=map_keys(run.cases);
+    list_sort(keys);
+    let rows=[for key in keys { (key,option_unwrap_or(map_get(run.cases,key),list<int>())) }];
+    let encoded=timing_encode(BenchReport(run.version,run.host,run.iterations,run.samples,rows));
+    if utf8.byte_len(encoded)>maximum { return err("benchmark report exceeds 16 MiB"); }
+    ok(some(encoded))
+}
+
+// Ignore unrelated directory entries. Validate and print each report
+// before opening the next one, sorting both file labels and case names.
+fn timing_history(mut fn() -> result<option<text>> next, fn(text) -> result<BenchReport> read,
+                  mut fn(text) -> unit show) -> result<unit> {
+    let mut names=list<text>();
+    loop {
+        let some(file)=next()? else { break; };
+        let some(tail)=utf8.strip_prefix(file,"bench-") else { continue; };
+        let some(name)=utf8.strip_suffix(tail,".json") else { continue; };
+        if timing_label(name,true,false) { push(names,name); }
+    }
+    if list_len(names)==0 { show("No saved benchmarks. Use rustv bench --save NAME."); }
+    list_sort(names);
+    for name in names {
+        let report=read(name)?;
+        show(f"{name}  RustV {report.version}  {report.host}  {report.samples} samples × {report.iterations} iterations");
+        let mut rows=list<text>();
+        for (key,times) in report.cases {
+            let per=timing_total(timing_middle(times))/(2f64*math.real(report.iterations));
+            push(rows,f"  {key}  {per:.2} ns/iteration");
+        }
+        list_sort(rows);
+        for line in rows { show(line); }
+    }
+    ok(())
 }

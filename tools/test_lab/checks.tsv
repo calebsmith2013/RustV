@@ -2979,4 +2979,7 @@ Integrity	compiler.bundle_plans	test_bundle_contents	compiler.bundle_array compi
 Limits	compiler.bundle_plans	test_bundle_helper	compiler.bundle_root_library compiler.bundle_fast_tool	Place runtime files and select the large bundle optimization threshold
 Integrity	compiler.benchmark_reports	test_timing_settings	compiler.timing_label compiler.timing_compare	Select compatible benchmark cases and bound report names
 Limits	compiler.benchmark_reports	test_bench_comparison	compiler.timing_middle compiler.timing_scaled compiler.timing_over compiler.timing_timings	Compare exact medians at the regression threshold without overflow
+Integrity	compiler.benchmark_reports	test_benchmark_options	compiler.timing_options	Validate saved benchmark options before inspecting the project
+Limits	compiler.benchmark_reports	test_benchmark_runs	compiler.timing_plan compiler.timing_total compiler.timing_record compiler.timing_finish	Keep regression limits exact across the full timing range and publish in name order
+Integrity	compiler.benchmark_reports	test_benchmark_history	compiler.timing_history	Filter saved filenames and show medians and settings for each case
 Integrity	compiler.benchmark_reports	test_bench_report	compiler.timing_settings compiler.timing_samples compiler.timing_decode compiler.timing_encode	Preserve sample order and reject invalid or duplicate benchmark cases

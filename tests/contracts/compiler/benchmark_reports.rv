@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text as utf8;
 
 fn test_timing_settings() -> result<unit> {
     trials(|n| {
@@ -92,6 +93,118 @@ fn test_bench_report() -> result<unit> {
         ] {
             test.expect(is_err(timing_decode(parse(changed)?,~0)),changed);
         }
+        ok(())
+    })
+}
+
+// Supply the same flag values as the host without parsing a command line.
+fn test_benchmark_options() -> result<unit> {
+    trials(|n| {
+        let count=1+n%101;
+        let limit=n%1000001;
+        let mut order=list<text>();
+        let flags=timing_options(|key| {
+            push(order,key);
+            ok(some(match key {
+                "--samples" { int_text(count) }
+                "--max-regression" { int_text(limit) }
+                "--save" { "new" }
+                _ { "old" }
+            }))
+        })?;
+        test.equal(order,["--save","--compare","--samples","--max-regression"]);
+        test.equal((flags.save,flags.compare),(some("new"),some("old")));
+        test.equal((flags.samples,flags.limit),(some(count),some(limit)));
+        for (key,value) in [("--save","-name"),("--compare","../bad"),("--save",""),
+                ("--samples","x"),("--samples","0"),("--samples","102"),
+                ("--max-regression","0"),("--max-regression","-1"),("--max-regression","1000001")] {
+            test.expect(is_err(timing_options(|option_name| {
+                if option_name==key { return ok(some(value)); }
+                ok(none())
+            })),key);
+        }
+        for wanted in order {
+            let err(issue)=timing_options(|flag| {
+                if flag==wanted { return err("missing option"); }
+                ok(none())
+            }) else { return err("option error lost"); };
+            test.equal(issue,"missing option");
+        }
+        let mut reads=0;
+        let mut messages=0;
+        let defaults=timing_options(|_| ok(none()))?;
+        let run=timing_plan("1","host",defaults,none(),|| { reads+=1; [] },
+            |_| err("unexpected read"),|_| { messages+=1; })?;
+        test.equal((run.iterations,run.samples),(100,5));
+        test.equal((reads,messages),(0,0));
+        let (plain,line)=timing_record(run,"sum","400 500 300 0 200");
+        test.equal(line,ok("sum: 3.00 ns/iteration (median of 5 samples × 100 iterations)"));
+        test.equal(timing_finish(plain,false,0),ok(none()));
+        let before=BenchOptions(none(),some("old"),none(),none());
+        let err(reason)=timing_plan("1","host",before,none(),|| ["sum"],|_| err("read failed"),|_| {})
+            else { return err("file error lost"); };
+        test.equal(reason,"read failed");
+        let base=BenchReport("1","host",100,1,[("sum",[100])]);
+        let err(message)=timing_plan("1","host",before,none(),|| ["missing"],|_| ok(base),|_| {})
+            else { return err("missing case accepted"); };
+        test.equal(message,"benchmark old has no measurement for missing");
+        let free=timing_plan("1","host",before,none(),|| ["sum"],|_| ok(base),|_| {})?;
+        let (done,rise)=timing_record(free,"sum","1100");
+        test.equal(rise,ok("sum: 11.00 ns/iteration (median of 1 samples × 100 iterations)  +1000.00%"));
+        test.equal(timing_finish(done,false,0),ok(none()));
+        ok(())
+    })
+}
+
+fn test_benchmark_runs() -> result<unit> {
+    trials(|n| {
+        let scale=1+n%999;
+        let before=int_text(2*scale);
+        let after=int_text(3*scale);
+        let base=BenchReport("old","same",scale,2,[("z",[2*scale,2*scale]),("a",[2*scale,2*scale])]);
+        let mut title="";
+        let flags=BenchOptions(some("after"),some("prior"),none(),some(50));
+        let run=timing_plan("new","same",flags,none(),|| ["z","a"],|_| ok(base),|s| { title=s; })?;
+        test.equal(title,"Comparing with prior (RustV old, same)");
+        test.equal((run.iterations,run.samples),(scale,2));
+        let (retry,missing)=timing_record(run,"z",before);
+        test.equal(missing,err::<text>("z: incomplete benchmark timings"));
+        let (one,up)=timing_record(retry,"z",after+" "+after);
+        test.equal(up,ok("z: 3.00 ns/iteration (median of 2 samples × "+int_text(scale)+" iterations)  +50.00%"));
+        let (both,down)=timing_record(one,"a",before+" 0");
+        test.equal(down,ok("a: 1.00 ns/iteration (median of 2 samples × "+int_text(scale)+" iterations)  -50.00%"));
+        let expected=BenchReport("new","same",scale,2,[("a",[2*scale,0]),("z",[3*scale,3*scale])]);
+        let report=timing_encode(expected);
+        let size=utf8.byte_len(report);
+        test.equal(timing_finish(both,true,size),ok(some(report)));
+        test.equal(timing_finish(both,true,size-1),err::<option<text>>("benchmark report exceeds 16 MiB"));
+        let (bad,_)=timing_record(both,"a",after+" "+int_text(3*scale+1));
+        test.equal(timing_finish(bad,false,0),err::<option<text>>("benchmark regression over 50% in a"));
+
+        // Rounding each input before summing would lose a full binary64 step.
+        test.equal(timing_total((9223372036854776832,9223372036854776833)),18446744073709555712f64);
+        test.equal(timing_total((~0,~0)),36893488147419103232f64);
+        ok(())
+    })
+}
+
+fn test_benchmark_history() -> result<unit> {
+    trials(|n| {
+        let label="x_"+int_text(n);
+        let mut files=["bench-"+label+".json","bench-.json","bench-a.json","bench-a.txt","other.json","bench-b.c.json"];
+        let mut lines=list<text>();
+        timing_history(|| ok(list_pop(files)),|_| {
+            ok(BenchReport("new","host",2,2,[("a.b",[5,4]),("a",[2,4])]))
+        },|line| { push(lines,line); })?;
+        let tail="  RustV new  host  2 samples × 2 iterations";
+        let first="  a  1.50 ns/iteration";
+        let second="  a.b  2.25 ns/iteration";
+        test.equal(lines,["a"+tail,first,second,label+tail,first,second]);
+        timing_history(|| ok(none()),|_| err("unexpected read"),|line| { push(lines,line); })?;
+        test.equal(lines[6],"No saved benchmarks. Use rustv bench --save NAME.");
+        test.equal(timing_history(|| err("directory"),|_| err("file"),|_| {}),err::<unit>("directory"));
+        let mut bad=["bench-bad.json"];
+        test.equal(timing_history(|| ok(list_pop(bad)),|_| err("file"),|_| {}),err::<unit>("file"));
         ok(())
     })
 }
