@@ -298,3 +298,75 @@ fn test_session_delivery() -> result<unit> {
         ok(())
     })
 }
+
+fn test_session_envelopes() -> result<unit> {
+    trials(|n| {
+        let size=n%16385;
+        let available=524288-32-size;
+        let legacy=some((22,3,1,size/256,size%256));
+        let normal=some((22,3,3,size/256,size%256));
+        test.equal(_hs_room(available),size+32);
+        test.equal(_hs_room(524289),0);
+        test.equal(_hs_envelope(available,size,22,false,false,_Phase::Answer,false),ok(legacy));
+        test.equal(_hs_envelope(available,size,22,true,false,_Phase::Answer,false),ok(none()));
+        test.equal(_hs_envelope(available,size,22,false,false,_Phase::Answer,true),ok(normal));
+        test.equal(_hs_envelope(available,size,22,false,true,_Phase::Answer,false),ok(normal));
+        test.equal(_hs_envelope(available,size,22,false,false,_Phase::AnswerAgain,false),ok(normal));
+        test.equal(_hs_envelope(0,2,21,false,false,_Phase::Answer,false),ok(some((21,3,3,0,2))));
+        test.equal(_hs_envelope(0,16384,22,false,false,_Phase::Offer,false),ok(some((22,3,3,64,0))));
+        test.equal(_hs_envelope(available+1,size,22,true,false,_Phase::Answer,false),err(80));
+        test.equal(_hs_envelope(0,16385,22,false,false,_Phase::Answer,false),err(80));
+        test.equal(_hs_envelope(0,0,256,false,false,_Phase::Answer,false),err(80));
+        let mut sent=list<_Frame>();
+        let tail=n%16384+1;
+        test.equal(_hs_frames(32768+tail,true,|part| { push(sent,part); ok(()) }),ok(()));
+        test.equal(sent,[_Frame::Track,_Frame::Part(0,16384),_Frame::Part(16384,32768),
+                         _Frame::Part(32768,32768+tail)]);
+        test.equal(_hs_frames(0,false,|_|err(80)),ok(()));
+        test.equal(_hs_frames(1,true,|_|err(42)),err(42));
+        let mut calls=0;
+        test.equal(_hs_frames(32768,false,|part| {
+            calls+=1;
+            test.equal(part,_Frame::Part(0,16384));
+            err(80)
+        }),err(80));
+        test.equal(calls,1);
+        ok(())
+    })
+}
+
+fn test_session_windows() -> result<unit> {
+    trials(|n| {
+        let legacy=_Incoming(_Phase::FromClient,false,true,false,false);
+        let old_close=_Incoming(_Phase::FromClient,false,true,false,true);
+        let active=_Incoming(_Phase::FromServer,true,true,false,false);
+        let closed=_Incoming(_Phase::FromServer,true,true,false,true);
+        let pending=_Incoming(_Phase::Answer,false,false,true,false);
+        let unread=|| { test.expect(false,"header read"); none::<int>() };
+        let unkeyed=|| { test.expect(false,"key read"); none::<bool>() };
+        let p=n%5;
+        let count=n%16384+1;
+        test.equal(_hs_receive(legacy,p,unread),_Receive::Read(5-p));
+        test.equal(_hs_receive(legacy,5,||none()),_Receive::Invalid);
+        test.equal(_hs_receive(legacy,5,||some(count)),_Receive::Read(count));
+        test.equal(_hs_receive(legacy,5,||some(18000)),_Receive::Read(16384));
+        test.equal(_hs_receive(legacy,4+count,||some(count)),_Receive::Read(1));
+        test.equal(_hs_receive(legacy,5+count,||some(count)),_Receive::Wait);
+        test.equal(_hs_receive(pending,5,unread),_Receive::Read(16384));
+        test.equal(_hs_receive(active,524288-count,unread),_Receive::Read(count));
+        test.equal(_hs_receive(active,524288,unread),_Receive::Wait);
+        test.equal(_hs_receive(closed,5,unread),_Receive::Read(0));
+        test.equal(_hs_transmit(old_close,false,0,count,unkeyed),_Transmit::Broken);
+        test.equal(_hs_transmit(closed,false,0,count,||some(true)),_Transmit::Send(count,true));
+        test.equal(_hs_transmit(active,true,0,0,unkeyed),_Transmit::Broken);
+        test.equal(_hs_transmit(pending,false,0,0,unkeyed),_Transmit::Empty);
+        test.equal(_hs_transmit(pending,false,0,count,unkeyed),_Transmit::Wait);
+        test.equal(_hs_transmit(active,false,524161-count,count,unkeyed),_Transmit::Wait);
+        test.equal(_hs_transmit(active,false,524160-count,count,||some(false)),_Transmit::Send(count,false));
+        test.equal(_hs_transmit(active,false,0,16384+count,||some(true)),_Transmit::Send(16384,true));
+        test.equal(_hs_transmit(active,false,0,count,||none()),_Transmit::Abort);
+        test.equal(_hs_transmit(legacy,false,0,count,||some(true)),_Transmit::Abort);
+        test.equal(_hs_transmit(legacy,false,0,count,||some(false)),_Transmit::Send(count,false));
+        ok(())
+    })
+}

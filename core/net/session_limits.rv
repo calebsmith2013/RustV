@@ -2,6 +2,11 @@
 // Respect record boundaries independently of handshake message boundaries.
 use std bytes;
 
+// Keep separate budgets for an outbound record, a key update before
+// application data, and a reader waiting for a complete record.
+const _HS_FRAGMENT = 16384;
+const _HS_CAPACITY = 512*1024;
+
 copy enum _Record { Plain, Protected, Dummy, Skip }
 copy enum _Notice { Close, Warning, Stop }
 copy struct _Limits(int empty, int ccs, int warnings, int renegotiate, int updates, int early);
@@ -10,7 +15,7 @@ copy struct _Limits(int empty, int ccs, int warnings, int renegotiate, int updat
 // Early data is never accepted. A stale offer can carry at most one
 // normal fragment's worth of ciphertext before the handshake keys.
 fn _hs_limits(bool early) -> _Limits {
-    _Limits(0,2,4,1,32,if early { 16384 } else { 0 })
+    _Limits(0,2,4,1,32,if early { _HS_FRAGMENT } else { 0 })
 }
 
 // Before opening a record, identify plaintext compatibility records
@@ -31,7 +36,7 @@ fn _hs_outer(_Phase phase, bool modern, bool protected, bool partial,
         if modern && kind!=23 { return err(10); }
         return ok(_Record::Protected);
     }
-    if size>16384 {
+    if size>_HS_FRAGMENT {
         if phase==_Phase::OfferAgain && kind==23 { return ok(_Record::Skip); }
         return err(22);
     }
@@ -69,7 +74,7 @@ fn _hs_discard(mut _Limits limits, int size, bool partial) -> result<_Limits,int
 // a handshake message. Only application records may have empty bodies.
 fn _hs_content(_Phase phase, int kind, int size, bool partial, mut _Limits limits)
         -> result<_Limits,int> {
-    if size>16384 { return err(22); }
+    if size>_HS_FRAGMENT { return err(22); }
     if kind<20 || kind>23 || (partial && kind!=22) { return err(10); }
     if kind==23 && !_hs_active(phase) { return err(10); }
     if size==0 {
@@ -167,4 +172,71 @@ fn _hs_delivery(_Incoming state, _Limits limits, bool closing, int kind, int siz
     if kind==22 { return ok((_Delivery::Handshake,checked)); }
     if size>room { return err(80); }
     ok((_Delivery::Application,checked))
+}
+
+// Saturate on an already full queue before reserving any record space.
+fn _hs_room(int buffered) -> int {
+    if buffered>=_HS_CAPACITY { return 0; }
+    _HS_CAPACITY-buffered
+}
+
+// Only the first client offer can use the older compatibility version.
+// Protected output gets its own header from the provider.
+fn _hs_envelope(int queued, int size, int kind, bool protected, bool server, _Phase phase, bool retry)
+        -> result<option<(int,int,int,int,int)>,int> {
+    if size>_HS_FRAGMENT || kind>255 || size+32>_hs_room(queued) { return err(80); }
+    if protected { return ok(none()); }
+    let initial=!server && phase==_Phase::Answer && !retry && kind==22;
+    ok(some((kind,3,if initial { 1 } else { 3 },size/256,size%256)))
+}
+
+copy enum _Frame { Track, Part(int,int) }
+
+// Hash the original handshake message once. Only then split its wire
+// representation into records. Stop immediately on a failed operation.
+fn _hs_frames(int size, bool track, mut fn(_Frame) -> result<unit,int> send) -> result<unit,int> {
+    if track { send(_Frame::Track)?; }
+    let mut first=0;
+    while first<size {
+        let end=if size-first>_HS_FRAGMENT { first+_HS_FRAGMENT } else { size };
+        send(_Frame::Part(first,end))?;
+        first=end;
+    }
+    ok(())
+}
+
+copy enum _Receive { Read(int), Wait, Invalid }
+
+// A TLS 1.2 close ends both directions. Deliver each application
+// record before consuming a following close on the same transport.
+fn _hs_receive(_Incoming state, int have, fn() -> option<int> payload) -> _Receive {
+    if state.closed { return _Receive::Read(0); }
+    let room=_hs_room(have);
+    let mut count=if room<_HS_FRAGMENT { room } else { _HS_FRAGMENT };
+    if !state.modern && _hs_active(state.phase) {
+        if have<5 { count=5-have; }
+        else {
+            let some(size)=payload() else { return _Receive::Invalid; };
+            let body=have-5;
+            if body>=size { return _Receive::Wait; }
+            if size-body<count { count=size-body; }
+        }
+    }
+    if count==0 { return _Receive::Wait; }
+    _Receive::Read(count)
+}
+
+copy enum _Transmit { Broken, Wait, Empty, Abort, Send(int,bool) }
+
+// An authenticated TLS 1.3 peer close still permits writes. Never
+// inspect the sending key until there is space to commit a record.
+fn _hs_transmit(_Incoming state, bool closing, int queued, int size,
+                fn() -> option<bool> refresh) -> _Transmit {
+    if closing || (state.closed && !state.modern) { return _Transmit::Broken; }
+    if size==0 { return _Transmit::Empty; }
+    let count=if size<_HS_FRAGMENT { size } else { _HS_FRAGMENT };
+    if !_hs_active(state.phase) || count+128>_hs_room(queued) { return _Transmit::Wait; }
+    let some(update)=refresh() else { return _Transmit::Abort; };
+    if update && !state.modern { return _Transmit::Abort; }
+    _Transmit::Send(count,update)
 }

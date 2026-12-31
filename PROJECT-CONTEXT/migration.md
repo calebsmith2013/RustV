@@ -327,7 +327,12 @@ selects the next slice against fresh state after every callback. `_hs_delivery`
 only requests control payloads for alerts and key switches. `_hs_fragments`
 stops before an incomplete message, including a partial header. The session
 borrows complete messages directly and grows its saved buffer only when
-resuming a fragment. Run `python3 tools/contracts.py stdlib.session_flow
+resuming a fragment. `core/net/session_limits.rv` also reserves write space
+and chooses the record envelope. `_hs_receive` caps an active TLS 1.2
+transport read at the current record so a close alert cannot discard the
+preceding application data. `_hs_transmit` distinguishes a TLS 1.3 peer
+close from a local close before it queries the sending key.
+Run `python3 tools/contracts.py stdlib.session_flow
 stdlib.session_wire --stage 2` for split points, queue limits and close alerts.
 
 Use `core/net/session_wire.rv` for complete, size-bounded fields. Parse

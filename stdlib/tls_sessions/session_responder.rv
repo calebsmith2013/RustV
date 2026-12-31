@@ -31,7 +31,7 @@ impl Session {
         if let Some(retry)=self.retry.take() {
             policy::rv__hs_repeat(self.hello.take().ok_or(80u64)?,hello.clone(),retry)?;
             self.limits.p_early=0;
-        } else if peer.p_psks.p_early { self.limits.p_early=FRAGMENT as u64; }
+        } else if peer.p_psks.p_early { self.limits.p_early=policy::rv__hs_limits(true).p_early; }
         self.flow.p_retry=false;
         self.flow.p_modern=modern;
         self.flow.p_mutual=matches!(self.config.trust,Trust::Roots(_));
