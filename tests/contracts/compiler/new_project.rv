@@ -103,3 +103,72 @@ fn test_project_rejections() -> result<unit> {
         ok(())
     })
 }
+
+fn test_starter_choices() -> result<unit> {
+    trials(|n| {
+        let title="game"+int_text(n);
+        let names=["sketch","music","sprite",title];
+        for (alias,slot) in [("stars",0),("bells",1),("flutter",2),(title,3)] {
+            test.equal(starter_id(alias),names[slot]);
+            test.equal(starter_index(alias,"unused",names),ok(slot));
+            test.equal(starter_index(names[slot],"unused",names),ok(slot));
+        }
+        let help=". Run rustv1 new --lantern --list";
+        test.equal(starter_index("sketh","value",names),
+                   err("unknown Lantern template value"+help+"\n  = did you mean `sketch`?"));
+        test.equal(starter_index("","nontext",names),err("unknown Lantern template nontext"+help));
+        let mut fields=map<text,DriverValue>();
+        put(fields,"id",DriverValue::Text("stars"));
+        let incomplete=DriverValue::Object(fields);
+        put(fields,"controls",DriverValue::Text(title));
+        let complete=DriverValue::Object(fields);
+        test.equal(starter_controls("sketch",DriverValue::Array([DriverValue::Null,complete])),some(title));
+        test.equal(starter_controls("sprite",DriverValue::Array([complete])),none());
+        test.equal(starter_controls("sketch",DriverValue::Array([incomplete,complete])),none());
+        test.equal(starter_controls("sketch",DriverValue::Null),none());
+        ok(())
+    })
+}
+
+fn test_starter_catalog() -> result<unit> {
+    trials(|n| {
+        let key="x"+int_text(n);
+        let games=[ProjectStarter("snow","Frost",key,true,["a","b"]),
+                   ProjectStarter("constellation","Sky","stars",false,[])];
+        let quote=|s| "\""+s+"\"";
+        let catalog=starter_catalog(games,true,quote);
+        test.equal(catalog,"[{\"name\":\"snow\",\"title\":\"Frost\",\"description\":\""+key+
+                   "\",\"demo\":true,\"tests\":[\"a\",\"b\"]},{\"name\":\"constellation\","+
+                   "\"title\":\"Sky\",\"description\":\"stars\",\"demo\":false,\"tests\":[]}]");
+        test.equal(starter_catalog([],true,quote),"[]");
+        let plain=starter_catalog(games,false,|_| "unused");
+        test.expect(text_contains(plain,"  snow       Frost · "+key+" [demo]\n  constellation Sky · stars\nStart with "),"template padding");
+        let tests=n%2==0;
+        let demo=if n%3==0 { some("recording") } else { none() };
+        let guide=starter_guide(key,demo,tests);
+        test.equal(text_contains(guide,"play "+key+" --tests"),tests);
+        test.equal(text_contains(guide,"browser with rustv play "+key),!tests);
+        test.equal(text_contains(guide,"preview --replay recording "+key),is_some(demo));
+        test.equal(text_contains(guide,"web --playground --replay recording "+key),is_some(demo));
+        test.equal(text_contains(guide,"web --replay recording "+key),is_some(demo));
+        ok(())
+    })
+}
+
+fn test_starter_files() -> result<unit> {
+    trials(|raw| {
+        let n=raw%10000;
+        let assets=[("art/star",n),("art/cloud",n+1)];
+        let files=[("flight_test.rv",n+2),("game_test.rv",n+3)];
+        let recording=("demo.json",n+4);
+        let entry=("main.rv",n+5);
+        let both=starter_files("sky",n+5,assets,some(n+4),files,true,true)?;
+        test.equal(both,[assets[0],assets[1],recording,files[0],files[1],entry]);
+        test.equal(starter_files("sky",n+5,[],some(n+4),files,true,false)?,[recording,entry]);
+        test.equal(starter_files("sky",n+5,[],none(),files,false,true)?,[files[0],files[1],entry]);
+        test.equal(starter_files("sky",n+5,[],none(),files,false,false)?,[entry]);
+        test.equal(starter_files("sky",n+5,assets,none(),files,true,true),
+                   err("sky has no example recording. Omit --with-demo or choose a [demo] project from --list"));
+        ok(())
+    })
+}

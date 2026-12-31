@@ -2518,6 +2518,9 @@ Integrity	compiler.launch_plan	test_launch_checks	compiler.launch_check	Check or
 Integrity	compiler.launch_plan	test_launch_commands	compiler.launch_build compiler.launch_child	Forward original path indices and isolate the child image, recording and frame environment
 Limits	compiler.launch_plan	test_launch_results	compiler.launch_execute	Do not publish failed builds or failed child outputs and preserve exclusive recordings
 Input	compiler.launch_plan	test_launch_switches	compiler.launch_flag compiler._launch_switch	Preserve remaining words when selecting one switch and reject repeated switches
+Integrity	compiler.new_project	test_starter_choices	compiler.starter_id compiler.starter_index compiler.starter_controls	Share aliases between project creation and lesson controls while keeping the native error spelling
+Input	compiler.new_project	test_starter_catalog	compiler.starter_catalog compiler.starter_guide	Compare terminal columns and editor JSON and select the right project commands for demos and tests
+Integrity	compiler.new_project	test_starter_files	compiler.starter_files	Check recording availability and preserve the asset and test order before the entry point
 Input	compiler.new_project	test_project_forms	compiler.new_project	Choose program, library, form and exercise projects with the original directory
 Input	compiler.new_project	test_project_applications	compiler.new_project	Select each application by flag and reject missing, extra and option-like directories
 Integrity	compiler.new_project	test_project_templates	compiler.new_project	Resolve a Lantern template before its demo and test options

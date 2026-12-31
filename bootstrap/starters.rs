@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A compiler can create application and game projects offline, even without
 //! the manual or example sources installed beside it.
-use super::super::{json, spelling};
+use super::super::json;
+#[cfg(not(rv_scanner))]
+use super::super::spelling;
+#[cfg(rv_scanner)]
+use super::super::scanner::{self, RvList};
 use super::Result;
 use std::ffi::OsStr;
 use std::fs;
@@ -115,7 +119,24 @@ const STARTERS: &[Starter] = &[
 ];
 
 /// Editors query the same templates as the CLI, including optional files.
-pub(super) fn list_json() {
+#[cfg(rv_scanner)]
+pub(super) fn catalog(json: bool) -> Result<()> {
+    let items = STARTERS.iter().map(|s| scanner::rv_ProjectStarter(
+        s.name.into(), s.title.into(), s.description.into(), s.demo.is_some(),
+        RvList::new(s.tests().map(|(name, _)| name.to_owned()).collect()),
+    )).collect();
+    super::super::write_info(scanner::rv_starter_catalog(
+        RvList::new(items), json, |s| json::quote(&s),
+    ))
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn catalog(json: bool) -> Result<()> {
+    super::super::write_info(if json { list_json() } else { list() })
+}
+
+#[cfg(not(rv_scanner))]
+fn list_json() -> String {
     let entries = STARTERS
         .iter()
         .map(|starter| {
@@ -133,28 +154,30 @@ pub(super) fn list_json() {
             )
         })
         .collect::<Vec<_>>();
-    println!("[{}]", entries.join(","));
+    format!("[{}]", entries.join(","))
 }
 
-pub(super) fn list() {
+#[cfg(not(rv_scanner))]
+fn list() -> String {
+    let mut lines = Vec::new();
     for starter in STARTERS {
         let tag = if starter.demo.is_some() {
             " [demo]"
         } else {
             ""
         };
-        println!(
+        lines.push(format!(
             "  {:10} {} · {}{tag}",
             starter.name, starter.title, starter.description
-        );
+        ));
     }
-    println!("Start with rustv1 new --lantern --template sketch my-stars");
-    println!("For projects marked [demo], add --with-demo to include demo.json.");
-    println!(
-        "Add --with-tests for sample cases. Run rustv test or rustv play --tests in the project."
-    );
+    lines.push("Start with rustv1 new --lantern --template sketch my-stars".into());
+    lines.push("For projects marked [demo], add --with-demo to include demo.json.".into());
+    lines.push("Add --with-tests for sample cases. Run rustv test or rustv play --tests in the project.".into());
+    lines.join("\n")
 }
 
+#[cfg(not(rv_scanner))]
 fn template_id(id: &str) -> &str {
     match id {
         "stars" => "sketch",
@@ -169,12 +192,25 @@ fn template_id(id: &str) -> &str {
 pub(crate) fn controls(source: &str) -> Option<String> {
     let starter = STARTERS.iter().find(|s| s.source == source.as_bytes())?;
     let lessons = json::parse(include_bytes!("../docs/tutorials/lessons.json")).ok()?;
-    let lesson = lessons.list().ok()?.iter().find(|lesson| {
-        lesson.field("id").and_then(|v| v.text()).map(template_id) == Ok(starter.name)
-    })?;
-    Some(lesson.field("controls").ok()?.text().ok()?.to_owned())
+    #[cfg(rv_scanner)]
+    { scanner::rv_starter_controls(starter.name.into(), lessons) }
+    #[cfg(not(rv_scanner))]
+    {
+        let lesson = lessons.list().ok()?.iter().find(|lesson| {
+            lesson.field("id").and_then(|v| v.text()).map(template_id) == Ok(starter.name)
+        })?;
+        Some(lesson.field("controls").ok()?.text().ok()?.to_owned())
+    }
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn find(name: &OsStr) -> Result<&'static Starter> {
+    let names = RvList::new(STARTERS.iter().map(|s| s.name.to_owned()).collect());
+    let slot = scanner::rv_starter_index(name.to_str().unwrap_or("").into(), format!("{name:?}"), names)?;
+    Ok(&STARTERS[slot as usize])
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn find(name: &OsStr) -> Result<&'static Starter> {
     let id = template_id(name.to_str().unwrap_or(""));
     STARTERS.iter().find(|s| s.name == id).ok_or_else(|| {
@@ -207,6 +243,17 @@ impl Starter {
         std::iter::once(("flight_test.rv", super::FLIGHT_TEST)).chain(self.test)
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn create(&self, root: &Path, with_demo: bool, with_tests: bool) -> Result<()> {
+        let file = |(name, body): File| (name.to_owned(), body);
+        let files = scanner::rv_starter_files(
+            self.name.into(), self.source, RvList::new(self.files.iter().copied().map(file).collect()),
+            self.demo, RvList::new(self.tests().map(file).collect()), with_demo, with_tests,
+        )?;
+        create(root, files.as_slice().iter().map(|(name, body)| (name.as_str(), *body)).collect())
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn create(&self, root: &Path, with_demo: bool, with_tests: bool) -> Result<()> {
         let mut files = self.files.to_vec();
         if with_demo {
@@ -260,7 +307,7 @@ pub(super) fn create_form(root: &Path, web: bool) -> Result<()> {
     ])
 }
 
-pub(super) fn create(root: &Path, files: Vec<(&'static str, &[u8])>) -> Result<()> {
+pub(super) fn create(root: &Path, files: Vec<(&str, &[u8])>) -> Result<()> {
     // Publish the entry point last. On a collision remove only files
     // and empty asset directories created during this attempt.
     fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;

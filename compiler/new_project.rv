@@ -60,3 +60,98 @@ fn new_project<P,T>(list<text> words, text usage, text exercise_usage,
     let some(root) = directory(paths[0]) else { return err(usage); };
     ok(NewProject::Lantern(root,starter,demo,tests))
 }
+
+// Keep the source, assets and example recordings in the executable.
+// The editor and CLI share the same ordered descriptions and aliases.
+struct ProjectStarter(text name, text title, text description, bool demo, list<text> tests);
+
+fn starter_id(text name) -> text {
+    match name {
+        "stars" { "sketch" }
+        "flutter" { "sprite" }
+        "bells" { "music" }
+        _ { name }
+    }
+}
+
+// Use the native argument's quoted spelling in the error. A non-UTF-8
+// word cannot match a starter or produce a spelling suggestion.
+fn starter_index(text name, text quoted, list<text> names) -> result<int> {
+    let id=starter_id(name);
+    for i in 0..list_len(names) {
+        if names[i]==id { return ok(i); }
+    }
+    let message="unknown Lantern template "+quoted+". Run rustv1 new --lantern --list";
+    err(spelling_hint(message,spelling_choice(id,names)))
+}
+
+// The host matches the source bytes against an embedded template first.
+// A lesson with the same id and malformed controls supplies no hint.
+fn starter_controls(text name, DriverValue lessons) -> option<text> {
+    let DriverValue::Array(items)=lessons else { return none(); };
+    for lesson in items {
+        let ok(DriverValue::Text(id))=driver_field(lesson,"id") else { continue; };
+        if starter_id(id)!=name { continue; }
+        let ok(DriverValue::Text(value))=driver_field(lesson,"controls") else { return none(); };
+        return some(value);
+    }
+    none()
+}
+
+fn starter_catalog(list<ProjectStarter> starters, bool json, fn(text) -> text quote) -> text {
+    let mut rows=list<text>();
+    for starter in starters {
+        if json {
+            let tests=[for name in starter.tests { quote(name) }];
+            let demo=if starter.demo { "true" } else { "false" };
+            push(rows,text_join(["{\"name\":",quote(starter.name),",\"title\":",quote(starter.title),
+                    ",\"description\":",quote(starter.description),",\"demo\":",demo,
+                    ",\"tests\":[",text_join(tests,","),"]}"],""));
+        } else {
+            let width=list_len(utf8.codepoints(starter.name));
+            let pad=if width<10 { utf8.repeat(" ",10-width) } else { "" };
+            let badge=if starter.demo { " [demo]" } else { "" };
+            push(rows,text_join(["  ",starter.name,pad," ",starter.title," · ",starter.description,badge],""));
+        }
+    }
+    if json { return "["+text_join(rows,",")+"]"; }
+    push(rows,"Start with rustv1 new --lantern --template sketch my-stars");
+    push(rows,"For projects marked [demo], add --with-demo to include demo.json.");
+    push(rows,"Add --with-tests for sample cases. Run rustv test or rustv play --tests in the project.");
+    text_join(rows,"\n")
+}
+
+// Check optional files before creating the directory. Publish main.rv
+// after all its dependencies and keep the file contents opaque.
+fn starter_files<T>(text name, T source, mut list<(text,T)> files, option<T> demo,
+                    list<(text,T)> tests, bool with_demo, bool with_tests) -> result<list<(text,T)>> {
+    if with_demo {
+        let some(recording)=demo else {
+            return err(name+" has no example recording. Omit --with-demo or choose a [demo] project from --list");
+        };
+        push(files,("demo.json",recording));
+    }
+    if with_tests {
+        for file in tests { push(files,file); }
+    }
+    push(files,("main.rv",source));
+    ok(files)
+}
+
+fn starter_guide(text project, option<text> demo, bool tests) -> text {
+    let replay=if let some(file)=demo { " --replay "+file } else { "" };
+    let mut rows=["Check with rustv1 check "+project];
+    if tests {
+        push(rows,"Run tests with rustv test "+project);
+        push(rows,"Play with live tests using rustv play "+project+" --tests");
+    } else {
+        push(rows,"Play and reload in a browser with rustv play "+project);
+    }
+    push(rows,"Share a single HTML file with rustv package "+project);
+    push(rows,"Open main.rv in the HTML playground. Add any project assets under Files.");
+    push(rows,"Export with the offline manual using rustv1 web --playground"+replay+" "+project+" -o game.html");
+    push(rows,"Play with the Lantern SDK using rustv1 run "+project);
+    push(rows,"Save a frame with rustv1 preview"+replay+" "+project+" -o preview.png");
+    push(rows,"Build with the Lantern Web SDK using rustv1 web"+replay+" "+project+" -o game.html");
+    text_join(rows,"\n")
+}

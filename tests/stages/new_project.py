@@ -57,6 +57,22 @@ with tempfile.TemporaryDirectory() as tmp:
     compare("--lantern", "--template", "lily", "--with-demo", "game", "--with-tests",
             required=("game/demo.json", "game/main.rv"))
 
+    for alias in ("flutter", "bells"):
+        compare("--lantern", "--template", alias, "app", "--with-tests",
+                required=("app/main.rv", "app/flight_test.rv"))
+    compare("--lantern", "--template", "sketh", "new", error="did you mean `sketch`?")
+
+    # The catalog is a listing. Let an editor stop reading without
+    # panicking when it closes its end of the pipe.
+    for driver in DRIVERS:
+        for extra in ([], ["--json"]):
+            read, write = os.pipe()
+            os.close(read)
+            with os.fdopen(write, "wb") as sink:
+                result = subprocess.run([driver, "new", "--lantern", "--list", *extra],
+                                        cwd=work, stdout=sink, stderr=subprocess.PIPE, timeout=30)
+            assert result.returncode == 0 and not result.stderr, (driver, extra, result)
+
     compare(error="usage:")
     compare("", error="expected a project directory")
     compare("--lib", "-bad", error="expected a project directory")

@@ -835,7 +835,7 @@ Run `python3 tests/sdk/sdk_commands.py build/rustv1`. To check actual installati
 Keep directory and template operands in their native representation. Only
 the exercise name must be UTF-8. The Lantern catalog switch is checked
 before extracting the template. Resolve that template before validating
-demo and test switches. Compare output, file bytes and rejected requests
+demo and test switches. `starter_index` and `starter_controls` share the three tutorial aliases. Only offer controls after an exact byte match against the embedded source. `starter_catalog` serves editor JSON and CLI listings, both written with `write_info` so an early reader can exit. `starter_files` orders opaque assets, optional recordings and tests before `main.rv`. `bootstrap/starters.rs` owns the embedded bytes, exclusive file creation and rollback. Compare output, file bytes and rejected requests
 with `python3 tests/stages/new_project.py`. Run `python3 tools/contracts.py
 compiler.new_project compiler.launch_plan --stage 2` for the option rules.
 

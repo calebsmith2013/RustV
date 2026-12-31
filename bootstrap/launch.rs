@@ -259,9 +259,7 @@ pub(super) fn new(args: &[OsString]) -> Result<()> {
         Start::v_Exercise(selected) => exercises::create(
             selected.as_ref().map(|(name, path)| (name.as_str(), path.as_path())),
         )?,
-        Start::v_Catalog(json) => {
-            if json { starters::list_json(); } else { starters::list(); }
-        }
+        Start::v_Catalog(json) => starters::catalog(json)?,
         Start::v_Lantern(project, starter, demo, tests) => {
             create_lantern(&project, starter, demo, tests)?;
         }
@@ -269,6 +267,15 @@ pub(super) fn new(args: &[OsString]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(rv_scanner)]
+fn create_lantern(project: &Path, starter: &starters::Starter, demo: bool, tests: bool) -> Result<()> {
+    starter.create(project, demo, tests)?;
+    super::write_info(super::scanner::rv_starter_guide(
+        format!("{project:?}"), demo.then(|| format!("{:?}", project.join("demo.json"))), tests,
+    ))
+}
+
+#[cfg(not(rv_scanner))]
 fn create_lantern(project: &Path, starter: &starters::Starter, demo: bool, tests: bool) -> Result<()> {
     starter.create(project, demo, tests)?;
     let replay = if demo {
