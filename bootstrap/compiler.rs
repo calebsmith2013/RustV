@@ -479,7 +479,7 @@ impl Libraries {
     // Stage zero cannot depend on the program wrapper it is about to emit.
     #[cfg(not(rv_scanner))]
     fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String, bool) {
-        let mut code = String::from("#![forbid(unsafe_code)]\n");
+        let mut code = String::from("#![forbid(unsafe_code)]\n#![recursion_limit=\"256\"]\n");
         let eligible = !module_only && self.native_entry_mode();
         let owns_main = eligible && !self.test_harness;
         let standalone = eligible && (!self.lantern || visual) && self.standalone_imports();

@@ -65,7 +65,9 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
         else if !embedded && !command_module(name) { standalone = false; }
         if name=="desktop" || name=="document" || name=="lfs" || name=="process" { location = true; }
     }
-    let mut header = "#![forbid(unsafe_code)]\n";
+    // Nested task adapters each add several types when the backend
+    // proves that a submitted callback can run on a worker.
+    let mut header = "#![forbid(unsafe_code)]\n#![recursion_limit=\"256\"]\n";
     if owns_main && (parallel || !standalone) { text_append(header,"use rustv_std::prelude::parallel::*;\n"); }
     else if owns_main { text_append(header,"use rustv_std::prelude::serial::*;\n"); }
     else { text_append(header,"use rustv_std::prelude::*;\n"); }

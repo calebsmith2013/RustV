@@ -64,7 +64,7 @@ fn test_compiler_program_mode() -> result<unit> {
         let shared = draw(n,1)%2==1;
         let visual = choice==10 && draw(n,2)%2==1;
         let (header,helper,standalone) = native_headers(mode,[("math",true),("graph",true)],shared,visual);
-        let mut expected = "#![forbid(unsafe_code)]\nuse rustv_std::prelude::";
+        let mut expected = "#![forbid(unsafe_code)]\n#![recursion_limit=\"256\"]\nuse rustv_std::prelude::";
         if choice==0 { text_append(expected,"serial::"); }
         if choice==3 || choice==8 || choice==10 { text_append(expected,"parallel::"); }
         text_append(expected,"*;\n");
@@ -161,7 +161,7 @@ fn test_compiler_native_imports() -> result<unit> {
         let with_services = program_options(17);
         let plain_kit = program_options(0);
         let (code,provider_path,provider_only) = native_headers(with_services,[imported],false,false);
-        test.equal((code,provider_path,provider_only),("#![forbid(unsafe_code)]\nuse rustv_std::prelude::parallel::*;\n","",true));
+        test.equal((code,provider_path,provider_only),("#![forbid(unsafe_code)]\n#![recursion_limit=\"256\"]\nuse rustv_std::prelude::parallel::*;\n","",true));
         let (other,_,included) = native_headers(plain_kit,[imported],false,false);
         test.equal(included,n%2==0);
         test.equal(text_contains(other,"parallel::"),!included);
@@ -177,7 +177,7 @@ fn test_compiler_native_imports() -> result<unit> {
             for extra in [[(excluded,false),(local,false)],[("git",false)],[(local,false),("crypto",false)]] {
                 let (plain,_,selected) = native_headers(program_options(child),extra,false,false);
                 test.equal(selected,false);
-                test.equal(plain,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::parallel::*;\n");
+                test.equal(plain,"#![forbid(unsafe_code)]\n#![recursion_limit=\"256\"]\nuse rustv_std::prelude::parallel::*;\n");
             }
         }
         let mode = n%17;
@@ -191,7 +191,7 @@ fn test_compiler_native_imports() -> result<unit> {
         if n%2==0 { push(names,("math",true)); }
         let (header,helper,standalone) = native_headers(program_options(0),names,false,false);
         test.equal(standalone,n%3!=0 || sdk!="lfs");
-        test.equal(header,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::parallel::*;\n");
+        test.equal(header,"#![forbid(unsafe_code)]\n#![recursion_limit=\"256\"]\nuse rustv_std::prelude::parallel::*;\n");
         test.equal(text_contains(helper,"async fn rv_sdk_path()"),n%3==0);
         test.equal(text_contains(helper,"RUSTV_BUILD_SDK"),n%3==0);
         test.equal(text_contains(helper,"RUSTV_SDK"),n%3==0);
@@ -237,7 +237,7 @@ fn test_compiler_import_order() -> result<unit> {
         let parallel = (workers[after_local%list_len(workers)],flags&2!=0);
         let service_import = (service,false);
         let partial = ("encoding",flags&4!=0);
-        let prefix = "#![forbid(unsafe_code)]\nuse rustv_std::prelude::";
+        let prefix = "#![forbid(unsafe_code)]\n#![recursion_limit=\"256\"]\nuse rustv_std::prelude::";
         let serial = prefix+"serial::*;\n";
         let child = prefix+"parallel::*;\n";
         let shared = prefix+"*;\n";

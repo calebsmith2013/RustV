@@ -575,7 +575,12 @@ and executable wrapper. `Libraries::native_headers` in `bootstrap/compiler.rs`
 supplies the complete import set and the whole-program `has_spawn` flag.
 Keep this flag separate from the per-function join list, which resets after
 each body. Include unused functions, nested callbacks and every source file.
-Stage zero has independent header and entry emitters. The installed
+Stage zero has independent header and entry emitters. Both header
+paths set the native backend recursion limit to 256. A worker callback
+with six `task.timeout` and `task.run_until` pairs exceeded the backend's
+default while checking `Send`. RustV still bounds trait search and type
+expansion separately. Run `python3 tests/stages/inference_graphs.py`
+and `python3 tests/stages/http_client.py`. The installed
 stage-one and stage-two drivers use `native_source` for `check --lib`
 even when there is no main. A library check still emits an empty entry
 and requires every selected module. The language server verifies a rename
