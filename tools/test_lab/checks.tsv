@@ -652,6 +652,7 @@ Limits	compiler.callbacks	test_callback_forwarding_limits	compiler._callback_nam
 Limits	compiler.callbacks	test_callback_relay_limits	compiler.relay_callback compiler.relay_parameter compiler.relay_signature compiler.send_definition	Preserve the order, borrowing and ownership of zero through 32 mixed parameters in callback wrappers
 Limits	compiler.declarations	test_embedded_text_dependencies	compiler.needs_text	Request only the needed embedded text symbols and reject a repeated or unnecessary lookup
 Integrity	compiler.test_cases	test_discover_cases	compiler.case_word compiler.discover_cases	Discover only top-level tests and benchmarks, keep namespaced symbols and report the first duplicate location
+Integrity	compiler.test_cases	test_case_selection	compiler.case_selection	Filter the completed table by qualified names and list cases in dispatch order with original locations
 Integrity	compiler.test_cases	test_case_harness	compiler.case_arm compiler.case_harness	Emit case dispatch, failure status, virtual time, per-test hits and benchmark samples from the same case list
 Limits	compiler.test_cases	test_case_options	compiler.case_options compiler.case_iterations	Validate test and benchmark switches, iteration bounds, coverage, virtual time and workspace selection in command order
 Integrity	compiler.test_cases	test_case_sequence	compiler.case_execute compiler.case_heading compiler.case_sequence	Choose when to list or run cases and continue collecting hits and samples after an assertion failure

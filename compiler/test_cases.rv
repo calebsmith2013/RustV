@@ -10,13 +10,13 @@ fn case_word(text name) -> bool {
     true
 }
 
-struct SuiteCase(text name, text location, text symbol, bool boolean);
+eq struct SuiteCase(text location, text symbol, bool boolean);
 
 // Ask for whole words only at a possible declaration. The caller owns
 // the tokens for the preview's later scan of literal fixture paths.
 fn discover_cases(text file, text prefix, int count, fn(int) -> int first,
                   fn(int) -> text word, fn(int) -> int offset, fn(int) -> int read,
-                  mut fn(SuiteCase) -> option<text> register) -> result<unit> {
+                  mut map<text,SuiteCase> cases) -> result<map<text,SuiteCase>> {
     let mut owner="";
     if count>=3 && word(0)=="module" && word(2)==";" && case_word(word(1)) {
         owner=word(1);
@@ -46,14 +46,14 @@ fn discover_cases(text file, text prefix, int count, fn(int) -> int first,
                 let boolean=left>=7 && word(i+4)=="-" && word(i+5)==">" && word(i+6)=="bool";
                 let name=if owner=="" { label } else { owner+"."+label };
                 let symbol=module_symbol(owner,label);
-                if let some(prior)=register(SuiteCase(name,location,symbol,boolean)) {
-                    return err(location+": duplicate "+name+", first declared at "+prior);
+                if let some(prior)=map_set(cases,name,SuiteCase(location,symbol,boolean)) {
+                    return err(location+": duplicate "+name+", first declared at "+prior.location);
                 }
             }
             _ {}
         }
     }
-    ok(())
+    ok(cases)
 }
 
 // Only the validated declaration name and its bound symbol enter the
@@ -166,6 +166,30 @@ fn case_execute(int count, bool filtered, bool listing, bool samples, bool cover
     if count==0 && samples { return err("no bench_ functions found"); }
     if count==0 && coverage { return err("coverage needs at least one test"); }
     ok(true)
+}
+
+// Filtering follows discovery so even a skipped name participates in
+// duplicate diagnostics. Use the same ordered keys for listing and runs.
+fn case_selection(mut map<text,SuiteCase> cases, option<text> filter,
+                  bool listing, bool samples, bool coverage, mut fn(text) -> unit write)
+        -> result<(map<text,SuiteCase>,bool)> {
+    if let some(pattern)=filter {
+        let mut matches=map<text,SuiteCase>();
+        for name in map_keys(cases) {
+            if text_contains(name,pattern) {
+                put(matches,name,option_ok_or(map_get(cases,name),"missing test case")?);
+            }
+        }
+        cases=matches;
+    }
+    let execute=case_execute(map_len(cases),is_some(filter),listing,samples,coverage)?;
+    if !execute {
+        for name in map_keys(cases) {
+            let item=option_ok_or(map_get(cases,name),"missing test case")?;
+            write(name+"  "+item.location);
+        }
+    }
+    ok((cases,execute))
 }
 
 // Start timing after printing the heading and before setting up the clock.

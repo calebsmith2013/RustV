@@ -14,6 +14,10 @@ use std::time::Instant;
 const USAGE: &str =
     "usage: rustv test [--workspace [--package NAME]] [PROJECT | SOURCE...] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--coverage-by-test] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]";
 
+#[cfg(rv_scanner)]
+pub(super) use super::scanner::rv_SuiteCase as Case;
+
+#[cfg(not(rv_scanner))]
 pub(super) struct Case {
     location: String,
     boolean: bool,
@@ -30,25 +34,16 @@ pub(super) fn discover(
     let mut starts = vec![];
     let words = tokens(source, &mut starts).map_err(|e| format!("{}: {e}", file.display()))?;
     #[cfg(rv_scanner)]
-    super::scanner::rv_discover_cases(
-        file.display().to_string(), prefix.into(), words.len() as u64,
-        |i| words[i as usize].as_bytes().first().map_or(256, |&c| u64::from(c)),
-        |i| words[i as usize].clone(),
-        |i| starts[i as usize] as u64,
-        |i| u64::from(source.as_bytes()[i as usize]),
-        |item| {
-            use std::collections::btree_map::Entry;
-            match cases.entry(item.p_name) {
-                Entry::Occupied(prior) => Some(prior.get().location.clone()),
-                Entry::Vacant(slot) => {
-                    slot.insert(Case {
-                        location: item.p_location, boolean: item.p_boolean, symbol: item.p_symbol,
-                    });
-                    None
-                }
-            }
-        },
-    )?;
+    {
+        *cases = super::scanner::rv_discover_cases(
+            file.display().to_string(), prefix.into(), words.len() as u64,
+            |i| words[i as usize].as_bytes().first().map_or(256, |&c| u64::from(c)),
+            |i| words[i as usize].clone(),
+            |i| starts[i as usize] as u64,
+            |i| u64::from(source.as_bytes()[i as usize]),
+            std::mem::take(cases).into(),
+        )?.into_map();
+    }
     #[cfg(not(rv_scanner))]
     discover_seed(file, source, prefix, cases, &words, &starts)?;
     Ok(words)
@@ -153,7 +148,7 @@ fn harness(
         include_str!("test_assertions.rs").into(), iterations,
         coverage.then(|| test_coverage::HITS.into()),
         samples.map(|n| (n as u64, benchmark::RESULT.into())), virtual_time,
-        || cases.next().map(|(name, case)| (name.clone(), case.symbol.clone(), case.boolean)),
+        || cases.next().map(|(name, case)| (name.clone(), case.p_symbol.clone(), case.p_boolean)),
     )
 }
 
@@ -479,20 +474,26 @@ fn suite(
             &mut cases,
         )?;
     }
-    if let Some(text) = &request.filter {
-        cases.retain(|name, _| name.contains(text));
-    }
     #[cfg(rv_scanner)]
-    let execute = super::scanner::rv_case_execute(
-        cases.len() as u64, request.filter.is_some(), list, options.is_some(), measure,
-    )?;
+    let cases = {
+        let (selected, execute) = super::scanner::rv_case_selection(
+            cases.into(), request.filter.clone(), list, options.is_some(), measure,
+            |line| println!("{line}"),
+        )?;
+        if !execute { return Ok(selected.as_map().len()); }
+        selected.into_map()
+    };
     #[cfg(not(rv_scanner))]
-    let execute = !list && !(request.filter.is_some() && cases.is_empty());
-    if !execute {
-        for (name, case) in &cases {
-            println!("{name}  {}", case.location);
+    {
+        if let Some(text) = &request.filter {
+            cases.retain(|name, _| name.contains(text));
         }
-        return Ok(cases.len());
+        if list || (request.filter.is_some() && cases.is_empty()) {
+            for (name, case) in &cases {
+                println!("{name}  {}", case.location);
+            }
+            return Ok(cases.len());
+        }
     }
     let mut measurements = if let Some(options) = options {
         #[cfg(not(rv_scanner))]
@@ -572,7 +573,11 @@ fn suite(
             let _ = fs::remove_file(&hits);
             result.err()
         });
-        Ok((name, &case.location, status, issue))
+        #[cfg(rv_scanner)]
+        let location = &case.p_location;
+        #[cfg(not(rv_scanner))]
+        let location = &case.location;
+        Ok((name, location, status, issue))
     };
     #[cfg(rv_scanner)]
     let failed = super::scanner::rv_case_sequence(

@@ -6,12 +6,13 @@ use std encoding;
 fn collected_cases(text path,text s,text prefix) -> result<list<(text,text,text,bool)>> {
     let mut rows=list<(text,text,text,bool)>();
     let spans=scan_tokens(encoding.bytes(s));
-    discover_cases(path,prefix,list_len(spans),
+    let cases=discover_cases(path,prefix,list_len(spans),
         |i| text_byte_at(s,spans[i].start),|i| s[spans[i].start..spans[i].end],
-        |i| spans[i].start,|i| text_byte_at(s,i),|item| {
-            push(rows,(item.name,item.location,item.symbol,item.boolean));
-            none()
-        })?;
+        |i| spans[i].start,|i| text_byte_at(s,i),map<text,SuiteCase>())?;
+    for name in map_keys(cases) {
+        let item=option_ok_or(map_get(cases,name),"missing test case")?;
+        push(rows,(name,item.location,item.symbol,item.boolean));
+    }
     ok(rows)
 }
 
@@ -28,8 +29,8 @@ fn test_discover_cases() -> result<unit> {
             "[(fn test_another())] } false\n"+pad+"fn "+label+"()->bool{true}\n"+
             "fn test_item()->result<unit>{ok(())} fn bench_other(){} fn";
         let rows=collect(content,"test_")?;
-        test.equal(rows,[("alpha."+label,path+":"+int_text(n%37+4),"__rv_local_5_alpha_"+label,true),
-                         ("alpha.test_item",path+":"+int_text(n%37+5),"__rv_local_5_alpha_test_item",false)]);
+        test.equal(rows,[("alpha.test_item",path+":"+int_text(n%37+5),"__rv_local_5_alpha_test_item",false),
+                         ("alpha."+label,path+":"+int_text(n%37+4),"__rv_local_5_alpha_"+label,true)]);
         test.equal(collect("fn bench_x()","bench_")?,[("bench_x",path+":1","bench_x",false)]);
         test.equal(list_len(collect("fn","test_")?),0);
         let x=collect("module @; fn test_x(){}","test_")?;
@@ -40,12 +41,39 @@ fn test_discover_cases() -> result<unit> {
             test.equal(collect("fn "+label+rest,"test_"),err(path+":1: expected fn "+label+"() without parameters"));
         }
         let words=["fn",label,"(",")","-","<","bool"];
-        let mut slot="";
+        let mut cases=map<text,SuiteCase>();
+        put(cases,label,SuiteCase("old.rv:42",label,false));
         let duplicate=discover_cases(path,"test_",7,|i| text_byte_at(words[i],0),|i| words[i],
-            |i| 0,|i| 0,|item| { slot=item.name; some("old.rv:42") });
+            |i| 0,|i| 0,cases);
         test.equal(duplicate,err(path+":1: duplicate "+label+", first declared at old.rv:42"));
-        test.equal(slot,label);
         test.equal(list_len(collect("fn test_first() => 1","test_")?),1);
+        ok(())
+    })
+}
+
+fn test_case_selection() -> result<unit> {
+    trials(|n| {
+        let name="test_"+int_text(n);
+        let mut items=map<text,SuiteCase>();
+        put(items,"z."+name,SuiteCase("second.rv:3","last",false));
+        put(items,"a."+name,SuiteCase("first.rv:9","first",true));
+        put(items,"test_other",SuiteCase("other.rv:1","other",false));
+        let mut lines=list<text>();
+        let (listed,run)=case_selection(items,some(name),true,false,false,|line| { push(lines,line); })?;
+        test.equal(run,false);
+        test.equal(lines,["a."+name+"  first.rv:9","z."+name+"  second.rv:3"]);
+        test.equal(map_keys(listed),["a."+name,"z."+name]);
+        test.equal(map_get(listed,"a."+name),some(SuiteCase("first.rv:9","first",true)));
+        let (matched,execute)=case_selection(items,some("z."),false,false,true,|line| { push(lines,line); })?;
+        test.equal(map_keys(matched),["z."+name]);
+        test.equal(execute,true);
+        let (none_found,active)=case_selection(items,some("TEST_"),false,false,true,|line| { push(lines,line); })?;
+        test.equal((map_len(none_found),active),(0,false));
+        let (all,ready)=case_selection(items,none(),false,true,false,|line| { push(lines,line); })?;
+        test.equal((map_len(all),ready),(3,true));
+        test.equal(list_len(lines),2);
+        test.equal(case_selection(map<text,SuiteCase>(),none(),false,true,false,|line| { push(lines,line); }),
+                   err("no bench_ functions found"));
         ok(())
     })
 }
