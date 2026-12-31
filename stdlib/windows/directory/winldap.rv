@@ -36,6 +36,10 @@ unsafe extern "system" {
     fn ldap_count_references(Raw session, Raw message) -> u32;
     fn ldap_first_entry(Raw session, Raw message) -> Raw;
     fn ldap_next_entry(Raw session, Raw entry) -> Raw;
+    fn ldap_first_attributeW(Raw session, Raw entry, *mut Raw cursor) -> *mut u16;
+    fn ldap_next_attributeW(Raw session, Raw entry, Raw cursor) -> *mut u16;
+    fn ldap_memfreeW(*mut u16 buffer);
+    fn ber_free(Raw cursor, i32 free_buffer);
     fn ldap_get_values_lenW(Raw session, Raw entry, Wide key) -> *mut *mut Ber;
     fn ldap_count_values_len(*mut *mut Ber values) -> u32;
     fn ldap_value_free_len(*mut *mut Ber values) -> u32;
@@ -62,6 +66,21 @@ const DOMAIN_ONLY: &str = "1.2.840.113556.1.4.1339";
 pub(super) struct Session(Raw);
 struct Message(Raw);
 struct Array(*mut *mut Ber);
+struct Attributes(Raw);
+struct Attribute(*mut u16);
+
+impl Drop for Attributes {
+    fn drop(&mut self) {
+        // SAFETY: the response still owns the data, only free the cursor.
+        if !self.0.is_null() { unsafe { ber_free(self.0, 0); } }
+    }
+}
+
+impl Drop for Attribute {
+    fn drop(&mut self) {
+        if !self.0.is_null() { unsafe { ldap_memfreeW(self.0); } }
+    }
+}
 struct RequestControl(*mut Control);
 struct ReplyControls(*mut *mut Control);
 struct Cookie(*mut Ber);
@@ -158,7 +177,7 @@ impl Session {
         // resulting critical control until ldap_control_freeW.
         let status = unsafe { ldap_create_page_controlW(self.0, PAGE_SIZE as u32, input, 1,
             &mut control.0) };
-        if status != 0 || control.0.is_null() { return err(Error::Incomplete); }
+        if status != 0 || control.0.is_null() { return err(Error::Paging); }
         ok(control)
     }
 
@@ -169,18 +188,46 @@ impl Session {
         // separately allocated. No diagnostic or referral output is requested.
         let status = unsafe { ldap_parse_resultW(self.0, reply.0, &mut code,
             null_mut(), null_mut(), null_mut(), &mut controls.0, 0) };
-        if status != 0 || code != 0 || controls.0.is_null() { return err(Error::Incomplete); }
+        if status != 0 || code != 0 || controls.0.is_null() { return err(Error::Paging); }
         let mut count = 0;
         let mut cookie = Cookie(null_mut());
         // SAFETY: control list remains live and each out parameter is distinct.
         let parsed = unsafe { ldap_parse_page_controlW(self.0, controls.0, &mut count, &mut cookie.0) };
-        if parsed != 0 || cookie.0.is_null() { return err(Error::Incomplete); }
+        if parsed != 0 || cookie.0.is_null() { return err(Error::Paging); }
         // SAFETY: copy the length-delimited result before freeing it. A zero
         // length cookie is the server's end marker. Never trust the estimate.
         unsafe { (*cookie.0).copy(16384) }
     }
 
+    // AD may return memberOf;range=... instead of a full memberOf attribute.
+    // Do not confuse that response with an empty group list. Reject ranges
+    // rather than presenting them as a complete snapshot.
+    fn complete_groups(&self, Raw item) -> result<(), Error> {
+        let mut cursor = Attributes(null_mut());
+        // SAFETY: item borrows a live reply. Each allocated name is released
+        // before the next step. The cursor never outlives the response.
+        let mut name = Attribute(unsafe { ldap_first_attributeW(self.0, item, &mut cursor.0) });
+        if name.0.is_null() || cursor.0.is_null() { return err(Error::Read); }
+        for _ in 0..128 {
+            if name.0.is_null() { return ok(()); }
+            let mut chars = Vec::new();
+            for i in 0..256 {
+                // SAFETY: Windows returns a NUL-terminated UTF-16 name.
+                let unit = unsafe { *name.0.add(i) };
+                if unit == 0 { break; }
+                chars.push(unit);
+            }
+            if chars.len() >= 256 { return err(Error::Limit); }
+            let label = String::from_utf16(&chars).map_err(|_| Error::Read)?;
+            if label.to_ascii_lowercase().starts_with("memberof;") { return err(Error::Range); }
+            drop(name);
+            name = Attribute(unsafe { ldap_next_attributeW(self.0, item, cursor.0) });
+        }
+        err(Error::Limit)
+    }
+
     fn entry(&self, Raw item, &[&'static str] fields, &[Vec<u16>] names) -> result<Entry, Error> {
+        if fields.contains(&"memberOf") { self.complete_groups(item)?; }
         let mut row = Values::new();
         for (&field, key) in fields.iter().zip(names) {
             // SAFETY: item belongs to the live search response. The key is
@@ -189,7 +236,9 @@ impl Session {
             if array.0.is_null() { continue; }
             // SAFETY: the non-null array stays owned until after copying.
             let count = unsafe { ldap_count_values_len(array.0) } as usize;
-            if count > 128 { return err(Error::Limit); }
+            if field == "memberOf" {
+                if count > 1500 { return err(Error::Range); }
+            } else if count > 128 { return err(Error::Limit); }
             let mut values = Vec::with_capacity(count);
             for i in 0..count {
                 // SAFETY: count excludes the final sentinel. No borrowed
@@ -224,11 +273,20 @@ impl Transport for Session {
         let status = unsafe { ldap_search_ext_sW(self.0, base.as_ptr(), if subtree { 2 } else { 0 },
             filter.as_ptr(), attrs.as_ptr(), 0, controls.as_ptr(), null(), &TIMEOUT,
             if page.is_some() { 0 } else { limit as u32 }, &mut reply.0) };
-        if status != 0 || reply.0.is_null() { return err(Error::Read); }
+        match status {
+            0 => (),
+            3 | 4 | 11 => return err(Error::Limit),
+            10 => return err(Error::Referral),
+            32 | 34 => return err(Error::MissingBase),
+            50 => return err(Error::Denied),
+            code => return err(Error::Search(code)),
+        }
+        if reply.0.is_null() { return err(Error::Read); }
         // SAFETY: reply is the successful, owned, complete message chain.
         let count = unsafe { ldap_count_entries(self.0, reply.0) } as usize;
-        if count > limit || unsafe { ldap_count_references(self.0, reply.0) } != 0 {
-            return err(Error::Incomplete);
+        if count > limit { return err(Error::Incomplete); }
+        if unsafe { ldap_count_references(self.0, reply.0) } != 0 {
+            return err(Error::Referral);
         }
         let next = if page.is_some() { self.continuation(&reply)? } else { Vec::new() };
         let mut entries = Vec::with_capacity(count);

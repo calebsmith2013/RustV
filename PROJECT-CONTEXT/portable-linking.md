@@ -203,7 +203,11 @@ graphical exports and the complete language fixtures after adding Lantern.
 `mk/winldap.mk` builds a standalone Win64 source library. The RustV
 native translator accepts all four sources in `stdlib/windows/directory`.
 Keep controller and profile policy in `lib.rv` and Wldap32 handles and
-allocation lifetimes in `winldap.rv`. `make check-winldap-host` substitutes
+allocation lifetimes in `winldap.rv`. Container discovery stays within the
+chosen base. Separate affiliation reads preserve the original contact
+projection. Reject ranged memberships before interpreting a missing attribute.
+Only a first-page control failure permits a fresh, limited search. Never
+combine a partial page with this result. `make check-winldap-host` substitutes
 an in-memory session. `make check-winldap` links a read-only example and
 runs the target tests in Wine. See the [guide](../stdlib/windows/directory/README.md)
 for the separate native Windows option checks. Neither suite verifies a

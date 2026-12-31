@@ -52,10 +52,17 @@ synchronization state. It disables automatic reconnect and referrals and
 uses the domain scope control on subtree reads. Drop the directory after
 the operation. Do not pass its session between threads.
 
+* `containers(cancelled)` lists up to 10,000 child organizational units and
+  containers named Users. Each result contains a `name` and the complete
+  `dn`. Use the exact DN with the original controller and group to open a
+  narrower scope. Enumerating containers requests no user attributes.
 * `users(cancelled)` reads identity attributes in pages of 500. It excludes
   disabled, expired, machine and trust accounts. The callback runs before
-  each page. Cancellation, a missing page control, duplicate identities or
-  incomplete results return an error. A scan reads at most 100,000 entries
+  each page. If paging is unavailable on the first request, both scans
+  discard that result and start a separate search under the same base and
+  domain scope. It must succeed with fewer than 500 results. Cancellation,
+  later page failures, duplicate identities or incomplete results return
+  an error. A user scan reads at most 100,000 entries
   and 1,000 pages. Missing results are never instructions to delete users.
 * `Guid::parse` accepts a nonzero GUID in dashed form. Formatting the
   result returns the same identifier in lowercase. The library translates
@@ -67,6 +74,21 @@ the operation. Do not pass its session between threads.
   out-of-scope accounts have no result. Unexpected or ambiguous values
   stop the read. `profile.value(field)` returns an optional string.
   Treat names and values as private.
+
+* `affiliations(ids)` accepts 1–64 unique GUIDs. It returns a separate
+  read-only snapshot of each eligible identity, its local update sequence,
+  company, city, region, country, employee type, manager DN and sorted
+  direct group DNs visible to the caller. The `memberOf` attribute does
+  not describe primary or transitive membership. Never authorize a user
+  with this information. The library rejects ranged responses and limits
+  each group list to 1,500 values. Ordinary contact reads omit these fields.
+
+A controller may deny individual attributes without returning an error.
+Use an identity with the necessary read permissions. `MissingBase` identifies
+an absent or invalid container. `Account` indicates missing or invalid account
+status. `Range`, `Referral` and `Paging` distinguish incomplete replies.
+`Search(code)` contains only the numeric LDAP result for other query failures.
+No error includes directory diagnostics, names or contact values.
 
 ## Apply a reviewed edit
 

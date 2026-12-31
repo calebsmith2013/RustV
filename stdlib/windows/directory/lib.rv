@@ -17,6 +17,7 @@ mod checks;
 pub enum Error {
     Invalid, Connect, SignIn, Controller, Scope, Read, Incomplete, Limit,
     Cancelled, Changed, Denied, Unconfirmed,
+    MissingBase, Referral, Paging, Search(u32), Account, Range,
 }
 
 /// Single-valued contact attributes. Raw attribute names cannot be supplied.
@@ -107,6 +108,29 @@ pub struct User {
     pub expires: u64,
 }
 
+/// A selectable organizational unit or default Users container. The caller
+/// can pass the complete DN to a new Directory::open on the same controller.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Container {
+    pub name: text,
+    pub dn: text,
+}
+
+/// Optional, read-only organization metadata. The group list contains direct
+/// memberOf DNs visible to the current user. It is not an authorization token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Affiliation {
+    pub user: User,
+    pub version: u64,
+    pub company: text,
+    pub city: text,
+    pub region: text,
+    pub country: text,
+    pub employee_type: text,
+    pub manager: text,
+    pub groups: Vec<text>,
+}
+
 /// A read snapshot, bound to the exact scope, identity and requested fields.
 /// Changes to one attribute cannot silently overwrite unrelated attributes.
 #[derive(Clone, PartialEq, Eq)]
@@ -181,6 +205,9 @@ const IDENTITY: [&str; 6] = ["objectGUID", "sAMAccountName", "userPrincipalName"
     "distinguishedName", "userAccountControl", "accountExpires"];
 const JOB: [&str; 6] = ["uSNChanged", "displayName", "cn", "title", "department",
     "physicalDeliveryOfficeName"];
+const ORGANIZATION: [&str; 8] = ["uSNChanged", "company", "l", "st", "co",
+    "employeeType", "manager", "memberOf"];
+const CONTAINERS: [&str; 2] = ["distinguishedName", "name"];
 const PAGE_SIZE: usize = 500;
 const LOOKUP: usize = 64;
 
@@ -212,19 +239,41 @@ impl Entry {
     fn user(&self, &Scope scope) -> result<option<User>, Error> {
         let dn = self.string("distinguishedName")?;
         if dn.len() <= scope.base.len() || !inside(&dn, &scope.base) { return err(Error::Scope); }
-        let flags = u32::try_from(self.number("userAccountControl")?).map_err(|_| Error::Read)?;
-        let expires = self.number("accountExpires")?;
+        let flags = u32::try_from(self.number("userAccountControl").map_err(|_| Error::Account)?)
+            .map_err(|_| Error::Account)?;
         let account = self.string("sAMAccountName")?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| Error::Read)?;
         let filetime = (now.as_nanos() / 100) + 116_444_736_000_000_000;
         if flags & 0x0200 == 0 || flags & (0x0002 | 0x0800 | 0x1000 | 0x2000) != 0
-            || account.is_empty() || account.ends_with('$') || expires > i64::MAX as u64
-            || (expires != 0 && u128::from(expires) <= filetime) {
+            || account.is_empty() || account.ends_with('$') {
+            return ok(none());
+        }
+        // Do not require unrelated attributes of an ineligible account.
+        let expires = self.number("accountExpires").map_err(|_| Error::Account)?;
+        if expires > i64::MAX as u64 || (expires != 0 && u128::from(expires) <= filetime) {
             return ok(none());
         }
         let id = Guid::from_directory(self.scalar("objectGUID")?.ok_or(Error::Read)?)?;
         ok(some(User { id, account, principal: self.string("userPrincipalName")?, dn,
             account_control: flags, expires }))
+    }
+    fn affiliation(&self, User user) -> result<Affiliation, Error> {
+        let version = self.number("uSNChanged")?;
+        if version == 0 { return err(Error::Read); }
+        let mut groups = Vec::new();
+        if let Some(values) = self.0.get("memberOf") {
+            if values.len() > 1500 { return err(Error::Range); }
+            for bytes in values {
+                let dn = std::str::from_utf8(bytes).map_err(|_| Error::Read)?;
+                if !clean(dn, 4096) { return err(Error::Read); }
+                groups.push(dn.to_owned());
+            }
+        }
+        groups.sort_unstable();
+        groups.dedup();
+        ok(Affiliation { user, version, groups, company: self.string("company")?,
+            city: self.string("l")?, region: self.string("st")?, country: self.string("co")?,
+            employee_type: self.string("employeeType")?, manager: self.string("manager")? })
     }
     fn profile(&self, &Scope scope, User user, &[Field] selected) -> result<Profile, Error> {
         let version = self.number("uSNChanged")?;
@@ -314,6 +363,75 @@ impl Directory {
     pub fn base(&self) -> &str { &self.scope.base }
     pub fn writable(&self) -> bool { self.writable }
 
+    // Some servers reject a critical paging control. For a small scope only,
+    // start a separate bounded search from scratch on the same connection.
+    // Never use part of a response, retry a later page or drop domain scope.
+    fn scan(&mut self, &str predicate, &[&'static str] fields, &[u8] cookie)
+        -> result<Page, Error> {
+        let page = self.session.query(&self.scope.base, predicate, fields, true,
+            some(cookie), PAGE_SIZE);
+        if cookie.is_empty() && matches!(page, Err(Error::Paging | Error::Search(12))) {
+            let fresh = self.session.query(&self.scope.base, predicate, fields, true,
+                none(), PAGE_SIZE)?;
+            if fresh.entries.len() >= PAGE_SIZE || !fresh.next.is_empty() {
+                return err(Error::Paging);
+            }
+            return ok(fresh);
+        }
+        page
+    }
+
+    /// Enumerate organizational units and the default Users container within
+    /// this search base. No principal or group records are requested.
+    pub fn containers(&mut self, impl FnMut() -> bool stop) -> result<Vec<Container>, Error> {
+        let mut cancelled = stop;
+        let mut seen = BTreeSet::new();
+        let mut rows = Vec::new();
+        let mut cookie = Vec::new();
+        let filter = "(|(objectClass=organizationalUnit)(&(objectClass=container)(cn=Users)))";
+        for _ in 0..1000 {
+            if cancelled() { return err(Error::Cancelled); }
+            let page = self.scan(filter, &CONTAINERS, &cookie)?;
+            if page.entries.is_empty() && !page.next.is_empty() { return err(Error::Incomplete); }
+            for entry in page.entries {
+                let dn = entry.string("distinguishedName")?;
+                if !inside(&dn, &self.scope.base) { return err(Error::Scope); }
+                if !seen.insert(dn.to_ascii_lowercase()) { return err(Error::Incomplete); }
+                if seen.len() > 10000 { return err(Error::Limit); }
+                if dn.eq_ignore_ascii_case(&self.scope.base) { continue; }
+                let name = entry.string("name")?;
+                if name.is_empty() { return err(Error::Read); }
+                rows.push(Container { name, dn });
+            }
+            if page.next.is_empty() { return ok(rows); }
+            cookie = page.next;
+        }
+        err(Error::Limit)
+    }
+
+    /// Fetch direct group names and organization details only on request.
+    /// No contact fields are read or writable through this operation.
+    pub fn affiliations(&mut self, &[Guid] ids) -> result<Vec<Affiliation>, Error> {
+        let mut wanted: BTreeSet<_> = ids.iter().copied().collect();
+        if !(1..=LOOKUP).contains(&ids.len()) || wanted.len() != ids.len() {
+            return err(Error::Invalid);
+        }
+        let selector: text = ids.iter().map(|id| id.predicate()).collect();
+        let predicate = self.scope.predicate(&format!("(|{selector})"));
+        let mut attributes = IDENTITY.to_vec();
+        attributes.extend(ORGANIZATION);
+        let page = self.session.query(&self.scope.base, &predicate, &attributes, true,
+            none(), ids.len())?;
+        let mut output = Vec::new();
+        for entry in page.entries {
+            if let Some(user) = entry.user(&self.scope)? {
+                if !wanted.remove(&user.id) { return err(Error::Incomplete); }
+                output.push(entry.affiliation(user)?);
+            }
+        }
+        ok(output)
+    }
+
     /// Return a complete listing or an error. Poll for cancellation between pages.
     pub fn users(&mut self, impl FnMut() -> bool stop) -> result<Vec<User>, Error> {
         let mut cancelled = stop;
@@ -325,8 +443,7 @@ impl Directory {
         let predicate = self.scope.predicate("(sAMAccountName=*)");
         for _ in 0..1000 {
             if cancelled() { return err(Error::Cancelled); }
-            let page = self.session.query(&self.scope.base, &predicate, &IDENTITY, true,
-                some(&cookie), PAGE_SIZE)?;
+            let page = self.scan(&predicate, &IDENTITY, &cookie)?;
             count += page.entries.len();
             if count > 100_000 { return err(Error::Limit); }
             if page.entries.is_empty() && !page.next.is_empty() { return err(Error::Incomplete); }

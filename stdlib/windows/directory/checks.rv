@@ -58,6 +58,12 @@ impl Transport for Fake {
         match self.calls {
             0 => assert!(!subtree && base.is_empty() && cookie.is_none()),
             1 => assert!(!subtree && base == BASE && cookie.is_none()),
+            _ if names == CONTAINERS => {
+                assert!(subtree && base == BASE);
+                assert!(predicate.contains("objectClass=organizationalUnit"));
+                assert!(!predicate.contains("memberOf"));
+                assert_eq!(limit, PAGE_SIZE);
+            }
             _ => {
                 assert!(subtree && base == BASE);
                 assert!(predicate.contains(r"(memberOf=CN=Lab \281\29\2a,DC=example,DC=org)"));
@@ -65,6 +71,12 @@ impl Transport for Fake {
                     assert_eq!(value, if self.calls == 2 { b"" as &[u8] } else { b"\x80\0" });
                     assert_eq!(names, IDENTITY);
                     assert_eq!(limit, 500);
+                } else if names == IDENTITY {
+                    assert_eq!(limit, PAGE_SIZE);
+                } else if names.contains(&"memberOf") {
+                    assert!(predicate.contains(&Guid::parse(FIRST).unwrap().predicate()));
+                    assert!(names.contains(&"manager") && !names.contains(&"mobile"));
+                    assert_eq!(limit, 1);
                 } else {
                     assert!(predicate.contains(&Guid::parse(FIRST).unwrap().predicate()));
                     assert!(names.contains(&"telephoneNumber") && !names.contains(&"mobile"));
@@ -97,6 +109,62 @@ fn fake(Entry root, Vec<result<Page, Error>> pages, bool denied) -> Fake {
 
 fn open(Fake source) -> result<Directory, Error> {
     Directory::start(Box::new(source), HOST, BASE, some(GROUP))
+}
+
+#[test]
+fn selectable_containers_keep_the_exact_suffix() {
+    let row = |dn: &str| {
+        let mut row = Entry(Values::new());
+        add(&mut row, "name", "West, Lab");
+        add(&mut row, "distinguishedName", dn);
+        row
+    };
+    let dn = format!(r"OU=West\, Lab,{BASE}");
+    let mut client = open(fake(root(false), vec![
+        Ok(page(vec![row(BASE)], b"\x80\0")), Ok(page(vec![row(&dn)], &[]))
+    ], false)).unwrap();
+    let containers = client.containers(|| false).unwrap();
+    assert_eq!(containers.len(), 1);
+    assert_eq!(containers[0].dn, dn);
+    assert_eq!(containers[0].name, "West, Lab");
+    let mut outside = open(fake(root(false), vec![Ok(page(vec![row(DOMAIN)], &[]))], false)).unwrap();
+    assert!(matches!(outside.containers(|| false), Err(Error::Scope)));
+    assert!(matches!(client.containers(|| true), Err(Error::Cancelled)));
+}
+
+#[test]
+fn affiliations_are_separate_and_bounded() {
+    let id = Guid::parse(FIRST).unwrap();
+    let mut row = user(0x33, 12, "");
+    add(&mut row, "company", "Example");
+    row.0.insert("memberOf", vec![GROUP.as_bytes().to_vec(), GROUP.as_bytes().to_vec()]);
+    let mut client = open(fake(root(false), vec![Ok(page(vec![row], &[]))], false)).unwrap();
+    let profile = client.affiliations(&[id]).unwrap().pop().unwrap();
+    assert_eq!(profile.user.id, id);
+    assert_eq!(profile.company, "Example");
+    assert_eq!(profile.groups, [GROUP]);
+    assert_eq!(profile.version, 12);
+    assert!(matches!(client.affiliations(&[id, id]), Err(Error::Invalid)));
+    let mut row = user(0x33, 12, "");
+    row.0.insert("memberOf", vec![vec![b'a']; 1501]);
+    let mut client = open(fake(root(false), vec![Ok(page(vec![row], &[]))], false)).unwrap();
+    assert!(matches!(client.affiliations(&[id]), Err(Error::Range)));
+}
+
+#[test]
+fn limited_server_requires_a_complete_separate_result() {
+    let mut client = open(fake(root(false), vec![
+        Err(Error::Search(12)), Ok(page(vec![user(1, 1, "")], &[]))
+    ], false)).unwrap();
+    assert_eq!(client.users(|| false).unwrap().len(), 1);
+    for second in [Err(Error::Limit), Ok(page(vec![user(1, 1, "")], b"truncated"))] {
+        let mut client = open(fake(root(false), vec![Err(Error::Paging), second], false)).unwrap();
+        assert!(client.users(|| false).is_err());
+    }
+    let mut client = open(fake(root(false), vec![
+        Ok(page(vec![user(1, 1, "")], b"\x80\0")), Err(Error::Paging)
+    ], false)).unwrap();
+    assert!(matches!(client.users(|| false), Err(Error::Paging)));
 }
 
 #[test]
