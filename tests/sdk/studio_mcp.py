@@ -2,6 +2,7 @@
 """Check a moved Studio SDK worker without a compiler toolchain."""
 from pathlib import Path
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -102,6 +103,30 @@ def verify_worker(kit):
                                 cwd=project, env=env, capture_output=True, text=True, timeout=30)
         assert result.returncode and warning in result.stderr, result.stderr
         modules.unlink()
+        # A broken output stream is a regular diagnostic, including for help.
+        for command in ("env", "mcp"):
+            read_fd, write_fd = os.pipe()
+            os.close(read_fd)
+            try:
+                result = subprocess.run([moved / "rustv1", command, "--project", "--help"],
+                                        env=env, cwd=project, stdout=write_fd, stderr=subprocess.PIPE,
+                                        text=True, timeout=30)
+            finally:
+                os.close(write_fd)
+            assert result.returncode == 1 and result.stderr and "panic" not in result.stderr
+        for flags in [("--stdio",), ("--no-project", "--project", project), ("--project",)]:
+            bad = run(*flags)
+            assert bad.returncode and not bad.stdout and "panic" not in bad.stderr
+        if sys.platform == "linux":
+            # The worker must start in the actual directory, including paths
+            # whose OS spelling cannot round-trip through a Unicode string.
+            raw = root / os.fsdecode(b"sdk-\xff")
+            shutil.copytree(project, raw)
+            response = run("--project", raw)
+            assert not response.returncode, response.stderr
+            assert "private-value" not in response.stdout
+            tools = json.loads(response.stdout.splitlines()[1])["result"]["tools"]
+            assert "project_environment" in [tool["name"] for tool in tools]
         # There are no libraries or Rust compiler in the isolated copy.
         # Falling back to embedded sources must fail before serving data.
         receipt = moved / "rustv-mcp.sha256"

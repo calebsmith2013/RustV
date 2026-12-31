@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Help and language-only requests bypass even a failing project lookup.
+fn test_project_tool() -> result<unit> {
+    trials(|n| {
+        let key = "KEY"+int_text(n);
+        let no_root = |p: option<int>| err("unexpected workspace");
+        test.equal(project_tool(true,["--stdio","--no-project"],"usage",no_root,|| false),ok(some([])));
+        test.equal(project_tool(true,["--no-project","--project",key],"usage",no_root,|| false),err("usage"));
+        test.equal(project_tool(true,["--no-project","--no-project"],"usage",no_root,|| false),err("usage"));
+        test.equal(project_tool(false,["--project","-h"],"usage",no_root,|| false),ok(none()));
+        test.equal(project_tool(true,["--help","--project"],"usage",no_root,|| false),ok(none()));
+        test.equal(project_tool(false,["--project"],"usage",no_root,|| false),
+                   err("expected a project directory after --project"));
+        let mut selected = list<option<int>>();
+        test.equal(project_tool(true,["--project",key,"--stdio"],"usage",|p| { push(selected,p); ok(()) },|| false),ok(some([])));
+        test.equal(project_tool(true,["--stdio","--stdio"],"usage",|p| { push(selected,p); ok(()) },|| false),err("usage"));
+        test.equal(project_tool(false,["--set","--project","--stdio",key],"usage",
+                                |p| { push(selected,p); ok(()) },|| false),
+                   ok(some([0,3])));
+        test.equal(selected,[some(1),none(),some(2)]);
+        let current = |p: option<int>| if is_some(p) { err("bad root") } else { ok(()) };
+        test.equal(project_tool(false,["bad","--project",key],"usage",current,|| true),err("bad root"));
+        for mode in ["--check","--line","--list","--example"] {
+            test.equal(project_tool(false,[mode],"usage",current,|| false),ok(some([0])));
+        }
+        for mode in ["--set","--unset"] {
+            test.equal(project_tool(false,[mode,key],"usage",current,|| false),ok(some([0,1])));
+            test.equal(project_tool(false,[mode],"usage",current,|| false),err("usage"));
+        }
+        test.equal(project_tool(false,[],"usage",current,|| true),ok(some([])));
+        test.equal(project_tool(false,[],"usage",current,|| false),err("usage"));
+        test.equal(project_tool(false,["--no-project"],"usage",current,|| true),err("usage"));
+        test.equal(project_tool(false,["--set",key,key],"usage",current,|| false),err("usage"));
+        ok(())
+    })
+}
+
+// Accept ordinary line endings and reject malformed or stale worker receipts.
+fn test_project_worker() -> result<unit> {
+    trials(|n| {
+        let key = text_join([for i in 0..8 { "0a1b2cDF" }],"");
+        let size=n%(64*1024*1024)+1;
+        let count=int_text(size);
+        let first = key+"\n"+key+"\n";
+        test.expect(project_worker(first+count+"\n",size,|| key),"receipt");
+        test.expect(project_worker(key+"\r\n"+key+"\r\n+"+count,size,|| key),"native lines");
+        test.expect(project_worker(first+"67108864",67108864,|| key),"largest worker");
+        test.expect(!project_worker(first+"67108865",67108865,|| key),"worker limit");
+        test.expect(!project_worker(first+count,size,|| "changed"),"stale version");
+        test.expect(!project_worker(first+count,size+1,|| key),"wrong size");
+        for bad in [key+"\n"+key,first+count+"\n\n",first+"-1",first+"18446744073709551616",
+                    key+"\n"+key[1..]+"\n"+count,key+"\n"+key[1..]+"G\n"+count,first+key] {
+            test.expect(!project_worker(bad,size,|| key),"invalid worker receipt");
+        }
+        ok(())
+    })
+}
+
+// An exited worker is final, even on failure. Starting a fallback could
+// read a second request or repeat a change made by the first child.
+fn test_project_session() -> result<unit> {
+    trials(|n| {
+        let failure="child "+int_text(n);
+        let mut started=0;
+        let mut built=0;
+        test.equal(project_session(true,|| { started+=1; some(err(failure)) },
+                                   || { built+=1; ok(()) }),err(failure));
+        test.equal(project_session(true,|| some(ok(())),|| { built+=1; ok(()) }),ok(()));
+        test.equal(built,0);
+        test.equal(project_session(true,|| none(),|| { built+=1; ok(()) }),ok(()));
+        test.equal(project_session(false,|| { started+=1; some(err(failure)) },
+                                   || { built+=1; ok(()) }),ok(()));
+        test.equal(built,2);
+        test.equal(started,1);
+        test.equal(project_session(true,|| none(),|| err(failure)),err(failure));
+        ok(())
+    })
+}

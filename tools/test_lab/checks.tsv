@@ -2525,6 +2525,9 @@ Integrity	compiler.library_plan	test_library_directory_order	compiler.library_la
 Input	compiler.watch_plan	test_watch_arguments	compiler.watch_interval compiler.watch_plan	Check interval bounds, action selection and native argument slots for child commands
 Integrity	compiler.watch_plan	test_watch_cycles	compiler.watch_run	Retry failed checks after a change and stop on a failed command, reporting error or one-shot result
 Limits	compiler.watch_plan	test_watch_inputs	compiler.watch_inputs compiler.watch_contents	Watch literal fixture and asset references and hash source and lock contents above the media threshold
+Input	compiler.project_tools	test_project_tool	compiler.project_tool	Select assistant and settings scopes once and preserve original project and key argument positions
+Integrity	compiler.project_tools	test_project_worker	compiler.project_worker	Verify the staged worker source version, byte count and digest spelling before execution
+Integrity	compiler.project_tools	test_project_session	compiler.project_session	Build a fallback only before a worker starts and never replay an exited session
 Input	compiler.launch_plan	test_launch_arguments	compiler.launch_value compiler._launch_take	Keep option operands in their original positions and report duplicate flags or missing values
 Integrity	compiler.launch_plan	test_launch_selection	compiler.launch_plan	Keep ordered program sources, select the frame and forward all words after the separator
 Input	compiler.launch_plan	test_launch_diagnostics	compiler.launch_plan	Check error precedence for conflicting task, replay, recording and preview options

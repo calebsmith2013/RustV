@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep paths and environment key operands in their original OS strings.
+use std text as utf8;
+
+// Select the project before checking the editor mode. A language-only
+// MCP session must never consult the current workspace. Help wins even if
+// another argument is incomplete or looks like a directory.
+fn project_tool(bool server, list<text> words, text usage,
+                mut fn(option<int>) -> result<unit> select, fn() -> bool terminal)
+        -> result<option<list<int>>> {
+    let n = list_len(words);
+    let mut project = n;
+    let mut skip = n;
+    for i in 0..n {
+        if words[i]=="--help" || words[i]=="-h" { return ok(none()); }
+        if words[i]=="--project" && project==n { project=i; }
+        if server && words[i]=="--no-project" && skip==n { skip=i; }
+    }
+    let mut args = list<int>();
+    if skip<n {
+        for i in 0..n { if i!=skip { push(args,i); } }
+    } else if project<n {
+        if project+1==n { return err("expected a project directory after --project"); }
+        select(some(project+1))?;
+        for i in 0..n { if i!=project && i!=project+1 { push(args,i); } }
+    } else {
+        select(none())?;
+        args=[for i in 0..n { i }];
+    }
+    let count = list_len(args);
+    if server {
+        if count==0 || (count==1 && words[args[0]]=="--stdio") { return ok(some([])); }
+        return err(usage);
+    }
+    if count==0 {
+        if !terminal() { return err(usage); }
+    } else if count==1 {
+        let mode = words[args[0]];
+        if mode!="--list" && mode!="--check" && mode!="--example" && mode!="--line" {
+            return err(usage);
+        }
+    } else if count!=2 || (words[args[0]]!="--set" && words[args[0]]!="--unset") {
+        return err(usage);
+    }
+    ok(some(args))
+}
+
+// A Studio installer has checked the executable digest. At startup check
+// the receipt against the file size and this compiler's embedded sources.
+fn project_worker(text receipt, int size, fn() -> text source) -> bool {
+    if size>64*1024*1024 || utf8.byte_len(receipt)>160 { return false; }
+    let fields = utf8.lines(receipt);
+    if list_len(fields)!=3 || utf8.parse_u64(fields[2])!=some(size) { return false; }
+    if utf8.byte_len(fields[1])!=64 || !_crate_hex(fields[1],0,64) { return false; }
+    fields[0]==source()
+}
+
+// A completed child may already have consumed input. Only build from
+// source when there was no worker, or it could not start.
+fn project_session(bool server, mut fn() -> option<result<unit>> staged,
+                   mut fn() -> result<unit> fresh) -> result<unit> {
+    if server {
+        if let some(status)=staged() { return status; }
+    }
+    fresh()
+}
