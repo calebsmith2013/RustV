@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{Cert,EndEntityCert,Error,KeyUsage,RevocationOptions,SignatureVerificationAlgorithm,
             SubjectPublicKeyInfoDer,TrustAnchor,UnixTime,CertificateDer,
-            entire,errors::{failure,instant,priority},policy,reader,signatures,spki_for_anchor};
+            entire,errors::{classify,failure,instant},policy,reader,signatures,spki_for_anchor};
 use policy::{rv__CertPath as Path,rv__CertStep as Step,rv__CertError as Failure};
 
 #[derive(Debug)]
@@ -31,19 +31,15 @@ impl<'a> VerifiedPath<'a> {
     }
 }
 
-pub(super) struct Budget {
-    pub(super) signatures:usize,
-    comparisons:usize,
-}
+pub(super) struct Budget(policy::rv__CertBudget);
 impl Budget {
-    // All candidate chains in a single call draw from this allowance.
-    pub(super) fn compare(&mut self) -> bool {
-        if self.comparisons==0 { return false; }
-        self.comparisons-=1;
+    // Keep the allowance across certificate, constraint and revocation callbacks.
+    pub(super) fn charge(&mut self,policy::rv__CertWork work) -> bool {
+        let Some(next)=policy::rv__cert_spend(self.0,work) else {return false;};
+        self.0=next;
         true
     }
 }
-
 struct Issuer<'a> {
     subject:&'a [u8],
     spki:&'a [u8],
@@ -115,10 +111,10 @@ impl EndEntityCert<'_> {
             -> Result<VerifiedPath<'p>,Error> {
         let store=Store{leaf:self,anchors,
             peers:peers.iter().map(|der|Cert::parse(der.as_ref(),false)).collect()};
-        let mut budget=Budget{signatures:100,comparisons:250000};
+        let mut budget=Budget(policy::rv__cert_budget());
         let path=policy::rv__cert_path(peers.len() as u64,anchors.len() as u64,
             Error::UnknownIssuer,Error::MaximumPathDepthExceeded,Error::MaximumPathBuildCallsExceeded,
-            priority,|action|match action {
+            classify,|action|match action {
                 Step::v_Valid(i,depth)=>valid(store.node(i)?,depth,time,usage),
                 Step::v_Issues(i,j)=>{
                     let child=store.node(i)?;
@@ -137,7 +133,7 @@ impl EndEntityCert<'_> {
                 Step::v_Signature(i,j)=>{
                     let child=store.node(i)?;
                     let parent=store.issuer(j)?;
-                    signatures::verify(algorithms,parent.spki,child.data,child.fields.p_signed,&mut budget.signatures)?;
+                    signatures::verify(algorithms,parent.spki,child.data,child.fields.p_signed,&mut budget)?;
                     if let Some(revocation)=options {
                         revocation.check(child,i==0,parent.cert,parent.spki,algorithms,time,&mut budget)?;
                     }
@@ -147,7 +143,7 @@ impl EndEntityCert<'_> {
                     if let Some(bounds)=store.issuer(j)?.constraints {
                         let child=store.node(i)?;
                         policy::rv__cert_restrict(child.fields.p_extensions.p_names,entire(bounds),
-                            reader(child.data),reader(bounds),||budget.compare()).map_err(failure)?;
+                            reader(child.data),reader(bounds),||budget.charge(policy::rv__CertWork::v_Comparison)).map_err(failure)?;
                     }
                     Ok(true)
                 }

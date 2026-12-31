@@ -166,10 +166,10 @@ impl RevocationOptions<'_> {
             if candidate.issuer()!=child.issuer() { continue; }
             let crl=candidate.index();
             if !policy::rv__crl_covers(crl.meta.p_scope,leaf,child.fields.p_extensions.p_distribution,
-                                      reader(child.data),reader(&crl.data),||budget.compare()).map_err(failure)? {
+                                      reader(child.data),reader(&crl.data),||budget.charge(policy::rv__CertWork::v_Comparison)).map_err(failure)? {
                 continue;
             }
-            signatures::verify(algorithms,spki,&crl.data,crl.meta.p_signed,&mut budget.signatures)
+            signatures::verify(algorithms,spki,&crl.data,crl.meta.p_signed,budget)
                 .map_err(list_error)?;
             let next_update=instant(crl.meta.p_next_update);
             if self.expiration==ExpirationPolicy::Enforce && time>=next_update {

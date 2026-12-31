@@ -114,13 +114,119 @@ fn test_cert_revocations() -> result<unit> {
     })
 }
 
+// A new verification gets fresh counters. The last permit is usable.
+// Neither counter can underflow or restart after a failed reservation.
+fn test_cert_budget() -> result<unit> {
+    trials(|n| {
+        test.equal(_cert_budget(),_CertBudget(100,250000));
+        let signatures=n%100+1;
+        let comparisons=draw(n,1)%250000+1;
+        let both=_CertBudget(signatures,comparisons);
+        let sign=_CertWork::Signature;
+        let compare=_CertWork::Comparison;
+        test.equal(_cert_spend(both,sign),some(_CertBudget(signatures-1,comparisons)));
+        test.equal(_cert_spend(both,compare),some(_CertBudget(signatures,comparisons-1)));
+        test.equal(_cert_spend(_CertBudget(0,comparisons),sign),none());
+        test.equal(_cert_spend(_CertBudget(signatures,0),compare),none());
+        test.equal(_cert_spend(_CertBudget(1,0),sign),some(_CertBudget(0,0)));
+        test.equal(_cert_spend(_CertBudget(0,1),compare),some(_CertBudget(0,0)));
+        ok(())
+    })
+}
+
+// Compare the complete diagnostic order and preserve a tie's original detail.
+fn test_cert_priority() -> result<unit> {
+    trials(|n| {
+        test.equal(_cert_rank(_CertIssue::MaximumPathBuildCallsExceeded),1000);
+        test.equal(_cert_rank(_CertIssue::MaximumSignatureChecksExceeded),1000);
+        test.equal(_cert_rank(_CertIssue::MaximumNameConstraintComparisonsExceeded),1000);
+        test.equal(_cert_rank(_CertIssue::CertNotValidYet),50);
+        test.equal(_cert_rank(_CertIssue::CertExpired),50);
+        test.equal(_cert_rank(_CertIssue::CertNotValidForName),49);
+        test.equal(_cert_rank(_CertIssue::CertRevoked),48);
+        test.equal(_cert_rank(_CertIssue::CertDistrusted),48);
+        test.equal(_cert_rank(_CertIssue::UnknownRevocationStatus),48);
+        test.equal(_cert_rank(_CertIssue::CrlExpired),48);
+        test.equal(_cert_rank(_CertIssue::InvalidSignatureForPublicKey),47);
+        test.equal(_cert_rank(_CertIssue::InvalidCrlSignatureForPublicKey),47);
+        test.equal(_cert_rank(_CertIssue::SignatureAlgorithmMismatch),46);
+        test.equal(_cert_rank(_CertIssue::EmptyEkuExtension),45);
+        test.equal(_cert_rank(_CertIssue::RequiredEkuNotFound),44);
+        test.equal(_cert_rank(_CertIssue::NameConstraintViolation),43);
+        test.equal(_cert_rank(_CertIssue::PathLenConstraintViolated),42);
+        test.equal(_cert_rank(_CertIssue::CaUsedAsEndEntity),41);
+        test.equal(_cert_rank(_CertIssue::EndEntityUsedAsCa),41);
+        test.equal(_cert_rank(_CertIssue::IssuerNotCrlSigner),40);
+        test.equal(_cert_rank(_CertIssue::InvalidCertValidity),39);
+        test.equal(_cert_rank(_CertIssue::InvalidNetworkMaskConstraint),38);
+        test.equal(_cert_rank(_CertIssue::InvalidSerialNumber),37);
+        test.equal(_cert_rank(_CertIssue::InvalidCrlNumber),36);
+        test.equal(_cert_rank(_CertIssue::UnsupportedSignatureAlgorithmForPublicKey),35);
+        test.equal(_cert_rank(_CertIssue::UnsupportedCrlSignatureAlgorithmForPublicKey),35);
+        test.equal(_cert_rank(_CertIssue::UnsupportedSignatureAlgorithm),34);
+        test.equal(_cert_rank(_CertIssue::UnsupportedCrlSignatureAlgorithm),34);
+        test.equal(_cert_rank(_CertIssue::UnsupportedCriticalExtension),33);
+        test.equal(_cert_rank(_CertIssue::UnsupportedCertVersion),33);
+        test.equal(_cert_rank(_CertIssue::UnsupportedCrlVersion),32);
+        test.equal(_cert_rank(_CertIssue::UnsupportedDeltaCrl),31);
+        test.equal(_cert_rank(_CertIssue::UnsupportedIndirectCrl),30);
+        test.equal(_cert_rank(_CertIssue::UnsupportedNameType),29);
+        test.equal(_cert_rank(_CertIssue::UnsupportedRevocationReason),28);
+        test.equal(_cert_rank(_CertIssue::UnsupportedRevocationReasonsPartitioning),27);
+        test.equal(_cert_rank(_CertIssue::UnsupportedCrlIssuingDistributionPoint),26);
+        test.equal(_cert_rank(_CertIssue::MaximumPathDepthExceeded),25);
+        test.equal(_cert_rank(_CertIssue::MalformedDnsIdentifier),24);
+        test.equal(_cert_rank(_CertIssue::MalformedNameConstraint),23);
+        test.equal(_cert_rank(_CertIssue::MalformedExtensions),22);
+        test.equal(_cert_rank(_CertIssue::TrailingData),22);
+        test.equal(_cert_rank(_CertIssue::ExtensionValueInvalid),21);
+        test.equal(_cert_rank(_CertIssue::BadDerTime),20);
+        test.equal(_cert_rank(_CertIssue::BadDer),10);
+        test.equal(_cert_rank(_CertIssue::UnknownIssuer),0);
+        let prior = if n%2==0 { _CertIssue::CertDistrusted } else { _CertIssue::CertRevoked };
+        let failures = [_CertIssue::BadDer,prior,_CertIssue::CrlExpired,_CertIssue::UnknownIssuer];
+        let report = _cert_path(0,list_len(failures),_CertIssue::UnknownIssuer,
+            _CertIssue::MaximumPathDepthExceeded,_CertIssue::MaximumPathBuildCallsExceeded,
+            |issue| issue,|action| {
+                if let _CertStep::Issues(_,issuer) = action {
+                    if issuer==1 { return err(failures[0]); }
+                }
+                if let _CertStep::Signature(_,issuer) = action { return err(failures[issuer-1]); }
+                ok(true)
+            });
+        test.equal(report,err(prior));
+        for limit in [_CertIssue::MaximumSignatureChecksExceeded,_CertIssue::MaximumNameConstraintComparisonsExceeded] {
+            let mut visited=0;
+            let stopped=_cert_path(0,3,_CertIssue::UnknownIssuer,_CertIssue::MaximumPathDepthExceeded,
+                _CertIssue::MaximumPathBuildCallsExceeded,|issue| issue,|action| {
+                    if let _CertStep::Restrict(_,issuer) = action {
+                        visited+=1;
+                        if issuer==1 { return err(_CertIssue::CertExpired); }
+                        if issuer==2 { return err(limit); }
+                    }
+                    ok(true)
+                });
+            test.equal(stopped,err(limit));
+            test.equal(visited,2);
+        }
+        ok(())
+    })
+}
+
 // Search an alternate path after a callback rejects the direct issuer.
 // A peer cycle cannot be accepted when there are no anchors.
 fn test_cert_search() -> result<unit> {
     trials(|n| {
         let root = n%4+2;
         let mut visited = list<int>();
-        let path = _cert_path(root-1,1,1,2,3,|x| x,|action| {
+        let issue = |code: int| match code {
+            1 { _CertIssue::UnknownIssuer }
+            2 { _CertIssue::MaximumPathDepthExceeded }
+            3 { _CertIssue::MaximumPathBuildCallsExceeded }
+            1000 { _CertIssue::MaximumSignatureChecksExceeded }
+            _ { _CertIssue::BadDer }
+        };
+        let path = _cert_path(root-1,1,1,2,3,issue,|action| {
             match action {
                 _CertStep::Issues(a,b) { ok(b==root || (a==0 && b==1)) }
                 _CertStep::Same(a,b) { ok(a==b) }
@@ -135,8 +241,8 @@ fn test_cert_search() -> result<unit> {
         });
         test.equal(path,ok(_CertPath([0,1],root)));
         test.equal(visited,[1,2]);
-        test.equal(_cert_path(1,0,1,2,3,|x| x,|_| ok(true)),err(1));
-        test.equal(_cert_path(0,2,1,2,3,|x| x,|action| {
+        test.equal(_cert_path(1,0,1,2,3,issue,|_| ok(true)),err(1));
+        test.equal(_cert_path(0,2,1,2,3,issue,|action| {
             if let _CertStep::Signature(_,_) = action { return err(1000); }
             ok(true)
         }),err(1000));

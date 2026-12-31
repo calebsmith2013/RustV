@@ -31,8 +31,10 @@ pub(super) fn handshake(&[u8] spki,&dyn SignatureVerificationAlgorithm profile,
 // A certificate and a CRL both sign the complete original TBS element.
 // Use the caller's provider list and charge even unsuccessful attempts.
 pub(super) fn verify(&[&dyn SignatureVerificationAlgorithm] allowed,&[u8] issuer,
-                     &[u8] source,Signed signed,&mut usize remaining) -> Result<(),Error> {
-    *remaining=remaining.checked_sub(1).ok_or(Error::MaximumSignatureChecksExceeded)?;
+                     &[u8] source,Signed signed,&mut super::paths::Budget budget) -> Result<(),Error> {
+    if !budget.charge(policy::rv__CertWork::v_Signature) {
+        return Err(Error::MaximumSignatureChecksExceeded);
+    }
     let (kind,bits)=public_key(issuer)?;
     let scheme=contents(source,signed.p_algorithm);
     let profile=match policy::rv__cert_algorithm(allowed.len() as u64,

@@ -127,47 +127,60 @@ pub(super) fn failure(Failure why) -> Error {
     }
 }
 
-// A failed path can have several issuers. Prefer a precise diagnostic
-// over an unrelated parse error. Work limits must end the entire search.
-pub(super) fn priority(Error issue) -> u64 {
+// Keep context in the public error while RustV selects the best path diagnostic.
+pub(super) fn classify(Error issue) -> super::policy::rv__CertIssue {
+    use super::policy::rv__CertIssue as Issue;
     use Error::*;
     match issue {
-        MaximumPathBuildCallsExceeded | MaximumSignatureChecksExceeded |
-        MaximumNameConstraintComparisonsExceeded => 1000,
-        CertNotValidYet {..} | CertExpired {..} => 50,
-        CertNotValidForName(_) => 49,
-        CertRevoked | CertDistrusted | UnknownRevocationStatus | CrlExpired {..} => 48,
-        InvalidSignatureForPublicKey | InvalidCrlSignatureForPublicKey => 47,
-        SignatureAlgorithmMismatch => 46,
-        EmptyEkuExtension => 45,
-        RequiredEkuNotFound | RequiredEkuNotFoundContext(_) => 44,
-        NameConstraintViolation => 43,
-        PathLenConstraintViolated => 42,
-        CaUsedAsEndEntity | EndEntityUsedAsCa => 41,
-        IssuerNotCrlSigner => 40,
-        InvalidCertValidity => 39,
-        InvalidNetworkMaskConstraint => 38,
-        InvalidSerialNumber => 37,
-        InvalidCrlNumber => 36,
-        UnsupportedSignatureAlgorithmForPublicKey | UnsupportedSignatureAlgorithmForPublicKeyContext(_) |
-        UnsupportedCrlSignatureAlgorithmForPublicKey | UnsupportedCrlSignatureAlgorithmForPublicKeyContext(_) => 35,
-        UnsupportedSignatureAlgorithm | UnsupportedSignatureAlgorithmContext(_) |
-        UnsupportedCrlSignatureAlgorithm | UnsupportedCrlSignatureAlgorithmContext(_) => 34,
-        UnsupportedCriticalExtension | UnsupportedCertVersion => 33,
-        UnsupportedCrlVersion => 32,
-        UnsupportedDeltaCrl => 31,
-        UnsupportedIndirectCrl => 30,
-        UnsupportedNameType => 29,
-        UnsupportedRevocationReason => 28,
-        UnsupportedRevocationReasonsPartitioning => 27,
-        UnsupportedCrlIssuingDistributionPoint => 26,
-        MaximumPathDepthExceeded => 25,
-        MalformedDnsIdentifier => 24,
-        MalformedNameConstraint => 23,
-        MalformedExtensions | TrailingData(_) => 22,
-        ExtensionValueInvalid => 21,
-        BadDerTime => 20,
-        BadDer => 10,
-        UnknownIssuer => 0,
+        MaximumPathBuildCallsExceeded => Issue::v_MaximumPathBuildCallsExceeded,
+        MaximumSignatureChecksExceeded => Issue::v_MaximumSignatureChecksExceeded,
+        MaximumNameConstraintComparisonsExceeded => Issue::v_MaximumNameConstraintComparisonsExceeded,
+        CertNotValidYet {..} => Issue::v_CertNotValidYet,
+        CertExpired {..} => Issue::v_CertExpired,
+        CertNotValidForName(_) => Issue::v_CertNotValidForName,
+        CertRevoked => Issue::v_CertRevoked,
+        CertDistrusted => Issue::v_CertDistrusted,
+        UnknownRevocationStatus => Issue::v_UnknownRevocationStatus,
+        CrlExpired {..} => Issue::v_CrlExpired,
+        InvalidSignatureForPublicKey => Issue::v_InvalidSignatureForPublicKey,
+        InvalidCrlSignatureForPublicKey => Issue::v_InvalidCrlSignatureForPublicKey,
+        SignatureAlgorithmMismatch => Issue::v_SignatureAlgorithmMismatch,
+        EmptyEkuExtension => Issue::v_EmptyEkuExtension,
+        RequiredEkuNotFound | RequiredEkuNotFoundContext(_) => Issue::v_RequiredEkuNotFound,
+        NameConstraintViolation => Issue::v_NameConstraintViolation,
+        PathLenConstraintViolated => Issue::v_PathLenConstraintViolated,
+        CaUsedAsEndEntity => Issue::v_CaUsedAsEndEntity,
+        EndEntityUsedAsCa => Issue::v_EndEntityUsedAsCa,
+        IssuerNotCrlSigner => Issue::v_IssuerNotCrlSigner,
+        InvalidCertValidity => Issue::v_InvalidCertValidity,
+        InvalidNetworkMaskConstraint => Issue::v_InvalidNetworkMaskConstraint,
+        InvalidSerialNumber => Issue::v_InvalidSerialNumber,
+        InvalidCrlNumber => Issue::v_InvalidCrlNumber,
+        UnsupportedSignatureAlgorithmForPublicKey |
+        UnsupportedSignatureAlgorithmForPublicKeyContext(_) => Issue::v_UnsupportedSignatureAlgorithmForPublicKey,
+        UnsupportedCrlSignatureAlgorithmForPublicKey |
+        UnsupportedCrlSignatureAlgorithmForPublicKeyContext(_) => Issue::v_UnsupportedCrlSignatureAlgorithmForPublicKey,
+        UnsupportedSignatureAlgorithm |
+        UnsupportedSignatureAlgorithmContext(_) => Issue::v_UnsupportedSignatureAlgorithm,
+        UnsupportedCrlSignatureAlgorithm |
+        UnsupportedCrlSignatureAlgorithmContext(_) => Issue::v_UnsupportedCrlSignatureAlgorithm,
+        UnsupportedCriticalExtension => Issue::v_UnsupportedCriticalExtension,
+        UnsupportedCertVersion => Issue::v_UnsupportedCertVersion,
+        UnsupportedCrlVersion => Issue::v_UnsupportedCrlVersion,
+        UnsupportedDeltaCrl => Issue::v_UnsupportedDeltaCrl,
+        UnsupportedIndirectCrl => Issue::v_UnsupportedIndirectCrl,
+        UnsupportedNameType => Issue::v_UnsupportedNameType,
+        UnsupportedRevocationReason => Issue::v_UnsupportedRevocationReason,
+        UnsupportedRevocationReasonsPartitioning => Issue::v_UnsupportedRevocationReasonsPartitioning,
+        UnsupportedCrlIssuingDistributionPoint => Issue::v_UnsupportedCrlIssuingDistributionPoint,
+        MaximumPathDepthExceeded => Issue::v_MaximumPathDepthExceeded,
+        MalformedDnsIdentifier => Issue::v_MalformedDnsIdentifier,
+        MalformedNameConstraint => Issue::v_MalformedNameConstraint,
+        MalformedExtensions => Issue::v_MalformedExtensions,
+        TrailingData(_) => Issue::v_TrailingData,
+        ExtensionValueInvalid => Issue::v_ExtensionValueInvalid,
+        BadDerTime => Issue::v_BadDerTime,
+        BadDer => Issue::v_BadDer,
+        UnknownIssuer => Issue::v_UnknownIssuer,
     }
 }

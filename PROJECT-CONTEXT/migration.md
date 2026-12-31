@@ -312,6 +312,13 @@ Keep the constructor constant for static input.
 The [certificate adapter](../stdlib/certificate_checks/README.md) supplies
 `rustls-webpki` locally. That also removes the optional `ring` branch from
 the workspace lock. The SDK still needs native libraries.
+`core/net/cert_paths.rv` gives one verification 100 signature checks and
+250,000 comparisons across all issuers and revocation lists. Charge before
+each attempt. A limit error stops the search even after a higher quality
+ordinary failure. Keep the first error at the best rank with its original
+timestamps and context. `certificate_errors.rv` maps provider variants to
+RustV issue tags. Run `python3 tools/contracts.py stdlib.cert_policy
+stdlib.certificate_checks --stage 2`.
 `core/net/session_flow.rv` accepts an input only in the expected phase.
 `_hs_expected` selects one operation for the phase and input. `_hs_advance`
 orders the transcript step before TLS 1.2 ServerHelloDone and ClientKeyExchange,

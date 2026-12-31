@@ -8,6 +8,93 @@ enum _CertStep {
     Restrict(int,int), Accept(_CertPath),
 }
 
+// Verification has one pair of counters for the entire path search.
+// CRLs and certificates spend the same signature and comparison allowances.
+copy struct _CertBudget(int signatures, int comparisons);
+copy enum _CertWork { Signature, Comparison }
+
+// Start fresh only when checking a new end entity.
+fn _cert_budget() -> _CertBudget {
+    _CertBudget(100,250000)
+}
+
+// Reserve work before a signature attempt or a name comparison, even on failure.
+fn _cert_spend(_CertBudget remaining, _CertWork action) -> option<_CertBudget> {
+    match action {
+        _CertWork::Signature {
+            if remaining.signatures==0 { return none(); }
+            some(_CertBudget(remaining.signatures-1,remaining.comparisons))
+        }
+        _CertWork::Comparison {
+            if remaining.comparisons==0 { return none(); }
+            some(_CertBudget(remaining.signatures,remaining.comparisons-1))
+        }
+    }
+}
+
+// Classify failures without retaining the provider's diagnostic payload.
+copy enum _CertIssue {
+    MaximumPathBuildCallsExceeded, MaximumSignatureChecksExceeded,
+    MaximumNameConstraintComparisonsExceeded, CertNotValidYet, CertExpired,
+    CertNotValidForName, CertRevoked, CertDistrusted, UnknownRevocationStatus, CrlExpired,
+    InvalidSignatureForPublicKey, InvalidCrlSignatureForPublicKey, SignatureAlgorithmMismatch,
+    EmptyEkuExtension, RequiredEkuNotFound, NameConstraintViolation, PathLenConstraintViolated,
+    CaUsedAsEndEntity, EndEntityUsedAsCa, IssuerNotCrlSigner, InvalidCertValidity,
+    InvalidNetworkMaskConstraint, InvalidSerialNumber, InvalidCrlNumber,
+    UnsupportedSignatureAlgorithmForPublicKey, UnsupportedCrlSignatureAlgorithmForPublicKey,
+    UnsupportedSignatureAlgorithm, UnsupportedCrlSignatureAlgorithm,
+    UnsupportedCriticalExtension, UnsupportedCertVersion, UnsupportedCrlVersion,
+    UnsupportedDeltaCrl, UnsupportedIndirectCrl, UnsupportedNameType,
+    UnsupportedRevocationReason, UnsupportedRevocationReasonsPartitioning,
+    UnsupportedCrlIssuingDistributionPoint, MaximumPathDepthExceeded, MalformedDnsIdentifier,
+    MalformedNameConstraint, MalformedExtensions, TrailingData, ExtensionValueInvalid,
+    BadDerTime, BadDer, UnknownIssuer,
+}
+
+// Work exhaustion is fatal. Prefer validity and identity errors to errors
+// in unrelated issuers. For equal priorities keep the first rejection.
+fn _cert_rank(_CertIssue issue) -> int {
+    match issue {
+        _CertIssue::MaximumPathBuildCallsExceeded | _CertIssue::MaximumSignatureChecksExceeded |
+        _CertIssue::MaximumNameConstraintComparisonsExceeded { 1000 }
+        _CertIssue::CertNotValidYet | _CertIssue::CertExpired { 50 }
+        _CertIssue::CertNotValidForName { 49 }
+        _CertIssue::CertRevoked | _CertIssue::CertDistrusted | _CertIssue::UnknownRevocationStatus |
+        _CertIssue::CrlExpired { 48 }
+        _CertIssue::InvalidSignatureForPublicKey | _CertIssue::InvalidCrlSignatureForPublicKey { 47 }
+        _CertIssue::SignatureAlgorithmMismatch { 46 }
+        _CertIssue::EmptyEkuExtension { 45 }
+        _CertIssue::RequiredEkuNotFound { 44 }
+        _CertIssue::NameConstraintViolation { 43 }
+        _CertIssue::PathLenConstraintViolated { 42 }
+        _CertIssue::CaUsedAsEndEntity | _CertIssue::EndEntityUsedAsCa { 41 }
+        _CertIssue::IssuerNotCrlSigner { 40 }
+        _CertIssue::InvalidCertValidity { 39 }
+        _CertIssue::InvalidNetworkMaskConstraint { 38 }
+        _CertIssue::InvalidSerialNumber { 37 }
+        _CertIssue::InvalidCrlNumber { 36 }
+        _CertIssue::UnsupportedSignatureAlgorithmForPublicKey |
+        _CertIssue::UnsupportedCrlSignatureAlgorithmForPublicKey { 35 }
+        _CertIssue::UnsupportedSignatureAlgorithm | _CertIssue::UnsupportedCrlSignatureAlgorithm { 34 }
+        _CertIssue::UnsupportedCriticalExtension | _CertIssue::UnsupportedCertVersion { 33 }
+        _CertIssue::UnsupportedCrlVersion { 32 }
+        _CertIssue::UnsupportedDeltaCrl { 31 }
+        _CertIssue::UnsupportedIndirectCrl { 30 }
+        _CertIssue::UnsupportedNameType { 29 }
+        _CertIssue::UnsupportedRevocationReason { 28 }
+        _CertIssue::UnsupportedRevocationReasonsPartitioning { 27 }
+        _CertIssue::UnsupportedCrlIssuingDistributionPoint { 26 }
+        _CertIssue::MaximumPathDepthExceeded { 25 }
+        _CertIssue::MalformedDnsIdentifier { 24 }
+        _CertIssue::MalformedNameConstraint { 23 }
+        _CertIssue::MalformedExtensions | _CertIssue::TrailingData { 22 }
+        _CertIssue::ExtensionValueInvalid { 21 }
+        _CertIssue::BadDerTime { 20 }
+        _CertIssue::BadDer { 10 }
+        _CertIssue::UnknownIssuer { 0 }
+    }
+}
+
 // Authenticate from the root down. Apply every constraint to the whole
 // path below its issuer. The final application callback can only reject.
 fn _cert_authenticate<T>(_CertPath path, mut fn(_CertStep) -> result<bool,T> inspect)
@@ -47,13 +134,15 @@ fn _cert_cycle<T>(list<int> nodes, int candidate, mut fn(_CertStep) -> result<bo
 // Backtracking must never reset any work budget. A fatal provider budget
 // error outranks ordinary path rejection and stops the complete search.
 fn _cert_path<T>(int peers, int roots, T unknown, T depth_limit, T exhausted,
-                 fn(T) -> int priority, mut fn(_CertStep) -> result<bool,T> inspect)
+                 fn(T) -> _CertIssue classify, mut fn(_CertStep) -> result<bool,T> inspect)
         -> result<_CertPath,T> {
     if !inspect(_CertStep::Valid(0,0))? { return err(unknown); }
     let mut nodes = [0];
     let mut next = [0];
     let mut depth = 0;
     let mut remaining = 200000;
+    let mut best = _cert_rank(classify(unknown));
+    let depth_rank = _cert_rank(classify(depth_limit));
     let mut failure = unknown;
     loop {
         let offset = next[depth];
@@ -67,45 +156,36 @@ fn _cert_path<T>(int peers, int roots, T unknown, T depth_limit, T exhausted,
         next[depth]=offset+1;
         let anchor = offset<roots;
         let issuer = if anchor { peers+1+offset } else { offset-roots+1 };
-        let outcome = inspect(_CertStep::Issues(nodes[depth],issuer));
-        if let err(issue) = outcome {
-            let rank = priority(issue);
-            if rank>=1000 { return err(issue); }
-            if rank>priority(failure) { failure=issue; }
-            continue;
-        }
-        if !outcome? { continue; }
-        if anchor {
-            let path = _CertPath(nodes,issuer);
-            match _cert_authenticate(path,inspect) {
-                ok(accepted) { if accepted { return ok(path); } }
-                err(issue) {
-                    let rank = priority(issue);
-                    if rank>=1000 { return err(issue); }
-                    if rank>priority(failure) { failure=issue; }
+        let attempt = match inspect(_CertStep::Issues(nodes[depth],issuer)) {
+            err(issue) { err(issue) }
+            ok(eligible) {
+                if !eligible { continue; }
+                if anchor {
+                    _cert_authenticate(_CertPath(nodes,issuer),inspect)
+                } else {
+                    if _cert_cycle(nodes,issuer,inspect)? { continue; }
+                    if remaining==0 { return err(exhausted); }
+                    remaining-=1;
+                    if depth>=6 {
+                        if depth_rank>best { failure=depth_limit; best=depth_rank; }
+                        continue;
+                    }
+                    inspect(_CertStep::Valid(issuer,depth+1))
                 }
             }
-            continue;
-        }
-        if _cert_cycle(nodes,issuer,inspect)? { continue; }
-        if remaining==0 { return err(exhausted); }
-        remaining-=1;
-        if depth>=6 {
-            if priority(depth_limit)>priority(failure) { failure=depth_limit; }
-            continue;
-        }
-        match inspect(_CertStep::Valid(issuer,depth+1)) {
+        };
+        match attempt {
             ok(accepted) {
-                if accepted {
-                    push(nodes,issuer);
-                    push(next,0);
-                    depth+=1;
-                }
+                if !accepted { continue; }
+                if anchor { return ok(_CertPath(nodes,issuer)); }
+                push(nodes,issuer);
+                push(next,0);
+                depth+=1;
             }
             err(issue) {
-                let rank = priority(issue);
+                let rank = _cert_rank(classify(issue));
                 if rank>=1000 { return err(issue); }
-                if rank>priority(failure) { failure=issue; }
+                if rank>best { failure=issue; best=rank; }
             }
         }
     }
