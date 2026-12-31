@@ -37,8 +37,11 @@ fn _host_ready<T>(_HostJobs<T> q) -> bool {
 // reservations even if they were the entire batch.
 fn _host_pop<T>(mut _HostJobs<T> q) -> (_HostJobs<T>,option<T>) {
     loop {
-        if list_len(q.batch)==0 {
-            while let some(id) = list_pop(q.incoming) { push(q.batch,id); }
+        if list_len(q.batch)==0 && list_len(q.incoming)>0 {
+            let empty=q.batch;
+            q.batch=q.incoming;
+            q.incoming=empty;
+            list_reverse(q.batch);
         }
         let some(id) = list_pop(q.batch) else { return (q,none()); };
         if let some(task) = map_get(q.jobs,id) { return (q,some(task)); }
@@ -57,11 +60,11 @@ fn _host_close<T>(mut _HostJobs<T> q) -> list<T> {
 // Alternate the borrowed root with queued jobs. Paused clocks cannot
 // overtake a ready job or a blocking worker that could still signal one.
 fn _host_step(bool stopped, bool root, bool ready, bool root_first,
-              bool paused, bool timed, bool blocking) -> _HostStep {
+              bool paused, bool timed, mut fn() -> bool blocking) -> _HostStep {
     if stopped { return _HostStep::Stop; }
     if ready && (!root || !root_first) { return _HostStep::Dispatch; }
     if root { return _HostStep::Poll; }
-    if paused && timed && !blocking { return _HostStep::Advance; }
+    if paused && timed && !blocking() { return _HostStep::Advance; }
     _HostStep::Park
 }
 
@@ -75,4 +78,55 @@ fn _host_workers(int workers, int occupied, int limit) -> int {
 // A panic can never retain a task-local budget or terminate a worker.
 fn _host_failure(bool panicked, bool shut_down) -> bool {
     panicked && shut_down
+}
+
+// Blocking workers handle one job at a time. Keep the two lists in
+// submission order across refills. Active work still holds the clock
+// even after the last waiting entry has left the queue.
+struct _HostPool<T>(int workers, int active, list<T> pending, list<T> batch);
+enum _HostDelivery<T> { Run(T), Wait, Stop }
+
+// No blocking thread is needed until the first submission.
+fn _host_pool<T>() -> _HostPool<T> {
+    _HostPool(0,0,list<T>(),list<T>())
+}
+
+// Include reservations waiting for a worker when sizing the pool.
+fn _host_occupied<T>(_HostPool<T> pool) -> int {
+    pool.active+list_len(pool.pending)+list_len(pool.batch)
+}
+
+// Grow before accepting work. A failed first launch returns the job
+// for cancellation after unlocking. Existing workers can drain a backlog.
+fn _host_offer<T>(mut _HostPool<T> pool, T task, int limit, mut fn() -> bool launch)
+        -> (_HostPool<T>,option<T>) {
+    let capacity = _host_workers(pool.workers,_host_occupied(pool)+1,limit);
+    if capacity>pool.workers && launch() { pool.workers=capacity; }
+    if pool.workers==0 { return (pool,some(task)); }
+    push(pool.pending,task);
+    (pool,none())
+}
+
+// A stopped executor still delivers every accepted blocking job. Move
+// the whole item to its caller so its last reference outlives the lock.
+fn _host_take<T>(mut _HostPool<T> pool, bool closed) -> (_HostPool<T>,_HostDelivery<T>) {
+    if list_len(pool.batch)==0 && list_len(pool.pending)>0 {
+        let empty=pool.batch;
+        pool.batch=pool.pending;
+        pool.pending=empty;
+        list_reverse(pool.batch);
+    }
+    if let some(job) = list_pop(pool.batch) {
+        pool.active+=1;
+        return (pool,_HostDelivery::Run(job));
+    }
+    if closed { return (pool,_HostDelivery::Stop); }
+    (pool,_HostDelivery::Wait)
+}
+
+// Return the active slot after the closure, its result and any panic
+// have been handled by the worker.
+fn _host_return<T>(mut _HostPool<T> pool) -> _HostPool<T> {
+    if pool.active>0 { pool.active-=1; }
+    pool
 }

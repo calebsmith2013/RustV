@@ -30,6 +30,11 @@ The host implements the SDK's native subset of these APIs.
 - [Entry attributes](../async_macros/README.md), [selection and
   pinning macros](shared_select.rv)
 
+RustV also manages the blocking queue and worker limit. A failed first
+worker launch cancels the submission. If a worker already exists it drains
+the backlog in submission order. Running and queued calls both keep a
+paused clock from advancing automatically.
+
 The [native engine](shared_engine.rv) owns OS threads, futures, locks,
 wakers and clock readings. No reactor for native sockets is included.
 Use the RustV networking modules in an SDK program. For an external

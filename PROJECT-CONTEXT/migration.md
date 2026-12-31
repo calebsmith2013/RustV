@@ -77,6 +77,11 @@ resolved edges so a patched registry requirement counts the selected source.
 Keep the borrowed root on its caller's thread. `shared_dispatch.rv` alternates
 it with queued work on a current-thread host. The registry retains detached
 tasks until completion, abort or shutdown. Late wakers refer to jobs weakly.
+`_HostPool` counts both queued and active blocking jobs before a paused
+clock can advance. Cancel a refused job only after unlocking. Continue
+draining accepted calls during shutdown. Test both FIFO batches, launch
+failures and cancellation with `python3 tools/contracts.py
+stdlib.shared_dispatch stdlib.shared_runtime --stage 2`.
 `shared_signals.rv` returns cancelled permits to the next waiter.
 `shared_stream.rv` bounds the copy before accepting bytes. The OS threads,
 native futures, trait implementations, lock operations and wakers still use

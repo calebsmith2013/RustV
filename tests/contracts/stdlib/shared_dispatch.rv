@@ -61,7 +61,9 @@ fn test_host_turn() -> result<unit> {
             let frozen = (i/16)%2==1;
             let timed = (i/32)%2==1;
             let busy = i>=64;
-            let step = _host_step(stopped,root,job,first,frozen,timed,busy);
+            let mut inspected = false;
+            let step = _host_step(stopped,root,job,first,frozen,timed,|| { inspected=true; busy });
+            test.equal(inspected,!stopped && !root && !job && frozen && timed);
             if stopped { test.equal(step,_HostStep::Stop); }
             else if root && (first || !job) { test.equal(step,_HostStep::Poll); }
             else if job { test.equal(step,_HostStep::Dispatch); }
@@ -78,6 +80,75 @@ fn test_host_turn() -> result<unit> {
         test.equal(_host_failure(true,true),true);
         test.equal(_host_failure(false,true),false);
         test.equal(_host_failure(true,false),false);
+        ok(())
+    })
+}
+
+// Queue two batches behind one worker, then close before the next
+// delivery. Popping a job must not advance a paused clock.
+fn test_host_blocking_order() -> result<unit> {
+    trials(|n| {
+        let size=2+draw(n,0)%47;
+        let mut pool=_host_pool::<int>();
+        let mut launches=0;
+        for i in 0..size {
+            let (next,back)=_host_offer(pool,i,1,|| { launches+=1; true });
+            test.equal(back,none());
+            pool=next;
+        }
+        test.equal(launches,1);
+        for i in 0..size*2 {
+            let (taken,action)=_host_take(pool,i>=size);
+            let _HostDelivery::Run(value)=action else { return err("missing blocking job"); };
+            test.equal(value,i);
+            test.equal(taken.active,1);
+            let busy=_host_occupied(taken);
+            test.equal(_host_step(false,false,false,false,true,true,|| busy!=0),_HostStep::Park);
+            pool=_host_return(taken);
+            test.equal(_host_occupied(pool),busy-1);
+            if i<size {
+                let (more,rejected)=_host_offer(pool,i+size,1,|| { launches+=1; true });
+                test.equal(rejected,none());
+                pool=more;
+            }
+        }
+        test.equal(launches,1);
+        test.equal(_host_occupied(pool),0);
+        let (idle,wait)=_host_take(pool,false);
+        let _HostDelivery::Wait=wait else { return err("worker did not wait"); };
+        let (stopped,stop)=_host_take(idle,true);
+        let _HostDelivery::Stop=stop else { return err("worker did not stop"); };
+        test.equal(_host_return(stopped).active,0);
+        ok(())
+    })
+}
+
+fn test_host_blocking_limits() -> result<unit> {
+    trials(|n| {
+        let mut calls=0;
+        let (none_ready,zero)=_host_offer(_host_pool::<int>(),n,0,|| { calls+=1; true });
+        test.equal(zero,some(n));
+        test.equal(calls,0);
+        let (empty,first)=_host_offer(none_ready,n,2,|| { calls+=1; false });
+        test.equal(first,some(n));
+        test.equal(_host_occupied(empty),0);
+        test.equal(empty.workers,0);
+        let (one,_)=_host_offer(empty,n,2,|| { calls+=1; true });
+        let (working,_)=_host_take(one,false);
+        let (queued,fallback)=_host_offer(working,n,2,|| { calls+=1; false });
+        test.equal(fallback,none());
+        test.equal(queued.workers,1);
+        test.equal(_host_occupied(queued),2);
+        let (two,accepted)=_host_offer(queued,n,2,|| { calls+=1; true });
+        test.equal(accepted,none());
+        test.equal(two.workers,2);
+        let (both,_)=_host_take(two,false);
+        test.equal(both.active,2);
+        let free=_host_return(_host_return(both));
+        let (reuse,_)=_host_offer(free,n,2,|| { calls+=1; true });
+        test.equal(reuse.workers,2);
+        test.equal(_host_occupied(reuse),2);
+        test.equal(calls,4);
         ok(())
     })
 }

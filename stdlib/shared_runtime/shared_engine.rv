@@ -1,11 +1,11 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    alarms::{self,rv__TimerStep as Tick}, dispatch::{self,rv__HostStep as Step},
+    alarms::{self,rv__TimerStep as Tick}, dispatch::{self,rv__HostDelivery as Delivery,rv__HostStep as Step},
     runtime::{Builder,Drive,Handle,Id}, task::{coop,Runnable},
 };
 use std::{
-    collections::VecDeque, future::Future, io, panic::{catch_unwind,AssertUnwindSafe},
+    future::Future, io, panic::{catch_unwind,AssertUnwindSafe},
     sync::{Arc,Condvar,Mutex,Weak,atomic::{AtomicBool,AtomicU64,Ordering}},
     task::{Context,Poll,Wake,Waker}, thread::{self,JoinHandle,ThreadId},
     time::Instant,
@@ -30,9 +30,7 @@ pub(crate) fn next_id() -> u64 {
 
 struct State {
     jobs: Option<Queue>,
-    blocking: VecDeque<Work>,
-    busy: usize,
-    pool: usize,
+    blocking: Option<dispatch::rv__HostPool<Work>>,
     driver: Option<ThreadId>,
     timers: Option<Alarms>,
     paused: Option<Instant>,
@@ -97,7 +95,7 @@ impl Engine {
         Arc::new(Self {
             id:Id(next_id()),
             state:Mutex::new(State {
-                jobs:Some(dispatch::rv__host_jobs()), blocking:VecDeque::new(), busy:0, pool:0,
+                jobs:Some(dispatch::rv__host_jobs()), blocking:Some(dispatch::rv__host_pool()),
                 driver:None, timers:Some(alarms::rv__timers()),
                 paused:config.paused.then(Instant::now), failed:false, closed:false,
             }),
@@ -131,14 +129,19 @@ impl Engine {
     fn run_blocking(&self) {
         let mut state = self.state.lock().unwrap();
         loop {
-            if let Some(work) = state.blocking.pop_front() {
-                drop(state);
-                work.run();
-                state = self.state.lock().unwrap();
-                state.busy -= 1;
-                self.ready.notify_all();
-            } else if state.closed { return; }
-            else { state = self.files.wait(state).unwrap(); }
+            let (pool,action) = dispatch::rv__host_take(state.blocking.take().unwrap(),state.closed);
+            state.blocking=Some(pool);
+            match action {
+                Delivery::v_Run(work) => {
+                    drop(state);
+                    work.run();
+                    state=self.state.lock().unwrap();
+                    state.blocking=Some(dispatch::rv__host_return(state.blocking.take().unwrap()));
+                    self.ready.notify_all();
+                }
+                Delivery::v_Stop => return,
+                Delivery::v_Wait => state=self.files.wait(state).unwrap(),
+            }
         }
     }
 
@@ -158,21 +161,14 @@ impl Engine {
             return;
         }
         if blocking {
-            let capacity = dispatch::rv__host_workers(state.pool as u64,state.busy as u64+1,
-                self.config.limit as u64) as usize;
-            if capacity>state.pool {
-                match self.launch(true) {
-                    Ok(()) => state.pool=capacity,
-                    Err(_) if state.pool==0 => {
-                        drop(state);
-                        task.cancel();
-                        return;
-                    }
-                    Err(_) => {}
-                }
+            let (pool,rejected) = dispatch::rv__host_offer(state.blocking.take().unwrap(),task,
+                self.config.limit as u64,|| self.launch(true).is_ok());
+            state.blocking=Some(pool);
+            if let Some(job) = rejected {
+                drop(state);
+                job.cancel();
+                return;
             }
-            state.busy += 1;
-            state.blocking.push_back(task);
             self.files.notify_one();
         } else {
             let (registered,new) = dispatch::rv__host_register(state.jobs.take().unwrap(),id,task);
@@ -256,7 +252,8 @@ impl Engine {
             let signalled = root.is_some_and(|r| r.ready.load(Ordering::Acquire));
             let ready = drives && dispatch::rv__host_ready(state.jobs.as_ref().unwrap().clone());
             match dispatch::rv__host_step(state.closed,signalled,ready,first,state.paused.is_some(),
-                                          at.is_some(),state.busy!=0) {
+                                          at.is_some(),
+                                          || dispatch::rv__host_occupied(state.blocking.as_ref().unwrap().clone())!=0) {
                 Step::v_Stop => return Action::Stop,
                 Step::v_Poll => {
                     root.unwrap().ready.store(false,Ordering::Release);
