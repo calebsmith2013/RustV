@@ -7,7 +7,7 @@ use crate::prelude::TaskFuture;
 use tokio::task::JoinHandle;
 
 use super::blocking::Pool;
-use super::ready_policy::{self as policy, rv__RunEffect as Effect, rv__RunState as State};
+use super::ready_policy::{self as policy, rv__RunAnswer as Answer, rv__RunEffect as Effect, rv__RunState as State};
 use std::{
     cell::Cell,
     future::Future,
@@ -92,7 +92,7 @@ impl<T> Drop for Reservation<T> {
             slot.output = Some(Err(JobError::Stopped));
             let wake = slot.parent.take();
             drop(slot);
-            drop(abandoned);
+            let _ = catch_unwind(AssertUnwindSafe(move || drop(abandoned)));
             if let Some(wake) = wake { wake.wake(); }
         }
     }
@@ -151,44 +151,45 @@ impl<T: Send + 'static> Child<T> {
         drop(slot);
         let _enter = Enter::new();
         let mut context = Context::from_waker(&self.waker);
-        let poll = catch_unwind(AssertUnwindSafe(move || {
-            match super::budget::turn(|| work.as_mut().poll(&mut context)) {
-                Poll::Ready(value) => Ok(value),
-                Poll::Pending => Err(work),
-            }
+        // Keep ownership here during unwinding. Dropping the future inside
+        // a failing poll can turn a second panic into a process abort.
+        let poll = catch_unwind(AssertUnwindSafe(|| {
+            super::budget::turn(|| work.as_mut().poll(&mut context))
         }));
-        let (mut pending, mut result) = match poll {
-            Ok(Ok(value)) => (None, Some(Ok(value))),
-            Ok(Err(work)) => (Some(work), None),
-            Err(panic) => {
-                let message = panic.downcast_ref::<String>().map(String::as_str)
-                    .or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("child panicked");
-                (None, Some(Err(JobError::Panic(message.to_owned()))))
-            }
-        };
         let mut slot = self.slot.lock().unwrap();
-        let (phase, action) = policy::rv__job_polled(slot.phase.clone(), pending.is_none());
+        let finished = !matches!(poll,Ok(Poll::Pending));
+        let (phase, action) = policy::rv__job_polled(slot.phase.clone(),finished);
         slot.phase = phase;
-        let wake = match action {
-            Effect::v_Publish => {
-                slot.output = result.take();
-                slot.parent.take()
-            }
-            Effect::v_Release => None,
-            _ => {
-                slot.work = pending.take();
-                None
-            }
-        };
-        drop(slot);
-        if action == Effect::v_Release {
-            self.release((pending, result));
+        if !finished && action != Effect::v_Release {
+            slot.work = Some(work);
+            drop(slot);
+            if action == Effect::v_Submit { self.clone().submit(); }
             return;
         }
-        if let Some(wake) = wake { wake.wake(); }
-        if action == Effect::v_Submit { self.clone().submit(); }
+        drop(slot);
+        // Both destructors can notify this job or panic. Drop each value
+        // outside the lock and outside any earlier unwind.
+        let (mut value,failed) = match poll {
+            Ok(Poll::Ready(output)) => (Some(output),None),
+            Ok(Poll::Pending) => (None,None),
+            Err(error) => (None,Some(error)),
+        };
+        let cleanup = catch_unwind(AssertUnwindSafe(move || drop(work))).err();
+        let mut discarded = None;
+        let choice = policy::rv__job_answer(action==Effect::v_Release,failed.is_some(),cleanup.is_some(),|| {
+            let old = value.take();
+            discarded = catch_unwind(AssertUnwindSafe(move || drop(old))).err();
+            discarded.is_some()
+        });
+        let result = match choice {
+            Answer::v_Value => Ok(value.unwrap()),
+            Answer::v_Cancelled => Err(JobError::Cancelled),
+            Answer::v_PollFailure => Err(JobError::panic(failed.unwrap())),
+            Answer::v_FutureFailure => Err(JobError::panic(cleanup.unwrap())),
+            Answer::v_ValueFailure => Err(JobError::panic(discarded.unwrap())),
+        };
+        self.publish(result);
     }
-
 }
 
 impl<T> Child<T> {
@@ -199,11 +200,17 @@ impl<T> Child<T> {
         let error = if result.is_err() {
             JobError::Panic("task panicked during cancellation".into())
         } else { JobError::Cancelled };
+        self.publish(Err(error));
+    }
+
+    // The parent may have registered a new waker during cleanup.
+    fn publish(&self, Result<T, JobError> result) {
         let mut slot = self.slot.lock().unwrap();
-        let (phase, action) = policy::rv__job_released(slot.phase.clone());
-        slot.phase = phase;
-        if action != Effect::v_Publish { return; }
-        slot.output = Some(Err(error));
+        if slot.phase == State::v_Releasing {
+            let (phase, _) = policy::rv__job_released(slot.phase.clone());
+            slot.phase = phase;
+        }
+        slot.output = Some(result);
         let parent = slot.parent.take();
         drop(slot);
         if let Some(waiter) = parent { waiter.wake(); }
@@ -213,7 +220,7 @@ impl<T> Child<T> {
     // poll. Cancelling a completed job keeps the result for its consumer.
     fn cancel(&self) {
         let mut slot = self.slot.lock().unwrap();
-        let (phase, action) = policy::rv__job_cancelled(slot.phase.clone());
+        let (phase, action) = policy::rv__job_cancelled(slot.phase.clone(),false);
         slot.phase = phase;
         if action != Effect::v_Release { return; }
         let work = slot.work.take();
@@ -244,6 +251,13 @@ pub enum JobError {
 }
 
 impl JobError {
+    // Preserve the original child diagnostic for ordinary panic payloads.
+    fn panic(Box<dyn std::any::Any + Send> payload) -> Self {
+        let message = payload.downcast_ref::<String>().map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied()).unwrap_or("child panicked");
+        Self::Panic(message.to_owned())
+    }
+
     // An explicit abort is distinct from a dispatch failure.
     pub fn is_cancelled(&self) -> bool { matches!(self, Self::Cancelled) }
 

@@ -35,7 +35,11 @@ fn _job_polled(_RunState state, bool finished) -> (_RunState,_RunEffect) {
 
 // Only the polling worker can release a running future. Otherwise the
 // parent can release the suspended job immediately, even before first poll.
-fn _job_cancelled(_RunState state) -> (_RunState,_RunEffect) {
+// A blocking operation already inside its closure cannot be interrupted.
+fn _job_cancelled(_RunState state, bool blocking) -> (_RunState,_RunEffect) {
+    if blocking && (state==_RunState::Running || state==_RunState::Notified) {
+        return (state,_RunEffect::None);
+    }
     match state {
         _RunState::Waiting | _RunState::Ready { (_RunState::Releasing,_RunEffect::Release) }
         _RunState::Running | _RunState::Notified { (_RunState::Cancelling,_RunEffect::None) }
@@ -48,6 +52,22 @@ fn _job_cancelled(_RunState state) -> (_RunState,_RunEffect) {
 fn _job_released(_RunState state) -> (_RunState,_RunEffect) {
     if state == _RunState::Releasing { return (_RunState::Done,_RunEffect::Publish); }
     (state,_RunEffect::None)
+}
+
+// A task can fail while polling, releasing its future or dropping an
+// unclaimed output. Retain the earliest failure. The owner always releases
+// the future before asking which result to publish to the parent.
+eq enum _RunAnswer { Value, Cancelled, PollFailure, FutureFailure, ValueFailure }
+
+// Discard an unwanted result exactly once before choosing the failure.
+fn _job_answer(bool cancelled, bool poll_failed, bool release_failed,
+               mut fn() -> bool discard) -> _RunAnswer {
+    if poll_failed { return _RunAnswer::PollFailure; }
+    if !cancelled && !release_failed { return _RunAnswer::Value; }
+    let lost = discard();
+    if release_failed { return _RunAnswer::FutureFailure; }
+    if lost { return _RunAnswer::ValueFailure; }
+    _RunAnswer::Cancelled
 }
 
 // Each standalone task starts a fresh turn with a bounded allowance for

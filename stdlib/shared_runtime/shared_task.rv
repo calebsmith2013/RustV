@@ -1,7 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    policy::{self,rv__RunState as Phase,rv__RunEffect as Effect},
+    policy::{self,rv__RunAnswer as Answer,rv__RunState as Phase,rv__RunEffect as Effect},
     runtime::Handle, scheduler::{self,Engine},
 };
 use std::{
@@ -188,31 +188,35 @@ impl<T:Send+'static> Runnable for Task<T> {
             return;
         }
         drop(state);
+        // Both destructors can notify this job or panic. Drop each value
+        // outside the lock and outside any earlier unwind.
+        let (mut value,failed) = match poll {
+            Ok(Poll::Ready(output)) => (Some(output),None),
+            Ok(Poll::Pending) => (None,None),
+            Err(error) => (None,Some(error)),
+        };
         let cleanup = catch_unwind(AssertUnwindSafe(move || drop(work))).err();
-        if effect==Effect::v_Release || cleanup.is_some() {
-            let error = match poll {
-                Err(error) => Some(error),
-                Ok(value) => {
-                    let discard = catch_unwind(AssertUnwindSafe(move || drop(value))).err();
-                    cleanup.or(discard)
-                }
-            };
-            self.publish(Err(JoinError { id:self.id,panic:error }));
-            return;
-        }
-        match poll {
-            Ok(Poll::Ready(value)) => self.publish(Ok(value)),
-            Err(error) => self.publish(Err(JoinError { id:self.id,panic:Some(error) })),
-            Ok(Poll::Pending) => unreachable!(),
-        }
+        let mut discarded = None;
+        let choice = policy::rv__job_answer(effect==Effect::v_Release,failed.is_some(),cleanup.is_some(),|| {
+            let old = value.take();
+            discarded = catch_unwind(AssertUnwindSafe(move || drop(old))).err();
+            discarded.is_some()
+        });
+        let panic = match choice {
+            Answer::v_Value => return self.publish(Ok(value.unwrap())),
+            Answer::v_Cancelled => None,
+            Answer::v_PollFailure => failed,
+            Answer::v_FutureFailure => cleanup,
+            Answer::v_ValueFailure => discarded,
+        };
+        self.publish(Err(JoinError { id:self.id,panic }));
     }
 
     // An executing blocking closure cannot be interrupted. An async worker
     // observes a concurrent cancellation before publishing the next poll.
     fn cancel(&self) {
         let mut state = self.state.lock().unwrap();
-        if self.blocking && state.work.is_none() { return; }
-        let (phase,effect) = policy::rv__job_cancelled(state.phase.clone());
+        let (phase,effect) = policy::rv__job_cancelled(state.phase.clone(),self.blocking);
         state.phase=phase;
         if effect==Effect::v_Release {
             let work = state.work.take();

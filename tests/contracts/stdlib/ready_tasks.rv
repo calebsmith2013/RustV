@@ -9,7 +9,7 @@ fn release_child(_RunState state, bool done) -> _RunState {
     test.equal(_job_notified(state),unchanged);
     test.equal(_job_started(state),unchanged);
     test.equal(_job_polled(state,done),unchanged);
-    test.equal(_job_cancelled(state),unchanged);
+    test.equal(_job_cancelled(state,false),unchanged);
     let (closed,effect) = _job_released(state);
     test.equal(effect,_RunEffect::Publish);
     closed
@@ -74,7 +74,7 @@ fn ready_events(int n, bool short_trace) {
                 expected = _RunEffect::Publish;
             }
         } else {
-            action = _job_cancelled(state);
+            action = _job_cancelled(state,false);
             cancelled = true;
             if !ended && !running {
                 queued = false;
@@ -105,7 +105,7 @@ fn ready_events(int n, bool short_trace) {
     if releasing { state = release_child(state,n%2==0); }
     // Dropping the parent must release each surviving child once.
     // A polling worker owns the release even if it reports completion.
-    let (closing,release) = _job_cancelled(state);
+    let (closing,release) = _job_cancelled(state,false);
     let expected = if ended || running { _RunEffect::None } else { _RunEffect::Release };
     test.equal(release,expected);
     let (owned,finish) = _job_polled(closing,n%2==0);
@@ -114,7 +114,7 @@ fn ready_events(int n, bool short_trace) {
     test.equal(closed,_RunState::Done);
     let inert = (_RunState::Done,_RunEffect::None);
     test.equal(_job_released(closed),inert);
-    test.equal(_job_cancelled(closed),inert);
+    test.equal(_job_cancelled(closed,false),inert);
     test.equal(_job_notified(closed),inert);
     test.equal(_job_started(closed),inert);
 }
@@ -191,6 +191,35 @@ fn test_replay_turn() -> result<unit> {
                 checked = true;
             }
         }
+        ok(())
+    })
+}
+
+// Poll failure leaves no output. Every other unsuccessful finish must
+// discard its value exactly once, even when releasing the future failed.
+fn test_child_answers() -> result<unit> {
+    trials(|n| {
+        for mask in 0..16 {
+            let bits = (mask+n%16)%16;
+            let cancelled = (bits & 1)!=0;
+            let failed = (bits & 2)!=0;
+            let cleanup = (bits & 4)!=0;
+            let discard = (bits & 8)!=0;
+            let mut count = 0;
+            let answer = _job_answer(cancelled,failed,cleanup,|| { count+=1; discard });
+            let expected = if failed { _RunAnswer::PollFailure }
+                else if cleanup { _RunAnswer::FutureFailure }
+                else if !cancelled { _RunAnswer::Value }
+                else if discard { _RunAnswer::ValueFailure }
+                else { _RunAnswer::Cancelled };
+            test.equal(answer,expected);
+            test.equal(count,if !failed && (cancelled || cleanup) { 1 } else { 0 });
+        }
+        for state in [_RunState::Running,_RunState::Notified] {
+            test.equal(_job_cancelled(state,true),(state,_RunEffect::None));
+            test.equal(_job_cancelled(state,false),(_RunState::Cancelling,_RunEffect::None));
+        }
+        test.equal(_job_cancelled(_RunState::Ready,true),(_RunState::Releasing,_RunEffect::Release));
         ok(())
     })
 }

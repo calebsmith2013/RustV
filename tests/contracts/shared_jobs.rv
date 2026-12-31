@@ -241,10 +241,31 @@ impl Drop for BrokenFuture {
     fn drop(&mut self) { panic!("release failed"); }
 }
 
+struct BrokenValue;
+impl Drop for BrokenValue {
+    // Releasing this output must not replace the earlier failure.
+    fn drop(&mut self) { panic!("output failed"); }
+}
+
+struct BrokenRelease;
+impl std::future::Future for BrokenRelease {
+    type Output = BrokenValue;
+    // Finish with a value that also panics if discarded.
+    fn poll(self: std::pin::Pin<&mut Self>,&mut std::task::Context<'_> _cx) -> std::task::Poll<BrokenValue> {
+        std::task::Poll::Ready(BrokenValue)
+    }
+}
+impl Drop for BrokenRelease {
+    // A failed release prevents delivery of the ready value.
+    fn drop(&mut self) { panic!("release failed"); }
+}
+
 // A single blocking lane ensures the next job uses the affected worker.
 async fn survive_cleanup() {
     let failure = tokio::spawn(BrokenFuture).await.unwrap_err();
     assert_eq!(failure.into_panic().downcast_ref::<&str>(),Some(&"poll failed"));
+    let failure = tokio::spawn(BrokenRelease).await.err().unwrap();
+    assert_eq!(failure.into_panic().downcast_ref::<&str>(),Some(&"release failed"));
     let done = Arc::new(Notify::new());
     let signal = done.clone();
     drop(tokio::spawn(async move { Detached(signal) }));

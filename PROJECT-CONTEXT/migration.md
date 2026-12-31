@@ -77,6 +77,13 @@ resolved edges so a patched registry requirement counts the selected source.
 Keep the borrowed root on its caller's thread. `shared_dispatch.rv` alternates
 it with queued work on a current-thread host. The registry retains detached
 tasks until completion, abort or shutdown. Late wakers refer to jobs weakly.
+`core/runtime/ready_tasks.rv` selects the first failure for shared and
+standalone jobs. Catch polling, future cleanup and discarded output
+cleanup separately. Keep the pinned future outside the polling closure
+or a second panic during unwinding can abort the process. Publish only
+after cleanup. Check `make check-task-host` and `python3 tools/contracts.py
+stdlib.ready_tasks stdlib.shared_runtime stdlib.serial_dispatch --stage 2`.
+
 `_HostPool` counts both queued and active blocking jobs before a paused
 clock can advance. Cancel a refused job only after unlocking. Continue
 draining accepted calls during shutdown. Test both FIFO batches, launch
