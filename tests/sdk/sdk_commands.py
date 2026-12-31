@@ -47,10 +47,23 @@ with tempfile.TemporaryDirectory(prefix="RustV SDK ") as tmp:
     run("docs", "--print", fail="RUSTV_DOCS")
     detached = work / driver.name
     shutil.copy2(driver, detached)
+    for words in (("--full",), ("--quick", "--quick"), ("--quick", "extra")):
+        run("doctor", *words, cmd=detached, fail="usage: rustv doctor [--quick]")
     run("doctor", "--quick", cmd=detached, fail="SDK checks failed")
     assert "compile, link and run" in run("doctor")
     quick = run("doctor", "--quick")
     assert "compile, link and run" not in quick
+    assert "matching manual missing" in quick and "RustV.toml reader" in quick, quick
+    index.write_text("offline")
+    (site / "compiled").mkdir()
+    manifest = site / "compiled/playground.json"
+    for value, matches in [(f'{{"version":"{version}"}}', True), ('{"version":false}', False),
+                           ('{"version":"old"}', False), ('{', False)]:
+        manifest.write_text(value)
+        line = run("doctor", "--quick")
+        assert ("offline manual and browser player" in line) == matches, line
+        assert ("matching manual missing" in line) != matches, line
+    index.unlink()
     if "Lantern core." in quick:
         for suffix in ("rmeta", "rlib"):
             name = "librustv_visual_check." + suffix

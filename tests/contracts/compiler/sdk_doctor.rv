@@ -10,7 +10,7 @@ fn test_doctor_inventory() -> result<unit> {
         let mut seen = list<(bool,text)>();
         let mut messages = list<text>();
         let runtime = if host { "host-toolchain\r\n" } else { "host-toolchain-extras\r\n" };
-        let profile = doctor_inventory(2,portable,|i| if i==0 { "first" } else { "" },
+        let profile = doctor_inventory(2,portable,"first",|i| if i==0 { "first" } else { "" },
             |_,path| if path=="lantern-engine/librustv_visual.rlib" { engine }
                      else { path!="librustv_modules.rlib" },
             |i| if i==0 { "prebuilt-runtime\r\nheadless\r\n"+runtime } else { "headless \n" },
@@ -19,6 +19,8 @@ fn test_doctor_inventory() -> result<unit> {
             } else { ok(()) },
             |good,label| { push(seen,(good,label)); },|line| { push(messages,line); });
         test.equal((profile.prebuilt,profile.headless),(!host,portable));
+        test.equal(profile.identity,"prebuilt-runtime\r\nheadless\r\n"+runtime);
+        test.equal(profile.local,some(0));
         test.equal(messages[0],"target: first");
         test.equal(seen[2],(false,"librustv_modules.rlib"));
         if portable {
@@ -92,6 +94,74 @@ fn test_doctor_components() -> result<unit> {
         test.equal(missing[2],"optional  Add native and compiled web targets with rustv sdk add lantern");
         test.equal(missing[3],"optional  Compile text programs for the web with rustv sdk add console");
         test.equal(missing[4],"optional  Add the HTTP client with rustv sdk add http");
+        ok(())
+    })
+}
+
+fn test_doctor_trial() -> result<unit> {
+    trials(|n| {
+        let usage = "usage: rustv doctor [--quick]";
+        test.equal(doctor_quick(0,""),ok(false));
+        test.equal(doctor_quick(1,"--quick"),ok(true));
+        test.equal(doctor_quick(1,""),err::<bool>(usage));
+        test.equal(doctor_quick(n%12+2,"--quick"),err::<bool>(usage));
+        test.equal(_doctor_mark(true,"x",|good,line| {
+            test.expect(good && line=="ok  x","success output");
+        }),0);
+        test.equal(_doctor_mark(false,"x",|good,line| {
+            test.expect(!good && line=="missing or incompatible  x","error output");
+        }),1);
+        let linked = n%2==0;
+        let cross = doctor_trial(none(),|source,pack| {
+            test.expect(text_contains(source,"ascii_lower") && is_none(pack),"cross target");
+            ok((linked,none()))
+        })?;
+        test.equal(cross,(linked,"compile and link all targets (no host target)"));
+        for output in [some("rustv\n"),some("rustv\r\n"),some("RUSTV\n"),none()] {
+            let run = doctor_trial(some(n),|_,pack| {
+                test.equal(pack,some(n));
+                ok((linked,output))
+            })?;
+            test.equal(run,(linked && output==some("rustv\n"),"compile, link and run a program"));
+        }
+        test.equal(doctor_trial(some(n),|_,_| err("failed to start")),err::<(bool,text)>("failed to start"));
+        ok(())
+    })
+}
+
+fn test_doctor_review() -> result<unit> {
+    trials(|n| {
+        let quick = n%2==0;
+        let portable = n/2%2==0;
+        let docs = n/4%3;
+        let mut builds = 0;
+        let settings = DoctorSettings(quick,portable,"native","dev",".exe");
+        let status = doctor_review(settings,2,|i| if i==0 { "other" } else { "native" },
+            |i,name| i!=0 || name!="sdk.version",|_| "",|_,_| ok(()),
+            |name| name=="rustv-import.exe",|| false,|| false,|| true,|_| none(),
+            || {
+                if docs==0 { return none(); }
+                let mut fields = map<text,DriverValue>();
+                if docs==1 { put(fields,"version",DriverValue::Text("dev")); }
+                some(DriverValue::Object(fields))
+            },|_,_| false,
+            |_,index| {
+                builds+=1;
+                test.equal(index,if portable { some(1) } else { some(0) });
+                ok((true,some("rustv\n")))
+            },
+            |good,line| {
+                if !good { test.equal(line,"missing or incompatible  sdk.version"); }
+                if text_contains(line,"manual") { test.equal(text_contains(line,"offline"),docs==1); }
+            });
+        test.equal(builds,if quick { 0 } else { 1 });
+        test.equal(status,err::<unit>("1 SDK checks failed. Reinstall the matching SDK or rebuild with make compiler."));
+        let no_host = doctor_review(DoctorSettings(false,true,"other","",""),1,
+            |_| "remote",|_,_| true,|_| "",|_,_| ok(()),|_| true,
+            || false,|| false,|| false,|_| none(),|| none(),|_,_| false,
+            |_,index| { test.expect(is_none(index),"no host target"); ok((true,none())) },
+            |good,_| { test.expect(good,"all checks succeeded"); });
+        test.equal(no_host,ok(()));
         ok(())
     })
 }

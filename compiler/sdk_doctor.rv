@@ -3,23 +3,27 @@
 // to a pack or to the SDK. The host retains its own path representation.
 use std text as utf8;
 
-struct DoctorProfile(bool prebuilt, bool headless);
+struct DoctorProfile(bool prebuilt, bool headless, text identity, option<int> local);
 
 // A single prebuilt target can require the bundled compiler. A single
 // headless target disables the general notice about native windows.
-fn doctor_inventory(int count, bool portable, fn(int) -> text target,
+fn doctor_inventory(int count, bool portable, text host, fn(int) -> text target,
                     fn(int,text) -> bool file, fn(int) -> text manifest,
                     fn(int,text) -> result<unit> verify,
                     mut fn(bool,text) -> unit check, mut fn(text) -> unit show) -> DoctorProfile {
     let mut prebuilt = false;
     let mut headless = false;
+    let mut first = "";
+    let mut local = none::<int>();
     for index in 0..count {
         let name = target(index);
+        if is_none(local) && (name==host || !portable) { local=some(index); }
         if name!="" { show("target: "+name); }
         for path in ["sdk.version","librustv_std.rlib","librustv_modules.rlib"] {
             check(file(index,path),path);
         }
         let identity = manifest(index);
+        if index==0 { first=identity; }
         if portable && list_contains(utf8.lines(identity),"headless") {
             headless = true;
             show("headless  QR, raster, SDL and Lantern omitted");
@@ -41,7 +45,7 @@ fn doctor_inventory(int count, bool portable, fn(int) -> text target,
             }
         }
     }
-    DoctorProfile(prebuilt,headless)
+    DoctorProfile(prebuilt,headless,first,local)
 }
 
 // Require an exact compiler version. Cargo may be omitted only from a
@@ -98,4 +102,68 @@ fn doctor_components(bool manual, bool headless, fn(text,text) -> bool library,
     } else if file("components/http.sha256") {
         show("optional  Add the HTTP client with rustv sdk add http");
     }
+}
+
+// Reject extra words and paths that cannot be represented by a known flag.
+fn doctor_quick(int count, text first) -> result<bool> {
+    if count==0 { return ok(false); }
+    if count==1 && first=="--quick" { return ok(true); }
+    err("usage: rustv doctor [--quick]")
+}
+
+// Keep notices and successful checks on stdout, failures on stderr.
+fn _doctor_mark(bool good, text label, fn(bool,text) -> unit write) -> int {
+    if good {
+        write(true,"ok  "+label);
+        return 0;
+    }
+    write(false,"missing or incompatible  "+label);
+    1
+}
+
+// Compile all packs even when this machine cannot run their executables.
+// A host build has to run and produce the exact sample output.
+fn doctor_trial(option<int> local, mut fn(text,option<int>) -> result<(bool,option<text>)> build)
+        -> result<(bool,text)> {
+    let source = "use std text;\nfn main() { print(text.ascii_lower(\"RustV\")); }\n";
+    let (linked,output) = build(source,local)?;
+    if is_none(local) {
+        return ok((linked,"compile and link all targets (no host target)"));
+    }
+    ok((linked && output==some("rustv\n"),"compile, link and run a program"))
+}
+
+struct DoctorSettings(bool quick, bool portable, text host, text version, text suffix);
+
+// Keep the inventory, tool checks, optional components and sample in
+// report order. The host retains the SDK paths and temporary directory.
+fn doctor_review(DoctorSettings settings, int count, fn(int) -> text target,
+                 fn(int,text) -> bool file, fn(int) -> text manifest,
+                 fn(int,text) -> result<unit> verify, fn(text) -> bool installed,
+                 fn() -> bool bundled, fn() -> bool cargo, fn() -> bool backend,
+                 fn(text) -> option<text> version, fn() -> option<DriverValue> manual,
+                 fn(text,text) -> bool library, mut fn(text,option<int>) -> result<(bool,option<text>)> build,
+                 fn(bool,text) -> unit write) -> result<unit> {
+    let mut problems = 0;
+    let profile = doctor_inventory(count,settings.portable,settings.host,target,file,manifest,verify,
+        |good,label| { problems += _doctor_mark(good,label,write); },
+        |message| { write(true,message); });
+    problems += _doctor_mark(installed("rustv-import"+settings.suffix),"RustV.toml reader",write);
+    doctor_toolchain(profile.identity,bundled(),profile.prebuilt,cargo,backend,version,
+        |good,label| { problems += _doctor_mark(good,label,write); },
+        |message| { write(true,message); });
+    let matching = if let some(data) = manual() {
+        if let ok(value) = driver_field(data,"version") {
+            driver_string(value)==ok(settings.version)
+        } else { false }
+    } else { false };
+    doctor_components(matching,profile.headless,library,installed,|message| { write(true,message); });
+    if !settings.quick {
+        let (good,label) = doctor_trial(profile.local,build)?;
+        problems += _doctor_mark(good,label,write);
+    }
+    if problems>0 {
+        return err(int_text(problems)+" SDK checks failed. Reinstall the matching SDK or rebuild with make compiler.");
+    }
+    ok(())
 }

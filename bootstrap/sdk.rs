@@ -165,6 +165,10 @@ pub(super) fn docs(args: &[OsString]) -> Result<()> {
 }
 
 pub(super) fn doctor(args: &[OsString]) -> Result<()> {
+    #[cfg(rv_scanner)]
+    let quick = super::scanner::rv_doctor_quick(args.len() as u64,
+        args.first().and_then(|a| a.to_str()).unwrap_or_default().to_owned())?;
+    #[cfg(not(rv_scanner))]
     let quick = match args {
         [] => false,
         [arg] if arg == "--quick" => true,
@@ -173,13 +177,60 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
     let driver = driver_path()?;
     let kit = driver.parent().ok_or("cannot find the SDK")?;
     let version = include_str!("../VERSION").trim();
-    let suffix = env::consts::EXE_SUFFIX;
     println!(
         "RustV {version} on {} {}\nSDK {}",
         env::consts::OS,
         env::consts::ARCH,
         kit.display()
     );
+    #[cfg(portable_sdk)]
+    let packs = super::targets::installed(kit).map_err(|e| format!("SDK checks failed. {e}"))?;
+    #[cfg(not(portable_sdk))]
+    let packs = vec![(String::new(), kit.to_owned())];
+    let tools = kit.join("toolchain/rust/bin");
+    #[cfg(rv_scanner)]
+    {
+        use super::scanner::{rv_DoctorSettings, rv_doctor_review};
+        let manual = site(&driver);
+        let suffix = env::consts::EXE_SUFFIX;
+        let settings = rv_DoctorSettings(quick, cfg!(portable_sdk),
+            option_env!("RUSTV_PORTABLE_HOST").unwrap_or_default().into(),
+            version.into(), suffix.into());
+        rv_doctor_review(
+            settings, packs.len() as u64,
+            |i| packs[i as usize].0.clone(),
+            |i, file| packs[i as usize].1.join(file).is_file(),
+            |i| fs::read_to_string(packs[i as usize].1.join("sdk.version")).unwrap_or_default(),
+            #[cfg(portable_sdk)]
+            |i, manifest| {
+                let (target, root) = &packs[i as usize];
+                super::platform_runtime::verify(root, target, &manifest)
+            },
+            #[cfg(not(portable_sdk))]
+            |_, _| unreachable!(),
+            |file| kit.join(file).is_file(),
+            || tools.is_dir(),
+            || tools.join(format!("cargo{suffix}")).exists(),
+            || kit.join("backend").is_dir(),
+            |tool| tool_version(&tools, &tool),
+            || {
+                if !manual.join("index.html").is_file() { return None; }
+                let raw = fs::read(manual.join("compiled/playground.json")).ok()?;
+                json::parse(&raw).ok()
+            },
+            |component, file| super::lantern_target(kit, &component).join(file).is_file(),
+            |source, local| doctor_build(&driver, &packs, &source, local),
+            |good, line| if good { println!("  {line}"); } else { eprintln!("  {line}"); },
+        )
+    }
+    #[cfg(not(rv_scanner))]
+    doctor_seed(&driver, kit, &tools, &packs, version, quick)
+}
+
+#[cfg(not(rv_scanner))]
+fn doctor_seed(driver: &Path, kit: &Path, tools: &Path, packs: &[(String, PathBuf)],
+               version: &str, quick: bool) -> Result<()> {
+    let suffix = env::consts::EXE_SUFFIX;
     let mut problems = 0;
     let mut check = |ok: bool, name: &str| {
         if ok {
@@ -189,33 +240,10 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
             problems += 1;
         }
     };
-    #[cfg(portable_sdk)]
-    let packs = super::targets::installed(kit).map_err(|e| format!("SDK checks failed. {e}"))?;
-    #[cfg(not(portable_sdk))]
-    let packs = vec![(String::new(), kit.to_owned())];
-    #[cfg(rv_scanner)]
-    let profile = super::scanner::rv_doctor_inventory(
-        packs.len() as u64, cfg!(portable_sdk),
-        |i| packs[i as usize].0.clone(),
-        |i, file| packs[i as usize].1.join(file).is_file(),
-        |i| fs::read_to_string(packs[i as usize].1.join("sdk.version")).unwrap_or_default(),
-        #[cfg(portable_sdk)]
-        |i, manifest| {
-            let (target, root) = &packs[i as usize];
-            super::platform_runtime::verify(root, target, &manifest)
-        },
-        #[cfg(not(portable_sdk))]
-        |_, _| unreachable!(),
-        |ok, name| check(ok, &name),
-        |notice| println!("  {notice}"),
-    );
-    #[cfg(rv_scanner)]
-    let (prebuilt, headless) = (profile.p_prebuilt, profile.p_headless);
-    #[cfg(not(rv_scanner))]
     let (prebuilt, headless) = {
         let mut prebuilt = false;
         let mut headless = false;
-        for (target, root) in &packs {
+        for (target, root) in packs {
             if !target.is_empty() {
                 println!("  target: {target}");
             }
@@ -251,23 +279,7 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
         kit.join(format!("rustv-import{suffix}")).is_file(),
         "RustV.toml reader",
     );
-    let tools = kit.join("toolchain/rust/bin");
     let identity = fs::read_to_string(packs[0].1.join("sdk.version")).unwrap_or_default();
-    #[cfg(rv_scanner)]
-    super::scanner::rv_doctor_toolchain(
-        identity, tools.is_dir(), prebuilt,
-        || tools.join(format!("cargo{suffix}")).exists(),
-        || kit.join("backend").is_dir(),
-        |tool| Command::new(tools.join(format!("{tool}{suffix}")))
-            .arg("--version")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()),
-        |ok, name| check(ok, &name),
-        |notice| println!("  {notice}"),
-    );
-    #[cfg(not(rv_scanner))]
     {
         if let Some(host) = identity.lines().find(|s| s.starts_with("host: ")) {
             println!("  {host}");
@@ -278,13 +290,7 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
                     println!("  optional  Cargo omitted from the prebuilt runtime kit");
                     continue;
                 }
-                let version = Command::new(tools.join(format!("{tool}{suffix}")))
-                    .arg("--version")
-                    .output();
-                let value = version
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+                let value = tool_version(&tools, tool);
                 let good = value.as_ref().is_some_and(|s| {
                     s.starts_with(tool)
                         && (tool != "rustc" || identity.lines().next() == Some(s.as_str()))
@@ -300,19 +306,11 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
             println!("  using the host Rust toolchain");
         }
     }
-    let manual = site(&driver);
+    let manual = site(driver);
     let matching = fs::read(manual.join("compiled/playground.json"))
         .ok()
         .and_then(|raw| json::parse(&raw).ok())
         .is_some_and(|m| m.field("version").and_then(|s| s.text()).ok() == Some(version));
-    #[cfg(rv_scanner)]
-    super::scanner::rv_doctor_components(
-        matching && manual.join("index.html").is_file(), headless,
-        |component, file| super::lantern_target(kit, &component).join(file).is_file(),
-        |file| kit.join(file).is_file(),
-        |notice| println!("  {notice}"),
-    );
-    #[cfg(not(rv_scanner))]
     {
         if matching && manual.join("index.html").is_file() {
             println!("  ok  offline manual and browser player");
@@ -343,58 +341,60 @@ pub(super) fn doctor(args: &[OsString]) -> Result<()> {
         }
     }
     if !quick {
-        let scratch = launch::Work::new(&env::temp_dir())?;
-        let file = scratch.0.join("doctor.rv");
-        fs::write(
-            &file,
-            "use std text;\nfn main() { print(text.ascii_lower(\"RustV\")); }\n",
-        )
-        .map_err(|e| e.to_string())?;
-        let mut build = Command::new(&driver);
-        build
-            .current_dir(&scratch.0)
-            .arg("build")
-            .env_remove("RUSTV_TARGET_DIR");
         #[cfg(portable_sdk)]
-        let app = {
-            let out = scratch.0.join("output");
-            build
-                .args(["--all-targets", "--out-dir"])
-                .arg(&out)
-                .arg(&file)
-                .args(["-o", "doctor"]);
-            packs
-                .iter()
-                .find(|(target, _)| target == env!("RUSTV_PORTABLE_HOST"))
-                .map(|(target, _)| out.join(target).join(format!("doctor{suffix}")))
-        };
+        let local = packs.iter().position(|(target, _)| target == env!("RUSTV_PORTABLE_HOST")).map(|i| i as u64);
         #[cfg(not(portable_sdk))]
-        let app = {
-            let path = scratch.0.join(format!("doctor{suffix}"));
-            build.arg(&file).arg("-o").arg(&path);
-            Some(path)
-        };
-        let status = build
-            .status()
-            .map_err(|e| format!("cannot run the compiler: {e}"))?;
-        if let Some(app) = app {
-            check(
-                status.success()
-                    && Command::new(&app)
-                        .current_dir(&scratch.0)
-                        .output()
-                        .is_ok_and(|o| o.status.success() && o.stdout == b"rustv\n"),
-                "compile, link and run a program",
-            );
+        let local = Some(0);
+        let (linked, output) = doctor_build(driver, packs,
+            "use std text;\nfn main() { print(text.ascii_lower(\"RustV\")); }\n", local)?;
+        if local.is_some() {
+            check(linked && output.as_deref() == Some("rustv\n"), "compile, link and run a program");
         } else {
-            check(
-                status.success(),
-                "compile and link all targets (no host target)",
-            );
+            check(linked, "compile and link all targets (no host target)");
         }
     }
     if problems > 0 {
         return Err(format!("{problems} SDK checks failed. Reinstall the matching SDK or rebuild with make compiler."));
     }
     Ok(())
+}
+
+fn tool_version(tools: &Path, tool: &str) -> Option<String> {
+    Command::new(tools.join(format!("{tool}{}", env::consts::EXE_SUFFIX)))
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+}
+
+// Keep native paths opaque. Return stdout only for a successful executable.
+fn doctor_build(driver: &Path, packs: &[(String, PathBuf)], source: &str, local: Option<u64>)
+        -> Result<(bool, Option<String>)> {
+    let suffix = env::consts::EXE_SUFFIX;
+    let scratch = launch::Work::new(&env::temp_dir())?;
+    let file = scratch.0.join("doctor.rv");
+    fs::write(&file, source).map_err(|e| e.to_string())?;
+    let mut build = Command::new(driver);
+    build.current_dir(&scratch.0).arg("build").env_remove("RUSTV_TARGET_DIR");
+    #[cfg(portable_sdk)]
+    let app = {
+        let out = scratch.0.join("output");
+        build.args(["--all-targets", "--out-dir"]).arg(&out).arg(&file).args(["-o", "doctor"]);
+        local.map(|i| out.join(&packs[i as usize].0).join(format!("doctor{suffix}")))
+    };
+    #[cfg(not(portable_sdk))]
+    let app = {
+        let _ = (packs, local);
+        let path = scratch.0.join(format!("doctor{suffix}"));
+        build.arg(&file).arg("-o").arg(&path);
+        Some(path)
+    };
+    let linked = build.status().map_err(|e| format!("cannot run the compiler: {e}"))?.success();
+    let output = app.filter(|_| linked).and_then(|app| {
+        let run = Command::new(app).current_dir(&scratch.0).output().ok()?;
+        if !run.status.success() { return None; }
+        String::from_utf8(run.stdout).ok()
+    });
+    Ok((linked, output))
 }
