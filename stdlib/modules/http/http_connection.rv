@@ -188,7 +188,9 @@ pub(super) struct Incoming {
     Pool pool,
     Peer peer,
     option<Connection> socket,
-    codec::Receiver parser,
+    // Keep the same allocation across reads, including cancellation
+    // and retries of an incomplete body fragment.
+    Box<codec::Receiver> parser,
     Arc<[u8]> pending,
     list<u8> block,
 }
@@ -240,7 +242,7 @@ struct Headers {
     option<codec::Receiver> partial,
 }
 
-type Decoded = (codec::Receiver, codec::ResponseHead, Arc<[u8]>, option<int>);
+type Decoded = (Box<codec::Receiver>, codec::ResponseHead, Arc<[u8]>, option<int>);
 
 impl RvAction<(Arc<[u8]>,), result<option<Decoded>, text>> for Headers {
     // Continue decoding response headers with the previously saved parser state.
@@ -251,7 +253,7 @@ impl RvAction<(Arc<[u8]>,), result<option<Decoded>, text>> for Headers {
         };
         let (parser, rest, length) = await_rust(codec::rv__client_head(parser, data))?;
         if let some(head) = parser.p_head.clone() {
-            return ok(some((parser, head, rest, length)));
+            return ok(some((Box::new(parser), head, rest, length)));
         }
         self.partial = some(parser);
         ok(none())
@@ -282,9 +284,9 @@ impl Incoming {
         let mut transport = Transport {
             peer: &peer, wire: &wire, socket, block: list![0; 16 * 1024],
         };
-        let headers = Headers { method: wire.p_method.clone(), partial: none() };
+        let mut headers = Headers { method: wire.p_method.clone(), partial: none() };
         let (parser, head, pending, length) = await_rust(rv__initial_response(
-            wire.p_method.clone(), is_empty(wire.p_body), pooled, &mut transport, headers,
+            wire.p_method.clone(), is_empty(wire.p_body), pooled, &mut transport, &mut headers,
         ))?;
         let Transport { socket, block, .. } = transport;
         let mut response = Self { head, length, pool, peer, socket, parser, pending, block };
@@ -332,14 +334,14 @@ impl RvAction<(BodyStep,), result<BodyState, text>> for Incoming {
             BodyStep::v_Decode => {
                 // Retain both inputs if the caller drops the future while
                 // decoding. Replace the checkpoint only on success.
-                let next = await_rust(codec::rv__client_body(self.parser.clone(), self.pending.clone()))?;
-                self.parser = next.p_state;
+                let next = await_rust(codec::rv__client_body(self.parser.as_ref().clone(), self.pending.clone()))?;
+                *self.parser = next.p_state;
                 self.pending = next.p_rest;
                 self.finish();
                 some(next.p_data)
             }
             BodyStep::v_Finish => {
-                self.parser = await_rust(codec::rv_end_response(self.parser.clone()))?;
+                *self.parser = await_rust(codec::rv_end_response(self.parser.as_ref().clone()))?;
                 self.finish();
                 none()
             }
@@ -356,6 +358,14 @@ impl RvAction<(BodyStep,), result<BodyState, text>> for Incoming {
 mod tests {
     use super::*;
     use crate::socket_pair::{duplex, TestRead, TestWrite};
+
+    // A decoded response travels through the retry and deadline futures.
+    // Their result slots must not contain an inline parser or read block.
+    #[test]
+    fn response_handoff_keeps_decoder_storage_out_of_the_result() {
+        use std::mem::size_of;
+        assert!(size_of::<Decoded>() < size_of::<codec::Receiver>());
+    }
 
     // Check that resuming a read preserves the first part of a chunk header.
     #[test]

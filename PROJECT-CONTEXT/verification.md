@@ -5351,6 +5351,8 @@ after `make compiler build/rustv2`. The fixture limits server workers to
 `stdlib.http_fetch` contracts cover nested waits and pooled reads across
 16 KiB boundaries. Native tests in `tests/programs/runtime/tasks/task_jobs.rv`
 and `stdlib/modules/http/http_client.rv` bound pending future sizes.
+The `http_connection.rv` tests check the decoder handoff size and resume
+a cancelled read in the middle of a chunk header.
 
 Run `python3 tools/contracts.py stdlib.http_listener stdlib.http --stage 2 --cases 256 --seed 834150`.
 Use `tests/contracts/stdlib/http_listener.rv` to drive the buffered decoder

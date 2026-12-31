@@ -37,12 +37,9 @@ fn receiver(text method, int max_body) -> result<Receiver> {
 // Public fields on a mutable value can be assigned individually. Check
 // the counts and flags against the previous read before trusting any of
 // them. A checkpoint takes constant space even for one-byte fragments.
-fn _checkpoint(mut Receiver s, bool check) -> result<Receiver> {
-    let progress = _Progress(s.received,list_len(s.interim),list_len(s.trailers),
-        is_some(s.head),s.complete,s.switched,s.reusable);
-    if check && s.progress!=progress { return err("modified response progress"); }
-    s.progress = progress;
-    ok(s)
+fn _progress(Receiver s) -> _Progress {
+    _Progress(s.received,list_len(s.interim),list_len(s.trailers),
+        is_some(s.head),s.complete,s.switched,s.reusable)
 }
 
 // Return all matching values in wire order.
@@ -112,25 +109,16 @@ fn _declared(list<text> fields) -> result<option<text>> {
     ok(chosen)
 }
 
-// Mark response decoding complete and record whether the connection can be reused.
-fn _response_done(mut Receiver s) -> Receiver {
-    s.phase = _Reading::Done;
-    s.complete = true;
-    s.reusable = s.keep && !s.switched;
-    s
-}
+// Decide the body framing before changing the decoder. Only the active
+// head and the remaining limits are needed while validating its fields.
+copy struct _Framing(_Reading phase, bool keep, bool switched, int limit, int pending);
 
 // HTTP/1.1 message body length rules, in precedence order. A tunnel
 // takes ownership of every following octet, even in the same read.
-fn _body_rule(mut Receiver s) -> result<Receiver> {
-    let head = s.current;
-    s.current = _blank_status();
+fn _body_rule(ResponseHead head, text method, mut int limit, int interim) -> result<_Framing> {
     let code = head.status;
-    let connect = s.method == "CONNECT" && code>=200 && code<300;
-    if connect {
-        s.head = some(head);
-        s.switched = true;
-        return ok(_response_done(s));
+    if method=="CONNECT" && code>=200 && code<300 {
+        return ok(_Framing(_Reading::Done,true,true,limit,0));
     }
     let codings = response_headers(head,"transfer-encoding");
     let declared = _declared(response_headers(head,"content-length"))?;
@@ -140,47 +128,37 @@ fn _body_rule(mut Receiver s) -> result<Receiver> {
         return err("length prohibited for this status");
     }
     let words = _connection_words(head)?;
-    if set_contains(words,"close") { s.keep = false; }
+    let open = !set_contains(words,"close");
     if code<200 && code!=101 {
-        if list_len(s.interim)==16 { return err("too many interim responses"); }
-        push(s.interim,head);
-        s.phase = _Reading::Status;
-        return ok(s);
+        if interim==16 { return err("too many interim responses"); }
+        return ok(_Framing(_Reading::Status,open,false,limit,0));
     }
-    s.head = some(head);
     if code==101 {
         let upgrade = option_unwrap_or(response_header(head,"upgrade"),"");
         if head.version!="HTTP/1.1" || !set_contains(words,"upgrade") || upgrade=="" {
             return err("invalid protocol switch");
         }
-        s.switched = true;
-        return ok(_response_done(s));
+        return ok(_Framing(_Reading::Done,open,true,limit,0));
     }
-    s.keep = s.keep && head.version=="HTTP/1.1";
-    s.overhead = 0;
+    let keep = open && head.version=="HTTP/1.1";
     if transfer && head.version=="HTTP/1.0" { return err("HTTP/1.0 transfer coding"); }
-    if s.method=="HEAD" || code==204 || code==304 {
-        return ok(_response_done(s));
+    if method=="HEAD" || code==204 || code==304 {
+        return ok(_Framing(_Reading::Done,keep,false,limit,0));
     }
-    if code==205 { s.limit = 0; }
+    if code==205 { limit = 0; }
     if transfer {
         if list_len(codings)!=1 || text.ascii_lower(codings[0])!="chunked" {
             return err("unsupported response transfer coding");
         }
-        s.phase = _Reading::Size;
-        return ok(s);
+        return ok(_Framing(_Reading::Size,keep,false,limit,0));
     }
     if let some(digits) = declared {
         let ok(size) = parse_int(digits) else { return err("response length overflow"); };
-        if size>s.limit { return err("response body exceeds limit"); }
-        if size==0 { return ok(_response_done(s)); }
-        s.pending = size;
-        s.phase = _Reading::Fixed;
-    } else {
-        s.keep = false;
-        s.phase = _Reading::Close;
+        if size>limit { return err("response body exceeds limit"); }
+        let phase = if size==0 { _Reading::Done } else { _Reading::Fixed };
+        return ok(_Framing(phase,keep,false,limit,size));
     }
-    ok(s)
+    ok(_Framing(_Reading::Close,false,false,limit,0))
 }
 
 // A network peer can send opaque bytes in field values. Keep the slot
@@ -224,57 +202,45 @@ fn _client_body(Receiver state, bytes data) -> result<Received> {
     _receive(state,data,true,false)
 }
 
-// Interpret a completed line according to the response decoder phase.
-fn _response_line(mut Receiver s, bool client) -> result<Receiver> {
-    let raw = _collect(s.line);
-    if client && s.phase==_Reading::Fields && buf.len(raw)!=0 {
-        if list_len(s.current.fields)>=100 { return err("too many response fields"); }
-        push(s.current.fields,_client_field(raw)?);
-        s.line = _empty();
-        s.cr = false;
-        return ok(s);
+// Parse one non-framing line without passing the whole receiver through
+// every status, field and chunk-size check.
+eq enum _ResponseLine { Status(ResponseHead), Field(text,text), Size(int), Break, Trailer(text,text), End }
+
+// Keep opaque client header values separate from strict public parsing.
+fn _response_line(_Reading phase, bytes raw, bool client, int fields, int trailers, int budget)
+    -> result<_ResponseLine> {
+    if client && phase==_Reading::Fields {
+        if fields>=100 { return err("too many response fields"); }
+        let (name,value) = _client_field(raw)?;
+        return ok(_ResponseLine::Field(name,value));
     }
     let line = encoding.text(raw)?;
-    s.line = _empty();
-    s.cr = false;
-    if s.phase==_Reading::Status {
-        s.current = _status_line(line)?;
-        s.phase = _Reading::Fields;
-    } else if s.phase==_Reading::Fields {
-        if line=="" { return _body_rule(s); }
-        if list_len(s.current.fields)>=100 { return err("too many response fields"); }
-        let ok(pair) = _field(line) else { return err("invalid response field"); };
-        push(s.current.fields,pair);
-    } else if s.phase==_Reading::Size {
-        let ok(size) = _chunk_size(line,s.limit-s.received) else {
+    if phase==_Reading::Status {
+        return ok(_ResponseLine::Status(_status_line(line)?));
+    }
+    if phase==_Reading::Fields {
+        if fields>=100 { return err("too many response fields"); }
+        let ok((name,value)) = _field(line) else { return err("invalid response field"); };
+        return ok(_ResponseLine::Field(name,value));
+    }
+    if phase==_Reading::Size {
+        let ok(size) = _chunk_size(line,budget) else {
             return err("invalid or excessive response chunk");
         };
-        s.pending = size;
-        if size==0 {
-            s.phase = _Reading::Trailers;
-            s.overhead = 0;
-        } else {
-            // A long-lived stream already has a deadline and a payload
-            // limit. Charge framing per chunk so a live feed can continue.
-            if client {
-                s.overhead = 0;
-            } else {
-                if s.chunks==65536 { return err("too many response chunks"); }
-                s.chunks += 1;
-            }
-            s.phase = _Reading::Payload;
-        }
-    } else if s.phase==_Reading::Break {
+        return ok(_ResponseLine::Size(size));
+    }
+    if phase==_Reading::Break {
         if line!="" { return err("missing response chunk terminator"); }
-        s.phase = _Reading::Size;
-    } else if s.phase==_Reading::Trailers {
-        if line=="" { return ok(_response_done(s)); }
-        if list_len(s.trailers)>=32 { return err("too many response trailers"); }
+        return ok(_ResponseLine::Break);
+    }
+    if phase==_Reading::Trailers {
+        if line=="" { return ok(_ResponseLine::End); }
+        if trailers>=32 { return err("too many response trailers"); }
         let ok((name,value)) = _field(line) else { return err("invalid response trailer"); };
         if !_informational(name) { return err("unsupported response trailer"); }
-        push(s.trailers,(name,value));
-    } else { return err("invalid response state"); }
-    ok(s)
+        return ok(_ResponseLine::Trailer(name,value));
+    }
+    err("invalid response state")
 }
 
 // Decode the next fragment of an HTTP response and carry the returned state into the next call.
@@ -284,11 +250,11 @@ fn receive(Receiver state, bytes data) -> result<Received> {
 
 // Advance the response state through a fragment and retain bytes belonging to the next message.
 fn _receive(mut Receiver state, bytes data, bool client, bool headers_only) -> result<Received> {
-    state = _checkpoint(state,true)?;
+    if state.progress!=_progress(state) { return err("modified response progress"); }
     let n = buf.len(data);
     let mut pos = 0;
     let mut out = _empty();
-    while pos<n && !state.complete {
+    while pos<n && state.phase!=_Reading::Done {
         if state.phase==_Reading::Close {
             if n-pos > state.limit-state.received { return err("response body exceeds limit"); }
             state.received += n-pos;
@@ -303,7 +269,7 @@ fn _receive(mut Receiver state, bytes data, bool client, bool headers_only) -> r
             state.received += count;
             state.pending -= count;
             if state.pending==0 {
-                if state.phase==_Reading::Fixed { state = _response_done(state); }
+                if state.phase==_Reading::Fixed { state.phase = _Reading::Done; }
                 else { state.phase = _Reading::Break; }
             }
             continue;
@@ -319,21 +285,78 @@ fn _receive(mut Receiver state, bytes data, bool client, bool headers_only) -> r
         state.overhead += pos-first;
         if state.overhead>_metadata_limit(chunk) { return err("response metadata exceeds limit"); }
         if done {
-            state = _response_line(state,client)?;
+            if state.phase==_Reading::Fields && state.line.size==0 {
+                let head = state.current;
+                let rule = _body_rule(head,state.method,state.limit,list_len(state.interim))?;
+                state.current = _blank_status();
+                state.line = _empty();
+                state.cr = false;
+                state.phase = rule.phase;
+                state.keep = state.keep && rule.keep;
+                if rule.phase==_Reading::Status {
+                    push(state.interim,head);
+                } else {
+                    state.head = some(head);
+                    state.limit = rule.limit;
+                    state.pending = rule.pending;
+                    state.switched = rule.switched;
+                    if !rule.switched { state.overhead = 0; }
+                }
+            } else {
+                let entry = _response_line(state.phase,_collect(state.line),client,
+                    list_len(state.current.fields),list_len(state.trailers),state.limit-state.received)?;
+                state.line = _empty();
+                state.cr = false;
+                match entry {
+                    _ResponseLine::Status(status) {
+                        state.current = status;
+                        state.phase = _Reading::Fields;
+                    }
+                    _ResponseLine::Field(name,value) { push(state.current.fields,(name,value)); }
+                    _ResponseLine::Size(size) {
+                        state.pending = size;
+                        if size==0 {
+                            state.phase = _Reading::Trailers;
+                            state.overhead = 0;
+                        } else {
+                            // A live client stream has its own deadline and payload
+                            // limit. Charge its framing overhead per chunk.
+                            if client { state.overhead = 0; }
+                            else {
+                                if state.chunks==65536 { return err("too many response chunks"); }
+                                state.chunks += 1;
+                            }
+                            state.phase = _Reading::Payload;
+                        }
+                    }
+                    _ResponseLine::Break { state.phase = _Reading::Size; }
+                    _ResponseLine::Trailer(name,value) { push(state.trailers,(name,value)); }
+                    _ResponseLine::End { state.phase = _Reading::Done; }
+                }
+            }
             if headers_only && is_some(state.head) { break; }
         }
     }
-    ok(Received(_checkpoint(state,false)?,_collect(out),data[pos..]))
+    if state.phase==_Reading::Done && !state.complete {
+        state.complete = true;
+        state.reusable = state.keep && !state.switched;
+    }
+    state.progress = _progress(state);
+    ok(Received(state,_collect(out),data[pos..]))
 }
 
 // Signal an orderly end of stream. This finishes a close-delimited body, rejects premature EOF
 // in all other unfinished states and clears `reusable`.
 fn end_response(mut Receiver state) -> result<Receiver> {
-    state = _checkpoint(state,true)?;
-    if state.phase==_Reading::Close { state = _response_done(state); }
+    if state.progress!=_progress(state) { return err("modified response progress"); }
+    if state.phase==_Reading::Close {
+        state.phase = _Reading::Done;
+        state.complete = true;
+    }
     if !state.complete { return err("incomplete HTTP response"); }
     state.reusable = false;
-    _checkpoint(state,false)
+    state.progress = _progress(state);
+    ok(state)
 }
 
 // Parse a complete byte buffer including EOF. Return the final head, interim blocks, body and

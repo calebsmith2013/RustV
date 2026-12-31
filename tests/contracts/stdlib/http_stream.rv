@@ -953,7 +953,10 @@ fn test_rx_preserve_progress() -> result<unit> {
         rx_changed(changed);
         let end = wire.end_response(done)?;
         test.equal(wire.end_response(end)?,end);
-        test.equal(wire.receive(end,body)?.rest,body);
+        let after = wire.receive(end,body)?;
+        test.equal(after.rest,body);
+        test.equal(after.state,end);
+        test.expect(!after.state.reusable,"EOF cannot reopen a completed connection");
         ok(())
     })
 }
