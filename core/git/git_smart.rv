@@ -160,13 +160,13 @@ fn _smart_request_body(list<bytes> tips, bool quiet, list<bytes> haves) -> optio
 // Ignore progress, reject failure and unknown streams, and require
 // both the final flush and the end of the response before indexing.
 fn _smart_response(bytes data) -> option<bytes> {
-    if buf.len(data)>50331648 { return none(); }
     _smart_ack(data,set<bytes>())
 }
 
 // With no multi_ack capability, only a single offered ID or NAK may
 // precede the sideband stream. A clone has no common objects.
 fn _smart_ack(bytes data, set<bytes> common) -> option<bytes> {
+    if buf.len(data)>50331648 { return none(); }
     let (start,ack) = _smart_packet(data,0)?;
     if ack!=b"NAK\n" && ack!=b"NAK" {
         let ok(line) = encoding.text(ack) else { return none(); };
@@ -282,13 +282,28 @@ fn _smart_authorize(text base, _SmartRequest request, list<text> challenges,
     some("Basic "+encoding.base64(encoding.bytes(username+":"+password)))
 }
 
-// Anonymous redirects, dumb HTTP and server-specific media types keep
-// the original transport. A rejected identity is never tried twice.
-fn _smart_reply(_SmartRequest request, int status, list<text> media) -> result<bool> {
-    if status==401 { return err("remote authentication unavailable"); }
-    if status>=300 && status<400 { return ok(false); }
+// The client opens a fresh, anonymous exchange for each request. A
+// challenge authorizes at most one retry on that request. Never hand
+// a redirect to a second transport when an HTTPS identity is present.
+eq enum _SmartAction { Challenge, Decline, Read }
+
+// Require a successful response before inspecting the service media type.
+fn _smart_status(int status, bool identity, bool tried) -> result<_SmartAction> {
+    if status==401 {
+        if identity && !tried { return ok(_SmartAction::Challenge); }
+        return err("remote authentication unavailable");
+    }
+    if status>=300 && status<400 {
+        if identity || tried { return err("unexpected Git HTTPS redirect"); }
+        return ok(_SmartAction::Decline);
+    }
     if status!=200 { return err("unexpected HTTP status "+int_text(status)); }
-    ok(list_len(media)==1 && utf8.ascii_lower(media[0])==request.accept)
+    ok(_SmartAction::Read)
+}
+
+// A dumb HTTP endpoint or an unrecognized service needs the provider.
+fn _smart_reply(_SmartRequest request, list<text> media) -> bool {
+    list_len(media)==1 && utf8.ascii_lower(media[0])==request.accept
 }
 
 // Select the advertised branch and prepare the files entirely from
@@ -322,7 +337,7 @@ fn _smart_checkout(_SmartRefs remote, map<bytes,(int,bytes)> objects, text addre
 // Negotiate only the changes in the selected ref transaction. Advertise
 // a previous tip only for the corresponding origin tracking branch.
 // Private branches, tags and stashes never appear in a have line.
-struct _SmartFetch(_FetchPlan plan, list<bytes> tips, set<bytes> common, bytes request);
+eq struct _SmartFetch(_FetchPlan plan, list<bytes> tips, set<bytes> common, bytes request);
 
 // Compare local and advertised refs to plan the fetch and its common tips.
 fn _smart_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local, _SmartRefs remote,
@@ -358,4 +373,54 @@ fn _smart_targets(_SmartFetch fetch, map<bytes,(int,bytes)> objects) -> bool {
         }
     }
     true
+}
+
+// The store reports zero for a missing object and none for an unreadable
+// header. A branch with the wrong type cannot be repaired by downloading
+// another object of the same identity.
+fn _smart_plan(_LocalOrigin origin, list<(bytes,_LiveRef)> local, _SmartRefs remote,
+               fn(bytes) -> option<int> header, fn() -> option<bytes> packed,
+               fn() -> bool writable) -> option<_SmartFetch> {
+    let fetch=_smart_fetch(origin,local,remote,|id,branch| {
+        let kind=header(id)?;
+        if kind==0 { return some(false); }
+        if kind>4 || (branch && kind!=1) { return none(); }
+        some(true)
+    })?;
+    if list_len(fetch.plan.stale)>0 && is_err(_packed_refs(packed()?)) { return none(); }
+    if fetch.plan.download && !writable() { return none(); }
+    some(fetch)
+}
+
+// Taking an empty pack and declining a transfer have different effects.
+// Check the complete negotiation after the last wait. Newly available
+// objects may have changed the wants even when ref names still match.
+enum _SmartResult { Decline, Transfer(option<_PackOutput>) }
+
+// Match the response to the frozen request before opening the object pack.
+fn _smart_finish(_SmartFetch fetch, option<_SmartFetch> current, option<bytes> reply,
+                 fn(bytes,list<bytes>) -> option<_ReceivedPack> receive) -> result<_SmartResult> {
+    if current!=some(fetch) { return err("Git references changed during fetch"); }
+    if !fetch.plan.download {
+        if is_some(reply) { return err("unexpected Git pack"); }
+        return ok(_SmartResult::Transfer(none()));
+    }
+    let some(body)=reply else { return ok(_SmartResult::Decline); };
+    let some(data)=_smart_ack(body,fetch.common) else { return ok(_SmartResult::Decline); };
+    let some(pack)=receive(data,fetch.tips) else { return ok(_SmartResult::Decline); };
+    if !_smart_targets(fetch,pack.objects) { return ok(_SmartResult::Decline); }
+    ok(_SmartResult::Transfer(some(pack.files)))
+}
+
+// A clone has no local objects to offer. Only an empty advertisement can
+// skip upload-pack and the object verification callback.
+fn _smart_clone_objects(_SmartRefs refs, option<bytes> reply,
+                        fn(bytes,list<bytes>) -> option<_ReceivedPack> receive)
+    -> option<(option<_PackOutput>,map<bytes,(int,bytes)>)> {
+    if list_len(refs.wants)==0 {
+        if refs.head!=b"" || is_some(reply) { return none(); }
+        return some((none::<_PackOutput>(),map<bytes,(int,bytes)>()));
+    }
+    let pack=receive(_smart_response(reply?)?,refs.wants)?;
+    some((some(pack.files),pack.objects))
 }

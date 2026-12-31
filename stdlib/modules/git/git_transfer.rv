@@ -427,27 +427,31 @@ async fn smart_exchange(crate::http::Client client, rustv::rv__SmartRequest requ
     // rv_open sends one request. Discard the challenge stream before
     // borrowing the client's only slot again. Never follow a redirect
     // with the authorized call or reuse its header for another target.
+    let credentials = match auth { TransportAuth::Https(pair) => some(pair), _ => none() };
     let mut tried = false;
     let stream = loop {
+        use rustv::rv__SmartAction as Action;
         let stream = match await_rust(Box::pin(http::rv_open(client.clone(), call.clone(), request.p_limit))) {
             ok(stream) => stream,
             err(e) if e == "response exceeds byte limit" && !tried => return ok(none()),
             err(e) => return err(e),
         };
-        if stream.p_status != 401 || tried { break stream; }
-        let TransportAuth::Https(pair) = auth else { break stream; };
-        let challenges = await_rust(http::rv_header_values(stream, "www-authenticate".into()));
-        let header = rustv::rv__smart_authorize(base.into(), request.clone(),
-            rustv::RvList::new(challenges.into_vec()), pair.username.clone(), pair.password.clone(),
-            |url| pair.permits(&url)).ok_or("remote authentication unavailable")?;
-        call = await_rust(http::rv_set_header(call, "authorization".into(), header))?;
-        tried = true;
+        match rustv::rv__smart_status(stream.p_status, credentials.is_some(), tried)? {
+            Action::v_Read => break stream,
+            Action::v_Decline => return ok(none()),
+            Action::v_Challenge => {
+                let pair = credentials.ok_or("remote authentication unavailable")?;
+                let challenges = await_rust(http::rv_header_values(stream, "www-authenticate".into()));
+                let header = rustv::rv__smart_authorize(base.into(), request.clone(),
+                    rustv::RvList::new(challenges.into_vec()), pair.username.clone(), pair.password.clone(),
+                    |url| pair.permits(&url)).ok_or("remote authentication unavailable")?;
+                call = await_rust(http::rv_set_header(call, "authorization".into(), header))?;
+                tried = true;
+            }
+        }
     };
-    if matches!(auth, TransportAuth::Https(_)) && (300..400).contains(&stream.p_status) {
-        return err("unexpected Git HTTPS redirect".into());
-    }
     let media = await_rust(http::rv_header_values(stream.clone(), "content-type".into()));
-    if !rustv::rv__smart_reply(request, stream.p_status, rustv::RvList::new(media.into_vec()))? { return ok(none()); }
+    if !rustv::rv__smart_reply(request, rustv::RvList::new(media.into_vec())) { return ok(none()); }
     ok(await_rust(http::rv_read_bytes(stream)).ok())
 }
 
@@ -491,10 +495,9 @@ pub(super) async fn smart_clone(text address, &TransportAuth auth) -> result<opt
         some(data)
     };
     ok(await_rust(rustv_std::worker(move || {
-        let (source, objects) = if let some(data) = reply {
-            let pack = received_pack(rustv::rv__smart_response(data)?, remote.p_wants.clone(), |_, _| false)?;
-            (CloneSource::Pack(pack.p_files), pack.p_objects)
-        } else { (CloneSource::Empty, rustv::RvMap::new()) };
+        let (pack, objects) = rustv::rv__smart_clone_objects(remote.clone(), reply,
+            |data, tips| received_pack(data, tips, |_, _| false))?;
+        let source = pack.map(CloneSource::Pack).unwrap_or(CloneSource::Empty);
         let (epoch, local) = reflog_clock();
         let (refs, plan) = rustv::rv__smart_checkout(remote, objects, address, config,
             clone_attributes()?, epoch, local)?;
@@ -542,23 +545,17 @@ impl Repository {
     fn public_plan(&self, rustv::rv__LocalOrigin origin, rustv::rv__SmartRefs refs)
             -> option<rustv::rv__SmartFetch> {
         let into = self.odb();
-        let fetch = rustv::rv__smart_fetch(origin, self.transfer_refs()?, refs, |id, branch| {
-            let key = Oid::from_bytes(&id).ok()?;
-            match into.read_header(key) {
-                ok((_, kind)) if !branch || kind == ffi::GIT_OBJECT_COMMIT => some(true),
-                err(issue) if issue.missing() => some(false),
+        rustv::rv__smart_plan(origin, self.transfer_refs()?, refs, |id| {
+            match into.read_header(Oid::from_bytes(&id).ok()?) {
+                ok((_, kind)) => some(kind as int),
+                err(issue) if issue.missing() => some(0),
                 _ => none(),
             }
-        })?;
-        if !fetch.p_plan.p_stale.as_slice().is_empty() {
-            rustv::rv__packed_refs(self.packed_table().ok()?).ok()?;
-        }
-        if fetch.p_plan.p_download {
-            let user = repository_user().ok()?;
+        }, || self.packed_table().ok(), || {
+            let ok(user) = repository_user() else { return false; };
             let objects = self.path().join("objects");
-            rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
-        }
-        some(fetch)
+            rustv::rv__clone_objects(|key| clone_directory(&objects, key, user)).is_some()
+        })
     }
 }
 
@@ -625,20 +622,14 @@ pub(super) async fn smart_fetch(super::Repository handle, text address, option<t
         let status = update_preflight(&repo, origin.then_some(address.as_str()), true).map_err(|e| e.to_string())?;
         if status != "ready" { return ok(some(super::FetchedUpdate::unchanged(&status))); }
         let current = repo.public_plan(state.2.clone(), refs);
-        if current.as_ref().map(|value| &value.p_plan) != some(&fetch.p_plan) {
-            return err("Git references changed during fetch".into());
-        }
-        let pack = if let some(body) = reply {
-            let some(data) = rustv::rv__smart_ack(body, fetch.p_common.clone()) else { return ok(none()); };
+        let result = rustv::rv__smart_finish(fetch.clone(), current, reply, |data, tips| {
             let into = repo.odb();
-            let received = received_pack(data, fetch.p_tips.clone(), |id, kind| {
+            received_pack(data, tips, |id, kind| {
                 Oid::from_bytes(&id).ok().and_then(|key| into.read_header(key).ok())
                     .is_some_and(|(_, tag)| tag as int == kind)
-            });
-            let some(received) = received else { return ok(none()); };
-            if !rustv::rv__smart_targets(fetch.clone(), received.p_objects) { return ok(none()); }
-            some(received.p_files)
-        } else { none() };
+            })
+        })?;
+        let rustv::rv__SmartResult::v_Transfer(pack) = result else { return ok(none()); };
         let branch = repo.head().map_err(|e| e.to_string())?;
         repo.transaction().publish_transfer(fetch.p_plan, pack, validate)?;
         super::after_fetch(handle.clone(), &repo, pinned.then_some(address), branch, state.0, state.1)

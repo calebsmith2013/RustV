@@ -8937,13 +8937,21 @@ fn test_git_http_clone_plan() -> result<unit> {
                     base+"/%2e",base+"\\file",base+"\n",base+" name"] {
             test.expect(is_none(_smart_requests(bad)),"unsuitable smart URL");
         }
-        test.expect(_smart_reply(first,200,["Application/X-Git-Upload-Pack-Advertisement"])?,"media");
-        test.expect(_smart_reply(next,200,[next.accept])?,"pack type");
-        test.expect(!_smart_reply(first,200,[next.accept])?,"wrong service");
-        test.expect(!_smart_reply(first,200,[first.accept,first.accept])?,"duplicate media");
-        test.expect(!_smart_reply(next,302,[])?,"redirect");
-        test.expect(is_err(_smart_reply(next,401,[])),"credential request");
-        test.expect(is_err(_smart_reply(first,404,[])),"missing");
+        test.expect(_smart_reply(first,["Application/X-Git-Upload-Pack-Advertisement"]),"media");
+        test.expect(_smart_reply(next,[next.accept]),"pack type");
+        test.expect(!_smart_reply(first,[next.accept]),"wrong service");
+        test.expect(!_smart_reply(first,[first.accept,first.accept]),"duplicate media");
+        let redirect=300+n%100;
+        test.equal(_smart_status(redirect,false,false),ok(_SmartAction::Decline));
+        test.equal(_smart_status(401,true,false),ok(_SmartAction::Challenge));
+        for tried in [true,false] {
+            test.equal(_smart_status(redirect,true,tried),err("unexpected Git HTTPS redirect"));
+            test.equal(_smart_status(401,false,tried),err("remote authentication unavailable"));
+            test.equal(_smart_status(200,true,tried),ok(_SmartAction::Read));
+            test.equal(_smart_status(404,true,tried),err("unexpected HTTP status 404"));
+        }
+        test.equal(_smart_status(401,true,true),err("remote authentication unavailable"));
+        test.equal(_smart_status(200,false,false),ok(_SmartAction::Read));
         for section in ["http","https","credential"] {
             let config = encoding.bytes("["+section+"]\n helper = plain\n");
             test.expect(is_none(_clone_settings([path("cfg")],true,|_| { ok(some(config)) })),"transport option");
@@ -9030,6 +9038,62 @@ fn test_git_smart_negotiation() -> result<unit> {
         test.expect(!_receive_connected([prior],objects,|_,_| true),"missing requested id");
         put(objects,target,(1,b""));
         test.expect(_smart_targets(fetched,objects),"branch points to commit");
+        let headers=|id| { some(if id==target { 0 } else { 1 }) };
+        let some(ready)=_smart_plan(origin,local,remote,headers,|| none(),|| true)
+            else { return err("download preflight"); };
+        test.expect(ready==fetched,"preflight changed fetch");
+        test.expect(is_none(_smart_plan(origin,local,remote,headers,|| none(),|| false)),"unwritable store");
+        test.expect(is_none(_smart_plan(origin,local,remote,|_| none(),|| none(),|| true)),"header error");
+        for kind in [2,3,4,5] {
+            test.expect(is_none(_smart_plan(origin,local,remote,|_| some(kind),|| none(),|| true)),"branch type");
+        }
+        let mut retiring=local;
+        push(retiring,(b"refs/remotes/origin/old",_LiveRef::Direct(prior)));
+        test.expect(is_none(_smart_plan(origin,retiring,remote,headers,|| none(),|| true)),"packed unavailable");
+        test.expect(is_none(_smart_plan(origin,retiring,remote,headers,|| some(b"bad"),|| true)),"packed invalid");
+        test.expect(is_some(_smart_plan(origin,retiring,remote,headers,|| some(b""),|| true)),"prune preflight");
+        test.expect(is_some(_smart_plan(origin,local,remote,|_| some(1),|| none(),|| false)),"no download");
+
+        let file=_PackOutput("pack",pack,b"index");
+        let receive=|data,tips| {
+            if data!=pack || tips!=[target] { return none(); }
+            some(_ReceivedPack(file,objects))
+        };
+        let decline=|data,tips| none::<_ReceivedPack>();
+        let reply=some(ack(a));
+        let _SmartResult::Transfer(some(output))=_smart_finish(fetched,some(ready),reply,receive)?
+            else { return err("accepted transfer"); };
+        test.equal((output.name,output.pack,output.index),("pack",pack,b"index"));
+        let _SmartResult::Transfer(none())=_smart_finish(unchanged,some(unchanged),none(),decline)?
+            else { return err("no download"); };
+        test.expect(is_err(_smart_finish(unchanged,some(unchanged),reply,receive)),"unexpected download");
+        let changed=_SmartFetch(fetched.plan,[],fetched.common,fetched.request);
+        for now in [none::<_SmartFetch>(),some(unchanged),some(changed)] {
+            test.expect(is_err(_smart_finish(fetched,now,reply,receive)),"stale transfer");
+        }
+        for bad in [none::<bytes>(),some(ack(b)),some(b"")] {
+            let _SmartResult::Decline=_smart_finish(fetched,some(ready),bad,receive)?
+                else { return err("invalid negotiation"); };
+        }
+        let _SmartResult::Decline=_smart_finish(fetched,some(ready),reply,decline)?
+            else { return err("rejected pack"); };
+        let _SmartResult::Decline=_smart_finish(fetched,some(ready),reply,
+              |_,_| some(_ReceivedPack(file,map<bytes,(int,bytes)>())))?
+            else { return err("missing update"); };
+        let nak=some(bytes.concat(b"0008NAK\n",raw));
+        let some((some(clone),from_pack))=_smart_clone_objects(remote,nak,receive)
+            else { return err("clone pack"); };
+        test.equal(clone.pack,pack);
+        test.equal(from_pack,objects);
+        test.expect(is_none(_smart_clone_objects(remote,reply,receive)),"clone ACK");
+        test.expect(is_none(_smart_clone_objects(remote,none(),receive)),"missing clone pack");
+        test.expect(is_none(_smart_clone_objects(remote,nak,decline)),"unverified clone");
+        let empty=_SmartRefs(b"",[],[],true);
+        let some((none(),blank))=_smart_clone_objects(empty,none(),decline)
+            else { return err("empty clone"); };
+        test.equal(map_len(blank),0);
+        test.expect(is_none(_smart_clone_objects(empty,nak,receive)),"unexpected clone pack");
+        test.expect(is_none(_smart_clone_objects(_SmartRefs(b"bad",[],[],false),none(),receive)),"empty head");
         ok(())
     })
 }
