@@ -5,10 +5,25 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build"
 SUFFIX = ".exe" if os.name == "nt" else ""
+
+
+def remove_executable(binary):
+    # Windows can retain the executable briefly after its process exits.
+    # Retry only a sharing violation. Never rerun a device test.
+    deadline = time.monotonic() + 3
+    while True:
+        try:
+            binary.unlink(missing_ok=True)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def check(sdk):
@@ -35,8 +50,11 @@ def check(sdk):
                        env=dict(os.environ, RUSTV_CORE_DIR=folder, CARGO_PKG_NAME="rustv_audio_device"))
         subprocess.run(["rustc", "--edition=2021", "--test", "pcm_drivers.rs",
                         "--extern", f"rustv_audio_device={library}", "-o", binary], check=True, cwd=work)
-        subprocess.run([binary], check=True, timeout=30, cwd=ROOT / "tests/programs/media",
-                       env=dict(os.environ, ALSA_CONFIG_PATH="./alsa.conf"))
+        try:
+            subprocess.run([binary], check=True, timeout=30, cwd=ROOT / "tests/programs/media",
+                           env=dict(os.environ, ALSA_CONFIG_PATH="./alsa.conf"))
+        finally:
+            remove_executable(binary)
 
 
 if __name__ == "__main__":

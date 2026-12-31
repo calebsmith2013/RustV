@@ -4950,6 +4950,11 @@ rate would test the existing format consistency check. The independent
 fixtures in `tests/stages/wav_read.py` cover PCM, float and extensible
 headers. Repeat with stages 0 and 1.
 
+Run `python3 tests/library/audio_device.py build/kit` with the selected
+SDK. The Windows ARM64 runner has reported a sharing violation for
+`test.exe` after all four tests passed. Retry only removal of that file
+for up to three seconds. Keep other cleanup and child failures visible.
+
 Use private temporary files for I/O. The SDK tests in `stdlib.audio`
 pass only invalid or empty WAVs to `audio.play_wav`. For nonempty frames
 `stdlib.playback` links the playback loop from `core/audio/audio.rv` and all
