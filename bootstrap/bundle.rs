@@ -624,37 +624,51 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
     fs::write(&manifest, request).map_err(error)?;
     let report = invoke(&helper, &[&manifest])?;
     let data = json::parse(&report)?;
-    let files = data.field("bundled")?.list()?;
-    let launcher_needed = cfg!(target_os = "linux") && !files.is_empty();
-    if launcher_needed {
-        stage.write(&entry, launcher(runtime).as_bytes(), true)?;
-        stage.copy(&executable, Path::new(&format!("{entry}.bin")), true)?;
-    } else {
-        stage.copy(&executable, Path::new(&entry), true)?;
-    }
-    if runtime {
-        if !files.iter().any(|value| value.text() == Ok(LOADER)) {
+    // Validate both lists before a directory rename or ZIP hard link
+    // makes the application visible to its caller.
+    #[cfg(rv_scanner)]
+    let (launcher_needed, program, libraries, needs) = {
+        let plan = super::scanner::rv_bundle_layout(
+            data, entry.clone(), cfg!(target_os = "linux"), cfg!(windows),
+            runtime, LOADER.into(), |name| provided.contains_key(&name),
+        )?;
+        (plan.p_launcher, plan.p_program, plan.p_libraries.into_vec(), plan.p_host.into_vec())
+    };
+    #[cfg(not(rv_scanner))]
+    let (launcher_needed, program, libraries, needs) = {
+        let names = |field: &str| {
+            data.field(field)?.list()?.iter().map(json::Value::text).collect::<Result<Vec<_>>>()
+        };
+        let files = names("bundled")?;
+        if runtime && !files.contains(&LOADER) {
             return Err("missing bundled Linux loader".into());
         }
+        let launch = cfg!(target_os = "linux") && !files.is_empty();
+        let program = if launch { format!("{entry}.bin") } else { entry.clone() };
+        let mut libraries = Vec::new();
+        for name in files {
+            if !provided.contains_key(name) {
+                return Err("missing application library".into());
+            }
+            let root = cfg!(windows) || (runtime && name == LOADER);
+            let relative = if root { name.to_owned() } else { format!("lib/{name}") };
+            libraries.push((name.to_owned(), relative));
+        }
+        (launch, program, libraries, names("host")?)
+    };
+    if launcher_needed {
+        stage.write(&entry, launcher(runtime).as_bytes(), true)?;
+    }
+    stage.copy(&executable, Path::new(&program), true)?;
+    if runtime {
         stage.copy(
             &kit.join("backend/ca-certificates.crt"),
             Path::new("lib/ca-certificates.crt"),
             false,
         )?;
     }
-    for value in files {
-        let name = value.text()?;
-        let file = provided.get(name).ok_or("missing application library")?;
-        #[cfg(rv_scanner)]
-        let root = super::scanner::rv_bundle_root_library(cfg!(windows), runtime, name == LOADER);
-        #[cfg(not(rv_scanner))]
-        let root = cfg!(windows) || (runtime && name == LOADER);
-        let relative = if root {
-            PathBuf::from(name)
-        } else {
-            Path::new("lib").join(name)
-        };
-        stage.copy(file, &relative, true)?;
+    for (name, relative) in libraries {
+        stage.copy(&provided[&name], Path::new(&relative), true)?;
     }
     stage.sdk_notices(&kit)?;
     stage.write("dependencies.json", &report, false)?;
@@ -685,12 +699,6 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
         fs::rename(&stage.root, &output).map_err(error)?;
     }
     println!("Packaged {entry} in {}", output.display());
-    let needs = data
-        .field("host")?
-        .list()?
-        .iter()
-        .map(json::Value::text)
-        .collect::<Result<Vec<_>>>()?;
     if !needs.is_empty() {
         println!("Host requirements: {}", needs.join(", "));
     }

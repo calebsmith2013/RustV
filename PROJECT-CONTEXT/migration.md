@@ -1798,9 +1798,13 @@ and `python3 tests/stages/benchmark.py` for cross-stage report exchange.
 
 `compiler/bundle_plans.rv` uses the driver JSON writer to encode the
 dependency and publication plans. Preserve sorted host maps, user list
-order and all control escapes. The compiler also selects the Linux
-loader location and the private helper build mode here. Run
-`python3 tools/contracts.py compiler.bundle_plans --stage 2`.
+order and all control escapes. Decode both `bundled` and `host` before
+publishing either output. The RustV plan checks supplied names and
+loader presence, selects the launcher, executable and library locations
+and chooses the helper build mode. The host retains native file handles
+and checks staged paths. Run
+`python3 tools/contracts.py compiler.bundle_plans --stage 2` and
+`python3 tests/stages/application_bundle.py`.
 
 The bundled Linux driver also uses `compiler/driver_receipts.rv` for
 reuse exclusions, asset deferral and the versioned input order. Only

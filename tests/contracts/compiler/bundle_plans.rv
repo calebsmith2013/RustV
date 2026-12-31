@@ -49,3 +49,39 @@ fn test_bundle_helper() -> result<unit> {
         ok(())
     })
 }
+
+fn test_bundle_layout() -> result<unit> {
+    trials(|n| {
+        let entry = "app "+int_text(n);
+        let library = "δ-"+int_text(n);
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|a,b| wire[a..b]);
+        let host = ["system","extra"];
+        let report = decode("{\"bundled\":"+bundle_array([library,"ld"])+",\"host\":"+bundle_array(host)+"}")?;
+        let empty = decode("{\"bundled\":[],\"host\":[]}")?;
+        let supplied = |name| name==library || name=="ld";
+        let common = (library,"lib/"+library);
+        let nested = ("ld","lib/ld");
+        test.equal(bundle_names(report,"host")?,host);
+        test.equal(bundle_layout(report,entry,true,false,true,"ld",supplied)?,
+                   BundleLayout(true,entry+".bin",[common,("ld","ld")],host));
+        test.equal(bundle_layout(report,entry,true,false,false,"ld",supplied)?,
+                   BundleLayout(true,entry+".bin",[common,nested],host));
+        test.equal(bundle_layout(report,entry,false,false,false,"ld",supplied)?,
+                   BundleLayout(false,entry,[common,nested],host));
+        test.equal(bundle_layout(report,entry,false,true,false,"ld",supplied)?,
+                   BundleLayout(false,entry,[(library,library),("ld","ld")],host));
+        test.equal(bundle_layout(empty,entry,true,false,false,"ld",supplied)?,
+                   BundleLayout(false,entry,[],[]));
+        test.equal(bundle_layout(empty,entry,true,false,true,"ld",supplied),err("missing bundled Linux loader"));
+        test.equal(bundle_layout(report,entry,true,false,true,"ld",|name| name==library),
+                   err("missing application library"));
+        for (wire,issue) in [("{}","missing bundled"),
+                             ("{\"bundled\":[false]}","expected JSON string"),
+                             ("{\"bundled\":[]}","missing host"),
+                             ("{\"bundled\":[],\"host\":null}","expected JSON array"),
+                             ("{\"bundled\":[],\"host\":[\"ok\",7]}","expected JSON string")] {
+            test.equal(bundle_layout(decode(wire)?,entry,true,false,false,"ld",supplied),err(issue));
+        }
+        ok(())
+    })
+}

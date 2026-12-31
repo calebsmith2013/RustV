@@ -56,3 +56,31 @@ fn bundle_root_library(bool windows, bool runtime, bool loader) -> bool {
 fn bundle_fast_tool(bool runtime, int staged) -> bool {
     runtime || staged>=8388608
 }
+
+// Keep report order for both the copy plan and the final host summary.
+fn bundle_names(DriverValue report, text field) -> result<list<text>> {
+    let items = driver_array(driver_field(report,field)?)?;
+    let mut names = list<text>();
+    for item in items { push(names,driver_string(item)?); }
+    ok(names)
+}
+
+eq struct BundleLayout(bool launcher, text program, list<(text,text)> libraries, list<text> host);
+
+// Decode the entire report before the host publishes a directory or ZIP.
+// The host only opens files from its private map of supplied libraries.
+fn bundle_layout(DriverValue report, text entry, bool linux, bool windows,
+                 bool runtime, text loader, fn(text) -> bool supplied) -> result<BundleLayout> {
+    let files = bundle_names(report,"bundled")?;
+    if runtime && !list_contains(files,loader) { return err("missing bundled Linux loader"); }
+    let launcher = linux && list_len(files)>0;
+    let program = if launcher { entry+".bin" } else { entry };
+    let mut libraries = list<(text,text)>();
+    for name in files {
+        if !supplied(name) { return err("missing application library"); }
+        let root = bundle_root_library(windows,runtime,name==loader);
+        let relative = if root { name } else { "lib/"+name };
+        push(libraries,(name,relative));
+    }
+    ok(BundleLayout(launcher,program,libraries,bundle_names(report,"host")?))
+}

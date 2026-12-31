@@ -2981,6 +2981,7 @@ Integrity	compiler.bundle_paths	test_bundle_budget	compiler.bundle_capacity	Rese
 Integrity	compiler.bundle_paths	test_bundle_runtime	compiler.bundle_automatic compiler.bundle_launcher	Select only runtime libraries and preserve Linux launcher argument forwarding
 Integrity	compiler.bundle_plans	test_bundle_request	compiler.bundle_quote compiler.bundle_candidates compiler.bundle_request	Escape paths and preserve the order of named dependency requests
 Integrity	compiler.bundle_plans	test_bundle_contents	compiler.bundle_array compiler.bundle_contents	Keep file order independent of executable flags
+Integrity	compiler.bundle_plans	test_bundle_layout	compiler.bundle_names compiler.bundle_layout	Validate the full helper report and choose the executable and library paths before publishing an application
 Limits	compiler.bundle_plans	test_bundle_helper	compiler.bundle_root_library compiler.bundle_fast_tool	Place runtime files and select the large bundle optimization threshold
 Integrity	compiler.benchmark_reports	test_timing_settings	compiler.timing_label compiler.timing_compare	Select compatible benchmark cases and bound report names
 Limits	compiler.benchmark_reports	test_bench_comparison	compiler.timing_middle compiler.timing_scaled compiler.timing_over compiler.timing_timings	Compare exact medians at the regression threshold without overflow
