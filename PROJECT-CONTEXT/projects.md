@@ -825,7 +825,7 @@ The Unix installer accepts `--lantern` and PowerShell accepts `-Lantern`. Both r
 
 For multi-target builds and the installed packs checked by `doctor`, see [portable linking](portable-linking.md).
 
-`bootstrap/sdk.rs` locates the offline manual for both `docs` and playground export. `doctor` uses a temporary RustV source to verify the compiler, library and linker work together. `bootstrap/update.rs` reads the official release tag, compares numeric versions and runs the platform installer embedded at build time. Keep the two installers and the updater's version selection consistent. A bare update never downgrades a development SDK.
+`bootstrap/sdk.rs` locates the offline manual for both `docs` and playground export. `doctor` uses a temporary RustV source to verify the compiler, library and linker work together. `compiler/sdk_update.rv` selects a version and constructs the platform installer command. Validate the final redirect against the configured repository and compare three canonical 32-bit components with stable after development. Explicit versions and local kits skip the release lookup. `bootstrap/update.rs` retains native directory arguments, queries through curl and runs only the embedded installer. It also retains the independent seed. Keep the two installers and the updater's version selection consistent. A bare update never downgrades a development SDK.
 
 Run `python3 tests/sdk/sdk_commands.py build/rustv1`. To check actual installation and recovery after a bad checksum in a temporary prefix, pass the distribution directory as the second argument and set `RUSTV_TEST_RELEASE` if its version differs from the checkout.
 

@@ -92,8 +92,49 @@ with tempfile.TemporaryDirectory(prefix="RustV SDK ") as tmp:
     dest = work / "chosen kit"
     assert "newer SDK" in run("update", "--check", "--version", "9.9.9", "--prefix", dest)
     assert version in run("update", "--version", "0.0.2", "--check")
-    for bad in ["1.0", "../x", "0.0.2/other", "0.0.-1", "01.0.3"]:
+    for bad in ["1.0", "../x", "0.0.2/other", "0.0.-1", "01.0.3", "1.0.1\n", "1.2.3-dev-dev",
+                "4294967296.0.0", "0.0.18446744073709551616", "1.2.3_0", "1.0.+1"]:
         run("update", "--version", bad, "--check", fail="expected a RustV version")
+    assert "newer SDK" in run("update", "--check", "--version", "4294967295.0.0")
+    for flag in ("--lantern", "--check", "--no-path"):
+        run("update", flag, flag, fail="usage: rustv update")
+    run("update", "--prefix", dest, "--prefix", dest, fail="duplicate --prefix")
+    assert "usage: rustv update" in run("update", "--from", work, "-h")
+    local = work / "local SDK"
+    local.mkdir()
+    (local / "SHA256SUMS").touch()
+    assert run("update", "--lantern", "--check", "--from", local, "--prefix", dest) == (
+        f"Installed RustV {version}\nSelected RustV {version}"
+    )
+    if os.name != "nt":
+        # Preserve native directory bytes while requiring a text version.
+        path = local / os.fsdecode(b"kit-\xff")
+        path.mkdir()
+        (path / "SHA256SUMS").touch()
+        assert version in run("update", "--from", path, "--check")
+        run("update", "--version", path, "--check", fail="expected a version")
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        with os.fdopen(write_end, "wb") as pipe:
+            closed = subprocess.run([driver, "update", "--check", "--version", "1.0.0"],
+                                    cwd=work, env=env, stdout=pipe, stderr=subprocess.PIPE, timeout=60)
+        assert closed.returncode and closed.stderr and b"panicked" not in closed.stderr, closed
+        # Return only the effective URL. No network or downloaded code.
+        curl = work / "curl"
+        curl.write_text("#!/bin/sh\nprintf '%s' \"$RUSTV_TEST_REDIRECT\"\n")
+        curl.chmod(0o755)
+        original = env
+        env = dict(env, PATH=str(work) + os.pathsep + env["PATH"])
+        repo = "https://github.com/ktheindifferent/RustV/releases"
+        env["RUSTV_TEST_REDIRECT"] = repo + "/tag/v0.0.1"
+        assert run("update").endswith("Already up to date.")
+        env["RUSTV_TEST_REDIRECT"] = repo + "/tag/v9.0.0"
+        assert run("update", "--check").endswith("A newer SDK is available.")
+        env["RUSTV_TEST_REDIRECT"] += "-dev"
+        run("update", "--check", fail="expected a stable release")
+        env["RUSTV_TEST_REDIRECT"] = "https://example.invalid/releases/tag/v9.0.0"
+        run("update", "--check", fail="unexpected GitHub release redirect")
+        env = original
     run("update", "--check", "--version", "0.0.8-dev", fail="needs --from")
     run("update", "--from", work, "--prefix", dest, fail="missing SHA256SUMS")
     assert not dest.exists()

@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Update selection is shared by source builds and installed SDKs.
+// Paths remain indexes into the host's original argument vector.
+use std text as utf8;
+
+struct UpdateVersion(list<int> parts, bool stable);
+struct UpdateInstall(text version, option<int> source, option<int> prefix, bool lantern, bool no_path);
+enum UpdateAction { Done, Lantern, Install(UpdateInstall) }
+enum UpdateArg { Value(text), Directory(int), DefaultPrefix }
+struct UpdateCommand(text shell, list<text> options, list<UpdateArg> arguments);
+
+// Match the installer spelling exactly, with three unsigned 32-bit
+// components. A stable tag follows a development kit of the same number.
+fn update_version(text raw) -> result<UpdateVersion> {
+    let number=option_unwrap_or(utf8.strip_suffix(raw,"-dev"),raw);
+    let bad="expected a RustV version such as 0.0.8";
+    let ok(first)=utf8.split_once(number,".") else { return err(bad); };
+    let ok(rest)=utf8.split_once(first[1],".") else { return err(bad); };
+    let mut parts=list<int>();
+    for word in [first[0],rest[0],rest[1]] {
+        let ok(value)=parse_int(word) else { return err(bad); };
+        if value>4294967295 || int_text(value)!=word { return err(bad); }
+        push(parts,value);
+    }
+    ok(UpdateVersion(parts,number==raw))
+}
+
+fn update_newer(UpdateVersion next, UpdateVersion installed) -> bool {
+    for i in 0..3 {
+        if next.parts[i]!=installed.parts[i] { return next.parts[i]>installed.parts[i]; }
+    }
+    next.stable && !installed.stable
+}
+
+// Only accept the final redirect to this repository's stable tag.
+// A local distribution or explicit version never issues this request.
+fn update_latest(text releases, bool windows, mut fn(list<text>) -> result<text> fetch) -> result<text> {
+    let curl=if windows { "curl.exe" } else { "curl" };
+    let sink=if windows { "NUL" } else { "/dev/null" };
+    let response=fetch([curl,"-q","--proto","=https","--proto-redir","=https","--tlsv1.2",
+                        "--head","--fail","--silent","--show-error","--location","--max-time","30",
+                        "--output",sink,"--write-out","%{url_effective}",releases+"/latest"])?;
+    let some(tag)=utf8.strip_prefix(response,releases+"/tag/v")
+        else { return err("unexpected GitHub release redirect"); };
+    if !update_version(tag)?.stable { return err("expected a stable release"); }
+    ok(tag)
+}
+
+fn update_plan(list<text> words, text usage, text current, fn(int) -> bool valid,
+               fn(int) -> bool checksums, fn(int) -> text display,
+               mut fn() -> result<text> latest) -> result<(text,UpdateAction)> {
+    let all=[for i in 0..list_len(words) { i }];
+    let (after_version,version)=_launch_take(words,all,"--version")?;
+    if let some(i)=version {
+        if !valid(i) { return err("expected a version"); }
+    }
+    let (after_source,source)=_launch_take(words,after_version,"--from")?;
+    let (flags,prefix)=_launch_take(words,after_source,"--prefix")?;
+    let mut check=false;
+    let mut no_path=false;
+    let mut lantern=false;
+    for i in flags {
+        let word=words[i];
+        if word=="--check" && !check { check=true; }
+        else if word=="--no-path" && !no_path { no_path=true; }
+        else if word=="--lantern" && !lantern { lantern=true; }
+        else if word=="-h" || word=="--help" { return ok((usage,UpdateAction::Done)); }
+        else { return err(usage); }
+    }
+    if let some(i)=source {
+        if !checksums(i) { return err("missing SHA256SUMS in "+display(i)); }
+    }
+    let automatic=is_none(version) && is_none(source);
+    let selected=if let some(i)=version { words[i] }
+                 else if is_some(source) { current }
+                 else { latest()? };
+    let next=update_version(selected)?;
+    if !next.stable && is_none(source) { return err("a development SDK needs --from DIRECTORY"); }
+    let newer=update_newer(next,update_version(current)?);
+    let mut message="Installed RustV "+current+"\nSelected RustV "+selected;
+    if newer { message+="\nA newer SDK is available."; }
+    else if automatic { message+="\nAlready up to date."; }
+    if check { return ok((message,UpdateAction::Done)); }
+    if automatic && !newer && is_none(prefix) {
+        if lantern { return ok((message,UpdateAction::Lantern)); }
+        return ok((message,UpdateAction::Done));
+    }
+    ok((message,UpdateAction::Install(UpdateInstall(selected,source,prefix,lantern,no_path))))
+}
+
+// Insert the embedded installer between the shell options and its
+// arguments. Only path slots may expand to a native directory.
+fn update_command(UpdateInstall plan, bool windows, bool default_prefix) -> UpdateCommand {
+    let shell=if windows { "powershell.exe" } else { "sh" };
+    let options=if windows { ["-NoProfile","-NonInteractive","-File"] } else { list<text>() };
+    let mut args=[UpdateArg::Value(if windows { "-Release" } else { "--release" }),
+                  UpdateArg::Value(plan.version)];
+    if let some(i)=plan.source {
+        push(args,UpdateArg::Value(if windows { "-From" } else { "--from" }));
+        push(args,UpdateArg::Directory(i));
+    }
+    if is_some(plan.prefix) || default_prefix {
+        push(args,UpdateArg::Value(if windows { "-InstallRoot" } else { "--prefix" }));
+        if let some(i)=plan.prefix { push(args,UpdateArg::Directory(i)); }
+        else { push(args,UpdateArg::DefaultPrefix); }
+    }
+    if plan.lantern { push(args,UpdateArg::Value(if windows { "-Lantern" } else { "--lantern" })); }
+    if plan.no_path { push(args,UpdateArg::Value(if windows { "-NoPath" } else { "--no-path" })); }
+    UpdateCommand(shell,options,args)
+}

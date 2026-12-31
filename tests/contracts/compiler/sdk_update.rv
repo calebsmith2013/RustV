@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_update_versions() -> result<unit> {
+    trials(|n| {
+        let minor=n%1000;
+        let label="1."+int_text(minor)+".10";
+        let stable=update_version(label)?;
+        let dev=update_version(label+"-dev")?;
+        test.equal(stable.parts,[1,minor,10]);
+        test.expect(stable.stable && !dev.stable && update_newer(stable,dev),"stable follows dev");
+        test.expect(!update_newer(dev,stable) && !update_newer(dev,dev),"same or earlier kit");
+        test.expect(update_newer(dev,update_version("1."+int_text(minor)+".9")?),"numeric patch order");
+        test.expect(update_newer(update_version("1."+int_text(minor+1)+".0-dev")?,stable),"minor");
+        test.expect(update_newer(update_version("2.0.0")?,stable),"major");
+        test.equal(update_version("4294967295.0.0")?.parts,[4294967295,0,0]);
+        for bad in ["","1","1.2",".1.2","3..2","1.2.","0.01.0","1.0.1.0","1.0.+1","1.0.1\n",
+                    "4294967296.0.0","0.0.18446744073709551616","1.0.0-dev-dev",label+"/archive",
+                    "1.0.1_0","1.0.0x1","1.0.१"," 1.2.3","1.0.1-rc"] {
+            test.expect(is_err(update_version(bad)),"invalid version "+bad);
+        }
+        ok(())
+    })
+}
+
+fn test_update_redirects() -> result<unit> {
+    trials(|n| {
+        let releases="https://example.invalid/project/releases";
+        let label="0."+int_text(n%1000)+".1";
+        let windows=n%2==0;
+        let target=releases+"/tag/v"+label;
+        let result=update_latest(releases,windows,|args| {
+            test.equal(args,[if windows { "curl.exe" } else { "curl" },"-q","--proto","=https",
+                             "--proto-redir","=https","--tlsv1.2","--head","--fail","--silent",
+                             "--show-error","--location","--max-time","30","--output",
+                             if windows { "NUL" } else { "/dev/null" },"--write-out",
+                             "%{url_effective}",releases+"/latest"]);
+            ok(target)
+        });
+        test.equal(result,ok(label));
+        for bad in ["https://example.invalid/elsewhere/tag/v"+label,releases+"/latest",target+"-dev",
+                    target+"/",target+"?download",target+"#notes"] {
+            test.expect(is_err(update_latest(releases,windows,|_| ok(bad))),"unexpected release");
+        }
+        test.equal(update_latest(releases,windows,|_| err("offline")),err::<text>("offline"));
+        ok(())
+    })
+}
+
+fn test_update_selection() -> result<unit> {
+    trials(|n| {
+        let version="1.0."+int_text(n%1000);
+        let current=version+"-dev";
+        let offline=|| err::<text>("unexpected network");
+        let valid=|i| true;
+        let display=|i| "path-"+int_text(i);
+        let local=["--prefix","root","--no-path","--from","source","--lantern"];
+        let (notice,action)=update_plan(local,"usage",current,valid,|i| i==4,display,offline)?;
+        test.equal(notice,"Installed RustV "+current+"\nSelected RustV "+current);
+        let UpdateAction::Install(plan)=action else { return err("local update"); };
+        test.equal((plan.version,plan.source,plan.prefix,plan.lantern,plan.no_path),
+                   (current,some(4),some(1),true,true));
+        let (status,newer)=update_plan([],"usage",current,valid,valid,display,|| ok(version))?;
+        test.equal(status,"Installed RustV "+current+"\nSelected RustV "+version+"\nA newer SDK is available.");
+        let UpdateAction::Install(request)=newer else { return err("automatic update"); };
+        test.equal(request.version,version);
+        let (done,component)=update_plan(["--lantern"],"usage",version,valid,valid,display,|| ok("0.9.0"))?;
+        test.equal(done,"Installed RustV "+version+"\nSelected RustV 0.9.0\nAlready up to date.");
+        let UpdateAction::Lantern=component else { return err("existing kit"); };
+        let (_,check)=update_plan(["--check","--lantern"],"usage",version,valid,valid,display,|| ok(version))?;
+        let UpdateAction::Done=check else { return err("check must be read only"); };
+        let (_,bare)=update_plan([],"usage",version,valid,valid,display,|| ok("0.9.0"))?;
+        let UpdateAction::Done=bare else { return err("automatic downgrade"); };
+        let (_,explicit)=update_plan(["--version","0.9.0"],"usage",version,valid,valid,display,offline)?;
+        let UpdateAction::Install(older)=explicit else { return err("explicit downgrade"); };
+        test.equal(older.version,"0.9.0");
+        let (_,at)=update_plan(["--prefix","root"],"usage",version,valid,valid,display,|| ok(version))?;
+        let UpdateAction::Install(moved)=at else { return err("requested prefix"); };
+        test.equal(moved.prefix,some(1));
+        let (help,_)=update_plan(["--from","missing","-h"],"usage",version,valid,|i| false,display,offline)?;
+        test.equal(help,"usage");
+        for (args,issue) in [(["--check","--check"],"usage"),(["--no-path","--no-path"],"usage"),
+                             (["--lantern","--lantern"],"usage"),(["extra"],"usage"),
+                             (["--from","x"],"missing SHA256SUMS in path-1"),
+                             (["--version",current],"a development SDK needs --from DIRECTORY"),
+                             (["--version"],"expected a value after --version"),
+                             (["--prefix","x","--prefix","x"],"duplicate --prefix")] {
+            let err(error)=update_plan(args,"usage",version,valid,|i| false,display,offline)
+                else { return err("invalid request"); };
+            test.equal(error,issue);
+        }
+        let err(invalid)=update_plan(["--version",""],"usage",version,|i| false,valid,display,offline)
+            else { return err("native non-text version"); };
+        test.equal(invalid,"expected a version");
+        ok(())
+    })
+}
+
+fn test_update_installers() -> result<unit> {
+    trials(|n| {
+        let windows=n%2==0;
+        let at=n%300;
+        let plan=UpdateInstall("1.0.2",some(at),some(at+1),true,true);
+        let invocation=update_command(plan,windows,true);
+        test.equal(invocation.shell,if windows { "powershell.exe" } else { "sh" });
+        test.equal(invocation.options,if windows { ["-NoProfile","-NonInteractive","-File"] } else { list<text>() });
+        let mut words=list<text>();
+        for arg in invocation.arguments {
+            match arg {
+                UpdateArg::Value(value) { push(words,value); }
+                UpdateArg::Directory(i) { push(words,int_text(i)); }
+                UpdateArg::DefaultPrefix { return err("ignored explicit prefix"); }
+            }
+        }
+        if windows {
+            test.equal(words,["-Release","1.0.2","-From",int_text(at),"-InstallRoot",int_text(at+1),"-Lantern","-NoPath"]);
+        } else {
+            test.equal(words,["--release","1.0.2","--from",int_text(at),"--prefix",int_text(at+1),"--lantern","--no-path"]);
+        }
+        let minimal=UpdateInstall("1.0.2",none(),none(),false,false);
+        test.equal(list_len(update_command(minimal,windows,false).arguments),2);
+        let inherited=update_command(minimal,windows,true).arguments;
+        test.equal(list_len(inherited),4);
+        let UpdateArg::DefaultPrefix=inherited[3] else { return err("missing inherited prefix"); };
+        ok(())
+    })
+}
