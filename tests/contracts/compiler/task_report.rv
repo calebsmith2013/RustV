@@ -107,3 +107,75 @@ fn test_compiler_task_decoder() -> result<unit> {
         ok(())
     })
 }
+
+// Each rejected snapshot must stop before printing the failing row. Keep a
+// completed parent visible even if the following child has a bad field.
+fn test_compiler_task_errors() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let escape = |name| name;
+        let number = "expected JSON number";
+        let overflow = "expected unsigned integer";
+        let string = "expected JSON string";
+        let limit = 8+n%512;
+        let high = int_text(limit+1);
+        let source = "{\"file\":\"dir\",\"line\":1,\"column\":";
+        for (body,message) in [
+                ("{}","missing file"),("{\"file\":0}",string),
+                ("{\"file\":\"dir\"}","missing line"),
+                ("{\"file\":\"dir\",\"line\":1}","missing column"),
+                (source+high+"}",overflow),
+                (source+"0}","missing function"),(source+"0,\"function\":null}",string)] {
+            test.equal(_task_label(decode(body)?,limit,escape),err::<text>(message));
+        }
+        let wait = "{\"operation\":\"read\",\"milliseconds\":";
+        let queued = wait+"0,\"site\":null,\"queued\":";
+        for (body,message) in [
+                ("true","expected JSON object"),("{}","missing operation"),
+                ("{\"operation\":\"read\"}","missing milliseconds"),
+                (wait+high+"}",overflow),(wait+"0}","missing site"),
+                (wait+"0,\"site\":{}}","missing file"),
+                (queued+high+",\"capacity\":null}",overflow),
+                (queued+"0,\"capacity\":false}",number)] {
+            test.equal(_task_block(decode(body)?,limit,escape),err::<text>(message));
+        }
+        let schema = "{\"schema\":1,";
+        let process = schema+"\"tasks\":[],\"pid\":";
+        for (body,message) in [
+                ("{}","missing schema"),("{\"schema\":false}",number),
+                ("{\"schema\":1}","missing tasks"),(schema+"\"tasks\":false}","expected JSON array"),
+                (schema+"\"tasks\":[]}","missing pid"),(process+"0}","missing omitted"),
+                (process+"0,\"omitted\":"+high+"}",overflow)] {
+            let doc = decode(body)?;
+            for raw in [true,false] {
+                let mut seen = 0;
+                let result = task_report(doc,raw,limit,escape,|_| { seen+=1; });
+                test.equal(result,err::<unit>(message));
+                test.equal(seen,0);
+            }
+        }
+        let unfinished = decode(process+"0,\"omitted\":0}")?;
+        test.equal(task_report(unfinished,false,limit,escape,|_| ()),err::<unit>("missing finished"));
+        test.equal(task_report(unfinished,true,limit,escape,|_| ()),ok(()));
+
+        let root = "{\"id\":1,\"parent\":null,\"wait\":null}";
+        let start = schema+"\"pid\":0,\"omitted\":0,\"finished\":false,\"tasks\":["+root+",";
+        let child = "{\"id\":2,\"parent\":";
+        let spawned = child+"1,\"spawn\":null";
+        for (body,message,count) in [
+                ("{\"id\":"+high+"}",overflow,3),("{\"id\":2}","missing parent",3),
+                (child+"false}",number,3),(child+"1}","missing spawn",3),
+                (child+"1,\"spawn\":{}}","missing file",3),
+                (spawned+"}","missing wait",4),(spawned+",\"wait\":{}}","missing operation",4)] {
+            let doc = decode(start+body+"]}")?;
+            let mut lines = list<text>();
+            let issue = task_report(doc,false,limit,escape,|s| { push(lines,s); });
+            test.equal(issue,err::<unit>(message));
+            test.equal(list_len(lines),count);
+            test.equal(lines[2],"  no recorded wait");
+            if count==4 { test.equal(lines[3],"task 2  parent 1  spawned at unknown source"); }
+            test.equal(task_report(doc,true,limit,escape,|_| ()),ok(()));
+        }
+        ok(())
+    })
+}

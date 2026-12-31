@@ -162,6 +162,17 @@ fn test_doctor_review() -> result<unit> {
             |_,index| { test.expect(is_none(index),"no host target"); ok((true,none())) },
             |good,_| { test.expect(good,"all checks succeeded"); });
         test.equal(no_host,ok(()));
+        // A launch failure takes precedence over earlier inventory errors
+        // and must not be replaced by a synthetic list of missing files.
+        let failure = "launch "+int_text(n);
+        let failed = doctor_review(DoctorSettings(false,false,"native","",""),1,
+            |_| "native",|_,_| true,|_| "rustc 2",|_,_| ok(()),|_| true,
+            || true,|| true,|| false,|tool| some(tool+" 1"),|| none(),|_,_| false,
+            |_,index| { test.equal(index,some(0)); err(failure) },
+            |good,row| {
+                test.equal(good,row!="missing or incompatible  bundled rustc 1");
+            });
+        test.equal(failed,err::<unit>(failure));
         ok(())
     })
 }

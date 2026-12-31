@@ -551,7 +551,11 @@ parent and wait rows. `compiler/driver_fields.rv` shares required and
 optional field checks with the editor, backend and benchmark readers.
 `bootstrap/launch.rs` keeps the standalone seed, bounded file access
 and escaping of dynamic labels.
-`--json` returns the original bytes, including whitespace. Check the
+`--json` validates the envelope and returns the original bytes, including
+whitespace. Display mode checks each row before writing it. Read the optional
+capacity when first checking the wait object, but validate its value only
+after the queued count. `test_compiler_task_errors` checks the first error
+and the exact number of rows already emitted. Check the
 `compiler.task_report` contracts and run `python3 tests/stages/runtime_sites.py
 build/rustv0 build/rustv1 build/rustv2` to compare fixed and live samples.
 

@@ -42,10 +42,11 @@ fn _task_label(DriverValue site, int maximum, fn(text) -> text escape) -> result
 
 fn _task_block(DriverValue wait, int maximum, fn(text) -> text escape) -> result<text> {
     if let DriverValue::Null = wait { return ok(task_wait(none(),none())); }
+    let capacity = driver_optional(wait,"capacity")?;
     let operation = escape(driver_string(driver_field(wait,"operation")?)?);
     let delay = driver_number(driver_field(wait,"milliseconds")?,maximum)?;
     let site = _task_label(driver_field(wait,"site")?,maximum,escape)?;
-    let queue = if let some(value) = driver_optional(wait,"capacity")? {
+    let queue = if let some(value) = capacity {
         let used = driver_number(driver_field(wait,"queued")?,maximum)?;
         some((used,driver_number(value,maximum)?))
     } else { none() };
