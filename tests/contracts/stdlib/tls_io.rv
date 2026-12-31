@@ -143,6 +143,96 @@ fn test_failed_records_send_one_alert() -> result<unit> {
     })
 }
 
+fn test_tls_record_progress() -> result<unit> {
+    trials(|n| {
+        let capacity = if n%2==0 { 16385+n%250 } else { 1+n%8192 };
+        let limit = if capacity>16384 { 16384 } else { capacity };
+        let mut trace = list<_Wire>();
+        let mut second = false;
+        let read = _drive_tls(_Request::Read,false,capacity,|op| {
+            push(trace,op);
+            if op==_Wire::Take(limit) {
+                if second { return ok(limit); }
+                second=true;
+                return err(_Event::Pending);
+            }
+            ok(1)
+        });
+        test.equal(read,(_Event::Done,limit,false));
+        test.equal(trace,[_Wire::Take(limit),_Wire::Receive,_Wire::Process,_Wire::Take(limit)]);
+        for issue in [_Event::Pending,_Event::Yield,_Event::Failed] {
+            test.equal(_drive_tls(_Request::Read,false,1,|op| {
+                if op==_Wire::Take(1) { return err(_Event::Pending); }
+                test.equal(op,_Wire::Receive);
+                err(issue)
+            }),(issue,0,false));
+            test.equal(_tls_transfer(_Step::Queue,1,|op| err(issue)),err(issue));
+        }
+        let mut rejected = list<_Wire>();
+        let bad = _drive_tls(_Request::Connect,false,0,|op| {
+            push(rejected,op);
+            if op==_Wire::Buffered && list_len(rejected)==1 { return ok(0); }
+            if op==_Wire::Process { return err(_Event::Failed); }
+            if op==_Wire::Emit { return err(_Event::Pending); }
+            ok(1)
+        });
+        test.equal(bad,(_Event::Failed,0,false));
+        test.equal(rejected,[_Wire::Buffered,_Wire::Handshaking,_Wire::Receive,_Wire::Process,
+                             _Wire::Buffered,_Wire::Emit]);
+        test.equal(_drive_tls(_Request::Connect,false,0,|op| {
+            if op==_Wire::Handshaking { ok(1) } else { ok(0) }
+        }),(_Event::Truncated,0,false));
+        test.equal(_drive_tls(_Request::Connect,false,0,|op| ok(0)),(_Event::Done,0,false));
+        test.equal(_tls_transfer(_Step::Receive,0,|op| ok(0)),err(_Event::End));
+        test.equal(_tls_transfer(_Step::Alert,0,|op| ok(0)),ok(0));
+        ok(())
+    })
+}
+
+fn test_tls_socket_output() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%1024;
+        let mut remaining = 1+n%9;
+        let mut writes = 0;
+        let complete = _drive_tls(_Request::Write,false,count,|op| {
+            if op==_Wire::Buffered { return ok(remaining); }
+            if op==_Wire::Emit {
+                remaining-=1;
+                writes+=1;
+                return ok(1);
+            }
+            test.equal(op,_Wire::Queue);
+            ok(count)
+        });
+        test.equal(complete,(_Event::Done,count,false));
+        test.equal(writes,1+n%9);
+        for ready in [true,false] {
+            test.equal(_drive_tls(_Request::Write,false,count,|op| {
+                if op==_Wire::Buffered && ready { ok(1) } else { ok(0) }
+            }),(_Event::WriteZero,0,false));
+        }
+        for op in [_Request::Write,_Request::Read] {
+            test.equal(_drive_tls(op,false,0,|action| err(_Event::Failed)),(_Event::Done,0,false));
+        }
+        test.equal(_drive_tls(_Request::Write,true,0,|op| ok(0)),(_Event::Closed,0,true));
+        let mut calls = list<_Wire>();
+        let start = _drive_tls(_Request::Shutdown,false,0,|op| {
+            push(calls,op);
+            if op==_Wire::Flush { return err(_Event::Pending); }
+            ok(0)
+        });
+        test.equal(start,(_Event::Pending,0,true));
+        let finish = _drive_tls(_Request::Shutdown,true,0,|op| {
+            push(calls,op);
+            ok(0)
+        });
+        test.equal(finish,(_Event::Done,0,true));
+        test.equal(calls,[_Wire::Notify,_Wire::Buffered,_Wire::Flush,
+                          _Wire::Buffered,_Wire::Flush,_Wire::Shutdown]);
+        ok(())
+    })
+}
+
 fn test_web_root_records() -> result<unit> {
     trials(|n| {
         let table = _web_roots();

@@ -18,7 +18,7 @@ mod policy {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_io.rs"));
 }
 
-use policy::{rv__Event as Event, rv__Request as Request, rv__Step as Step};
+use policy::{rv__Event as Event, rv__Request as Request, rv__Wire as Wire};
 
 // Borrow the exact DER fields for the pinned TLS anchors. The RustV
 // loader validates the complete table before constructing a store.
@@ -173,87 +173,50 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Stream<T> {
     ) -> Poll<io::Result<usize>> {
         let mut socket = Socket(&mut self.transport, &mut *cx);
         let session = &mut self.session;
-        let mut count = 0;
+        let capacity = output.as_ref().map_or(input.len(), |target| target.len());
         let mut error = none();
-        let mut rejection = none();
-        let mut perform = |step| -> io::Result<Event> {
-            match step {
-                Step::v_Handshake => {
-                    if session.is_handshaking() {
-                        return ok(Event::v_More);
-                    }
+        let mut execute = |operation| -> io::Result<int> {
+            match operation {
+                Wire::v_Handshaking => return ok(session.is_handshaking() as int),
+                Wire::v_Buffered => return ok(session.wants_write() as int),
+                Wire::v_Emit => return ok(session.write_tls(&mut socket)? as int),
+                Wire::v_Receive => return ok(session.read_tls(&mut socket)? as int),
+                Wire::v_Process => {
+                    session.process_new_packets().map_err(|issue| io::Error::new(io::ErrorKind::InvalidData, issue))?;
                 }
-                Step::v_Emit => {
-                    if session.wants_write() {
-                        if session.write_tls(&mut socket)? == 0 {
-                            return err(io::ErrorKind::WriteZero.into());
-                        }
-                        if session.wants_write() {
-                            return ok(Event::v_More);
-                        }
-                    }
-                }
-                Step::v_Receive => {
-                    if session.read_tls(&mut socket)? == 0 {
-                        return ok(Event::v_End);
-                    }
-                    if let err(issue) = session.process_new_packets() {
-                        rejection = some(io::Error::new(io::ErrorKind::InvalidData, issue));
-                        return ok(Event::v_Rejected);
-                    }
-                }
-                Step::v_Alert => {
-                    if session.wants_write() {
-                        let _ = session.write_tls(&mut socket);
-                    }
-                }
-                Step::v_Take => {
+                Wire::v_Take(size) => {
                     let target = output.as_deref_mut().expect("read destination");
-                    let size = target.len().min(16 * 1024);
-                    match session.read(&mut target[..size]) {
-                        err(issue) if issue.kind() == io::ErrorKind::WouldBlock => {
-                            return ok(Event::v_More);
-                        }
-                        result => {
-                            count = result?;
-                        }
-                    }
+                    return ok(session.read(&mut target[..size as usize])? as int);
                 }
-                Step::v_Queue => {
-                    count = session.write(input)?;
-                    if count == 0 {
-                        return err(io::ErrorKind::WriteZero.into());
-                    }
-                }
-                Step::v_Notify => {
-                    if !self.closing {
-                        self.closing = true;
-                        session.send_close_notify();
-                    }
-                }
-                Step::v_Flush => socket.flush()?,
-                Step::v_Shutdown => nonblocking(Pin::new(&mut *socket.0).poll_shutdown(socket.1))?,
+                Wire::v_Queue => return ok(session.write(input)? as int),
+                Wire::v_Notify => session.send_close_notify(),
+                Wire::v_Flush => socket.flush()?,
+                Wire::v_Shutdown => nonblocking(Pin::new(&mut *socket.0).poll_shutdown(socket.1))?,
             }
-            ok(Event::v_Done)
+            ok(0)
         };
-        let result = policy::rv__poll_tls(request, |step| match perform(step) {
-            ok(event) => event,
-            err(issue) if issue.kind() == io::ErrorKind::WouldBlock => Event::v_Pending,
-            err(issue) if issue.kind() == io::ErrorKind::Interrupted => Event::v_Yield,
-            err(issue) => {
-                error = some(issue);
-                Event::v_Failed
-            }
-        });
+        let (result, count, closing) = policy::rv__drive_tls(request, self.closing, capacity as int,
+            |operation| match execute(operation) {
+                ok(n) => ok(n),
+                err(issue) if issue.kind() == io::ErrorKind::WouldBlock => err(Event::v_Pending),
+                err(issue) if issue.kind() == io::ErrorKind::Interrupted => err(Event::v_Yield),
+                err(issue) => {
+                    error.get_or_insert(issue);
+                    err(Event::v_Failed)
+                }
+            });
+        self.closing = closing;
         match result {
-            Event::v_Done => Poll::Ready(ok(count)),
+            Event::v_Done => Poll::Ready(ok(count as usize)),
+            Event::v_WriteZero => Poll::Ready(err(io::ErrorKind::WriteZero.into())),
+            Event::v_Closed => Poll::Ready(err(io::ErrorKind::BrokenPipe.into())),
             Event::v_Pending => Poll::Pending,
             Event::v_Yield => {
                 cx.waker().wake_by_ref();
                 Poll::Pending
             }
             Event::v_Failed | Event::v_Rejected => {
-                Poll::Ready(err(rejection.or(error).expect("transport failure")))
+                Poll::Ready(err(error.expect("transport failure")))
             }
             Event::v_Truncated => Poll::Ready(err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -271,9 +234,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for Stream<T> {
         &mut Context<'_> cx,
         &mut [u8] target,
     ) -> Poll<io::Result<usize>> {
-        if target.is_empty() {
-            return Poll::Ready(ok(0));
-        }
         self.drive(cx, Request::v_Read, &[], some(target))
     }
 }
@@ -285,12 +245,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Stream<T> {
         &mut Context<'_> cx,
         &[u8] bytes,
     ) -> Poll<io::Result<usize>> {
-        if self.closing {
-            return Poll::Ready(err(io::ErrorKind::BrokenPipe.into()));
-        }
-        if is_empty(bytes) {
-            return Poll::Ready(ok(0));
-        }
         self.drive(cx, Request::v_Write, bytes, none())
     }
 

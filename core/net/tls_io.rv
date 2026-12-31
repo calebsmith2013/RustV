@@ -3,7 +3,7 @@
 // A single poll never retains plaintext borrowed from the caller.
 eq enum _Request { Connect, Read, Write, Flush, Shutdown }
 eq enum _Step { Notify, Alert, Emit, Handshake, Receive, Take, Queue, Flush, Shutdown }
-eq enum _Event { Done, More, End, Pending, Failed, Rejected, Truncated, Yield }
+eq enum _Event { Done, More, End, Pending, Failed, Rejected, Truncated, Yield, WriteZero, Closed }
 
 // The session can queue a fatal alert when a record fails validation.
 // Offer it to the socket once without delaying the original error.
@@ -53,4 +53,67 @@ fn _poll_tls(_Request request, mut fn(_Step) -> _Event perform) -> _Event {
         return perform(_Step::Shutdown);
     }
     _Event::Yield
+}
+
+// The adapter exposes individual session and socket operations. Queries
+// return 0 or 1, transfers return a byte count and commands return zero.
+eq enum _Wire { Handshaking, Buffered, Emit, Receive, Process, Take(int), Queue, Notify, Flush, Shutdown }
+
+// A blocked plaintext read asks for more records. A blocked socket read
+// already registered a waker and must suspend instead. Preserve the first
+// record error even when writing its alert also fails.
+fn _tls_transfer(_Step step, int capacity, mut fn(_Wire) -> result<int,_Event> perform)
+        -> result<int,_Event> {
+    match step {
+        _Step::Handshake {
+            if perform(_Wire::Handshaking)?!=0 { return err(_Event::More); }
+        }
+        _Step::Emit {
+            if perform(_Wire::Buffered)?!=0 {
+                if perform(_Wire::Emit)?==0 { return err(_Event::WriteZero); }
+                if perform(_Wire::Buffered)?!=0 { return err(_Event::More); }
+            }
+        }
+        _Step::Receive {
+            if perform(_Wire::Receive)?==0 { return err(_Event::End); }
+            if is_err(perform(_Wire::Process)) { return err(_Event::Rejected); }
+        }
+        _Step::Alert {
+            if perform(_Wire::Buffered)?!=0 { let _ = perform(_Wire::Emit); }
+        }
+        _Step::Take {
+            let limit = if capacity>16384 { 16384 } else { capacity };
+            let read = perform(_Wire::Take(limit));
+            if read==err(_Event::Pending) { return err(_Event::More); }
+            return read;
+        }
+        _Step::Queue {
+            let count = perform(_Wire::Queue)?;
+            if count==0 { return err(_Event::WriteZero); }
+            return ok(count);
+        }
+        _Step::Notify { perform(_Wire::Notify)?; }
+        _Step::Flush { perform(_Wire::Flush)?; }
+        _Step::Shutdown { perform(_Wire::Shutdown)?; }
+    }
+    ok(0)
+}
+
+// Retain the closing state across suspension. The first shutdown queues
+// close_notify and every retry resumes draining the existing records.
+fn _drive_tls(_Request request, bool closing, int capacity,
+              mut fn(_Wire) -> result<int,_Event> perform) -> (_Event,int,bool) {
+    if request==_Request::Write && closing { return (_Event::Closed,0,true); }
+    if (request==_Request::Read || request==_Request::Write) && capacity==0 {
+        return (_Event::Done,0,closing);
+    }
+    let mut count = 0;
+    let status = _poll_tls(request, |step| {
+        if step==_Step::Notify && closing { return _Event::Done; }
+        match _tls_transfer(step,capacity,perform) {
+            ok(n) { count=n; _Event::Done }
+            err(issue) { issue }
+        }
+    });
+    (status,count,closing || request==_Request::Shutdown)
 }
