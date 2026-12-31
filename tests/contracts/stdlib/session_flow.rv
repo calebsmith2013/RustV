@@ -217,3 +217,84 @@ fn test_session_messages() -> result<unit> {
         ok(())
     })
 }
+
+fn test_session_input() -> result<unit> {
+    trials(|n| {
+        let start=_Incoming(_Phase::Answer,false,false,false,false);
+        let wait=_Incoming(_Phase::ServerFinished,true,true,false,false);
+        let active=_Incoming(_Phase::FromServer,true,true,false,false);
+        let closed=_Incoming(_Phase::FromServer,true,true,false,true);
+        let first=(_Record::Plain,22,0,8);
+        let second=(_Record::Protected,23,8,15);
+        let header=|i| if i==0 { some((22,0x0303,3)) } else { some((23,0x0303,2)) };
+        for size in 0..16 {
+            let mut seen=list<(_Record,int,int,int)>();
+            let used=_hs_records(size,true,start,header,|action,kind,at,end| {
+                push(seen,(action,kind,at,end));
+                ok(if at==0 { wait } else { active })
+            });
+            if size<8 {
+                test.equal(used,ok(0));
+                test.equal(seen,[]);
+            } else if size<15 {
+                test.equal(used,ok(8));
+                test.equal(seen,[first]);
+            } else {
+                test.equal(used,ok(15));
+                test.equal(seen,[first,second]);
+            }
+        }
+        let available=15+n%200;
+        let mut calls=0;
+        test.equal(_hs_records(available,true,start,header,|_,_,_,_| {
+            calls+=1;
+            ok(closed)
+        }),ok(available));
+        test.equal(calls,1);
+        test.equal(_hs_records(available,true,closed,|_| none(),|_,_,_,_| err(51)),ok(available));
+        test.equal(_hs_records(available,true,start,header,|_,_,_,_| err(51)),err(51));
+        test.equal(_hs_records(5,true,start,|_| none(),|_,_,_,_| err(51)),err(50));
+        test.equal(_hs_records(5,true,start,|_| some((22,0x0301,12)),|_,_,_,_| err(51)),err(70));
+        let ccs=|_| some((20,0x0303,1));
+        test.equal(_hs_records(6,false,wait,ccs,|_,_,_,_| err(51)),err(10));
+        test.equal(_hs_records(6,true,wait,ccs,|op,_,_,_| {
+            test.equal(op,_Record::Dummy);
+            ok(wait)
+        }),ok(6));
+        let early=_Incoming(_Phase::OfferAgain,true,false,false,false);
+        test.equal(_hs_records(7,true,early,|_| some((23,0x0303,2)),|op,_,_,_| {
+            test.equal(op,_Record::Skip);
+            ok(early)
+        }),ok(7));
+        ok(())
+    })
+}
+
+fn test_session_delivery() -> result<unit> {
+    trials(|n| {
+        let limits=_hs_limits(false);
+        let size=1+n%16384;
+        let switch=_Incoming(_Phase::SwitchServer,false,false,false,false);
+        let legacy=_Incoming(_Phase::FromServer,false,true,false,false);
+        let active=_Incoming(_Phase::FromServer,true,true,false,false);
+        let partial=_Incoming(_Phase::FromServer,true,true,true,false);
+        let unused=|| { test.expect(false,"unnecessary control copy"); b"" };
+        test.equal(_hs_delivery(active,limits,false,23,size,size,unused),ok((_Delivery::Application,limits)));
+        test.equal(_hs_delivery(active,limits,false,23,size,size-1,unused),err(80));
+        test.equal(_hs_delivery(partial,limits,false,23,size,size,unused),err(10));
+        test.equal(_hs_delivery(partial,limits,false,22,size,0,unused),ok((_Delivery::Handshake,limits)));
+        test.equal(_hs_delivery(switch,limits,false,20,2,0,unused),err(10));
+        test.equal(_hs_delivery(switch,limits,false,20,1,0,||hex"02"),err(10));
+        test.equal(_hs_delivery(switch,limits,false,20,1,0,||hex"01"),
+                   ok((_Delivery::Switch(_Phase::ServerFinished),limits)));
+        test.equal(_hs_delivery(active,limits,false,21,3,0,unused),err(50));
+        test.equal(_hs_delivery(active,limits,false,21,2,0,||hex"020a"),ok((_Delivery::Stop(10),limits)));
+        test.equal(_hs_delivery(active,limits,false,21,2,0,||hex"0100"),ok((_Delivery::Close(false),limits)));
+        test.equal(_hs_delivery(active,limits,false,21,2,0,||hex"015a"),ok((_Delivery::Ignore,_Limits(0,2,3,1,32,0))));
+        for closing in [true,false] {
+            test.equal(_hs_delivery(legacy,limits,closing,21,2,0,||hex"0100"),
+                       ok((_Delivery::Close(!closing),limits)));
+        }
+        ok(())
+    })
+}

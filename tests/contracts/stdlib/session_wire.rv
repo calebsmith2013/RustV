@@ -46,10 +46,10 @@ fn test_session_layout() -> result<unit> {
     trials(|n| {
         let kind=n&255;
         let msg=wire_value(_hs_message(kind,hex"030400"))?;
-        test.equal(_hs_header(msg[0..n%4]),ok(none()));
-        test.equal(_hs_header(msg[0..4]),ok(some((kind,3))));
-        test.equal(_hs_header(hex"0b00ffff"),ok(some((11,65535))));
-        test.equal(_hs_header(hex"0b010000"),err(50));
+        test.equal(_hs_header(n%4,|i| msg[i]),ok(none()));
+        test.equal(_hs_header(4,|i| msg[i]),ok(some((kind,3))));
+        test.equal(_hs_header(4,|i| byte_at(hex"0b00ffff",i)),ok(some((11,65535))));
+        test.equal(_hs_header(4,|i| byte_at(hex"0b010000",i)),err(50));
         test.equal(_hs_message(256,b""),err(80));
         let code=n%65535;
         let fields=[_Extension(code,msg),_Extension(65535,b"")];
@@ -365,6 +365,48 @@ fn test_session_choices() -> result<unit> {
         test.equal(_hs_credentials(true,true,encoded),ok(_Credentials([share,b"ca"],share)));
         test.equal(_hs_certificates(true,[],share),err(80));
         test.equal(_hs_certificates(false,[share],share),err(80));
+        ok(())
+    })
+}
+
+fn test_session_fragments() -> result<unit> {
+    trials(|n| {
+        let kind=n%256;
+        let a=wire_value(_hs_message(kind,hex"000102"))?;
+        let b=wire_value(_hs_message(14,b""))?;
+        let c=wire_value(_hs_message(20,hex"01234567"))?;
+        let data=bytes.join([a,b,c],b"");
+        let messages=[(kind,0,7),(14,7,11),(20,11,19)];
+        // Fragment at every byte, including each byte of every header.
+        for split in 0..20 {
+            let mut seen=list<(int,int,int)>();
+            let used=wire_value(_hs_fragments(split,|i| {
+                test.expect(i<split,"read beyond fragment");
+                data[i]
+            },|tag,start,end| {
+                push(seen,(tag,start,end));
+                ok(())
+            }))?;
+            let end=if split<7 { 0 } else if split<11 { 7 } else if split<19 { 11 } else { 19 };
+            test.equal(used,end);
+            let rest=wire_value(_hs_fragments(19-used,|i| data[used+i],|tag,start,stop| {
+                push(seen,(tag,used+start,used+stop));
+                ok(())
+            }))?;
+            test.equal(rest,19-used);
+            test.equal(seen,messages);
+        }
+        let mut count=0;
+        test.equal(_hs_fragments(19,|i| data[i],|_,_,_| {
+            count+=1;
+            if count==2 { return err(51); }
+            ok(())
+        }),err(51));
+        test.equal(count,2);
+        test.equal(_hs_fragments(4,|i| 256,|_,_,_| err(10)),err(50));
+        for index in [0,2,3] {
+            test.equal(_hs_header(4,|i| if i==index { 256 } else { 0 }),err(50));
+        }
         ok(())
     })
 }

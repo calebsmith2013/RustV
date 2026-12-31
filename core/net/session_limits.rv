@@ -117,3 +117,54 @@ fn _hs_update(bytes data, mut _Limits limits) -> result<(bool,_Limits),int> {
     limits.updates-=1;
     ok((data[0]==1,limits))
 }
+
+// Re-read the session state after each delivered record. A single
+// transport read can contain a key switch, Finished and application
+// bytes. An authenticated close discards the unread tail.
+copy struct _Incoming(_Phase phase, bool modern, bool protected, bool partial, bool closed);
+
+// The provider decodes five bytes from a borrowed slice. A record
+// header is checked immediately, even before the whole body is present.
+fn _hs_records(int size, bool compatible, mut _Incoming state,
+               fn(int) -> option<(int,int,int)> header,
+               mut fn(_Record,int,int,int) -> result<_Incoming,int> receive) -> result<int,int> {
+    let mut used=0;
+    while !state.closed && size-used>=5 {
+        let some((kind,version,length))=header(used) else { return err(50); };
+        let action=_hs_outer(state.phase,state.modern,state.protected,state.partial,kind,version,length)?;
+        if size-used-5<length { break; }
+        if action==_Record::Dummy && !compatible { return err(10); }
+        let end=used+5+length;
+        state=receive(action,kind,used,end)?;
+        used=end;
+    }
+    ok(if state.closed { size } else { used })
+}
+
+copy enum _Delivery { Switch(_Phase), Ignore, Close(bool), Stop(int), Handshake, Application }
+
+// Only CCS or alert handling needs to read a control payload. Decide
+// whether to echo a close before asking the host to touch the socket.
+fn _hs_delivery(_Incoming state, _Limits limits, bool closing, int kind, int size, int room,
+                fn() -> bytes control) -> result<(_Delivery,_Limits),int> {
+    let checked=_hs_content(state.phase,kind,size,state.partial,limits)?;
+    if kind==20 {
+        if size!=1 { return err(10); }
+        let (next,updated)=_hs_change(state.phase,false,control(),checked)?;
+        return ok((_Delivery::Switch(next),updated));
+    }
+    if kind==21 {
+        if size!=2 { return err(50); }
+        let data=control();
+        let (notice,updated)=_hs_notice(state.phase,state.modern,data,checked)?;
+        let action=match notice {
+            _Notice::Close { _Delivery::Close(!state.modern && !closing) }
+            _Notice::Warning { _Delivery::Ignore }
+            _Notice::Stop { _Delivery::Stop(data[1]) }
+        };
+        return ok((action,updated));
+    }
+    if kind==22 { return ok((_Delivery::Handshake,checked)); }
+    if size>room { return err(80); }
+    ok((_Delivery::Application,checked))
+}

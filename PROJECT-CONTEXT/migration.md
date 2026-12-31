@@ -322,7 +322,13 @@ Test with `python3 tools/contracts.py stdlib.session_flow --stage 2` and
 `python3 tests/library/tls_provider.py`. Never allow
 trailing bytes after a message which changes the incoming key. Keep the
 compatibility CCS budget independent of the TLS 1.2 key switch and forbid
-interleaving records while a handshake fragment is pending.
+interleaving records while a handshake fragment is pending. `_hs_records`
+selects the next slice against fresh state after every callback. `_hs_delivery`
+only requests control payloads for alerts and key switches. `_hs_fragments`
+stops before an incomplete message, including a partial header. The session
+borrows complete messages directly and grows its saved buffer only when
+resuming a fragment. Run `python3 tools/contracts.py stdlib.session_flow
+stdlib.session_wire --stage 2` for split points, queue limits and close alerts.
 
 Use `core/net/session_wire.rv` for complete, size-bounded fields. Parse
 only the body of a complete message with `session_credentials.rv`. Feed

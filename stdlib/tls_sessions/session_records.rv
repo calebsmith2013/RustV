@@ -59,59 +59,61 @@ impl Session {
         error
     }
 
-    // Keep incomplete messages across record reads. An aligned message
-    // is the final message in this record, including partial headers.
+    // Borrow a complete message directly. Extend the saved allocation
+    // only for a split message and retain just the unfinished suffix.
     fn fragments(&mut self,&[u8] data) -> Checked<()> {
-        let mut all=std::mem::take(&mut self.fragment);
-        all.extend_from_slice(data);
-        let mut rest=all.as_slice();
-        while rest.len()>=4 {
-            let (kind,len)=policy::rv__hs_header(Bytes::from(&rest[..4]))?.ok_or(50u64)?;
-            let end=len as usize+4;
-            if rest.len()<end { break; }
-            let message=&rest[..end];
+        let mut saved=std::mem::take(&mut self.fragment);
+        let partial=!saved.is_empty();
+        let all=if partial {
+            saved.extend_from_slice(data);
+            saved.as_slice()
+        } else { data };
+        let used=policy::rv__hs_fragments(all.len() as u64,|i| all[i as usize] as u64,|kind,start,end|{
+            let message=&all[start as usize..end as usize];
             let active=policy::rv__hs_active(self.phase);
-            self.phase=policy::rv__hs_advance(self.phase,kind,len,self.flow.p_modern,rest.len()==end,|step|{
+            self.phase=policy::rv__hs_advance(self.phase,kind,end-start-4,self.flow.p_modern,
+                                             end as usize==all.len(),|step|{
                 self.receive(step,message)?;
                 Ok(self.flow)
             })?;
             if !active && policy::rv__hs_active(self.phase) { self.retire(); }
-            rest=&rest[end..];
+            Ok(())
+        })? as usize;
+        if used<all.len() {
+            if partial {
+                saved.drain(..used);
+                self.fragment=saved;
+            } else { self.fragment.extend_from_slice(&data[used..]); }
         }
-        self.fragment=rest.to_vec();
         Ok(())
+    }
+
+    // A transition may consume keys or close the session between records.
+    fn inbound(&self) -> Incoming {
+        Incoming(self.phase,self.flow.p_modern,self.opener.is_some(),!self.fragment.is_empty(),self.closed)
     }
 
     // A fatal peer alert ends both directions without an alert loop.
     fn content(&mut self,u8 kind,&[u8] data) -> Checked<()> {
-        self.limits=policy::rv__hs_content(self.phase,kind.into(),data.len() as u64,
-                                          !self.fragment.is_empty(),self.limits)?;
-        match kind {
-            20=>{
-                (self.phase,self.limits)=policy::rv__hs_change(self.phase,false,data.into(),self.limits)?;
+        let (action,limits)=policy::rv__hs_delivery(self.inbound(),self.limits,self.closing,
+            kind.into(),data.len() as u64,CAPACITY.saturating_sub(self.plain.len()) as u64,||data.into())?;
+        self.limits=limits;
+        match action {
+            Delivery::v_Switch(phase)=>{
+                self.phase=phase;
                 self.opener=Some(self.pending_recv.take().ok_or(10u64)?);
             }
-            21=>{
-                let (action,limits)=policy::rv__hs_notice(self.phase,self.flow.p_modern,data.into(),self.limits)?;
-                self.limits=limits;
-                match action {
-                    Notice::v_Close=>{
-                        self.closed=true;
-                        if !self.flow.p_modern && !self.closing {
-                            self.queue(21,&[1,0])?;
-                            self.closing=true;
-                        }
-                    }
-                    Notice::v_Warning=>{},
-                    Notice::v_Stop=>{self.closing=true; return Err(data[1].into());}
+            Delivery::v_Close(reply)=>{
+                self.closed=true;
+                if reply {
+                    self.queue(21,&[1,0])?;
+                    self.closing=true;
                 }
             }
-            22=>self.fragments(data)?,
-            23=>{
-                if self.plain.len()+data.len()>CAPACITY { return Err(80); }
-                self.plain.extend(data);
-            }
-            _=>return Err(10),
+            Delivery::v_Ignore=>{},
+            Delivery::v_Stop(code)=>{self.closing=true; return Err(code);}
+            Delivery::v_Handshake=>self.fragments(data)?,
+            Delivery::v_Application=>self.plain.extend(data),
         }
         Ok(())
     }
@@ -135,31 +137,28 @@ impl Session {
         }
     }
 
-    // Process whole records only. Preserve the unfinished tail exactly.
+    // RustV advances the record cursor. The host lends each wire slice
+    // to its selected operation and exposes the resulting session state.
     fn process(&mut self) -> Checked<()> {
         let mut input=std::mem::take(&mut self.incoming);
-        let mut used=0;
-        while input.len()-used>=5 && !self.closed {
-            let (kind,version,len)=records::header(&input[used..]).map_err(|_|50u64)?;
-            let partial=!self.fragment.is_empty();
-            let action=policy::rv__hs_outer(self.phase,self.flow.p_modern,self.opener.is_some(),partial,
-                                            kind.into(),version.into(),len as u64)?;
-            if input.len()-used<5+len { break; }
-            let wire=&input[used..used+5+len];
-            match action {
-                Record::v_Plain=>self.content(kind,&wire[5..])?,
-                Record::v_Protected=>self.protected(wire)?,
-                Record::v_Dummy=>{
-                    if !self.config.permits(MODERN) { return Err(10); }
-                    (self.phase,self.limits)=policy::rv__hs_change(self.phase,true,wire[5..].into(),self.limits)?;
+        let used=policy::rv__hs_records(input.len() as u64,self.config.permits(MODERN),self.inbound(),
+            |i|records::header(&input[i as usize..]).ok()
+                .map(|(kind,version,len)|(kind.into(),version.into(),len as u64)),
+            |action,kind,start,end|{
+                let wire=&input[start as usize..end as usize];
+                match action {
+                    Record::v_Plain=>self.content(kind as u8,&wire[5..])?,
+                    Record::v_Protected=>self.protected(wire)?,
+                    Record::v_Dummy=>{
+                        (self.phase,self.limits)=policy::rv__hs_change(self.phase,true,wire[5..].into(),self.limits)?;
+                    }
+                    Record::v_Skip=>{
+                        self.limits=policy::rv__hs_discard(self.limits,end-start-5,!self.fragment.is_empty())?;
+                    }
                 }
-                Record::v_Skip=>{
-                    self.limits=policy::rv__hs_discard(self.limits,len as u64,partial)?;
-                }
-            }
-            used+=wire.len();
-        }
-        if self.closed { input.clear(); } else { input.drain(..used); }
+                Ok(self.inbound())
+            })?;
+        input.drain(..used as usize);
         self.incoming=input;
         Ok(())
     }

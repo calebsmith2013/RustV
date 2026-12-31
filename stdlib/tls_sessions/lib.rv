@@ -16,7 +16,7 @@ mod policy {
     include!(concat!(env!("RUSTV_CORE_DIR"),"/tls_session.rs"));
 }
 use policy::{RvList,rv__ClientHello as Hello,rv__Extension as Ext,rv__Flow as Flow,
-             rv__Limits as Limits,rv__Notice as Notice,rv__Offers as Offers,
+             rv__Limits as Limits,rv__Incoming as Incoming,rv__Delivery as Delivery,rv__Offers as Offers,
              rv__Phase as Phase,rv__Psk as Psk,rv__Record as Record,
              rv__Retry as Retry,rv__ServerHello as Answer,rv__Ticket as Ticket};
 type Bytes=Arc<[u8]>;
