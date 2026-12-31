@@ -1,0 +1,103 @@
+# Active Directory contacts on Win64
+
+A native RustV application can list eligible users in one domain, read a
+subset of their contact attributes and update existing values in a reviewed
+profile. The [example](example.rv) counts users in a specified container.
+It never requests their contact attributes. The separate [authentication
+client](../../service_clients/README.md#directory-authentication) verifies
+a supplied password and performs a single profile lookup.
+
+## Build and check
+
+Use a source checkout, GNU Make, a backend with the
+`x86_64-pc-windows-gnu` target and MinGW-w64. Cross-build on a supported
+Unix host. The library links the Windows system library `Wldap32`.
+
+```sh
+make check-winldap-host
+make compiler-winldap
+make check-winldap
+```
+
+The last command needs Wine. Set `WINLDAP_RUNNER` for another launcher.
+The host and target suites use an in-memory directory. They do not search
+or modify a real domain. On native Windows, run
+`winldap-tests.exe --ignored --exact winldap::tests::native_session_options`
+to exercise the system option and page control APIs before connecting.
+
+Link your translated native RustV program with the same target and backend.
+Use `--extern rustv_winldap=build/windows/librustv_winldap.rlib`. The
+[build rules](../../../mk/winldap.mk) show the complete example. Set
+`WINLDAP_NATIVE`, `WINLDAP_BACKEND` or `WINLDAP_LINKER` to override the
+native source translator, backend or cross-linker. This library is a source SDK component.
+
+## Select a controller and read a profile
+
+Call `Directory::open(controller, base, group)` on a blocking worker using
+a trusted controller's full DNS name. Use a dedicated account with only the
+permissions needed in the selected organizational unit. The [WinLDAP
+adapter](winldap.rv) opens LDAPS on port 636 with Windows certificate
+validation. [Negotiate](https://learn.microsoft.com/en-us/windows/win32/api/winldap/nf-winldap-ldap_bind_sw)
+uses the current Windows identity and the system's authentication policy.
+There is no password parameter, certificate override or cleartext fallback.
+Keep the controller under local administrative control. A remote request
+must never choose a host to which the process authenticates.
+
+An empty search base selects the controller's default domain. For a smaller
+scope, use the exact distinguished name of a container in that domain.
+An optional group DN limits results to direct members of that group.
+The client checks the controller's DNS name, AD capabilities and
+synchronization state. It disables automatic reconnect and referrals and
+uses the domain scope control on subtree reads. Drop the directory after
+the operation. Do not pass its session between threads.
+
+* `users(cancelled)` reads identity attributes in pages of 500. It excludes
+  disabled, expired, machine and trust accounts. The callback runs before
+  each page. Cancellation, a missing page control, duplicate identities or
+  incomplete results return an error. A scan reads at most 100,000 entries
+  and 1,000 pages. Missing results are never instructions to delete users.
+* `Guid::parse` accepts a nonzero GUID in dashed form. Formatting the
+  result returns the same identifier in lowercase. The library translates
+  between this form and AD binary byte order.
+* `profiles(ids, fields)` accepts 1–64 unique GUIDs and a list of distinct
+  fields. The result includes identity, job details, the local update
+  sequence number and only the requested contact fields. Match by ID,
+  since order and membership can change. Missing, ineligible and
+  out-of-scope accounts have no result. Unexpected or ambiguous values
+  stop the read. `profile.value(field)` returns an optional string.
+  Treat names and values as private.
+
+## Apply a reviewed edit
+
+Show both values to the operator first. Limit the review lifetime in the
+application. Keep the original profile until confirmation and do not
+serialize a write request for later use. For example, a native RustV
+application can use this function after an operator confirms one number.
+
+```text
+use rust native;
+use rustv_winldap::{Directory, Error, Field, Profile};
+
+fn set_telephone(&mut Directory directory, &Profile reviewed, text number)
+    -> result<Profile, Error> {
+    directory.replace(reviewed, &[(Field::Telephone, number)])
+}
+```
+
+`Field` admits only telephone, mobile, fax, pager, IP phone, mail and web
+page. The caller must have read each requested field. The library refuses
+clears, duplicate keys, unchanged values and writes to a read-only controller.
+It accepts at most 64 UTF-16 units for a phone, fax or pager, 256 for mail
+and 2,048 for a web page. Apply any narrower local syntax policy first.
+
+`replace` checks the scope and reads the same GUID again. A changed
+snapshot stops the update. It submits a single [Modify
+request](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.6) containing
+specific old-value removals and new-value additions. The comparison uses
+the server's attribute matching rules. The version check precedes that
+request and is not a server-side lock. The library verifies the new values
+and an increased version on the same controller. There is no cross-account
+transaction or automatic retry. For `Changed`, read again and ask for a new
+review. For `Denied`, check delegated permissions. For `Unconfirmed`, the
+server may have committed the request. Read the account before doing
+anything else.

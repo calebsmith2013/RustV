@@ -1,0 +1,224 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Run on both host and target without opening a connection.
+use super::*;
+use std::{cell::Cell, collections::VecDeque, rc::Rc};
+
+const HOST: &str = "dc1.example.org";
+const DOMAIN: &str = "DC=example,DC=org";
+const BASE: &str = "OU=Research,DC=example,DC=org";
+const GROUP: &str = "CN=Lab (1)*,DC=example,DC=org";
+const FIRST: &str = "00112233-4455-6677-8899-aabbccddeeff";
+
+fn add(&mut Entry entry, &'static str key, &str value) {
+    entry.0.insert(key, vec![value.as_bytes().to_vec()]);
+}
+
+fn root(bool read_only) -> Entry {
+    let mut row = Entry(Values::new());
+    add(&mut row, "dnsHostName", HOST);
+    add(&mut row, "isSynchronized", "TRUE");
+    add(&mut row, "defaultNamingContext", DOMAIN);
+    add(&mut row, "supportedCapabilities", "1.2.840.113556.1.4.800");
+    if read_only {
+        row.0.get_mut("supportedCapabilities").unwrap().push(b"1.2.840.113556.1.4.1920".to_vec());
+    }
+    row
+}
+
+fn user(u8 index, u64 version, &str phone) -> Entry {
+    let mut row = Entry(Values::new());
+    let mut id = Guid::parse(FIRST).unwrap();
+    id.0[0] = index;
+    row.0.insert("objectGUID", vec![id.0.to_vec()]);
+    for (key, value) in [
+        ("sAMAccountName", format!("test{index}")),
+        ("distinguishedName", format!("CN=User {index},{BASE}")),
+        ("userAccountControl", "512".into()),
+        ("accountExpires", "9223372036854775807".into()),
+        ("uSNChanged", version.to_string()),
+        ("displayName", "Renée".into()),
+    ] { add(&mut row, key, &value); }
+    if !phone.is_empty() { add(&mut row, "telephoneNumber", phone); }
+    row
+}
+
+fn page(Vec<Entry> entries, &[u8] next) -> Page { Page { entries, next: next.to_vec() } }
+
+struct Fake {
+    replies: VecDeque<result<Page, Error>>,
+    calls: usize,
+    writes: Rc<Cell<usize>>,
+    denied: bool,
+}
+
+impl Transport for Fake {
+    fn query(&mut self, &str base, &str predicate, &[&'static str] names,
+        bool subtree, option<&[u8]> cookie, usize limit) -> result<Page, Error> {
+        match self.calls {
+            0 => assert!(!subtree && base.is_empty() && cookie.is_none()),
+            1 => assert!(!subtree && base == BASE && cookie.is_none()),
+            _ => {
+                assert!(subtree && base == BASE);
+                assert!(predicate.contains(r"(memberOf=CN=Lab \281\29\2a,DC=example,DC=org)"));
+                if let Some(value) = cookie {
+                    assert_eq!(value, if self.calls == 2 { b"" as &[u8] } else { b"\x80\0" });
+                    assert_eq!(names, IDENTITY);
+                    assert_eq!(limit, 500);
+                } else {
+                    assert!(predicate.contains(&Guid::parse(FIRST).unwrap().predicate()));
+                    assert!(names.contains(&"telephoneNumber") && !names.contains(&"mobile"));
+                    assert_eq!(limit, 1);
+                }
+            }
+        }
+        self.calls += 1;
+        self.replies.pop_front().expect("unexpected read")
+    }
+
+    fn modify(&mut self, Guid id, &[Replacement] edits) -> result<(), Error> {
+        assert_eq!(id.to_string(), FIRST);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].key, Field::Telephone);
+        assert_eq!(edits[0].before.as_deref(), Some("100"));
+        assert_eq!(edits[0].after, "200");
+        assert_eq!(self.writes.replace(1), 0);
+        if self.denied { err(Error::Denied) } else { ok(()) }
+    }
+}
+
+fn fake(Entry root, Vec<result<Page, Error>> pages, bool denied) -> Fake {
+    let mut container = Entry(Values::new());
+    add(&mut container, "distinguishedName", BASE);
+    let mut replies = VecDeque::from([Ok(page(vec![root], &[])), Ok(page(vec![container], &[]))]);
+    replies.extend(pages);
+    Fake { replies, denied, writes: Rc::new(Cell::new(0)), calls: 0 }
+}
+
+fn open(Fake source) -> result<Directory, Error> {
+    Directory::start(Box::new(source), HOST, BASE, some(GROUP))
+}
+
+#[test]
+fn host_scope_and_filter() {
+    for host in ["", "dc", "dc1.example.org:636", "a.b c.d", "127.0.0.1",
+        "x.example.org\0", "ldaps://dc.example.org", ".a.b", "a..b", "a-.b"] {
+        assert!(!valid_host(host));
+    }
+    assert!(inside(BASE, DOMAIN));
+    assert!(!inside(r"CN=test\,DC=example,DC=org", DOMAIN));
+    assert!(!inside("DC=notexample,DC=org", DOMAIN));
+    assert!(inside(r"CN=test\\,DC=example,DC=org", DOMAIN));
+    assert_eq!(escaped("X*()\0\\あ"), r"X\2a\28\29\00\5cあ");
+    let mut foreign = root(false);
+    add(&mut foreign, "dnsHostName", "dc2.example.org");
+    assert!(matches!(open(fake(foreign, vec![], false)), Err(Error::Controller)));
+    let outside = Directory::start(Box::new(fake(root(false), vec![], false)), HOST,
+        "DC=other,DC=org", none());
+    assert!(matches!(outside, Err(Error::Scope)));
+}
+
+#[test]
+fn guid_directory_order_and_validation() {
+    let id = Guid::parse(FIRST).unwrap();
+    assert_eq!(id.to_string(), FIRST);
+    assert_eq!(id.predicate(), r"(objectGUID=\33\22\11\00\55\44\77\66\88\99\aa\bb\cc\dd\ee\ff)");
+    for raw in ["", "00000000-0000-0000-0000-000000000000",
+        "00112233445566778899aabbccddeeff", "00112233-4455-6677-8899-aabbccddeefg"] {
+        assert_eq!(Guid::parse(raw), Err(Error::Invalid));
+    }
+}
+
+#[test]
+fn complete_pages_exclude_ineligible_users() {
+    let mut rows = vec![user(1, 1, "")];
+    for (key, value) in [("userAccountControl", "514"), ("userAccountControl", "4096"),
+        ("userAccountControl", "2560"), ("accountExpires", "1"), ("sAMAccountName", "host$")] {
+        let mut row = user(9, 2, "");
+        add(&mut row, key, value);
+        rows.push(row);
+    }
+    let mut client = open(fake(root(false), vec![
+        Ok(page(rows, b"\x80\0")), Ok(page(vec![user(2, 1, "")], &[]))
+    ], false)).unwrap();
+    assert_eq!(client.users(|| false).unwrap().len(), 2);
+    assert_eq!(client.controller(), HOST);
+    assert_eq!(client.base(), BASE);
+    assert!(client.writable());
+}
+
+#[test]
+fn never_return_an_incomplete_roster() {
+    for response in [Ok(page(vec![user(1, 1, "")], &[])), Err(Error::Incomplete),
+        Ok(page(Vec::new(), b"more"))] {
+        let mut client = open(fake(root(false), vec![
+            Ok(page(vec![user(1, 1, "")], b"\x80\0")), response
+        ], false)).unwrap();
+        assert!(matches!(client.users(|| false), Err(Error::Incomplete)));
+    }
+    let mut client = open(fake(root(false), vec![], false)).unwrap();
+    assert!(matches!(client.users(|| true), Err(Error::Cancelled)));
+}
+
+fn read(&mut Directory client) -> result<Profile, Error> {
+    let id = Guid::parse(FIRST)?;
+    client.profiles(&[id], &[Field::Telephone])?.pop().ok_or(Error::Read)
+}
+
+fn person(u64 version, &str phone) -> result<Page, Error> {
+    ok(page(vec![user(0x33, version, phone)], &[]))
+}
+
+#[test]
+fn reject_ambiguous_unexpected_and_out_of_scope_values() {
+    let mut duplicate = user(0x33, 1, "100");
+    duplicate.0.get_mut("telephoneNumber").unwrap().push(b"200".to_vec());
+    let mut outside = user(0x33, 1, "100");
+    add(&mut outside, "distinguishedName", "CN=Other,DC=example,DC=org");
+    for row in [user(1, 1, ""), duplicate, outside, user(0x33, 0, ""), user(0x33, 1, "\n")] {
+        let mut client = open(fake(root(false), vec![Ok(page(vec![row], &[]))], false)).unwrap();
+        assert!(read(&mut client).is_err());
+    }
+}
+
+#[test]
+fn require_requested_fields_a_writable_controller_and_unchanged_snapshot() {
+    let edits = [(Field::Telephone, "200".to_owned())];
+    for readonly in [true, false] {
+        let source = fake(root(readonly), vec![person(1, "100"), person(2, "100")], false);
+        let writes = source.writes.clone();
+        let mut client = open(source).unwrap();
+        let profile = read(&mut client).unwrap();
+        assert_eq!(profile.name, "Renée");
+        assert_eq!(profile.user().account, "test51");
+        assert_eq!(profile.version(), 1);
+        for bad in [vec![], vec![(Field::Telephone, " ".to_owned())], vec![(Field::Mobile, "200".to_owned())],
+            vec![(Field::Telephone, "100".to_owned())], vec![(Field::Telephone, "9".repeat(65))],
+            vec![(Field::Telephone, "20\0x".to_owned())]] {
+            assert!(client.replace(&profile, &bad).is_err());
+        }
+        assert_eq!(client.replace(&profile, &edits).err(),
+            Some(if readonly { Error::Denied } else { Error::Changed }));
+        assert_eq!(writes.get(), 0);
+    }
+}
+
+#[test]
+fn verify_one_modification_and_never_retry_a_lost_reply() {
+    for (denied, after, expected) in [
+        (false, person(2, "200"), None),
+        (true, Err(Error::Read), Some(Error::Denied)),
+        (false, person(1, "200"), Some(Error::Unconfirmed)),
+        (false, person(2, "100"), Some(Error::Unconfirmed)),
+        (false, Err(Error::Read), Some(Error::Unconfirmed)),
+    ] {
+        let source = fake(root(false), vec![person(1, "100"), person(1, "100"), after], denied);
+        let writes = source.writes.clone();
+        let mut client = open(source).unwrap();
+        let before = read(&mut client).unwrap();
+        let result = client.replace(&before, &[(Field::Telephone, "200".to_owned())]);
+        assert_eq!(result.as_ref().err().copied(), expected);
+        if let Ok(updated) = result { assert_eq!(updated.value(Field::Telephone), Some("200")); }
+        assert_eq!(writes.get(), 1);
+    }
+}

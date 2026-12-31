@@ -1,0 +1,309 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! WinLDAP boundary. Each allocation is released by its originating API.
+//! No system handles, raw LDAP expressions or credentials enter the public API.
+use super::{Entry, Error, Guid, PAGE_SIZE, Page, Replacement, Transport, Values};
+use std::ffi::c_void;
+use std::ptr::{null, null_mut};
+use std::slice;
+
+type Raw = *mut c_void;
+type Wide = *const u16;
+
+#[repr(C)]
+struct Timeout { seconds: i32, micros: i32 }
+#[repr(C)]
+struct Ber { size: u32, bytes: *const u8 }
+#[repr(C)]
+struct Control { oid: Wide, data: Ber, critical: u8 }
+#[repr(C)]
+struct Modification { operation: u32, name: Wide, values: *const Wide }
+
+// Windows uses 32-bit ULONG and LONG even for 64-bit builds. All LDAP
+// strings here are UTF-16. Only the length-delimited values use wire bytes.
+#[link(name = "wldap32")]
+unsafe extern "system" {
+    fn ldap_sslinitW(Wide server, u32 port, i32 ssl) -> Raw;
+    fn ldap_set_optionW(Raw session, i32 option, *const c_void value) -> u32;
+    fn ldap_get_optionW(Raw session, i32 option, *mut c_void value) -> u32;
+    fn ldap_connect(Raw session, *const Timeout timeout) -> u32;
+    fn ldap_bind_sW(Raw session, Wide dn, Wide credential, u32 method) -> u32;
+    fn ldap_unbind(Raw session) -> u32;
+    fn ldap_search_ext_sW(Raw session, Wide base, u32 scope, Wide filter, *const Wide attrs,
+        u32 names_only, *const *const Control server, *const *const Control client,
+        *const Timeout timeout, u32 limit, *mut Raw result) -> u32;
+    fn ldap_count_entries(Raw session, Raw message) -> u32;
+    fn ldap_count_references(Raw session, Raw message) -> u32;
+    fn ldap_first_entry(Raw session, Raw message) -> Raw;
+    fn ldap_next_entry(Raw session, Raw entry) -> Raw;
+    fn ldap_get_values_lenW(Raw session, Raw entry, Wide key) -> *mut *mut Ber;
+    fn ldap_count_values_len(*mut *mut Ber values) -> u32;
+    fn ldap_value_free_len(*mut *mut Ber values) -> u32;
+    fn ldap_msgfree(Raw message) -> u32;
+    fn ldap_create_page_controlW(Raw session, u32 size, *const Ber cookie, u8 critical,
+        *mut *mut Control control) -> u32;
+    fn ldap_parse_resultW(Raw session, Raw message, *mut u32 status, Raw dn, Raw diagnostic,
+        Raw referrals, *mut *mut *mut Control controls, u8 release) -> u32;
+    fn ldap_parse_page_controlW(Raw session, *mut *mut Control controls, *mut u32 size,
+        *mut *mut Ber cookie) -> u32;
+    fn ldap_control_freeW(*mut Control control) -> u32;
+    fn ldap_controls_freeW(*mut *mut Control controls) -> u32;
+    fn ber_bvfree(*mut Ber value);
+    fn ldap_modify_extW(Raw session, Wide object, *const *const Modification changes,
+        *const *const Control server, *const *const Control client, *mut u32 id) -> u32;
+    fn ldap_result(Raw session, u32 id, u32 all, *const Timeout timeout, *mut Raw response) -> u32;
+    fn ldap_result2error(Raw session, Raw message, u32 release) -> u32;
+    fn ldap_abandon(Raw session, u32 id) -> u32;
+}
+
+const TIMEOUT: Timeout = Timeout { seconds: 15, micros: 0 };
+const DOMAIN_ONLY: &str = "1.2.840.113556.1.4.1339";
+
+pub(super) struct Session(Raw);
+struct Message(Raw);
+struct Array(*mut *mut Ber);
+struct RequestControl(*mut Control);
+struct ReplyControls(*mut *mut Control);
+struct Cookie(*mut Ber);
+
+// SAFETY: each private wrapper is the sole owner of its allocation. Entries
+// borrowed from a message are never wrapped as separately owned messages.
+impl Drop for Session {
+    fn drop(&mut self) { unsafe { ldap_unbind(self.0); } }
+}
+impl Drop for Message {
+    fn drop(&mut self) { if !self.0.is_null() { unsafe { ldap_msgfree(self.0); } } }
+}
+impl Drop for Array {
+    fn drop(&mut self) { if !self.0.is_null() { unsafe { ldap_value_free_len(self.0); } } }
+}
+impl Drop for RequestControl {
+    fn drop(&mut self) { if !self.0.is_null() { unsafe { ldap_control_freeW(self.0); } } }
+}
+impl Drop for ReplyControls {
+    fn drop(&mut self) { if !self.0.is_null() { unsafe { ldap_controls_freeW(self.0); } } }
+}
+impl Drop for Cookie {
+    fn drop(&mut self) { if !self.0.is_null() { unsafe { ber_bvfree(self.0); } } }
+}
+
+fn wide(&str value) -> Vec<u16> {
+    value.encode_utf16().chain([0]).collect()
+}
+
+fn strings(&[Vec<u16>] values) -> Vec<Wide> {
+    values.iter().map(|v| v.as_ptr()).chain([null()]).collect()
+}
+
+impl Ber {
+    // Caller borrows the value only while its parent allocation is live.
+    unsafe fn copy(&self, usize limit) -> result<Vec<u8>, Error> {
+        if self.size == 0 { return ok(Vec::new()); }
+        if self.bytes.is_null() || self.size as usize > limit { return err(Error::Limit); }
+        // SAFETY: WinLDAP supplied size bytes in this live, non-empty value.
+        ok(unsafe { slice::from_raw_parts(self.bytes, self.size as usize) }.to_vec())
+    }
+}
+
+impl Session {
+    fn configure(&str server) -> result<Self, Error> {
+        let host = wide(server);
+        // SAFETY: server is one checked DNS host in a NUL-terminated buffer.
+        // Use system certificate checks and never register a trust override.
+        let raw = unsafe { ldap_sslinitW(host.as_ptr(), 636, 1) };
+        if raw.is_null() { return err(Error::Connect); }
+        let session = Self(raw);
+        // LDAPv3, exact host lookup, no server discovery on reconnect, no
+        // referral chasing. Verify the effective flags before binding.
+        for (option, value) in [(0x11, 3u32), (0x98, 1), (0x91, 0), (0x08, 0), (0x42, 15)] {
+            // SAFETY: the selected options accept an input ULONG.
+            if unsafe { ldap_set_optionW(raw, option, (&value as *const u32).cast()) } != 0 {
+                return err(Error::Connect);
+            }
+        }
+        for (option, expected) in [(0x11, 3u32), (0x0a, 1), (0x91, 0), (0x08, 0)] {
+            let mut value = u32::MAX;
+            // SAFETY: each option writes a single ULONG.
+            if unsafe { ldap_get_optionW(raw, option, (&mut value as *mut u32).cast()) } != 0
+                || value != expected { return err(Error::Connect); }
+        }
+        ok(session)
+    }
+
+    pub(super) fn connect(&str server) -> result<Self, Error> {
+        let session = Self::configure(server)?;
+        let raw = session.0;
+        // SAFETY: the SSL session and timeout remain valid for both calls.
+        // A null DN and credentials select the caller via LDAP_AUTH_NEGOTIATE.
+        if unsafe { ldap_connect(raw, &TIMEOUT) } != 0 { return err(Error::Connect); }
+        if unsafe { ldap_bind_sW(raw, null(), null(), 0x0486) } != 0 {
+            return err(Error::SignIn);
+        }
+        ok(session)
+    }
+
+    fn paging(&self, &[u8] cookie) -> result<RequestControl, Error> {
+        if cookie.len() > 16384 { return err(Error::Incomplete); }
+        let data = Ber { size: cookie.len() as u32, bytes: cookie.as_ptr() };
+        let mut control = RequestControl(null_mut());
+        let input: *const Ber = if cookie.is_empty() { null() } else { &data };
+        // SAFETY: the input bytes outlive control creation. WinLDAP owns the
+        // resulting critical control until ldap_control_freeW.
+        let status = unsafe { ldap_create_page_controlW(self.0, PAGE_SIZE as u32, input, 1,
+            &mut control.0) };
+        if status != 0 || control.0.is_null() { return err(Error::Incomplete); }
+        ok(control)
+    }
+
+    fn continuation(&self, &Message reply) -> result<Vec<u8>, Error> {
+        let mut controls = ReplyControls(null_mut());
+        let mut code = 0;
+        // SAFETY: release=0 leaves reply with the caller. The controls are
+        // separately allocated. No diagnostic or referral output is requested.
+        let status = unsafe { ldap_parse_resultW(self.0, reply.0, &mut code,
+            null_mut(), null_mut(), null_mut(), &mut controls.0, 0) };
+        if status != 0 || code != 0 || controls.0.is_null() { return err(Error::Incomplete); }
+        let mut count = 0;
+        let mut cookie = Cookie(null_mut());
+        // SAFETY: control list remains live and each out parameter is distinct.
+        let parsed = unsafe { ldap_parse_page_controlW(self.0, controls.0, &mut count, &mut cookie.0) };
+        if parsed != 0 || cookie.0.is_null() { return err(Error::Incomplete); }
+        // SAFETY: copy the length-delimited result before freeing it. A zero
+        // length cookie is the server's end marker. Never trust the estimate.
+        unsafe { (*cookie.0).copy(16384) }
+    }
+
+    fn entry(&self, Raw item, &[&'static str] fields, &[Vec<u16>] names) -> result<Entry, Error> {
+        let mut row = Values::new();
+        for (&field, key) in fields.iter().zip(names) {
+            // SAFETY: item belongs to the live search response. The key is
+            // NUL-terminated and the returned array is released as one unit.
+            let array = Array(unsafe { ldap_get_values_lenW(self.0, item, key.as_ptr()) });
+            if array.0.is_null() { continue; }
+            // SAFETY: the non-null array stays owned until after copying.
+            let count = unsafe { ldap_count_values_len(array.0) } as usize;
+            if count > 128 { return err(Error::Limit); }
+            let mut values = Vec::with_capacity(count);
+            for i in 0..count {
+                // SAFETY: count excludes the final sentinel. No borrowed
+                // pointer or buffer survives the owning array.
+                let data = unsafe { *array.0.add(i) };
+                if data.is_null() { return err(Error::Read); }
+                values.push(unsafe { (*data).copy(16384) }?);
+            }
+            row.insert(field, values);
+        }
+        ok(Entry(row))
+    }
+}
+
+impl Transport for Session {
+    fn query(&mut self, &str base, &str predicate, &[&'static str] fields,
+        bool subtree, option<&[u8]> cookie, usize limit) -> result<Page, Error> {
+        let base = wide(base);
+        let filter = wide(predicate);
+        let names: Vec<_> = fields.iter().map(|s| wide(s)).collect();
+        let attrs = strings(&names);
+        let oid = wide(DOMAIN_ONLY);
+        let domain = Control { oid: oid.as_ptr(), data: Ber { size: 0, bytes: null() }, critical: 1 };
+        let page = cookie.map(|c| self.paging(c)).transpose()?;
+        let mut controls: Vec<*const Control> = Vec::new();
+        if subtree { controls.push(&domain); }
+        if let Some(control) = &page { controls.push(control.0); }
+        controls.push(null());
+        let mut reply = Message(null_mut());
+        // SAFETY: the base, filter, attribute array, controls, their underlying
+        // strings and timeout stay live for the complete synchronous search.
+        let status = unsafe { ldap_search_ext_sW(self.0, base.as_ptr(), if subtree { 2 } else { 0 },
+            filter.as_ptr(), attrs.as_ptr(), 0, controls.as_ptr(), null(), &TIMEOUT,
+            if page.is_some() { 0 } else { limit as u32 }, &mut reply.0) };
+        if status != 0 || reply.0.is_null() { return err(Error::Read); }
+        // SAFETY: reply is the successful, owned, complete message chain.
+        let count = unsafe { ldap_count_entries(self.0, reply.0) } as usize;
+        if count > limit || unsafe { ldap_count_references(self.0, reply.0) } != 0 {
+            return err(Error::Incomplete);
+        }
+        let next = if page.is_some() { self.continuation(&reply)? } else { Vec::new() };
+        let mut entries = Vec::with_capacity(count);
+        // SAFETY: the iterator borrows entries from reply. Advance only from
+        // a valid entry and require the count and chain to agree.
+        let mut item = unsafe { ldap_first_entry(self.0, reply.0) };
+        for _ in 0..count {
+            if item.is_null() { return err(Error::Incomplete); }
+            entries.push(self.entry(item, fields, &names)?);
+            item = unsafe { ldap_next_entry(self.0, item) };
+        }
+        if !item.is_null() { return err(Error::Incomplete); }
+        ok(Page { entries, next })
+    }
+
+    fn modify(&mut self, Guid id, &[Replacement] changes) -> result<(), Error> {
+        // A single LDAP Modify removes each specific old value (if present)
+        // and adds the new one. Do not replace a value that was not read.
+        let object = wide(&format!("<GUID={id}>"));
+        let mut parts = Vec::new();
+        for change in changes {
+            let key = change.key.attribute();
+            if let Some(old) = &change.before {
+                parts.push((1, wide(key), wide(old)));
+            }
+            parts.push((0, wide(key), wide(&change.after)));
+        }
+        // Allocate complete backing arrays before taking pointers into them.
+        let values: Vec<_> = parts.iter().map(|p| [p.2.as_ptr(), null()]).collect();
+        let mods: Vec<_> = parts.iter().zip(&values).map(|(p, v)| Modification {
+            operation: p.0, name: p.1.as_ptr(), values: v.as_ptr(),
+        }).collect();
+        let pointers: Vec<_> = mods.iter().map(|m| m as *const Modification).chain([null()]).collect();
+        let mut request = 0;
+        // SAFETY: object and the NUL-terminated pointer graph remain live
+        // through submission and result handling. No server controls needed.
+        let status = unsafe { ldap_modify_extW(self.0, object.as_ptr(), pointers.as_ptr(),
+            null(), null(), &mut request) };
+        if status != 0 { return err(modify_error(status)); }
+        let mut reply = Message(null_mut());
+        // SAFETY: request identifies this session's one outstanding operation.
+        let tag = unsafe { ldap_result(self.0, request, 1, &TIMEOUT, &mut reply.0) };
+        if tag != 0x67 || reply.0.is_null() {
+            // Abandon is best effort. A timeout cannot establish non-delivery.
+            unsafe { ldap_abandon(self.0, request); }
+            return err(Error::Unconfirmed);
+        }
+        // SAFETY: this is a Modify response. Message still owns its storage.
+        let code = unsafe { ldap_result2error(self.0, reply.0, 0) };
+        if code == 0 { ok(()) } else { err(modify_error(code)) }
+    }
+}
+
+fn modify_error(u32 code) -> Error {
+    match code {
+        16 | 20 | 32 => Error::Changed,
+        50 => Error::Denied,
+        _ => Error::Unconfirmed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn win64_layout_and_reply_codes() {
+        assert_eq!(size_of::<Timeout>(), 8);
+        assert_eq!(size_of::<Ber>(), 16);
+        assert_eq!(size_of::<Control>(), 32);
+        assert_eq!(size_of::<Modification>(), 24);
+        assert_eq!(modify_error(50), Error::Denied);
+        for code in [16, 20, 32] { assert_eq!(modify_error(code), Error::Changed); }
+        assert_eq!(modify_error(85), Error::Unconfirmed);
+        assert_eq!(wide("ä"), [228, 0]);
+    }
+
+    #[test]
+    #[ignore = "requires native Windows session options. No connection is opened"]
+    fn native_session_options() {
+        let session = Session::configure("dc.invalid").unwrap();
+        session.paging(&[]).unwrap();
+        session.paging(&[0, 0x80, 0xff]).unwrap();
+    }
+}
