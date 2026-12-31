@@ -177,6 +177,9 @@ COLUMNS = "stdlib.csv_columns"
 PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
 WEB_AUTH = "stdlib.web_auth"
+BROWSER_COMPARISON = "core/hash/hash_equal.rv"
+BROWSER_PROBES = {name: BROWSER_COMPARISON + "/" + name
+                  for name in ("_browser_words", "_browser_equal")}
 BROWSER = frozenset((WEB, WEB_AUTH))
 HOST = {
     BLOCKING: "tests/contracts/blocking_fixture.rv",
@@ -408,7 +411,18 @@ def trait_sources():
     return {*SOURCES[RECORD_TRAITS].values(), *(f"core/runtime/{stem}.rv" for stem in RECORD_KERNELS)}
 
 
+def direct_hits(name, hits):
+    """Separate a fixture's own probes from calls into the linked SDK."""
+    prefixes = tuple(path + "/" for path in SOURCES[name].values())
+    direct = {key for key in hits if key.startswith(prefixes)}
+    if name == WEB_AUTH:
+        direct.update(hits.intersection(BROWSER_PROBES.values()))
+    return direct
+
+
 def files(name):
+    if name == WEB_AUTH:
+        return {HOST[name], *SOURCES[name].values(), BROWSER_COMPARISON}
     if name == GIT_TRANSPORT:
         return {HOST[name], *SOURCES[name].values(), "core/git/git_transport.rv", "core/url/url_transport.rv"}
     if name == FILE_WORKERS:
@@ -916,6 +930,12 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == WEB_AUTH:
         output = work / "build"
         contract_coverage.emit_modules(work, [output / f for f in ("hash.rs", "digests.rs")])
+        if measured:
+            # Only the browser path uses these functions. Keep the SDK's
+            # public entry probes and line counts separate from this copy.
+            path = output / "hash.rs"
+            code = contract_coverage.instrument(path.read_text(encoding="utf-8"), BROWSER_PROBES)
+            path.write_text(code, encoding="utf-8")
         child["RUSTV_CORE_DIR"] = str(output)
         flags = ["--cfg", "rustv_test_browser"]
     if name == PCM:

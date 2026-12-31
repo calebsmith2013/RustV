@@ -405,7 +405,7 @@ for suite_name, required in {
         "core/fs/temporary_unix.rv", "core/fs/unix_open.rv",
         *contracts.contract_adapters.SOURCES[contracts.contract_adapters.TEMPORARY].values()},
     "stdlib.web_auth": {"stdlib/modules/hash/auth.rv", "stdlib/modules/hash/hash.rv",
-                        "tests/contracts/web_auth_fixture.rv", "core/crypto/auth.rv"},
+                        "tests/contracts/web_auth_fixture.rv", "core/crypto/auth.rv", "core/hash/hash_equal.rv"},
     "stdlib.web_adapters": {"stdlib/modules/color/adapter.rv", "stdlib/modules/raster/adapter.rv",
                             "stdlib/modules/sdl/stream.rv", "tests/contracts/web_stream.rv",
                             "tests/contracts/web_media.rv", "tests/contracts/web_fixture.rv"},
@@ -1719,6 +1719,14 @@ for stale in (text_block, embedded.replace("self.end - self.start", "0"), embedd
         raise AssertionError("accepted stale or ambiguous embedded view implementation")
     except ValueError as exc:
         assert "text_types.rs" in str(exc) and "make compiler build/rustv2" in str(exc)
+
+# The adapter and SDK both link hash.rs. Only the two browser helpers
+# have probes in the fixture. Other hits still belong to the live SDK.
+browser_hits = {"core/hash/hash_equal.rv/_browser_equal", "core/hash/hash_equal.rv/_browser_words",
+                "stdlib/modules/hash/auth.rv/rv_verify_hmac_sha256"}
+hash_hits = browser_hits | {"hash.equal", "core/hash/hash_equal.rv/equal", "crypto.hmac_sha256"}
+assert contracts.contract_adapters.direct_hits("stdlib.web_auth", hash_hits) == browser_hits
+assert not contracts.contract_adapters.direct_hits("stdlib.web_adapters", hash_hits)
 
 measured = contract_coverage.Measurement(None)
 measured.public = {"example.size", "example.identity"}

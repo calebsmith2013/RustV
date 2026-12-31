@@ -5191,10 +5191,13 @@ Run `python3 tools/contracts.py stdlib.web_auth --stage 2 --cases 192`.
 The test sends the same generated keys and messages through the native SDK
 and a separately compiled copy of the browser adapter. It compares HMAC
 tags and derived bytes, then checks that a changed message or a tag with the
-wrong length fails verification. The host fixture uses the comparison
-library pinned for browser workers.
+wrong length fails verification. The host fixture checks the RustV comparison used by
+browser workers. It changes each byte in turn and counts how many words
+and trailing bytes the comparison visits.
 
 Add `--sdk-coverage` to record which browser-specific functions ran.
+Look for `_browser_equal` and `_browser_words` under `source_only`.
+Those calls do not count toward native SDK execution or line coverage.
 The result covers those inputs and the host execution of the browser
 adapter. It makes no claim about timing behavior or browser performance.
 

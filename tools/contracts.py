@@ -1569,9 +1569,7 @@ def run_adapter_batch(suites, args, root, driver, env, measurement):
             record_results(suites, 1, {}, f"Adapter fixture failed: {error}")
             return
         if local is not None:
-            sources = contract_adapters.SOURCES[suite["name"]].values()
-            prefixes = tuple(path + "/" for path in sources)
-            direct = {key for key in local.hits if key.startswith(prefixes)}
+            direct = contract_adapters.direct_hits(suite["name"], local.hits)
             measurement.source_hits.update(direct)
             measurement.hits.update(local.hits - direct)
         record_results(suites, code, results, details, interrupted=interrupted)
