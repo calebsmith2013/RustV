@@ -260,6 +260,26 @@ fn test_raster_png() -> result<unit> {
     test.equal(varied_png[43]&7,5);
     test.expect(bytes.len(varied_png)<12000, "low-amplitude color variation");
     test.equal(image_bytes(raster.decode(varied_png)?),image_bytes(varied));
+    // Independent one-step changes collide on eight-byte windows.
+    // Some sampling strides also visit the same position more than once.
+    for (w,h,mask,bound) in [(171,65,0x010101,8200),(33,164,0x0f0f0f,11000)] {
+        let pixels = [for i in 0..(w*h) { ((draw(35,i)&mask)<<8)|255 }];
+        let image = image_from_pixels(w,h,pixels)?;
+        let file = raster.encode(image,"png-rgb")?;
+        test.equal(file[43]&7,5);
+        test.expect(bytes.len(file)<bound, "chance matches in smooth areas");
+        test.equal(image_bytes(raster.decode(file)?),image_bytes(image));
+    }
+    // A genuine low-contrast pattern must still use the match finder.
+    let dots = [for i in 0..(300*165) {
+        let cell = ((i/300)%11)*11+i%300%11;
+        ((draw(2,cell)&0x010101)<<8)|255
+    }];
+    let wallpaper = image_from_pixels(300,165,dots)?;
+    let compact = raster.encode(wallpaper,"png-rgb")?;
+    test.equal(compact[43]&7,3);
+    test.expect(bytes.len(compact)<6000, "repeated low-contrast pattern");
+    test.equal(image_bytes(raster.decode(compact)?),image_bytes(wallpaper));
     // Some recurring sequences do not align with the pixel or row above.
     let motif = [for i in 0..(300*165) {
         let x = i%300;
