@@ -573,6 +573,7 @@
 
 ### Fixed
 
+- F32 channel splines now handle large finite identity inputs in both tails without overflowing an intermediate.
 - XZ readers accept a state-preserving compressed chunk after a `0x02` stored chunk while still rejecting missing dictionary, state or property resets.
 - Checks, builds and watches diagnose an incremental cache path that the native compiler cannot read as UTF-8. This prevents a backend panic on Unix. Choose a UTF-8 path for the cache.
 - The native compiler accepts worker callbacks with more nested timeouts and cancellation waits. The backend previously reported an `E0275` overflow when checking whether the callback could run on another thread.
