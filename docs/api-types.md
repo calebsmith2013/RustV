@@ -1537,6 +1537,10 @@ One [search match](api/tensor.md#search-local-embeddings) with `tensor.VectorKey
 
 A fixed-width set of keyed vectors and their unit directions. Inspect it with `tensor.vector_shape` and [save the original rows](api/safetensors.md#save-a-vector-index).
 
+### `tensor.AffineI8`
+
+A [flat signed byte array](api/tensor.md#store-f32-weights-as-signed-bytes) with `bytes codes`, `f32 scale` and `i8 zero_point`. Each code occupies one byte. Store the shape separately.
+
 ### `tensor.Quantized`
 
 A [packed matrix](api/tensor.md#store-weights-in-four-or-eight-bits) with one scale per group of columns. Use `tensor.quantized_shape` for the original dimensions and `tensor.quantized_codes` and `tensor.quantized_scales` for the stored values.

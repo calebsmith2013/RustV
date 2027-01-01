@@ -3372,6 +3372,7 @@ args	temp_space.directory
 args	temp_space.directory_path	directory
 args	temp_space.file
 args	temp_space.file_path	file
+args	tensor.AffineI8	codes	scale	zero_point
 args	tensor.Conv2d	stride_y	stride_x	dilation_y	dilation_x	top	bottom	left	right	groups
 args	tensor.Embedding	key	vector
 args	tensor.Entry	row	column	value
@@ -3399,6 +3400,7 @@ args	tensor.create	dims	values
 args	tensor.data	x
 args	tensor.depthwise2d	x	filters	stride	padding
 args	tensor.dequantize	matrix
+args	tensor.dequantize_i8_f32	weights
 args	tensor.divide	a	b
 args	tensor.embedding	table	ids
 args	tensor.embeddings	index
@@ -3421,9 +3423,11 @@ args	tensor.map_values	x	transform
 args	tensor.materialize	window	max_bytes
 args	tensor.matmul	a	b
 args	tensor.matmul_views	a	b	max_bytes
+args	tensor.matvec_i8_f32	weights	input
 args	tensor.max_pool2d	x	window	stride
 args	tensor.maximum	x	axis
 args	tensor.mean	x	axis
+args	tensor.mul_add_i8_f32	left	right	bias
 args	tensor.multiply	a	b
 args	tensor.nearest	index	query	collection	limit
 args	tensor.nonzeros	matrix
@@ -3432,6 +3436,7 @@ args	tensor.permute	x	axes
 args	tensor.pixel_shuffle	x	factor
 args	tensor.pixel_unshuffle	x	factor
 args	tensor.quantize	matrix	bits	group
+args	tensor.quantize_i8_f32	values
 args	tensor.quantized_bits	matrix
 args	tensor.quantized_codes	matrix
 args	tensor.quantized_group	matrix

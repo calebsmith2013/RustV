@@ -25,6 +25,7 @@ Compute with tensors. Import with `use std tensor;`.
 | [Filter single-precision rows](../../docs/api/tensor.md#apply-f32-filters-to-image-rows) | `tensor.image3x3_f32`, `tensor.valid_image3x3_f32`, `tensor.kernel3x3_f32`, `tensor.conv3x3_rows_f32`, `tensor.conv3x3_backward_f32` |
 | Reconstruct an image | `tensor.conv2d_with`, `tensor.conv_transpose2d` |
 | Move channels into pixels | `tensor.avg_pool2d`, `tensor.pixel_shuffle`, `tensor.pixel_unshuffle` |
+| [Store F32 weights as signed bytes](../../docs/api/tensor.md#store-f32-weights-as-signed-bytes) | `tensor.AffineI8`, `tensor.quantize_i8_f32`, `tensor.dequantize_i8_f32`, `tensor.matvec_i8_f32`, `tensor.mul_add_i8_f32` |
 | Store weights in four or eight bits | `tensor.quantize`, `tensor.quantized_shape`, `tensor.quantized_bits` |
 
 ## Source files

@@ -3400,6 +3400,7 @@ task	try_send	result<bool>	task.Sender<T>	T
 task	wait_cancelled	unit	task.Cancellation
 task	wait_cancelled_timeout	bool	task.Cancellation	int
 task	worker_index	option<int>	task.Pool
+tensor	AffineI8	tensor.AffineI8	bytes	f32	i8
 tensor	Conv2d	tensor.Conv2d	int	int	int	int	int	int	int	int	int
 tensor	Embedding	tensor.Embedding	tensor.VectorKey	tensor.Tensor
 tensor	Entry	tensor.Entry	int	int	f64
@@ -3427,6 +3428,7 @@ tensor	create	result<tensor.Tensor>	list<int>	list<f64>
 tensor	data	list<f64>	tensor.Tensor
 tensor	depthwise2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	int	int
 tensor	dequantize	tensor.Tensor	tensor.Quantized
+tensor	dequantize_i8_f32	result<list<f32>>	tensor.AffineI8
 tensor	divide	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	embedding	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	embeddings	list<tensor.Embedding>	tensor.VectorIndex
@@ -3449,9 +3451,11 @@ tensor	map_values	result<tensor.Tensor>	tensor.Tensor	fn(f64) -> f64
 tensor	materialize	result<tensor.Tensor>	tensor.View	int
 tensor	matmul	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	matmul_views	result<tensor.Tensor>	tensor.View	tensor.View	int
+tensor	matvec_i8_f32	result<list<f32>>	tensor.AffineI8	list<f32>
 tensor	max_pool2d	result<tensor.Tensor>	tensor.Tensor	int	int
 tensor	maximum	result<tensor.Tensor>	tensor.Tensor	int
 tensor	mean	result<tensor.Tensor>	tensor.Tensor	int
+tensor	mul_add_i8_f32	result<list<f32>>	tensor.AffineI8	tensor.AffineI8	list<f32>
 tensor	multiply	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	nearest	result<list<tensor.Neighbor>>	tensor.VectorIndex	tensor.Tensor	option<text>	int
 tensor	nonzeros	int	tensor.Sparse
@@ -3460,6 +3464,7 @@ tensor	permute	result<tensor.Tensor>	tensor.Tensor	list<int>
 tensor	pixel_shuffle	result<tensor.Tensor>	tensor.Tensor	int
 tensor	pixel_unshuffle	result<tensor.Tensor>	tensor.Tensor	int
 tensor	quantize	result<tensor.Quantized>	tensor.Tensor	int	int
+tensor	quantize_i8_f32	result<tensor.AffineI8>	list<f32>
 tensor	quantized_bits	int	tensor.Quantized
 tensor	quantized_codes	bytes	tensor.Quantized
 tensor	quantized_group	int	tensor.Quantized
