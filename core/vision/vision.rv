@@ -2,6 +2,7 @@
 // Pixel edges are integer coordinates. The first center is (0.5,0.5).
 // Keep the exact integer placement alongside the tensor, including any
 // rounding during a fit. The same placement maps boxes in either direction.
+use std buffer;
 use std bytes as buf;
 use std math;
 use std tensor;
@@ -814,17 +815,6 @@ fn _rgb_decode(f32 x, int mode) -> f32 {
     0.001522305+0.012475774*x+0.662456816212772*x*x+0.32679397543773*x*x*x
 }
 
-fn _rgb_encode(f32 x, int mode) -> f32 {
-    if mode==0 { return x; }
-    if mode==1 {
-        if x<=0.0031308 { return x*12.92; }
-        return 1.055*math.pow(x,1.0/2.4)-0.055;
-    }
-    if x<=0.00313066844250063 { return x*12.92; }
-    let root = sqrt(x);
-    -0.074312538+0.852548197*root+0.284336309*sqrt(root)-0.063628643*x
-}
-
 // Unpack straight RGBA8 into a flat RGB list, ignoring alpha.
 fn rgb_f32(bytes rgba, text transfer) -> result<list<f32>> {
     let mode = _rgb_transfer(transfer)?;
@@ -846,21 +836,23 @@ fn rgba_f32(list<f32> samples, text transfer) -> result<bytes> {
     let mode = _rgb_transfer(transfer)?;
     let n = list_len(samples);
     if n==0 || n%3!=0 || n>16_777_216 { return err("invalid RGB sample count"); }
-    let mut blocks = list<bytes>();
-    let mut start = 0;
-    while start<n {
-        let end = if n-start>12_288 { start+12_288 } else { n };
-        let mut octets = list<int>();
-        for i in start..end {
-            let x = samples[i];
-            if !math.finite(x) { return err("nonfinite RGB sample"); }
-            let value = _rgb_encode(if x<0.0 { 0.0 } else if x>1.0 { 1.0 } else { x },mode);
-            let byte = math.saturating_int(value*255.0+0.5);
-            push(octets,if byte>255 { 255 } else { byte });
-            if i%3==2 { push(octets,255); }
-        }
-        push(blocks,option_ok_or(buf.from_octets(octets),"invalid RGB channel")?);
-        start = end;
+    // Prefill alpha and write directly into the final RGBA buffer. Avoid
+    // boxing an async conversion or building an integer list per block.
+    let mut pixels = buffer.fill(n/3*4,255)?;
+    for i in 0..n {
+        let sample = samples[i];
+        if !math.finite(sample) { return err("nonfinite RGB sample"); }
+        let x = if sample<0.0 { 0.0 } else if sample>1.0 { 1.0 } else { sample };
+        let value = if mode==0 { x }
+            else if mode==1 {
+                if x<=0.0031308 { x*12.92 } else { 1.055*math.pow(x,1.0/2.4)-0.055 }
+            } else if x<=0.00313066844250063 { x*12.92 }
+            else {
+                let root = sqrt(x);
+                -0.074312538+0.852548197*root+0.284336309*sqrt(root)-0.063628643*x
+            };
+        let byte = math.saturating_int(value*255.0+0.5);
+        pixels[i+i/3] = if byte>255 { 255 } else { byte };
     }
-    ok(buf.join(blocks,b""))
+    ok(pixels)
 }

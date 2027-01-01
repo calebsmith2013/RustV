@@ -586,6 +586,17 @@ fn test_vision_f32_pixels() -> result<unit> {
     let fast = v.rgb_f32(hex"00000001ffffffff","srgb-fast")?;
     test.equal(v.rgba_f32(fast,"srgb-fast")?,hex"000000ffffffffff");
     test.equal(v.rgba_f32([-2.0,0.5,4.0],"identity")?,hex"0080ffff");
+    // Vary all three input channels across a page boundary. The output
+    // always has opaque alpha, including the final partial page.
+    let gradient = [for i in 0..12_291 { math.from_int(i%256)/255.0 }];
+    let pixels = v.rgba_f32(gradient,"identity")?;
+    for i in 0..4097 {
+        test.equal(pixels[i*4],(i*3)%256);
+        test.equal(pixels[i*4+1],(i*3+1)%256);
+        test.equal(pixels[i*4+2],(i*3+2)%256);
+        test.equal(pixels[i*4+3],255);
+    }
+    test.expect(v.rgb_f32(pixels,"identity")? == gradient,"RGB page boundary");
     let long = v.rgba_f32([1.0;12_291],"identity")?;
     test.equal(buf.len(long),16_388);
     test.equal(long[16_387],255);
