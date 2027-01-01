@@ -2122,9 +2122,96 @@ pub(super) fn rv_error_reference(index: u64, arity: u64, synchronous: bool) -> S
     format!("|{args}| {call}")
 }
 
+// Seed equivalent of compiler/record_fields.rv. Keep one slot for each
+// parsed field, then render the constructor and all requested formats.
+pub(super) struct rv_RecordSlot {
+    pub(super) p_key: String,
+    declaration: String,
+    parameter: String,
+    names: Vec<String>,
+    aliases: Vec<String>,
+}
+
+pub(super) struct rv_RecordColumn(
+    pub(super) String, pub(super) String, pub(super) rv_RecordSlot, pub(super) bool, pub(super) String,
+);
+pub(super) struct rv_RecordMode(
+    pub(super) bool, pub(super) bool, pub(super) bool, pub(super) bool, pub(super) bool, pub(super) bool,
+);
+
+pub(super) fn record_definition(
+    name: &str, parameters: &super::TypeParameters, traits: &str,
+    rv_RecordMode(typed, csv, strict, synchronous, layout, restricted): rv_RecordMode,
+    input: Vec<rv_RecordColumn>, expected: Option<&[String]>, defaults: String,
+) -> Result<String, String> {
+    let declaration = parameters.declaration();
+    let applied = parameters.arguments();
+    let mut fields = Vec::new();
+    let mut args = Vec::new();
+    let mut init = Vec::new();
+    let mut encoded = Vec::new();
+    let mut decoded = Vec::new();
+    let mut columns = Vec::new();
+    let mut aliases = Vec::new();
+    let mut cells = std::collections::BTreeSet::new();
+    for rv_RecordColumn(field, ty, slot, omit, fallback) in input {
+        fields.push(slot.declaration);
+        args.push(slot.parameter);
+        init.push(slot.p_key);
+        if typed {
+            encoded.push((field.clone(), omit));
+            decoded.push((field.clone(), slot.names, fallback.clone()));
+        }
+        if csv {
+            cells.insert(ty.clone());
+            aliases.extend(slot.aliases);
+            columns.push((field, ty, fallback));
+        }
+    }
+    record_finish(name, &init, expected, csv)?;
+    let writer = if typed { parameters.record_writer(name, &encoded) } else { String::new() };
+    let reader = if typed { parameters.record_reader(name, &decoded, strict) } else { String::new() };
+    let schema = if csv {
+        let bounds = cells.into_iter().map(|ty| format!("{ty}: rustv_modules::csv::Cell"))
+            .collect::<Vec<_>>().join(",");
+        let writes = columns.iter().map(|(name, _, _)| {
+            format!("rustv_modules::csv::Cell::encode(&self.p_{name})")
+        }).collect::<Vec<_>>().join(",");
+        let reads = columns.iter().map(|(name, _, fallback)| {
+            if fallback.is_empty() {
+                format!("p_{name}: row.read()?")
+            } else {
+                format!("p_{name}: row.read_or({fallback})?")
+            }
+        }).collect::<Vec<_>>().join(",");
+        let columns = columns.into_iter().map(|(field, ty, fallback)| {
+            let defaulted = !fallback.is_empty();
+            format!("rustv_modules::csv::column::<{ty}>({field:?},{defaulted})")
+        }).collect::<Vec<_>>().join(",");
+        let mut input = String::new();
+        if !aliases.is_empty() {
+            input.push_str(&format!(" const ALIASES: &'static [(&'static str,&'static str)] = &[{}];", aliases.join(",")));
+        }
+        if strict { input.push_str(" const STRICT: bool = true;"); }
+        format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ \
+            const COLUMNS: &'static [rustv_modules::csv::Column] = &[{columns}];{input} \
+            fn csv_fields(&self) -> rustv_modules::csv::Encoded {{ vec![{writes}] }} \
+            fn csv_record(mut row: rustv_modules::csv::Decoded) -> std::result::Result<Self,String> {{ Ok(Self {{ {reads} }}) }} }}\n")
+    } else {
+        String::new()
+    };
+    let repr = if layout { "#[repr(C)] " } else { "" };
+    let attrs = format!("{repr}#[derive({traits})] ");
+    let prefix = if synchronous { "" } else { "async " };
+    let visibility = if restricted { "pub(crate)" } else { "pub" };
+    let record = format!("{attrs}pub struct rv_{name}{declaration} {{ {} }}\n {visibility} {prefix}fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
+        fields.join(","), args.join(","), init.join(","));
+    Ok(record + &writer + &reader + &schema + &defaults)
+}
+
 pub(super) fn record_slot(
     field: &str, ty: &str, hidden: bool, typed: bool, csv: bool, aliases: &[String],
-) -> Result<(String, String, String, Vec<String>, Vec<String>), String> {
+) -> Result<rv_RecordSlot, String> {
     let names = if typed { super::record_spellings(field, aliases)? } else { Vec::new() };
     let mut pairs = Vec::new();
     if csv {
@@ -2138,7 +2225,9 @@ pub(super) fn record_slot(
     let visibility = if hidden { "pub(crate)" } else { "pub" };
     let key = format!("p_{field}");
     let parameter = format!("{key}: {ty}");
-    Ok((key, format!("{visibility} {parameter}"), parameter, names, pairs))
+    Ok(rv_RecordSlot {
+        p_key: key, declaration: format!("{visibility} {parameter}"), parameter, names, aliases: pairs,
+    })
 }
 
 pub(super) fn record_finish(

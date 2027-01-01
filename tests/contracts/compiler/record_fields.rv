@@ -53,3 +53,39 @@ fn test_compiler_record_fields() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_record_definition() -> result<unit> {
+    trials(|n| {
+        let name = "Sample"+int_text(n);
+        let quote = |word| "\""+word+"\"";
+        let first = record_slot("a","u64",true,true,true,["\"old\""],quote)?;
+        let other = record_slot("b","String",false,true,true,[],quote)?;
+        let last = record_slot("c","u64",false,true,true,[],quote)?;
+        let columns = [RecordColumn("a","u64",first,false,"fallback"),
+                       RecordColumn("b","String",other,false,""),
+                       RecordColumn("c","u64",last,false,"")];
+        let keys = ["p_a","p_b","p_c"];
+        let render = |typed,csv| render_record_definition(name,[],[],"Clone",
+            RecordMode(typed,csv,true,false,false,true),columns,some(keys),"defaults");
+        let plain = render_record(name,record_attributes(false,"Clone"),false,true,"","",
+            [first.declaration,other.declaration,last.declaration],
+            [first.parameter,other.parameter,last.parameter],keys);
+        let writer = render_record_writer(name,"","",[],[],[("a",false),("b",false),("c",false)]);
+        let reader = render_record_reader(name,"",[],[],[RecordInput("a",first.names,"fallback"),
+            RecordInput("b",other.names,""),RecordInput("c",last.names,"")],true);
+        let schema = render_csv_schema(name,"","",[CsvField("a","u64","fallback"),
+            CsvField("b","String",""),CsvField("c","u64","")],["String","u64"],first.aliases,true);
+        test.equal(render(false,false),ok(plain+"defaults"));
+        test.equal(render(true,false),ok(plain+writer+reader+"defaults"));
+        test.equal(render(true,true),ok(plain+writer+reader+schema+"defaults"));
+        let typed = RecordMode(true,true,false,false,false,false);
+        test.equal(render_record_definition(name,[],[],"Clone",typed,[],some(keys),""),
+                   err("invalid record field order in "+name));
+        test.equal(render_record_definition(name,[],[],"Clone",typed,[],none(),""),
+                   err("a CSV record needs at least one column"));
+        let native = RecordMode(false,false,false,true,true,false);
+        test.equal(render_record_definition(name,["T"],["T: Clone"],"Copy",native,[],none(),""),
+                   ok(render_record(name,record_attributes(true,"Copy"),true,false,"<T: Clone>","<T>",[],[],[])));
+        ok(())
+    })
+}

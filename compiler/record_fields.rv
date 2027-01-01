@@ -86,3 +86,55 @@ fn record_finish(text name, list<text> keys, option<list<text>> expected, bool c
     if csv && list_len(keys)==0 { return err("a CSV record needs at least one column"); }
     ok(())
 }
+
+// Validate a field while its tokens are current. Keep one copy of the
+// validated slot for the constructor, both decoders and the CSV schema.
+struct RecordColumn(text field, text kind, RecordSlot slot, bool omit, text fallback);
+struct RecordMode(bool typed, bool csv, bool strict, bool synchronous, bool layout, bool restricted);
+
+// Preserve field order throughout. Only the set of CSV cell bounds is
+// deduplicated and sorted, independently of column order.
+fn render_record_definition(text name, list<text> names, list<text> bounds, text traits,
+                            RecordMode mode, list<RecordColumn> columns,
+                            option<list<text>> expected, text defaults) -> result<text> {
+    let mut fields = list<text>();
+    let mut parameters = list<text>();
+    let mut keys = list<text>();
+    let mut encoded = list<(text,bool)>();
+    let mut decoded = list<RecordInput>();
+    let mut cells = set<text>();
+    let mut csv = list<CsvField>();
+    let mut aliases = list<text>();
+    for column in columns {
+        let slot = column.slot;
+        push(fields,slot.declaration);
+        push(parameters,slot.parameter);
+        push(keys,slot.key);
+        if mode.typed {
+            push(encoded,(column.field,column.omit));
+            push(decoded,RecordInput(column.field,slot.names,column.fallback));
+        }
+        if mode.csv {
+            set_insert(cells,column.kind);
+            list_extend(aliases,slot.aliases);
+            push(csv,CsvField(column.field,column.kind,column.fallback));
+        }
+    }
+    record_finish(name,keys,expected,mode.csv)?;
+    let declared = generic_clause(bounds);
+    let applied = generic_clause(names);
+    let attrs = record_attributes(mode.layout,traits);
+    let mut body = render_record(name,attrs,mode.synchronous,mode.restricted,
+                                 declared,applied,fields,parameters,keys);
+    if mode.typed {
+        text_append(body,render_record_writer(name,declared,applied,names,bounds,encoded));
+        text_append(body,render_record_reader(name,applied,names,bounds,decoded,mode.strict));
+    }
+    if mode.csv {
+        let mut types = set_values(cells);
+        list_sort(types);
+        text_append(body,render_csv_schema(name,declared,applied,csv,types,aliases,mode.strict));
+    }
+    text_append(body,defaults);
+    ok(body)
+}

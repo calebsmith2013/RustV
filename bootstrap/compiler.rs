@@ -2612,76 +2612,9 @@ mod scanner {
 
     pub(super) fn record_slot(
         field: &str, ty: &str, hidden: bool, typed: bool, csv: bool, aliases: &[String],
-    ) -> Result<(String, String, String, Vec<String>, Vec<String>), String> {
-        let slot = rv_record_slot(field.to_owned(), ty.to_owned(), hidden, typed, csv,
-            RvList::new(aliases.to_vec()), |key| format!("{key:?}"))?;
-        Ok((slot.p_key, slot.p_declaration, slot.p_parameter,
-            slot.p_names.into_vec(), slot.p_aliases.into_vec()))
-    }
-
-    pub(super) fn record_finish(
-        name: &str, keys: &[String], expected: Option<&[String]>, csv: bool,
-    ) -> Result<(), String> {
-        rv_record_finish(name.to_owned(), RvList::new(keys.to_vec()),
-            expected.map(|order| RvList::new(order.to_vec())), csv)
-    }
-
-    pub fn render_record_reader(
-        name: String,
-        applied: String,
-        names: Vec<String>,
-        bounds: Vec<String>,
-        columns: Vec<(String, Vec<String>, String)>,
-        strict: bool,
-    ) -> String {
-        let fields = columns.into_iter().map(|(name, spellings, fallback)| {
-            rv_RecordInput(name, RvList::new(spellings), fallback)
-        }).collect();
-        rv_render_record_reader(
-            name, applied, RvList::new(names), RvList::new(bounds), RvList::new(fields), strict,
-        )
-    }
-
-    pub fn render_csv_schema(
-        name: String,
-        declaration: String,
-        applied: String,
-        columns: Vec<(String, String, String)>,
-        types: Vec<String>,
-        aliases: Vec<String>,
-        strict: bool,
-    ) -> String {
-        let fields = columns.into_iter().map(|(name, kind, fallback)| {
-            rv_CsvField(name, kind, fallback)
-        }).collect();
-        rv_render_csv_schema(
-            name, declaration, applied, RvList::new(fields),
-            RvList::new(types), RvList::new(aliases), strict,
-        )
-    }
-
-    pub fn render_record(
-        name: String,
-        attrs: String,
-        synchronous: bool,
-        restricted: bool,
-        declaration: String,
-        applied: String,
-        fields: Vec<String>,
-        args: Vec<String>,
-        names: Vec<String>,
-    ) -> String {
-        rv_render_record(
-            name,
-            attrs,
-            synchronous,
-            restricted,
-            declaration,
-            applied,
-            RvList::new(fields),
-            RvList::new(args),
-            RvList::new(names),
-        )
+    ) -> Result<rv_RecordSlot, String> {
+        rv_record_slot(field.to_owned(), ty.to_owned(), hidden, typed, csv,
+            RvList::new(aliases.to_vec()), |key| format!("{key:?}"))
     }
 
     pub fn tokens(source: &str, starts: &mut Vec<usize>) -> super::Result<Vec<String>> {

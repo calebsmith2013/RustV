@@ -376,11 +376,6 @@ impl TypeParameters {
     fn declaration(&self) -> String {
         if self.bounds.is_empty() { String::new() } else { format!("<{}>", self.bounds.join(",")) }
     }
-    #[cfg(rv_scanner)]
-    fn arguments(&self) -> String {
-        syntax::rv_generic_clause(syntax::RvList::new(self.names.clone()))
-    }
-
     #[cfg(not(rv_scanner))]
     fn arguments(&self) -> String {
         if self.names.is_empty() { String::new() } else { format!("<{}>", self.names.join(",")) }
@@ -1524,24 +1519,15 @@ impl Parser {
         }
         let parameters = self.type_header(Some(&name))?;
         self.declarations.type_parameters(&name, parameters.names.len());
-        let declaration = parameters.declaration();
-        let applied = parameters.arguments();
         let rules = self.declarations.typing.records().schema(&name);
         #[cfg(browser_frontend)]
         if rules.strict {
             self.words.metadata.entry(self.words.pos).or_default().push("@strict".into());
         }
         let mut defaults = String::new();
-        let mut aliases = Vec::new();
         self.expect("(")?;
-        let mut fields = Vec::new();
-        let mut args = Vec::new();
-        let mut init = Vec::new();
         let mut layout_fields = Vec::new();
-        let mut encoded = Vec::new();
-        let mut decoded = Vec::new();
         let mut columns = Vec::new();
-        let mut cells = BTreeSet::new();
         let mut names = BTreeSet::new();
         while !self.at(")") {
             let start = self.words.pos;
@@ -1576,7 +1562,7 @@ impl Parser {
                     let result = super::scanner::rv_constant_storage(value.clone(), "String".into());
                     let code = super::scanner::rv_constant_expression(value, code);
                     let (helper, body) = super::scanner::rv_field_default(
-                        name.clone(), fields.len() as u64, result, code, optional,
+                        name.clone(), columns.len() as u64, result, code, optional,
                     );
                     defaults.push_str(&body);
                     fallback = helper;
@@ -1598,7 +1584,7 @@ impl Parser {
                     } else {
                         result.to_owned()
                     };
-                    let helper = format!("__rv_default_{}_{name}_{}", name.len(), fields.len());
+                    let helper = format!("__rv_default_{}_{name}_{}", name.len(), columns.len());
                     defaults.push_str(&format!("fn {helper}() -> {result} {{ {code} }}\n"));
                     fallback = helper;
                 }
@@ -1608,24 +1594,13 @@ impl Parser {
                 graph.expect(start, expected, actual);
             }
             let old = migration.map(|m| m.aliases.as_slice()).unwrap_or_default();
-            let (key, declaration, parameter, spellings, pairs) = syntax::record_slot(
+            let slot = syntax::record_slot(
                 &field, &ty, rules.private.contains(&field), format.is_some(), format == Some("csv"), old,
             )?;
-            if format.is_some() {
-                encoded.push((field.clone(), sparse && optional));
-                decoded.push((field.clone(), spellings, fallback.clone()));
-            }
-            if format == Some("csv") {
-                cells.insert(ty.clone());
-                aliases.extend(pairs);
-                columns.push((field, ty.clone(), fallback));
-            }
             if abi.is_some() {
-                layout_fields.push((key.clone(), ty));
+                layout_fields.push((slot.p_key.clone(), ty.clone()));
             }
-            args.push(parameter);
-            fields.push(declaration);
-            init.push(key);
+            columns.push(syntax::rv_RecordColumn(field, ty, slot, sparse && optional, fallback));
             if !self.at(",") {
                 break;
             }
@@ -1637,104 +1612,24 @@ impl Parser {
         if let Some(abi) = abi {
             abi.record(&name, layout_fields)?;
         }
-        let writer = if format.is_some() {
-            #[cfg(rv_scanner)]
-            {
-                super::scanner::rv_render_record_writer(
-                    name.clone(), declaration.clone(), applied.clone(),
-                    super::scanner::RvList::new(parameters.names.clone()),
-                    super::scanner::RvList::new(parameters.bounds.clone()),
-                    super::scanner::RvList::new(encoded),
-                )
-            }
-            #[cfg(not(rv_scanner))]
-            { parameters.record_writer(&name, &encoded) }
-        } else {
-            String::new()
-        };
-        let reader = if format.is_some() {
-            #[cfg(rv_scanner)]
-            {
-                super::scanner::render_record_reader(
-                    name.clone(), applied.clone(), parameters.names, parameters.bounds, decoded, rules.strict,
-                )
-            }
-            #[cfg(not(rv_scanner))]
-            { parameters.record_reader(&name, &decoded, rules.strict) }
-        } else {
-            String::new()
-        };
-        #[cfg(rv_scanner)]
-        let attrs = super::scanner::rv_record_attributes(layout, data.traits());
-        #[cfg(not(rv_scanner))]
-        let attrs = {
-            let prefix = if layout { "#[repr(C)] " } else { "" };
-            format!("{prefix}#[derive({})] ", data.traits())
-        };
         self.declarations.record(&name, names)?;
-        syntax::record_finish(&name, &init,
-            self.declarations.constructor_fields(&format!("rv_{name}")), format == Some("csv"))?;
-        // Typed CSV keeps a schema even if there are no records to
-        // serialize. Use the declared order and resolve aliases via Cell.
-        let schema = if format == Some("csv") {
-            #[cfg(rv_scanner)]
-            {
-                super::scanner::render_csv_schema(
-                    name.clone(), declaration.clone(), applied.clone(), columns,
-                    cells.into_iter().collect(), aliases, rules.strict,
-                )
-            }
-            #[cfg(not(rv_scanner))]
-            {
-                let bounds = cells.into_iter().map(|ty| format!("{ty}: rustv_modules::csv::Cell"))
-                    .collect::<Vec<_>>().join(",");
-                let writes = columns.iter().map(|(name, _, _)| {
-                    format!("rustv_modules::csv::Cell::encode(&self.p_{name})")
-                }).collect::<Vec<_>>().join(",");
-                let reads = columns.iter().map(|(name, _, fallback)| {
-                    if fallback.is_empty() {
-                        format!("p_{name}: row.read()?")
-                    } else {
-                        format!("p_{name}: row.read_or({fallback})?")
-                    }
-                }).collect::<Vec<_>>().join(",");
-                let columns = columns.into_iter().map(|(field, ty, fallback)| {
-                    let defaulted = !fallback.is_empty();
-                    format!("rustv_modules::csv::column::<{ty}>({field:?},{defaulted})")
-                }).collect::<Vec<_>>().join(",");
-                let mut input = String::new();
-                if !aliases.is_empty() {
-                    input.push_str(&format!(" const ALIASES: &'static [(&'static str,&'static str)] = &[{}];", aliases.join(",")));
-                }
-                if rules.strict { input.push_str(" const STRICT: bool = true;"); }
-                format!("impl{declaration} rustv_modules::csv::Record for rv_{name}{applied} where {bounds} {{ \
-                    const COLUMNS: &'static [rustv_modules::csv::Column] = &[{columns}];{input} \
-                    fn csv_fields(&self) -> rustv_modules::csv::Encoded {{ vec![{writes}] }} \
-                    fn csv_record(mut row: rustv_modules::csv::Decoded) -> std::result::Result<Self,String> {{ Ok(Self {{ {reads} }}) }} }}\n")
-            }
-        } else {
-            String::new()
-        };
-        #[cfg(rv_scanner)]
-        let record = super::scanner::render_record(
-            name,
-            attrs,
-            self.synchronous,
-            !rules.private.is_empty(),
-            declaration,
-            applied,
-            fields,
-            args,
-            init,
+        let expected = self.declarations.constructor_fields(&format!("rv_{name}"));
+        let mode = syntax::rv_RecordMode(
+            format.is_some(), format == Some("csv"), rules.strict,
+            self.synchronous, layout, !rules.private.is_empty(),
         );
+        #[cfg(rv_scanner)]
+        {
+            use syntax::RvList;
+            syntax::rv_render_record_definition(
+                name, RvList::new(parameters.names), RvList::new(parameters.bounds), data.traits(),
+                mode, RvList::new(columns), expected.map(|items| RvList::new(items.to_vec())), defaults,
+            )
+        }
         #[cfg(not(rv_scanner))]
-        let prefix = if self.synchronous { "" } else { "async " };
-        #[cfg(not(rv_scanner))]
-        let visibility = if rules.private.is_empty() { "pub" } else { "pub(crate)" };
-        #[cfg(not(rv_scanner))]
-        let record = format!("{attrs}pub struct rv_{name}{declaration} {{ {} }}\n {visibility} {prefix}fn rv_{name}{declaration}({}) -> rv_{name}{applied} {{ rv_{name} {{ {} }} }}\n",
-            fields.join(","), args.join(","), init.join(","));
-        Ok(record + &writer + &reader + &schema + &defaults)
+        {
+            syntax::record_definition(&name, &parameters, data.traits(), mode, columns, expected, defaults)
+        }
     }
 
     fn enumeration(&mut self, data: DataProperties) -> Result<String> {
