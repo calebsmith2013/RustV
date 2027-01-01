@@ -632,3 +632,90 @@ fn test_compiler_term_index() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_operand_effects() -> result<unit> {
+    trials(|n| {
+        let pos=draw(n,0)%50000;
+        let parameter=|i| false;
+        let created=operand_term(term_table(),none(),"int",TermClass::Atom,0,0,0);
+        let (first,empty,off,count,skip)=operand_result(created,none());
+        test.equal(count,1);
+        test.expect(is_none(empty) && is_none(off) && is_none(skip),"a leaf has no obligations");
+        let (second,edges,needs,integer,later)=apply_operand(first,empty,off,OperandAction::Count,parameter);
+        test.equal(integer,count);
+        let (third,e1,r1,word,c1)=apply_operand(second,edges,needs,OperandAction::StringType,parameter);
+        let (fourth,e2,r2,boolean,c2)=apply_operand(third,e1,r1,OperandAction::Boolean,parameter);
+        let ctor=OperandAction::ResultOf(count,word);
+        let OperandEffect::Term(name,mode,arity,a,b)=operand_effect(ctor) else { return err("constructor"); };
+        test.equal((name,mode,arity,a,b),("result",TermClass::Fresh,2,count,word));
+        let (fifth,e3,r3,pair,c3)=apply_operand(fourth,e2,r2,ctor,parameter);
+        let (sixth,e4,r4,value,c4)=apply_operand(fifth,e3,r3,OperandAction::Payload(pos,pair),parameter);
+        let (seventh,e5,r5,failure,c5)=apply_operand(sixth,e4,r4,OperandAction::Failure(pos,pair),parameter);
+        test.equal((value,failure),(count,word));
+        test.expect(is_none(e5),"a known type projects immediately");
+        let (eighth,e6,r6,future,c6)=apply_operand(seventh,e5,r5,OperandAction::Future(pair),parameter);
+        let (ninth,e7,r7,option_id,c7)=apply_operand(eighth,e6,r6,OperandAction::Optional(future),parameter);
+        test.equal(ninth.arguments,[count,word,pair,future]);
+        let carry=OperandAction::Propagate(pos,option_id,pair,true);
+        let (table,e8,r8,same,check)=apply_operand(ninth,e7,r7,carry,parameter);
+        let some(issue)=check else { return err("missing propagation check"); };
+        test.equal((issue.pos,issue.id,same),(pos,option_id,option_id));
+        test.equal(issue.request,OperandTest::Propagate(pair,true));
+        test.equal(table.nodes[option_id].kind,TypeKind::Option);
+        let index=OperandTest::At(n);
+        let some(bounds)=operand_requirement(table,pos,word,index,false,false) else { return err("missing index"); };
+        test.equal((bounds.pos,bounds.request),(pos,index));
+        test.expect(is_none(operand_requirement(table,pos,0,index,true,true)),"unknown slot");
+        test.expect(is_none(operand_requirement(table,pos,MAX_INT,index,false,false)),"invalid slot");
+        let (last,e9,r9,target,c9)=apply_operand(table,e8,r8,OperandAction::ArrayIndex(pos,word,n),parameter);
+        test.equal(target,word);
+        test.expect(is_some(c9),"typed index");
+        let (end,e10,r10,flag,c10)=apply_operand(last,e9,r9,OperandAction::Require(pos,boolean,OperandBound::Number),parameter);
+        test.equal(flag,boolean);
+        test.expect(is_some(c10),"wrong scalar requires a diagnostic");
+        ok(())
+    })
+}
+
+fn test_compiler_operand_edges() -> result<unit> {
+    trials(|n| {
+        let pos=draw(n,0)%10000+1;
+        let parameter=|i| false;
+        let (terms,empty,active,slot,skip)=apply_operand(term_table(),none(),some(type_needs()),OperandAction::Fresh,parameter);
+        let (saved,none_yet,bad)=operand_projection(terms,empty,pos,MAX_INT,Projection::Output);
+        test.equal(bad,0);
+        test.expect(is_none(none_yet),"an invalid source adds no edge");
+        let graph=operand_edge(none_yet,pos,ConstraintEdit::Reserve(slot));
+        let (base,edges,needs,index,c1)=apply_operand(saved,some(graph),active,OperandAction::Count,parameter);
+        let (t2,e2,r2,id,c2)=apply_operand(base,edges,needs,OperandAction::Expect(pos,index,slot),parameter);
+        test.equal(id,index);
+        let (t3,e3,r3,item,c3)=apply_operand(t2,e2,r2,OperandAction::Element(pos+1,slot,index),parameter);
+        let (t4,e4,r4,part,c4)=apply_operand(t3,e3,r3,OperandAction::TupleField(pos+2,item,1),parameter);
+        let (t5,e5,r5,value,c5)=apply_operand(t4,e4,r4,OperandAction::IterValue(pos+3,part,index,0),parameter);
+        let (t6,e6,r6,key,c6)=apply_operand(t5,e5,r5,OperandAction::IterIndex(pos+4,value,index),parameter);
+        let some(changes)=e6 else { return err("no constraints"); };
+        test.equal(changes.sites,[pos,pos+1,pos+2,pos+3,pos+4]);
+        test.equal(changes.edges[0].expected,index);
+        test.equal(changes.edges[1].access,Projection::Item(index));
+        test.equal(changes.edges[2].actual,item);
+        test.equal(changes.edges[3].access,Projection::IterValue(index,0));
+        test.equal(changes.edges[4].expected,key);
+        test.expect(slot<item && item<part && part<value && value<key,"independent projections");
+        let (t7,e7,r7,opt,c7)=apply_operand(t6,e6,r6,OperandAction::Optional(key),parameter);
+        let (trial,held,registry,recorded,wait)=operand_demand(t7,e7,r7,pos,opt,TypeDemand::Empty(key,opt));
+        test.equal(recorded,opt);
+        let (t8,e8,r8,marked,c8)=apply_operand(t7,e7,r7,OperandAction::MarkEmpty(pos,key,opt),parameter);
+        let (t9,e9,r9,other,c9)=apply_operand(t8,e8,r8,OperandAction::TakeEmpty(pos-1,opt),parameter);
+        let (t10,e10,r10,taken,c10)=apply_operand(t9,e9,r9,OperandAction::TakeEmpty(pos,opt),parameter);
+        let (t11,e11,r11,twice,c11)=apply_operand(t10,e10,r10,OperandAction::TakeEmpty(pos,opt),parameter);
+        test.equal((marked,other,taken,twice),(opt,0,opt,0));
+        let (t12,e12,r12,inferred,c12)=apply_operand(t11,e11,r11,OperandAction::Infer(pos,key,opt),parameter);
+        test.equal(inferred,opt);
+        let some(pending)=r12 else { return err("lost demand"); };
+        test.equal(list_len(pending.requests),1);
+        let (t13,e13,r13,reserved,c13)=apply_operand(t12,e12,none(),OperandAction::Reserve(pos+5,key),parameter);
+        let (t14,e14,r14,unused,c14)=apply_operand(t13,e13,r13,OperandAction::TakeEmpty(pos,opt),parameter);
+        test.equal((reserved,unused),(key,0));
+        ok(())
+    })
+}
