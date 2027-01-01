@@ -245,7 +245,7 @@
 
 - [Compact native packs](docs/native-projects.md#smaller-development-binaries) optimize dependencies during preparation with `--compact`. Use `--strip-symbols` with existing development packs to remove symbols from linked executables.
 
-- [Compare library APIs](docs/toolchain.md#compare-two-library-apis) with `rustv api diff OLD NEW`. Compare sources, projects or JSON references. Use `--json` in CI for breaking, compatible and unknown changes. `rustv doc --json` now identifies required trait methods.
+- [Compare library APIs](docs/toolchain.md#compare-two-library-apis) with `rustv api diff OLD NEW`. Compare sources, projects or JSON references. Use `--json` in CI for breaking, compatible and unknown changes. `rustv doc --json` now identifies required trait methods. Later compiler stages use RustV to select comparison inputs, resolve member visibility and protect existing files when updating project references.
 
 - After changing only local package versions, `rustv project prepare PROJECT --reuse-pack OLD --pack NEW --previous-version NAME=VERSION` can reuse verified native dependencies. Repeat `--previous-version` for each changed package. Other manifest or lockfile edits still require a full preparation.
 

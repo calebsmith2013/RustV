@@ -67,6 +67,9 @@ with tempfile.TemporaryDirectory(prefix="RustV public APIs ") as tmp:
     driver = STAGES[-1]
     expected = None
     for stage in STAGES:
+        assert "usage: rustv api diff" in run(stage, "api", "--other", "--help").stdout
+        for invalid in [("diff", "--json", old, new, "--json"), ("diff", old, "--new"), ("diff", old)]:
+            assert "usage: rustv api diff" in run(stage, "api", *invalid, status=1).stderr
         body = report(stage, old, new, 1)
         assert {change["code"] for change in body["changes"]} == CLIENTS.keys(), body
         assert body["breaking"] == 4 and body["unknown"] == 0

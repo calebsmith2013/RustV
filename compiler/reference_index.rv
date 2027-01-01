@@ -171,3 +171,99 @@ fn reference_json(text header_marker, text name, bool private, list<ReferenceIte
     header_marker+"\"project\":"+editor_quote(name)+",\"private\":"+reference_truth(private)+
         ",\"modules\":{"+text_join(descriptions,",")+"},\"items\":["+text_join(rows,",")+"]}\n"
 }
+
+// Index the original argument vector so paths keep their native spelling.
+// Output operands are literal, even if they look like another switch.
+eq struct ReferenceRequest(list<int> paths, option<int> output, bool private, bool json,
+                           bool stdout, bool check);
+
+fn reference_request(list<text> args) -> result<option<ReferenceRequest>> {
+    let mut paths = list<int>();
+    let mut output = none::<int>();
+    let mut private = false;
+    let mut json = false;
+    let mut stdout = false;
+    let mut check = false;
+    let mut i = 0;
+    while i<list_len(args) {
+        let arg = args[i];
+        match arg {
+            "--private" { private=true; }
+            "--json" { json=true; }
+            "--check" { check=true; }
+            "--stdout" { stdout=true; }
+            "--help" | "-h" { return ok(none()); }
+            "--output" | "-o" {
+                i+=1;
+                if is_some(output) || i==list_len(args) { return err("usage"); }
+                output=some(i);
+            }
+            _ {
+                if arg!="--locked" && utf8.starts_with(arg,"-") { return err("usage"); }
+                push(paths,i);
+            }
+        }
+        i+=1;
+    }
+    if (stdout && (check || is_some(output))) || (json && check && !is_some(output)) {
+        return err("usage");
+    }
+    ok(some(ReferenceRequest(paths,output,private,json,stdout || (json && !is_some(output)),check)))
+}
+
+// Never overwrite an unknown format, a link or a directory. A check may
+// report stale or missing output, but cannot request a filesystem change.
+copy enum ReferenceWrite { Current, Create, Replace }
+
+fn reference_write(text path, bool check, bool exists, bool recognized, bool equal) -> result<ReferenceWrite> {
+    if !exists {
+        if check { return err("missing project reference at "+path); }
+        return ok(ReferenceWrite::Create);
+    }
+    if !recognized { return err(path+" is not a RustV project reference of this format"); }
+    if equal { return ok(ReferenceWrite::Current); }
+    if check { return err(path+" is out of date"); }
+    ok(ReferenceWrite::Replace)
+}
+
+// The API comparison accepts each switch once, in any position. Help
+// anywhere takes precedence over malformed or incomplete operands.
+fn reference_api(list<text> args) -> result<option<(int,int,bool,bool)>> {
+    let mut json = false;
+    let mut locked = false;
+    let mut rest = list<int>();
+    for i in 0..list_len(args) {
+        let arg = args[i];
+        if arg=="--help" || arg=="-h" { return ok(none()); }
+        if arg=="--json" && !json { json=true; }
+        else if arg=="--locked" && !locked { locked=true; }
+        else { push(rest,i); }
+    }
+    if list_len(rest)!=3 || args[rest[0]]!="diff" || utf8.starts_with(args[rest[1]],"-") ||
+            utf8.starts_with(args[rest[2]],"-") { return err("usage"); }
+    ok(some((rest[1],rest[2],json,locked)))
+}
+
+// A directory named with a .json suffix is still a project. Only
+// project roots receive the lock flag when taking a fresh snapshot.
+copy enum ReferenceInput { Snapshot, Source, Locked }
+
+fn reference_input(bool directory, bool json, bool locked) -> ReferenceInput {
+    if !directory && json { return ReferenceInput::Snapshot; }
+    if directory && locked { return ReferenceInput::Locked; }
+    ReferenceInput::Source
+}
+
+// A member inherits visibility from its enclosing type. A variant field
+// has a compound owner name, but lookup uses the enum declaration.
+fn reference_owner(EditorKey key, fn() -> bool visible, fn(EditorKey) -> option<bool> parent)
+        -> option<(text,bool)> {
+    let (ns,ty) = match key {
+        EditorKey::Item(_,_) { return some(("",visible())); }
+        EditorKey::Method(ns,ty,_) | EditorKey::Variant(ns,ty,_) | EditorKey::Field(ns,ty,_) { (ns,ty) }
+        _ { return none(); }
+    };
+    let record = if let some(at) = utf8.find(ty,"::") { ty[..at] } else { ty };
+    let public = parent(EditorKey::Item(ns,record))?;
+    some((editor_qualified(ns,ty),public && visible()))
+}

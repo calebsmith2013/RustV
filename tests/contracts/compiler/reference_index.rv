@@ -93,3 +93,73 @@ fn test_reference_json() -> result<unit> {
         ok(())
     })
 }
+
+fn test_reference_request() -> result<unit> {
+    trials(|n| {
+        let name = "réf"+int_text(n);
+        let plan = reference_request(["--private",name,"--locked","--json","-o","--stdout","--check"])?;
+        test.equal(plan,some(ReferenceRequest([1,2],some(5),true,true,false,true)));
+        test.equal(reference_request(["--output","--help",name])?,
+                   some(ReferenceRequest([2],some(1),false,false,false,false)));
+        test.equal(reference_request(["--private","--private","--stdout","--json"])?,
+                   some(ReferenceRequest([],none(),true,true,true,false)));
+        test.equal(reference_request(["--json",name])?,some(ReferenceRequest([1],none(),false,true,true,false)));
+        test.equal(reference_request([])?,some(ReferenceRequest([],none(),false,false,false,false)));
+        test.equal(reference_request(["-h","--bad"])?,none::<ReferenceRequest>());
+        test.equal(reference_request(["--bad","--help"]),err("usage"));
+        for bad in [["-o"],["--output",name,"-o",name],["--stdout","-o",name],
+                    ["--check","--stdout"],["--check","--json"],["-"]] {
+            test.equal(reference_request(bad),err("usage"));
+        }
+        test.equal(reference_write(name,false,false,false,false)?,ReferenceWrite::Create);
+        test.equal(reference_write(name,true,false,false,false),err("missing project reference at "+name));
+        test.equal(reference_write(name,false,true,true,false)?,ReferenceWrite::Replace);
+        test.equal(reference_write(name,true,true,true,false),err(name+" is out of date"));
+        for check in [false,true] {
+            test.equal(reference_write(name,check,true,true,true)?,ReferenceWrite::Current);
+            test.equal(reference_write(name,check,true,false,true),err(name+" is not a RustV project reference of this format"));
+        }
+        ok(())
+    })
+}
+
+fn test_reference_api() -> result<unit> {
+    trials(|n| {
+        let path = "v"+int_text(n);
+        test.equal(reference_api(["--json","diff",path,"--locked","new"])?,some((2,4,true,true)));
+        test.equal(reference_api(["diff",path,""])?,some((1,2,false,false)));
+        test.equal(reference_api(["bad","--locked","--locked","-h"])?,none::<(int,int,bool,bool)>());
+        for bad in [["diff"],["other",path,path],["diff",path,"-"],["diff","-x",path],
+                    ["--json","--json","diff",path,path],["diff",path,path,"--locked","--locked"]] {
+            test.equal(reference_api(bad),err("usage"));
+        }
+        for locked in [true,false] {
+            test.equal(reference_input(false,true,locked),ReferenceInput::Snapshot);
+            test.equal(reference_input(false,false,locked),ReferenceInput::Source);
+            for json in [true,false] {
+                let action = if locked { ReferenceInput::Locked } else { ReferenceInput::Source };
+                test.equal(reference_input(true,json,locked),action);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_reference_owner() -> result<unit> {
+    trials(|n| {
+        let name = "H"+int_text(n);
+        let parent = EditorKey::Item("m",name);
+        let hidden = || { test.expect(false,"unexpected visibility lookup"); false };
+        let public = |key: EditorKey| { test.equal(key,parent); some(true) };
+        test.equal(reference_owner(parent,|| true,|key| none()),some(("",true)));
+        test.equal(reference_owner(EditorKey::Module("m"),hidden,public),none::<(text,bool)>());
+        let field = EditorKey::Field("m",name+"::Held","id");
+        test.equal(reference_owner(field,|| true,public),some(("m."+name+"::Held",true)));
+        test.equal(reference_owner(field,hidden,|key| none()),none::<(text,bool)>());
+        for child in [EditorKey::Method("m",name,"get"),EditorKey::Variant("m",name,"Held")] {
+            test.equal(reference_owner(child,|| false,public),some(("m."+name,false)));
+            test.equal(reference_owner(child,hidden,|key| some(false)),some(("m."+name,false)));
+        }
+        ok(())
+    })
+}

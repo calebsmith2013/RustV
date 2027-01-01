@@ -122,8 +122,12 @@ impl<T: ord> tags.Ready for Status<T> {}
 
     run("--check", fail="missing")
     assert not out.parent.exists()
-    for args in [("--check", "--stdout"), ("--check", "--json"), ("-o",), ("--other",)]:
+    for args in [("--check", "--stdout"), ("--check", "--json"), ("-o",), ("--other",),
+                 ("-o", "a", "--output", "b"), ("--stdout", "--output", "doc.html"),
+                 ("--unexpected", "--help")]:
         run(*args, fail="usage:")
+    assert "usage: rustv doc" in run("--private", "--help", "--unexpected")
+    assert not (base / "doc.html").exists()
     data = json.loads(run("--json", cwd=src))
     assert data["project"] == "market" and data["format"] == "rustv-doc-v1"
     assert not out.parent.exists()

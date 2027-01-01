@@ -18,11 +18,24 @@ const SOURCES: &[(&str, &str)] = &[
 
 fn materialize(input: &OsString, work: &Work, name: &str, locked: bool) -> Result<PathBuf> {
     let path = PathBuf::from(input);
-    if !path.is_dir() && path.extension().is_some_and(|s| s == "json") {
-        return Ok(path);
-    }
+    let directory = path.is_dir();
+    let json = path.extension().is_some_and(|s| s == "json");
+    #[cfg(rv_scanner)]
+    let with_lock = {
+        use super::scanner::{rv_reference_input, rv_ReferenceInput::*};
+        match rv_reference_input(directory, json, locked) {
+            v_Snapshot => return Ok(path),
+            v_Locked => true,
+            v_Source => false,
+        }
+    };
+    #[cfg(not(rv_scanner))]
+    let with_lock = {
+        if !directory && json { return Ok(path); }
+        locked && directory
+    };
     let mut args = vec![input.clone()];
-    if locked && path.is_dir() {
+    if with_lock {
         args.push("--locked".into());
     }
     let file = work.0.join(name);
@@ -32,10 +45,18 @@ fn materialize(input: &OsString, work: &Work, name: &str, locked: bool) -> Resul
     Ok(file)
 }
 
-pub(super) fn run(args: &[OsString]) -> Result<()> {
+#[cfg(rv_scanner)]
+fn operands(args: &[OsString]) -> Result<Option<(OsString, OsString, bool, bool)>> {
+    use super::scanner;
+    let words = args.iter().map(|s| s.to_string_lossy().into_owned()).collect();
+    Ok(scanner::rv_reference_api(scanner::RvList::new(words)).map_err(|_| USAGE)?
+        .map(|(old, new, json, locked)| (args[old as usize].clone(), args[new as usize].clone(), json, locked)))
+}
+
+#[cfg(not(rv_scanner))]
+fn operands(args: &[OsString]) -> Result<Option<(OsString, OsString, bool, bool)>> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("{USAGE}");
-        return Ok(());
+        return Ok(None);
     }
     let mut paths = args.to_vec();
     let json = super::watch::take(&mut paths, "--json");
@@ -50,9 +71,17 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     {
         return Err(USAGE.into());
     }
+    Ok(Some((old.clone(), new.clone(), json, locked)))
+}
+
+pub(super) fn run(args: &[OsString]) -> Result<()> {
+    let Some((old, new, json, locked)) = operands(args)? else {
+        println!("{USAGE}");
+        return Ok(());
+    };
     let work = Work::new(&env::temp_dir())?;
-    let left = materialize(old, &work, "old.json", locked)?;
-    let right = materialize(new, &work, "new.json", locked)?;
+    let left = materialize(&old, &work, "old.json", locked)?;
+    let right = materialize(&new, &work, "new.json", locked)?;
     let exe = work.0.join(format!("api_diff{}", env::consts::EXE_SUFFIX));
     launch::build_scanner_tool(&work, &exe, SOURCES)?;
     let status = Command::new(exe)

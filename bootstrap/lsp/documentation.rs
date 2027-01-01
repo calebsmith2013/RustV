@@ -60,6 +60,16 @@ pub(super) fn qualify(ns: &str, word: &str) -> String {
     }
 }
 
+#[cfg(rv_scanner)]
+fn owner(index: &Index, doc: &Document, def: &Definition) -> Option<(String, bool)> {
+    scanner::rv_reference_owner(
+        def.key.clone(),
+        || index.public(doc, def),
+        |key| index.find(&key).map(|(_, parent)| parent.public),
+    )
+}
+
+#[cfg(not(rv_scanner))]
 fn owner(index: &Index, doc: &Document, def: &Definition) -> Option<(String, bool)> {
     let (ns, ty) = match &def.key {
         Key::v_Item(..) => return Some((String::new(), index.public(doc, def))),
@@ -397,6 +407,37 @@ fn json(name: &str, private: bool, items: &[Item<'_>], modules: &Modules) -> Str
 
 // Replace only a previous generated page of the same format. For a first
 // write, publish the fully staged file without clobbering an existing path.
+#[cfg(rv_scanner)]
+fn save(output: &Path, text: &str, marker: &str, check: bool) -> Result<()> {
+    use scanner::rv_ReferenceWrite::*;
+    let metadata = match output.symlink_metadata() {
+        Ok(meta) => Some(meta),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", output.display())),
+    };
+    let old = metadata.as_ref().filter(|m| m.is_file()).and_then(|_| fs::read_to_string(output).ok());
+    let plan = scanner::rv_reference_write(
+        output.display().to_string(), check, metadata.is_some(),
+        old.as_ref().is_some_and(|s| s.starts_with(marker)), old.as_deref() == Some(text),
+    )?;
+    match plan {
+        v_Current => Ok(()),
+        v_Create => create(output, text),
+        v_Replace => format::save(output, old.as_deref().unwrap(), text),
+    }
+}
+
+// Publish an already staged file without replacing an intervening writer.
+fn create(output: &Path, text: &str) -> Result<()> {
+    let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let work = launch::Work::new(parent)?;
+    let tmp = work.0.join("reference");
+    fs::write(&tmp, text)
+        .and_then(|_| fs::hard_link(&tmp, output))
+        .map_err(|e| format!("{}: {e}", output.display()))
+}
+
+#[cfg(not(rv_scanner))]
 fn save(output: &Path, text: &str, marker: &str, check: bool) -> Result<()> {
     let err = |e| format!("{}: {e}", output.display());
     match output.symlink_metadata() {
@@ -426,15 +467,7 @@ fn save(output: &Path, text: &str, marker: &str, check: bool) -> Result<()> {
             if check {
                 return Err(format!("missing project reference at {}", output.display()));
             }
-            let parent = output
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            let work = launch::Work::new(parent)?;
-            let tmp = work.0.join("reference");
-            fs::write(&tmp, text)
-                .and_then(|_| fs::hard_link(&tmp, output))
-                .map_err(err)
+            create(output, text)
         }
         Err(e) => Err(err(e)),
     }
@@ -469,7 +502,32 @@ pub(super) fn snapshot(paths: &[OsString]) -> Result<String> {
     Ok(json(&name, false, &items, &modules(&items)))
 }
 
-pub(super) fn run(args: &[OsString]) -> Result<()> {
+struct Options {
+    paths: Vec<OsString>,
+    out: Option<PathBuf>,
+    private: bool,
+    data: bool,
+    stdout: bool,
+    check: bool,
+}
+
+// Flag recognition only needs valid UTF-8. Keep native paths for loading,
+// protection checks and publication, including any non-Unicode names.
+#[cfg(rv_scanner)]
+fn options(args: &[OsString]) -> Result<Option<Options>> {
+    let words = args.iter().map(|s| s.to_str().unwrap_or_default().to_owned()).collect();
+    Ok(scanner::rv_reference_request(scanner::RvList::new(words)).map_err(|_| USAGE)?.map(|plan| Options {
+        paths: plan.p_paths.as_slice().iter().map(|&i| args[i as usize].clone()).collect(),
+        out: plan.p_output.map(|i| PathBuf::from(&args[i as usize])),
+        private: plan.p_private,
+        data: plan.p_json,
+        stdout: plan.p_stdout,
+        check: plan.p_check,
+    }))
+}
+
+#[cfg(not(rv_scanner))]
+fn options(args: &[OsString]) -> Result<Option<Options>> {
     let mut paths = vec![];
     let mut out = None;
     let (mut private, mut data, mut stdout, mut check) = (false, false, false, false);
@@ -483,10 +541,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             Some("-o" | "--output") if out.is_none() => {
                 out = Some(PathBuf::from(args.next().ok_or(USAGE)?))
             }
-            Some("--help" | "-h") => {
-                println!("{USAGE}");
-                return Ok(());
-            }
+            Some("--help" | "-h") => return Ok(None),
             Some(flag) if flag.starts_with('-') && flag != "--locked" => return Err(USAGE.into()),
             _ => paths.push(arg.clone()),
         }
@@ -494,6 +549,15 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     if stdout && (out.is_some() || check) || data && check && out.is_none() {
         return Err(USAGE.into());
     }
+    let stdout = stdout || data && out.is_none();
+    Ok(Some(Options { paths, out, private, data, stdout, check }))
+}
+
+pub(super) fn run(args: &[OsString]) -> Result<()> {
+    let Some(Options { paths, out, private, data, stdout, check }) = options(args)? else {
+        println!("{USAGE}");
+        return Ok(());
+    };
     let (root, name, project, manifest) = load(&paths)?;
     let items = items(&project.index, &root, private)?;
     let summaries = modules(&items);
@@ -502,7 +566,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     } else {
         reference::html(&name, private, &items, &summaries)
     };
-    if stdout || data && out.is_none() {
+    if stdout {
         print!("{content}");
         return Ok(());
     }
