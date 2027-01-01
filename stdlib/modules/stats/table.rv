@@ -9,17 +9,9 @@ use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::sync::{Arc, Mutex, OnceLock};
 use crate::task_gate::Semaphore;
 
-#[derive(Clone)]
-pub(crate) struct Data {
-    int rows,
-    // Empty slots allow a worker to move each accumulator into RustV.
-    // Taking a cell never forces a copy of its frequency or sample list.
-    list<option<Cell>> cells,
-}
-
 include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_columns.rs"));
 pub use self::rustv::{rv_Column as Column, rv_Frequency as Frequency, rv_Table as Table};
-use self::rustv::{rv__Cell as Cell, rv__Counts as Counts};
+use self::rustv::rv__Data as Data;
 
 // Select numeric columns and configure optional median and frequency tracking.
 pub async fn rv_table(
@@ -51,7 +43,10 @@ pub async fn rv_histograms(
 
 // Schedule one batch of rows for a shared accumulator.
 pub fn rv_accumulate(Table table, Rows rows) -> TaskFuture<result<(), text>> {
-    Box::pin(worker(move || rustv::rv_accumulate(table, rows)))
+    Box::pin(worker(move || {
+        let batch = rows.into_vec().into_iter().map(|row| NativeList::from_shared(row.into_shared()));
+        rustv::rv_accumulate(table, NativeList::new(batch.collect()))
+    }))
 }
 
 // Build a combined table from compatible snapshots on a worker.
@@ -78,7 +73,6 @@ pub fn rv_ranked(
 // scheduler below also uses this lock to acquire its private snapshot.
 mod host {
     use super::*;
-    pub(crate) use crate::csv_format::Rows;
     pub(crate) use crate::task::worker_limit as rv_worker_limit;
     pub(crate) type Handle = Arc<Mutex<Data>>;
 
@@ -87,73 +81,26 @@ mod host {
         median(values.into_shared())
     }
 
-    // Allocate one lazy accumulator slot per selected column.
-    pub(super) fn rv_allocate(int length) -> Handle {
-        Arc::new(Mutex::new(Data {
-            rows: 0,
-            cells: list![None; length as usize],
-        }))
+    // The cells are a RustV list. Cloning it for a snapshot shares
+    // storage until either side changes a slot.
+    pub(super) fn rv_allocate(Data state) -> Handle {
+        Arc::new(Mutex::new(state))
     }
 
-    // Clone the row count and cells together under one lock.
-    fn snapshot(&Handle handle) -> result<Data, text> {
+    // Return a row count and slot list from the same instant.
+    pub(super) fn rv_snapshot_data(Handle handle) -> result<Data, text> {
         ok(handle.lock().map_err(|e| e.to_string())?.clone())
     }
 
-    // Isolate a mutable copy in its own lock before merging other tables.
-    pub(super) fn rv_snapshot_data(Handle handle) -> result<Handle, text> {
-        snapshot(&handle).map(|data| Arc::new(Mutex::new(data)))
-    }
-
-    // Find the shortest record for a single validation pass over the batch.
-    pub(super) fn rv_narrowest(Rows rows) -> option<int> {
-        rows.as_slice().iter().map(|row| len(row) as int).min()
-    }
-
-    // Check the combined row count before updating the selected cells in place.
-    pub(super) fn rv_update_cells(Table table, Rows rows) -> result<(), text> {
-        let mut data = table.p_data.lock().map_err(|e| e.to_string())?;
-        data.rows = rustv::rv__row_total(data.rows, len(rows) as int)?;
-        for row in rows.as_slice() {
-            for (&column, cell) in table.p_columns.as_slice().iter().zip(&mut data.cells) {
-                let state = cell.take().unwrap_or_else(rustv::rv__empty_cell);
-                *cell = some(rustv::rv__observe(
-                    state,
-                    row.element(column),
-                    table.p_options,
-                ));
-            }
-        }
+    // Transfer the list only after the checked row addition succeeds.
+    pub(super) fn rv_update_cells(Handle handle, NativeList<int> columns,
+                                  rustv::rv_Rows rows, rustv::rv__Options spec) -> result<(), text> {
+        let mut data = handle.lock().map_err(|e| e.to_string())?;
+        let total = rustv::rv__row_total(data.p_rows, rows.len() as int)?;
+        let cells = std::mem::replace(&mut data.p_cells, NativeList::new(Vec::new()));
+        data.p_cells = rustv::rv__observations(cells, columns, rows, spec);
+        data.p_rows = total;
         ok(())
-    }
-
-    // Merge a snapshot into the destination without holding two locks at once.
-    pub(super) fn rv_append_cells(Handle copy, Handle source) -> result<(), text> {
-        // Release the first lock before opening the destination.
-        let other = snapshot(&source)?;
-        let mut data = copy.lock().map_err(|e| e.to_string())?;
-        data.rows = rustv::rv__row_total(data.rows, other.rows)?;
-        for (a, b) in data.cells.iter_mut().zip(other.cells) {
-            if let some(more) = b {
-                *a = some(match a.take() {
-                    some(cell) => rustv::rv__combine_cells(cell, more),
-                    none() => more,
-                });
-            }
-        }
-        ok(())
-    }
-
-    // Clone one frequency map after checking the requested slot.
-    pub(super) fn rv_frequencies(Handle handle, int slot) -> result<Counts, text> {
-        let data = handle.lock().map_err(|e| e.to_string())?;
-        let cell = data
-            .cells
-            .get(usize::try_from(slot).map_err(|_| "invalid column slot")?)
-            .ok_or("invalid column slot")?;
-        ok(cell
-            .as_ref()
-            .map_or_else(Counts::new, |v| v.p_counts.clone()))
     }
 
     // Capture a consistent numeric table, row count and column count for description.
@@ -162,10 +109,10 @@ mod host {
             return err("histograms do not track numeric summaries".into());
         }
         worker(move || {
-            let data = snapshot(&table.p_data)?;
-            let rows = data.rows;
-            let count = len(data.cells) as int;
-            table.p_data = Arc::new(Mutex::new(data));
+            let data = rv_snapshot_data(table.p_data)?;
+            let rows = data.p_rows;
+            let count = data.p_cells.len() as int;
+            table.p_data = rv_allocate(data);
             ok((table, rows, count))
         })
         .await
@@ -175,23 +122,14 @@ mod host {
     fn summarize(Table table, int start, int count) -> result<RvList<Column>, text> {
         let cells = {
             let mut data = table.p_data.lock().map_err(|e| e.to_string())?;
-            if start == 0 && count == len(data.cells) as int {
-                std::mem::take(&mut data.cells)
+            if start == 0 && count == data.p_cells.len() as int {
+                std::mem::replace(&mut data.p_cells, NativeList::new(Vec::new()))
             } else {
-                let cell = data
-                    .cells
-                    .get_mut(start as usize)
-                    .ok_or("invalid statistics column")?;
-                list![cell.take()]
+                let cell = data.p_cells.replace_at(start, none()).ok_or("invalid statistics column")?;
+                NativeList::new(list![cell])
             }
         };
-        cells
-            .into_iter()
-            .map(|cell| {
-                rustv::rv__column(cell.unwrap_or_else(rustv::rv__empty_cell), table.p_options)
-            })
-            .collect::<result<list<_>, _>>()
-            .map(RvList::new)
+        rustv::rv__summaries(cells, table.p_options).map(|columns| RvList::from_shared(columns.into_shared()))
     }
 
     // Reserve capacity for the lifetime of the blocking summary computation.

@@ -4,31 +4,29 @@
 use std math;
 use host;
 
-type Rows = host.Rows;
+type Rows = list<list<bytes>>;
 type _Counts = map<bytes, int>;
 copy struct _Options(bool summarize, bool zeros, bool median, bool counts,
                      bool trim, bool skip_empty);
 struct Table(private list<int> columns, private _Options options, private host.Handle data);
 struct Frequency(bytes value, int count);
 
-// Allocate the host storage for one cell per selected column.
-host fn allocate(int length) -> host.Handle;
-// Snapshot the table data into an independent host handle.
-host fn snapshot_data(host.Handle data) -> result<host.Handle>;
-// Find the shortest row width when input rows are present.
-host fn narrowest(Rows rows) -> option<int>;
-// Update the tracked column cells with a batch of rows.
-host fn update_cells(Table table, Rows rows) -> result<unit>;
-// Merge the source cells into a copied table.
-host fn append_cells(host.Handle copy, host.Handle source) -> result<unit>;
-// Read the frequency counts for a single storage slot.
-host fn frequencies(host.Handle data, int slot) -> result<_Counts>;
+type _Cells = list<option<_Cell>>;
+struct _Data(int rows, _Cells cells);
+
+// Only the lock and the transfer between worker runtimes require a host.
+host fn allocate(_Data state) -> host.Handle;
+// Capture a complete immutable snapshot while holding the lock once.
+host fn snapshot_data(host.Handle data) -> result<_Data>;
+// Check the row total and pass the list of slots to the update.
+host fn update_cells(host.Handle data, list<int> columns, Rows rows, _Options spec) -> result<unit>;
 
 // Allocate a bounded table for the selected column indices and options.
 fn _new(list<int> columns, _Options options) -> result<Table> {
     let length = list_len(columns);
     if length > 65536 { return err("at most 65536 columns may be tracked"); }
-    ok(Table(columns, options, allocate(length)))
+    let data = _Data(0,[none::<_Cell>();length]);
+    ok(Table(columns, options, allocate(data)))
 }
 
 // Start a shared table for up to 65,536 zero-based column selections.
@@ -127,33 +125,89 @@ fn _row_total(int prior, int added) -> result<int> {
     option_ok_or(math.checked_add(prior, added), "too many rows")
 }
 
-// Add a batch of byte rows to a table in place.
+// Take one slot out before modifying it. A retained median sample or
+// frequency map then stays unique throughout the batch.
+fn _observations(mut _Cells cells, list<int> columns, Rows rows, _Options spec) -> _Cells {
+    for slot,column in columns {
+        let prior = option_unwrap_or(list_replace(cells,slot,none()),none::<_Cell>());
+        let mut state = match prior {
+            some(value) { value }
+            none() { _empty_cell() }
+        };
+        for row in rows {
+            let input = row[column];
+            state = _observe(state,input,spec);
+        }
+        cells[slot] = some(state);
+    }
+    cells
+}
+
+// Validate the entire batch before taking the table lock or updating
+// a cell. A zero-width selection still counts its incoming rows.
 fn accumulate(Table table, Rows rows) -> result<unit> {
-    // Validate the entire batch before updating even the first cell.
-    if list_len(table.columns) > 0 {
+    if list_len(rows)==0 { return ok(()); }
+    let columns = table.columns;
+    if list_len(columns)>0 {
         let mut last = 0;
-        for index in table.columns { if index > last { last = index; } }
-        if let some(width) = narrowest(rows) {
-            if last >= width { return err(f"missing column {last} in statistics batch"); }
+        for index in columns { if index>last { last=index; } }
+        for row in rows {
+            if last>=list_len(row) { return err(f"missing column {last} in statistics batch"); }
         }
     }
-    update_cells(table, rows)
+    update_cells(table.data,columns,rows,table.options)
+}
+
+// Combine one independent snapshot at a time. Empty columns stay lazy
+// and no two source locks are held together, even for repeated aliases.
+fn _extend_cell(option<_Cell> prior, _Cell more) -> _Cell {
+    match prior {
+        some(value) { _combine_cells(value,more) }
+        none() { more }
+    }
+}
+
+// Merge matching slots and reuse the populated side for an empty slot.
+fn _merge_cells(mut _Cells cells, _Cells other) -> _Cells {
+    for slot,entry in other {
+        let some(more) = entry else { continue; };
+        let state = _extend_cell(option_unwrap_or(list_replace(cells,slot,none()),none::<_Cell>()),more);
+        cells[slot] = some(state);
+    }
+    cells
 }
 
 // Combine snapshots into a fresh table.
 fn merge(list<Table> tables) -> result<Table> {
-    if list_len(tables) == 0 { return err("no tables to merge"); }
+    if list_len(tables)==0 { return err("no tables to merge"); }
     let first = tables[0];
     let data = snapshot_data(first.data)?;
+    let mut rows = data.rows;
+    let mut cells = data.cells;
     for i in 1..list_len(tables) {
         let next = tables[i];
-        if next.columns != first.columns || next.options != first.options {
+        if next.columns!=first.columns || next.options!=first.options {
             return err("cannot combine different statistics selections or options");
         }
-        // Each occurrence contributes its own snapshot, even for aliases.
-        append_cells(data, next.data)?;
+        let added = snapshot_data(next.data)?;
+        rows = _row_total(rows,added.rows)?;
+        let other = added.cells;
+        cells = _merge_cells(cells,other);
     }
-    ok(Table(first.columns, first.options, data))
+    ok(Table(first.columns,first.options,allocate(_Data(rows,cells))))
+}
+
+// Consume a worker's selection in column order, reporting the first failure.
+fn _summaries(_Cells cells, _Options spec) -> result<list<Column>> {
+    let mut columns = list<Column>();
+    for entry in cells {
+        let state = match entry {
+            some(value) { value }
+            none() { _empty_cell() }
+        };
+        push(columns,_column(state,spec)?);
+    }
+    ok(columns)
 }
 
 // Find a unique most frequent value occurring more than once.
@@ -199,5 +253,7 @@ fn _rank(_Counts entries, bool ascending, int limit) -> list<Frequency> {
 fn ranked(Table table, int slot, bool ascending, int limit) -> result<list<Frequency>> {
     if !table.options.counts { return err("frequency tracking was disabled"); }
     if slot >= list_len(table.columns) { return err("invalid column slot"); }
-    ok(_rank(frequencies(table.data, slot)?, ascending, limit))
+    let data = snapshot_data(table.data)?;
+    let some(cell) = data.cells[slot] else { return ok(list<Frequency>()); };
+    ok(_rank(cell.counts,ascending,limit))
 }

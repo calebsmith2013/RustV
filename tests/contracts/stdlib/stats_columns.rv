@@ -400,3 +400,60 @@ fn test_stats_worker_batches() -> result<unit> {
         ok(())
     })
 }
+
+// A captured batch and every occurrence of a repeated table must be
+// independent of later edits, including edits to the combined result.
+fn test_stats_shared_batches() -> result<unit> {
+    trials(|n| {
+        let size = 1+n%37;
+        let order = [2,0,2];
+        let source = s.table(order,false,true,true)?;
+        let blank = s.table(order,false,true,true)?;
+        let mut input = [[b"4",b"x",b"9"];size];
+        s.accumulate(source,input)?;
+        let copy = s.merge([source])?;
+        let combined = s.merge([blank,source,blank,source])?;
+        input[0] = [b"100",b"y",b"2"];
+        s.accumulate(combined,input[..1])?;
+        test.equal(s.accumulate(source,[[b"6",b"x",b"9"],[b"6"]]),
+                   err("missing column 2 in statistics batch"));
+        s.accumulate(source,[[b"5",b"x",b"6"]])?;
+        for slot in [0,2] {
+            let old = s.describe(copy,1)?[slot];
+            test.equal((old.count,old.sum,old.median),(size,some(int_text(9*size)),some(9f64)));
+            test.equal(s.describe(source,1)?[slot].sum,some(int_text(9*size+6)));
+            let new = s.describe(combined,1)?[slot];
+            test.equal((new.count,new.sum,new.median,new.distinct),
+                       (size*2+1,some(int_text(18*size+2)),some(9f64),some(2)));
+            let top = s.ranked(combined,slot,false,1)?[0];
+            test.equal((top.value,top.count),(b"9",size*2));
+        }
+        test.equal(s.describe(combined,1)?[1].sum,some(int_text(8*size+100)));
+        test.equal(list_len(s.ranked(blank,0,true,0)?),0);
+        s.accumulate(blank,[])?;
+        test.equal(s.describe(blank,1)?[0].count,0);
+        let unselected = s.histograms([],false,false)?;
+        s.accumulate(unselected,[[],[b""]])?;
+        test.expect(is_err(s.ranked(unselected,0,false,0)),"empty selection has a slot");
+        ok(())
+    })
+}
+
+// Reach the row-count limit with shared aliases and a single distinct
+// field. An overflow must leave both the row count and the cell intact.
+fn test_stats_full_table() -> result<unit> {
+    let one = s.histograms([0],false,false)?;
+    s.accumulate(one,[[b"x"]])?;
+    let mut full = one;
+    for i in 1..64 { full = s.merge([full,full,one])?; }
+    test.equal(s.ranked(full,0,false,1)?[0].count,MAX_INT);
+    test.equal(s.accumulate(full,[[b"y"]]),err("too many rows"));
+    test.equal(s.accumulate(full,[]),ok(()));
+    let err(issue) = s.merge([full,one]) else { return err("merged past the row limit"); };
+    test.equal(issue,"too many rows");
+    let items = s.ranked(full,0,false,0)?;
+    test.equal(list_len(items),1);
+    test.equal((items[0].count,items[0].value),(MAX_INT,b"x"));
+    test.equal(s.ranked(one,0,false,1)?[0].count,1);
+    ok(())
+}
