@@ -629,9 +629,11 @@ fn channel_spline_f32(mut list<f32> samples, list<f32> slopes, f32 scale) -> res
         let right = slopes[2*n+c];
         let x = samples[i]*scale;
         let value = if x<=-1.0 {
-            (-2.0/3.0)*(center-1.5*left*x-0.875*left-0.125*right)
+            math.narrow(math.widen(left)*math.widen(x)+(7f64*math.widen(left)-
+                8f64*math.widen(center)+math.widen(right))/12f64)
         } else if x>=1.0 {
-            (2.0/3.0)*(center+1.5*right*x-0.125*left-0.875*right)
+            math.narrow(math.widen(right)*math.widen(x)+(8f64*math.widen(center)-
+                math.widen(left)-7f64*math.widen(right))/12f64)
         } else {
             let x2 = x*x;
             let x3 = x2*x;
