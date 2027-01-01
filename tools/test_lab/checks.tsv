@@ -3035,3 +3035,5 @@ Integrity	stdlib.raster_jpeg	test_jpeg_quality	raster.encode_jpeg raster.encode 
 Integrity	stdlib.tensor	test_tensor_f32_rows	tensor.conv3x3_rows_f32 tensor.kernel3x3_f32 tensor.image3x3_f32 tensor.conv2d	Match three filter layouts and split row jobs with general convolution
 Limits	stdlib.tensor	test_tensor_f32_errors	tensor.conv3x3_rows_f32 tensor.kernel3x3_f32 tensor.image3x3_f32	Reject invalid shapes, layouts, nonfinite inputs and overflowing dot products
 Integrity	stdlib.tensor	test_tensor_f32_adjoint	tensor.conv3x3_backward_f32 tensor.conv3x3_rows_f32 tensor.image3x3_f32 tensor.kernel3x3_f32	Check the adjoint identity for inputs, taps and bias in all three supported filter layouts
+Integrity	stdlib.lzma2_chunks	test_lzma2_stored_chunk_transitions	compression.unxz	Read independently encoded LZMA2 continuation and reset chunks and reject missing resets
+Integrity	stdlib.lzma2_chunks	test_lzma2_state_and_properties_resets	compression.unxz	Read state-only and changed-property resets with retained dictionary history and reject invalid reset sequences

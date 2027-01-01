@@ -4,6 +4,7 @@
 
 ### Security
 
+- XZ decoding validates block payloads with growing scratch space before reserving the indexed output size, so a forged index cannot directly request the full caller memory budget.
 - The [HTTP response reader](docs/api/http_stream.md#read-a-response) now rejects changed progress counters and flags. Pass the returned state unchanged. Resetting `received` could restore a spent body budget and setting `complete` could conceal premature EOF.
 - Newly built full Linux SDKs omit the unused `pdfdetach` executable affected by CVE-2026-131842 in the 0.0.9 bundle. PDF text extraction continues to use `pdftotext`. The bundled Poppler libraries and previously published archives are unchanged. Remove both `engines/usr/bin/pdfdetach` and `engines/bin/pdfdetach` from an existing full SDK if they are not needed.
 
@@ -567,6 +568,7 @@
 
 ### Fixed
 
+- XZ readers accept a state-preserving compressed chunk after a `0x02` stored chunk while still rejecting missing dictionary, state or property resets.
 - Checks, builds and watches diagnose an incremental cache path that the native compiler cannot read as UTF-8. This prevents a backend panic on Unix. Choose a UTF-8 path for the cache.
 - The native compiler accepts worker callbacks with more nested timeouts and cancellation waits. The backend previously reported an `E0275` overflow when checking whether the callback could run on another thread.
 - Nested deadlines and cancellation waits use less stack space. The compiler forwards simple nested waits without an extra async frame. Debug builds box the callback state for each wait. RustV keeps cancellation first and still polls the job once at a zero timeout.

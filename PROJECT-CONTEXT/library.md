@@ -1354,6 +1354,22 @@ The second pass verifies every CRC. Never allocate from the trailer's
 `make build/compression.rs build/gzip_memory.rs` and run `python3 tests/library/compression.py`.
 Also check the older kit as described in [architecture](architecture.md).
 
+## XZ payload validation
+
+`core/compression/lzma2.rv` preserves models, properties and dictionary history
+after stored tag `0x02`; tag `0x01` requires a new state-and-properties reset.
+`core/compression/xz.rv` validates blocks at scratch offset zero before
+`stdlib/modules/compression/adapter.rv` reserves aggregate indexed output.
+Scratch grows geometrically only when the next chunk needs more room; completed
+prefix chunks have already decoded successfully. This prevents forged index
+sizes from driving reservations, at the cost of replaying validated prefixes
+and a final decode into the aggregate output.
+
+Run `python3 tools/contracts.py stdlib.compression stdlib.lzma2_chunks`.
+The independent fixtures cover reset transitions, CRC-correct unsupported
+capabilities and the 64 KiB stored fallback boundaries. JPEG default output
+is pinned separately in `tests/contracts/stdlib/raster_jpeg.rv`.
+
 ## ZIP output
 
 `core/compression/zip_writer.rv` checks every UTF-8 member name and the total input
