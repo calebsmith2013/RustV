@@ -701,6 +701,8 @@ Integrity	compiler.task_report	test_compiler_task_identity	compiler.task_summary
 Integrity	compiler.task_report	test_compiler_task_wait	compiler.task_wait	Report elapsed wait time and show occupancy only for bounded queues.
 Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_end compiler.diagnostic_fallback	Keep the end of a diagnostic within the source and respect the next token boundary
 Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnostic_position	Match line and column results across checkpoint boundaries and long input lines
+Limits	compiler.diagnostic_spans	test_compiler_diagnostic_ranges	compiler.diagnostic_ranges compiler.diagnostic_stop	Find normalized tokens, repeated starts and multibyte notes in sorted source ranges
+Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_members	compiler.diagnostic_rows compiler.diagnostic_members compiler.diagnostic_report	Keep workspace member order and host requirements while emitting fallback errors exactly once
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes
 Input	compiler.entrypoints	test_compiler_program_mode	compiler.native_program compiler.native_source compiler.native_headers	Check standalone sources with and without a main, library tests and hosted entry points
 Input	compiler.entrypoints	test_compiler_native_imports	compiler.command_module compiler.native_headers	Check worker selection in both kits, partial imports and SDK path detection

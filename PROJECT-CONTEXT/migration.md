@@ -2206,6 +2206,15 @@ Run `python3 tools/contracts.py compiler.driver_json --stage 2`.
 - `compiler/deferred_reads.rv` merges named fields and projections in constraint order. `Graph::defer_read` reserves a new direct edge, and `infer_types` enumerates unresolved projections in increasing order. Neither queue may be reordered. `replay_deferred` owns the links during the pass. Extend them for terms added by the resolver before forwarding a result through the target variable. `linked_type` in `compiler/inference.rv` follows both borrowed graph slices and RustV lists. A missing member retires its edge, while a blocked field keeps its slot for the next pass. The Rust seed sorts the combined input independently. Run `python3 tools/contracts.py compiler.deferred_reads compiler.inference --stage 2` and `python3 tests/stages/inference_graphs.py`.
 
 - `compiler/type_hints.rv` filters unsolved names before module display and assembles plain and JSON binding reports. Byte ranges index the original file, columns count Unicode scalars. Keep the independent Rust reader in `bootstrap/type_report.rs` for stage zero. Check `python3 tests/compiler/type_report.py` across all three stages.
+- `compiler/diagnostic_spans.rv` indexes sorted byte ranges for source
+  diagnostics. Reuse `trace_split` for lookup and fall back to the original
+  bytes between tokens. `diagnostic_members` collects failing packages in
+  selection order, including a host requirement from any member. The
+  editor uses `diagnostic_rows` without the `rustv-check-v1` envelope.
+  Compare the seed in `bootstrap/source_diagnostics.rs` with later stages
+  using `python3 tests/stages/source_diagnostics.py` and
+  `python3 tools/contracts.py compiler.diagnostic_spans --stage 2`.
+
 - `compiler/type_diagnostics.rv` reads the interned `TermTable` for hints and errors. Compare symbol slots before visiting the shared argument ranges. `Iterator(0)` displays its item while built-in views hide it. Only solved roots and parameter spellings need parser callbacks. Reserve the 192-node display budget before visiting arguments. Type comparison has no display budget. The compiler chooses the outer record or inner types and checks semicolon removal before suggesting propagation. Verify with `python3 tools/contracts.py compiler.conflict_advice --stage 2` and `python3 tests/stages/source_diagnostics.py`. An edit requires all leaves to be known, while declaration checking skips opaque host leaves. Compare all stages with `python3 tests/stages/inference_holes.py` and `python3 tools/contracts.py compiler.type_diagnostics`.
 
 - `apply_operand` in `compiler/inference.rv` consumes the term, constraint
