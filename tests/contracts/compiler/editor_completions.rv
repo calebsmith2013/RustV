@@ -28,8 +28,8 @@ fn test_editor_completion_context() -> result<unit> {
 fn test_editor_completion_words() -> result<unit> {
     trials(|n| {
         let name = if n%2==0 { "box" } else { "map" };
-        let names = editor_scope_words(false,|ty| ty==name);
-        let types = editor_scope_words(true,|_| true);
+        let names = editor_scope_words("",false,|ty| ty==name);
+        let types = editor_scope_words("",true,|_| true);
         let keyword = ("let","{\"label\":\"let\",\"kind\":14,\"detail\":\"RustV keyword\",\"documentation\":\"\"}");
         let item = (name,"{\"label\":\""+name+"\",\"kind\":25,\"detail\":\"RustV type\",\"documentation\":\"\"}");
         test.equal(list_contains(names,keyword),true);
@@ -196,6 +196,78 @@ fn test_editor_module_items() -> result<unit> {
         test.equal(list_len(items("let",16)),0);
         test.equal(list_len(items("=",10)),0);
         test.equal(list_len(editor_module_items("",candidates,"=",true,false,"",0,0,5,|position| "",|key| some(""))),0);
+        ok(())
+    })
+}
+
+fn test_editor_scope_base() -> result<unit> {
+    trials(|n| {
+        let module="Math"+int_text(n);
+        let names=["",module,"hidden"];
+        let mut entries=list<(text,text)>();
+        for local in [true,false] {
+            let mut i=0;
+            editor_module_names(local,"mA",|| {
+                if i==3 { return none(); }
+                i+=1;
+                some(names[i-1])
+            },|name| {
+                test.equal(local,false);
+                test.equal(name,module);
+                "Needs native code"
+            },|name,item| { push(entries,(name,item)); });
+        }
+        test.equal(entries,[(module,editor_completion(module,9,"Local module","")),
+                            (module,editor_completion(module,9,"Standard module","Needs native code"))]);
+        let mut scope=list<text>();
+        for annotation in [false,true] {
+            let mut i=0;
+            let mut j=0;
+            editor_scope_base("MaP",annotation,|| {
+                if i==2 { return none(); }
+                i+=1;
+                some(if i==1 { "map" } else { module })
+            },|| {
+                if j==2 { return none(); }
+                j+=1;
+                some(if j==1 { "box" } else { "map" })
+            },|name| {
+                test.equal(name,"map");
+                ("map()","new map")
+            },|name| {
+                test.equal(annotation,false);
+                test.equal(name,"map");
+                true
+            },|name,item| { push(scope,item); });
+        }
+        let alias=editor_completion("map",9,"Imported module","");
+        let call=editor_completion("map",3,"map()","new map");
+        test.equal(scope,[alias,call,alias,call,editor_completion("map",25,"RustV type","")]);
+        test.equal(editor_scope_words("Le",false,|_| false),[("let",editor_completion("let",14,"RustV keyword",""))]);
+        ok(())
+    })
+}
+
+fn test_editor_project_choices() -> result<unit> {
+    trials(|n| {
+        let name="Task"+int_text(n);
+        let mut entries=list<(text,text)>();
+        for binding in [false,true] {
+            let mut left=3;
+            editor_project_choices("ta",binding,|| {
+                if left==0 { return none(); }
+                left-=1;
+                some((left,if left==1 { "Other" } else { name },if binding { 13 } else { 12 }))
+            },|slot| {
+                test.equal(slot==1,false);
+                slot==0
+            },|slot| {
+                test.equal(slot,0);
+                if binding { ("int","local") } else { ("fn()","item") }
+            },|label,item| { push(entries,(label,item)); });
+        }
+        test.equal(entries,[(name,editor_completion(name,3,"fn()","item")),
+                            (name,editor_completion(name,6,"int","local"))]);
         ok(())
     })
 }

@@ -121,18 +121,65 @@ fn editor_completion_context(text source) -> (text,int,EditorZone) {
     (source[start..],start,editor_completion_zone(source[..start]))
 }
 
+// Only standard modules have target warnings. Fetch them once we
+// know the module can actually appear in the menu.
+fn editor_module_names(bool local, text prefix, mut fn() -> option<text> next,
+                       fn(text) -> text warning, mut fn(text,text) -> unit add) {
+    while let some(name)=next() {
+        if name=="" || !editor_completion_matches(name,prefix) { continue; }
+        let item=if local { editor_completion(name,9,"Local module","") }
+                 else { editor_completion(name,9,"Standard module",warning(name)) };
+        add(name,item);
+    }
+}
+
+// The host retains one map across passes. Later entries shadow earlier
+// ones, including a type name replacing its constructor in an annotation.
+fn editor_scope_base(text prefix, bool annotation, mut fn() -> option<text> imports,
+                     mut fn() -> option<text> builtins, fn(text) -> (text,text) describe,
+                     fn(text) -> bool constructor, mut fn(text,text) -> unit add) {
+    while let some(name)=imports() {
+        if editor_completion_matches(name,prefix) {
+            add(name,editor_completion(name,9,"Imported module",""));
+        }
+    }
+    while let some(name)=builtins() {
+        if !editor_completion_matches(name,prefix) { continue; }
+        let (signature,docs)=describe(name);
+        add(name,editor_completion(name,3,signature,docs));
+    }
+    for (name,item) in editor_scope_words(prefix,annotation,|ty| constructor(ty)) {
+        add(name,item);
+    }
+}
+
+// Keep the host's index into the original document. Test visibility and
+// request the potentially large doc comment only for matching labels.
+fn editor_project_choices(text prefix, bool binding, mut fn() -> option<(int,text,int)> next,
+                          fn(int) -> bool visible, fn(int) -> (text,text) describe,
+                          mut fn(text,text) -> unit add) {
+    while let some((slot,name,symbol))=next() {
+        if !editor_completion_matches(name,prefix) || !visible(slot) { continue; }
+        let kind=if binding { 6 } else { editor_kind(symbol) };
+        let (detail,docs)=describe(slot);
+        add(name,editor_completion(name,kind,detail,docs));
+    }
+}
+
 // A collection constructor supplies its own signature in an expression.
 // In annotations the type description takes precedence instead.
-fn editor_scope_words(bool annotation, fn(text) -> bool constructor) -> list<(text,text)> {
+fn editor_scope_words(text prefix, bool annotation, fn(text) -> bool constructor) -> list<(text,text)> {
     let mut items = list<(text,text)>();
     for name in ["fn","host","impl","trait","where","private","defer","self","const","let","mut",
                  "copy","eq","ord","hash","struct","enum","type","use","std","local","module","pub",
                  "for","while","loop","try","if","else","in","match","return","continue","break",
                  "spawn","true","false"] {
+        if !editor_completion_matches(name,prefix) { continue; }
         push(items,(name,editor_completion(name,14,"RustV keyword","")));
     }
     for name in ["int","i64","u8","u16","u32","i8","i16","i32","f32","f64","text","bool","path",
                  "bytes","unit","array","list","map","set","result","option","box","Mount","Space"] {
+        if !editor_completion_matches(name,prefix) { continue; }
         if annotation || !constructor(name) {
             push(items,(name,editor_completion(name,25,"RustV type","")));
         }
