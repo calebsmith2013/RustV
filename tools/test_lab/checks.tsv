@@ -3103,6 +3103,8 @@ Integrity	stdlib.lzma2_chunks	test_lzma2_state_and_properties_resets	compression
 Integrity	compiler.editor_completions	test_editor_member_path	compiler.editor_member_path	Resolve visible imports, dotted enum paths, type positions and local receivers before ranking recent members
 Integrity	compiler.editor_declarations	test_editor_text_span	compiler.editor_text_span	Preserve literal spelling, token gaps and the last available token when drawing signatures
 Integrity	compiler.editor_declarations	test_editor_notes	compiler.editor_notes	Stop documentation at a gap, declaration or license and retain adjacent Unicode lines in source order
+Integrity	compiler.editor_declarations	test_editor_definition_sites	compiler.editor_module_definition compiler.editor_local_definition compiler.editor_field_definition compiler.editor_definitions	Keep signature labels, explicit receiver ownership and private fields distinct
+Limits	compiler.editor_declarations	test_editor_variants	compiler.editor_variant_definitions	Keep named variant fields inside their enum and stop at incomplete entries
 Integrity	compiler.editor_declarations	test_editor_presentation	compiler.editor_presentation	Show explicit parameters and retain local field definitions behind private constructors
 Integrity	compiler.pattern_tree	test_pattern_tree_lists	compiler.pattern_tree compiler.pattern_sequence compiler.pattern_standalone	Preserve group roots, capture scopes, list partitions and local registration order
 Integrity	compiler.pattern_tree	test_pattern_tree_fields	compiler.pattern_tree compiler.pattern_constructor compiler.pattern_record	Visit members in source order and place named projections in key order

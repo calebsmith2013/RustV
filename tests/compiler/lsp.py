@@ -1213,6 +1213,8 @@ fn main() {
         assert at_label("definition", "Ready(42)")["range"]["start"] == position(sample, "Ready(T)")
         assert at_label("definition", "Ready(n)")["range"]["start"] == position(sample, "Ready(T)")
         assert at_label("definition", "reason: why")["range"]["start"] == position(sample, "reason }")
+        assert at_label("definition", 'reason: "gone"')["range"]["start"] == position(sample, "reason }")
+        assert at_label("definition", "Ready(3)")["range"]["start"] == position(sample, "Ready(int)")
         choices = at_label("completion", "Ready(42)")
         assert {c["label"] for c in choices if c["kind"] == 20} == {"Held", "Ready", "Waiting"}, choices
         edits = at_label("rename", "Ready(42)", newName="Full")["changes"][uri]

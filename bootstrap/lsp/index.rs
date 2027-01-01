@@ -40,6 +40,23 @@ pub(super) struct Definition {
     pub params: Vec<String>,
 }
 
+#[cfg(rv_scanner)]
+impl From<scanner::rv_EditorDefinition> for Definition {
+    fn from(entry: scanner::rv_EditorDefinition) -> Self {
+        Self {
+            key: entry.p_key,
+            name: entry.p_name,
+            index: entry.p_index as usize,
+            kind: entry.p_kind as u8,
+            detail: entry.p_detail,
+            docs: entry.p_docs,
+            public: entry.p_exported,
+            limit: entry.p_limit as usize,
+            params: entry.p_params.into_vec(),
+        }
+    }
+}
+
 pub(super) struct Document {
     pub uri: String,
     pub text: String,
@@ -345,6 +362,16 @@ impl Document {
         }
         self.imports.insert(alias, (local, name));
     }
+    #[cfg(rv_scanner)]
+    fn binding(&mut self, i: usize, end: usize, detail: String) {
+        if let Some(entry) = scanner::rv_editor_local_definition(
+            self.uri.clone(), self.word(i).to_owned(), i as u64, end as u64, detail,
+        ) {
+            self.definitions.push(entry.into());
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn binding(&mut self, i: usize, end: usize, detail: String) {
         let name = self.word(i).to_owned();
         if !identifier(&name) {
@@ -515,6 +542,7 @@ impl Document {
                 && at <= def.limit)
     }
 
+    #[cfg(not(rv_scanner))]
     fn field(
         &mut self,
         owner: &str,
@@ -538,6 +566,7 @@ impl Document {
         });
     }
 
+    #[cfg(not(rv_scanner))]
     fn variants(
         &mut self,
         owner: &str,
@@ -586,46 +615,18 @@ impl Document {
         owner: Option<String>,
         variants: Option<&[super::super::symbols::Variant]>,
     ) {
-        use scanner::rv_EditorSite as Site;
-        let name = self.word(i + 1).to_owned();
-        let start = header.p_start as usize;
-        let end = header.p_end as usize;
-        let limit = header.p_limit as usize;
-        let public = header.p_exported;
-        let kind = header.p_kind as u8;
-        let enumeration = header.p_next as usize != end;
-        let (detail, params, sites) = scanner::rv_editor_presentation(
-            header, owner.clone(), |a, b| self.text_span(a as usize, b as usize),
-        );
-        for site in sites.into_vec() {
-            match site {
-                Site::v_Binding(at, value) => self.binding(at as usize, limit, value),
-                Site::v_Field(first, at, value, visible) => {
-                    self.field(&name, first as usize, at as usize, end, visible, value);
-                }
-            }
-        }
-        if enumeration {
-            if let Some(spans) = variants {
-                self.variants(&name, spans, limit, public);
-            }
-        }
-        let key = if let Some(owner) = owner {
-            Key::v_Method(self.namespace.clone(), owner, name.clone())
-        } else {
-            Key::v_Item(self.namespace.clone(), name.clone())
-        };
-        self.definitions.push(Definition {
-            key,
-            name,
-            index: i + 1,
-            kind,
-            detail,
-            docs: self.comment(start),
-            public,
-            limit: end,
-            params: params.into_vec(),
+        let spans = variants.unwrap_or_default().iter().map(|span| scanner::rv_VariantSpan {
+            p_name: span.name as u64,
+            p_close: span.close as u64,
         });
+        let entries = scanner::rv_editor_definitions(
+            self.uri.clone(), self.namespace.clone(), i as u64, header, owner,
+            scanner::RvList::new(spans.collect()),
+            |i| self.word(i as usize).to_owned(),
+            |a,b| self.text_span(a as usize, b as usize),
+            |i| self.comment(i as usize),
+        );
+        self.definitions.extend(entries.into_vec().into_iter().map(Definition::from));
     }
 
     fn collect(&mut self, from: usize) {
@@ -662,17 +663,9 @@ impl Document {
             for step in steps.into_vec() {
                 match step {
                     Step::v_Restart(at) => self.restarts.push((at as usize, self.definitions.len())),
-                    Step::v_Module => self.definitions.push(Definition {
-                        key: Key::v_Module(self.namespace.clone()),
-                        name: self.namespace.clone(),
-                        index: 1,
-                        kind: 2,
-                        detail: format!("module {}", self.namespace),
-                        docs: self.comment(0),
-                        public: true,
-                        limit: self.names.len(),
-                        params: vec![],
-                    }),
+                    Step::v_Module => self.definitions.push(scanner::rv_editor_module_definition(
+                        self.namespace.clone(), self.names.len() as u64, self.comment(0),
+                    ).into()),
                     Step::v_Import(i) => self.import(i as usize),
                     Step::v_Callback(open, last) => {
                         self.callback_headers.insert(last as usize, open as usize);

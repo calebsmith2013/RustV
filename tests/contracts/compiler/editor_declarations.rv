@@ -126,3 +126,64 @@ fn test_editor_presentation() -> result<unit> {
         ok(())
     })
 }
+
+
+// Check both exported and local names without relying on filesystem paths.
+fn test_editor_definition_sites() -> result<unit> {
+    trials(|n| {
+        let room = n%100+20;
+        let uri = "file:///module-"+int_text(n);
+        let namespace = "mod"+int_text(n);
+        let owner = "Thing"+int_text(n);
+        let show = |a,b| int_text(a)+".."+int_text(b);
+        let docs = |i| "doc "+int_text(i);
+        let module = editor_module_definition(namespace,room,docs(0));
+        test.equal(module,EditorDefinition(EditorKey::Module(namespace),namespace,1,2,
+                                          "module "+namespace,docs(0),true,room,[]));
+        test.equal(editor_local_definition(uri,"_",2,room,"_"),none::<EditorDefinition>());
+        test.equal(editor_local_definition(uri,"",2,room,""),none::<EditorDefinition>());
+        let words = ["pub","fn","call","(","self",",","int","size",")"];
+        let method = EditorDeclaration(6,0,9,true,room,9,none::<int>(),
+            [EditorParameter::Receiver(4),EditorParameter::Argument(6,7,8)]);
+        let receiver = EditorDefinition(EditorKey::Binding(uri,4),"self",4,13,owner+" self","",false,room,[]);
+        let arg = EditorDefinition(EditorKey::Binding(uri,7),"size",7,13,"6..8","",false,room,[]);
+        let item = EditorDefinition(EditorKey::Method(namespace,owner,"call"),"call",2,6,"0..9",docs(0),true,9,["6..8"]);
+        test.equal(editor_definitions(uri,namespace,1,method,some(owner),[],|i| words[i],show,docs),
+                   [receiver,arg,item]);
+        let hidden = n%2==0;
+        let record = EditorDeclaration(23,0,9,true,room,9,some(3),[EditorParameter::Field(6,7,8,hidden)]);
+        let field = editor_field_definition(namespace,owner,"size",7,9,!hidden,"6..8",docs(6));
+        test.equal(field,EditorDefinition(EditorKey::Field(namespace,owner,"size"),"size",7,8,
+                                         "6..8",docs(6),!hidden,9,[]));
+        let name = EditorDefinition(EditorKey::Item(namespace,owner),owner,2,23,
+                                    "0..3 (private constructor)",docs(0),true,9,[]);
+        test.equal(editor_definitions(uri,namespace,1,record,none::<text>(),[],
+                                      |i| if i==2 { owner } else { words[i] },show,docs),[field,name]);
+        ok(())
+    })
+}
+
+fn test_editor_variants() -> result<unit> {
+    trials(|n| {
+        let ns = "m"+int_text(n);
+        let visible = n%2==0;
+        let words = ["enum","State","{","Ready","(","int",")",",","Hold","{","text","why","}",",","End","}"];
+        let show = |a,b| int_text(a)+".."+int_text(b);
+        let docs = |i| "doc "+int_text(i);
+        let ready = EditorDefinition(EditorKey::Variant(ns,"State","Ready"),"Ready",3,22,"3..7",docs(3),visible,7,["5..6"]);
+        let field = EditorDefinition(EditorKey::Field(ns,"State::Hold","why"),"why",11,8,"10..12",docs(10),visible,12,[]);
+        let hold = EditorDefinition(EditorKey::Variant(ns,"State","Hold"),"Hold",8,22,"8..13",docs(8),visible,13,["10..12"]);
+        let end = EditorDefinition(EditorKey::Variant(ns,"State","End"),"End",14,22,"14..15",docs(14),visible,15,[]);
+        let spans = [VariantSpan(3,6),VariantSpan(8,12),VariantSpan(14,14)];
+        let item = EditorDefinition(EditorKey::Item(ns,"State"),"State",1,10,"0..2",docs(0),visible,2,[]);
+        let header = EditorDeclaration(10,0,2,visible,15,16,none::<int>(),[]);
+        test.equal(editor_definitions("doc",ns,0,header,none::<text>(),spans,|i| words[i],show,docs),
+                   [ready,field,hold,end,item]);
+        let stopped = [VariantSpan(3,6),VariantSpan(7,7),VariantSpan(8,12)];
+        test.equal(editor_variant_definitions(ns,"State",stopped,15,visible,|i| words[i],show,docs),[ready]);
+        let partial = [VariantSpan(8,12+n%100),VariantSpan(14,14)];
+        let cut = EditorDefinition(EditorKey::Variant(ns,"State","Hold"),"Hold",8,22,"8..12",docs(8),visible,12,["10..12"]);
+        test.equal(editor_variant_definitions(ns,"State",partial,12,visible,|i| words[i],show,docs),[field,cut]);
+        ok(())
+    })
+}

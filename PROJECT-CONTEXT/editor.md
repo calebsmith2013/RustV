@@ -231,11 +231,14 @@ Keep each source in `build_scanner_tool` in `bootstrap/launch.rs` separate. The 
 
 ## Native language server
 
-`compiler/editor_declarations.rv` renders header tokens, adjacent line
-comments and parameter roles. `bootstrap/lsp/index.rs` lends the original
-source slice for each token and keeps the resulting field or binding in
-the index. Compute each field label once. A restricted constructor hides
-all parameter hints while local field definitions stay available.
+`compiler/editor_declarations.rv` assigns keys, ranges, documentation,
+signature labels and visibility to editor definitions.
+`bootstrap/lsp/index.rs` supplies token text and source slices and stores
+the resulting `EditorDefinition` entries in order. Named variant fields
+use `Enum::Variant` as their owner. Positional arguments have labels only.
+A restricted constructor hides all parameter hints while local field
+definitions stay available. Stop at the first incomplete variant and cap
+parameter scans at the enum boundary.
 Run `python3 tools/contracts.py compiler.editor_declarations --stage 2`
 and `python3 tests/compiler/lsp.py build/rustv2 --catalog`.
 

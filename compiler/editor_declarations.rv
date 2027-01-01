@@ -181,3 +181,95 @@ fn editor_presentation(EditorDeclaration header, option<text> owner, fn(int,int)
     }
     (display(header.start,header.end),params,sites)
 }
+
+
+// All positions are token indices. The language server retains the source
+// bytes and the line map, so display text can preserve the original spelling.
+eq struct EditorDefinition(EditorKey key, text name, int index, int kind, text detail,
+                           text docs, bool exported, int limit, list<text> params);
+
+fn editor_module_definition(text namespace, int size, text docs) -> EditorDefinition {
+    EditorDefinition(EditorKey::Module(namespace),namespace,1,2,"module "+namespace,docs,true,size,[])
+}
+
+// Local names use a document URI and declaration position. A placeholder
+// or an unfinished parameter has no binding to offer at a reference site.
+fn editor_local_definition(text uri, text name, int at, int limit, text detail) -> option<EditorDefinition> {
+    if !editor_identifier(text_byte_at(name,0),text_byte_at(name,1)) { return none(); }
+    some(EditorDefinition(EditorKey::Binding(uri,at),name,at,13,detail,"",false,limit,[]))
+}
+
+fn editor_field_definition(text namespace, text owner, text name, int at, int limit,
+                           bool exported, text detail, text docs) -> EditorDefinition {
+    EditorDefinition(EditorKey::Field(namespace,owner,name),name,at,8,detail,docs,exported,limit,[])
+}
+
+// A record variant owns its fields. A positional variant has signature
+// help but introduces no field names. Stop at an unfinished variant and
+// cap every range at the enum boundary, even if the closer is missing.
+fn editor_variant_definitions(text namespace, text owner, list<VariantSpan> variants,
+                              int limit, bool exported, fn(int) -> text word,
+                              fn(int,int) -> text display, fn(int) -> text docs) -> list<EditorDefinition> {
+    let mut items = list<EditorDefinition>();
+    for variant in variants {
+        let at = variant.name;
+        if at>=limit { break; }
+        let name = word(at);
+        if !editor_identifier(text_byte_at(name,0),text_byte_at(name,1)) { break; }
+        let mut end = at+1;
+        let mut params = list<text>();
+        if variant.close>at && end<limit {
+            let close = if variant.close<limit { variant.close } else { limit };
+            let fields = word(end)=="{";
+            let args = [for i in end..close { word(i) }];
+            let spans = parameter_spans(end,close,|i| header_punctuation(args[i-end]),
+                                        |pos| scan_default(pos,close,|i| args[i-end]));
+            for (first,index,last) in spans {
+                let detail = display(first,last);
+                if fields && index>first {
+                    push(items,editor_field_definition(namespace,owner+"::"+name,word(index),
+                                                       index,close,exported,detail,docs(first)));
+                }
+                push(params,detail);
+            }
+            end=if close<limit { close+1 } else { limit };
+        }
+        let key = EditorKey::Variant(namespace,owner,name);
+        push(items,EditorDefinition(key,name,at,22,display(at,end),docs(at),exported,end,params));
+    }
+    items
+}
+
+// Preserve declaration order for reference lookup and incremental reuse.
+// A constructor can hide its signature without hiding its local fields.
+fn editor_definitions(text uri, text namespace, int at, EditorDeclaration header, option<text> owner,
+                      list<VariantSpan> variants, fn(int) -> text word, fn(int,int) -> text display,
+                      fn(int) -> text docs) -> list<EditorDefinition> {
+    let name = word(at+1);
+    let mut items = list<EditorDefinition>();
+    let (detail,params,sites) = editor_presentation(header,owner,display);
+    for site in sites {
+        match site {
+            EditorSite::Binding(i,value) {
+                if let some(local) = editor_local_definition(uri,word(i),i,header.limit,value) {
+                    push(items,local);
+                }
+            }
+            EditorSite::Field(first,i,value,visible) {
+                push(items,editor_field_definition(namespace,name,word(i),i,header.end,visible,value,docs(first)));
+            }
+        }
+    }
+    if header.next!=header.end {
+        let members = editor_variant_definitions(namespace,name,variants,header.limit,header.exported,
+                                                 word,display,docs);
+        for member in members { push(items,member); }
+    }
+    let key = match owner {
+        some(type_name) { EditorKey::Method(namespace,type_name,name) }
+        none() { EditorKey::Item(namespace,name) }
+    };
+    push(items,EditorDefinition(key,name,at+1,header.kind,detail,docs(header.start),
+                                header.exported,header.end,params));
+    items
+}
