@@ -254,7 +254,7 @@ COMPRESSION_SOURCES := core/compression/checksum.rv core/compression/deflate.rv 
 build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
 
-GIT_BYTES := core/bytes/utf8_decode.rv core/git/git_wildmatch.rv core/git/git_text.rv core/git/git_varint.rv core/git/git_sort.rv core/git/git_queue.rv core/git/git_zstream.rv core/git/git_delta.rv core/git/git_delta_write.rv core/git/git_runs.rv core/git/git_vector.rv core/git/git_lines.rv core/git/git_filters.rv core/git/git_oid.rv core/git/git_buffers.rv
+GIT_BYTES := core/bytes/utf8_decode.rv core/git/git_wildmatch.rv core/git/git_text.rv core/git/git_varint.rv core/git/git_sort.rv core/git/git_queue.rv core/git/git_zstream.rv core/git/git_delta.rv core/git/git_delta_write.rv core/git/git_runs.rv core/git/git_vector.rv core/git/git_lines.rv core/git/git_filters.rv core/git/git_oid.rv core/git/git_buffers.rv core/git/git_strings.rv core/git/git_codecs.rv core/git/git_escape.rv
 build/git_bytes.rs: $(GIT_BYTES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(GIT_BYTES))
 
@@ -359,8 +359,9 @@ build/git_lines.rs: stdlib/git_driver/lines.rv
 build/git_filters.rs: stdlib/git_driver/filters.rv
 build/git_oid.rs: stdlib/git_driver/oid.rv
 build/git_buffers.rs: stdlib/git_driver/buffers.rv
+build/git_strings.rs: stdlib/git_driver/strings.rv
 build/rustv_git_build.rs: tools/git_build.rv
-PACKAGE_ADAPTERS += build/rustv_git.rs build/git_vector.rs build/git_lines.rs build/git_filters.rs build/git_oid.rs build/git_buffers.rs build/rustv_git_build.rs
+PACKAGE_ADAPTERS += build/rustv_git.rs build/git_vector.rs build/git_lines.rs build/git_filters.rs build/git_oid.rs build/git_buffers.rs build/git_strings.rs build/rustv_git_build.rs
 build/rustv_sqlite.rs: stdlib/sqlite_driver/lib.rv
 build/sqlite_system.rs: stdlib/sqlite_driver/system.rv
 build/rustv_sqlite_build.rs: tools/sqlite_build.rv

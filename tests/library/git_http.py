@@ -58,7 +58,7 @@ extern "C" {
     fn rustv_git_zstream_suggest_output_len(z: *const Window) -> usize;
     fn rustv_git_zstream_deflatebuf(out: *mut StringBuf, data: *const u8, len: usize) -> c_int;
     fn rustv_git_zstream_inflatebuf(out: *mut StringBuf, data: *const u8, len: usize) -> c_int;
-    fn git_str_dispose(out: *mut StringBuf);
+    fn rustv_git_str_dispose(out: *mut StringBuf);
 }
 
 extern "C" {
@@ -137,8 +137,8 @@ unsafe fn check_delta() {
     assert_eq!(rustv_git_delta_apply(&mut out,&mut n,base.as_ptr(),from,patch,width),0);
     assert_eq!(std::slice::from_raw_parts(out,n),target);
     assert_eq!(*out.add(n),0);
-    git_str_dispose(&mut StringBuf { data: out, capacity: n+1, size: n });
-    git_str_dispose(&mut StringBuf { data: patch, capacity: width, size: width });
+    rustv_git_str_dispose(&mut StringBuf { data: out, capacity: n+1, size: n });
+    rustv_git_str_dispose(&mut StringBuf { data: patch, capacity: width, size: width });
 }
 
 unsafe fn check_zstream() {
@@ -175,8 +175,8 @@ unsafe fn check_zstream() {
     assert_eq!(rustv_git_zstream_inflatebuf(&mut decoded,pair.as_ptr(),pair.len()),-1);
     pair[0]=0;
     assert_eq!(rustv_git_zstream_inflatebuf(&mut decoded,pair.as_ptr(),pair.len()),-1);
-    git_str_dispose(&mut decoded);
-    git_str_dispose(&mut packed);
+    rustv_git_str_dispose(&mut decoded);
+    rustv_git_str_dispose(&mut packed);
 }
 
 #[repr(C)]
@@ -334,6 +334,57 @@ extern "C" {
     fn rustv_git_strlist_copy_with_null(out:*mut *mut *mut c_char, entries:*mut *mut c_char, count:usize) -> c_int;
     fn rustv_git_strlist_free_with_null(entries:*mut *mut c_char);
 }
+extern "C" {
+    fn rustv_git_str_init(out:*mut StringBuf, cap:usize) -> c_int;
+    fn rustv_git_str_sets(out:*mut StringBuf, data:*const u8) -> c_int;
+    fn rustv_git_str_put(out:*mut StringBuf, data:*const u8, n:usize) -> c_int;
+    fn rustv_git_str_splice(out:*mut StringBuf, start:usize, remove:usize, data:*const u8, n:usize) -> c_int;
+    fn rustv_git_str_quote(out:*mut StringBuf) -> c_int;
+    fn rustv_git_str_unquote(out:*mut StringBuf) -> c_int;
+    fn rustv_git_str_join_n(out:*mut StringBuf, sep:c_char, n:c_int, ...) -> c_int;
+    fn rustv_git_str_printf(out:*mut StringBuf, format:*const u8, ...) -> c_int;
+    fn rustv_git_str_encode_base85(out:*mut StringBuf, bytes:*const u8, n:usize) -> c_int;
+    fn rustv_git_str_decode_base85(out:*mut StringBuf, data:*const u8, n:usize, bytes:usize) -> c_int;
+    fn rustv_git_str_decode_base64(out:*mut StringBuf, data:*const u8, n:usize) -> c_int;
+}
+unsafe fn check_strings() {
+    let mut out:StringBuf=std::mem::zeroed();
+    let mut other:StringBuf=std::mem::zeroed();
+    let bytes=|s:&StringBuf| {
+        assert!(s.capacity>s.size);
+        assert_eq!(*s.data.add(s.size),0);
+        std::slice::from_raw_parts(s.data,s.size)
+    };
+    assert_eq!(rustv_git_str_init(&mut out,0),0);
+    assert_eq!(rustv_git_str_init(&mut other,0),0);
+    assert_eq!(rustv_git_str_sets(&mut out,b"root\0".as_ptr()),0);
+    assert_eq!(rustv_git_str_join_n(&mut out,b'/' as c_char,3,b"//src\0".as_ptr(),
+                                   out.data.add(1),b"/paths\0".as_ptr()),0);
+    assert_eq!(bytes(&out),b"root/src/oot/paths");
+    assert_eq!(rustv_git_str_printf(&mut out,b"-%060u\0".as_ptr(),47u32),0);
+    assert_eq!(bytes(&out),format!("root/src/oot/paths-{:060}",47).as_bytes());
+    let path=b"!\0\n\xff\"\\tail";
+    assert_eq!(rustv_git_str_sets(&mut out,std::ptr::null()),0);
+    assert_eq!(rustv_git_str_put(&mut out,path.as_ptr(),path.len()),0);
+    assert_eq!(rustv_git_str_quote(&mut out),0);
+    assert_eq!(bytes(&out),b"\"!\\000\\n\\377\\\"\\\\tail\"");
+    assert_eq!(rustv_git_str_unquote(&mut out),0);
+    assert_eq!(bytes(&out),path);
+    let raw:Vec<u8>=(0..=255).collect();
+    assert_eq!(rustv_git_str_splice(&mut out,1,2,raw.as_ptr(),raw.len()),0);
+    assert_eq!(bytes(&out),[&path[..1],&raw[..],&path[3..]].concat());
+    assert_eq!(rustv_git_str_encode_base85(&mut other,out.data,out.size),0);
+    let size=out.size;
+    assert_eq!(rustv_git_str_decode_base85(&mut out,other.data,other.size,size),0);
+    assert_eq!(bytes(&out)[..size],bytes(&out)[size..]);
+    assert_eq!(rustv_git_str_decode_base85(&mut out,b"~~~~~".as_ptr(),5,4),-1);
+    assert_eq!(out.size,2*size);
+    assert_eq!(rustv_git_str_decode_base64(&mut out,b"YQ==".as_ptr(),4),0);
+    assert_eq!(&bytes(&out)[2*size..],b"a\0\0");
+    rustv_git_str_dispose(&mut out);
+    rustv_git_str_dispose(&mut other);
+}
+
 unsafe fn check_buffers() {
     let mut out:StringBuf=std::mem::zeroed();
     let mut temp:StringBuf=std::mem::zeroed();
@@ -651,6 +702,7 @@ fn main() {
         check_lines();
         check_objects();
         check_buffers();
+        check_strings();
         check_zstream();
         check_delta();
         check_similarity(&args[1]);
@@ -752,4 +804,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

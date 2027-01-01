@@ -26,11 +26,11 @@ unsafe extern "C" {
     // Return the allocation to the caller's public buffer.
     fn rustv_git_buf_fromstr(*mut Output buffer, *mut Output out) -> c_int;
     // Append a counted segment of the current line.
-    fn git_str_put(*mut Output out, *const u8 data, usize size) -> c_int;
+    fn rustv_git_str_put(*mut Output out, *const u8 data, usize size) -> c_int;
     // Append one delimiter, growing the buffer as needed.
-    fn git_str_putc(*mut Output out, c_char c) -> c_int;
+    fn rustv_git_str_putc(*mut Output out, c_char c) -> c_int;
     // Release scratch space after a failed write.
-    fn git_str_dispose(*mut Output out);
+    fn rustv_git_str_dispose(*mut Output out);
 }
 
 // The caller guarantees a readable window, possibly empty.
@@ -173,12 +173,12 @@ pub unsafe extern "C" fn rustv_git_message_prettify(*mut Output buffer, *const c
         let written=primitives::rv__git_message_lines(data.len() as u64,strip!=0,comment as u8 as u64,
             |i| data[i as usize] as u64,
             |at,n,gap| unsafe {
-                (!gap || git_str_putc(&mut out,10)==0) &&
-                git_str_put(&mut out,data.as_ptr().add(at as usize),n as usize)==0 &&
-                git_str_putc(&mut out,10)==0
+                (!gap || rustv_git_str_putc(&mut out,10)==0) &&
+                rustv_git_str_put(&mut out,data.as_ptr().add(at as usize),n as usize)==0 &&
+                rustv_git_str_putc(&mut out,10)==0
             });
         status=if written { unsafe { rustv_git_buf_fromstr(buffer,&mut out) } } else { -1 };
     }
-    unsafe { git_str_dispose(&mut out); }
+    unsafe { rustv_git_str_dispose(&mut out); }
     status
 }

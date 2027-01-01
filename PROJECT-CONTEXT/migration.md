@@ -190,6 +190,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_strings.rv` plans growth, joins and splices for the internal
+Git buffers. Keep the empty and failed sentinels distinct.
+`core/git/git_codecs.rv` handles counted binary patch data, including
+the private Base64 convention that decodes padding as zero. Do not use
+it for the stricter public encoding API. `core/git/git_escape.rv` covers
+quoted bytes, octal sequences and byte order markers. The `strings.rv`
+adapter owns pointers. `libgit2-rustv-args.patch` keeps `va_list` in C.
+Check `stdlib.git_build` and `python3 tests/library/git_http.py`.
+
 `core/git/git_buffers.rv` checks storage sizes, prefix matching and
 copy rollback. Public arrays skip null slots. Counted lists require a
 string at each index. Reuse the shared sentinel for an empty `git_buf`

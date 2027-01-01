@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,9 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_str__initstr=rustv_git_str__initstr","git_str__oom=rustv_git_str__oom",
+                     "git_str_printf=rustv_git_str_printf","git_str_join_n=rustv_git_str_join_n",
+                     "git_str_unquote=rustv_git_str_unquote","git_str_decode_base85=rustv_git_str_decode_base85",
                      "git_buf_tostr=rustv_git_buf_tostr","git_buf_set=rustv_git_buf_set",
                      "git_strarray_copy=rustv_git_strarray_copy","git_strlist_contains_key=rustv_git_strlist_contains_key",
                      "git_oid__fromstrn=rustv_git_oid__fromstrn","git_oid_fmt=rustv_git_oid_fmt",
@@ -710,6 +713,112 @@ fn test_git_build_string_lists() -> result<unit> {
         test.equal(_git_has_key(count,122,|j| value[j],read),count>0);
         test.expect(!_git_has_key(count,0,|j| value[j],read),"missing delimiter");
         test.expect(!_git_has_key(count,100,|j| value[j],read),"absent key");
+        ok(())
+    })
+}
+
+fn test_git_build_string_ranges() -> result<unit> {
+    test.equal(_git_string_reserve(0,0,~0,~0),_GitReserve::Overflow);
+    test.equal(_git_string_reserve(1,0,1,~0),_GitReserve::Borrowed);
+    test.equal(_git_splice_plan(~0,1,0,0,~0),none::<(int,int)>());
+    test.equal(_git_splice_plan(8,7,2,0,~0),none::<(int,int)>());
+    trials(|n| {
+        let old=n%512;
+        let extra=(n/512)%16;
+        let at=old/3;
+        let drop=old-at;
+        test.equal(_git_splice_plan(old,at,drop,extra,~0),some((at+extra+1,0)));
+        let size=old+extra+1;
+        test.equal(_git_string_reserve(0,0,size,~0),_GitReserve::Grow((size+7)/8*8));
+        test.equal(_git_string_reserve(old,old+1,0,~0),_GitReserve::Same);
+        let read=|i| if i==at { 47 } else { 65 };
+        test.equal(_git_string_cut(size,47,false,read),at);
+        test.equal(_git_string_cut(size,47,true,read),at);
+        test.equal(_git_string_trim(size,|i| if i>=at { 9 } else { 42 }),at);
+        test.equal(_git_string_compare(size,size,read,read),0i32);
+        test.equal(_git_string_compare(size,size+1,read,read),-1i32);
+        test.equal(_git_string_common(3,size,|i,k| if i==2 && k==at { 0 } else { read(k) }),at);
+        let mut requests=list<int>();
+        let wrote=_git_string_format(old,1,~0,|need| { push(requests,need); some(need) },
+                                       |room| some(size+1));
+        test.equal(wrote,ok(old+size+1));
+        test.equal(requests,[old+2,old+size+2]);
+        let mut parts=list<(int,int,bool)>();
+        let paths=[[97,98],[47,47,99],[47,100]];
+        let get=|i,j| paths[i][j];
+        let reserve=_git_join_fixed(3,47,~0,|i| list_len(paths[i]),get,|i,row| {
+            push(parts,(row.start,row.count,row.suffix));
+        });
+        test.equal(parts,[(0,2,true),(2,1,true),(1,1,false)]);
+        test.equal(reserve,some(7));
+        let length=|i| some(list_len(paths[i]));
+        test.equal(_git_join_more(true,3,47,~0,length,get),some(12));
+        let mut spans=list<(int,int,int,int)>();
+        let mut seps=list<int>();
+        let end=_git_join_append(old,true,3,47,length,get,
+            |a,i,p,k| { push(spans,(a,i,p,k)); },|a| { push(seps,a); });
+        test.equal(seps,[old,old+3,old+5]);
+        test.equal(spans,[(old+1,0,0,2),(old+4,1,2,1),(old+6,2,1,1)]);
+        test.equal(end,old+7);
+        let lines=[13,10,10,65,13,10,13];
+        let mut chunks=list<(int,int,bool)>();
+        test.expect(_git_string_crlf(7,|i| lines[i],|a,k,b| { push(chunks,(a,k,b)); true }),"line copy");
+        test.equal(chunks,[(0,0,true),(2,0,true),(3,1,true),(6,1,false)]);
+        ok(())
+    })
+}
+
+fn test_git_build_patch_codecs() -> result<unit> {
+    for i in 0..64 { test.equal(_git_six_value(_git_six_code(i)),i); }
+    for i in 0..85 { test.equal(_git_patch_value(_git_patch_code(i)),i); }
+    test.equal(_git_codec_space(_GitCodec::Read64,3,0,~0),err(64));
+    test.equal(_git_codec_space(_GitCodec::Read85,5,5,~0),err(85));
+    test.equal(_git_codec_space(_GitCodec::Hex,~0,0,~0),err(1));
+    trials(|n| {
+        let size=n%43;
+        let get=|i| (n%256+i*131)%256;
+        for (enc,dec) in [(_GitCodec::Base64,_GitCodec::Read64),(_GitCodec::Base85,_GitCodec::Read85)] {
+            let ok(reserved)=_git_codec_space(enc,size,0,1000) else { return err("valid input rejected"); };
+            let mut bytes=list<int>();
+            for i in 0..reserved { push(bytes,0); }
+            let ok(k)=_git_codec_write(enc,size,0,get,|i,b| { bytes[i]=b; }) else { return err("valid input rejected"); };
+            test.expect(k<reserved,"missing trailing byte");
+            let mut decoded=list<int>();
+            let ok(m)=_git_codec_write(dec,k,size,|i| bytes[i],|i,b| { push(decoded,b); }) else { return err("valid input rejected"); };
+            test.equal(m,if enc==_GitCodec::Base64 { (size+2)/3*3 } else { size });
+            for i in 0..m { test.equal(decoded[i],if i<size { get(i) } else { 0 }); }
+        }
+        let mut hex=list<int>();
+        test.equal(_git_codec_write(_GitCodec::Hex,1,0,get,|i,c| { push(hex,c); }),ok(2));
+        let percent=[37,hex[0],hex[1],37,48,90];
+        let mut data=list<int>();
+        test.equal(_git_codec_write(_GitCodec::Percent,6,0,|i| percent[i],|i,c| { push(data,c); }),ok(4));
+        test.equal(data,[get(0),37,48,90]);
+        ok(())
+    })
+}
+
+fn test_git_build_quoted_paths() -> result<unit> {
+    test.equal(_git_bom(4,|i| [255,254,0,0][i]),(4,4));
+    test.equal(_git_bom(3,|i| [239,187,191][i]),(1,3));
+    test.equal(_git_bom(2,|i| [254,255][i]),(3,2));
+    for c in 7..14 { test.equal(_git_escape_letter(c),[97,98,116,110,118,102,114][c-7]); }
+    trials(|n| {
+        let input=[33,n%256,(n/256)%256,92,34,10];
+        let mut quoted=list<int>();
+        test.equal(_git_quote(6,|i| input[i],|c,room| { push(quoted,c); room>=2 }),ok(true));
+        let mut raw=list<int>();
+        test.equal(_git_unquote(list_len(quoted),|i| quoted[i],|i,c| { push(raw,c); }),ok(6));
+        test.equal(raw,input);
+        let mut plain=list<int>();
+        test.equal(_git_unescape(4,|i| [92,97,98,92][i],|i,c| { push(plain,c); }),3);
+        test.equal(plain,[97,98,92]);
+        let selected=|i| i==1 || i==2;
+        let k=n%7+1;
+        test.equal(_git_escape_size(4,k,1,~0,selected),some(7+2*k));
+        let mut runs=list<(int,int,int)>();
+        _git_escape_write(4,k,1,selected,|i,a,b| { push(runs,(i,a,b)); });
+        test.equal(runs,[(0,0,1),(1,0,k),(0,1,1),(2,0,1),(1,0,k),(0,2,1),(2,0,1),(0,3,1)]);
         ok(())
     })
 }

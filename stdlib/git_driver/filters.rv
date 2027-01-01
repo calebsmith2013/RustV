@@ -55,7 +55,7 @@ unsafe extern "C" {
     // Borrow the object name for expansion on checkout.
     fn git_filter_source_id(Source source) -> *const u8;
     // Reserve the complete output before writing any bytes.
-    fn git_str_grow(*mut Output target, usize size) -> c_int;
+    fn rustv_git_str_grow(*mut Output target, usize size) -> c_int;
 }
 
 // Return the client's pass-through code for an unmodified input.
@@ -70,7 +70,7 @@ unsafe extern "C" fn ident_apply(*mut Filter _filter, Payload _payload, *mut Out
     let size=primitives::rv__git_ident_write(data.size as u64,expand,isize::MAX as u64,
         |i| unsafe { *data.data.add(i as usize) as u64 },
         |i| unsafe { *oid.add(i as usize) as u64 },
-        |room| unsafe { git_str_grow(out,room as usize)==0 },
+        |room| unsafe { rustv_git_str_grow(out,room as usize)==0 },
         |at,byte| unsafe { *(*out).data.add(at as usize)=byte as u8 });
     match size {
         None => GIT_PASSTHROUGH,
@@ -241,7 +241,7 @@ unsafe extern "C" fn ending_apply(*mut Filter filter, Payload payload, *mut Outp
             return -1;
         }
     };
-    if unsafe { git_str_grow(out,count+1) }<0 { return -1; }
+    if unsafe { rustv_git_str_grow(out,count+1) }<0 { return -1; }
     primitives::rv__git_ending_copy(checkout,data.size as u64,read,
         |i,byte| unsafe { *(*out).data.add(i as usize)=byte as u8 });
     unsafe { (*out).size=count; *(*out).data.add(count)=0; }

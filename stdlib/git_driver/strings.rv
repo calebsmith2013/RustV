@@ -1,0 +1,710 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The pinned client can exchange an owned allocation, a borrowed byte
+// range or one of two permanent empty bytes with the RustV callbacks.
+use super::{git__allocator,git_error_set_oom,primitives};
+use super::super::buffers::Output;
+use std::ffi::{c_char,c_int,c_void,CStr};
+use std::ptr;
+use primitives::rv__GitCodec as Codec;
+
+#[no_mangle]
+pub static mut rustv_git_str__initstr: u8=0;
+#[no_mangle]
+pub static mut rustv_git_str__oom: u8=0;
+
+unsafe extern "C" {
+    // Store one of the client's stable error messages.
+    fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+}
+
+// A negative result never exposes an unterminated diagnostic.
+fn invalid(&[u8] message) -> c_int {
+    unsafe { git_error_set_str(3,message.as_ptr().cast()); }
+    -1
+}
+
+// Size calculations can fail before calling the allocator.
+fn overflow() -> c_int {
+    unsafe { git_error_set_oom(); }
+    -1
+}
+
+// A fresh header is valid even when the caller never reserves storage.
+fn empty() -> Output {
+    Output { data:ptr::addr_of_mut!(rustv_git_str__initstr), capacity:0, size:0 }
+}
+
+// Test the sentinel itself. A failed allocation can retain the old length.
+fn failed() -> *mut u8 { ptr::addr_of_mut!(rustv_git_str__oom) }
+
+// Use the client's free callback only for the allocation it supplied.
+unsafe fn release(&Output out) {
+    if out.capacity!=0 && !out.data.is_null() && out.data!=failed() && out.data!=empty().data {
+        unsafe { (git__allocator.free)(out.data.cast()); }
+    }
+}
+
+// Every allocated string has a final zero outside its counted bytes.
+unsafe fn finish(&mut Output out, usize size) {
+    out.size=size;
+    if size<out.capacity && out.data!=failed() { unsafe { out.data.add(size).write(0); } }
+}
+
+// Keep failed speculative reallocations retryable.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_try_grow(*mut Output ptr, usize target, bool mark) -> c_int {
+    use primitives::rv__GitReserve::*;
+    let out=unsafe { &mut *ptr };
+    if out.data==failed() { return -1; }
+    let plan=primitives::rv__git_string_reserve(out.size as u64,out.capacity as u64,
+        target as u64,usize::MAX as u64);
+    match plan {
+        v_Same => return 0,
+        v_Borrowed => {
+            invalid(b"cannot grow a borrowed buffer\0");
+            return -21;
+        }
+        v_Grow(bytes) if bytes<=isize::MAX as u64 => {
+            let old=if out.capacity==0 { ptr::null_mut() } else { out.data };
+            let size=bytes as usize;
+            let file=b"strings.rv\0".as_ptr().cast();
+            let data=unsafe { (git__allocator.resize)(old.cast(),size,file,line!() as c_int) };
+            if !data.is_null() {
+                out.capacity=size;
+                out.data=data.cast();
+                unsafe { finish(out,out.size.min(size-1)); }
+                return 0;
+            }
+        }
+        _ => { overflow(); }
+    }
+    if mark {
+        unsafe { release(out); }
+        out.data=failed();
+    }
+    -1
+}
+
+// A normal reserve marks the string on allocation failure.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_grow(*mut Output out, usize target) -> c_int {
+    unsafe { rustv_git_str_try_grow(out,target,true) }
+}
+
+// A relative request includes any terminator supplied by the caller.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_grow_by(*mut Output ptr, usize extra) -> c_int {
+    let out=unsafe { &mut *ptr };
+    let Some(n)=out.size.checked_add(extra) else {
+        unsafe { release(out); }
+        out.data=failed();
+        return -1;
+    };
+    unsafe { rustv_git_str_grow(out,n) }
+}
+
+// A borrowed value is readable even though its capacity is zero.
+unsafe fn ensure(&mut Output out, usize need) -> bool {
+    out.data!=failed() && (need<=out.capacity || unsafe { rustv_git_str_grow(out,need)==0 })
+}
+
+// Initialize the header even if the initial allocation fails.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_init(*mut Output out, usize capacity) -> c_int {
+    unsafe { out.write(empty()); }
+    if capacity==0 { 0 } else { unsafe { rustv_git_str_grow(out,capacity) } }
+}
+
+// Freeing the same header twice is safe.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_dispose(*mut Output ptr) {
+    if let Some(out)=unsafe { ptr.as_mut() } {
+        unsafe { release(out); }
+        *out=empty();
+    }
+}
+
+// Reset a writable buffer in place. A borrowed pointer is never a destination.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_clear(*mut Output ptr) {
+    let out=unsafe { &mut *ptr };
+    if out.data.is_null() { *out=empty(); }
+    else { unsafe { finish(out,0); } }
+}
+
+// Return the offset of an argument that may move during reserve.
+fn offset(&Output out, *const u8 p) -> Option<usize> {
+    (p as usize).checked_sub(out.data as usize).filter(|&i| i<out.size)
+}
+
+// Find a null terminator only for a non-null C string.
+unsafe fn length(*const u8 s) -> usize {
+    if s.is_null() { 0 } else { unsafe { CStr::from_ptr(s.cast()).to_bytes().len() } }
+}
+
+// Copy even if the source is a suffix of the current value.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_set(*mut Output ptr, *const u8 data, usize n) -> c_int {
+    let out=unsafe { &mut *ptr };
+    if n==0 || data.is_null() { unsafe { rustv_git_str_clear(out); } return 0; }
+    if !ptr::eq(out.data,data) {
+        let Some(room)=n.checked_add(1) else { return overflow(); };
+        let alias=offset(out,data);
+        if !unsafe { ensure(out,room) } { return -1; }
+        unsafe { ptr::copy(alias.map_or(data,|at| out.data.add(at)),out.data,n); }
+    }
+    unsafe { finish(out,n); }
+    0
+}
+
+// An absent C string clears the destination.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_sets(*mut Output out, *const u8 data) -> c_int {
+    unsafe { rustv_git_str_set(out,data,length(data)) }
+}
+
+// Reserve both the new range and its terminator before appending.
+unsafe fn append_space(&mut Output out, usize count) -> bool {
+    let Some(need)=count.checked_add(1).and_then(|n| out.size.checked_add(n))
+        else { overflow(); return false; };
+    unsafe { ensure(out,need) }
+}
+
+// Append one byte, including a possible embedded zero.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_putc(*mut Output ptr, c_char c) -> c_int {
+    unsafe { rustv_git_str_putcn(ptr,c,1) }
+}
+
+// Fill an entire run after a single allocation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_putcn(*mut Output ptr, c_char c, usize count) -> c_int {
+    let out=unsafe { &mut *ptr };
+    if !unsafe { append_space(out,count) } { return -1; }
+    unsafe {
+        ptr::write_bytes(out.data.add(out.size),c as u8,count);
+        finish(out,out.size+count);
+    }
+    0
+}
+
+// Rebase an internal source after a moving reallocation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_put(*mut Output ptr, *const u8 data, usize n) -> c_int {
+    if n==0 { return 0; }
+    if data.is_null() { return -1; }
+    let out=unsafe { &mut *ptr };
+    let alias=offset(out,data);
+    if !unsafe { append_space(out,n) } { return -1; }
+    unsafe {
+        ptr::copy(alias.map_or(data,|at| out.data.add(at)),out.data.add(out.size),n);
+        finish(out,out.size+n);
+    }
+    0
+}
+
+// Append a terminated input without counting its terminator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_puts(*mut Output out, *const u8 data) -> c_int {
+    if data.is_null() { return -1; }
+    unsafe { rustv_git_str_put(out,data,length(data)) }
+}
+
+// Count bytes without making a string or requiring valid Unicode.
+unsafe fn byte(*const u8 data, u64 pos) -> u64 {
+    unsafe { *data.add(pos as usize) as u64 }
+}
+
+// Both counted decoders restore the previous length on invalid input.
+fn codec_error(u64 code) -> c_int {
+    match code {
+        64 => invalid(b"invalid base64 input\0"),
+        85 => invalid(b"invalid base85 input\0"),
+        _ => overflow(),
+    }
+}
+
+// Commit exactly the number of bytes produced by the RustV codec.
+unsafe fn convert(*mut Output ptr, *const u8 data, usize n, usize size, Codec codec) -> c_int {
+    let out=unsafe { &mut *ptr };
+    let start=out.size;
+    let room=match primitives::rv__git_codec_space(codec.clone(),n as u64,size as u64,
+        (usize::MAX-start) as u64) {
+        Ok(room) => room as usize,
+        Err(e) => return codec_error(e),
+    };
+    let alias=offset(out,data);
+    if !unsafe { ensure(out,start+room) } { return -1; }
+    let src=alias.map_or(data,|at| unsafe { out.data.add(at) });
+    let dest=unsafe { out.data.add(start) };
+    match primitives::rv__git_codec_write(codec,n as u64,size as u64,|i| unsafe { byte(src,i) },
+        |i,c| unsafe { dest.add(i as usize).write(c as u8); }) {
+        Ok(len) => { unsafe { finish(out,start+len as usize); } 0 }
+        Err(e) => { unsafe { finish(out,start); } codec_error(e) }
+    }
+}
+
+// Hex output always uses lower case.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_encode_hexstr(*mut Output out, *const u8 data, usize n) -> c_int {
+    unsafe { convert(out,data,n,0,Codec::v_Hex) }
+}
+
+// Pad the final group when encoding a short input.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_encode_base64(*mut Output out, *const u8 data, usize n) -> c_int {
+    unsafe { convert(out,data,n,0,Codec::v_Base64) }
+}
+
+// Keep Git's counted Base64 behavior private to this client.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_decode_base64(*mut Output out, *const u8 data, usize n) -> c_int {
+    unsafe { convert(out,data,n,0,Codec::v_Read64) }
+}
+
+// Write a patch alphabet block for each four input bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_encode_base85(*mut Output out, *const u8 data, usize n) -> c_int {
+    unsafe { convert(out,data,n,0,Codec::v_Base85) }
+}
+
+// The patch names the exact number of output bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_decode_base85(*mut Output out, *const u8 data, usize n, usize size) -> c_int {
+    unsafe { convert(out,data,n,size,Codec::v_Read85) }
+}
+
+// An incomplete percent escape is ordinary data.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_decode_percent(*mut Output out, *const u8 data, usize n) -> c_int {
+    unsafe { convert(out,data,n,0,Codec::v_Percent) }
+}
+
+// A public C copy truncates silently, and a borrowed value copies as empty.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_copy_cstr(*mut u8 dest, usize size, *const Output src) -> c_int {
+    let Some(input)=(unsafe { src.as_ref() }) else { return -1; };
+    if dest.is_null() || size==0 { return -1; }
+    unsafe { dest.write(0); }
+    if input.size==0 || input.capacity==0 { return 0; }
+    let n=input.size.min(size-1);
+    unsafe { ptr::copy(input.data,dest,n); dest.add(n).write(0); }
+    0
+}
+
+// Consume a valid prefix. An out-of-range length leaves the value alone.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_consume_bytes(*mut Output ptr, usize n) {
+    let out=unsafe { &mut *ptr };
+    if n!=0 && n<=out.size && out.capacity!=0 && out.data!=failed() {
+        unsafe {
+            ptr::copy(out.data.add(n),out.data,out.size-n);
+            finish(out,out.size-n);
+        }
+    }
+}
+
+// An end pointer may be exactly one byte past the final counted byte.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_consume(*mut Output ptr, *const u8 end) {
+    if let Some(n)=(end as usize).checked_sub(unsafe { (*ptr).data } as usize) {
+        unsafe { rustv_git_str_consume_bytes(ptr,n); }
+    }
+}
+
+// A borrowed range can shrink without writing into its backing bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_truncate(*mut Output ptr, usize n) {
+    let out=unsafe { &mut *ptr };
+    if n<out.size { unsafe { finish(out,n); } }
+}
+
+// Saturate a relative removal at the beginning of the value.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_shorten(*mut Output ptr, usize n) {
+    let size=unsafe { (*ptr).size };
+    if n>=size { unsafe { rustv_git_str_clear(ptr); } }
+    else { unsafe { rustv_git_str_truncate(ptr,size-n); } }
+}
+
+// RustV chooses the first separator or the last nonempty component.
+unsafe fn cut(*mut Output ptr, c_char separator, bool reverse) {
+    let out=unsafe { &mut *ptr };
+    let n=primitives::rv__git_string_cut(out.size as u64,separator as u8 as u64,reverse,
+        |i| unsafe { byte(out.data,i) });
+    unsafe { rustv_git_str_truncate(out,n as usize); }
+}
+
+// Drop the first separator and everything following it.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_truncate_at_char(*mut Output out, c_char separator) {
+    unsafe { cut(out,separator,false); }
+}
+
+// Drop the last component, including any trailing separator run.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_rtruncate_at_char(*mut Output out, c_char separator) {
+    unsafe { cut(out,separator,true); }
+}
+
+// Exchange complete headers without transferring any individual bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_swap(*mut Output a, *mut Output b) {
+    unsafe { ptr::swap(a,b); }
+}
+
+// Only a live owned allocation may leave through detach.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_detach(*mut Output ptr) -> *mut u8 {
+    let out=unsafe { &mut *ptr };
+    if out.capacity==0 || out.data==failed() { return ptr::null_mut(); }
+    std::mem::replace(out,empty()).data
+}
+
+// Adopt a terminated client allocation, or reserve an empty one.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_attach(*mut Output ptr, *mut u8 data, usize capacity) -> c_int {
+    unsafe { rustv_git_str_dispose(ptr); }
+    if data.is_null() { return unsafe { rustv_git_str_grow(ptr,capacity) }; }
+    let size=unsafe { length(data) };
+    let capacity=if capacity==0 || capacity<size { size+1 } else { capacity };
+    unsafe { ptr.write(Output { data,capacity,size }); }
+    0
+}
+
+// A borrowed range need not be terminated. Never scan for its length.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_attach_notowned(*mut Output ptr, *const u8 data, usize size) {
+    unsafe { rustv_git_str_dispose(ptr); }
+    if size!=0 { unsafe { ptr.write(Output { data:data.cast_mut(),capacity:0,size }); } }
+}
+
+// A counted comparison includes embedded zeroes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_cmp(*const Output left, *const Output right) -> c_int {
+    let (a,b)=unsafe { (&*left,&*right) };
+    primitives::rv__git_string_compare(a.size as u64,b.size as u64,
+        |i| unsafe { byte(a.data,i) },|i| unsafe { byte(b.data,i) })
+}
+
+// Compute the suffix in the old coordinates, then move it in the new allocation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_splice(*mut Output ptr, usize at, usize remove,
+                                            *const u8 data, usize insert) -> c_int {
+    let out=unsafe { &mut *ptr };
+    let Some((need,tail))=primitives::rv__git_splice_plan(out.size as u64,at as u64,
+        remove as u64,insert as u64,usize::MAX as u64) else { return -1; };
+    if insert!=0 && data.is_null() { return -1; }
+    if !unsafe { ensure(out,need as usize) } { return -1; }
+    unsafe {
+        let dst=out.data.add(at);
+        ptr::copy(dst.add(remove),dst.add(insert),tail as usize);
+        if insert!=0 { ptr::copy(data,dst,insert); }
+        finish(out,need as usize-1);
+    }
+    0
+}
+
+// Keep the first allocation even when a later name has no common bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_common_prefix(*mut Output ptr, *const *const u8 names, usize n) -> c_int {
+    unsafe { rustv_git_str_clear(ptr); }
+    if n==0 || names.is_null() { return 0; }
+    if unsafe { rustv_git_str_sets(ptr,*names) }<0 { return -1; }
+    let out=unsafe { &mut *ptr };
+    let size=primitives::rv__git_string_common(n as u64,out.size as u64,
+        |i,j| unsafe { byte(*names.add(i as usize),j) });
+    unsafe { rustv_git_str_truncate(out,size as usize); }
+    0
+}
+
+// Trim only the characters accepted by the Git line reader.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_rtrim(*mut Output ptr) {
+    let out=unsafe { &mut *ptr };
+    let n=primitives::rv__git_string_trim(out.size as u64,|i| unsafe { byte(out.data,i) });
+    unsafe { finish(out,n as usize); }
+}
+
+// Plan at most three segments on the stack. The two-way join permits
+// a first segment inside the old allocation, even if reserve moves it.
+unsafe fn join(*mut Output ptr, c_char separator, &[*const u8] parts) -> c_int {
+    let out=unsafe { &mut *ptr };
+    let mut plan=[(0,0,false);3];
+    let mut sizes=[0;3];
+    let alias=offset(out,parts[0]);
+    for (i,&part) in parts.iter().enumerate() {
+        if (i!=0 || parts.len()==3) && (part.is_null() || offset(out,part).is_some()) { return -1; }
+        sizes[i]=unsafe { length(part) } as u64;
+    }
+    let Some(room)=primitives::rv__git_join_fixed(parts.len() as u64,separator as u8 as u64,
+        usize::MAX as u64,|i| sizes[i as usize],|i,j| unsafe { byte(parts[i as usize],j) },
+        |i,row| plan[i as usize]=(row.p_start as usize,row.p_count as usize,row.p_suffix))
+        else { return overflow(); };
+    if !unsafe { ensure(out,room as usize) } { return -1; }
+    let mut at=0;
+    for (i,&part) in parts.iter().enumerate() {
+        let (skip,n,suffix)=plan[i];
+        unsafe {
+            if n!=0 {
+                let p=if i==0 { alias.map_or(part,|k| out.data.add(k)) } else { part };
+                ptr::copy(p.add(skip),out.data.add(at),n);
+                at+=n;
+            }
+            if suffix { out.data.add(at).write(separator as u8); at+=1; }
+        }
+    }
+    unsafe { finish(out,at); }
+    0
+}
+
+// Replace the value with a pair of path components.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_join(*mut Output out, c_char sep, *const u8 a, *const u8 b) -> c_int {
+    unsafe { join(out,sep,&[a,b]) }
+}
+
+// Join three independent strings in one pass over the destination.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_join3(*mut Output out, c_char sep,
+                                           *const u8 a, *const u8 b, *const u8 c) -> c_int {
+    unsafe { join(out,sep,&[a,b,c]) }
+}
+
+type Segment = unsafe extern "C" fn(*mut c_void) -> *const u8;
+type Formatter = unsafe extern "C" fn(*mut c_void,*mut u8,usize) -> c_int;
+
+// The C shim owns va_list. Snapshot lengths and internal offsets before
+// allocation so a later argument can refer to the old string.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_concat(*mut Output ptr, c_char sep, c_int count,
+                                            *mut c_void args, Segment next) -> c_int {
+    let out=unsafe { &mut *ptr };
+    if out.data==failed() { return -1; }
+    let leading=out.size!=0 && unsafe { *out.data.add(out.size-1) }!=sep as u8;
+    let count=count.max(0) as usize;
+    let mut entries=Vec::new();
+    if entries.try_reserve_exact(count).is_err() { return overflow(); }
+    for _ in 0..count {
+        let p=unsafe { next(args) };
+        let n=(!p.is_null()).then(|| unsafe { length(p) } as u64);
+        entries.push((p,n,offset(out,p)));
+    }
+    let Some(extra)=primitives::rv__git_join_more(leading,count as u64,sep as u8 as u64,
+        usize::MAX as u64,|i| entries[i as usize].1,|i,j| unsafe { byte(entries[i as usize].0,j) })
+        else { return overflow(); };
+    if extra==0 { return 0; }
+    if unsafe { rustv_git_str_grow_by(out,extra as usize) }<0 { return -1; }
+    let data=out.data;
+    for (p,_,alias) in &mut entries {
+        if let Some(i)=alias { *p=unsafe { data.add(*i) }; }
+    }
+    let n=primitives::rv__git_join_append(out.size as u64,leading,count as u64,sep as u8 as u64,
+        |i| entries[i as usize].1,|i,j| unsafe { byte(entries[i as usize].0,j) },
+        |at,i,skip,len| unsafe {
+            ptr::copy(entries[i as usize].0.add(skip as usize),data.add(at as usize),len as usize);
+        },|at| unsafe { data.add(at as usize).write(sep as u8); });
+    unsafe { finish(out,n as usize); }
+    0
+}
+
+// Each attempt receives a fresh va_list copy from the platform shim.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_format(*mut Output ptr, usize width,
+                                            *mut c_void args, Formatter write) -> c_int {
+    let start=unsafe { (*ptr).size };
+    let result=primitives::rv__git_string_format(start as u64,width as u64,usize::MAX as u64,
+        |need| unsafe {
+            if ensure(&mut *ptr,need as usize) { Some((*ptr).capacity as u64) } else { None }
+        },
+        |space| {
+            let n=unsafe { write(args,(*ptr).data.add(start),space as usize) };
+            u64::try_from(n).ok()
+        });
+    let out=unsafe { &mut *ptr };
+    match result {
+        Ok(n) => { unsafe { finish(out,n as usize); } 0 }
+        Err(1) => overflow(),
+        Err(3) => { unsafe { release(out); } out.data=failed(); -1 }
+        Err(_) => -1,
+    }
+}
+
+// Keep the original allocation untouched until quoting has succeeded.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_quote(*mut Output ptr) -> c_int {
+    let out=unsafe { &mut *ptr };
+    let mut quoted=empty();
+    let result=primitives::rv__git_quote(out.size as u64,|i| unsafe { byte(out.data,i) },
+        |c,reserve| unsafe {
+            let Some(need)=quoted.size.checked_add(reserve as usize) else { return false; };
+            if !ensure(&mut quoted,need) { return false; }
+            quoted.data.add(quoted.size).write(c as u8);
+            quoted.size+=1;
+            true
+        });
+    if let Ok(true)=result {
+        unsafe { quoted.data.add(quoted.size).write(0); }
+        std::mem::swap(out,&mut quoted);
+    }
+    unsafe { release(&quoted); }
+    if result.is_ok() { 0 } else { -1 }
+}
+
+// The error references at most three original bytes after the backslash.
+// Preserve their byte values instead of round-tripping them through text.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_unquote(*mut Output ptr) -> c_int {
+    unsafe { rustv_git_str_rtrim(ptr); }
+    let out=unsafe { &mut *ptr };
+    if out.capacity==0 { return invalid(b"invalid quoted line\0"); }
+    let data=out.data;
+    match primitives::rv__git_unquote(out.size as u64,|i| unsafe { byte(data,i) },
+        |i,c| unsafe { data.add(i as usize).write(c as u8); }) {
+        Ok(n) => { unsafe { finish(out,n as usize); } 0 }
+        Err((0,_,_)) => invalid(b"invalid quoted line\0"),
+        Err((kind,at,n)) => {
+            let head:&[u8]=if kind==1 { b"invalid quoted character \\" }
+                           else { b"truncated quoted character \\" };
+            let mut message=[0u8;48];
+            message[..head.len()].copy_from_slice(head);
+            unsafe { ptr::copy_nonoverlapping(data.add(at as usize),message.as_mut_ptr().add(head.len()),n as usize); }
+            invalid(&message)
+        }
+    }
+}
+
+// Expand caller-selected escape bytes, preserving non-UTF-8 paths.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_puts_escaped(*mut Output ptr, *const u8 input, *const u8 chars,
+                                                  *const u8 prefix, *const u8 suffix) -> c_int {
+    if input.is_null() { return 0; }
+    let out=unsafe { &mut *ptr };
+    let mut escape=[false;256];
+    for i in 0..unsafe { length(chars) } { escape[unsafe { *chars.add(i) } as usize]=true; }
+    let mut parts=[input,prefix,suffix];
+    let offsets=parts.map(|p| offset(out,p));
+    let [n,before,after]=parts.map(|p| unsafe { length(p) } as u64);
+    let Some(need)=primitives::rv__git_escape_size(n,before,after,(usize::MAX-out.size) as u64,
+        |i| escape[unsafe { *input.add(i as usize) } as usize]) else { return overflow(); };
+    if unsafe { rustv_git_str_grow_by(out,need as usize) }<0 { return -1; }
+    for (p,alias) in parts.iter_mut().zip(offsets) {
+        if let Some(i)=alias { *p=unsafe { out.data.add(i) }; }
+    }
+    let mut at=out.size;
+    primitives::rv__git_escape_write(n,before,after,
+        |i| escape[unsafe { *parts[0].add(i as usize) } as usize],
+        |source,i,count| unsafe {
+            ptr::copy(parts[source as usize].add(i as usize),out.data.add(at),count as usize);
+            at+=count as usize;
+        });
+    unsafe { finish(out,at); }
+    0
+}
+
+// Strip escapes only up to the first zero in the C string.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_unescape(*mut Output ptr) {
+    let out=unsafe { &mut *ptr };
+    let p=out.data;
+    if out.capacity==0 { return; }
+    let n=primitives::rv__git_unescape(out.size as u64,|i| unsafe { byte(p,i) },
+        |i,c| unsafe { p.add(i as usize).write(c as u8); });
+    unsafe { finish(out,n as usize); }
+}
+
+// Collapse only paired CRs. The reverse operation appends each whole
+// line after reserving space for both bytes of the delimiter.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_crlf_to_lf(*mut Output ptr, *const Output src) -> c_int {
+    if ptr::eq(ptr,src) { return -1; }
+    let input=unsafe { &*src };
+    if input.size==0 { unsafe { rustv_git_str_clear(ptr); } return 0; }
+    let Some(room)=input.size.checked_add(1) else { return overflow(); };
+    let out=unsafe { &mut *ptr };
+    if !unsafe { ensure(out,room) } { return -1; }
+    let mut size=0;
+    primitives::rv__git_ending_copy(false,input.size as u64,
+        |i| unsafe { byte(input.data,i) },
+        |i,c| unsafe { out.data.add(i as usize).write(c as u8); size=i as usize+1; });
+    unsafe { finish(out,size); }
+    0
+}
+
+// Preserve the client's initial slack and subsequent per-line growth.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_lf_to_crlf(*mut Output ptr, *const Output src) -> c_int {
+    if ptr::eq(ptr,src) { return -1; }
+    let input=unsafe { &*src };
+    let n=input.size as u64;
+    let read=|i| unsafe { byte(input.data,i) };
+    if primitives::rv__git_string_cut(n,10,false,read)==n {
+        return unsafe { rustv_git_str_set(ptr,input.data,input.size) };
+    }
+    let Some(room)=input.size.checked_add(input.size/16+1) else { return overflow(); };
+    let out=unsafe { &mut *ptr };
+    if !unsafe { ensure(out,room) } { return -1; }
+    out.size=0;
+    let ok=primitives::rv__git_string_crlf(n,read,|start,len,line| unsafe {
+        let count=len as usize;
+        if !append_space(out,count+if line { 2 } else { 0 }) { return false; }
+        let dest=out.data.add(out.size);
+        ptr::copy(input.data.add(start as usize),dest,count);
+        out.size+=count;
+        if line { dest.add(count).write(13); dest.add(count+1).write(10); out.size+=2; }
+        true
+    });
+    if !ok { return -1; }
+    unsafe { finish(out,out.size); }
+    0
+}
+
+// Public buffers and internal strings use the same counted text policy.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_is_binary(*const Output ptr) -> c_int {
+    unsafe { super::storage::rustv_git_buf_is_binary(ptr) }
+}
+
+// The zero after the last counted byte is never part of the search.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_contains_nul(*const Output ptr) -> c_int {
+    unsafe { super::storage::rustv_git_buf_contains_nul(ptr) }
+}
+
+// Return both the platform enum and the number of bytes to skip.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_detect_bom(*mut c_int marker, *const Output ptr) -> c_int {
+    let input=unsafe { &*ptr };
+    let (kind,skip)=primitives::rv__git_bom(input.size as u64,|i| unsafe { byte(input.data,i) });
+    unsafe { marker.write(kind as c_int); }
+    skip as c_int
+}
+
+#[repr(C)]
+pub struct TextStats {
+    c_int marker,
+    u32 nul,
+    u32 cr,
+    u32 lf,
+    u32 pairs,
+    u32 printable,
+    u32 controls,
+}
+
+// Use the same counter as the working tree filter. The C structure
+// stores each approximate count in an unsigned 32-bit field.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_str_gather_text_stats(*mut TextStats target, *const Output ptr,
+                                                       bool skip) -> bool {
+    let input=unsafe { &*ptr };
+    let mut marker=0;
+    let bytes=unsafe { rustv_git_str_detect_bom(&mut marker,ptr) };
+    let start=if skip { bytes as usize } else { 0 };
+    let stats=primitives::rv__git_newlines((input.size-start) as u64,
+        |i| unsafe { byte(input.data.add(start),i) });
+    unsafe { target.write(TextStats { marker,nul:stats.p_nul as u32,cr:stats.p_cr as u32,
+        lf:stats.p_lf as u32,pairs:stats.p_pairs as u32,printable:stats.p_printable as u32,
+        controls:stats.p_controls as u32 }); }
+    stats.p_binary
+}

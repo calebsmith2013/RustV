@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[String storage](../../core/git/git_strings.rv), [binary patch codecs](../../core/git/git_codecs.rv)
+and [path escapes](../../core/git/git_escape.rv) operate on counted bytes.
+The [adapter](strings.rv) keeps the client allocator and distinguishes
+borrowed bytes from failed allocations. The [C shim](../../tools/patches/libgit2-rustv-args.patch)
+reads variadic arguments and invokes the platform formatter.
+
 [Public buffers and string lists](../../core/git/git_buffers.rv) share
 the identity filter's binary detection. The [adapter](buffers.rv) returns
 storage through the same allocator that supplied it. A failed string

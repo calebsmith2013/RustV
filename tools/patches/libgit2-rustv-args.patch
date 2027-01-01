@@ -1,0 +1,74 @@
+--- /dev/null
++++ b/libgit2/src/util/rustv_git_args.c
+@@ -0,0 +1,71 @@
++/* SPDX-License-Identifier: GPL-3.0-only */
++/* Keep va_list and the platform's vsnprintf convention on the C side. */
++#include "str.h"
++#include "posix.h"
++
++typedef struct {
++	const char *format;
++	va_list args;
++} rustv_format;
++
++typedef struct {
++	va_list args;
++} rustv_segments;
++
++extern int rustv_git_str_format(git_str *, size_t, void *,
++	int (*)(void *, char *, size_t));
++extern int rustv_git_str_concat(git_str *, char, int, void *,
++	const char *(*)(void *));
++
++static int write_format(void *raw, char *dest, size_t size)
++{
++	rustv_format *input = raw;
++	va_list args;
++	int length;
++
++	va_copy(args, input->args);
++	length = p_vsnprintf(dest, size, input->format, args);
++	va_end(args);
++	return length;
++}
++
++int git_str_vprintf(git_str *buffer, const char *format, va_list args)
++{
++	rustv_format input;
++	int result;
++
++	input.format = format;
++	va_copy(input.args, args);
++	result = rustv_git_str_format(buffer, strlen(format), &input, write_format);
++	va_end(input.args);
++	return result;
++}
++
++int git_str_printf(git_str *buffer, const char *format, ...)
++{
++	va_list args;
++	int result;
++
++	va_start(args, format);
++	result = git_str_vprintf(buffer, format, args);
++	va_end(args);
++	return result;
++}
++
++static const char *read_segment(void *raw)
++{
++	rustv_segments *input = raw;
++
++	return va_arg(input->args, const char *);
++}
++
++int git_str_join_n(git_str *buffer, char separator, int nbuf, ...)
++{
++	rustv_segments input;
++	int result;
++
++	va_start(input.args, nbuf);
++	result = rustv_git_str_concat(buffer, separator, nbuf, &input, read_segment);
++	va_end(input.args);
++	return result;
++}

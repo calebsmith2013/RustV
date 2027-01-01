@@ -9,7 +9,7 @@ use std::mem::{size_of,replace};
 use std::ptr;
 
 unsafe extern "C" {
-    static mut git_str__initstr: u8;
+    static mut rustv_git_str__initstr: u8;
     // Reserve zeroed slots, including a possible trailing null.
     fn git__calloc(usize count, usize width) -> *mut c_void;
     // Duplicate one terminated string with the configured allocator.
@@ -18,7 +18,7 @@ unsafe extern "C" {
 
 // Empty public buffers and scratch strings share one permanent byte.
 fn empty() -> Output {
-    Output { data: ptr::addr_of_mut!(git_str__initstr), capacity: 0, size: 0 }
+    Output { data: ptr::addr_of_mut!(rustv_git_str__initstr), capacity: 0, size: 0 }
 }
 
 // Return a caller's allocation for reuse without changing its capacity.
