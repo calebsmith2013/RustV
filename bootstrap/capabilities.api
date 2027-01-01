@@ -3885,6 +3885,7 @@ call	tensor.subtract	FPSWB	-
 call	tensor.sum	FPSWB	-
 call	tensor.top_k	FPSWB	-
 call	tensor.unfold3x3_rows_f32	FPSWB	-
+call	tensor.valid_image3x3_f32	FPSWB	-
 call	tensor.vector_index	FPSWB	-
 call	tensor.vector_shape	FPSWB	-
 call	tensor.view	FPSWB	-

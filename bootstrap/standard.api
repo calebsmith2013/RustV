@@ -3491,6 +3491,7 @@ tensor	subtract	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	sum	result<tensor.Tensor>	tensor.Tensor	int
 tensor	top_k	result<list<int>>	tensor.Tensor	int
 tensor	unfold3x3_rows_f32	result<tensor.Tensor>	list<tensor.Image3x3>	int	int
+tensor	valid_image3x3_f32	result<tensor.Image3x3>	list<f32>	int	int	int
 tensor	vector_index	result<tensor.VectorIndex>	int
 tensor	vector_shape	(int, int)	tensor.VectorIndex
 tensor	view	tensor.View	tensor.Tensor

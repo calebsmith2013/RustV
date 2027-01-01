@@ -365,35 +365,49 @@ fn grid_sample2d_backward(Tensor x, Tensor grid, Tensor upstream, bool align_cor
     ok((_checked(x.dims,dx)?,_checked(grid.dims,dg)?))
 }
 
-// Reuse zero-padded HWC samples across filters and across row jobs. Packed
+// Reuse prepared HWC samples across filters and across row jobs. Packed
 // weights are shared by successive images. Only the constructors know how
 // much guard space the four-column loop needs.
 type _Block3x3 = array<f32,8>;
 eq struct Image3x3(private int height, private int width, private int channels,
-    private list<f32> samples);
+    private list<f32> samples, private bool valid);
 eq struct Kernel3x3(private int inputs, private int outputs,
     private list<_Block3x3> blocks);
 
 // Prepare one HWC image for shape-preserving F32 cross-correlation.
 fn image3x3_f32(list<f32> samples, int height, int width, int channels) -> result<Image3x3> {
+    _prepare3x3(samples,height,width,channels,1)
+}
+
+// Use only complete 3 by 3 windows. The outer samples participate in
+// the filter and its derivative, including at an application's tile edge.
+fn valid_image3x3_f32(list<f32> samples, int height, int width, int channels) -> result<Image3x3> {
+    _prepare3x3(samples,height,width,channels,0)
+}
+
+// Store the output dimensions. A one-sample border preserves the input
+// dimensions. Two samples on each side give the full input derivative
+// of a valid filter. The last three columns guard a partial group of four.
+fn _prepare3x3(list<f32> samples, int height, int width, int channels, int border) -> result<Image3x3> {
     if height==0 || width==0 || channels==0 || height>16_777_216 || width>16_777_216 ||
-        channels>16_777_216/(height+2)/(width+5) || height*width*channels!=list_len(samples) {
+        height+2*border<3 || width+2*border<3 ||
+        channels>16_777_216/(height+2*border)/(width+2*border+3) ||
+        height*width*channels!=list_len(samples) {
         return err("invalid or oversized HWC image");
     }
     for i in 0..list_len(samples) {
         if !math.finite(samples[i]) { return err("nonfinite image sample"); }
     }
     let stride = width*channels;
-    let border = [0.0;(width+5)*channels];
-    let extra = [0.0;5*channels];
-    let mut padded = border;
-    list_extend(padded,[0.0;channels]);
+    let pitch = (width+2*border+3)*channels;
+    let extra = [0.0;pitch-stride];
+    let mut padded = [0.0;border*(pitch+channels)];
     for row in 0..height {
         list_extend(padded,samples[row*stride..(row+1)*stride]);
         list_extend(padded,extra);
     }
-    list_extend(padded,border[channels..]);
-    ok(Image3x3(height,width,channels,padded))
+    list_extend(padded,[0.0;border*(pitch-channels)]);
+    ok(Image3x3(height+2*border-2,width+2*border-2,channels,padded,border==0))
 }
 
 // Prepare a bank of 3 by 3 filters. Adjacent lanes share an input sample.
@@ -543,9 +557,9 @@ fn conv3x3_backward_f32(Image3x3 image, Kernel3x3 filters, list<f32> upstream, t
     if channels!=filters.inputs || height*width>16_777_216/8 {
         return err("invalid or oversized 3x3 gradient");
     }
-    let dy = image3x3_f32(upstream,height,width,outputs)?;
+    let dy = _prepare3x3(upstream,height,width,outputs,if image.valid { 2 } else { 1 })?;
     let transposed = _reverse3x3(filters)?;
-    let dx = conv3x3_rows_f32([dy],[transposed],[0.0;channels],0,height)?;
+    let dx = conv3x3_rows_f32([dy],[transposed],[0.0;channels],0,dy.height)?;
     let mut dw = [0.0;9*channels*outputs];
     let mut db = list<f32>();
     for block in 0..((outputs+7)/8) {
@@ -716,7 +730,7 @@ fn kernel3x3_matrix_f32(list<Kernel3x3> filters) -> result<Tensor> {
     create([rows,outputs],matrix)
 }
 
-// Unfold zero-padded windows. Keep row intervals small enough to avoid
+// Unfold prepared windows. Keep row intervals small enough to avoid
 // materializing every overlapping input window of a large image at once.
 fn unfold3x3_rows_f32(list<Image3x3> images, int first, int end) -> result<Tensor> {
     if list_len(images)==0 || first>=end || end>images[0].height {

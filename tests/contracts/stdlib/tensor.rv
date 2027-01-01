@@ -1249,3 +1249,64 @@ fn test_tensor_f32_matrix() -> result<unit> {
         ok(())
     })
 }
+
+// Complete windows must retain the input's outside pixels in the filter
+// and in its derivative, even when the result contains only one pixel.
+fn test_tensor_f32_valid() -> result<unit> {
+    let ones = t.kernel3x3_f32([1.0;9],1,1,"HWIO")?;
+    let square = t.valid_image3x3_f32([2.0;9],3,3,1)?;
+    let pixel = t.image3x3_f32([5.0],1,1,1)?;
+    test.equal(t.conv3x3_rows_f32([square,pixel],[ones,ones],[1.0],0,1)?,[24.0]);
+    let (dx,dw,db) = t.conv3x3_backward_f32(square,ones,[3.0],"HWIO")?;
+    test.equal(dx,[3.0;9]);
+    test.equal(dw,[6.0;9]);
+    test.equal(db,[3.0]);
+    test.expect(is_err(t.conv3x3_rows_f32([square],[ones],[0.0],0,2)),"past valid height");
+    test.expect(is_err(t.unfold3x3_rows_f32([square],0,2)),"past valid rows");
+    test.expect(is_err(t.valid_image3x3_f32([1.0;6],2,3,1)),"short height");
+    test.expect(is_err(t.valid_image3x3_f32([1.0;6],3,2,1)),"short width");
+    test.expect(is_err(t.valid_image3x3_f32([],3,~0,1)),"width overflow");
+    test.expect(is_err(t.valid_image3x3_f32([],3,3,~0)),"channel overflow");
+    test.expect(is_err(t.valid_image3x3_f32([1.0;8],3,3,1)),"truncated input");
+    test.expect(is_err(t.valid_image3x3_f32([3.0e38*2.0;9],3,3,1)),"nonfinite input");
+    test.expect(is_err(t.conv3x3_backward_f32(square,ones,[1.0;9],"HWIO")),"wrong upstream shape");
+    trials(|n| {
+        let h = 3+draw(n,0)%5;
+        let w = 3+draw(n,1)%8;
+        let c = 1+draw(n,2)%4;
+        let o = 1+draw(n,3)%11;
+        let src = [for i in 0..(h*w*c) { math.from_int(draw(n,4+i)%7)-3.0 }];
+        let taps = [for i in 0..(9*c*o) { math.from_int(draw(n,400+i)%5)-2.0 }];
+        let grad = [for i in 0..((h-2)*(w-2)*o) { math.from_int(draw(n,900+i)%5)-2.0 }];
+        let image = t.valid_image3x3_f32(src,h,w,c)?;
+        let kernel = t.kernel3x3_f32(taps,c,o,"HWIO")?;
+        let input = t.create([1,h,w,c],[for v in src { math.widen(v) }])?;
+        let filter = t.create([3,3,c,o],[for v in taps { math.widen(v) }])?;
+        let expected = t.data(t.conv2d(input,filter,1,0)?);
+        let mut rows = list<f32>();
+        for y in 0..(h-2) {
+            list_extend(rows,t.conv3x3_rows_f32([image],[kernel],[0.0;o],y,y+1)?);
+        }
+        test.equal([for v in rows { math.widen(v) }],expected);
+        let matrix = t.unfold3x3_rows_f32([image],0,h-2)?;
+        test.equal(t.data(t.matmul(matrix,t.kernel3x3_matrix_f32([kernel])?)?),expected);
+        // Each partial derivative independently satisfies the adjoint
+        // identity for a linear map with the other argument held fixed.
+        let (x,k,b) = t.conv3x3_backward_f32(image,kernel,grad,"HWIO")?;
+        test.equal(list_len(x),h*w*c);
+        let mut lhs = 0.0;
+        let mut rhs_x = 0.0;
+        let mut rhs_k = 0.0;
+        let mut total = [0.0;o];
+        for i,v in grad {
+            lhs += v*rows[i];
+            total[i%o] += v;
+        }
+        for i,v in src { rhs_x += v*x[i]; }
+        for i,v in taps { rhs_k += v*k[i]; }
+        test.equal(rhs_x,lhs);
+        test.equal(rhs_k,lhs);
+        test.equal(b,total);
+        ok(())
+    })
+}

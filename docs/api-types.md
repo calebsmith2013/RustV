@@ -1497,7 +1497,7 @@ A decoder’s saved keys and values for a single prompt. Read the token count wi
 
 ### `tensor.Image3x3`
 
-An opaque [F32 image](api/tensor.md#apply-f32-filters-to-image-rows) with zero padding. Construct it with `tensor.image3x3_f32` and share it across output rows and banks of filters.
+An opaque [F32 image](api/tensor.md#apply-f32-filters-to-image-rows) prepared for filtering. Choose `tensor.image3x3_f32` for zero padding or `tensor.valid_image3x3_f32` for complete windows. Share the result across output rows and banks of filters.
 
 ### `tensor.Kernel3x3`
 
