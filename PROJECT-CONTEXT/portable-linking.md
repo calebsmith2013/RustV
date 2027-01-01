@@ -306,6 +306,12 @@ The optional client no longer pulls in ICU. The base kit needs no extra
 `tools/target_matrix.py` extracts the client subset. The server remains
 full-only. Check `tests/stages/capabilities.py` for target behavior and
 `tests/stages/http_client.py` for streaming, cancellation, deadlines and limits.
+Run `python3 tests/stages/http_client.py` with the three local stages to
+type-check `build/http_component.rs` against the full build's public
+libraries. The installer calls the same test with one installed driver.
+That path runs the client and reference examples against its installed
+component. Its source was compiled under `build/portable-generated/<host>`
+by `tools/build_http_component.py` and needs no local stage artifacts.
 
 The separate full-SDK Lantern host manifest lists `serde`, `serde_json`
 and `url`. `bootstrap/synchronous.rs` also links `rustv_std` and

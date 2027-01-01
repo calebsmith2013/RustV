@@ -157,7 +157,10 @@ def check_component(work):
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
-    check_component(work)
+    # Installed SDK checks pass a single driver. Their optional client was
+    # already compiled by tools/build_http_component.py in the portable tree.
+    if len(STAGES) == 3:
+        check_component(work)
     app = work / ("client" + SUFFIX)
     for driver in STAGES:
         subprocess.run([driver, "build", ROOT / "tests/programs/network/http_client.rv", "-o", app],
