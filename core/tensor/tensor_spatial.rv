@@ -592,3 +592,99 @@ fn conv3x3_backward_f32(Image3x3 image, Kernel3x3 filters, list<f32> upstream, t
     }
     ok((dx,dw,db))
 }
+
+// Reduce the leading axes of a channel-last F32 sample array in order.
+fn channel_mean_f32(list<f32> samples, int channels) -> result<list<f32>> {
+    let n = list_len(samples);
+    if n==0 || n>16_777_216 || channels==0 || n%channels!=0 {
+        return err("expected complete channel groups");
+    }
+    let scale = 1.0/math.from_int(n/channels);
+    let mut mean = [0.0;channels];
+    for i in 0..(n/channels) {
+        for j in 0..channels { mean[j] += scale*samples[i*channels+j]; }
+    }
+    for x in mean { if !math.finite(x) { return err("nonfinite channel mean"); } }
+    ok(mean)
+}
+
+fn _spline_shape(int n, list<f32> slopes, f32 scale) -> result<int> {
+    let channels = list_len(slopes)/3;
+    if n==0 || n>16_777_216 || channels==0 || n%channels!=0 ||
+        list_len(slopes)%3!=0 || list_len(slopes)>16_777_216 || !math.finite(scale) {
+        return err("expected a finite scale and three slopes per channel");
+    }
+    for k in slopes { if !math.finite(k) { return err("nonfinite slope"); } }
+    ok(channels)
+}
+
+// Apply a learned channel-wise cubic with affine tails outside [-1,1].
+// The three rows give the slope at -1, 0 and 1 in that order.
+fn channel_spline_f32(mut list<f32> samples, list<f32> slopes, f32 scale) -> result<list<f32>> {
+    let n = _spline_shape(list_len(samples),slopes,scale)?;
+    for i in 0..list_len(samples) {
+        let c = i%n;
+        let left = slopes[c];
+        let center = slopes[n+c];
+        let right = slopes[2*n+c];
+        let x = samples[i]*scale;
+        let value = if x<=-1.0 {
+            (-2.0/3.0)*(center-1.5*left*x-0.875*left-0.125*right)
+        } else if x>=1.0 {
+            (2.0/3.0)*(center+1.5*right*x-0.125*left-0.875*right)
+        } else {
+            let x2 = x*x;
+            let x3 = x2*x;
+            (-1.0/3.0)*(center*x3-3.0*center*x-0.5*(left+right)*x3+0.75*(left-right)*x2)
+        };
+        if !math.finite(value) { return err("nonfinite spline value"); }
+        samples[i] = value;
+    }
+    ok(samples)
+}
+
+// Differentiate with respect to the input and all three slope rows.
+fn channel_spline_backward_f32(list<f32> samples, list<f32> slopes, f32 scale,
+    mut list<f32> upstream) -> result<(list<f32>,list<f32>)> {
+    let n = _spline_shape(list_len(samples),slopes,scale)?;
+    if list_len(upstream)!=list_len(samples) { return err("spline gradient length mismatch"); }
+    let mut weights = [0.0;3*n];
+    for i in 0..list_len(samples) {
+        let x = samples[i]*scale;
+        let c = i%n;
+        let g = upstream[i];
+        if x<=-1.0 {
+            upstream[i] *= slopes[c]*scale;
+            weights[c] += g*(x+7.0/12.0);
+            weights[n+c] -= g*(2.0/3.0);
+            weights[2*n+c] += g/12.0;
+        } else if x>=1.0 {
+            upstream[i] *= slopes[2*n+c]*scale;
+            weights[c] -= g/12.0;
+            weights[n+c] += g*(2.0/3.0);
+            weights[2*n+c] += g*(x-7.0/12.0);
+        } else {
+            let x2 = x*x;
+            upstream[i] *= (slopes[n+c]*(1.0-x2)+
+                x*(slopes[c]*(0.5*x-0.5)+slopes[2*n+c]*(0.5*x+0.5)))*scale;
+            weights[c] += g*((x/6.0-0.25)*x2);
+            weights[n+c] += g*(x-x*x2/3.0);
+            weights[2*n+c] += g*((x/6.0+0.25)*x2);
+        }
+        if !math.finite(upstream[i]) { return err("nonfinite spline derivative"); }
+    }
+    for g in weights { if !math.finite(g) { return err("nonfinite slope derivative"); } }
+    ok((upstream,weights))
+}
+
+// Multiply negative samples by a fixed slope. Use zero for ordinary ReLU.
+fn leaky_relu_f32(mut list<f32> samples, f32 slope) -> result<list<f32>> {
+    if list_len(samples)==0 || list_len(samples)>16_777_216 || !math.finite(slope) {
+        return err("expected samples and a finite slope");
+    }
+    for i in 0..list_len(samples) {
+        if samples[i]<0.0 { samples[i] *= slope; }
+        if !math.finite(samples[i]) { return err("nonfinite activation"); }
+    }
+    ok(samples)
+}

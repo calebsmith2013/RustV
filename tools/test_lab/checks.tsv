@@ -1560,6 +1560,8 @@ Integrity	stdlib.vision	test_vision_color_roundtrips	vision.plan vision.prepare 
 Integrity	stdlib.vision	test_vision_area_conservation	vision.plane vision.resize vision.restore	Check output shape and preserve channel means through area resampling and restoration
 Integrity	stdlib.vision	test_vision_box_roundtrips	vision.plan vision.project vision.unproject vision.iou	Round trip box coordinates and compare symmetric intersection ratios with measured area
 Integrity	stdlib.vision	test_vision_generated_regions	vision.components vision.segment	Match foreground labels to connected regions and compare their pixel counts
+Integrity	stdlib.vision	test_vision_f32_pixels	vision.rgb_f32 vision.rgba_f32	Check byte rounding, transfer functions and invalid RGB and RGBA lengths
+Integrity	stdlib.vision	test_vision_f32_rows	vision.upsample_rgb_rows_f32	Compare adjacent row bands to the whole image, verify subpixel order and reject invalid shapes
 Integrity	stdlib.vision	test_vision_tiled_layers	vision.tiled	Compare tile seams and input order with whole-image processing
 Limits	stdlib.vision_inputs	test_vision_channel_bounds	vision.alpha vision.denormalize vision.normalize	Compare alpha samples and normalization channels and reject incomplete scales
 Integrity	stdlib.vision_inputs	test_vision_restore_edges	vision.restore	Restore expected edge samples and reject inconsistent crops
@@ -3036,4 +3038,5 @@ Limits	stdlib.compression	test_xz_round_trip	compression.xz compression.unxz	Exe
 Integrity	stdlib.raster_jpeg	test_jpeg_quality	raster.encode_jpeg raster.encode raster.decode	Compare explicit JPEG quality with the default and check quantization and quality bounds
 Integrity	stdlib.tensor	test_tensor_f32_rows	tensor.conv3x3_rows_f32 tensor.kernel3x3_f32 tensor.image3x3_f32 tensor.conv2d	Match three filter layouts and split row jobs with general convolution
 Limits	stdlib.tensor	test_tensor_f32_errors	tensor.conv3x3_rows_f32 tensor.kernel3x3_f32 tensor.image3x3_f32	Reject invalid shapes, layouts, nonfinite inputs and overflowing dot products
+Integrity	stdlib.tensor	test_tensor_f32_activations	tensor.channel_mean_f32 tensor.channel_spline_f32 tensor.channel_spline_backward_f32 tensor.leaky_relu_f32	Compare each slope derivative to the output on its unit basis and check channel order and nonfinite values
 Integrity	stdlib.tensor	test_tensor_f32_adjoint	tensor.conv3x3_backward_f32 tensor.conv3x3_rows_f32 tensor.image3x3_f32 tensor.kernel3x3_f32	Check the adjoint identity for inputs, taps and bias in all three supported filter layouts

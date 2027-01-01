@@ -3799,6 +3799,9 @@ call	tensor.at	FPSWB	-
 call	tensor.attention	FPSWB	-
 call	tensor.avg_pool2d	FPSWB	-
 call	tensor.broadcast	FPSWB	-
+call	tensor.channel_mean_f32	FPSWB	-
+call	tensor.channel_spline_backward_f32	FPSWB	-
+call	tensor.channel_spline_f32	FPSWB	-
 call	tensor.concat	FPSWB	-
 call	tensor.conv2d	FPSWB	-
 call	tensor.conv2d_with	FPSWB	-
@@ -3824,6 +3827,7 @@ call	tensor.index_vectors	FPSWB	-
 call	tensor.indices	FPSWB	-
 call	tensor.kernel3x3_f32	FPSWB	-
 call	tensor.layer_norm	FPSWB	-
+call	tensor.leaky_relu_f32	FPSWB	-
 call	tensor.log_softmax	FPSWB	-
 call	tensor.map_values	FPSWB	-
 call	tensor.materialize	FPSWB	-
@@ -4365,11 +4369,14 @@ call	vision.prepare	FPSWB	-
 call	vision.project	FPSWB	-
 call	vision.resize	FPSWB	-
 call	vision.restore	FPSWB	-
+call	vision.rgb_f32	FPSWB	-
 call	vision.rgba	FPSWB	-
+call	vision.rgba_f32	FPSWB	-
 call	vision.segment	FPSWB	-
 call	vision.straight_rgba	FPSWB	-
 call	vision.tiled	FPSWB	-
 call	vision.unproject	FPSWB	-
+call	vision.upsample_rgb_rows_f32	FPSWB	-
 call	volume_metrics.local	FP---	package
 call	wav.encode_pcm16	FP---	-
 call	wav.info	FP---	-

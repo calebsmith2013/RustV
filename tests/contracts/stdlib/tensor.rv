@@ -1104,3 +1104,32 @@ fn test_tensor_f32_adjoint() -> result<unit> {
         ok(())
     })
 }
+
+fn test_tensor_f32_activations() -> result<unit> {
+    let samples = [-2.0,3.0,-1.0,0.0,0.5,-0.25,1.0,-2.0];
+    test.equal(t.channel_mean_f32(samples,2)?,[-0.375,0.1875]);
+    test.equal(t.leaky_relu_f32(samples,0.25)?,[-0.5,3.0,-0.25,0.0,0.5,-0.0625,1.0,-0.5]);
+    let slopes = [1.0,2.0,1.0,2.0,1.0,2.0];
+    let active = t.channel_spline_f32(samples,slopes,0.5)?;
+    for i, x in samples {
+        let expected = if i%2==0 { x*0.5 } else { x };
+        test.expect(math.abs(active[i]-expected)<0.000001,"channel groups");
+    }
+    let (dx,dw) = t.channel_spline_backward_f32(samples,slopes,0.5,[1.0;8])?;
+    test.equal(dx,[0.5,1.0,0.5,1.0,0.5,1.0,0.5,1.0]);
+    for i in 0..6 {
+        let mut basis = [0.0;6];
+        basis[i] = 1.0;
+        let mut total = 0.0;
+        for v in t.channel_spline_f32(samples,basis,0.5)? { total += v; }
+        test.expect(math.abs(total-dw[i])<0.000001,"slope gradient");
+    }
+    let bad = 3.0e38*2.0;
+    test.expect(is_err(t.channel_mean_f32(samples,0)),"empty groups");
+    test.expect(is_err(t.channel_mean_f32([bad],1)),"infinite average");
+    test.expect(is_err(t.leaky_relu_f32([-2.0],3.0e38)),"overflowing activation");
+    test.expect(is_err(t.channel_spline_f32(samples,[],1.0)),"missing slopes");
+    test.expect(is_err(t.channel_spline_f32(samples,[bad;3],1.0)),"infinite slopes");
+    test.expect(is_err(t.channel_spline_backward_f32(samples,slopes,1.0,[])),"short derivatives");
+    ok(())
+}

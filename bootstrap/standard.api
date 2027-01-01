@@ -3405,6 +3405,9 @@ tensor	at	option<f64>	tensor.Tensor	list<int>
 tensor	attention	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Tensor	bool
 tensor	avg_pool2d	result<tensor.Tensor>	tensor.Tensor	int	int
 tensor	broadcast	result<tensor.Tensor>	tensor.Tensor	list<int>
+tensor	channel_mean_f32	result<list<f32>>	list<f32>	int
+tensor	channel_spline_backward_f32	result<(list<f32>, list<f32>)>	list<f32>	list<f32>	f32	list<f32>
+tensor	channel_spline_f32	result<list<f32>>	list<f32>	list<f32>	f32
 tensor	concat	result<tensor.Tensor>	list<tensor.Tensor>	int
 tensor	conv2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	int	int
 tensor	conv2d_with	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Conv2d
@@ -3430,6 +3433,7 @@ tensor	index_vectors	result<tensor.VectorIndex>	tensor.VectorIndex	list<tensor.E
 tensor	indices	result<tensor.Tensor>	list<int>	list<int>
 tensor	kernel3x3_f32	result<tensor.Kernel3x3>	list<f32>	int	int	text
 tensor	layer_norm	result<tensor.Tensor>	tensor.Tensor	f64
+tensor	leaky_relu_f32	result<list<f32>>	list<f32>	f32
 tensor	log_softmax	result<tensor.Tensor>	tensor.Tensor	int
 tensor	map_values	result<tensor.Tensor>	tensor.Tensor	fn(f64) -> f64
 tensor	materialize	result<tensor.Tensor>	tensor.View	int
@@ -3950,11 +3954,14 @@ vision	prepare	result<tensor.Tensor>	bytes	vision.Plan	vision.Channels	vision.Fi
 vision	project	result<option<vision.Bounds>>	vision.Plan	vision.Bounds
 vision	resize	result<tensor.Tensor>	tensor.Tensor	int	int	vision.Filter
 vision	restore	result<tensor.Tensor>	tensor.Tensor	vision.Plan	vision.Filter	f64
+vision	rgb_f32	result<list<f32>>	bytes	text
 vision	rgba	result<bytes>	tensor.Tensor	int	vision.Channels
+vision	rgba_f32	result<bytes>	list<f32>	text
 vision	segment	result<vision.Segments>	tensor.Tensor	f64	int	bool
 vision	straight_rgba	result<bytes>	tensor.Tensor	int
 vision	tiled	result<tensor.Tensor>	tensor.Tensor	int	int	int	fn(tensor.Tensor) -> result<tensor.Tensor>
 vision	unproject	result<option<vision.Bounds>>	vision.Plan	vision.Bounds
+vision	upsample_rgb_rows_f32	result<list<f32>>	list<f32>	int	int	int	int	int	list<f32>
 wav	encode_pcm16	result<bytes>	int	int	list<f32>
 wav	info	result<wav.Info>	path
 wav	read_pcm16	result<list<f32>>	path

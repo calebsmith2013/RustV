@@ -684,12 +684,15 @@ fn main() -> result<unit> {
     let weights = t.kernel3x3_f32([1.0;9],1,1,"HWIO")?;
     let row = t.conv3x3_rows_f32([samples],[weights],[1.0],1,2)?;
     print(f"{row[0]:.0} {row[1]:.0}");
+    let (input,filter,bias) = t.conv3x3_backward_f32(samples,weights,[1.0;4],"HWIO")?;
+    print(f"{input[0]:.0} {filter[4]:.0} {bias[0]:.0}");
     ok(())
 }
 ```
 
 ```text
 11 11
+4 10 4
 ```
 
 ### `tensor.image3x3_f32`
@@ -707,6 +710,45 @@ Pass a nonempty list of images, one corresponding filter bank per image, a bias 
 ### `tensor.conv3x3_backward_f32`
 
 Differentiate one image and filter bank given the gradient for all output rows. Return input, weight and bias gradients, in that order. The input and upstream lists use HWC order. Request the weight gradient in `"HWIO"`, `"OHWI"` or `"OIHW"` order. When combining several banks, use the same upstream list for each input pair and apply only one bias gradient. The reversed bank and padded upstream image must also fit the storage limit. The packed gradient group requires eight values per pixel.
+
+## Transform F32 channels
+
+Use the same channel order as the [F32 row filters](#apply-f32-filters-to-image-rows). A spline gives each channel its own learned curve. The example uses unit slopes in both channels. It halves the input before activation and checks the derivative of that scale.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let x = [-2.0,4.0,2.0,0.0];
+    let slopes = [1.0;6];
+    let y = t.channel_spline_f32(x,slopes,0.5)?;
+    let (dx,dw) = t.channel_spline_backward_f32(x,slopes,0.5,[1.0;4])?;
+    let mean = t.channel_mean_f32(y,2)?;
+    let relu = t.leaky_relu_f32(x,0.25)?;
+    print(f"{mean[1]:.1} {dx[0]:.1} {list_len(dw)} {relu[0]:.1}");
+    ok(())
+}
+```
+
+```text
+1.0 0.5 6 -0.5
+```
+
+### `tensor.channel_mean_f32`
+
+Return one mean per channel for a flat list of complete channel groups. Reduce in sample order, multiplying each input by the reciprocal group count before adding. As with the other transforms here, input and output lists must contain between 1 and 16,777,216 finite samples.
+
+### `tensor.channel_spline_f32`
+
+Supply a list of samples, three rows of slopes and a finite input scale. Each row contains one slope per channel. Scale the input first. Inside the unit interval around zero, integrate the quadratic derivative interpolating the slopes at −1, 0 and 1. The curve passes through zero. Beyond those endpoints it continues along the corresponding tangents.
+
+### `tensor.channel_spline_backward_f32`
+
+Supply the same three arguments as for the forward pass and one upstream gradient per sample. Return derivatives with respect to the unscaled samples and the three slope rows. The slope derivatives sum contributions from all samples of each channel.
+
+### `tensor.leaky_relu_f32`
+
+Multiply each negative sample by the supplied finite slope and leave other values unchanged. Pass zero for ordinary ReLU. An overflowing result returns an error.
 
 ## Reconstruct an image
 

@@ -9,6 +9,7 @@
 
 ### Added
 
+- [Enlarge RGB bands](docs/api/vision.md#enlarge-f32-image-bands) with half-pixel bilinear interpolation and optional subpixel residuals. Convert to and from RGBA8 with a choice of transfers. Apply [F32 channel transforms](docs/api/tensor.md#transform-f32-channels) with per-channel means, learned cubic splines and leaky ReLU.
 - Apply [single-precision 3 × 3 filters](docs/api/tensor.md#apply-f32-filters-to-image-rows) to HWC images. Share prepared inputs and kernels between row jobs, add a single bias across inputs and compute gradients for all three.
 - Read and write [XZ streams](docs/api/compression.md#exchange-xz-files) with LZMA2 and a shared decompression limit. Choose [JPEG quality](docs/api/raster.md#choose-jpeg-quality) from 1 through 100 with `raster.encode_jpeg`. The existing JPEG default stays at 75.
 - [Rank variable-size groups of alternatives](docs/api/neural.md#rank-groups-of-alternatives) with a single output per candidate. `std neural` now provides group probabilities, mean cross entropy, derivatives and an Adam step without padding.
