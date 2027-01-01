@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The text readers expose the first physical row, including any header.
+use std bytes as buf;
 use std csv;
 use std encoding;
 use std io;
@@ -12,8 +13,6 @@ host fn open_file(path file, csv.Dialect dialect, bool show_path) -> result<csv.
 host fn standard_input(csv.Dialect dialect) -> result<csv.Input>;
 // Read the next raw record and its position from the input handle.
 host fn next_fields(csv.Input input) -> result<option<(int, int, int, list<bytes>)>>;
-// Return the length of the valid UTF-8 prefix of a field.
-host fn valid_prefix(bytes field) -> int;
 
 // Open a shared byte cursor with the supplied dialect.
 fn reader(option<path> file, csv.Dialect dialect) -> result<csv.Input> {
@@ -42,7 +41,7 @@ fn next(Reader reader) -> result<option<list<text>>> {
     for raw in fields {
         let ok(cell) = encoding.text(raw) else {
             let field = list_len(cells);
-            let at = valid_prefix(raw);
+            let at = buf.utf8_prefix(raw);
             return err(f"CSV parse error: record {record} (line {line}, field: {field}, byte: {offset}): " +
                 f"invalid utf-8: invalid UTF-8 in field {field} near byte index {at}");
         };

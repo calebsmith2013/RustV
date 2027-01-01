@@ -501,6 +501,10 @@ function standard(vm) {
             return /^\p{White_Space}$/u.test(ch) ? BigInt(width) : 0n;
         } catch { return 0n; }
     });
+    def("bytes.zeroed", "int", (size, at) => {
+        checkText(Number(size), at);
+        return new Uint8Array(Number(size));
+    });
     def("bytes.len", "bytes", bytes => BigInt(bytes.length));
     def("bytes.join", "list bytes", (parts, separator, at) => {
         const size = parts.reduce((n, p) => n + requireType(p, "bytes", at).length, 0) +

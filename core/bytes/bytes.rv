@@ -11,6 +11,9 @@ host fn allocate(int size) -> bytes;
 // Copy the supplied bytes into the target at the given byte offset.
 host fn copy_bytes(bytes target, int at, bytes data) -> bytes;
 
+// Allocate a buffer of the requested size filled with zero bytes.
+fn zeroed(int size) -> bytes { allocate(size) }
+
 // Convert a list of unsigned integers into a contiguous buffer.
 fn from_octets(list<int> values) -> option<bytes> {
     let mut out = allocate(list_len(values));
@@ -83,27 +86,30 @@ fn index_range(bytes data, int start, option<int> end, bool inclusive) -> bytes 
 
 // Plain text allows the ASCII whitespace controls from HT through CR.
 // The C1 controls have always been valid multibyte input.
-fn _valid(bytes value, bool plain) -> bool {
+fn _prefix(bytes value, bool plain) -> int {
     let size = length(value);
     let mut pos = 0;
     while pos < size {
         let first = byte_at(value, pos);
         if first < 128 {
-            if plain && ((first < 32 && (first < 9 || first > 13)) || first == 127) { return false; }
+            if plain && ((first < 32 && (first < 9 || first > 13)) || first == 127) { return pos; }
             pos += 1;
         } else {
             let (point, next) = _utf8_point(value, pos, size);
-            if point == none() { return false; }
+            if point == none() { return pos; }
             pos = next;
         }
     }
-    true
+    size
 }
 
+// Count complete UTF-8 bytes before the first malformed or incomplete sequence.
+fn utf8_prefix(bytes value) -> int { _prefix(value, false) }
+
 // Require valid UTF-8 and reject byte values 0 through 8, 14 through 31 and 127.
-fn plain_utf8(bytes value) -> bool { _valid(value, true) }
+fn plain_utf8(bytes value) -> bool { _prefix(value, true) == length(value) }
 // Test the entire buffer for valid UTF-8.
-fn valid_utf8(bytes value) -> bool { _valid(value, false) }
+fn valid_utf8(bytes value) -> bool { utf8_prefix(value) == length(value) }
 
 // Decode UTF-8 and substitute the Unicode replacement character for malformed sequences.
 fn utf8_lossy(bytes value) -> text {

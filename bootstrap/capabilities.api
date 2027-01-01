@@ -259,8 +259,10 @@ call	bytes.starts_with	FPSWB	-
 call	bytes.strip_prefix	FPSWB	-
 call	bytes.strip_suffix	FPSWB	-
 call	bytes.utf8_lossy	FPSWB	-
+call	bytes.utf8_prefix	FPSWB	-
 call	bytes.valid_utf8	FPSWB	-
 call	bytes.windows	FPSWB	-
+call	bytes.zeroed	FPSWB	-
 call	calendar.add_days	FPSW-	-
 call	calendar.day_of_year	FPSW-	-
 call	calendar.days_between	FPSW-	-

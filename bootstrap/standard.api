@@ -246,8 +246,10 @@ bytes	starts_with	bool	bytes	bytes
 bytes	strip_prefix	option<bytes>	bytes	bytes
 bytes	strip_suffix	option<bytes>	bytes	bytes
 bytes	utf8_lossy	text	bytes
+bytes	utf8_prefix	int	bytes
 bytes	valid_utf8	bool	bytes
 bytes	windows	bytes.Windows	bytes	int
+bytes	zeroed	bytes	int
 calendar	add_days	option<calendar.Date>	calendar.Date	i64
 calendar	day_of_year	int	calendar.Date
 calendar	days_between	i64	calendar.Date	calendar.Date

@@ -90,6 +90,11 @@ pub async fn rv_line_range(Arc<[u8]> data, int first, int last) -> RvList<Arc<[u
 
 pub type SplitPair = rustv::rv_SplitPair;
 
+// Make a buffer of zero bytes with checked storage sizing.
+pub async fn rv_zeroed(int size) -> Arc<[u8]> {
+    rustv::rv_zeroed(size)
+}
+
 // Count the octets in the buffer.
 pub async fn rv_len(Arc<[u8]> value) -> int {
     rustv::rv_len(value)
@@ -98,6 +103,11 @@ pub async fn rv_len(Arc<[u8]> value) -> int {
 // Require valid UTF-8 without bytes 0 through 8, 14 through 31 or 127.
 pub async fn rv_plain_utf8(Arc<[u8]> value) -> bool {
     rustv::rv_plain_utf8(value)
+}
+
+// Count input bytes up to the first invalid or truncated UTF-8 sequence.
+pub async fn rv_utf8_prefix(Arc<[u8]> value) -> int {
+    rustv::rv_utf8_prefix(value)
 }
 
 // Check every byte sequence for valid UTF-8.

@@ -174,9 +174,8 @@ fn test_platform_bad_prefix() -> result<unit> {
     })
 }
 
-// The standalone record builder only asks the host for zeroed fields
-// and padding. A binary size field does not allocate the corresponding
-// file contents, even at the largest unsigned size.
+// Make the expected padding independently of bytes.zeroed. The header
+// must stay a single block even at the largest unsigned file size.
 fn zeroes(int count) -> bytes {
     test.expect(count <= 512, "oversized tar allocation");
     encoding.bytes(text.repeat("\0", count))

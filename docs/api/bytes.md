@@ -62,6 +62,33 @@ Read the byte at a zero-based index as an optional integer. Reading a zero byte 
 
 Select a checked byte range with an optional end. Use `none()` with `false` for the rest of the buffer, or `some(last)` with `true` to include the final index. Invalid or overflowing ranges yield `none()`.
 
+## Fill a zeroed buffer
+
+Start a four-byte header with `bytes.zeroed` and set its second byte.
+The original buffer stays unchanged.
+
+```rustv playground
+use std bytes;
+use std encoding;
+
+fn main() {
+    let blank = bytes.zeroed(4);
+    let mut header = blank;
+    header[1] = 42;
+    print(encoding.hex(header));
+    print(encoding.hex(blank));
+}
+```
+
+```text
+002a0000
+00000000
+```
+
+### `bytes.zeroed`
+
+Allocate `size` zero bytes. A size of zero gives an empty buffer.
+
 ## Decide how to display bytes
 
 An invalid sequence can be displayed with replacement characters. Preserve the original buffer for processing. Use `bytes.plain_utf8` for an additional check on control bytes.
@@ -86,6 +113,34 @@ Test the entire buffer for valid UTF-8. Embedded zero bytes and other Unicode co
 ### `bytes.utf8_lossy`
 
 Decode UTF-8 and substitute the Unicode replacement character for malformed sequences. For example, `61 ff 62` and `61 e2 82 62` both become `a�b`. A partial sequence leaves the following valid character intact. A leading byte order mark is preserved.
+
+## Find the valid UTF-8 prefix
+
+The first buffer ends partway through the euro sign. Keep the suffix
+after `bytes.utf8_prefix` and finish that character on the next read.
+A malformed byte also stops the scan.
+
+```rustv playground
+use std bytes;
+
+fn main() {
+    let part = hex"41c3a9e282";
+    print(int_text(bytes.utf8_prefix(part)));
+    print(int_text(bytes.utf8_prefix(bytes.concat(part, hex"ac"))));
+    print(int_text(bytes.utf8_prefix(hex"41ff42")));
+}
+```
+
+```text
+3
+6
+1
+```
+
+### `bytes.utf8_prefix`
+
+Return the number of bytes before the first malformed or incomplete
+UTF-8 sequence. A fully valid input returns its length.
 
 ## Split a binary record
 

@@ -380,7 +380,7 @@ HOST_MODULES = {
 FRAGMENTS = {
     "avr_settings": (("use std math;", "host fn eeprom_size("), ("const SETTINGS_BYTES =", None)),
     "git_history": (("use std bytes as buf;", "host fn query("), ("fn _deadline(", None)),
-    "archive": (("use std bytes ", "host fn zeroes("), ("struct _Field(", "struct Writer(")),
+    "archive": (("use std bytes ", "host fn windows("), ("struct _Field(", "struct Writer(")),
     "audio": (("fn _interpolate(", None),),
     "color_palette": (("use std math;", "host fn entropy("), ("copy struct _Neighbor(", "fn _arrange(")),
     "csv": (("struct Dialect(", "fn encode_rows("),),
@@ -443,7 +443,7 @@ FRAGMENTS = {
     "glob_cursor": (("use std text;", None),),
     "io_write": (("use std error;", "host fn problem("), ("fn _plain<", None)),
     "vault": (("use std bytes as buf;", "type _Secrets "), ("fn _magic(", None)),
-    "wav": (("use std math;", "host fn zeroes("), ("copy struct Info(", "fn _sample("),
+    "wav": (("use std math;", "host fn source("), ("copy struct Info(", "fn _sample("),
             ("fn _le(", "fn _invalid("), ("fn _signed(", None)),
     # The loopback tests reach the native-view readers and masking code
     # in the SDK. Test message, upgrade and header checks directly too.

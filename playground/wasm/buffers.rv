@@ -11,6 +11,7 @@ pub(super) async fn dispatch(&str op, &Value args) -> Reply {
     let second = &args[2];
     match op {
         "bytes.plain_utf8" => reply(await_rust(buffer::rv_plain_utf8(data))),
+        "bytes.utf8_prefix" => reply(await_rust(buffer::rv_utf8_prefix(data))),
         "bytes.valid_utf8" => reply(await_rust(buffer::rv_valid_utf8(data))),
         "bytes.utf8_lossy" => reply(await_rust(buffer::rv_utf8_lossy(data))),
         "bytes.histogram" => reply(await_rust(buffer::rv_histogram(data)).into_vec()),

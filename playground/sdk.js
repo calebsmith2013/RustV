@@ -315,6 +315,7 @@ function sdkBindings(vm, def) {
     bind("text.contains_any", "text list<int>");
     bind("text.char_windows", "text int int");
     bind("bytes.plain_utf8 bytes.valid_utf8 bytes.utf8_lossy", "bytes");
+    bind("bytes.utf8_prefix", "bytes", BigInt);
     bind("bytes.histogram", "bytes", values => values.map(BigInt));
     bind("bytes.contains_any bytes.all_in_set", "bytes bytes");
     bind("bytes.contains_window", "bytes int bytes");

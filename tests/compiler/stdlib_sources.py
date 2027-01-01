@@ -231,7 +231,8 @@ def main():
     assert len(functions["archive"]["rustv"]) == 5
     assert not any(item["name"] == "archive.Writer" for item in api)
     assert not functions["bytes"]["other"]
-    assert len(functions["bytes"]["rustv"]) == 35
+    assert len(functions["bytes"]["rustv"]) == 37
+    assert {"bytes.zeroed", "bytes.utf8_prefix"} <= set(functions["bytes"]["rustv"])
     assert not {"bytes.SplitPair", "bytes.AsciiRun", "bytes.AsciiRuns", "bytes.Chunks",
                 "bytes.Windows", "bytes.Lines"} & {item["name"] for item in api}
     assert {"csv.row", "csv.dialect", "csv.parse", "csv.decode_rows",

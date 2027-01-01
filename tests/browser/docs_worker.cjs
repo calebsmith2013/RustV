@@ -363,6 +363,11 @@ require("./pearlight.cjs")(options => {
         ' return 0; }');
     assert.equal(views.status, 0, views.error || views.stderr);
     assert.equal(views.stdout, "a\n610a\n"); // bytes.first_lines keeps the newline.
+    const filled = run('use std bytes; fn main() {' +
+        ' let blank = bytes.zeroed(5); let mut field = blank; field[3] = 0xe2;' +
+        ' print(int_text(bytes.utf8_prefix(field))); print(int_text(bytes.utf8_prefix(blank))); }');
+    assert.equal(filled.stdout, "3\n5\n", filled.error || filled.stderr);
+    assert.match(run("use std bytes; fn main() { bytes.zeroed(~0); }").error, /too large/);
     for (const [expression, expected] of [
         ['chunks(b"", 0)', /non-zero/],
         ['windows(b"abc", 0)', /non-zero/],

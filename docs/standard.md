@@ -453,6 +453,8 @@ A mutable buffer also supports `data[index] = value` and compound updates such a
 | Byte operation | Result |
 | --- | --- |
 | `byte_replace(data, index, value)` | Requires a mutable byte buffer. Returns the old byte as `some(n)` or `none()` for an invalid index or value. |
+| `bytes.zeroed(size)` | Allocate a byte buffer filled with zeroes. |
+| `bytes.utf8_prefix(data)` | Byte count before the first malformed or incomplete UTF-8 sequence, or the entire length if valid. |
 | `bytes.len(data)`, `bytes.get(data, i)`, `bytes.index(data, i)` | Length and zero-based reads. `get` returns `some(0)` for a zero byte and `none()` past the end. `index` panics past the end. |
 | `bytes.get_range(data, start, end, inclusive)`, `bytes.index_range(data, start, end, inclusive)` | A half-open range uses an exclusive end, with `none()` meaning the end of the buffer. An inclusive range requires `some(last_index)`. Invalid bounds yield `none()` from `get_range` and a panic from `index_range`. A whole-buffer selection shares storage. Other selections copy the chosen bytes. |
 | `bytes.valid_utf8(data)`, `bytes.plain_utf8(data)` | Both check the entire buffer for valid UTF-8. `plain_utf8` also rejects bytes 0–8, 14–31 and 127. |

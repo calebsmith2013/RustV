@@ -49,6 +49,28 @@ fn test_bytes_ranges() -> result<unit> {
     })
 }
 
+fn test_zeroed_storage() -> result<unit> {
+    let make: fn(int) -> bytes = bytes.zeroed;
+    for size in [0,1,100,511,512,1024,32769] {
+        let blank = make(size);
+        test.equal(bytes.len(blank),size);
+        test.equal(bytes.histogram(blank)[0],size);
+    }
+    trials(|n| {
+        let size = n%2049;
+        let original = bytes.zeroed(size);
+        let mut changed = original;
+        if size != 0 {
+            let at = draw(n,0)%size;
+            changed[at] = 255;
+            test.equal(original[at],0);
+            test.equal(changed[at],255);
+        }
+        test.equal(original,encoding.bytes(text.repeat("\0",size)));
+        ok(())
+    })
+}
+
 fn test_bytes_search() -> result<unit> {
     test.equal(bytes.find(b"ababa", b"aba"), some(0));
     test.equal(bytes.rfind(b"ababa", b"aba"), some(2));
@@ -202,6 +224,7 @@ fn test_bytes_validate_each_octet() -> result<unit> {
 // the current byte as a new lead. This also checks replacement counts.
 fn check_utf8_edit(bytes data) -> result<unit> {
     let mut failure = none::<text>();
+    let mut prefix = bytes.len(data);
     let mut first = 0;
     let mut plain = true;
     let mut expected = "";
@@ -223,6 +246,7 @@ fn check_utf8_edit(bytes data) -> result<unit> {
                 continue;
             }
             if is_none(failure) {
+                prefix = first;
                 failure = some("invalid utf-8 sequence of "+int_text(i-first)+" bytes from index "+int_text(first));
             }
             remaining = 0;
@@ -233,6 +257,7 @@ fn check_utf8_edit(bytes data) -> result<unit> {
             text_push_codepoint(expected,c);
         } else if c < 194 || c > 244 {
             if is_none(failure) {
+                prefix = i;
                 failure = some("invalid utf-8 sequence of 1 bytes from index "+int_text(i));
             }
             text_push_codepoint(expected,0xfffd);
@@ -244,9 +269,13 @@ fn check_utf8_edit(bytes data) -> result<unit> {
         }
     }
     if remaining != 0 {
-        if is_none(failure) { failure = some("incomplete utf-8 byte sequence from index "+int_text(first)); }
+        if is_none(failure) {
+            prefix = first;
+            failure = some("incomplete utf-8 byte sequence from index "+int_text(first));
+        }
         text_push_codepoint(expected,0xfffd);
     }
+    test.equal(bytes.utf8_prefix(data),prefix);
     let valid = is_none(failure);
     let lossy = bytes.utf8_lossy(data);
     if bytes.valid_utf8(data) != valid || bytes.plain_utf8(data) != (plain && valid) ||

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The native adapter owns the file handle and byte storage. The WAV
+// The native adapter owns the file handle. The WAV
 // layout, validation and sample conversion run on the calling worker.
 use host;
 use std math;
+use std bytes as buf;
 
-// Allocate zero-initialized bytes for WAV processing.
-host fn zeroes(int size) -> bytes;
 // Open the requested audio path for reading.
 host fn source(path name) -> result<host.Reader>;
 // Read the requested byte count from an audio file.
@@ -42,7 +41,7 @@ fn encode_pcm16(int rate, int channels, list<f32> samples) -> result<bytes> {
     let fmt = if extended { 40 } else { 16 };
     let tag = if extended { 65534 } else { 1 };
     let length = 2 * count;
-    let mut file = zeroes(header + length);
+    let mut file = buf.zeroed(header + length);
     for i in 0..4 {
         file[i] = byte_at(b"RIFF", i);
         file[header - 8 + i] = byte_at(b"data", i);

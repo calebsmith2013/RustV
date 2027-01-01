@@ -4,8 +4,6 @@ use host;
 use std bytes as buf;
 use std encoding;
 
-// Allocate a zero-initialized byte span for record headers and padding.
-host fn zeroes(int count) -> bytes;
 // Report whether archive path handling should use Windows conventions.
 host fn windows() -> bool;
 
@@ -37,7 +35,7 @@ fn _size(mut bytes header, mut int size) -> bytes {
 
 // Assemble a 512-byte tar header and checksum it with spaces in the checksum field.
 fn _header(bytes name, bytes target, int kind, int mode, int size) -> bytes {
-    let mut header = zeroes(512);
+    let mut header = buf.zeroed(512);
     for i in 0..buf.len(name) { header[i] = byte_at(name, i); }
     let permissions = mode & 0o777;
     header = _octal(header, 100, 8, permissions);
@@ -114,7 +112,7 @@ fn _prefix(bytes raw) -> int {
 // Collapse repeated separators and interior dots. An initial dot or
 // root is meaningful on a link target. Keep a trailing separator.
 fn _short(bytes raw, int prefix) -> (bytes, bool) {
-    let mut field = zeroes(100);
+    let mut field = buf.zeroed(100);
     let size = buf.len(raw);
     if prefix > 100 { return (b"", true); }
     for i in 0..prefix { field[i] = byte_at(raw, i); }
@@ -187,7 +185,7 @@ fn _extension(mut list<bytes> parts, int kind, bytes data) -> list<bytes> {
     if size > 0 {
         push(parts, _header(b"././@LongLink", b"", kind, 0o644, size + 1));
         push(parts, data);
-        push(parts, zeroes(1 + _pad(size + 1)));
+        push(parts, buf.zeroed(1 + _pad(size + 1)));
     }
     parts
 }
@@ -229,7 +227,7 @@ fn _records(bytes spelling, option<bytes> target, bytes data, int mode, bool win
         push(parts, _header(member.short, b"", 48, mode, size));
         if size != 0 { push(parts, data); }
         let pad = _pad(size);
-        if pad > 0 { push(parts, zeroes(pad)); }
+        if pad > 0 { push(parts, buf.zeroed(pad)); }
     }
     ok(parts)
 }
@@ -270,5 +268,5 @@ fn link(Writer writer, text name, text target) -> result<unit> {
 
 // Close the tar and Zstandard streams, sync the file and replace the destination.
 fn finish(Writer writer) -> result<unit> {
-    publish(writer.output, zeroes(1024))
+    publish(writer.output, buf.zeroed(1024))
 }

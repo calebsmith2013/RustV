@@ -152,6 +152,14 @@ Do not reserve or move the allocation between initializing the spare
 bytes and committing that prefix. Test both Tokio's `ReadBuf` and the
 `combine` reader when changing the interface.
 
+## Byte allocation and validation
+
+`bytes.zeroed` uses the same checked storage allocation as `bytes.join`.
+Keep the WAV encoder and archive writer on this path. `bytes.utf8_prefix`
+and both UTF-8 predicates share `_prefix` in `core/bytes/bytes.rv`. CSV
+uses the byte count for malformed fields. Run `python3 tools/contracts.py stdlib.bytes stdlib.csv stdlib.platform stdlib.wav --stage 2`
+to compare prefix offsets, copy behavior, padding and PCM headers.
+
 ## Shared text input
 
 Archive names, CSV fields, JSON input, regular expressions, statistics

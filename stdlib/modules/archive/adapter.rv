@@ -20,11 +20,6 @@ mod host {
 
     pub(crate) type Handle = Arc<Mutex<option<Output>>>;
 
-    // Allocate the zeroed header, padding or end markers requested by the tar writer.
-    pub(super) fn rv_zeroes(int count) -> Arc<[u8]> {
-        list![0; count as usize].into()
-    }
-
     // Tell the path parser whether a backslash is a system separator.
     pub(super) fn rv_windows() -> bool {
         cfg!(windows)

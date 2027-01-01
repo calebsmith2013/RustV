@@ -40,11 +40,6 @@ mod host {
             err(e) => err(e.to_string()),
         }
     }
-
-    // Allocate the zeroed bytes requested by the PCM encoder.
-    pub(super) fn rv_zeroes(int size) -> Arc<[u8]> {
-        list![0; size as usize].into()
-    }
 }
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/wav.rs"));
