@@ -106,6 +106,16 @@ Try `rustv run fetch.rv -- https://example.org/`. Check the installed kit
 with `rustv check --for installed fetch.rv`. The `portable` check profile
 describes a base kit without optional components.
 
+### Read and update directory contacts on Win64
+
+The [Active Directory source library](../stdlib/windows/directory/README.md)
+uses native RustV and the Windows LDAP API. Use `make check-winldap-host`
+for the offline tests and `make compiler-winldap` to build the library.
+The [example](../stdlib/windows/directory/example.rv) counts eligible users
+in a specified organizational unit under the signed-in Windows identity.
+Review the controller, scope and proposed values before updating a profile.
+Use a worker thread for these blocking calls.
+
 ### Call a JSON service from Win64
 
 A native Windows game or desktop application can send a GET or a JSON

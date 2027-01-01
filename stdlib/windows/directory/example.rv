@@ -1,0 +1,18 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! A read-only count inside a trusted organizational unit. No credentials,
+//! names or contact values appear on the command line or in the output.
+use rustv_winldap::Directory;
+
+fn main() -> result<(), text> {
+    let inputs: Vec<_> = std::env::args().skip(1).collect();
+    let [host, base] = inputs.as_slice() else {
+        return err("usage: count-users controller.example.org OU=Team,DC=example,DC=org".into());
+    };
+    if base.is_empty() { return err("Supply a search base".into()); }
+    let mut directory = Directory::open(host, base, none())
+        .map_err(|e| format!("Cannot open directory: {e:?}"))?;
+    let users = directory.users(|| false).map_err(|e| format!("Cannot read users: {e:?}"))?;
+    println!("{} eligible users", users.len());
+    ok(())
+}

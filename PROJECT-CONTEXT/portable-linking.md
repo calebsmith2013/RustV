@@ -198,6 +198,28 @@ browsers. On Linux x86-64 with Rust 1.100.1 the component download was
 native executable. Compare sizes per build. The installer suite exercises
 graphical exports and the complete language fixtures after adding Lantern.
 
+## Windows directory contacts
+
+`mk/winldap.mk` builds a standalone Win64 source library. The RustV
+native translator accepts the sources in `stdlib/windows/directory`.
+Keep controller and profile policy in `lib.rv` and Wldap32 handles and
+allocation lifetimes in `winldap.rv`. Container discovery stays within the
+chosen base. Separate affiliation reads preserve the original contact
+projection. Reject ranged memberships before interpreting a missing attribute.
+Only a first-page control failure permits a fresh, limited search. Never
+combine a partial page with this result. `make check-winldap-host` substitutes
+an in-memory session. `make check-winldap` links a read-only example and
+runs the target tests in Wine. See the [guide](../stdlib/windows/directory/README.md)
+for the separate native Windows option checks. The opt-in `policy.rv`
+reader uses same-controller base reads for group descriptions and user
+links. Its Userenv boundary intersects known extension history with the
+selected SID and GPO ID. Keep applied evidence separate from link status.
+The fixtures in `checks.rv` cover ignored, blocked and enforced links and
+do not contact a directory or use real Windows policy history.
+Neither suite verifies a
+domain sign-in or live permissions. The optional host authentication client
+has a separate simple bind interface.
+
 ## Standalone Windows HTTP
 
 Run `make check-winhttp-host` and `make check-winhttp` on Linux with

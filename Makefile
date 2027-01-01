@@ -67,3 +67,4 @@ include mk/gitbox.mk
 include mk/linux.mk
 include mk/lantern.mk
 include mk/platform_http.mk
+include mk/winldap.mk
