@@ -83,7 +83,7 @@ fn _message_class(bool bundled, bytes raw, mut int at) -> option<int> {
                 at+=4;
             } else {
                 // A closing bracket or dash here is a class member.
-                // PCRE2 handles \b as a backspace inside a class.
+                // The bundled engine handles \b as a backspace inside a class.
                 if !buf.contains(b"\\.[](){}^$|?*+-afnrtdDsSwW",escape) { return none(); }
                 at+=2;
             }
@@ -142,7 +142,7 @@ fn _message_bytes(text value) -> text {
     out+value[start..]
 }
 
-// PCRE2 stops quoting before a backslash followed by E, or at pattern
+// Git stops quoting before a backslash followed by E, or at pattern
 // end. Escape every byte so punctuation and character-class delimiters
 // stay literal. Repetition still applies to just the final byte.
 fn _message_quoted(bytes raw, mut int at) -> option<(int,text)> {
@@ -162,7 +162,7 @@ fn _message_quoted(bytes raw, mut int at) -> option<(int,text)> {
     some((at,text_join(out,"")))
 }
 
-// Keep portable expressions on either provider. The bundled PCRE2
+// Keep portable expressions on either provider. The bundled RustV
 // configuration uses byte classes and LF. A final $ or \Z may also
 // match before one LF. Only closing parentheses may follow that match.
 fn _message_pattern(bool bundled, text pattern) -> option<text> {

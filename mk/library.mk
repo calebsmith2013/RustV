@@ -700,7 +700,7 @@ build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 $(GENERATOR_RULES)
 REGEX_TEMPLATE_SOURCES := core/bytes/byte_search.rv core/bytes/utf8_decode.rv core/regex/regex_template.rv \
     core/regex/regex_unicode.rv core/regex/regex_ranges.rv core/regex/regex_escape.rv core/regex/regex_class.rv \
     core/regex/regex_groups.rv core/regex/regex_parse.rv core/regex/regex_program.rv core/regex/regex_assert.rv \
-    core/regex/regex_search.rv core/regex/regex_filter.rv core/regex/regex_runs.rv core/regex/regex_api.rv \
+    core/regex/regex_search.rv core/regex/regex_filter.rv core/regex/regex_runs.rv core/regex/regex_git.rv core/regex/regex_api.rv \
     core/regex/regex_rewrite.rv
 build/regex_template.rs: $(REGEX_TEMPLATE_SOURCES) core/regex/unicode_regex.bin build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(REGEX_TEMPLATE_SOURCES))

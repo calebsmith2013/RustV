@@ -133,12 +133,14 @@ fn _git_pattern(bytes pattern, bool fold) -> result<BytePattern> {
 
 // Only report participating spans after a successful search. Every unused
 // slot in the caller's array is reset, including slots beyond the pattern.
-fn _git_search(BytePattern pattern, bytes input, int count, mut fn(int, int, int) -> unit record) -> bool {
-    let some(hit) = _search(pattern.engine, input, buf.len(input), 0, count > 1, count == 0)
-        else { return false; };
+fn _git_search(BytePattern pattern, bytes input, int count, mut fn(int, int, int) -> unit record) -> result<bool> {
+    let size = buf.len(input);
+    let found = if pattern.engine.registers > 0 { _git_execute(pattern.engine, input, size, 10000000)? }
+        else { _search(pattern.engine, input, size, 0, count > 1, count == 0) };
+    let some(hit) = found else { return ok(false); };
     for i in 0..count {
         if let some((start, end)) = _capture(hit, i) { record(i, start, end); }
         else { record(i, ~0, ~0); }
     }
-    true
+    ok(true)
 }

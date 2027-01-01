@@ -5,15 +5,16 @@ use std text as utf8;
 
 enum _Expr {
     Empty, Rune(int), Class(_Ranges, bool), Check(int, int),
+    Recall(int, bool), Block(int, int, int, int),
     Chain(list<int>), Choice(list<int>), Capture(int, int), Repeat(int, int, int, bool)
 }
 struct _Node(_Expr expr, int height, bool nullable, int cost);
-struct _Tree(list<_Node> nodes, int root, int groups, map<text, int> names);
-struct _Frame(int start, int flags, int slot, list<int> arms, list<int> items, bool repeatable);
+struct _Tree(list<_Node> nodes, int root, int groups, map<text, int> names, bool extended);
+struct _Frame(int start, int flags, int slot, list<int> arms, list<int> items, bool repeatable, int mode, int begin);
 
 // Initialize a group frame with its flags and capture slot.
 fn _frame(int start, int flags, int slot) -> _Frame {
-    _Frame(start, flags, slot, list<int>(), list<int>(), false)
+    _Frame(start, flags, slot, list<int>(), list<int>(), false, 0, 0)
 }
 
 // Represent a class as a single literal when its ranges permit.
@@ -126,10 +127,22 @@ fn _parse_units(list<int> chars, int flags, int limit) -> result<_Tree> {
     let mut names = map<text, int>();
     let mut at = 0;
     let mut expanded = 0;
+    let mut extended = false;
     loop {
         at = _spacing(chars, at, frame.flags);
         let c = _at(chars, at);
         if list_len(nodes) * 32 + expanded > limit { return err(_error(at, "pattern too large")); }
+        if flags & RX_GIT != 0 && (c == 40 || c == 92) {
+            if let some((slot, next)) = _git_reference(chars, at, groups, names)? {
+                let recall = _Expr::Recall(slot, frame.flags & RX_FOLD != 0);
+                push(frame.items, list_len(nodes));
+                push(nodes, _Node(recall, 0, true, 32));
+                frame.repeatable = true;
+                extended = true;
+                at = next;
+                continue;
+            }
+        }
         if c == 40 {
             let group = _group(chars, at, frame.flags)?;
             if group.scoped {
@@ -145,6 +158,9 @@ fn _parse_units(list<int> chars, int flags, int limit) -> result<_Tree> {
                 }
                 push(stack, frame);
                 frame = _frame(at, group.flags, slot);
+                frame.mode = group.mode;
+                frame.begin = list_len(nodes);
+                if group.mode != 0 { extended = true; }
             } else {
                 frame.flags = group.flags;
                 frame.repeatable = false;
@@ -153,12 +169,21 @@ fn _parse_units(list<int> chars, int flags, int limit) -> result<_Tree> {
             continue;
         }
         if c == 124 || c == 41 || c == 0x110000 {
-            let branch = _sequence(nodes, frame.items, false);
+            let mut branch = _sequence(nodes, frame.items, false);
+            if frame.mode == RX_BEHIND || frame.mode == RX_NOT_BEHIND {
+                // Give each top-level alternative its own starting range.
+                let child = list_len(nodes);
+                push(nodes, branch);
+                let width = _git_width(nodes, frame.begin, frame.start)?;
+                branch.expr = _Expr::Block(child, RX_REWIND, width.low, width.high);
+                branch.cost += 32;
+            }
             _check_node(branch, frame.start, limit)?;
             push(frame.arms, list_len(nodes));
             push(nodes, branch);
             if c == 124 {
                 frame.items = list<int>();
+                frame.begin = list_len(nodes);
                 frame.repeatable = false;
                 at += 1;
                 continue;
@@ -169,7 +194,7 @@ fn _parse_units(list<int> chars, int flags, int limit) -> result<_Tree> {
                 if list_len(stack) > 0 { return err(_error(frame.start, "unclosed group")); }
                 let root = list_len(nodes);
                 push(nodes, body);
-                return ok(_Tree(nodes, root, groups, names));
+                return ok(_Tree(nodes, root, groups, names, extended));
             }
             let some(parent) = list_pop(stack) else { return err(_error(at, "unmatched closing parenthesis")); };
             let mut node = body;
@@ -178,6 +203,13 @@ fn _parse_units(list<int> chars, int flags, int limit) -> result<_Tree> {
                 push(nodes, body);
                 node.expr = _Expr::Capture(frame.slot, child);
                 node.cost += 64;
+            }
+            if frame.mode != 0 {
+                let child = list_len(nodes);
+                push(nodes, body);
+                node.expr = _Expr::Block(child, frame.mode, 0, 0);
+                node.cost += 32;
+                if frame.mode != RX_ATOMIC { node.nullable = true; }
             }
             node.height += 1;
             _check_node(node, frame.start, limit)?;
@@ -191,8 +223,21 @@ fn _parse_units(list<int> chars, int flags, int limit) -> result<_Tree> {
         if c == 63 || c == 42 || c == 43 || (c == 123 && (flags & RX_GIT == 0 || _git_count(chars, at + 1))) {
             if !frame.repeatable { return err(_error(at, "repetition operator missing expression")); }
             let some(child) = list_pop(frame.items) else { return err(_error(at, "missing expression")); };
-            let repeat = _quantifier(chars, at, frame.flags)?;
-            let node = _repeat(nodes, child, repeat);
+            let mut repeat = _quantifier(chars, at, frame.flags)?;
+            let possessive = flags & RX_GIT != 0 && _at(chars, repeat.end) == 43 &&
+                repeat.greedy == (frame.flags & RX_SWAP == 0);
+            if possessive {
+                repeat.greedy = true;
+                repeat.end += 1;
+            }
+            let mut node = _repeat(nodes, child, repeat);
+            if possessive {
+                let inner = list_len(nodes);
+                push(nodes, node);
+                node.expr = _Expr::Block(inner, RX_ATOMIC, 0, 0);
+                node.cost += 32;
+                extended = true;
+            }
             _check_node(node, at, limit)?;
             push(frame.items, list_len(nodes));
             push(nodes, node);

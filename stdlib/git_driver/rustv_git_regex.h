@@ -26,9 +26,15 @@ void git_regexp_dispose(git_regexp *r)
 
 int git_regexp_search(const git_regexp *r, const char *input, size_t count, git_regmatch *matches)
 {
+    uint32_t result;
     GIT_ASSERT(r && *r && input && (!count || matches));
     GIT_ASSERT(count <= UINT32_MAX && count <= PTRDIFF_MAX / sizeof(*matches));
-    return rustv_git_search(*r, input, count, matches) ? 0 : GIT_ENOTFOUND;
+    result = rustv_git_search(*r, input, count, matches);
+    if (result > 1) {
+        git_error_set_str(GIT_ERROR_REGEX, "Git pattern match limit exceeded");
+        return GIT_EINVALIDSPEC;
+    }
+    return result ? 0 : GIT_ENOTFOUND;
 }
 
 int git_regexp_match(const git_regexp *r, const char *input)

@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only private Git byte patterns can request capture-dependent matches.
+// Public regexes and regular Git patterns use the ordered frontier.
+const RX_AHEAD = 1;
+const RX_NOT_AHEAD = 2;
+const RX_BEHIND = 3;
+const RX_NOT_BEHIND = 4;
+const RX_ATOMIC = 5;
+const RX_REWIND = 6;
+
+// Read an earlier capture by number, relative index or name. Leave all
+// ordinary escapes and group openings to the shared parser.
+fn _git_reference(list<int> chars, int start, int groups, map<text,int> names) -> result<option<(int,int)>> {
+    let mut at = start + 1;
+    let c = _at(chars, at);
+    let mut close = 0;
+    let mut named = false;
+    if chars[start] == 40 {
+        if c != 63 || _at(chars, at + 1) != 80 || _at(chars, at + 2) != 61 { return ok(none()); }
+        at += 3;
+        close = 41;
+        named = true;
+    } else if c == 107 || c == 103 {
+        at += 1;
+        let open = _at(chars, at);
+        if open == 123 { close = 125; }
+        else if open == 60 && c == 107 { close = 62; }
+        else if open == 39 && c == 107 { close = 39; }
+        else if c == 107 || (open != 45 && (open < 48 || open > 57)) {
+            return err(_error(start, "expected a capture reference"));
+        }
+        if close != 0 { at += 1; }
+        let first = _at(chars, at);
+        named = c == 107 || (first != 45 && (first < 48 || first > 57));
+    } else if c < 49 || c > 57 { return ok(none()); }
+    let mut slot = 0;
+    if named {
+        let mut name = "";
+        while at < list_len(chars) && chars[at] != close {
+            text_push_codepoint(name, chars[at]);
+            at += 1;
+        }
+        slot = option_unwrap_or(map_get(names, name), 0);
+    } else {
+        let relative = _at(chars, at) == 45;
+        if relative { at += 1; }
+        while _at(chars, at) >= 48 && _at(chars, at) <= 57 {
+            slot = slot * 10 + chars[at] - 48;
+            if slot >= groups { return err(_error(start, "unknown capture reference")); }
+            at += 1;
+        }
+        if relative { slot = groups - slot; }
+    }
+    if slot == 0 || slot >= groups { return err(_error(start, "unknown capture reference")); }
+    if close != 0 {
+        if _at(chars, at) != close { return err(_error(start, "unfinished capture reference")); }
+        at += 1;
+    }
+    ok(some((slot, at)))
+}
+
+struct _Width(int low, int high);
+
+// Compute the byte width of one lookbehind alternative. Visit its local
+// postorder slice, including any nested groups. A nested assertion is
+// zero-width even when its own body is unbounded.
+fn _git_width(list<_Node> nodes, int begin, int start) -> result<_Width> {
+    let mut widths = list<_Width>();
+    let over = 65536;
+    for i in begin..list_len(nodes) {
+        let mut span = _Width(0, 0);
+        match nodes[i].expr {
+            _Expr::Empty | _Expr::Check(_, _) { }
+            _Expr::Rune(_) | _Expr::Class(_, _) { span = _Width(1, 1); }
+            _Expr::Recall(_, _) { span.high = over; }
+            _Expr::Capture(_, child) { span = widths[child - begin]; }
+            _Expr::Block(child, mode, _, _) {
+                if mode == RX_ATOMIC { span = widths[child - begin]; }
+            }
+            _Expr::Chain(items) {
+                for item in items {
+                    let part = widths[item - begin];
+                    span.low += part.low;
+                    span.high += part.high;
+                }
+            }
+            _Expr::Choice(arms) {
+                span.low = over;
+                for arm in arms {
+                    let part = widths[arm - begin];
+                    if part.low < span.low { span.low = part.low; }
+                    if part.high > span.high { span.high = part.high; }
+                }
+            }
+            _Expr::Repeat(child, low, high, _) {
+                let part = widths[child - begin];
+                span.low = part.low * low;
+                if high == ~0 && part.high > 0 { span.high = over; }
+                else { span.high = part.high * high; }
+            }
+        }
+        if span.low > over { span.low = over; }
+        if span.high > over { span.high = over; }
+        push(widths, span);
+    }
+    let span = widths[list_len(widths) - 1];
+    if span.high >= over || (span.low != span.high && span.high > 255) {
+        return err(_error(start, "lookbehind needs a bounded byte width"));
+    }
+    ok(span)
+}
+
+// Keep continuations and captures on explicit stacks. The mark isolates
+// alternatives inside a lookaround or atomic group from the caller.
+struct _GitStep(int pc, int at, list<int> slots);
+struct _GitScope(int mode, int mark, _GitStep parent);
+
+// Match the bytes last captured in this branch with the flags at the
+// reference. An unmatched capture differs from a participating empty one.
+fn _git_equal(bytes data, int a, int b, int at, bool fold) -> bool {
+    for i in 0..(b - a) {
+        let x = byte_at(data, a + i);
+        let y = byte_at(data, at + i);
+        if x == y { continue; }
+        let lower = x | 32;
+        if !fold || lower < 97 || lower > 122 || lower != (y | 32) { return false; }
+    }
+    true
+}
+
+// Patterns which depend on earlier captures cannot merge paths by pc
+// alone. Bound both total work across starting positions and stack storage.
+// Report exhaustion separately so callers never interpret it as a miss.
+fn _git_execute(_Program program, bytes data, int size, mut int budget) -> result<option<_Hit>> {
+    let mut start = 0;
+    if program.filter.plan.width > 0 {
+        let some(first) = _locate(program.filter, data, size, 0) else { return ok(none()); };
+        if program.filter.prefix { start = first; }
+    }
+    let blank = [~0; program.registers];
+    let mut pending = list<_GitStep>();
+    let mut scopes = list<_GitScope>();
+    let limit = 4194304 / (program.registers + 12);
+    while start <= size {
+        let mut path = _GitStep(program.entry, start, blank);
+        loop {
+            if budget == 0 || list_len(pending) + list_len(scopes) > limit { return err("Git pattern match limit exceeded"); }
+            budget -= 1;
+            let mut failed = false;
+            match program.code[path.pc] {
+                _Inst::Accept {
+                    if list_len(scopes) == 0 {
+                        list_truncate(path.slots, 2 * program.groups);
+                        return ok(some(_Hit(start, path.at, path.slots)));
+                    }
+                    let frame = scopes[list_len(scopes) - 1];
+                    if (frame.mode == RX_BEHIND || frame.mode == RX_NOT_BEHIND) && path.at != frame.parent.at {
+                        failed = true;
+                    } else {
+                        list_pop(scopes);
+                        list_truncate(pending, frame.mark);
+                        failed = frame.mode == RX_NOT_AHEAD || frame.mode == RX_NOT_BEHIND;
+                        path.pc = frame.parent.pc;
+                        if frame.mode != RX_ATOMIC { path.at = frame.parent.at; }
+                    }
+                }
+                _Inst::Rune(c, target) {
+                    failed = path.at == size || byte_at(data, path.at) != c;
+                    if !failed { path.at += 1; }
+                    path.pc = target;
+                }
+                _Inst::Class(set, _, target) {
+                    failed = path.at == size || !_in_class(set, byte_at(data, path.at));
+                    if !failed { path.at += 1; }
+                    path.pc = target;
+                }
+                _Inst::Check(kind, flags, target) {
+                    let current = byte_at(data, path.at);
+                    failed = !_check(data, size, path.at, current, current, kind, flags);
+                    path.pc = target;
+                }
+                _Inst::Save(slot, target) {
+                    path.slots[slot] = path.at;
+                    path.pc = target;
+                }
+                _Inst::Split(first, second) {
+                    push(pending, _GitStep(second, path.at, path.slots));
+                    path.pc = first;
+                }
+                _Inst::Progress(slot, more, end, greedy) {
+                    if path.slots[slot] == path.at { path.pc = end; }
+                    else {
+                        let later = if greedy { end } else { more };
+                        push(pending, _GitStep(later, path.at, path.slots));
+                        path.pc = if greedy { more } else { end };
+                    }
+                }
+                _Inst::Recall(slot, fold, target) {
+                    let a = path.slots[slot * 2];
+                    let b = path.slots[slot * 2 + 1];
+                    failed = a == ~0 || b == ~0 || b < a || b - a > size - path.at;
+                    if !failed {
+                        if b - a > budget { return err("Git pattern match limit exceeded"); }
+                        budget -= b - a;
+                        failed = !_git_equal(data, a, b, path.at, fold);
+                        path.at += b - a;
+                    }
+                    path.pc = target;
+                }
+                _Inst::Block(mode, child, target) {
+                    path.pc = target;
+                    push(scopes, _GitScope(mode, list_len(pending), path));
+                    path.pc = child;
+                }
+                _Inst::Rewind(low, high, target) {
+                    if path.at < low { failed = true; }
+                    else {
+                        // Try the longest possible match of this alternative first.
+                        let last = if high > path.at { path.at } else { high };
+                        for width in low..last {
+                            push(pending, _GitStep(target, path.at - width, path.slots));
+                        }
+                        path.at -= last;
+                        path.pc = target;
+                    }
+                }
+            }
+            if !failed { continue; }
+            // A failed negative assertion resumes its caller only after
+            // every alternative within its own scope has failed.
+            loop {
+                let depth = list_len(scopes);
+                if depth == 0 || list_len(pending) > scopes[depth - 1].mark {
+                    if let some(next) = list_pop(pending) { path = next; failed = false; }
+                    break;
+                }
+                let some(frame) = list_pop(scopes) else { break; };
+                if frame.mode == RX_NOT_AHEAD || frame.mode == RX_NOT_BEHIND {
+                    path = frame.parent;
+                    failed = false;
+                    break;
+                }
+            }
+            if failed { break; }
+        }
+        start += 1;
+    }
+    ok(none())
+}

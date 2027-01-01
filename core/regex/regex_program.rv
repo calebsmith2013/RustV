@@ -4,14 +4,15 @@
 // first edge of a split always has priority over the second.
 enum _Inst {
     Accept, Rune(int, int), Class(_Ranges, bool, int), Check(int, int, int),
-    Split(int, int), Save(int, int)
+    Split(int, int), Save(int, int), Recall(int, bool, int),
+    Block(int, int, int), Rewind(int, int, int), Progress(int, int, int, bool)
 }
-struct _Program(list<_Inst> code, int entry, int groups, map<text, int> names, bool binary, _Filter filter, option<_Run> run, option<_Lead> lead);
+struct _Program(list<_Inst> code, int entry, int groups, map<text, int> names, bool binary, _Filter filter, option<_Run> run, option<_Lead> lead, int registers);
 
 enum _Work {
     Visit(int), Save(int), Arms(list<int>, int, int), Join(int),
     Copies(int, int), Options(int, int, int, bool), Optional(int, bool),
-    Close(int, int, bool, bool, bool)
+    Close(int, int, bool, bool, bool), Enter(int, int, int, int)
 }
 
 // Order alternative instruction targets according to greediness.
@@ -25,6 +26,7 @@ fn _assemble(_Tree tree, bool binary) -> _Program {
     let mut pc = 0;
     let mut work = [_Work::Visit(tree.root)];
     let mut groups = 1;
+    let mut registers = if tree.extended { tree.groups * 2 } else { 0 };
     while let some(step) = list_pop(work) {
         let here = list_len(code);
         match step {
@@ -42,6 +44,17 @@ fn _assemble(_Tree tree, bool binary) -> _Program {
                     _Expr::Check(kind, flags) {
                         push(code, _Inst::Check(kind, flags, pc));
                         pc = here;
+                    }
+                    _Expr::Recall(slot, fold) {
+                        push(code, _Inst::Recall(slot, fold, pc));
+                        pc = here;
+                    }
+                    _Expr::Block(child, mode, low, high) {
+                        push(work, _Work::Enter(mode, low, high, pc));
+                        // The accept instruction returns to the enclosing
+                        // assertion. A rewind stays on the current branch.
+                        if mode != RX_REWIND { pc = 0; }
+                        push(work, _Work::Visit(child));
                     }
                     _Expr::Chain(children) {
                         for child in children { push(work, _Work::Visit(child)); }
@@ -75,6 +88,11 @@ fn _assemble(_Tree tree, bool binary) -> _Program {
                     }
                 }
             }
+            _Work::Enter(mode, low, high, target) {
+                if mode == RX_REWIND { push(code, _Inst::Rewind(low, high, pc)); }
+                else { push(code, _Inst::Block(mode, pc, target)); }
+                pc = here;
+            }
             _Work::Save(slot) {
                 push(code, _Inst::Save(slot, pc));
                 pc = here;
@@ -105,11 +123,18 @@ fn _assemble(_Tree tree, bool binary) -> _Program {
                 pc = here;
             }
             _Work::Close(back, end, greedy, star, nullable) {
-                code[back] = _split(pc, end, greedy);
+                if tree.extended && nullable {
+                    // The frontier deduplicates empty loops. The capture-
+                    // dependent path instead remembers each loop's entry.
+                    push(code, _Inst::Save(registers, pc));
+                    pc = here;
+                    code[back] = _Inst::Progress(registers, pc, end, greedy);
+                    registers += 1;
+                } else { code[back] = _split(pc, end, greedy); }
                 if star {
                     if nullable {
                         push(code, _split(pc, end, greedy));
-                        pc = here;
+                        pc = list_len(code) - 1;
                     } else { pc = back; }
                 }
             }
@@ -120,10 +145,10 @@ fn _assemble(_Tree tree, bool binary) -> _Program {
     let filter = _filter(tree);
     let run = _run_plan(tree);
     let mut lead: option<_Lead> = none();
-    if filter.plan.width == 0 && !is_some(run) && !tree.nodes[tree.root].nullable && list_len(code) <= 128 {
+    if !tree.extended && filter.plan.width == 0 && !is_some(run) && !tree.nodes[tree.root].nullable && list_len(code) <= 128 {
         lead = some(_leading(code, pc));
     }
-    _Program(code, pc, groups, tree.names, binary, filter, run, lead)
+    _Program(code, pc, groups, tree.names, binary, filter, run, lead, registers)
 }
 
 // Parse and assemble the pattern into the selected execution mode.

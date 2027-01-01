@@ -7877,7 +7877,7 @@ fn test_git_revision_candidates() -> result<unit> {
     })
 }
 
-// PCRE2 uses byte classes in the bundled provider. A system build
+// The bundled provider uses byte classes. A system build
 // keeps provider-specific escapes on its own revision parser.
 fn test_git_message_escapes() -> result<unit> {
     trials(|n| {

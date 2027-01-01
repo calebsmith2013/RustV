@@ -315,7 +315,7 @@ COMPANIONS = {
         "byte_search", "utf8_decode", "regex_template", "regex_unicode",
         "regex_ranges", "regex_escape", "regex_class", "regex_groups",
         "regex_parse", "regex_program", "regex_assert", "regex_search",
-        "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
+        "regex_filter", "regex_runs", "regex_git", "regex_api", "regex_rewrite",
     ),
     "stdlib.lfs": ("lfs_checkout",),
     # The Git suite calls private object readers as well as the public SDK.

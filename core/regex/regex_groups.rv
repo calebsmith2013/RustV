@@ -3,16 +3,16 @@
 // the group restores the parent flags, including whitespace handling.
 use std text as utf8;
 
-struct _Group(int flags, bool scoped, bool capture, text name, int end);
+struct _Group(int flags, bool scoped, bool capture, text name, int end, int mode);
 struct _Count(int least, int most, bool greedy, int end);
 
 // Read and validate a named capture identifier.
-fn _name(list<int> chars, int start) -> result<(text, int)> {
+fn _name(list<int> chars, int start, int end) -> result<(text, int)> {
     let mut at = start;
     let mut name = "";
     let mut letters = list<(int, int)>();
     let mut numbers = list<(int, int)>();
-    while at < list_len(chars) && chars[at] != 62 {
+    while at < list_len(chars) && chars[at] != end {
         let c = chars[at];
         let mut valid = c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
         if at != start && ((c >= 48 && c <= 57) || c == 46 || c == 91 || c == 93) { valid = true; }
@@ -29,20 +29,38 @@ fn _name(list<int> chars, int start) -> result<(text, int)> {
         text_push_codepoint(name, c);
         at += 1;
     }
-    if at == start || at == list_len(chars) { return err(_error(start, "expected capture group name and >")); }
+    if at == start || at == list_len(chars) {
+        if end == 39 { return err(_error(start, "expected a quoted capture name")); }
+        return err(_error(start, "expected capture group name and >"));
+    }
     ok((name, at + 1))
 }
 
 // Interpret a group opening, capture form and inline flag changes.
 fn _group(list<int> chars, int start, mut int flags) -> result<_Group> {
     let mut at = _spacing(chars, start + 1, flags);
-    if _at(chars, at) != 63 { return ok(_Group(flags, true, true, "", at)); }
+    if _at(chars, at) != 63 { return ok(_Group(flags, true, true, "", at, 0)); }
     at += 1;
     let next = _at(chars, at);
+    if flags & RX_GIT != 0 {
+        let follow = _at(chars, at + 1);
+        if next == 60 && (follow == 61 || follow == 33) {
+            let mode = if follow == 61 { RX_BEHIND } else { RX_NOT_BEHIND };
+            return ok(_Group(flags, true, false, "", at + 2, mode));
+        }
+        if next == 61 || next == 33 || next == 62 {
+            let mode = if next == 61 { RX_AHEAD } else if next == 33 { RX_NOT_AHEAD } else { RX_ATOMIC };
+            return ok(_Group(flags, true, false, "", at + 1, mode));
+        }
+        if next == 39 {
+            let (name, end) = _name(chars, at + 1, 39)?;
+            return ok(_Group(flags, true, true, name, end, 0));
+        }
+    }
     if next == 60 || (next == 80 && _at(chars, at + 1) == 60) {
         if next == 80 { at += 1; }
-        let (name, end) = _name(chars, at + 1)?;
-        return ok(_Group(flags, true, true, name, end));
+        let (name, end) = _name(chars, at + 1, 62)?;
+        return ok(_Group(flags, true, true, name, end, 0));
     }
     let mut seen = 0;
     let mut disable = false;
@@ -51,7 +69,7 @@ fn _group(list<int> chars, int start, mut int flags) -> result<_Group> {
         let c = chars[at];
         if c == 58 || c == 41 {
             if dangling || (c == 41 && seen == 0) { return err(_error(at, "expected a flag")); }
-            return ok(_Group(flags, c == 58, false, "", at + 1));
+            return ok(_Group(flags, c == 58, false, "", at + 1, 0));
         }
         if c == 45 {
             if disable { return err(_error(at, "repeated flag negation")); }

@@ -57,7 +57,7 @@ mod patterns {
     }
 
     // No Rust reference outlives this call. A match-only query passes no
-    // output buffer and avoids capture tracking entirely.
+    // output buffer. Backreferences still need private capture state.
     #[no_mangle]
     pub unsafe extern "C" fn rustv_git_search(*const c_void raw, *const c_char input,
                                              usize count, *mut Span matches) -> u32 {
@@ -66,6 +66,6 @@ mod patterns {
         rv__git_search(pattern.clone(), Arc::from(data), count as u64, |i,a,b| {
             // These slots can be uninitialized before the first match.
             unsafe { matches.add(i as usize).write(Span { start: a as isize, end: b as isize }); }
-        }) as u32
+        }).map(|found| found as u32).unwrap_or(2)
     }
 }
