@@ -78,7 +78,15 @@ Keep the borrowed root on its caller's thread. `shared_dispatch.rv` alternates
 it with queued work on a current-thread host. `_host_role` claims the
 queue and clock for one local driver, with failure taking precedence
 over shutdown. The owner alone can release them. `_host_step` distinguishes
-a timed OS wait from a virtual clock advance. `shared_engine.rv` must
+a timed OS wait from a virtual clock advance. `_host_pick` pops work under
+the same lock and retries a batch of cancelled jobs before parking.
+`_host_admit` and `_host_complete` return rejected or retired work to the
+adapter. Never cancel or release it inside the queue lock. A missing
+registry means shutdown took the jobs, including detached futures.
+Run `make check-task-host` for native worker and wake races. Pass owned queues
+to the final call so the compiler can transfer them. Check with
+`python3 tests/stages/queue_storage.py` for copies of unrelated job handles.
+`shared_engine.rv` must
 perform these transitions under the same mutex as notification. Run
 `python3 tools/contracts.py stdlib.shared_dispatch stdlib.shared_runtime --stage 2`.
 The registry retains detached

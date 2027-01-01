@@ -171,3 +171,72 @@ fn _host_return<T>(mut _HostPool<T> pool) -> _HostPool<T> {
     if pool.active>0 { pool.active-=1; }
     pool
 }
+
+// A missing registry means shutdown has taken the jobs for cancellation.
+// Rejected work must travel back to the caller to be cancelled outside
+// the queue lock, including when the first blocking thread fails to start.
+enum _HostAdmission<T> { Ready, Blocking, Reject(T) }
+
+// Convert a worker reservation into the notification to issue after
+// publishing both queues. Pass the queues through without copying a batch.
+fn _host_launched<T>(option<_HostJobs<T>> open, (_HostPool<T>,option<T>) offered)
+        -> (option<_HostJobs<T>>,_HostPool<T>,_HostAdmission<T>) {
+    if let some(cancel) = offered.1 { return (open,offered.0,_HostAdmission::Reject(cancel)); }
+    (open,offered.0,_HostAdmission::Blocking)
+}
+
+// Signal a new registration exactly once. Preserve a duplicate's old job.
+fn _host_registered<T>((_HostJobs<T>,bool) registration, _HostPool<T> pool, int id, T task)
+        -> (option<_HostJobs<T>>,_HostPool<T>,_HostAdmission<T>) {
+    if !registration.1 { return (some(registration.0),pool,_HostAdmission::Reject(task)); }
+    (some(_host_submit(registration.0,id)),pool,_HostAdmission::Ready)
+}
+
+// Register a task and its first signal together. A blocking closure belongs
+// to the worker pool alone and never gets an asynchronous reservation.
+fn _host_admit<T>(option<_HostJobs<T>> open, _HostPool<T> pool, bool failed,
+                  bool blocking, int id, T task, int limit, mut fn() -> bool launch)
+        -> (option<_HostJobs<T>>,_HostPool<T>,_HostAdmission<T>) {
+    if failed { return (open,pool,_HostAdmission::Reject(task)); }
+    if blocking && is_some(open) {
+        return _host_launched(open,_host_offer(pool,task,limit,launch));
+    }
+    match open {
+        none() { (none(),pool,_HostAdmission::Reject(task)) }
+        some(queue) { _host_registered(_host_register(queue,id,task),pool,id,task) }
+    }
+}
+
+// A failed blocking task can still stop the host, but it cannot remove a
+// registered future. Release the last reference only after unlocking.
+fn _host_complete<T>(option<_HostJobs<T>> open, int id, bool blocking, bool panicked, bool stop)
+        -> (option<_HostJobs<T>>,option<T>,bool) {
+    let failed = _host_failure(panicked,stop);
+    if blocking { return (open,none(),failed); }
+    match open {
+        none() { (none(),none(),failed) }
+        some(queue) { _host_retired(_host_remove(queue,id),failed) }
+    }
+}
+
+// Keep a removed job alive across the lock boundary.
+fn _host_retired<T>((_HostJobs<T>,option<T>) removal, bool failed)
+        -> (option<_HostJobs<T>>,option<T>,bool) {
+    (some(removal.0),removal.1,failed)
+}
+
+// A non-driver can poll its own root but cannot take work or advance the
+// clock. A cancelled batch yields an empty dispatch. Recheck the clock and
+// the root before parking, while still holding the notification lock.
+fn _host_pick<T>(_HostJobs<T> queue, bool driver, bool root, bool first,
+                 bool paused, bool timed, mut fn() -> bool blocking)
+        -> (_HostJobs<T>,_HostStep,option<T>) {
+    let step = _host_step(root,driver && _host_ready(queue),first,paused,driver && timed,blocking);
+    if step!=_HostStep::Dispatch { return (queue,step,none()); }
+    _host_chosen(_host_pop(queue))
+}
+
+// A popped batch may contain only stale reservations.
+fn _host_chosen<T>((_HostJobs<T>,option<T>) selection) -> (_HostJobs<T>,_HostStep,option<T>) {
+    (selection.0,_HostStep::Dispatch,selection.1)
+}

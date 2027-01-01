@@ -203,3 +203,73 @@ fn test_host_blocking_limits() -> result<unit> {
         ok(())
     })
 }
+
+// A live id can never be replaced. The rejected task, detached job or
+// retired future comes back to its caller for destruction outside the lock.
+fn test_host_admission() -> result<unit> {
+    trials(|n| {
+        let mut attempts=0;
+        let q=some(_host_jobs::<int>());
+        let pool=_host_pool::<int>();
+        let (ready,empty,signal)=_host_admit(q,pool,false,false,n,11,1,|| { attempts+=1; false });
+        let _HostAdmission::Ready = signal else { return err("first wake"); };
+        let (kept,_,duplicate)=_host_admit(ready,empty,false,false,n,12,1,|| { attempts+=1; false });
+        let _HostAdmission::Reject(other) = duplicate else { return err("duplicate"); };
+        test.equal(other,12);
+        let (unchanged,nothing,failed)=_host_complete(kept,n,true,true,true);
+        test.equal(nothing,none());
+        test.expect(failed,"blocking failure");
+        let (removed,old,again)=_host_complete(unchanged,n,false,true,false);
+        test.equal(old,some(11));
+        test.equal(again,false);
+        let (_,late,_)=_host_complete(removed,n,false,false,true);
+        test.equal(late,none());
+        let (closed,_,lost)=_host_admit(none(),pool,false,true,n,13,1,|| { attempts+=1; true });
+        let _HostAdmission::Reject(missing)=lost else { return err("closed"); };
+        test.equal(missing,13);
+        let (after,retired,stopped_host)=_host_complete(closed,n,false,true,true);
+        test.expect(!is_some(after) && !is_some(retired) && stopped_host,"closed completion");
+        let (_,_,stopped)=_host_admit(q,pool,true,true,n,14,1,|| { attempts+=1; true });
+        let _HostAdmission::Reject(cancel)=stopped else { return err("failed"); };
+        test.equal(cancel,14);
+        test.equal(attempts,0);
+        let (open,unused,reject)=_host_admit(q,pool,false,true,n,15,1,|| false);
+        let _HostAdmission::Reject(no_thread)=reject else { return err("no thread"); };
+        test.equal(no_thread,15);
+        let (pending,workers,queued)=_host_admit(open,unused,false,true,n,16,1,|| true);
+        let _HostAdmission::Blocking=queued else { return err("blocking"); };
+        let some(registry)=pending else { return err("open"); };
+        test.equal(_host_ready(registry),false);
+        test.equal(_host_occupied(workers),1);
+        ok(())
+    })
+}
+
+// A caller without the clock must neither pop ready work nor advance a
+// paused deadline. An all-cancelled batch requires a separate decision.
+fn test_host_selection() -> result<unit> {
+    trials(|n| {
+        let (jobs,_,_)=_host_admit(some(_host_jobs::<int>()),_host_pool::<int>(),false,false,n,n,1,|| false);
+        let some(queue)=jobs else { return err("missing jobs"); };
+        let mut checks=0;
+        let (held,wait,first)=_host_pick(queue,false,false,false,true,true,|| { checks+=1; false });
+        test.equal((wait,first),(_HostStep::Park,none()));
+        let (next,poll,second)=_host_pick(held,true,true,true,true,true,|| { checks+=1; false });
+        test.equal((poll,second),(_HostStep::Poll,none()));
+        let (ran,job,value)=_host_pick(next,true,true,false,true,true,|| { checks+=1; false });
+        test.equal((job,value),(_HostStep::Dispatch,some(n)));
+        test.equal(_host_ready(ran),false);
+        let (stale,_)=_host_remove(queue,n);
+        let (drained,retry,missing)=_host_pick(stale,true,false,true,true,true,|| { checks+=1; false });
+        test.equal((retry,missing),(_HostStep::Dispatch,none()));
+        test.equal(checks,0);
+        let (idle,park,_)=_host_pick(drained,true,false,true,true,true,|| { checks+=1; true });
+        test.equal(park,_HostStep::Park);
+        let (free,advance,_)=_host_pick(idle,true,false,true,true,true,|| { checks+=1; false });
+        test.equal(advance,_HostStep::Advance);
+        let (_,deadline,_)=_host_pick(free,true,false,true,false,true,|| { checks+=1; false });
+        test.equal(deadline,_HostStep::ParkUntil);
+        test.equal(checks,2);
+        ok(())
+    })
+}

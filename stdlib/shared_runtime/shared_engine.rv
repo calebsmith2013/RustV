@@ -1,7 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::{
-    alarms::{self,rv__TimerStep as Tick}, dispatch::{self,rv__HostDelivery as Delivery,
+    alarms::{self,rv__TimerStep as Tick}, dispatch::{self,rv__HostDelivery as Delivery,rv__HostAdmission as Admission,
         rv__HostStep as Step,rv__HostRole as Role,rv__HostPoll as Turn},
     runtime::{Builder,Drive,Handle,Id}, task::{coop,Runnable},
 };
@@ -155,26 +155,18 @@ impl Engine {
     // rejects it immediately so the caller's cancellation guard is released.
     pub(crate) fn attach(self: &Arc<Self>,u64 id,Work task,bool blocking) {
         let mut state = self.state.lock().unwrap();
-        if state.closed || state.failed {
-            drop(state);
-            task.cancel();
-            return;
-        }
-        if blocking {
-            let (pool,rejected) = dispatch::rv__host_offer(state.blocking.take().unwrap(),task,
-                self.config.limit as u64,|| self.launch(true).is_ok());
-            state.blocking=Some(pool);
-            if let Some(job) = rejected {
+        let (queue,pool,outcome) = dispatch::rv__host_admit(
+            state.jobs.take(),state.blocking.take().unwrap(),state.failed,blocking,id,task,
+            self.config.limit as u64,|| self.launch(true).is_ok());
+        state.jobs=queue;
+        state.blocking=Some(pool);
+        match outcome {
+            Admission::v_Ready => self.ready.notify_all(),
+            Admission::v_Blocking => self.files.notify_one(),
+            Admission::v_Reject(job) => {
                 drop(state);
                 job.cancel();
-                return;
             }
-            self.files.notify_one();
-        } else {
-            let (registered,new) = dispatch::rv__host_register(state.jobs.take().unwrap(),id,task);
-            state.jobs=Some(dispatch::rv__host_submit(registered,id));
-            debug_assert!(new);
-            self.ready.notify_all();
         }
     }
 
@@ -190,13 +182,13 @@ impl Engine {
     // Release the registry's reference after unlocking, including on panic.
     pub(crate) fn finish(&self,u64 id,bool blocking,bool failed) {
         let mut state = self.state.lock().unwrap();
-        if dispatch::rv__host_failure(failed,self.config.stop) {
+        let (queue,removed,stop) = dispatch::rv__host_complete(
+            state.jobs.take(),id,blocking,failed,self.config.stop);
+        state.jobs=queue;
+        if stop {
             state.failed=true;
             self.ready.notify_all();
         }
-        if blocking || state.closed { return; }
-        let (queue,removed) = dispatch::rv__host_remove(state.jobs.take().unwrap(),id);
-        state.jobs=Some(queue);
         drop(state);
         drop(removed);
     }
@@ -255,17 +247,16 @@ impl Engine {
                 }
             } else { None };
             let signalled = root.is_some_and(|r| r.ready.load(Ordering::Acquire));
-            let ready = drives && dispatch::rv__host_ready(state.jobs.as_ref().unwrap().clone());
-            match dispatch::rv__host_step(signalled,ready,first,state.paused.is_some(),
-                                          at.is_some(),
-                                          || dispatch::rv__host_occupied(state.blocking.as_ref().unwrap().clone())!=0) {
+            let (jobs,step,job) = dispatch::rv__host_pick(
+                state.jobs.take().unwrap(),drives,signalled,first,state.paused.is_some(),at.is_some(),
+                || dispatch::rv__host_occupied(state.blocking.as_ref().unwrap().clone())!=0);
+            state.jobs=Some(jobs);
+            match step {
                 Step::v_Poll => {
                     root.unwrap().ready.store(false,Ordering::Release);
                     return Action::Main;
                 }
                 Step::v_Dispatch => {
-                    let (queue,job) = dispatch::rv__host_pop(state.jobs.take().unwrap());
-                    state.jobs=Some(queue);
                     if let Some(work) = job { return Action::Run(work); }
                 }
                 Step::v_Advance => state.paused=at,

@@ -7,7 +7,9 @@ future on its own thread or on a worker pool.
 
 The [RustV registry](../../core/runtime/shared_dispatch.rv) holds jobs
 even after callers drop their join handles. Only a job number enters
-the ready queue. [Task transitions](../../core/runtime/ready_tasks.rv)
+the ready queue. RustV registers each job with its first signal, selects
+work for the clock driver and returns cancelled work for cleanup after
+unlocking. [Task transitions](../../core/runtime/ready_tasks.rv)
 prevent overlapping polls and order cancellation before notification.
 [The clock](../../core/runtime/timer_queue.rv) orders equal deadlines by
 registration. A paused current-thread host waits for blocking work before

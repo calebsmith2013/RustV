@@ -25,6 +25,8 @@ fn copies(&str operation, usize count) {
 fn main() {
     shapes();
     let n = 2048;
+    host_storage(n, false);
+    host_storage(n, true);
     for back in [true, false] {
         let mut q = rv_deque(RvList::from_vec(list![]));
         for i in 0..n {
@@ -68,6 +70,45 @@ fn main() {
     let saved = rv_rotate(saved, n / 4);
     copies("rotate", (n / 2) as usize);
     assert_eq!(rv_front(saved).unwrap().0, n * 3 / 4);
+}
+
+// The shared registry retains an independent handle to each job. Moving
+// a queue through the scheduler must not clone all earlier submissions.
+fn host_storage(int n, bool blocking) {
+    COPIES.store(0, Ordering::Relaxed);
+    let mut jobs = some(rv__host_jobs());
+    let mut pool = rv__host_pool();
+    for i in 0..n {
+        let (next, workers, signal) = rv__host_admit(jobs, pool, false, blocking, i, Item(i), 1, || true);
+        if blocking {
+            assert!(matches!(signal, rv__HostAdmission::v_Blocking));
+        } else {
+            assert!(matches!(signal, rv__HostAdmission::v_Ready));
+        }
+        jobs = next;
+        pool = workers;
+    }
+    for i in 0..n {
+        if blocking {
+            let (remaining, action) = rv__host_take(pool, false);
+            let rv__HostDelivery::v_Run(job) = action else { panic!("missing blocking job"); };
+            assert_eq!(job.0, i);
+            pool = rv__host_return(remaining);
+        } else {
+            let (remaining, step, work) = rv__host_pick(jobs.unwrap(), true, false, true, false, false, || false);
+            assert!(matches!(step, rv__HostStep::v_Dispatch));
+            assert_eq!(work.unwrap().0, i);
+            let (next, old, failed) = rv__host_complete(some(remaining), i, false, false, true);
+            assert!(!failed);
+            assert_eq!(old.unwrap().0, i);
+            jobs = next;
+        }
+    }
+    assert_eq!(rv__host_occupied(pool), 0);
+    assert!(!rv__host_ready(jobs.unwrap()));
+    let copies = COPIES.swap(0, Ordering::Relaxed);
+    assert!(copies <= 6 * n as usize, "{copies} copies for {n} shared tasks");
+    println!("Shared tasks ({n}, blocking {blocking}): {copies} handle copies");
 }
 
 // Use a reference vector for every split of a deque, including both empty ends.
