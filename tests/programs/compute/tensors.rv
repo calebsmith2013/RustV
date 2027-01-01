@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use sdk compute;
 use std math;
+use std task;
 use std tensor;
 
 fn samples(int count) -> list<f64> {
@@ -59,6 +60,15 @@ fn matrices(compute.Session session) -> result<unit> {
     let weights = tensor.create([65, 73], samples(65 * 73))?;
     let parallel = await_rust(compute.matmul_f32(session, batch, weights))?;
     close(parallel.value, tensor.matmul(batch, weights)?)?;
+    let bias = tensor.create([47], samples(47))?;
+    let steps = [compute.matmul(b), compute.bias(bias), compute.relu()];
+    let fused = await_rust(compute.run_f32(session, a, steps))?;
+    close(fused.value, tensor.map_values(tensor.add(tensor.matmul(a, b)?, bias)?, positive)?)?;
+    transfers(session, fused, 1, 33 * 17 + 17 * 47 + 47, 33 * 47, false)?;
+    let next = tensor.reshape(a, [3, 11, 17])?;
+    let reshaped = await_rust(compute.run_f32(session, next, steps))?;
+    close(reshaped.value, tensor.reshape(fused.value, [3, 11, 47])?)?;
+    transfers(session, reshaped, 1, 33 * 17, 33 * 47, true)?;
     ok(())
 }
 
@@ -88,6 +98,97 @@ fn filters(compute.Session session) -> result<unit> {
     let spanning = await_rust(compute.filter_f32(session, wide, identity))?;
     if tensor.data(wide) != tensor.data(spanning.value) { return err("dispatch wrap"); }
     ok(())
+}
+
+fn positive(f64 x) -> f64 {
+    if x < 0f64 { 0f64 } else { x }
+}
+
+fn twice_shift_twice(f64 x) -> f64 {
+    (2f64 * x + 2f64) * 2f64
+}
+
+fn transfers(compute.Session session, compute.Output output, int passes, int uploaded,
+             int downloaded, bool reused) -> result<unit> {
+    if output.dispatches != passes || output.reused_weights != reused {
+        return err(f"unexpected passes {output.dispatches} or reuse {output.reused_weights}");
+    }
+    let cpu = compute.info(session).backend == "cpu";
+    let word = if passes > 1 { 1 } else { 0 };
+    let up = if cpu { 0 } else { 4 * (uploaded + word) };
+    let down = if cpu { 0 } else { 4 * (downloaded + word) };
+    if output.uploaded_bytes != up || output.downloaded_bytes != down {
+        return err(f"transferred {output.uploaded_bytes}/{output.downloaded_bytes}, expected {up}/{down}");
+    }
+    ok(())
+}
+
+fn pointwise(compute.Session session) -> result<unit> {
+    // The first call has neither parameters nor a matrix shape to reuse.
+    let scalar = tensor.filled([], -2f64)?;
+    let zero = await_rust(compute.run_f32(session, scalar, [compute.relu()]))?;
+    close(zero.value, tensor.filled([], 0f64)?)?;
+    transfers(session, zero, 1, 1, 1, false)?;
+    let x = tensor.create([3], [-1f64, 0f64, 3f64])?;
+    let b = compute.bias(tensor.filled([1], -2f64)?);
+    let after = await_rust(compute.run_f32(session, x, [compute.relu(), b]))?;
+    close(after.value, tensor.create([3], [-2f64, -2f64, 1f64])?)?;
+    transfers(session, after, 2, 4, 3, false)?;
+    let activation = await_rust(compute.run_f32(session, x, [compute.relu()]))?;
+    transfers(session, activation, 1, 3, 3, false)?;
+    let before = await_rust(compute.run_f32(session, x, [b, compute.relu()]))?;
+    close(before.value, tensor.create([3], [0f64, 0f64, 1f64])?)?;
+    transfers(session, before, 1, 3, 3, true)?;
+    ok(())
+}
+
+fn chain(compute.Session session) -> result<unit> {
+    let x = tensor.create([2, 3, 5], samples(30))?;
+    let left = tensor.create([5, 37], samples(185))?;
+    let bias = tensor.create([37], samples(37))?;
+    let k = tensor.create([3, 3], samples(9))?;
+    let shift = tensor.filled([], 0.25f64)?;
+    let right = tensor.create([37, 4], samples(148))?;
+    let steps = [compute.matmul(left), compute.bias(bias), compute.relu(),
+        compute.filter(k), compute.bias(shift), compute.relu(), compute.matmul(right)];
+    // An independent f64 reference, including plane boundaries and padded edges.
+    let hidden = tensor.map_values(tensor.add(tensor.matmul(x, left)?, bias)?, positive)?;
+    let image = tensor.conv2d(tensor.reshape(hidden, [2, 3, 37, 1])?,
+        tensor.reshape(k, [3, 3, 1, 1])?, 1, 1)?;
+    let features = tensor.map_values(tensor.add(tensor.reshape(image, [2, 3, 37])?, shift)?, positive)?;
+    let expected = tensor.matmul(features, right)?;
+    let first = await_rust(compute.run_f32(session, x, steps))?;
+    close(first.value, expected)?;
+    transfers(session, first, 3, 30 + 185 + 37 + 9 + 1 + 148, 24, false)?;
+    // Validate even the last step before disturbing an existing cache.
+    if is_ok(await_rust(compute.run_f32(session, x, [compute.matmul(left), compute.matmul(left)]))) {
+        return err("invalid second product accepted");
+    }
+    let warm = await_rust(compute.run_f32(session, x, steps))?;
+    close(warm.value, expected)?;
+    transfers(session, warm, 3, 30, 24, true)?;
+    let new_bias = tensor.with_value(bias, [0], 20f64)?;
+    let changed = await_rust(compute.run_f32(session, x, [compute.matmul(left), compute.bias(new_bias),
+        compute.relu(), compute.filter(k), compute.bias(shift), compute.relu(), compute.matmul(right)]))?;
+    transfers(session, changed, 3, 30 + 37, 24, false)?;
+    if tensor.data(changed.value) == tensor.data(first.value) { return err("ignored changed bias"); }
+    let original = await_rust(compute.run_f32(session, x, steps))?;
+    transfers(session, original, 3, 30 + 37, 24, false)?;
+    close(original.value, expected)?;
+    // Replacing two disjoint parameter ranges must preserve the middle ones.
+    let zeros = tensor.filled([37, 4], 0f64)?;
+    let edits = [compute.matmul(left), compute.bias(new_bias), compute.relu(),
+        compute.filter(k), compute.bias(shift), compute.relu(), compute.matmul(zeros)];
+    let disjoint = await_rust(compute.run_f32(session, x, edits))?;
+    transfers(session, disjoint, 3, 30 + 37 + 148, 24, false)?;
+    close(disjoint.value, tensor.filled([2, 3, 4], 0f64)?)?;
+    // The same storage at two different shapes occupies one packed slot.
+    let factor = tensor.filled([1, 1], 2f64)?;
+    let twice = compute.filter(factor);
+    let plus = compute.bias(tensor.reshape(factor, [])?);
+    let shared = await_rust(compute.run_f32(session, x, [twice, plus, twice]))?;
+    transfers(session, shared, 2, 30 + 1, 30, false)?;
+    close(shared.value, tensor.map_values(x, twice_shift_twice)?)
 }
 
 fn invalid(compute.Session session) -> result<unit> {
@@ -135,6 +236,63 @@ fn invalid(compute.Session session) -> result<unit> {
     if tensor.data(rounded.value) != [1f64, 1.0000002384185791015625f64] {
         return err("binary32 rounding");
     }
+    // Repeat the tie check with a device-resident intermediate.
+    let id = compute.filter(unit_matrix);
+    let twice = await_rust(compute.run_f32(session, ties, [id, id]))?;
+    if tensor.data(twice.value) != tensor.data(rounded.value) { return err("chain rounding"); }
+    transfers(session, twice, 2, 2, 2, true)?;
+    let bad_bias = tensor.filled([2], 1f64)?;
+    let empty = list<compute.Step>();
+    let mut limit = [for i in 0..64 { compute.relu() }];
+    if is_ok(await_rust(compute.run_f32(session, unit_matrix, empty))) ||
+       is_ok(await_rust(compute.run_f32(session, unit_matrix, [compute.bias(unit_matrix)]))) ||
+       is_ok(await_rust(compute.run_f32(session, unit_matrix, [compute.bias(bad_bias)]))) ||
+       is_ok(await_rust(compute.run_f32(session, unit_matrix,
+           [compute.matmul(unit_matrix), compute.bias(tensor.reshape(too_big, [])?)]))) {
+        return err("invalid chain accepted");
+    }
+    let full = await_rust(compute.run_f32(session, unit_matrix, limit))?;
+    close(full.value, unit_matrix)?;
+    push(limit, compute.relu());
+    if is_ok(await_rust(compute.run_f32(session, unit_matrix, limit))) {
+        return err("oversized chain accepted");
+    }
+    let negative = tensor.filled([1, 1], -1e20f64)?;
+    if is_ok(await_rust(compute.run_f32(session, negative, [compute.matmul(high), compute.relu()]))) {
+        return err("ReLU hid a nonfinite product");
+    }
+    let product = compute.matmul(high);
+    let failed = await_rust(compute.run_f32(session, negative, [product, compute.filter(unit_matrix)]));
+    if let err(why) = failed {
+        if why != "compute produced a nonfinite f32 intermediate" { return err(why); }
+    } else { return err("accepted a nonfinite intermediate"); }
+    // The flag must be reset and a failed submission must never publish new weights.
+    let recovered = await_rust(compute.run_f32(session, unit_matrix, [product, compute.filter(unit_matrix)]))?;
+    transfers(session, recovered, 2, 3, 1, false)?;
+    close(recovered.value, high)?;
+    let valid = await_rust(compute.matmul_f32(session, unit_matrix, unit_matrix))?;
+    close(valid.value, unit_matrix)
+}
+
+struct Job(compute.Session session, int id);
+
+fn submit(Job job) -> result<unit> {
+    let x = tensor.filled([job.id, 2], math.real(job.id))?;
+    let w = tensor.filled([2, 1], math.real(job.id))?;
+    let k = tensor.filled([1, 1], 0.5f64)?;
+    let steps = [compute.matmul(w), compute.relu(), compute.filter(k)];
+    let out = await_rust(compute.run_f32(job.session, x, steps))?;
+    close(out.value, tensor.filled([job.id, 1], math.real(job.id * job.id))?)
+}
+
+// Several futures can share the same pair of device buffers. Each result
+// must reflect its own shapes and weights, regardless of submission order.
+fn concurrent(compute.Session session) -> result<unit> {
+    let jobs: task.Group<result<unit>> = task.group();
+    for i in 1..9 { task.submit(jobs, Job(session, i), submit); }
+    let results = task.gather(jobs)?;
+    if list_len(results) != 8 { return err("lost a chain"); }
+    for value in results { value?; }
     ok(())
 }
 
@@ -151,9 +309,12 @@ fn main() -> result<unit> {
     if requested == "auto" {
         if device.backend != "cpu" || device.reason == "" { return err("automatic selection"); }
     } else if device.backend != requested || device.reason != "" { return err("silent fallback"); }
+    pointwise(session)?;
+    chain(session)?;
     matrices(session)?;
     filters(session)?;
     invalid(session)?;
+    concurrent(session)?;
     print(f"passed {device.backend} on {device.name}");
     ok(())
 }

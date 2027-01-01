@@ -1,5 +1,22 @@
 # Models and inference
 
+Use the [Linux compute kit](../../docs/toolchain.md#build-a-linux-compute-sdk)
+to run the [two-layer example](compute.rv) on CPU, Vulkan or OpenCL.
+The [chain benchmark](compute_chain_bench.rv) compares two separate calls
+with one device-resident sequence on a dense network and a channel of Loupe.
+
+Try the [template classifier](compute_marks.rv) with [Ink's four shapes](ink.rv).
+It scores the 64 clean templates and every possible single-pixel change.
+The second batch reuses both matrices and the bias. The device returns
+four scores per sample and one status word per batch. The templates come
+from `ink.mark` and require no trained model file.
+
+```sh
+build/compute-sdk/rustv build --sdk-only -O examples/ai/compute_marks.rv examples/ai/ink.rv -o build/compute-marks
+build/compute-marks cpu
+SDL_VIDEO_DRIVER=offscreen build/compute-marks vulkan
+```
+
 Run `rustv run examples/ai/guide_search.rv` to [rank places](guide_search.rv)
 using word counts and cosine similarity. [Save the guide and reopen it](../../docs/text-models.md#search-a-local-guide)
 in a new process, or supply your own vectors to the same index.

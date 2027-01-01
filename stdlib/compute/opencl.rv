@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // A small OpenCL 2.1+ ICD binding for the optional Linux host package.
 // The ICD and device libraries are loaded only by open("opencl...").
-use super::rustv::rv_Geometry as Geometry;
+use super::{Stage, Update};
 use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
@@ -57,6 +57,7 @@ functions! {
     kernel = c"clCreateKernel"(Obj, *const c_char, *mut i32) -> Obj;
     buffer = c"clCreateBuffer"(Obj, u64, usize, Obj, *mut i32) -> Obj;
     write = c"clEnqueueWriteBuffer"(Obj, Obj, u32, usize, usize, Data, u32, *const Obj, *mut Obj) -> i32;
+    copy = c"clEnqueueCopyBuffer"(Obj, Obj, Obj, usize, usize, usize, u32, *const Obj, *mut Obj) -> i32;
     read = c"clEnqueueReadBuffer"(Obj, Obj, u32, usize, usize, Obj, u32, *const Obj, *mut Obj) -> i32;
     bind = c"clSetKernelArg"(Obj, u32, usize, Data) -> i32;
     dispatch = c"clEnqueueNDRangeKernel"(Obj, Obj, u32, *const usize, *const usize, *const usize, u32, *const Obj, *mut Obj) -> i32;
@@ -76,6 +77,8 @@ const CL_DEVICE_ENDIAN_LITTLE: u32 = 0x1026;
 const CL_DEVICE_NAME: u32 = 0x102b;
 const CL_DEVICE_IL_VERSION: u32 = 0x105b;
 const CL_CONTEXT_PLATFORM: isize = 0x1084;
+const CL_MEM_READ_WRITE: u64 = 1;
+const CL_MEM_READ_ONLY: u64 = 1 << 2;
 
 // Preserve the operation name and driver status when reporting a failure.
 fn check(i32 status, &str operation) -> result<(), text> {
@@ -177,6 +180,7 @@ pub(super) struct Device {
     Buffer input,
     Buffer weights,
     Buffer output,
+    Buffer fault,
     bool failed,
 }
 
@@ -197,7 +201,7 @@ impl Device {
             let mut device = Self {
                 api, name, context: created(context, status, "context creation")?,
                 queue: null_mut(), program: null_mut(), kernel: null_mut(), failed: false,
-                input: Buffer::empty(), weights: Buffer::empty(), output: Buffer::empty(),
+                input: Buffer::empty(), weights: Buffer::empty(), output: Buffer::empty(), fault: Buffer::empty(),
             };
             let queue = (api.queue)(context, id, 0, &mut status);
             device.queue = created(queue, status, "queue creation")?;
@@ -210,43 +214,61 @@ impl Device {
         }
     }
 
-    // Upload inputs and changed weights and report the bytes transferred.
-    pub(super) fn run(&mut self, &Geometry shape, &[f32] input, &[f32] weights, bool reused,
-                      &mut [f32] output) -> result<(int, int), text> {
+    // Upload inputs and changed weights, then read only the final result.
+    pub(super) fn run(&mut self, &[Stage] stages, &[f32] input, &[f32] weights, &[Update] updates,
+                      &mut [f32] output) -> result<(), text> {
         if self.failed { return err("OpenCL session failed, open a new session".into()); }
         let api = self.api;
         let a = std::mem::size_of_val(input);
         let b = std::mem::size_of_val(weights);
         let n = std::mem::size_of_val(output);
-        self.input.reserve(api, self.context, a, 4)?;
-        self.weights.reserve(api, self.context, b, 4)?;
-        self.output.reserve(api, self.context, n, 2)?;
-        let (args, x, y) = super::grid(shape);
+        let sizes = super::buffers(stages, input.len(), output.len());
+        self.input.reserve(api, self.context, sizes[0], CL_MEM_READ_WRITE)?;
+        self.output.reserve(api, self.context, sizes[1], CL_MEM_READ_WRITE)?;
+        self.weights.reserve(api, self.context, b.max(4), CL_MEM_READ_ONLY)?;
+        self.fault.reserve(api, self.context, 4, CL_MEM_READ_WRITE)?;
+        let slots = [self.input.handle, self.output.handle];
         let local = [8usize, 8usize];
-        let global = [8*x as usize, 8*y as usize];
-        let objects = [self.input.handle, self.weights.handle, self.output.handle];
         self.failed = true;
         unsafe {
-            check((api.write)(self.queue, objects[0], 1, 0, a, input.as_ptr().cast(),
+            check((api.write)(self.queue, slots[0], 1, 0, a, input.as_ptr().cast(),
                 0, null(), null_mut()), "input upload")?;
-            if !reused {
-                check((api.write)(self.queue, objects[1], 1, 0, b, weights.as_ptr().cast(),
+            for update in updates {
+                let values = &weights[update.start..update.end];
+                check((api.write)(self.queue, self.weights.handle, 1, update.start * 4,
+                    std::mem::size_of_val(values), values.as_ptr().cast(),
                     0, null(), null_mut()), "weight upload")?;
             }
-            for (i, obj) in objects.iter().enumerate() {
-                check((api.bind)(self.kernel, i as u32, std::mem::size_of::<Obj>(),
-                    std::ptr::from_ref(obj).cast()), "buffer binding")?;
+            if stages.len() > 1 {
+                check((api.copy)(self.queue, slots[0], self.fault.handle, a-4, 0, 4,
+                    0, null(), null_mut()), "initialize error word")?;
             }
-            check((api.bind)(self.kernel, 3, 16, args.as_ptr().cast()), "matrix shape")?;
-            check((api.bind)(self.kernel, 4, 16, args[4..].as_ptr().cast()), "filter shape")?;
-            check((api.dispatch)(self.queue, self.kernel, 2, null(), global.as_ptr(), local.as_ptr(),
-                0, null(), null_mut()), "dispatch")?;
-            check((api.read)(self.queue, objects[2], 1, 0, n, output.as_mut_ptr().cast(),
+            // The queue is in order. Each enqueued kernel captures its
+            // arguments, and the single blocking read retires every pass.
+            for (index, stage) in stages.iter().enumerate() {
+                let (args, x, y) = super::grid(stage, index + 1 < stages.len());
+                let global = [8*x as usize, 8*y as usize];
+                let objects = [slots[index%2], self.weights.handle, slots[(index+1)%2], self.fault.handle];
+                for (i, obj) in objects.iter().enumerate() {
+                    check((api.bind)(self.kernel, i as u32, std::mem::size_of::<Obj>(),
+                        std::ptr::from_ref(obj).cast()), "buffer binding")?;
+                }
+                for (i, vector) in args.chunks_exact(4).enumerate() {
+                    check((api.bind)(self.kernel, 4 + i as u32, 16, vector.as_ptr().cast()), "pass shape")?;
+                }
+                check((api.dispatch)(self.queue, self.kernel, 2, null(), global.as_ptr(), local.as_ptr(),
+                    0, null(), null_mut()), "dispatch")?;
+            }
+            let last = slots[stages.len()%2];
+            if stages.len() > 1 {
+                check((api.copy)(self.queue, self.fault.handle, last, 0, n-4, 4,
+                    0, null(), null_mut()), "collect error word")?;
+            }
+            check((api.read)(self.queue, last, 1, 0, n, output.as_mut_ptr().cast(),
                 0, null(), null_mut()), "readback")?;
         }
         self.failed = false;
-        let uploaded = if reused { a } else { a+b };
-        ok((uploaded as u64, n as u64))
+        ok(())
     }
 }
 
@@ -254,7 +276,7 @@ impl Drop for Device {
     // Release buffers, kernel, program and queue before the context.
     fn drop(&mut self) {
         unsafe {
-            for buf in [&self.input, &self.weights, &self.output] {
+            for buf in [&self.input, &self.weights, &self.output, &self.fault] {
                 if !buf.handle.is_null() { (self.api.free_buffer)(buf.handle); }
             }
             if !self.kernel.is_null() { (self.api.free_kernel)(self.kernel); }

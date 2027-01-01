@@ -1,10 +1,13 @@
 # Optional tensor compute
 
 Build the [Linux compute SDK](../../docs/toolchain.md#build-a-linux-compute-sdk)
-for batched matrix products and same-size image filters. Run
+for batched matrix products, same-size image filters, bias and ReLU.
+The [two-layer example](../../examples/ai/compute.rv) shows how to run
+a sequence with one final readback. Run
 `make check-compute` from the repository root for the CPU checks.
 
-- [Geometry](geometry.rv) validates shapes and keeps batch planes separate.
+- [Geometry](geometry.rv) checks every shape before submission and combines
+  adjacent operations into passes without changing their order.
 - [Provider selection and conversion](execution.rv) check that the requested
   backend is installed and that inputs and outputs fit single precision.
 - [Session handling](lib.rv) serializes calls and tracks the immutable weights

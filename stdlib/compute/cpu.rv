@@ -1,34 +1,55 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-use super::rustv::{self, rv_Geometry as Geometry};
+use super::{rustv, Stage};
 
 // Lend each worker's disjoint output slice to the RustV matrix and filter loops.
-fn rows(&Geometry shape, &[f32] input, &[f32] weights, usize first, &mut [f32] output) {
-    let count = output.len() / shape.p_cols as usize;
-    let source = if shape.p_inner != 0 { weights } else { input };
-    rustv::rv_cpu_rows(shape.clone(), first as u64, count as u64,
-        |i| input[i as usize], |i| weights[i as usize],
-        |to, from, size, value| {
-            let samples = &source[from as usize..][..size as usize];
-            let dest = &mut output[to as usize..][..size as usize];
-            rustv::rv_cpu_accumulate(size, value,
-                |i| samples[i as usize], |i, product| dest[i as usize] += product);
-        });
+fn rows(&Stage stage, &[f32] input, &[f32] packed, usize first, &mut [f32] output) {
+    let shape = &stage.p_shape;
+    let cols = shape.p_cols as usize;
+    if shape.p_inner == 0 && shape.p_height == 0 {
+        output.copy_from_slice(&input[first*cols..first*cols + output.len()]);
+    } else {
+        let weights = &packed[stage.p_offset as usize..];
+        let count = output.len() / cols;
+        let source = if shape.p_inner != 0 { weights } else { input };
+        rustv::rv_cpu_rows(shape.clone(), first as u64, count as u64,
+            |i| input[i as usize], |i| weights[i as usize],
+            |to, from, size, value| {
+                let samples = &source[from as usize..][..size as usize];
+                let dest = &mut output[to as usize..][..size as usize];
+                rustv::rv_cpu_accumulate(size, value,
+                    |i| samples[i as usize], |i, product| dest[i as usize] += product);
+            });
+    }
+    if stage.p_count != 0 || stage.p_relu {
+        let bias = &packed[stage.p_bias as usize..][..stage.p_count as usize];
+        for row in output.chunks_exact_mut(cols) {
+            for (col, value) in row.iter_mut().enumerate() {
+                *value = rustv::rv_cpu_finish(*value, col as u64, stage.p_count, stage.p_relu,
+                    |i| bias[i as usize]);
+            }
+        }
+    }
 }
 
 // Assign complete rows according to the RustV partition.
-pub(super) fn run(&Geometry shape, &[f32] input, &[f32] weights, &mut [f32] output) -> result<(), text> {
-    let available = std::thread::available_parallelism().map_or(1, usize::from);
-    let stride = rustv::rv_cpu_stride(shape.clone(), available as u64) as usize;
+pub(super) fn run(&Stage stage, &[f32] input, &[f32] weights, &mut [f32] output) -> result<(), text> {
+    let shape = &stage.p_shape;
     let cols = shape.p_cols as usize;
+    // Query the process CPU quota only if the work can be split.
+    let mut stride = rustv::rv_cpu_stride(shape.clone(), 8) as usize;
+    if output.len() > stride * cols {
+        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        stride = rustv::rv_cpu_stride(shape.clone(), available as u64) as usize;
+    }
     if output.len() <= stride * cols {
-        rows(shape, input, weights, 0, output);
+        rows(stage, input, weights, 0, output);
         return ok(());
     }
     std::thread::scope(|scope| {
         for (index, chunk) in output.chunks_mut(stride*cols).enumerate() {
             std::thread::Builder::new().spawn_scoped(scope, move || {
-                rows(shape, input, weights, index*stride, chunk)
+                rows(stage, input, weights, index*stride, chunk)
             }).map_err(|e| format!("compute CPU worker: {e}"))?;
         }
         ok(())

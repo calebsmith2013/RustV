@@ -1,14 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std math;
+
 // Keep the task count bounded by both available CPUs and useful work.
 // Every worker owns whole rows, even at the last short partition.
 fn cpu_stride(Geometry shape, int available) -> int {
     let rows = shape.planes * shape.rows;
-    let products = rows * shape.cols * (shape.inner + shape.height * shape.width);
+    let terms = shape.inner + shape.height * shape.width;
+    let products = rows * shape.cols * (if terms == 0 { 1 } else { terms });
     let batches = (products + 262143) / 262144;
     let limit = if available < 8 { available } else { 8 };
     let workers = if batches < limit { batches } else { limit };
     if workers < 2 { return rows; }
     (rows + workers - 1) / workers
+}
+
+// Apply post-operations in order. Keep negative infinity visible to
+// the range check, even when a ReLU would otherwise clamp it to zero.
+fn cpu_finish(mut f32 value, int column, int count, bool relu, fn(int) -> f32 bias) -> f32 {
+    if count > 0 { value += bias(if count == 1 { 0 } else { column }); }
+    if relu && value < 0f32 && math.finite(value) { return 0f32; }
+    value
 }
 
 // Both views cover the same contiguous span. Use local offsets so

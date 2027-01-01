@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Differential coverage for mixed shapes, standalone activations, repeated
+// biases and partial tiles. Fixed seed and bounded values keep failures
+// reproducible. Compare every value with a separate f64 tensor computation.
+use sdk compute;
+use std math;
+use std tensor as t;
+
+fn values(int n, int seed) -> list<f64> {
+    [for i in 0..n { (math.real((seed + 7 * i + 17 * (i / 9)) % 29) - 14f64) / 128f64 }]
+}
+
+fn relu(f64 x) -> f64 { if x < 0f64 { 0f64 } else { x } }
+
+fn main() -> result<unit> {
+    let backend = if list_len(args()) == 0 { "cpu" } else { path_text(args()[0])? };
+    let session = compute.open(backend)?;
+    let trials = 160;
+    let mut rng = 170311;
+    let mut operations = 0;
+    let mut passes = 0;
+    let mut biggest = 0f64;
+    let mut inspected = 0;
+    for seed in 0..trials {
+        let batch = 1 + seed % 3;
+        let rows = 1 + ((seed * 17) % 39);
+        let mut cols = 1 + ((seed * 11) % 43);
+        let x = t.create([batch, rows, cols], values(batch * rows * cols, seed))?;
+        let mut y = x;
+        let mut steps = list<compute.Step>();
+        let count = if seed % 31 == 0 { 64 } else { 1 + (seed % 17) };
+        for j in 0..count {
+            rng = (48271 * rng) % 2147483647;
+            let tag = rng % 5;
+            if tag == 0 {
+                let next = 1 + (rng / 5) % 52;
+                let w = t.create([cols, next], values(cols * next, rng))?;
+                push(steps, compute.matmul(w));
+                y = t.matmul(y, w)?;
+                cols = next;
+            } else if tag == 1 {
+                let pad = (rng / 5) % 3;
+                let side = 2 * pad + 1;
+                let k = t.create([side, side], values(side * side, rng))?;
+                push(steps, compute.filter(k));
+                y = t.reshape(t.conv2d(t.reshape(y, [batch, rows, cols, 1])?,
+                    t.reshape(k, [side, side, 1, 1])?, 1, pad)?, [batch, rows, cols])?;
+            } else if tag == 2 || tag == 3 {
+                let b = if tag == 2 { t.filled([], (math.real(rng % 19) - 10f64) / 32f64)? }
+                    else { t.create([cols], values(cols, rng))? };
+                push(steps, compute.bias(b));
+                y = t.add(y, b)?;
+            } else {
+                push(steps, compute.relu());
+                y = t.map_values(y, relu)?;
+            }
+        }
+        let got = await_rust(compute.run_f32(session, x, steps))?;
+        let again = await_rust(compute.run_f32(session, x, steps))?;
+        if t.shape(got.value) != t.shape(y) || t.data(got.value) != t.data(again.value) {
+            return err(f"bad shape or warm result at {seed}");
+        }
+        let reference = t.data(y);
+        for i, v in t.data(got.value) {
+            let delta = math.abs64(reference[i] - v) / (1f64 + math.abs64(reference[i]));
+            if delta > biggest { biggest = delta; }
+            if delta > 0.00002f64 { return err(f"bad answer at {seed}, {i}, delta {delta}"); }
+        }
+        inspected += list_len(reference);
+        passes += got.dispatches;
+        operations += count;
+    }
+    let name = compute.info(session).name;
+    print(f"passed {trials} chains on {name} ({operations} steps in {passes} passes)");
+    print(f"{inspected} outputs, largest scaled error {biggest}");
+    ok(())
+}

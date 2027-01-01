@@ -1,7 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Offscreen Vulkan through the same RustV-SDL bindings as Lantern.
-use super::rustv::rv_Geometry as Geometry;
+use super::{Stage, Update};
 use sdl3_sys::everything::*;
 use std::ffi::{CStr, c_void};
 use std::ptr::{copy_nonoverlapping, null, null_mut};
@@ -110,6 +110,7 @@ pub(super) struct Gpu {
     Slot<SDL_GPUBuffer> input,
     Slot<SDL_GPUBuffer> weights,
     Slot<SDL_GPUBuffer> output,
+    Slot<SDL_GPUBuffer> fault,
     Slot<SDL_GPUTransferBuffer> up,
     Slot<SDL_GPUTransferBuffer> down,
     bool failed,
@@ -130,7 +131,7 @@ impl Gpu {
             let mut gpu = Self {
                 device, pipeline: null_mut(), name: String::new(), failed: false, _video: video,
                 input: Slot::empty(), weights: Slot::empty(), output: Slot::empty(),
-                up: Slot::empty(), down: Slot::empty(),
+                fault: Slot::empty(), up: Slot::empty(), down: Slot::empty(),
             };
             let driver = SDL_GetGPUDeviceDriver(device);
             if driver.is_null() || CStr::from_ptr(driver) != c"vulkan" {
@@ -145,7 +146,7 @@ impl Gpu {
             gpu.pipeline = require(SDL_CreateGPUComputePipeline(device, &SDL_GPUComputePipelineCreateInfo {
                 code_size: std::mem::size_of_val(code.as_slice()), code: code.as_ptr().cast(),
                 entrypoint: c"main".as_ptr(), format: SDL_GPU_SHADERFORMAT_SPIRV,
-                num_readonly_storage_buffers: 2, num_readwrite_storage_buffers: 1,
+                num_readonly_storage_buffers: 2, num_readwrite_storage_buffers: 2,
                 num_uniform_buffers: 1, threadcount_x: 8, threadcount_y: 8, threadcount_z: 1,
                 ..Default::default()
             }), "compute pipeline")?;
@@ -153,52 +154,81 @@ impl Gpu {
         }
     }
 
-    // Stage inputs and wait for the fence before reading the output.
-    pub(super) fn run(&mut self, &Geometry shape, &[f32] input, &[f32] weights, bool reused,
-                      &mut [f32] output) -> result<(int, int), text> {
+    // Stage inputs and wait for one fence before reading the final output.
+    pub(super) fn run(&mut self, &[Stage] stages, &[f32] input, &[f32] weights, &[Update] updates,
+                      &mut [f32] output) -> result<(), text> {
         if self.failed { return err("Vulkan session failed, open a new session".into()); }
-        // The geometry checks bound each buffer to 64 MiB. Never cycle
-        // the weights buffer, since an unchanged snapshot stays resident.
         let a = std::mem::size_of_val(input) as u32;
         let b = std::mem::size_of_val(weights) as u32;
         let n = std::mem::size_of_val(output) as u32;
-        let upload = if reused { a } else { a + b };
+        let control = if stages.len() > 1 { 4 } else { 0 };
+        let changed: usize = updates.iter().map(|u| u.end - u.start).sum();
+        let upload = a + 4 * changed as u32;
         let device = self.device;
-        self.input.reserve(device, a, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ)?;
-        self.weights.reserve(device, b, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ)?;
-        self.output.reserve(device, n, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE)?;
+        let sizes = super::buffers(stages, input.len(), output.len());
+        let usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+        self.input.reserve(device, sizes[0] as u32, usage)?;
+        self.output.reserve(device, sizes[1] as u32, usage)?;
+        self.fault.reserve(device, 4, usage)?;
+        self.weights.reserve(device, b.max(4), SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ)?;
         self.up.reserve_transfer(device, upload, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD)?;
         self.down.reserve_transfer(device, n, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD)?;
-        let (args, x, y) = super::grid(shape);
+        let slots = [self.input.ptr, self.output.ptr];
         unsafe {
             let mapped = require(SDL_MapGPUTransferBuffer(device, self.up.ptr, false), "upload mapping")?;
             copy_nonoverlapping(input.as_ptr().cast::<u8>(), mapped.cast::<u8>(), a as usize);
-            if !reused {
-                copy_nonoverlapping(weights.as_ptr().cast::<u8>(), mapped.cast::<u8>().add(a as usize), b as usize);
+            let mut offset = a;
+            for update in updates {
+                let values = &weights[update.start..update.end];
+                let bytes = std::mem::size_of_val(values);
+                copy_nonoverlapping(values.as_ptr().cast::<u8>(), mapped.cast::<u8>().add(offset as usize), bytes);
+                offset += bytes as u32;
             }
             SDL_UnmapGPUTransferBuffer(device, self.up.ptr);
             let mut cmd = Command(require(SDL_AcquireGPUCommandBuffer(device), "command allocation")?);
             let copy = require(SDL_BeginGPUCopyPass(cmd.0), "upload pass")?;
             SDL_UploadToGPUBuffer(copy,
                 &SDL_GPUTransferBufferLocation { transfer_buffer: self.up.ptr, offset: 0 },
-                &SDL_GPUBufferRegion { buffer: self.input.ptr, offset: 0, size: a }, false);
-            if !reused {
+                &SDL_GPUBufferRegion { buffer: slots[0], offset: 0, size: a-control }, false);
+            if control != 0 {
                 SDL_UploadToGPUBuffer(copy,
-                    &SDL_GPUTransferBufferLocation { transfer_buffer: self.up.ptr, offset: a },
-                    &SDL_GPUBufferRegion { buffer: self.weights.ptr, offset: 0, size: b }, false);
+                    &SDL_GPUTransferBufferLocation { transfer_buffer: self.up.ptr, offset: a-control },
+                    &SDL_GPUBufferRegion { buffer: self.fault.ptr, offset: 0, size: control }, false);
+            }
+            offset = a;
+            for update in updates {
+                let size = 4 * (update.end - update.start) as u32;
+                SDL_UploadToGPUBuffer(copy,
+                    &SDL_GPUTransferBufferLocation { transfer_buffer: self.up.ptr, offset },
+                    &SDL_GPUBufferRegion { buffer: self.weights.ptr, offset: 4 * update.start as u32, size }, false);
+                offset += size;
             }
             SDL_EndGPUCopyPass(copy);
-            let dest = SDL_GPUStorageBufferReadWriteBinding { buffer: self.output.ptr, ..Default::default() };
-            let pass = require(SDL_BeginGPUComputePass(cmd.0, null(), 0, &dest, 1), "compute pass")?;
-            SDL_BindGPUComputePipeline(pass, self.pipeline);
-            SDL_BindGPUComputeStorageBuffers(pass, 0, [self.input.ptr, self.weights.ptr].as_ptr(), 2);
-            SDL_PushGPUComputeUniformData(cmd.0, 0, args.as_ptr().cast(), std::mem::size_of_val(&args) as u32);
-            SDL_DispatchGPUCompute(pass, x, y, 1);
-            SDL_EndGPUComputePass(pass);
+
+            // SDL synchronizes a producer and its dependent read across
+            // compute passes. Keep them in one command buffer and fence once.
+            for (index, stage) in stages.iter().enumerate() {
+                let (args, x, y) = super::grid(stage, index + 1 < stages.len());
+                let dest = [
+                    SDL_GPUStorageBufferReadWriteBinding { buffer: slots[(index+1)%2], ..Default::default() },
+                    SDL_GPUStorageBufferReadWriteBinding { buffer: self.fault.ptr, ..Default::default() },
+                ];
+                let pass = require(SDL_BeginGPUComputePass(cmd.0, null(), 0, dest.as_ptr(), 2), "compute pass")?;
+                SDL_BindGPUComputePipeline(pass, self.pipeline);
+                SDL_BindGPUComputeStorageBuffers(pass, 0, [slots[index%2], self.weights.ptr].as_ptr(), 2);
+                SDL_PushGPUComputeUniformData(cmd.0, 0, args.as_ptr().cast(), std::mem::size_of_val(&args) as u32);
+                SDL_DispatchGPUCompute(pass, x, y, 1);
+                SDL_EndGPUComputePass(pass);
+            }
             let read = require(SDL_BeginGPUCopyPass(cmd.0), "readback pass")?;
             SDL_DownloadFromGPUBuffer(read,
-                &SDL_GPUBufferRegion { buffer: self.output.ptr, offset: 0, size: n },
+                &SDL_GPUBufferRegion { buffer: slots[stages.len()%2], offset: 0, size: n-control },
                 &SDL_GPUTransferBufferLocation { transfer_buffer: self.down.ptr, offset: 0 });
+            if control != 0 {
+                SDL_DownloadFromGPUBuffer(read,
+                    &SDL_GPUBufferRegion { buffer: self.fault.ptr, offset: 0, size: control },
+                    &SDL_GPUTransferBufferLocation { transfer_buffer: self.down.ptr, offset: n-control });
+            }
             SDL_EndGPUCopyPass(read);
             self.failed = true;
             let submitted = std::mem::replace(&mut cmd.0, null_mut());
@@ -211,7 +241,7 @@ impl Gpu {
             SDL_UnmapGPUTransferBuffer(device, self.down.ptr);
             self.failed = false;
         }
-        ok((upload as u64, n as u64))
+        ok(())
     }
 }
 
@@ -222,7 +252,7 @@ impl Drop for Gpu {
             for slot in [&self.up, &self.down] {
                 if !slot.ptr.is_null() { SDL_ReleaseGPUTransferBuffer(self.device, slot.ptr); }
             }
-            for slot in [&self.input, &self.weights, &self.output] {
+            for slot in [&self.input, &self.weights, &self.output, &self.fault] {
                 if !slot.ptr.is_null() { SDL_ReleaseGPUBuffer(self.device, slot.ptr); }
             }
             if !self.pipeline.is_null() { SDL_ReleaseGPUComputePipeline(self.device, self.pipeline); }

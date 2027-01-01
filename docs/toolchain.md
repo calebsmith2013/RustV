@@ -1151,14 +1151,57 @@ name, selection reason and setup time in microseconds.
   shape, uses zero padding and keeps the kernel in its original orientation.
   Each kernel dimension must be odd and at most 31.
 
-Read the returned `.value` as a [tensor](api/tensor.md). Both operations
-narrow inputs to `f32`, accumulate in `f32` and widen the results to `f64`.
-Nonfinite conversions and results are errors. Rounding can vary by device.
-Keep using `std tensor` for double precision. Session handles share buffers
-and serialize submissions. Passing the same immutable weights again saves
-a conversion and a device upload. The result reports `reused_weights`,
-`uploaded_bytes`, `downloaded_bytes` and `elapsed_us` including conversion,
-queueing and readback.
+Use `compute.run_f32` to keep intermediate results on the device. The list
+below describes two layers. The first product, bias and ReLU run in one
+pass. The second product reads the activated values directly and returns
+the two scores. Reuse the list and session for the next batch.
+
+```rustv
+use sdk compute;
+use std tensor;
+
+fn main() -> result<unit> {
+    let session = compute.open("cpu")?;
+    let x = tensor.create([2, 2], [1f64, -2f64, 3f64, 4f64])?;
+    let w = tensor.create([2, 2], [1f64, 2f64, -1f64, 1f64])?;
+    let b = tensor.create([2], [-1f64, 1f64])?;
+    let head = tensor.create([2, 1], [2f64, 1f64])?;
+    let steps = [compute.matmul(w), compute.bias(b), compute.relu(), compute.matmul(head)];
+    let out = await_rust(compute.run_f32(session, x, steps))?;
+    let scores = tensor.data(out.value);
+    print(f"{scores[0]} {scores[1]} in {out.dispatches} passes");
+    ok(())
+}
+```
+
+This prints `5.0 11.0 in 2 passes`. Use `compute.filter(kernel)` for a
+same-size filter in the list. `compute.bias(b)` accepts a scalar, a
+one-element vector or a vector matching the last axis at that point in
+the list. `compute.relu()` sets negative values to zero. Steps run in the
+order given. Each call accepts 1 to 64 steps and up to 33,554,432 distinct
+parameter elements. Shapes are checked before submission.
+
+All three calls narrow inputs to `f32`, accumulate in `f32` and return
+`.value` as an `f64` [tensor](api/tensor.md). Nonfinite conversions,
+intermediates and results are errors. Rounding can vary by device.
+Keep using `std tensor` for double precision.
+
+Session handles share buffers and serialize submissions. Unchanged
+parameters at the same offsets can stay resident between calls. A change
+to one bias can upload just that bias. Growing the packed parameter buffer
+requires a full upload. Inspect the other fields on `compute.Output`.
+
+- `reused_weights` is true when the call had parameters and all were reused.
+- `dispatches` counts passes after fusion, including on the CPU.
+- `uploaded_bytes` and `downloaded_bytes` count host transfers of tensors,
+  changed parameters and one four-byte error flag in each direction for
+  multi-pass calls. They exclude command data and are zero on the CPU.
+- `elapsed_us` includes validation, conversion, queueing and readback.
+
+For a complete classifier, try [scoring Ink shapes](../examples/ai/README.md#models-and-inference).
+The first pass scores 64 templates. The second combines their votes into
+four class scores for each input. The example checks the predictions for
+every possible single-pixel change to the templates.
 
 Run the [workload comparison](../examples/ai/compute_bench.rv) on the
 deployment machine. Compare setup and first call separately from the
@@ -1169,6 +1212,16 @@ to transfer than to filter on the CPU.
 build/compute-sdk/rustv build -O --sdk-only examples/ai/compute_bench.rv examples/ai/loupe_samples.rv -o build/compute-bench
 build/compute-bench cpu 31
 SDL_VIDEO_DRIVER=offscreen build/compute-bench vulkan 31
+```
+
+The [chain benchmark](../examples/ai/compute_chain_bench.rv) compares
+separate calls with a single chain. It checks both against the standard
+tensor operators and keeps each layer's weights warm in both modes.
+
+```sh
+build/compute-sdk/rustv build -O --sdk-only examples/ai/compute_chain_bench.rv examples/ai/loupe_samples.rv -o build/compute-chain-bench
+build/compute-chain-bench cpu 31
+SDL_VIDEO_DRIVER=offscreen build/compute-chain-bench vulkan 31
 ```
 
 ### Build a Linux service SDK

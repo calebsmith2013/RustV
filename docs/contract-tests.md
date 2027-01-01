@@ -701,7 +701,7 @@ spelling hint must be suppressed.
 Start with `make check-compute-coverage` to measure the CPU provider in
 a temporary copy of the [Linux compute kit](toolchain.md#build-a-linux-compute-sdk).
 The report lists the functions reached and the devices used. A CPU run
-leaves optional device code and the shared device grid unverified.
+leaves optional device code, buffer sizing and the shared device grid unverified.
 
 On a host with Vulkan and an OpenCL CPU implementation, run
 

@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A template classifier for Ink's four shapes. Each shape has 16 valid
+// positions. The two matrices and the bias stay in one reusable step list.
+use local ink;
+use sdk compute;
+use std tensor as t;
+
+// For a binary template p, the dot product with (2p - 1) plus the bias
+// below equals 2 minus the number of differing pixels. ReLU leaves a
+// vote of 2 for an exact match, 1 for a single error and 0 otherwise.
+fn classifier(list<list<f64>> templates) -> result<list<compute.Step>> {
+    let mut weights = list<f64>();
+    let mut bias = list<f64>();
+    let mut votes = list<f64>();
+    for i, pixels in templates {
+        let mut offset = 2f64;
+        for p in pixels {
+            push(weights, 2f64 * p - 1f64);
+            offset -= p;
+        }
+        push(bias, offset);
+        for label in 0..4 { push(votes, if i / 16 == label { 1f64 } else { 0f64 }); }
+    }
+    let w = t.permute(t.create([64, 64], weights)?, [1, 0])?;
+    let b = t.create([64], bias)?;
+    let classes = t.create([64, 4], votes)?;
+    ok([compute.matmul(w), compute.bias(b), compute.relu(), compute.matmul(classes)])
+}
+
+fn main() -> result<unit> {
+    let backend = if list_len(args()) == 0 { "cpu" } else { path_text(args()[0])? };
+    let session = compute.open(backend)?;
+    let mut templates = list<list<f64>>();
+    for label in 0..4 {
+        for y in 2..6 {
+            for x in 2..6 { push(templates, ink.mark(label, x, y)); }
+        }
+    }
+    let steps = classifier(templates)?;
+    let device = compute.info(session);
+    print(f"{device.backend} on {device.name}");
+    // Classify the clean templates, then every possible one-pixel change.
+    for copies in [1, 64] {
+        let mut batch = list<f64>();
+        for pixels in templates {
+            for index in 0..copies {
+                let mut sample = pixels;
+                if copies > 1 { sample[index] = 1f64 - sample[index]; }
+                list_extend(batch, sample);
+            }
+        }
+        let count = 64 * copies;
+        let input = t.create([count, 64], batch)?;
+        let out = await_rust(compute.run_f32(session, input, steps))?;
+        let labels = t.argmax(out.value, 1)?;
+        let scores = t.data(out.value);
+        let vote = if copies == 1 { 2f64 } else { 1f64 };
+        for i, label in labels {
+            if label != i / (16 * copies) || scores[i * 4 + label] != vote {
+                return err(f"wrong prediction for sample {i}");
+            }
+        }
+        let kind = if copies == 1 { "clean" } else { "damaged" };
+        print(f"{list_len(labels)} correct {kind} marks in {out.dispatches} passes, reused {out.reused_weights}");
+    }
+    ok(())
+}

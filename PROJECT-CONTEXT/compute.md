@@ -15,13 +15,25 @@ The [package guide](../stdlib/compute/README.md) links the adapters and
 the shared kernel. Keep [the tensor fixtures](../tests/programs/compute/README.md)
 in sync with their geometry and precision limits.
 
-- `stdlib/compute/geometry.rv` validates tensor ranks, output sizes, filter
-  limits and leading dimensions once. Tensor storage stays immutable and
-  finite `f64`. Only the two named `f32` calls narrow values. Both input and
-  output ranges are checked. Each session owns one worker-serialized set of
-  buffers. A retained Arc pins the last successful weight snapshot. An
-  equal shape or a recycled address cannot establish a hit. Always submit
-  fresh dimensions, including after a reshape.
+- `stdlib/compute/geometry.rv` validates the entire list of 1 to 64 steps
+  before a worker touches session state. Each pass can contain a product
+  or filter followed by a bias and ReLU. Any of the three can stand alone.
+  Respect list order and never combine two additions. A bias broadcasts a
+  scalar, a one-element vector or one value per column. Only the explicit
+  `_f32` calls narrow the immutable, finite `f64` tensors.
+- `lib.rv` serializes submissions per session. It packs at most 33,554,432
+  distinct parameter elements into one 128 MiB buffer. Steps that use the
+  same backing allocation share a slot even across reshapes. Retained Arcs
+  pin the last successful parameter set. Reuse requires the same allocation
+  and offset. Upload adjacent changes together and refresh all weights on
+  growth. A standalone activation leaves the previous weights available.
+  Always submit fresh dimensions, including after a reshape.
+- Size two alternating device buffers for the largest tensor assigned to
+  each. Only the input, changed parameters and final output cross the host
+  boundary. Multi-pass runs also send and retrieve one four-byte error
+  flag. Intermediate kernels atomically flag nonfinite values. Check the
+  flag and final tensor before publishing the new weight snapshot. The
+  counters include the flag and exclude uniforms and device-local copies.
 - `execution.rv` lists providers and selects a device before loading a
   driver. The same RustV code checks binary32 conversion and readback on
   CPU, Vulkan and OpenCL. An invalid input leaves the old weights usable.
@@ -29,27 +41,30 @@ in sync with their geometry and precision limits.
   `tests/programs/compute/tensors.rv` checks all three paths and rounding
   at adjacent ties. Run `make check-compute-coverage` after adding a file
   to the builder and the `SYNC` inventory in `tools/contract_compute.py`.
-- `cpu_rows.rv` computes the row partition and accumulates products in
-  single precision. It clips both axes before reading a filter tap.
-  `cpu.rv` lends input slices and disjoint, zeroed output slices to at
+- `cpu_rows.rv` computes the row partition, accumulates products and
+  applies bias and ReLU in single precision. It clips both axes before
+  reading a filter tap. `cpu.rv` lends input and disjoint output slices to at
   most eight scoped workers. The builder emits the shared RustV sources into
   one module so they share the validated geometry. `make check-compute`
   covers a short final chunk and a filter larger than each batch plane.
   `geometry.rv` also computes the flattened device grid. Distinguish
   `Slot.reserve_transfer` from `Slot.reserve` so the coverage inventory
   can identify each Vulkan allocation independently.
-  `vulkan.rv` uses the [SDL compute pipeline](https://wiki.libsdl.org/SDL3/SDL_CreateGPUComputePipeline)
+- `vulkan.rv` uses the [SDL compute pipeline](https://wiki.libsdl.org/SDL3/SDL_CreateGPUComputePipeline)
   through the locked RustV-SDL engine profile. Open video on the main
-  thread. A dispatch acquires, submits and waits for its own command
-  buffer on one worker. An 8×8 group writes a 32×32 matrix tile or an
-  8×8 filter tile. Check ragged edges and the two-dimensional group
-  count when changing `kernels/compute.comp`.
+  thread. Use [separate compute passes](https://wiki.libsdl.org/SDL3/SDL_BeginGPUComputePass)
+  for dependent dispatches in one command buffer and wait for one fence.
+  An 8×8 group writes a 32×32 matrix tile or an 8×8 filter or pointwise
+  tile. Check ragged edges and the two-dimensional group count when
+  changing `kernels/compute.comp`.
 - `opencl.rv` loads the ICD only on request. It checks device type,
   endianness, address width and advertised intermediate formats before
   [loading the OpenCL module](https://registry.khronos.org/OpenCL/specs/unified/refpages/man/html/clCreateProgramWithIL.html).
-  Keep the two SPIR-V targets separate. Use independent work items for
-  OpenCL products. A barrier-based version failed on partial tiles with
-  PoCL. Reject a failed submission until the session is reopened.
+  An [in-order queue](https://registry.khronos.org/OpenCL/specs/unified/refpages/man/html/clCreateCommandQueue.html)
+  sequences the kernels and a single blocking read. Blocking uploads keep
+  host slices valid through each write. Keep the two SPIR-V targets
+  separate. A barrier-based product failed on partial tiles with PoCL.
+  Reopen a session after a driver submission failure.
 
 ## Coverage
 
@@ -66,23 +81,32 @@ new, unregistered compute file remains visible as unassigned.
 ```sh
 make check-compute
 make compute-sdk COMPUTE_BACKENDS="vulkan opencl"
-SDL_VIDEO_DRIVER=offscreen python3 tests/sdk/compute.py --trace vulkan opencl-cpu
+SDL_VIDEO_DRIVER=offscreen python3 tests/sdk/compute.py --trace --pocl-trace vulkan opencl-cpu
 ```
 
-The last command needs strace, a Vulkan device and a compatible OpenCL
-CPU implementation. Substitute `opencl` for an OpenCL GPU. To select one
-Vulkan ICD, set `VK_DRIVER_FILES` to its JSON file. The test checks a
-compiler in isolation, a missing package, strict device choice, ordinary
-executable identity, and host-only builds. `tests/programs/compute/tensors.rv`
-compares against the existing tensor operators, exercises cache invalidation
-and checks dispatches beyond 65,535 groups.
+The last command needs strace, a Vulkan device and a PoCL CPU device
+with text event tracing. Omit `--pocl-trace` for another OpenCL provider
+and use `opencl` for a GPU. To select one Vulkan ICD, set `VK_DRIVER_FILES`
+to its JSON file. The test covers compiler-only checks, a missing package,
+strict device choice, ordinary executable identity and offline builds.
+`tests/programs/compute/tensors.rv` covers reuse, concurrent submissions,
+overflow recovery and dispatches beyond 65,535 groups. The PoCL trace
+checks the actual reads, writes and dispatch count for a mixed chain.
+`tests/programs/compute/chains.rv` checks 160 reproducible sequences
+against standard `f64` tensor operations, then repeats each submission.
+The [template classifier](../examples/ai/compute_marks.rv) uses the binary
+templates from `ink.mark` and checks all one-pixel changes in a second,
+larger batch. It implements a two-layer voting rule with exact integer
+scores in single precision. Ink's trained convolutional model is separate.
 
 `examples/ai/compute_bench.rv` times complete calls, including copies and
 readback. It checks first and last results for square matrices and one
-output channel of the first Loupe layer on batches of 8×8 masks. This is a
-filter benchmark. Full inference, gradients, native CUDA and Metal remain
-separate work. Keep automatic selection on CPU pending consistent device
-wins on representative inputs. Test NVIDIA Vulkan and OpenCL GPUs on
+output channel of the first Loupe layer on batches of 8×8 masks.
+`examples/ai/compute_chain_bench.rv` compares two fused layers submitted
+separately with the same layers submitted together. Full Loupe inference,
+gradients, native CUDA and Metal remain separate work. Keep automatic
+selection on CPU pending consistent device wins on representative
+inputs. Test NVIDIA Vulkan and OpenCL GPUs on
 physical hardware before claiming those configurations.
 
 ## First Linux measurements
@@ -106,3 +130,32 @@ For the 512×512 product, reuse reduced upload from 2 MiB to 1 MiB.
 Every call still returned 1 MiB. Recheck on idle devices before setting
 thresholds. The irregular matrix and filter tests also passed on
 lavapipe and PoCL CPU. Valgrind reported no memory errors on the PoCL run.
+
+## Chained Linux measurements
+
+On 2027-01-01 the [chain benchmark](../examples/ai/compute_chain_bench.rv)
+ran 31 warm pairs per size in all six CPU and Vulkan device orders.
+It alternates which mode runs first. Each separately submitted layer has a
+dedicated session so both modes reuse all parameters. The table shows the
+medians of the six per-process p50 and p95 times in milliseconds for a
+batch of 256. Setup, a warmup pair and reference checks are excluded.
+The host was shared and clock speeds varied.
+
+| Workload | Device | Separate p50 / p95 | Chain p50 / p95 |
+| --- | --- | ---: | ---: |
+| Dense | i9-9880H | 19.86 / 34.73 | 12.99 / 21.34 |
+| Dense | Radeon NAVI14 | 7.04 / 26.72 | 2.50 / 19.79 |
+| Dense | Intel UHD 630 | 20.32 / 30.82 | 6.03 / 12.29 |
+| Loupe channel | i9-9880H | 1.12 / 4.16 | 0.85 / 3.32 |
+| Loupe channel | Radeon NAVI14 | 4.46 / 21.15 | 2.15 / 19.17 |
+| Loupe channel | Intel UHD 630 | 6.20 / 16.11 | 3.70 / 5.47 |
+
+The dense network maps 64 inputs to 512 hidden values with bias and ReLU,
+then to 32 outputs. Warm Vulkan transfers fell from 1,146,880 to 98,312
+bytes per batch. The Loupe test stops after the second filter and bias of
+one channel on 8×8 masks. Transfers fell from 262,144 to 131,080 bytes.
+The chain removes an upload and a download of the hidden tensor, adding
+eight bytes for error reporting. Both Vulkan devices had lower median
+latency with the chain in all six 256-row dense trials. The CPU was quicker
+on a single dense row and had the lowest median for the Loupe channel at
+every tested batch size. Keep `auto` on CPU.

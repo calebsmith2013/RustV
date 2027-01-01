@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 include!(concat!(env!("RUSTV_COMPUTE_DIR"), "/geometry.rs"));
+use rustv::rv_Stage as Stage;
 
 mod cpu {
     include!(concat!(env!("RUSTV_COMPUTE_DIR"), "/cpu.rs"));
@@ -38,6 +39,40 @@ pub struct Output {
     pub int p_uploaded_bytes,
     pub int p_downloaded_bytes,
     pub int p_elapsed_us,
+    pub int p_dispatches,
+}
+
+// A step retains its immutable tensor. Lists can be reused across calls,
+// batches, sessions and providers, with shape checks on each submission.
+#[derive(Clone)]
+pub struct Step {
+    rustv::rv_Operation op,
+    option<Tensor> parameter,
+}
+
+// Multiply [..., M, K] by [K, N], sharing the right matrix across planes.
+pub fn matmul(Tensor weights) -> Step {
+    Step { op: rustv::rv_Operation::v_Matmul, parameter: some(weights) }
+}
+
+// Zero-padded cross-correlation over the last two axes, with no kernel flip.
+pub fn filter(Tensor kernel) -> Step {
+    Step { op: rustv::rv_Operation::v_Filter, parameter: some(kernel) }
+}
+
+// Broadcast a scalar or a vector along the last output axis.
+pub fn bias(Tensor values) -> Step {
+    Step { op: rustv::rv_Operation::v_Bias, parameter: some(values) }
+}
+
+// Clamp negative results to zero after checking the finite range.
+pub fn relu() -> Step {
+    Step { op: rustv::rv_Operation::v_Relu, parameter: none() }
+}
+
+// Run the steps in order and return only the final tensor.
+pub fn run_f32(Session session, Tensor input, RvList<Step> steps) -> TaskFuture<result<Output, text>> {
+    Box::pin(evaluate(session, input, steps))
 }
 
 enum Backend {
@@ -50,10 +85,21 @@ enum Backend {
 
 struct State {
     Backend backend,
-    option<Arc<Vec<f64>>> snapshot,
+    list<Parameter> snapshot,
     list<f32> input,
     list<f32> weights,
     list<f32> output,
+}
+
+struct Parameter {
+    usize offset,
+    Arc<Vec<f64>> data,
+}
+
+// Track writes in elements. Adjacent misses share an upload.
+struct Update {
+    usize start,
+    usize end,
 }
 
 #[derive(Clone)]
@@ -90,7 +136,7 @@ pub fn open(text requested) -> result<Session, text> {
         _ => return err("invalid compute provider selection".into()),
     };
     let state = State {
-        backend, snapshot: none(), input: Vec::new(), weights: Vec::new(), output: Vec::new(),
+        backend, snapshot: Vec::new(), input: Vec::new(), weights: Vec::new(), output: Vec::new(),
     };
     let device = Device {
         p_backend: label, p_name: name, p_reason: reason,
@@ -105,8 +151,7 @@ pub fn info(Session session) -> Device {
 }
 
 // Borrow immutable tensor storage and the session's reusable packing area.
-fn pack(&[f64] source, &mut Vec<f32> dest) -> result<(), text> {
-    dest.resize(source.len(), 0.0);
+fn pack(&[f64] source, &mut [f32] dest) -> result<(), text> {
     rustv::rv_pack_f32(source.len() as u64,
         |i| source[i as usize], |i, value| dest[i as usize] = value)
 }
@@ -118,80 +163,170 @@ struct Completed {
     int downloaded,
 }
 
-// Pack the validated RustV grid and shader arguments for either driver.
+fn elements(&Stage stage) -> usize {
+    let shape = &stage.p_shape;
+    (shape.p_planes * shape.p_rows * shape.p_cols) as usize
+}
+
+// Alternate two buffers. Size them before recording any commands, including
+// outputs larger than either the input or the last result. Multi-pass calls
+// carry a zero in the input tail and return one sticky error word at the end.
 #[cfg(any(compute_vulkan, compute_opencl))]
-fn grid(&rustv::rv_Geometry shape) -> ([u32; 8], u32, u32) {
+fn buffers(&[Stage] stages, usize initial, usize last) -> [usize; 2] {
+    let mut sizes = [initial, 0];
+    for (index, stage) in stages.iter().enumerate() {
+        let slot = (index + 1) % 2;
+        sizes[slot] = sizes[slot].max(elements(stage));
+    }
+    let slot = stages.len() % 2;
+    sizes[slot] = sizes[slot].max(last);
+    [sizes[0] * 4, sizes[1] * 4]
+}
+
+// Pack the validated RustV grid into three 16-byte vectors for both
+// drivers. A bias length of zero disables the addition.
+#[cfg(any(compute_vulkan, compute_opencl))]
+fn grid(&Stage stage, bool intermediate) -> ([u32; 12], u32, u32) {
+    let shape = &stage.p_shape;
     let (total, x, y) = rustv::rv_dispatch_grid(shape.clone());
     let rows = total as u32;
     let cols = shape.p_cols as u32;
     let args = [rows, cols, shape.p_inner as u32, shape.p_rows as u32,
-        shape.p_height as u32, shape.p_width as u32, 0, 0];
+        shape.p_height as u32, shape.p_width as u32, stage.p_offset as u32, 0,
+        stage.p_bias as u32, stage.p_count as u32, stage.p_relu as u32, intermediate as u32];
     (args, x as u32, y as u32)
 }
 
 impl State {
-    // Reuse resident weights only for the retained immutable allocation.
-    fn execute(&mut self, &rustv::rv_Geometry shape, &[f64] left, Arc<Vec<f64>> right)
-            -> result<Completed, text> {
-        pack(left, &mut self.input)?;
-        // Retaining the Arc guarantees that a mutation detaches first. A
-        // recycled address or an equal shape alone can never hit this cache.
-        let reused = self.snapshot.as_ref().is_some_and(|old| Arc::ptr_eq(old, &right));
-        if !reused {
-            self.snapshot = none();
-            pack(&right, &mut self.weights)?;
+    // Reuse requires both the same immutable allocation and the same
+    // location in the packed buffer. Growth can replace the device buffer.
+    fn refresh(&mut self, &[Parameter] parameters) -> result<list<Update>, text> {
+        let size = parameters.last().map_or(0, |p| p.offset + p.data.len());
+        let growing = size > self.weights.len();
+        let old = std::mem::take(&mut self.snapshot);
+        self.weights.resize(size, 0.0);
+        let mut updates: Vec<Update> = Vec::new();
+        for p in parameters {
+            if !growing && old.iter().any(|item| {
+                item.offset == p.offset && Arc::ptr_eq(&item.data, &p.data)
+            }) { continue; }
+            let end = p.offset + p.data.len();
+            pack(&p.data, &mut self.weights[p.offset..end])?;
+            if let Some(last) = updates.last_mut() {
+                if last.end == p.offset { last.end = end; continue; }
+            }
+            updates.push(Update { start: p.offset, end });
         }
-        let size = (shape.p_planes * shape.p_rows * shape.p_cols) as usize;
-        self.output.resize(size, 0.0);
-        // Publish the cache only after a successful dispatch and readback.
-        self.snapshot = none();
+        ok(updates)
+    }
+
+    // The extra word, when needed, shares the input and output transfers.
+    fn execute(&mut self, &[Stage] stages, &[f64] left, list<Parameter> parameters)
+            -> result<Completed, text> {
+        let control = (stages.len() > 1 && !matches!(self.backend, Backend::Cpu)) as usize;
+        self.input.resize(left.len() + control, 0.0);
+        if control != 0 { self.input[left.len()] = 0.0; }
+        pack(left, &mut self.input[..left.len()])?;
+        // A standalone ReLU does not read or replace resident weights.
+        let updates = if parameters.is_empty() { Vec::new() } else { self.refresh(&parameters)? };
+        let changed: usize = updates.iter().map(|u| u.end - u.start).sum();
+        let reused = !parameters.is_empty() && changed == 0;
+        let size = elements(stages.last().unwrap());
         let (uploaded, downloaded) = match &mut self.backend {
             Backend::Cpu => {
-                self.output.fill(0.0);
-                cpu::run(shape, &self.input, &self.weights, &mut self.output)?;
+                for (index, stage) in stages.iter().enumerate() {
+                    if index != 0 { std::mem::swap(&mut self.input, &mut self.output); }
+                    // Products and filters accumulate into zeroed rows.
+                    // A standalone activation or bias overwrites all rows.
+                    if stage.p_shape.p_inner != 0 || stage.p_shape.p_height != 0 {
+                        self.output.clear();
+                    }
+                    self.output.resize(elements(stage), 0.0);
+                    cpu::run(stage, &self.input, &self.weights, &mut self.output)?;
+                    if index + 1 < stages.len() && self.output.iter().any(|x| !x.is_finite()) {
+                        return err("compute produced a nonfinite f32 intermediate".into());
+                    }
+                }
                 (0, 0)
             }
-            #[cfg(compute_vulkan)]
-            Backend::Vulkan(gpu) => gpu.run(shape, &self.input, &self.weights, reused, &mut self.output)?,
-            #[cfg(compute_opencl)]
-            Backend::OpenCl(device) => device.run(shape, &self.input, &self.weights, reused, &mut self.output)?,
+            #[cfg(any(compute_vulkan, compute_opencl))]
+            backend => {
+                self.output.resize(size + control, 0.0);
+                match backend {
+                    #[cfg(compute_vulkan)]
+                    Backend::Vulkan(device) => device.run(stages, &self.input, &self.weights, &updates, &mut self.output)?,
+                    #[cfg(compute_opencl)]
+                    Backend::OpenCl(device) => device.run(stages, &self.input, &self.weights, &updates, &mut self.output)?,
+                    Backend::Cpu => unreachable!(),
+                }
+                if control != 0 && self.output[size].to_bits() != 0 {
+                    return err("compute produced a nonfinite f32 intermediate".into());
+                }
+                (4 * (self.input.len() + changed) as u64, 4 * self.output.len() as u64)
+            }
         };
         let mut values = Vec::with_capacity(size);
         rustv::rv_unpack_f32(size as u64, |i| self.output[i as usize], |value| values.push(value))?;
-        self.snapshot = some(right);
+        // Publish only after every pass and the final readback succeeded.
+        if !parameters.is_empty() { self.snapshot = parameters; }
         ok(Completed { values: RvList::new(values), reused, uploaded, downloaded })
     }
 }
 
 // Check shapes before dispatching blocking work and rebuild the result tensor.
-async fn evaluate(Session session, Tensor input, Tensor weights, bool filter) -> result<Output, text> {
+async fn evaluate(Session session, Tensor input, RvList<Step> steps) -> result<Output, text> {
     let start = Instant::now();
+    if steps.as_slice().is_empty() || steps.as_slice().len() > 64 {
+        return err("compute expects 1 to 64 steps".into());
+    }
     let left = await_rust(rv_shape(input.clone()));
-    let right = await_rust(rv_shape(weights.clone()));
-    let shape = rustv::rv_geometry(filter, rustv::RvList::from_shared(left.into_shared()),
-        rustv::RvList::from_shared(right.into_shared()))?;
-    let dims = RvList::from_shared(shape.p_dims.clone().into_shared());
+    let mut parameters: Vec<Parameter> = Vec::new();
+    let mut operands = Vec::new();
+    let mut total = 0usize;
+    for step in steps.as_slice() {
+        let (shape, offset) = if let Some(tensor) = &step.parameter {
+            let shape = await_rust(rv_shape(tensor.clone()));
+            let data = await_rust(rv_data(tensor.clone())).into_shared();
+            let offset = if let Some(p) = parameters.iter().find(|p| Arc::ptr_eq(&p.data, &data)) {
+                p.offset
+            } else {
+                let offset = total;
+                total += data.len();
+                if total > 33_554_432 { return err("compute parameters exceed 33554432 elements".into()); }
+                parameters.push(Parameter { offset, data });
+                offset
+            };
+            (rustv::RvList::from_shared(shape.into_shared()), offset)
+        } else {
+            (rustv::RvList::new(Vec::new()), 0)
+        };
+        operands.push(rustv::rv_Operand(step.op.clone(), shape, offset as u64));
+    }
+    let stages = rustv::rv_plan(rustv::RvList::from_shared(left.into_shared()),
+        rustv::RvList::new(operands))?.into_vec();
+    let dims = RvList::from_shared(stages.last().unwrap().p_shape.p_dims.clone().into_shared());
+    let dispatches = stages.len() as u64;
     let x = await_rust(rv_data(input));
-    let w = await_rust(rv_data(weights)).into_shared();
     let handle = session.state.clone();
     let done = await_rust(rustv_std::worker(move || {
         let mut state = handle.lock().map_err(|_| "compute session failed".to_owned())?;
-        state.execute(&shape, x.as_slice(), w)
+        state.execute(&stages, x.as_slice(), parameters)
     }))?;
     drop(session);
     let value = await_rust(rv_create(dims, done.values))?;
     ok(Output {
         p_value: value, p_reused_weights: done.reused, p_uploaded_bytes: done.uploaded,
         p_downloaded_bytes: done.downloaded, p_elapsed_us: start.elapsed().as_micros() as u64,
+        p_dispatches: dispatches,
     })
 }
 
-// [..., M, K] times [K, N], sharing the right matrix across planes.
+// Execute a single matrix product with the same validation and caching.
 pub fn matmul_f32(Session session, Tensor input, Tensor weights) -> TaskFuture<result<Output, text>> {
-    Box::pin(evaluate(session, input, weights, false))
+    run_f32(session, input, RvList::new(vec![matmul(weights)]))
 }
 
-// Zero-padded cross-correlation over the last two axes, with no kernel flip.
+// Execute a single same-size image filter.
 pub fn filter_f32(Session session, Tensor input, Tensor kernel) -> TaskFuture<result<Output, text>> {
-    Box::pin(evaluate(session, input, kernel, true))
+    run_f32(session, input, RvList::new(vec![filter(kernel)]))
 }

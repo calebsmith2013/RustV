@@ -19,6 +19,14 @@ fn main() -> result<unit> {
         print(f"{product.elapsed_us} us, uploaded {product.uploaded_bytes} bytes, reused {product.reused_weights}");
     }
 
+    // A reusable two-layer computation. Only the final two scores come back.
+    let bias = tensor.create([2], [-25f64, -30f64])?;
+    let head = tensor.create([2, 1], [2f64, -1f64])?;
+    let steps = [compute.matmul(weights), compute.bias(bias), compute.relu(), compute.matmul(head)];
+    let scores = await_rust(compute.run_f32(session, input, steps))?;
+    let result = tensor.data(scores.value);
+    print(f"scores {result[0]} {result[1]} in {scores.dispatches} passes");
+
     let edge = tensor.create([1, 3], [1f64, 0f64, -1f64])?;
     let filtered = await_rust(compute.filter_f32(session, input, edge))?;
     let pixels = tensor.data(filtered.value);

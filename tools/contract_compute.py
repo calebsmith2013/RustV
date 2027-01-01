@@ -16,8 +16,9 @@ SYNC = ("geometry", "cpu_rows", "execution")
 NATIVE = ("lib", "cpu", "vulkan", "opencl")
 SOURCES = frozenset(f"stdlib/compute/{name}.rv" for name in (*SYNC, *NATIVE))
 DEVICES = {"vulkan": "vulkan", "opencl": "opencl", "opencl-cpu": "opencl"}
-# These two bodies are shared by both device backends.
-GRID = {"stdlib/compute/geometry.rv/dispatch_grid", "stdlib/compute/lib.rv/grid"}
+# These functions are shared by both device backends.
+DEVICE_ONLY = {"stdlib/compute/geometry.rv/dispatch_grid", "stdlib/compute/lib.rv/grid",
+               "stdlib/compute/lib.rv/buffers"}
 
 
 def inputs(root):
@@ -25,7 +26,8 @@ def inputs(root):
     for name in ("stdlib/compute/kernels/compute.comp", "stdlib/sdl.lock",
                  "tools/build_compute_sdk.py", "tools/contract_compute.py",
                  "tools/contract_coverage.py", "tests/sdk/compute.py",
-                 "tests/programs/compute/tensors.rv", "examples/ai/compute.rv"):
+                 "tests/programs/compute/tensors.rv", "tests/programs/compute/chains.rv",
+                 "examples/ai/compute.rv", "examples/ai/compute_marks.rv", "examples/ai/ink.rv"):
         yield root / name
 
 
@@ -36,16 +38,16 @@ def catalog(root=ROOT):
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     bodies = sorted(f"{file}/{name}" for file in SOURCES
                     for name in coverage.definitions(root / file))
-    if not GRID.issubset(bodies) or len(set(bodies)) != len(bodies):
+    if not DEVICE_ONLY.issubset(bodies) or len(set(bodies)) != len(bodies):
         raise ValueError("inconsistent compute body inventory")
     return dict(source_id=digest.hexdigest(), bodies=bodies)
 
 
 def selected(plan, devices):
-    """Include CPU checks in every run. Count grid dispatch only with a device."""
+    """Include CPU checks in every run. Count buffer sizing and grids only with a device."""
     providers = {DEVICES[name] for name in devices}
     omitted = tuple(f"stdlib/compute/{name}.rv/" for name in set(DEVICES.values()) - providers)
-    return [key for key in plan["bodies"] if not key.startswith(omitted) and (providers or key not in GRID)]
+    return [key for key in plan["bodies"] if not key.startswith(omitted) and (providers or key not in DEVICE_ONLY)]
 
 
 def validate(proof, plan):

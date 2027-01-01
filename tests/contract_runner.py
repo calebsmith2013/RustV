@@ -33,6 +33,9 @@ for devices in ([], ["opencl-cpu"], ["vulkan"], ["opencl", "vulkan"]):
     proof = dict(source_id=compute["source_id"], devices=devices, hits=hits)
     assert contract_compute.validate(proof, compute) == proof
     assert ("stdlib/compute/geometry.rv/dispatch_grid" in hits) == bool(devices)
+    assert ("stdlib/compute/lib.rv/buffers" in hits) == bool(devices)
+    assert "stdlib/compute/geometry.rv/plan" in hits
+    assert "stdlib/compute/cpu_rows.rv/cpu_finish" in hits
     assert ("stdlib/compute/vulkan.rv/Gpu.run" in hits) == ("vulkan" in devices)
     assert ("stdlib/compute/opencl.rv/Device.run" in hits) == any(d.startswith("opencl") for d in devices)
     assert "stdlib/compute/cpu_rows.rv/cpu_rows" in hits
@@ -2568,6 +2571,11 @@ impl<T: Writer> Writer for Buffer<T> {
     assert contract_winhttp.catalog(extra_copy) == kit
     assert contract_services.catalog(extra_copy) == services
     assert contract_compute.catalog(extra_copy) == compute
+    chains = extra_copy / "tests/programs/compute/chains.rv"
+    original = chains.read_bytes()
+    chains.write_bytes(original + b"\n")
+    assert contract_compute.catalog(extra_copy)["source_id"] != compute["source_id"]
+    chains.write_bytes(original)
     (extra_copy / "stdlib/compute/kernels/compute.comp").write_text("// edited", encoding="utf-8")
     assert contract_compute.catalog(extra_copy)["source_id"] != compute["source_id"]
     (extra_copy / "tests/sdk/service_clients.py").write_text("# edited", encoding="utf-8")

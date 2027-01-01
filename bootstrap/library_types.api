@@ -65,6 +65,7 @@ color	Value	-	eq
 compute	Device	-
 compute	Output	-
 compute	Session	-
+compute	Step	-
 crc	Model	-	eq
 crc	Params	-	eq
 cron	Schedule	-	eq

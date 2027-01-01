@@ -35,13 +35,62 @@ fn geometry(bool filter, list<int> left, list<int> right) -> result<Geometry> {
     ok(Geometry(dims, planes, rows, right[1], inner, 0, 0))
 }
 
-// Each 8x8 workgroup produces a 32x32 tile for matrix products or
-// an 8x8 tile for filters. Spread the flattened groups across two
-// axes within the guaranteed Vulkan limit of 65535 groups per axis.
+// Each 8x8 workgroup produces a 32x32 tile for matrix products or an
+// 8x8 tile for filters and pointwise operations. Spread groups across
+// two axes within the guaranteed Vulkan limit of 65535 groups per axis.
 fn dispatch_grid(Geometry shape) -> (int,int,int) {
     let rows = shape.planes * shape.rows;
     let tile = if shape.inner == 0 { 8 } else { 32 };
     let groups = ((rows + tile - 1) / tile) * ((shape.cols + tile - 1) / tile);
     let x = if groups > 65535 { 65535 } else { groups };
     (rows, x, (groups + x - 1) / x)
+}
+
+// Offsets index one packed list of distinct, immutable parameters.
+// A pass consists of an optional product or filter, then bias and ReLU.
+// Never reassociate two additions or move a bias across an activation.
+eq enum Operation { Matmul, Filter, Bias, Relu }
+struct Operand(Operation op, list<int> dims, int offset);
+struct Stage(Geometry shape, int offset, int bias, int count, bool relu);
+
+// A scalar behaves like a single column. Keep its original empty shape.
+fn pointwise(list<int> dims) -> Geometry {
+    let rank = list_len(dims);
+    let columns = if rank == 0 { 1 } else { dims[rank - 1] };
+    let mut rows = 1;
+    for i, extent in dims {
+        if i + 1 < rank { rows *= extent; }
+    }
+    Geometry(dims, 1, rows, columns, 0, 0, 0)
+}
+
+// Consume the longest supported prefix at each position in the list.
+fn plan(mut list<int> dims, list<Operand> steps) -> result<list<Stage>> {
+    let mut stages = list<Stage>();
+    let mut i = 0;
+    while i < list_len(steps) {
+        let item = steps[i];
+        let shape = if item.op == Operation::Matmul || item.op == Operation::Filter {
+            i += 1;
+            geometry(item.op == Operation::Filter, dims, item.dims)?
+        } else {
+            pointwise(dims)
+        };
+        let mut bias = 0;
+        let mut count = 0;
+        if i < list_len(steps) && steps[i].op == Operation::Bias {
+            let b = steps[i];
+            count = if list_len(b.dims) == 0 { 1 } else { b.dims[0] };
+            if list_len(b.dims) > 1 || (count != 1 && count != shape.cols) {
+                return err("compute bias expects a scalar or a vector matching the last axis");
+            }
+            bias = b.offset;
+            i += 1;
+        }
+        let relu = i < list_len(steps) && steps[i].op == Operation::Relu;
+        if relu { i += 1; }
+        push(stages, Stage(shape, item.offset, bias, count, relu));
+        dims = shape.dims;
+    }
+    ok(stages)
 }

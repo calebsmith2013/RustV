@@ -1,8 +1,18 @@
 # Compute SDK checks
 
-[The tensor program](tensors.rv) compares matrix products and filters
-against the standard tensor operations. It also checks invalid inputs
-and repeated calls with the same session.
+[The tensor program](tensors.rv) compares individual operations and mixed
+chains against the standard tensor operations. It checks pass counts,
+broadcasting, overflow, recovery and reuse of immutable parameter ranges.
+The optional `--pocl-trace` check matches the cold, warm and changed-bias
+calls in `chain` against the OpenCL driver's event log.
+
+The [mixed chain program](chains.rv) generates 160 sequences from a fixed
+seed, checks every output against an independent double-precision reference
+and repeats each sequence on the same session.
+
+The [template classifier](../../../examples/ai/compute_marks.rv) checks
+the winning label and vote on 64 clean marks and all 4,096 variants with
+one flipped pixel. Its two passes keep the template scores on the device.
 
 Run `make check-compute` from the repository root for CPU coverage.
 [The SDK test](../../sdk/compute.py) also runs explicit backends in

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The SDK compiles this source separately for Vulkan and OpenCL. The two
 // SPIR-V environments have different entry points and binding conventions.
-// extent = (planes * rows, columns, inner, rows), kernel = (height, width, 0, 0)
+// extent = (planes * rows, columns, inner, rows)
+// kernel_size = (height, width, parameter offset, reserved)
+// post = (bias offset, bias length, ReLU, intermediate)
 #ifdef __OPENCL_C_VERSION__
 #define VEC4(type, a, b, c, d) (type)(a, b, c, d)
-__attribute__((reqd_work_group_size(8, 8, 1)))
-__kernel void compute_f32(__global const float *input_data, __global const float *weights,
-                          __global float *output_data, uint4 extent, uint4 kernel_size) {
-    uint dx = get_local_id(0), dy = get_local_id(1);
-    uint block = get_group_id(0) + get_group_id(1) * get_num_groups(0);
+#define FINISH(value) finish_value(value, col, post, weights, fault)
+#define MARK_FAILURE() atomic_or(fault, 1u)
+static inline float finish_value(float value, uint col, uint4 post,
+                                 __global const float *weights, volatile __global uint *fault) {
 #else
 #define VEC4(type, a, b, c, d) type(a, b, c, d)
 #define uint4 uvec4
@@ -17,7 +18,30 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, set = 0, binding = 0) readonly buffer A { float input_data[]; };
 layout(std430, set = 0, binding = 1) readonly buffer B { float weights[]; };
 layout(std430, set = 1, binding = 0) writeonly buffer Y { float output_data[]; };
-layout(std140, set = 2, binding = 0) uniform Shape { uvec4 extent; uvec4 kernel_size; };
+layout(std430, set = 1, binding = 1) buffer Fault { uint failed; };
+layout(std140, set = 2, binding = 0) uniform Shape { uvec4 extent; uvec4 kernel_size; uvec4 post; };
+#define FINISH(value) finish_value(value, col)
+#define MARK_FAILURE() atomicOr(failed, 1u)
+float finish_value(float value, uint col) {
+#endif
+    if (post.y != 0u) { value += weights[post.x + (post.y == 1u ? 0u : col)]; }
+    // Intermediate tensors never reach the host. Preserve failures even
+    // when the next operation would discard or clamp the affected value.
+    if (isinf(value) || isnan(value)) {
+        if (post.w != 0u) { MARK_FAILURE(); }
+        return value;
+    }
+    return post.z != 0u && value < 0.0f ? 0.0f : value;
+}
+
+#ifdef __OPENCL_C_VERSION__
+__attribute__((reqd_work_group_size(8, 8, 1)))
+__kernel void compute_f32(__global const float *input_data, __global const float *weights,
+                          __global float *output_data, volatile __global uint *fault,
+                          uint4 extent, uint4 kernel_size, uint4 post) {
+    uint dx = get_local_id(0), dy = get_local_id(1);
+    uint block = get_group_id(0) + get_group_id(1) * get_num_groups(0);
+#else
 void main() {
     uint dx = gl_LocalInvocationID.x, dy = gl_LocalInvocationID.y;
     uint block = gl_WorkGroupID.x + gl_WorkGroupID.y * gl_NumWorkGroups.x;
@@ -34,7 +58,8 @@ void main() {
         if (row >= rows || col >= columns) { return; }
         uint4 delta = VEC4(uint4, 0u, 8u, 16u, 24u);
         uint4 left = min(row + delta, rows - 1u) * inner;
-        uint4 right = min(col + delta, columns - 1u);
+        uint4 columns4 = min(col + delta, columns - 1u);
+        uint4 right = columns4 + kernel_size.z;
         float4 first = VEC4(float4, 0.0f, 0.0f, 0.0f, 0.0f);
         float4 second = first, third = first, fourth = first;
         for (uint k = 0u; k < inner; k++) {
@@ -45,6 +70,27 @@ void main() {
             third += input_data[left.z + k] * values;
             fourth += input_data[left.w + k] * values;
             right += columns;
+        }
+        // Apply the same four biases to all four rows. Check a tile once,
+        // outside the store loop. Clamped lanes duplicate valid values.
+        if (post.y != 0u) {
+            uint4 b = post.x + min(columns4, post.y - 1u);
+            float4 bias = VEC4(float4, weights[b.x], weights[b.y], weights[b.z], weights[b.w]);
+            first += bias;
+            second += bias;
+            third += bias;
+            fourth += bias;
+        }
+        if (post.z != 0u || post.w != 0u) {
+            if (any(isinf(first)) || any(isnan(first)) || any(isinf(second)) || any(isnan(second)) ||
+                any(isinf(third)) || any(isnan(third)) || any(isinf(fourth)) || any(isnan(fourth))) {
+                if (post.w != 0u) { MARK_FAILURE(); }
+            } else if (post.z != 0u) {
+                first = max(first, 0.0f);
+                second = max(second, 0.0f);
+                third = max(third, 0.0f);
+                fourth = max(fourth, 0.0f);
+            }
         }
         for (uint j = 0u; j < 4u && col + 8u * j < columns; j++) {
             uint index = row * columns + col + 8u * j;
@@ -60,6 +106,11 @@ void main() {
     uint row = (block / across) * 8u + dy;
     uint col = (block % across) * 8u + dx;
     if (row >= extent.x || col >= columns) { return; }
+    if (kernel_size.x == 0u) {
+        uint index = row * columns + col;
+        output_data[index] = FINISH(input_data[index]);
+        return;
+    }
     float sum = 0.0f;
     uint plane_row = row % extent.w;
     uint base = (row - plane_row) * columns;
@@ -71,9 +122,9 @@ void main() {
             uint sx = col + kx;
             if (sx >= left && sx < columns + left) {
                 sum += input_data[base + (sy - top) * columns + sx - left]
-                     * weights[ky * kernel_size.y + kx];
+                     * weights[kernel_size.z + ky * kernel_size.y + kx];
             }
         }
     }
-    output_data[row * columns + col] = sum;
+    output_data[row * columns + col] = FINISH(sum);
 }

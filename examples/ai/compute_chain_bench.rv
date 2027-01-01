@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare two already fused layers with the same two layers in one call.
+// Each separate layer gets its own session so all three caches stay warm.
+use sdk compute;
+use local loupe_samples as masks;
+use std math;
+use std safetensors as st;
+use std tensor as t;
+
+struct Sessions(compute.Session first, compute.Session second, compute.Session chain);
+
+fn check(t.Tensor actual, t.Tensor expected) -> result<unit> {
+    if t.shape(actual) != t.shape(expected) { return err("wrong output shape"); }
+    let reference = t.data(expected);
+    for i, value in t.data(actual) {
+        if math.abs64(value - reference[i]) > 0.00002f64 * (1f64 + math.abs64(reference[i])) {
+            return err(f"wrong output at {i}: {value} vs {reference[i]}");
+        }
+    }
+    ok(())
+}
+
+fn report(text name, int size, text mode, mut list<int> times, int upload, int download) {
+    let count = list_len(times);
+    list_sort(times);
+    let median = times[(count - 1) / 2];
+    let p95 = times[(95 * count + 99) / 100 - 1];
+    print(f"{name} {size} {mode} {median} {p95} {upload} {download}");
+}
+
+fn measure(Sessions s, text name, int size, int rounds, t.Tensor input, list<compute.Step> first,
+           list<compute.Step> second, t.Tensor expected) -> result<unit> {
+    let mut both = first;
+    list_extend(both, second);
+    let mut separate = list<int>();
+    let mut chained = list<int>();
+    let mut up = 0;
+    let mut down = 0;
+    let mut chain_up = 0;
+    let mut chain_down = 0;
+    // Alternate which mode goes first. Sum the complete elapsed_us of the
+    // two calls, including creation and re-upload of the intermediate.
+    for round in 0..rounds + 1 {
+        for turn in 0..2 {
+            if turn == round % 2 {
+                let a = await_rust(compute.run_f32(s.first, input, first))?;
+                let b = await_rust(compute.run_f32(s.second, a.value, second))?;
+                if round == 0 || round == rounds { check(b.value, expected)?; }
+                if round > 0 {
+                    if !a.reused_weights || !b.reused_weights { return err("separate cache miss"); }
+                    up = a.uploaded_bytes + b.uploaded_bytes;
+                    down = a.downloaded_bytes + b.downloaded_bytes;
+                    push(separate, a.elapsed_us + b.elapsed_us);
+                }
+            } else {
+                let c = await_rust(compute.run_f32(s.chain, input, both))?;
+                if round == 0 || round == rounds { check(c.value, expected)?; }
+                if round > 0 {
+                    if !c.reused_weights || c.dispatches != 2 { return err("chain plan or cache miss"); }
+                    chain_up = c.uploaded_bytes;
+                    chain_down = c.downloaded_bytes;
+                    push(chained, c.elapsed_us);
+                }
+            }
+        }
+    }
+    report(name, size, "separate", separate, up, down);
+    report(name, size, "chain", chained, chain_up, chain_down);
+    ok(())
+}
+
+fn relu(f64 x) -> f64 { if x < 0f64 { 0f64 } else { x } }
+
+fn sample(int count) -> list<f64> {
+    [for i in 0..count { (math.real((17 * i + i / 11) % 43) - 21f64) / 128f64 }]
+}
+
+fn main() -> result<unit> {
+    let backend = if list_len(args()) == 0 { "cpu" } else { path_text(args()[0])? };
+    let rounds = if list_len(args()) < 2 { 31 } else { parse_int(path_text(args()[1])?)? };
+    if rounds < 1 || rounds > 10000 { return err("choose 1 to 10000 warm calls"); }
+    let s = Sessions(compute.open(backend)?, compute.open(backend)?, compute.open(backend)?);
+    let device = compute.info(s.chain);
+    print(f"{device.backend} on {device.name}, {rounds} warm pairs");
+    print("op batch mode p50_us p95_us warm_upload_B download_B");
+
+    // A wide hidden layer followed by a small output head.
+    let w1 = t.create([64, 512], sample(64 * 512))?;
+    let bias = t.create([512], sample(512))?;
+    let w2 = t.create([512, 32], sample(512 * 32))?;
+    for batch in [1, 32, 256] {
+        let x = t.create([batch, 64], sample(batch * 64))?;
+        let hidden = t.map_values(t.add(t.matmul(x, w1)?, bias)?, relu)?;
+        measure(s, "dense", batch, rounds, x, [compute.matmul(w1), compute.bias(bias), compute.relu()],
+            [compute.matmul(w2)], t.matmul(hidden, w2)?)?;
+    }
+    // First channel of Loupe, through the two trained filters and their
+    // biases. Stop at 'contrast', before the residual connection in loupe.rv.
+    let model = st.tensors(st.parse(embed_bytes("loupe.safetensors"))?)?;
+    let some(edges) = map_get(model, "edge") else { return err("missing edge"); };
+    let some(shifts) = map_get(model, "bias") else { return err("missing bias"); };
+    let some(kernels) = map_get(model, "context") else { return err("missing context"); };
+    let some(offsets) = map_get(model, "offset") else { return err("missing offset"); };
+    let edge = t.slice(edges, 3, 0, 1)?;
+    let shift = t.slice(shifts, 0, 0, 1)?;
+    let kernel = t.slice(kernels, 3, 0, 1)?;
+    let offset = t.slice(offsets, 0, 0, 1)?;
+    let first = [compute.filter(t.reshape(edge, [3, 3])?), compute.bias(shift), compute.relu()];
+    let second = [compute.filter(t.reshape(kernel, [3, 3])?), compute.bias(offset)];
+    for batch in [1, 32, 256] {
+        let x = t.avg_pool2d(masks.batch(71761, batch)?, 2, 2)?;
+        let local = t.map_values(t.add(t.conv2d(x, edge, 1, 1)?, shift)?, relu)?;
+        let contrast = t.add(t.conv2d(local, kernel, 1, 1)?, offset)?;
+        let dims = [batch, 8, 8];
+        measure(s, "loupe", batch, rounds, t.reshape(x, dims)?, first, second, t.reshape(contrast, dims)?)?;
+    }
+    ok(())
+}
