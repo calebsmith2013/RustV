@@ -36,6 +36,20 @@ fn settings_controls(Studio s, Settings panel, text page="", bool restore=true) 
         let id="settings-value:"+field.key;
         class("settings-row:"+field.key,"changed",field.initial!=field.current);
         show("settings-restore:"+field.key,field.initial!=field.current);
+        if field.key=="theme" {
+            set_value("theme-hint",if field.initial==field.current { "Select to preview" } else { "Apply to keep this theme" });
+            for (name,title) in field.items {
+                let chosen=field.current==name;
+                let mode=if light_theme(name) { "light" } else { "dark" };
+                class("settings-theme:"+name,"selected",chosen);
+                control_name("settings-theme:"+name,title+" "+mode+" theme"+if chosen { ", selected" } else { "" });
+            }
+            if let err(why)=display_theme(field.current) {
+                set_value("settings-error",why);
+                show("settings-error",true);
+            }
+            continue;
+        }
         if restore && field.kind=="check" { restore_value(id,field.current); }
         if restore && field.kind=="menu" { restore_value(id,int_text(setting_index(field))); }
         if field.kind=="size" {
@@ -120,6 +134,9 @@ fn close_settings(mut Studio s) -> Studio {
     if is_some(s.settings) {
         remove_widget("settings-sheet");
         s.settings=none();
+        // Apply has already committed the new preference. Every other
+        // close, including Discard, returns to the window's saved theme.
+        if let err(why)=display_theme(workspace_theme(s.view.saved)) { status(why,true); }
     }
     s
 }
@@ -128,6 +145,11 @@ fn apply_settings(mut Studio s, Settings panel) -> Studio {
     if settings_count(panel)==0 { return close_settings(s); }
     let previous=s.view.saved;
     let changes=merge_settings(previous,panel);
+    if let err(why)=display_theme(workspace_theme(changes)) {
+        set_value("settings-error",why);
+        show("settings-error",true);
+        return s;
+    }
     if shell_options(previous).profile!=shell_options(changes).profile {
         let path_name=terminal_profile(shell_options(changes).profile);
         if fs.entry_exists(path(path_name))!=ok(true) {
@@ -174,8 +196,12 @@ fn apply_settings(mut Studio s, Settings panel) -> Studio {
 }
 
 fn setting_event(Settings panel, text action) -> Settings {
+    if let some(theme)=text.strip_prefix(action,"settings-theme:") {
+        return change_setting(panel,"theme",theme);
+    }
     for field in panel.fields {
         let key=field.key;
+        if key=="theme" { continue; }
         let id="settings-value:"+key;
         if field.kind=="size" {
             if action!="settings-less:"+key && action!="settings-more:"+key { continue; }

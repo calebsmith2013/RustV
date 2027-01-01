@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A platform supplies controls and input events. Keep application policy,
 // document lifetimes and workflow transitions in ordinary RustV.
-host fn window(text title, text css, text assets, int width, int height) -> result<unit>;
+host fn window(text title, text assets, int width, int height) -> result<unit>;
+host fn set_theme(text id, bool light, text css) -> result<unit>;
+host fn active_theme() -> text;
 host fn present();
 host fn sheet(text id, text title, int width, int height, text dismiss);
 host fn present_sheet(text id);

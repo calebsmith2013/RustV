@@ -138,7 +138,7 @@ Use **Current file** to follow the active tab. Filter by words in the message, c
 
 Studio runs `rustv lint --json` in the background when you open or save a RustV project. **Lint** or **Ctrl+F7** runs it on demand and opens Problems. If RustV files have unsaved changes, the manual command asks before saving all tabs. Automatic lint never saves edits. Turn it off in **Settings → Editor → Code quality**.
 
-Lint warnings have amber underlines. Hover over an underline for the message and fix shortcut. Select **Warnings** to filter the list. Editing a RustV source clears saved warnings until the next check. **Ctrl+.** previews supported fixes for unused imports, bindings and `mut`. **Apply to tab** leaves the change unsaved. Warnings that need a decision offer guidance or an assistant draft.
+Lint warnings have amber or rust-colored underlines. Hover over an underline for the message and fix shortcut. Select **Warnings** to filter the list. Editing a RustV source clears saved warnings until the next check. **Ctrl+.** previews supported fixes for unused imports, bindings and `mut`. **Apply to tab** leaves the change unsaved. Warnings that need a decision offer guidance or an assistant draft.
 
 Use **Up** and **Down** in the filter or click a disclosure arrow to inspect details without moving the editor. Click a related location to go there. **Enter** in the filter opens the selected problem. **F7** and **Shift+F7** visit the next and previous matches, wrapping at the ends. In a side-by-side text comparison those keys move between changes instead.
 
@@ -205,13 +205,15 @@ Studio shows long comparisons in pages of 768 aligned rows. **Ctrl+Page Up** and
 
 ### Adjust your workspace
 
-Use **Ctrl+F6** to move through the visible toolbar, Explorer or Search, editor, Preview, bottom panel and right sidebar. **Ctrl+Shift+F6** goes back. A mint stripe marks the active panel. Hidden panels stay closed. You can leave a running app, web page or terminal this way without stopping it.
+Use **Ctrl+F6** to move through the visible toolbar, Explorer or Search, editor, Preview, bottom panel and right sidebar. **Ctrl+Shift+F6** goes back. A stripe in the theme’s accent color marks the active panel. Hidden panels stay closed. You can leave a running app, web page or terminal this way without stopping it.
 
 Open **Studio settings** with **Ctrl+comma** or the gear in the left rail. Choose a section or use **Ctrl+1** through **Ctrl+7** inside the window. To go straight to one setting, press **Ctrl+Shift+P** in Studio, type a name such as `tab width` or `terminal text size`, and press **Enter**.
 
+In **Workspace → Color theme**, choose **Graphite** (the original dark theme), **Midnight** (deep blue), **Grove** (forest green), **Daylight** (cool white) or **Paper** (warm ivory). Click a sample to preview it across the workspace, open tabs and terminals. From the keyboard, search Commands for `color theme`, then use the arrow keys and **Space** to try a sample. **Apply** keeps the theme for future sessions. **Cancel → Discard** restores the previous colors.
+
 | Section | What you can change |
 | --- | --- |
-| Workspace | Turn on **Compact workspace** to fit more files and tools around the editor. Choose which panels open with the next project. Remove individual paths from Recent or turn off **Remember recent projects** to clear the list. Project files stay on disk. |
+| Workspace | Choose a color theme. Turn on **Compact workspace** to fit more files and tools around the editor. Choose which panels open with the next project. Remove individual paths from Recent or turn off **Remember recent projects** to clear the list. Project files stay on disk. |
 | Editor | Preview text size, line spacing, line numbers, current-line highlighting, word wrap and tab width. Choose **Tight**, **Standard** or **Relaxed** independently of your workspace spacing. Adjust automatic indentation and member suggestions. |
 | Run & review | Choose Preview or split view, a starting web width and which mark tool is selected after F8. Automatic keeps an existing split. |
 | Terminal | Select the shell for new tabs. Set text size, scrollback and whether open terminals follow new output. Reducing scrollback can remove older lines. |
@@ -302,7 +304,7 @@ Use **F5** for code or embedded assets. While Studio builds a replacement web se
 
 Click the size in Preview or press **Ctrl+Shift+M** to try a phone, tablet or laptop layout. You can also enter a width and height from 240 to 4096 pixels, leave either blank to fit, then press **Enter**. **Rotate** swaps the dimensions. **Fit** clears both. Press **Esc** in a field to close the controls. These choices resize the page without reloading it or changing the starting width in Settings.
 
-The size button shows the space the page actually has. If it turns amber, enlarge Preview or press **F11** to give it more room. If the first page fails, check **Output** and choose **Retry**. If a later link fails, the last page stays visible while you check the address. **Retry** requests the failed route again. Capture stays unavailable until the next page is ready.
+The size button shows the space the page actually has. If the highlighted size is smaller than requested, enlarge Preview or press **F11** to give it more room. If the first page fails, check **Output** and choose **Retry**. If a later link fails, the last page stays visible while you check the address. **Retry** requests the failed route again. Capture stays unavailable until the next page is ready.
 
 The Web view restricts top-level navigation to the app’s origin. Web pages can still fetch external resources. Project programs run with your operating-system permissions. Use trusted projects. Studio does not provide an execution sandbox for your app.
 

@@ -16,10 +16,17 @@ json struct ChatOptions(text provider, bool notes, bool images, bool history, bo
 json struct Preferences(int font, bool wrap, bool remember, list<text> recent, option<bool> members,
     option<ShellOptions> terminal, option<bool> keep_approval, option<EditorStyle> editor,
     option<OpenOptions> opening, option<PreviewOptions> preview, option<ChatOptions> assistant, option<bool> review_paste,
-    option<bool> compact, option<LanguageOptions> assistance);
+    option<bool> compact, option<LanguageOptions> assistance, option<text> theme);
 struct ViewState(option<path> dir, Preferences saved);
 
-fn default_preferences() -> Preferences { Preferences(14,false,true,[],none(),none(),none(),none(),none(),none(),none(),none(),none(),none()) }
+fn default_preferences() -> Preferences { Preferences(14,false,true,[],none(),none(),none(),none(),none(),none(),none(),none(),none(),none(),none()) }
+
+fn workspace_theme(Preferences saved) -> text {
+    if let some(name)=saved.theme {
+        for (id,_) in theme_choices() { if name==id { return id; } }
+    }
+    "graphite"
+}
 
 fn language_options(Preferences p) -> LanguageOptions {
     option_unwrap_or(p.assistance,LanguageOptions(true,true,true))

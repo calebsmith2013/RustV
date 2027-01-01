@@ -174,11 +174,25 @@ fn terminal_color(u32 rgb) -> Color {
 
 // Only replace the base ANSI colors. Programs still own indexed colors
 // above 15 and their explicit RGB values.
-fn ansi_palette() -> [Color;16] {
-    [
+fn ansi_palette(bool light) -> [Color;16] {
+    let colors=if light {
+        [
+            0x202635,0xad2033,0x176535,0x795006,0x2055a5,0x794596,0x07636c,0xc7ccda,
+            0x626b7d,0xc62942,0x247a3d,0x916300,0x285dd0,0x8c45b0,0x087580,0xffffff,
+        ]
+    } else { [
         0x20232c,0xf68593,0x72d9b0,0xe6c17c,0x87b6f9,0xcba3f7,0x71d7de,0xd3d6e2,
         0x9199ac,0xffa6b0,0x9eeacb,0xffdb93,0xadccff,0xe0bcff,0x9decf1,0xf6f7fb,
-    ].map(terminal_color)
+    ] };
+    colors.map(terminal_color)
+}
+
+pub unsafe fn recolor(Obj terminal) {
+    let Some(api)=api() else { return; };
+    let fg=crate::widgets::theme_color("fg");
+    let bg=crate::widgets::theme_color("field");
+    let palette=ansi_palette(crate::widgets::light_palette());
+    unsafe { (api.colors)(terminal,&fg,&bg,palette.as_ptr(),palette.len()); }
 }
 
 pub unsafe fn create(&str id) -> Obj {
@@ -189,10 +203,7 @@ pub unsafe fn create(&str id) -> Obj {
         (api.keys)(terminal,1);
         (api.follow)(terminal,0);
         (api.wrap)(terminal,1);
-        let fg=terminal_color(0xdcdfe8);
-        let bg=terminal_color(0x111318);
-        let palette=ansi_palette();
-        (api.colors)(terminal,&fg,&bg,palette.as_ptr(),palette.len());
+        recolor(terminal);
         connect(terminal,c"focus-in-event",activated as *const (),id);
         connect(terminal,c"button-press-event",pressed as *const (),id);
         connect(terminal,c"child-exited",exited as *const (),id);
@@ -373,10 +384,11 @@ fn terminal_palette_channels() {
     assert_eq!(terminal_color(0xff0000),[1.0,0.0,0.0,1.0]);
     assert_eq!(terminal_color(0x00ff00),[0.0,1.0,0.0,1.0]);
     assert_eq!(terminal_color(0x0000ff),[0.0,0.0,1.0,1.0]);
-    let palette=ansi_palette();
-    for i in 0..8 {
-        assert_ne!(palette[i],palette[i+8]);
-        assert_eq!(palette[i][3],1.0);
+    for palette in [ansi_palette(false),ansi_palette(true)] {
+        for i in 0..8 {
+            assert_ne!(palette[i],palette[i+8]);
+            assert_eq!(palette[i][3],1.0);
+        }
     }
 }
 

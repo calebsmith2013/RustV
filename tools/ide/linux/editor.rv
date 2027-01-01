@@ -20,7 +20,7 @@ pub unsafe fn configure(&str directory) {
         paths.extend(owned.iter().map(|p| p.as_ptr()));
         paths.push(std::ptr::null());
         gtk_source_language_manager_set_search_path(manager,paths.as_ptr());
-        gtk_source_style_scheme_manager_append_search_path(
+        gtk_source_style_scheme_manager_prepend_search_path(
             gtk_source_style_scheme_manager_get_default(),folder.as_ptr());
     }
 }
@@ -186,16 +186,10 @@ pub async fn rv_source_buffer(text id, text contents) {
     unsafe {
         let buffer=gtk_source_buffer_new(NIL);
         gtk_text_buffer_create_tag(buffer,c"problem".as_ptr(),c"underline".as_ptr(),4i32,NIL);
-        // GtkTextTag copies this GdkRGBA (four doubles) into the tag.
-        let amber=[1.0f64,0.67,0.39,1.0];
-        gtk_text_buffer_create_tag(buffer,c"lint".as_ptr(),c"underline".as_ptr(),4i32,
-            c"underline-rgba".as_ptr(),amber.as_ptr(),NIL);
-        gtk_text_buffer_create_tag(buffer,c"find-field".as_ptr(),c"background".as_ptr(),
-            c"#1b2a39".as_ptr(),NIL);
-        gtk_text_buffer_create_tag(buffer,c"find-in-field".as_ptr(),c"background".as_ptr(),
-            c"#674121".as_ptr(),NIL);
-        gtk_text_buffer_create_tag(buffer,c"line-target".as_ptr(),c"paragraph-background".as_ptr(),
-            c"#233447".as_ptr(),c"background".as_ptr(),c"#36516a".as_ptr(),NIL);
+        gtk_text_buffer_create_tag(buffer,c"lint".as_ptr(),c"underline".as_ptr(),4i32,NIL);
+        for tag in [c"find-field",c"find-in-field",c"line-target"] {
+            gtk_text_buffer_create_tag(buffer,tag.as_ptr(),std::ptr::null());
+        }
         // Initialize before connecting signals. Opening a search result
         // must not start another search or reset the result list.
         fill_buffer(buffer,true,&contents);
@@ -220,14 +214,47 @@ fn buffer_for(&str id) -> Obj {
 pub fn source_text(&str id) -> text { unsafe { buffer_contents(buffer_for(id)) } }
 pub fn reset_source(&str id, &str value) { unsafe { fill_buffer(buffer_for(id),true,value); } }
 
+// GtkSourceView takes care of syntax and selections. Studio's own tags
+// stay attached to the original ranges, including unsaved and hidden tabs.
+pub unsafe fn recolor(Obj view, &str kind) {
+    unsafe {
+        let buffer=gtk_text_view_get_buffer(view);
+        gtk_source_buffer_set_style_scheme(buffer,crate::widgets::source_scheme());
+        let table=gtk_text_buffer_get_tag_table(buffer);
+        let color=|name:&str,property:&str,role:&str| {
+            let tag=gtk_text_tag_table_lookup(table,c(name).as_ptr());
+            let rgba=crate::widgets::theme_color(role);
+            g_object_set(tag,c(property).as_ptr(),rgba.as_ptr(),NIL);
+        };
+        if kind=="source" {
+            color("problem","underline-rgba","error_ink");
+            color("lint","underline-rgba","warning");
+            color("find-field","background-rgba","blue_low");
+            color("find-in-field","background-rgba","highlight_bg");
+            color("line-target","paragraph-background-rgba","blue_low");
+            color("line-target","background-rgba","jump_bg");
+        } else {
+            for (tag,role) in [("user","blue"),("author","accent"),("event","dim"),("tool","blue"),
+                ("problem","danger"),("change","warm_text"),("title","bright"),("notice","gold"),
+                ("request","bright"),("remove","remove_ink"),("insert","insert_ink"),("location","blue"),
+                ("block-heading","accent"),("block-source","source"),("source-link","blue")] {
+                color(tag,"foreground-rgba",role);
+            }
+            for (tag,role) in [("request","blue_low"),("remove","remove_bg"),("insert","insert_bg"),
+                ("location","blue_low"),("block-heading","accent_low"),("block-source","current")] {
+                color(tag,"paragraph-background-rgba",role);
+            }
+            color("snippet","background-rgba","raised");
+            color("inserted","background-rgba","insert_word");
+        }
+    }
+}
+
 pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
     unsafe {
         let w = if kind=="source" {
             let owned=PENDING.with_borrow_mut(|all|all.remove(id)).expect("missing source buffer");
             let buffer=owned.0;
-            let theme = gtk_source_style_scheme_manager_get_scheme(
-                gtk_source_style_scheme_manager_get_default(),c"studio".as_ptr());
-            if !theme.is_null() { gtk_source_buffer_set_style_scheme(buffer,theme); }
             let syntax=gtk_source_language_manager_get_language(
                 gtk_source_language_manager_get_default(),c(language).as_ptr());
             if !syntax.is_null() { gtk_source_buffer_set_language(buffer,syntax); }
@@ -257,9 +284,6 @@ pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
                 let buffer=gtk_source_buffer_new(NIL);
                 gtk_source_buffer_set_max_undo_levels(buffer,0);
                 gtk_source_buffer_set_highlight_matching_brackets(buffer,0);
-                let theme=gtk_source_style_scheme_manager_get_scheme(
-                    gtk_source_style_scheme_manager_get_default(),c"studio".as_ptr());
-                if !theme.is_null() { gtk_source_buffer_set_style_scheme(buffer,theme); }
                 let output=if language=="source" {
                     let preview=gtk_source_view_new_with_buffer(buffer);
                     gtk_source_view_set_tab_width(preview,4);
@@ -283,39 +307,27 @@ pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
                 gtk_text_view_set_editable(view,0);
                 gtk_text_view_set_cursor_visible(view,0);
                 let buffer = gtk_text_view_get_buffer(view);
-                for (name,color,weight) in [("user","#adccff",600),("author","#72e2c1",600),
-                    ("event","#a3aabc",400),("tool","#adccff",500),("problem","#ff98a6",500),
-                    ("change","#ffb58b",600),("title","#f6f7fb",700),("notice","#efbf8b",400)] {
+                for (name,weight) in [("user",600),("author",600),("event",400),("tool",500),
+                    ("problem",500),("change",600),("title",700),("notice",400)] {
                     let speaker=matches!(name,"user"|"author");
-                    gtk_text_buffer_create_tag(buffer,c(name).as_ptr(),
-                        c"foreground".as_ptr(),c(color).as_ptr(),c"weight".as_ptr(),weight,
+                    gtk_text_buffer_create_tag(buffer,c(name).as_ptr(),c"weight".as_ptr(),weight,
                         c"pixels-above-lines".as_ptr(),if speaker { 5i32 } else { 1i32 },
                         c"pixels-below-lines".as_ptr(),if speaker { 4i32 } else { 1i32 },NIL);
                 }
-                gtk_text_buffer_create_tag(buffer,c"request".as_ptr(),c"paragraph-background".as_ptr(),
-                    c"#232d3e".as_ptr(),c"foreground".as_ptr(),c"#e7f0ff".as_ptr(),
+                gtk_text_buffer_create_tag(buffer,c"request".as_ptr(),
                     c"left-margin".as_ptr(),20i32,c"right-margin".as_ptr(),20i32,
                     c"pixels-above-lines".as_ptr(),5i32,c"pixels-below-lines".as_ptr(),5i32,NIL);
-                gtk_text_buffer_create_tag(buffer,c"snippet".as_ptr(),c"family".as_ptr(),
-                    c"monospace".as_ptr(),c"background".as_ptr(),c"#2a2e37".as_ptr(),NIL);
-                for (style,ink,paper) in [("remove","#ffb6b9","#39212d"),("insert","#a0efd2","#16362f"),
-                    ("location","#b1d4ff","#233247")] {
-                    gtk_text_buffer_create_tag(buffer,c(style).as_ptr(),c"foreground".as_ptr(),c(ink).as_ptr(),
-                        c"paragraph-background".as_ptr(),c(paper).as_ptr(),NIL);
+                gtk_text_buffer_create_tag(buffer,c"snippet".as_ptr(),c"family".as_ptr(),c"monospace".as_ptr(),NIL);
+                for name in [c"remove",c"insert",c"location",c"inserted"] {
+                    gtk_text_buffer_create_tag(buffer,name.as_ptr(),std::ptr::null());
                 }
-                gtk_text_buffer_create_tag(buffer,c"inserted".as_ptr(),
-                    c"background".as_ptr(),c"#235442".as_ptr(),NIL);
                 let open=gtk_text_buffer_create_tag(buffer,c"block-heading".as_ptr(),
-                    c"foreground".as_ptr(),c"#9be2d6".as_ptr(),c"weight".as_ptr(),600i32,
-                    c"paragraph-background".as_ptr(),c"#243735".as_ptr(),
-                    c"left-margin".as_ptr(),18i32,
+                    c"weight".as_ptr(),600i32,c"left-margin".as_ptr(),18i32,
                     c"pixels-above-lines".as_ptr(),5i32,c"pixels-below-lines".as_ptr(),5i32,NIL);
                 connect(open,c"event",block_event as *const (),"block-open");
                 gtk_text_buffer_create_tag(buffer,c"block-source".as_ptr(),
-                    c"family".as_ptr(),c"monospace".as_ptr(),c"foreground".as_ptr(),c"#daebff".as_ptr(),
-                    c"paragraph-background".as_ptr(),c"#1c2029".as_ptr(),c"left-margin".as_ptr(),18i32,NIL);
-                let tag=gtk_text_buffer_create_tag(buffer,c"source-link".as_ptr(),
-                    c"foreground".as_ptr(),c"#99caff".as_ptr(),c"underline".as_ptr(),1i32,NIL);
+                    c"family".as_ptr(),c"monospace".as_ptr(),c"left-margin".as_ptr(),18i32,NIL);
+                let tag=gtk_text_buffer_create_tag(buffer,c"source-link".as_ptr(),c"underline".as_ptr(),1i32,NIL);
                 connect(tag,c"event",link_event as *const (),"open-link");
                 // An output view retains its own buffer and tag table for life.
                 gtk_widget_set_has_tooltip(view,1);
@@ -323,6 +335,7 @@ pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
             }
             view
         };
+        if kind!="memo" { recolor(w,kind); }
         gtk_text_view_set_pixels_above_lines(w,1);
         gtk_text_view_set_pixels_below_lines(w,1);
         // The card owns horizontal padding. Keep hidden drafts identical

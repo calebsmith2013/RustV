@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only these IDs enter asset names. A preference never supplies a path,
+// a GTK style rule or a GtkSourceView scheme from the user's machine.
+use std text;
+
+fn theme_choices() -> list<(text,text)> {
+    [("graphite","Graphite"),("midnight","Midnight"),("grove","Grove"),
+     ("daylight","Daylight"),("paper","Paper")]
+}
+
+fn light_theme(text id) -> bool { id=="daylight" || id=="paper" }
+
+// One palette supplies the GTK frame, syntax highlighting, text tags,
+// terminal background and the small samples in Workspace settings.
+fn theme_palette(text id) -> list<(text,text)> {
+    let mut colors=list<(text,text)>();
+    for (role,graphite,midnight,grove,daylight,paper) in [
+        // Workspace      Graphite Midnight  Grove     Daylight  Paper
+        ("base",          "121419","11152a","101c1b","fbfcff","fcf8ee"),
+        ("frame",         "101116","0c1022","0b1615","e9eef7","ede6d6"),
+        ("shelf",         "181a20","191e37","172724","f0f3f9","f4eedf"),
+        ("sidebar",       "16181e","151a31","142320","edf1f8","f2ecdf"),
+        ("raised",        "242730","272e50","263a34","ffffff","fffdf7"),
+        ("well",          "1d2027","202642","20312d","e6ebf4","ebe4d4"),
+        ("field",         "111318","0e1327","0c1817","ffffff","fffdf8"),
+        ("rule",          "2c2f38","333b5b","30453f","cdd6e5","d6cdb9"),
+        ("hairline",      "252830","2b3251","2b3c36","dce2ee","e2dac9"),
+        ("edge",          "393d48","455073","425c52","b1bfd3","b5aa92"),
+        ("edge_hover",    "505665","65719c","607e6e","8496b1","92856c"),
+        ("hover",         "282b35","303859","2c4239","e0e8f5","e6ddca"),
+        ("selected",      "303744","343f67","314c40","d6e4fa","ded8c0"),
+        ("active_chip",   "323642","374063","344b43","d6dfef","ddd5c1"),
+        ("pane_focus",    "1b2026","212745","1b302a","e4edfc","e5e8d9"),
+        ("picked",        "242f38","2d3458","283e33","dce8fb","dee6d6"),
+        ("fg",            "dcdfe8","e1e5ff","deebe2","26364e","38392e"),
+        ("bright",        "f6f7fb","f6f5ff","f2fbf1","101d35","24251e"),
+        ("tool_ink",      "c4c9d5","c7cfee","c1d7cc","354864","464a3c"),
+        ("dim",           "a3aabc","aeb9de","a8bfb4","52637b","605d4c"),
+        ("quiet_ink",     "9199ac","9ca8ce","91aca0","5c697d","696350"),
+        ("scroll",        "484e5e","505c89","4f6d61","a3b1c6","b2a68e"),
+        ("scroll_hover",  "717889","7583b7","739887","76869e","887e68"),
+        ("switch_off",    "414654","4a537b","425e50","899bb5","938c78"),
+        ("switch_thumb",  "e2e5ef","ecedff","e3efe7","ffffff","fffefb"),
+        // Main actions and focus, selection and pending edits.
+        ("accent",        "72e2c1","b6a4ff","99df9e","215bcc","116956"),
+        ("accent_ink",    "082c26","1d143f","092716","ffffff","ffffff"),
+        ("accent_hover",  "91ecd2","c9baff","b3ecb4","194eaf","095745"),
+        ("accent_press",  "57cfae","a28aee","81cd89","153f8e","084536"),
+        ("accent_low",    "193730","302956","203f2c","dbe8ff","d8e9d8"),
+        ("accent_edge",   "497d71","7566ac","50825d","779bdc","659580"),
+        ("warm",          "ffa17a","77d9ff","ffc675","a03e14","a03a17"),
+        ("warm_ink",      "34190e","07233e","281800","ffffff","ffffff"),
+        ("warm_hover",    "ffb998","99e6ff","ffd899","8e3210","8f3216"),
+        ("warm_press",    "f18e63","60c4ec","ecb262","752907","7a2b11"),
+        ("warm_low",      "3b2a25","16354e","423522","ffe6d9","f6dfc9"),
+        ("warm_edge",     "86543d","3d7496","84633a","d79d83","cb9274"),
+        ("warm_text",     "ffc1a5","aae6ff","ffda98","87340f","86300c"),
+        ("warm_muted",    "2a2423","172d42","322c20","fdf0e9","f7e9d7"),
+        ("warning",       "ffab63","ffcc85","ffc675","a03e14","a03a17"),
+        ("danger",        "ff98a6","ff98b7","ff9e98","b11c40","ad2534"),
+        ("danger_low",    "43232b","48243e","462627","ffe4e9","f8deda"),
+        ("blue",          "adccff","91cfff","95d5e7","2157ab","285d8c"),
+        ("blue_low",      "253042","1e3654","20373e","dfebff","e0e8ed"),
+        ("purple",        "ceb8ff","d2b3ff","d8b7ee","703cae","794b8b"),
+        ("purple_low",    "342d47","372952","352e43","efe5ff","eddfef"),
+        ("gold",          "f1d184","ffcf90","eed999","805400","784f0b"),
+        ("file_icon",     "95adcf","9bb2de","9dbeb0","4c6180","545d4a"),
+        ("folder_icon",   "a4bde1","adbdff","aed1b5","42628e","505b42"),
+        ("highlight",     "ffcca7","a8e8ff","ffe3a9","692600","682700"),
+        ("highlight_bg",  "49322b","164060","554324","ffd8ab","fbd79e"),
+        // Code and source previews.
+        ("source",        "d9dce7","e0e7ff","dce9e0","23324a","34372f"),
+        ("current",       "1c2029","1e2646","1b3028","edf3fd","f2ecdb"),
+        ("gutter",        "7c859a","8996bd","809e8e","64748b","756f5e"),
+        ("selection",     "325474","494b8a","315d48","c6defe","c7dfd3"),
+        ("selection_ink", "ffffff","ffffff","ffffff","102440","142f2c"),
+        ("comment",       "949eb5","919ec5","8fac9f","586e88","6b6756"),
+        ("keyword",       "c8abfc","c4abff","f1b585","753ab6","90356a"),
+        ("type_name",     "79dac6","76dfee","91e4c0","006e70","006659"),
+        ("function",      "92bfff","89baff","abd6ff","154faa","255a98"),
+        ("constant",      "ffae83","ffb790","f0cf86","a33c12","a34516"),
+        ("string",        "b0d596","a4e1bc","c0de8b","357225","52691d"),
+        ("preprocessor",  "e5abe0","ffabdb","dfb3f1","963768","803e92"),
+        ("search",        "ffd375","ffcc85","ffe89e","ffe180","ffd071"),
+        ("error_ink",     "ff8299","ff90ac","ff9691","b31d43","b11e2f"),
+        // Inline diffs and navigation.
+        ("insert_ink",    "a0efd2","8de6c9","abf0ad","106438","145b34"),
+        ("insert_bg",     "16362f","153b3d","183b29","dcf4e4","dcedd9"),
+        ("insert_word",   "235442","205653","255837","b3e5c4","b5deb5"),
+        ("remove_ink",    "ffb6b9","ffb3c8","ffb5ab","92203c","942b30"),
+        ("remove_bg",     "39212d","42243e","412624","ffe9ef","fae3df"),
+        ("remove_word",   "703746","683353","6b3831","ffc6d2","f5beb7"),
+        ("jump_bg",       "36516a","3a4674","375249","c9dcfa","d5e4c8")
+    ] {
+        let value=match id {
+            "midnight" { midnight }
+            "grove" { grove }
+            "daylight" { daylight }
+            "paper" { paper }
+            _ { graphite }
+        };
+        push(colors,(role,"#"+value));
+    }
+    colors
+}
+
+fn theme_scheme(text id) -> text {
+    let mut xml=text_replace(embed_text("studio.xml"),"{theme}",id);
+    for (role,color) in theme_palette(id) {
+        xml=text_replace(xml,"{"+role+"}",color);
+    }
+    xml
+}
+
+fn theme_css(text id) -> text {
+    let mut css="";
+    for (role,color) in theme_palette(id) {
+        text_append(css,"@define-color "+role+" "+color+";\n");
+    }
+    // The five samples retain their own colors throughout a live preview.
+    for (name,_) in theme_choices() {
+        for (role,color) in theme_palette(name) {
+            if list_contains(["base","active_chip","accent","keyword","type_name","string","function"],role) {
+                text_append(css,".theme-"+name+" .mini-"+role+" { background: "+color+"; }\n");
+            }
+        }
+    }
+    css+embed_text("studio.css")
+}

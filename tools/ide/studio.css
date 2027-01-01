@@ -1,32 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Keep the code surface distinct from the quieter frame. Copper marks
-   the active workspace and pending edits. Mint is for actions and focus. */
-@define-color base #121419;
-@define-color frame #101116;
-@define-color shelf #181a20;
-@define-color raised #242730;
-@define-color well #1d2027;
-@define-color field #111318;
-@define-color rule #2c2f38;
-@define-color hairline #252830;
-@define-color edge #393d48;
-@define-color edge_hover #505665;
-@define-color fg #dcdfe8;
-@define-color bright #f6f7fb;
-@define-color dim #a3aabc;
-@define-color quiet_ink #9199ac;
-@define-color mint #72e2c1;
-@define-color mint_ink #082c26;
-@define-color mint_low #193730;
-@define-color mint_edge #497d71;
-@define-color orange #ffa17a;
-@define-color copper_low #3b2a25;
-@define-color blue #adccff;
-@define-color hover #282b35;
-@define-color selected #303744;
-@define-color active_chip #323642;
-@define-color danger #ff98a6;
-@define-color danger_low #43232b;
+/* themes.rv supplies the same named colors to every Studio window and sheet. */
+/* GTK 3 looks up this name directly when painting an empty entry. */
+@define-color placeholder_text_color @quiet_ink;
+@define-color trial_hint #526a83;
 
 window, dialog, popover, menu {
   background: @base; color: @fg; font: 13px Inter, Cantarell, "DejaVu Sans", sans-serif;
@@ -35,15 +11,15 @@ window, dialog, popover, menu {
 button, entry, combobox button, checkbutton check {
   box-shadow: none; text-shadow: none; background-image: none;
   border: 1px solid transparent; border-radius: 7px; min-height: 24px;
-  color: @fg; padding: 2px 9px; outline-color: @mint;
+  color: @fg; padding: 2px 9px; outline-color: @accent;
   transition: background-color 90ms ease-out, color 90ms ease-out, border-color 90ms ease-out;
 }
 button { background: transparent; font-weight: 500; }
 button:hover, .quiet:hover, button.item:hover { background: @hover; color: @bright; }
 button:active, button.active { background: @active_chip; color: @bright; }
 button:disabled, button:disabled label, button:disabled image { color: @quiet_ink; }
-button:focus { outline: 1px solid @mint; outline-offset: -3px; }
-button.primary:focus, button.warm:focus { outline-color: @mint_ink; }
+button:focus { outline: 1px solid @accent; outline-offset: -3px; }
+button.primary:focus, button.warm:focus { outline-color: @accent_ink; }
 button.icon:focus, button.small-icon:focus { outline-offset: -2px; }
 button image { margin-right: 4px; }
 button.icon { padding: 2px 5px; min-width: 18px; }
@@ -55,15 +31,15 @@ button.primary, button.warm {
   font-weight: 600; padding: 2px 13px;
   box-shadow: inset 0 1px alpha(white,0.18), 0 1px 2px alpha(black,0.18);
 }
-button.primary { background: @mint; color: @mint_ink; }
-button.primary:hover { background: #91ecd2; }
-button.primary:active { background: #57cfae; }
-button.warm { background: @orange; color: #34190e; }
-button.warm:hover { background: #ffb998; }
-button.warm:active { background: #f18e63; }
+button.primary { background: @accent; color: @accent_ink; }
+button.primary:hover { background: @accent_hover; }
+button.primary:active { background: @accent_press; }
+button.warm { background: @warm; color: @warm_ink; }
+button.warm:hover { background: @warm_hover; }
+button.warm:active { background: @warm_press; }
 button.primary:disabled, button.warm:disabled { background: @raised; color: @dim; box-shadow: none; }
 button.stop { color: @danger; }
-button.stop:hover { background: #442631; color: #ffb3bb; }
+button.stop:hover { background: @danger_low; color: @remove_ink; }
 button.outline { border-color: @edge; background: @raised; }
 button.outline:hover { background: @active_chip; border-color: @edge_hover; }
 button.section {
@@ -71,58 +47,58 @@ button.section {
   min-height: 29px; padding: 2px 10px;
 }
 button.section:hover { background: @well; color: @bright; }
-button.section.active { color: @bright; background: transparent; border-bottom-color: @orange; }
-button.section.busy { color: @mint; }
+button.section.active { color: @bright; background: transparent; border-bottom-color: @warm; }
+button.section.busy { color: @accent; }
 button.section image { margin-right: 3px; }
 button.service { padding: 1px 5px; min-height: 18px; font-size: 12px; }
 
 button.item { padding: 1px 6px; font-weight: 400; min-height: 23px; border-radius: 5px; }
 button.item label, button.card label { padding: 0; }
 button.item.active { background: @selected; color: @bright; }
-button.item image { color: #95adcf; }
-button.item image.folder { color: #a4bde1; }
-button.item image.rustv, button.tab image.rustv, image.file-symbol.rustv { color: @orange; }
-button.item image.form, button.tab image.form, image.file-symbol.form { color: @mint; }
-button.item image.css, button.tab image.css, image.file-symbol.css { color: #94c8ff; }
-button.item image.html, button.tab image.html, image.file-symbol.html { color: #cfb2ff; }
-button.item image.js, button.tab image.js, image.file-symbol.js { color: #f1d184; }
-button.item image.xml, button.tab image.xml, image.file-symbol.xml { color: #90dfce; }
+button.item image { color: @file_icon; }
+button.item image.folder { color: @folder_icon; }
+button.item image.rustv, button.tab image.rustv, image.file-symbol.rustv { color: @warm; }
+button.item image.form, button.tab image.form, image.file-symbol.form { color: @accent; }
+button.item image.css, button.tab image.css, image.file-symbol.css { color: @blue; }
+button.item image.html, button.tab image.html, image.file-symbol.html { color: @purple; }
+button.item image.js, button.tab image.js, image.file-symbol.js { color: @gold; }
+button.item image.xml, button.tab image.xml, image.file-symbol.xml { color: @type_name; }
 button.folder { font-weight: 600; }
 button.card { background: @raised; border: 1px solid @rule; padding: 10px 16px; }
 button.card:hover { background: @active_chip; border-color: @edge_hover; }
-button.card image { color: @mint; margin-right: 10px; }
+button.card image { color: @accent; margin-right: 10px; }
 entry, combobox button { background: @field; border-color: @edge; }
 entry:hover, combobox button:hover { border-color: @edge_hover; }
 entry:focus, combobox button:focus {
-  border-color: #63c9af; box-shadow: 0 0 0 2px alpha(@mint,0.09);
+  border-color: @accent; box-shadow: 0 0 0 2px alpha(@accent,0.09);
 }
 entry placeholder, entry .placeholder, entry:disabled { color: @quiet_ink; opacity: 1; }
 entry image { color: @dim; }
-entry:focus image { color: @mint; }
+entry:focus image { color: @accent; }
 combobox arrow { background: none; color: @dim; padding: 0; margin-left: 4px; border: none; }
-entry selection, textview selection, menuitem:hover { background-color: #345374; color: white; }
+entry selection, textview selection, menuitem:hover { background-color: @selection; color: @selection_ink; }
 checkbutton { padding: 2px 0; color: @fg; }
-checkbutton check { background: @field; min-width: 13px; min-height: 13px; padding: 1px; border-radius: 5px; border-color: #606675; }
+checkbutton check { background: @field; min-width: 13px; min-height: 13px; padding: 1px; border-radius: 5px; border-color: @edge_hover; }
 checkbutton:hover check { border-color: @dim; }
-checkbutton check:checked { color: @mint_ink; background: @mint; border-color: @mint; }
-checkbutton:focus { outline: 1px solid @mint; outline-offset: 1px; }
+checkbutton check:checked { color: @accent_ink; background: @accent; border-color: @accent; }
+checkbutton:focus { outline: 1px solid @accent; outline-offset: 1px; }
 scrolledwindow, viewport, frame, stack { border: none; box-shadow: none; }
 scrollbar { background: transparent; border: none; }
-scrollbar slider { background: #484e5e; border-radius: 9px; min-width: 5px; min-height: 5px; }
-scrollbar slider:hover { background: #717889; }
+scrollbar slider { background: @scroll; border-radius: 9px; min-width: 5px; min-height: 5px; }
+scrollbar slider:hover { background: @scroll_hover; }
 paned > separator { background-image: none; background-color: @rule; min-width: 1px; min-height: 1px; }
-paned > separator:hover { background-color: @mint; }
+paned > separator:hover { background-color: @accent; }
 
 /* The three panel headers share a 40px content line. */
 .topbar, .subbar, .dockheader, .tabs, .drawerbar, .panel-header {
   background: @shelf; border-bottom: 1px solid @rule;
 }
 .topbar { padding: 9px 14px; background: @frame; }
-.topbar button.top-action { padding-left: 8px; padding-right: 8px; color: #c4c9d5; }
+.topbar button.top-action { padding-left: 8px; padding-right: 8px; color: @tool_ink; }
 .topbar button.top-action:disabled { color: @quiet_ink; }
 .topbar button.top-action:hover { color: @bright; }
-.topbar button.top-action.warm-text image { color: @orange; }
-.topbar button.top-action.accent image { color: @mint; }
+.topbar button.top-action.warm-text image { color: @warning; }
+.topbar button.top-action.accent image { color: @accent; }
 .topbar button.logo { background: transparent; min-width: 28px; padding: 0; border-radius: 8px; }
 .topbar button.logo image { margin: 0; }
 .topbar button.logo:hover image { -gtk-icon-effect: highlight; }
@@ -130,14 +106,14 @@ paned > separator:hover { background-color: @mint; }
 .brand { font-weight: 700; color: @bright; font-size: 16px; letter-spacing: -0.4px; margin: 0 13px 0 4px; }
 .topbar .finder {
   margin: 0 13px 0 5px; padding: 1px 8px 1px 11px;
-  background: @well; border: 1px solid #343740; border-radius: 9px;
+  background: @well; border: 1px solid @edge; border-radius: 9px;
 }
 .topbar .finder:hover { background: @raised; border-color: @edge_hover; }
 .topbar .finder .finder-name { font-weight: 500; }
-.topbar .finder:hover image { color: @mint; }
+.topbar .finder:hover image { color: @accent; }
 .kbd-hint {
-  font-size: 11px; font-weight: 500; color: #bac0cf; background: alpha(white,0.035);
-  border: 1px solid #424651; border-radius: 5px; padding: 1px 5px; margin: 3px 0;
+  font-size: 11px; font-weight: 500; color: @tool_ink; background: alpha(white,0.035);
+  border: 1px solid @edge; border-radius: 5px; padding: 1px 5px; margin: 3px 0;
 }
 
 .arguments { padding: 7px 12px; background: @well; border-bottom: 1px solid @rule; }
@@ -145,7 +121,7 @@ paned > separator:hover { background-color: @mint; }
 .topbar .run { margin-left: 3px; margin-right: 2px; padding: 2px 15px; font-weight: 700; border-radius: 8px; }
 .topbar .target button { background: @well; border-color: @edge; }
 .topbar .target button:hover { background: @hover; border-color: @edge_hover; }
-.topbar .target button:focus { border-color: @mint; }
+.topbar .target button:focus { border-color: @accent; }
 .topbar .icon.active { background: @raised; color: @bright; }
 .compact-window .topbar { padding: 6px 8px; }
 .compact-window .topbar button.top-action { padding-left: 5px; padding-right: 5px; }
@@ -154,7 +130,7 @@ paned > separator:hover { background-color: @mint; }
 .mode-group { background: @frame; border-radius: 8px; padding: 2px; margin-right: 3px; }
 button.mode { min-height: 22px; padding: 1px 10px; font-size: 12px; color: @dim; border-radius: 6px; }
 button.mode.active { color: @bright; background: @active_chip; box-shadow: inset 0 1px alpha(white,0.065); }
-button.mode.active image { color: @mint; }
+button.mode.active image { color: @accent; }
 .narrow-stage button.mode { padding-left: 5px; padding-right: 5px; }
 .narrow-stage .subbar { padding-left: 4px; padding-right: 4px; }
 .tiny-stage button.mode image { margin: 0; }
@@ -169,32 +145,32 @@ button.rail-item {
   min-width: 18px; min-height: 30px; padding: 1px 7px; border-radius: 9px; color: @dim;
 }
 button.rail-item image { margin: 0; }
-button.rail-item.current { background: @copper_low; color: @orange; }
+button.rail-item.current { background: @warm_low; color: @warm; }
 button.rail-item:hover { background: @hover; color: @bright; }
-button.rail-item.current:hover { background: #4b322a; color: #ffc5ac; }
-button.rail-item.running, button.rail-item.busy { color: @mint; }
-button.rail-item.current.running, button.rail-item.current.busy { background: @mint_low; }
+button.rail-item.current:hover { background: @warm_low; color: @warm_text; }
+button.rail-item.running, button.rail-item.busy { color: @accent; }
+button.rail-item.current.running, button.rail-item.current.busy { background: @accent_low; }
 .sidebar, .dock { background: @shelf; }
-.sidebar { background: #16181e; }
+.sidebar { background: @sidebar; }
 .panel-header { padding: 4px 7px 4px 15px; min-height: 32px; }
 .panel-title { font-weight: 600; color: @bright; }
 .panel-header.pane-focus, .subbar.pane-focus, .inset.pane-focus,
 .drawerbar.pane-focus, .dockheader.pane-focus {
-  box-shadow: inset 2px 0 @mint; background: #1b2026;
+  box-shadow: inset 2px 0 @accent; background: @pane_focus;
 }
 .filter-bar { padding: 12px 11px 4px; }
 .filter-bar entry { font-size: 12px; min-height: 23px; border-radius: 8px; }
 .folder-bar { padding: 7px 10px 2px 14px; }
 button.tree-title { min-height: 20px; padding: 0 2px; }
-button.tree-restore { font-weight: 400; margin: 0 10px; padding: 1px 4px; color: @mint; }
+button.tree-restore { font-weight: 400; margin: 0 10px; padding: 1px 4px; color: @accent; }
 .sidebar button.item { min-height: 25px; border-radius: 7px; padding-left: 7px; }
 .sidebar button.file-hit { padding-top: 4px; padding-bottom: 4px; }
 .sidebar button.item.active { background: @selected; color: @bright; font-weight: 500; }
-.sidebar button.item.active:not(.picked) { box-shadow: inset 2px 0 @orange; }
-button.item.picked { background: #242f38; box-shadow: inset 2px 0 @mint; color: @bright; }
+.sidebar button.item.active:not(.picked) { box-shadow: inset 2px 0 @warm; }
+button.item.picked { background: @picked; box-shadow: inset 2px 0 @accent; color: @bright; }
 button.item.picked.active { background: @selected; }
-button.item:focus { border-color: @mint_edge; }
-.sidebar button.item:focus { outline: none; border-color: @mint; }
+button.item:focus { border-color: @accent_edge; }
+.sidebar button.item:focus { outline: none; border-color: @accent; }
 .trail { margin: 0 3px; }
 .trail image { color: @quiet_ink; }
 button.crumb { min-height: 22px; padding: 1px 3px; font-weight: 400; color: @dim; }
@@ -204,31 +180,31 @@ button.crumb:hover { color: @bright; }
 .narrow-stage button.section { padding-left: 6px; padding-right: 6px; font-size: 12px; }
 
 button.item image.error { color: @danger; }
-button.problem-item image.warm-text { color: @orange; }
+button.problem-item .warm-text, .problem-tools button.warm-text { color: @warning; }
 .problem-tools { padding: 5px 8px; border-bottom: 1px solid @rule; }
 .lint-result { padding: 4px 12px; background: @well; }
 .problem-tools entry { font-size: 12px; min-height: 22px; }
 .problem-file { background: @well; padding: 3px 7px; margin: 3px 0 1px; }
 .problem-code { font-size: 11px; color: @danger; font-weight: 600; }
 button.problem-item { min-height: 22px; }
-.problem-detail { border-left: 2px solid @orange; margin: 0 5px 6px 26px; padding: 7px 10px; background: @shelf; }
-button.problem-link, button.problem-link image { color: #a4caff; }
+.problem-detail { border-left: 2px solid @warm; margin: 0 5px 6px 26px; padding: 7px 10px; background: @shelf; }
+button.problem-link, button.problem-link image { color: @blue; }
 .problem-empty { padding: 14px; }
 .short-window .topbar { padding-top: 5px; padding-bottom: 5px; }
 .tabs { background: @shelf; border-bottom-color: @hairline; }
 .tabline { padding-right: 6px; border-right: 1px solid @hairline; }
-.tabline.active { background: @base; box-shadow: inset 0 2px @orange; }
+.tabline.active { background: @base; box-shadow: inset 0 2px @warm; }
 button.tab { border-radius: 5px; color: @dim; padding: 2px 5px 2px 11px; font-weight: 400; }
 button.tab.active { background: transparent; color: @bright; font-weight: 500; }
-button.tab:hover { color: white; background: @raised; }
+button.tab:hover { color: @bright; background: @raised; }
 .tabline.pinned { background: @well; }
 .tabline.pinned.active { background: @base; }
-button.tab image.pin { color: @mint; }
-button.tab.drop-left { box-shadow: inset 3px 0 @mint; }
-button.tab.drop-right { box-shadow: inset -3px 0 @mint; }
+button.tab image.pin { color: @accent; }
+button.tab.drop-left { box-shadow: inset 3px 0 @accent; }
+button.tab.drop-right { box-shadow: inset -3px 0 @accent; }
 button.close-tab { padding: 1px; margin: 4px 0; min-height: 17px; min-width: 18px; color: @dim; }
 button.close-tab:hover { background: @active_chip; color: @bright; }
-button.close-tab.dirty, .dirty-dot, .warm-text { color: @orange; }
+button.close-tab.dirty, .dirty-dot, .warm-text { color: @warm; }
 .dirty-dot { font-size: 10px; }
 .inline-tabs { margin: 0 4px; }
 .inline-tabs .tabline.active {
@@ -249,50 +225,50 @@ button.close-tab.dirty, .dirty-dot, .warm-text { color: @orange; }
 .muted, .quiet { color: @dim; }
 .caption { color: @dim; font-size: 12px; }
 .title { font-size: 16px; font-weight: 600; color: @bright; letter-spacing: -0.25px; }
-.accent { color: @mint; font-weight: 600; }
+.accent { color: @accent; font-weight: 600; }
 .small { font-size: 12px; }
 .error { color: @danger; }
 .status { background: @frame; color: @dim; border-top: 1px solid @rule; padding: 3px 11px; font-size: 12px; }
 .status button.service { color: @dim; }
 .status button.service:hover { color: @bright; }
-.status button.accent { color: @mint; }
+.status button.accent { color: @accent; }
 .status button.server-state { font-weight: 500; padding: 1px 7px; }
-.status button.service.warm-text { color: @orange; }
+.status button.service.warm-text { color: @warm; }
 .status button.service.error { color: @danger; }
 .status button.service image { margin-right: 2px; }
-.status button.server-state.healthy { background: @mint_low; }
-.status button.server-state.warm-text { background: @copper_low; }
+.status button.server-state.healthy { background: @accent_low; }
+.status button.server-state.warm-text { background: @warm_low; color: @warning; }
 .status button.server-state.error { background: @danger_low; }
 .status button.server-state:hover { border-color: currentColor; }
 .code, .terminal, .mono { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
 .code { font-size: 14px; }
-.terminal, .terminal text { background: @field; color: #cdd3df; font-size: 13px; }
+.terminal, .terminal text { background: @field; color: @fg; font-size: 13px; }
 .memo, .memo text, .response, .response text { background: @field; color: @fg; }
 .memo { border: 1px solid @edge; border-radius: 7px; }
-.memo:focus { border-color: @mint; }
+.memo:focus { border-color: @accent; }
 .hero { font-size: 31px; font-weight: 700; letter-spacing: -1px; color: @bright; }
 .preview-head { min-height: 30px; padding: 5px 9px; background: @shelf; border-bottom: 1px solid @rule; }
 .preview-head .live-tag {
-  color: @mint; font-weight: 600; background: @mint_low; font-size: 11px;
+  color: @accent; font-weight: 600; background: @accent_low; font-size: 11px;
   border-radius: 6px; padding: 3px 6px;
 }
 .preview-head .live-tag.idle { color: @dim; background: @hover; }
 .preview-head .live-tag.failed { color: @danger; background: @danger_low; }
-.preview-head .live-tag.preparing { color: @blue; background: #24334a; }
+.preview-head .live-tag.preparing { color: @blue; background: @blue_low; }
 .preview-head button.warm { padding-left: 8px; padding-right: 8px; }
 .waiting { padding: 16px 10px; }
-.waiting .wait-badge { background: @mint_low; color: @mint; padding: 8px; border-radius: 9px; }
+.waiting .wait-badge { background: @accent_low; color: @accent; padding: 8px; border-radius: 9px; }
 .waiting button.primary { min-height: 27px; }
 .waiting button.primary image { margin-right: 6px; }
 .waiting spinner { min-height: 18px; min-width: 18px; }
 .waiting .title { font-size: 18px; letter-spacing: -0.4px; }
 .waiting .title.error { color: @danger; }
 .waiting .muted { margin-bottom: 3px; }
-.launch-event { background: @field; border-left: 2px solid @mint; padding: 8px 9px; }
-.launch-event.problem { background: #2b2029; border-color: @danger; color: @danger; }
+.launch-event { background: @field; border-left: 2px solid @accent; padding: 8px 9px; }
+.launch-event.problem { background: @danger_low; border-color: @danger; color: @danger; }
 .question { padding: 16px; }
-.canvas { background: #0d0e12; }
-.callout { padding: 9px 12px; background: #253246; color: #c3dcff; }
+.canvas { background: @frame; }
+.callout { padding: 9px 12px; background: @blue_low; color: @blue; }
 .divider { background: @edge; min-width: 1px; margin: 6px; }
 tooltip { background: @raised; color: @bright; border: 1px solid @edge_hover; border-radius: 7px; }
 tooltip label { color: @bright; padding: 3px 5px; font-size: 12px; }
@@ -300,7 +276,7 @@ tooltip label { color: @bright; padding: 3px 5px; font-size: 12px; }
 .suggestions row { background: @base; padding: 5px 9px; border-bottom: 1px solid @rule; }
 .suggestions row:hover { background: @raised; }
 .suggestions row:selected { background: @selected; }
-.suggestions row:selected .caption { color: #dde9f9; }
+.suggestions row:selected .caption { color: @bright; }
 /* The conversation and its empty state share a continuous surface.
    Only the message as a whole gets a focus ring. */
 .assistant, .assistant .dialogue, .assistant .response, .assistant .response text { background: @base; }
@@ -309,11 +285,11 @@ tooltip label { color: @bright; padding: 3px 5px; font-size: 12px; }
 button.agent-mode { font-size: 12px; min-height: 20px; padding: 2px 6px; color: @dim; border-radius: 6px; }
 button.agent-mode:hover { background: @well; color: @bright; }
 button.agent-mode.active { color: @bright; background: @active_chip; font-weight: 600; box-shadow: inset 0 1px alpha(white,0.06); }
-button.agent-mode.writes { color: #ffcfb0; background: #55362a; }
+button.agent-mode.writes { color: @warm_text; background: @warm_low; }
 .configure-agent combobox.permission button { font-size: 12px; padding: 2px 6px; }
-.configure-agent combobox.automatic button { color: @mint; border-color: @mint_edge; }
-.permission-bar { background: @mint_low; border-radius: 6px; padding: 1px 5px; }
-.permission-bar .caption { color: #a6e9d6; }
+.configure-agent combobox.automatic button { color: @accent; border-color: @accent_edge; }
+.permission-bar { background: @accent_low; border-radius: 6px; padding: 1px 5px; }
+.permission-bar .caption { color: @accent; }
 .assistant button.compact { padding: 1px 6px; min-height: 23px; }
 .assistant button.icon { min-height: 23px; padding: 0 4px; }
 .assistant button.small-icon { padding: 0 2px; min-width: 15px; }
@@ -324,8 +300,8 @@ button.agent-mode.writes { color: #ffcfb0; background: #55362a; }
 .assistant-head image, .assistant .compose image { margin: 0; }
 .assistant .intro-panel { padding: 22px 17px; }
 .intro-panel .title, .empty-review .title { font-size: 17px; }
-.intro-symbol { color: @mint; background: @mint_low; border-radius: 9px; padding: 7px; }
-.intro-symbol.writes, .empty-review .intro-symbol { color: @orange; background: @copper_low; }
+.intro-symbol { color: @accent; background: @accent_low; border-radius: 9px; padding: 7px; }
+.intro-symbol.writes, .empty-review .intro-symbol { color: @warm; background: @warm_low; }
 .assistant .intro-panel .muted { font-size: 13px; margin-bottom: 8px; }
 button.start-action {
   background: @shelf; border-color: @rule; border-radius: 8px; padding: 6px 10px;
@@ -334,8 +310,8 @@ button.start-action {
 button.start-action:hover { background: @raised; border-color: @edge_hover; }
 button.start-action image { margin: 0; }
 .assistant button.start-action image { color: @blue; }
-.assistant button.guide-edit image.prompt-symbol { color: @orange; }
-.assistant button.guide-review image.prompt-symbol, .assistant button.guide-test image.prompt-symbol { color: @mint; }
+.assistant button.guide-edit image.prompt-symbol { color: @warm; }
+.assistant button.guide-review image.prompt-symbol, .assistant button.guide-test image.prompt-symbol { color: @accent; }
 .assistant button.start-action image.prompt-arrow { color: @quiet_ink; }
 .assistant button.start-action:hover image.prompt-arrow { color: @bright; }
 .assistant.short-intro .intro-panel { padding: 10px 12px; }
@@ -348,7 +324,7 @@ button.start-action image { margin: 0; }
   background: @active_chip; color: @fg; font-size: 11px;
   border-radius: 8px; padding: 0 5px; margin: 4px 0;
 }
-.chat-sections .active .section-count, .drawerbar .section-count { background: @copper_low; color: #ffc3a7; }
+.chat-sections .active .section-count, .drawerbar .section-count { background: @warm_low; color: @warm_text; }
 .drawerbar .section-count.error { background: @danger_low; color: @danger; }
 .assistant.tight .chat-sections { padding: 0 4px; }
 .assistant.tight .chat-sections button.section { padding-left: 4px; padding-right: 4px; }
@@ -356,20 +332,20 @@ button.start-action image { margin: 0; }
 .assistant.tight .progress { padding-left: 7px; padding-right: 7px; }
 .assistant.tight .progress button.icon { padding: 0 2px; }
 .assistant.tight .compose { margin-left: 8px; margin-right: 8px; padding-left: 6px; padding-right: 6px; }
-.assistant button.chat-plan { margin: 3px 10px 4px; padding: 2px 8px; background: #222c3b; min-height: 23px; }
-.assistant button.chat-plan:hover { background: #2d3a4d; }
+.assistant button.chat-plan { margin: 3px 10px 4px; padding: 2px 8px; background: @blue_low; min-height: 23px; }
+.assistant button.chat-plan:hover { background: @selected; }
 .assistant button.chat-plan .caption { color: @blue; }
 .assistant button.chat-plan image { margin: 0; }
 .assistant-changes .caption { padding: 9px 10px 3px; }
 .progress { padding: 5px 10px; min-height: 24px; background: @shelf; border-top: 1px solid @rule; }
-.progress.running { background: #152923; border-color: #274239; }
-.progress.quiet-agent .accent { color: #ffbe8d; }
+.progress.running { background: @accent_low; border-color: @accent_edge; }
+.progress.quiet-agent .accent { color: @warm_text; }
 .assistant button.inspect-edit { margin: 4px 10px 0; font-size: 13px; }
 .assistant .compose {
   border-radius: 12px; border: 1px solid @edge; padding: 8px; margin: 8px 11px 11px; background: @well;
   box-shadow: 0 2px 4px alpha(black,0.13);
 }
-.assistant .compose.writing { border-color: @mint_edge; box-shadow: 0 0 0 2px alpha(@mint,0.08); }
+.assistant .compose.writing { border-color: @accent_edge; box-shadow: 0 0 0 2px alpha(@accent,0.08); }
 .assistant .compose .memo, .assistant .compose .memo text {
   background: @well; color: @bright; border: none; border-radius: 0; box-shadow: none;
 }
@@ -384,14 +360,14 @@ button.start-action image { margin: 0; }
 .assistant checkbutton { padding: 0; }
 .assistant .context-checks { padding: 1px 4px 4px; }
 .assistant .context-checks check { min-height: 12px; min-width: 12px; }
-.assistant .context-checks check:checked { color: @mint; background: #213e38; border-color: @mint_edge; }
-.assistant .chip { background: #283347; border-radius: 6px; }
-.assistant .chip button { color: #c0dcff; font-size: 12px; }
-.assistant .chip button:hover { color: @bright; background: #354766; }
-.assistant .chip.target { background: @copper_low; }
-.assistant .chip.target button { color: #ffc09c; }
+.assistant .context-checks check:checked { color: @accent; background: @accent_low; border-color: @accent_edge; }
+.assistant .chip { background: @blue_low; border-radius: 6px; }
+.assistant .chip button { color: @blue; font-size: 12px; }
+.assistant .chip button:hover { color: @bright; background: @selected; }
+.assistant .chip.target { background: @warm_low; }
+.assistant .chip.target button { color: @warm_text; }
 .assistant .chip button image { margin: 0; }
-.assistant spinner { color: @mint; }
+.assistant spinner { color: @accent; }
 .short-window .assistant .configure-agent { padding-top: 6px; padding-bottom: 4px; }
 .short-window .assistant .intro-panel { padding-top: 10px; }
 .short-window .assistant .compose { margin-top: 4px; margin-bottom: 6px; padding-top: 6px; padding-bottom: 6px; }
@@ -427,43 +403,43 @@ button.start-action image { margin: 0; }
 button.restore-part .row-index { min-width: 21px; }
 button.restore-part .restore-sign { font-weight: 600; min-width: 19px; font-size: 15px; }
 button.match.ignored .restore-sign { color: @dim; }
-button.box-check { padding: 0; min-width: 16px; min-height: 16px; border: 1px solid #4b596f; background: @field; border-radius: 4px; }
+button.box-check { padding: 0; min-width: 16px; min-height: 16px; border: 1px solid @edge_hover; background: @field; border-radius: 4px; }
 button.box-check:hover, button.box-check:focus { border-color: @bright; }
-button.box-check.included { color: #092820; background: @mint; border-color: transparent; }
-button.box-check.partial { background: @mint_low; color: @mint; border-color: #337e74; }
+button.box-check.included { color: @accent_ink; background: @accent; border-color: transparent; }
+button.box-check.partial { background: @accent_low; color: @accent; border-color: @accent_edge; }
 button.match.active { background: @selected; color: @bright; }
 button.match.ignored { color: @dim; }
-button.match.active .row-index { color: @mint; }
+button.match.active .row-index { color: @accent; }
 .search-summary { padding: 5px 11px 10px; }
 button.option { color: @dim; }
-button.option.active { color: @mint; background: @mint_low; border-color: #2b665e; }
+button.option.active { color: @accent; background: @accent_low; border-color: @accent_edge; }
 .search-file { padding: 9px 6px 3px; }
-.search-file image { color: @orange; }
+.search-file image { color: @warm; }
 .search-path { padding: 0 5px 3px 27px; }
 .file-name { color: @bright; font-weight: 600; }
 button.match { font-family: monospace; font-size: 12px; padding: 1px 3px; }
 button.match .row-index { padding-right: 6px; color: @quiet_ink; }
 button.attach { color: @dim; }
-button.attach:hover { color: @mint; }
+button.attach:hover { color: @accent; }
 
 button.mark-reference {
     background: @raised; border: 1px solid @edge_hover; border-radius: 6px;
     color: @fg; padding: 0; min-width: 22px; min-height: 22px; font-size: 12px;
 }
-button.mark-reference.active { background: #1a3738; color: @mint; border-color: #2e685f; }
-button.mark-reference:hover { color: @bright; border-color: @orange; }
+button.mark-reference.active { background: @accent_low; color: @accent; border-color: @accent_edge; }
+button.mark-reference:hover { color: @bright; border-color: @warm; }
 .mark-options { padding: 2px; border-radius: 6px; background: @frame; }
 .mark-options button.option { padding: 2px 10px; font-weight: 600; }
-.mark-options button.option.active { color: @orange; background: #412e29; border-color: #714537; }
+.mark-options button.option.active { color: @warm; background: @warm_low; border-color: @warm_edge; }
 .photo-review { padding: 4px 8px; background: @shelf; border-top: 1px solid @rule; }
 .photo-review button { min-height: 22px; padding: 1px 5px; }
 .photo-review button.quiet label { font-size: 12px; font-weight: 400; }
 .photo-footer { padding: 3px 10px; background: @shelf; }
 .photo-footer button.mark-index {
     border-radius: 14px; padding: 0; min-width: 23px; min-height: 23px;
-    color: @orange; background: #412e29; font-size: 12px; font-weight: 700;
+    color: @warm; background: @warm_low; font-size: 12px; font-weight: 700;
 }
-.photo-footer button.mark-index:hover, .photo-footer button.mark-index.active { color: #281812; background: @orange; }
+.photo-footer button.mark-index:hover, .photo-footer button.mark-index.active { color: @warm_ink; background: @warm; }
 .photo-footer button.compact { min-width: 34px; }
 /* Entering a route or searching must not resize the running page. */
 .browser-bar { min-height: 28px; background: @shelf; border-bottom: 1px solid @rule; padding: 3px 8px; }
@@ -471,18 +447,18 @@ button.mark-reference:hover { color: @bright; border-color: @orange; }
 .browser-bar button.icon { padding: 1px 3px; }
 .web-path button.primary { padding: 1px 10px; }
 button.web-copy { padding: 1px; font-weight: 400; min-height: 22px; }
-button.constrained { color: @orange; border-color: #86543d; }
+button.constrained { color: @warning; border-color: alpha(@warning,0.55); }
 .device-tools, .web-recovery, .web-await { padding: 5px 8px; background: @well; border-bottom: 1px solid @rule; }
 .web-path entry, .device-tools entry { min-height: 22px; font-size: 12px; padding: 1px 6px; }
 .device-tools combobox button { min-height: 22px; font-size: 12px; padding: 1px 6px; }
-.web-recovery { background: #35212b; }
-.file-notice { background: #342a28; color: #ffd1b6; padding: 5px 9px; border-bottom: 1px solid #664338; }
+.web-recovery { background: @danger_low; }
+.file-notice { background: @warm_low; color: @warm_text; padding: 5px 9px; border-bottom: 1px solid @warm_edge; }
 .findbar { background: @well; border-bottom: 1px solid @rule; padding: 5px 7px; }
 .findbar button.compact { min-width: 16px; padding: 0 4px; }
 .findbar button.word { text-decoration: underline; }
 .findbar entry { min-height: 22px; padding: 2px 6px; }
 .findbar .caption { padding: 0 4px; }
-.findbar .find-limits { background: @mint_low; padding: 1px 4px 1px 8px; border-left: 2px solid @mint; }
+.findbar .find-limits { background: @accent_low; padding: 1px 4px 1px 8px; border-left: 2px solid @accent; }
 .findbar entry.invalid:focus { border-color: @danger; box-shadow: 0 0 0 1px @danger; }
 
 .review { background: @base; }
@@ -494,7 +470,7 @@ button.constrained { color: @orange; border-color: #86543d; }
 .review-card button.archive-item { padding: 4px 3px; font-weight: 400; }
 .review-card button.archive-item .note-text { padding: 2px 0; }
 .review-tools { padding: 11px 11px 8px; background: @shelf; border-bottom: 1px solid @rule; }
-.review-tools button.image-mode.active { background: @mint_low; color: @mint; }
+.review-tools button.image-mode.active { background: @accent_low; color: @accent; }
 .review-filters { background: @frame; border-radius: 8px; padding: 2px; margin: 2px 0 0; }
 .review-filters button.option { border-radius: 6px; }
 .review-filters button.option.active {
@@ -503,12 +479,12 @@ button.constrained { color: @orange; border-color: #86543d; }
 }
 .note-list { padding: 10px; }
 .review-card.resolved { color: @dim; background: @shelf; border-color: @rule; }
-.review-card.picked { background: #1b2c28; border-color: @mint_edge; }
-.review-card .review-check { color: @mint; font-weight: 600; padding: 0; }
-.review-card.showing { border-color: @orange; box-shadow: inset 2px 0 @orange; }
-.review-picks { padding: 5px 9px; background: @mint_low; border-top: 1px solid #335248; }
-.review-picks button.option { color: @mint; font-size: 12px; }
-.review-picks button.option.active { background: #264944; color: @bright; }
+.review-card.picked { background: @accent_low; border-color: @accent_edge; }
+.review-card .review-check { color: @accent; font-weight: 600; padding: 0; }
+.review-card.showing { border-color: @warm; box-shadow: inset 2px 0 @warm; }
+.review-picks { padding: 5px 9px; background: @accent_low; border-top: 1px solid @accent_edge; }
+.review-picks button.option { color: @accent; font-size: 12px; }
+.review-picks button.option.active { background: @selected; color: @bright; }
 .review-card .note-text { color: @fg; font-size: 13px; }
 .review-card.resolved .note-text { color: @dim; }
 .review-card button.quiet { font-size: 12px; }
@@ -517,13 +493,13 @@ button.constrained { color: @orange; border-color: #86543d; }
 .review-card button.note-source image { margin: 0; color: @dim; }
 .review-card button.review-image { background: @frame; border: 1px solid @edge_hover; border-radius: 6px; padding: 0; }
 .review-card button.review-image .canvas { border-radius: 5px; }
-.review-card button.review-image:hover { border-color: @orange; }
+.review-card button.review-image:hover { border-color: @warm; }
 .review-card button.review-image.unavailable { border-color: @danger; min-width: 90px; min-height: 62px; }
 
 .pager { padding: 2px 10px 6px; }
 .review-actions { padding: 10px; background: @shelf; }
 .review-actions button.primary { padding-left: 8px; padding-right: 8px; }
-textview.over-limit, textview.over-limit text { background: #30222d; }
+textview.over-limit, textview.over-limit text { background: @danger_low; }
 .empty-review { padding: 14px 7px; }
 .empty-review button { margin-top: 9px; }
 
@@ -541,17 +517,18 @@ textview.over-limit, textview.over-limit text { background: #30222d; }
 button.resume-file { padding: 4px 7px; min-height: 23px; }
 button.resume-action { padding: 9px; border-radius: 8px; border-color: transparent; background: @shelf; }
 button.resume-action:hover { border-color: @edge; background: @raised; }
-button.resume-action:focus, button.resume-file:focus { border-color: @mint; }
+button.resume-action:focus, button.resume-file:focus { border-color: @accent; }
 button.resume-action image { margin: 0; }
-button.resume-action image.home-icon { padding: 8px; color: @blue; background: #253042; border-radius: 9px; }
+button.resume-action image.home-icon { padding: 8px; color: @blue; background: @blue_low; border-radius: 9px; }
 button.home-preview image.home-icon, button.home-design image.home-icon, button.home-problems.healthy image.home-icon {
-  background: @mint_low; color: @mint;
+  background: @accent_low; color: @accent;
 }
-button.home-reviews image.home-icon, button.home-problems.warm-text image.home-icon { background: @copper_low; color: @orange; }
+button.home-reviews image.home-icon { background: @warm_low; color: @warm; }
+button.home-problems.warm-text image.home-icon { background: @warm_low; color: @warning; }
 button.home-problems.error image.home-icon { background: @danger_low; color: @danger; }
-button.home-problems.warm-text .caption { color: @orange; }
+button.home-problems.warm-text .caption { color: @warning; }
 button.home-problems.error .caption { color: @danger; }
-button.home-chats image.home-icon { background: #342d47; color: #ceb8ff; }
+button.home-chats image.home-icon { background: @purple_low; color: @purple; }
 .short-window button.resume-action { padding: 5px 8px; }
 .short-window button.resume-file { padding: 2px 5px; }
 .start-tips { padding: 16px 0 5px; }
@@ -560,7 +537,7 @@ button.home-chats image.home-icon { background: #342d47; color: #ceb8ff; }
 .create-types .eyebrow { padding: 5px 6px 8px; }
 button.create-option { min-height: 28px; padding: 4px 8px; }
 button.create-option.active { background: @selected; border-color: @edge_hover; color: @bright; }
-button.create-option.active image { color: @mint; }
+button.create-option.active image { color: @accent; }
 .create-edit entry.path { font-family: monospace; min-height: 26px; }
 .create-edit .eyebrow { padding: 4px 0; }
 .stacked .start-tips { padding: 4px 0 0; }
@@ -575,13 +552,13 @@ button.starter {
   box-shadow: inset 0 1px alpha(white,0.025);
 }
 button.starter:hover { background: @raised; border-color: @edge_hover; }
-button.starter:focus { border-color: @mint; outline: none; }
+button.starter:focus { border-color: @accent; outline: none; }
 button.starter .tile-title { font-size: 14px; color: @bright; font-weight: 600; }
-button.starter .tile-icon { margin: 0; padding: 8px; border-radius: 9px; background: #253042; color: #b5d5ff; }
-button.starter.form-starter .tile-icon { background: @mint_low; color: @mint; }
-button.starter.game-starter .tile-icon { background: @copper_low; color: #ffb899; }
-button.starter.data-starter .tile-icon { background: #342d47; color: #ceb8ff; }
-button.starter:hover .tile-title { color: white; }
+button.starter .tile-icon { margin: 0; padding: 8px; border-radius: 9px; background: @blue_low; color: @blue; }
+button.starter.form-starter .tile-icon { background: @accent_low; color: @accent; }
+button.starter.game-starter .tile-icon { background: @warm_low; color: @warm_text; }
+button.starter.data-starter .tile-icon { background: @purple_low; color: @purple; }
+button.starter:hover .tile-title { color: @bright; }
 .start.tight .hero { font-size: 30px; }
 .start.tight .title { font-size: 19px; }
 .tight .starter-head { min-height: 34px; }
@@ -601,28 +578,28 @@ popover.completion { background: @shelf; border: 1px solid @edge_hover; border-r
 .call-box { padding: 9px 11px; }
 .call-code { font: 12px "Cascadia Code", "DejaVu Sans Mono", monospace; }
 button.suggestion { min-height: 22px; padding: 1px 7px; border-radius: 4px; }
-button.suggestion.chosen { background: @selected; color: @bright; box-shadow: inset 2px 0 @mint; }
+button.suggestion.chosen { background: @selected; color: @bright; box-shadow: inset 2px 0 @accent; }
 button.suggestion .candidate { font: 13px "Cascadia Code", "DejaVu Sans Mono", monospace; }
 button.suggestion .type-badge { font-size: 11px; font-weight: 600; color: @blue; }
 .suggest-box .signature {
-  color: @mint; border-top: 1px solid @rule; margin-top: 3px; padding: 7px 5px 1px;
+  color: @accent; border-top: 1px solid @rule; margin-top: 3px; padding: 7px 5px 1px;
   font: 12px "Cascadia Code", "DejaVu Sans Mono", monospace;
 }
 .suggest-box .description { padding: 1px 5px; }
-.suggest-box .description.warm-text, .call-box .description.warm-text { color: @orange; }
+.suggest-box .description.warm-text, .call-box .description.warm-text { color: @warm; }
 .suggest-footer { padding: 5px 4px 1px; }
 
 .request-header { padding: 16px 18px 13px; background: @shelf; border-bottom: 1px solid @rule; }
 .request-content { padding: 14px 18px 12px; }
 button.mcp-row { min-height: 28px; padding: 3px 9px; }
-button.mcp-row .caption.warm-text, .context-preview .caption.warm-text { color: @orange; }
+button.mcp-row .caption.warm-text, .context-preview .caption.warm-text { color: @warm; }
 .mcp-gate { padding: 20px; border: 1px solid @rule; border-radius: 9px; background: @well; }
 .request-disclosure { margin: 0 18px 10px; }
 .request-actions { padding: 11px 18px; background: @shelf; border-top: 1px solid @rule; }
 .shared-item { padding: 6px 8px; background: @raised; border-radius: 5px; }
 
 .revision-part { background: @shelf; border-radius: 5px; border: 1px solid @rule; padding: 3px; }
-.revision-part.included { background: #202d2c; border-color: #386157; }
+.revision-part.included { background: @accent_low; border-color: @accent_edge; }
 .revision-part button.revision-item { padding: 4px; }
 .revision-part checkbutton { padding: 2px; }
 .revision-part button.revision-item:disabled label.error { color: @danger; }
@@ -636,47 +613,47 @@ menu.studio-menu separator { background: @rule; min-height: 1px; margin: 4px 6px
 button.recent-activity { background: @shelf; border: 1px solid @rule; padding: 6px 9px; margin: 3px 10px 7px; }
 button.recent-activity:hover { background: @well; border-color: @edge_hover; }
 button.recent-activity image { margin: 0; }
-button.warning, button.warning image { color: #efb07a; }
+button.warning, button.warning image { color: @warning; }
 .short-window button.recent-activity { margin: 1px 9px 4px; padding: 4px 7px; }
 
 button.item.observed-file { padding: 7px; border: 1px solid transparent; }
-button.item.observed-file.active { border-color: #436084; }
+button.item.observed-file.active { border-color: @edge_hover; }
 
 .thread-scroll { margin: 12px 14px; }
 .thread-row { border-radius: 9px; border: 1px solid @rule; padding: 4px 8px 4px 4px; background: @shelf; }
-.thread-row.current { background: #182724; border-color: #335349; }
+.thread-row.current { background: @accent_low; border-color: @accent_edge; }
 .thread-row button.thread { padding: 7px 8px; }
-.thread-row button.thread image.accent { color: @mint; }
+.thread-row button.thread image.accent { color: @accent; }
 .thread-current, .thread-new { font-size: 11px; font-weight: 600; border-radius: 5px; padding: 2px 6px; }
-.thread-current { background: #25473e; color: #93efd3; }
-.thread-new { background: @copper_low; color: #ffba99; }
-button.icon.accent image { color: @mint; }
+.thread-current { background: @accent_low; color: @accent; }
+.thread-new { background: @warm_low; color: @warm_text; }
+button.icon.accent image { color: @accent; }
 
 .log-find { padding: 5px 7px; }
 .log-find entry { font-size: 12px; min-height: 21px; }
 .log-find button image { margin: 0; }
 
 .key-list { padding: 6px 18px 14px; }
-.key-section { font-size: 13px; color: @mint; font-weight: 600; padding: 13px 0 6px; }
+.key-section { font-size: 13px; color: @accent; font-weight: 600; padding: 13px 0 6px; }
 .key-row { padding: 6px 0; border-bottom: 1px solid @hairline; }
 .keycap {
   border-radius: 4px; border: 1px solid @edge_hover; border-bottom-width: 2px;
   padding: 2px 7px; color: @bright; background: @raised; font-size: 12px;
 }
 
-.drop-target:drop(active), .drop-target.dragging { box-shadow: inset 0 0 0 2px @mint; }
-button.drop-target:drop(active) { background: #23413e; color: @mint; }
-.assistant:drop(active) .compose { background: #172d2d; border-color: @mint; }
+.drop-target:drop(active), .drop-target.dragging { box-shadow: inset 0 0 0 2px @accent; }
+button.drop-target:drop(active) { background: @accent_low; color: @accent; }
+.assistant:drop(active) .compose { background: @accent_low; border-color: @accent; }
 
 .remember-area { border-top: 1px solid @rule; background: @shelf; padding: 9px 18px 10px; }
 .remember-area .caption { margin-left: 22px; }
 
-button.quiet.new-output { color: @mint; background: #224239; }
+button.quiet.new-output { color: @accent; background: @accent_low; }
 
 .merge-side { background: @shelf; border: 1px solid @rule; border-radius: 7px; padding: 8px; }
-.merge-side.included { background: @mint_low; border-color: #49bda5; }
-.merge-side.included .caption { color: @mint; }
-.merge-side.included button.active { background: @mint; color: #0e2d28; font-weight: 600; }
+.merge-side.included { background: @accent_low; border-color: @accent; }
+.merge-side.included .caption { color: @accent; }
+.merge-side.included button.active { background: @accent; color: @accent_ink; font-weight: 600; }
 
 button.shared-item { padding: 5px 7px; border: 1px solid transparent; }
 button.shared-item:hover, .review-card button.note-jump:hover { border-color: @edge_hover; background: @selected; }
@@ -684,8 +661,8 @@ button.shared-item:hover, .review-card button.note-jump:hover { border-color: @e
 
 .mention-head { padding: 4px 6px; }
 button.suggestion.mention { min-height: 27px; padding: 1px 7px; }
-.compose.next-message { border-top-color: #485975; }
-.compose.queued { border-top-color: @mint; }
+.compose.next-message { border-top-color: @edge_hover; }
+.compose.queued { border-top-color: @accent; }
 
 .context-preview { background: @shelf; padding: 10px; border: 1px solid @rule; border-radius: 9px; }
 .request-header entry.finder-entry { background: @field; padding: 4px 11px; border-radius: 9px; }
@@ -697,16 +674,16 @@ button.palette-row image { margin: 0; color: @dim; }
 button.palette-row .file-name { color: @fg; font-weight: 500; }
 button.palette-row .caption { color: @quiet_ink; }
 button.palette-row .keycap {
-  background: @well; color: #c2c8d5; border: 1px solid @edge;
+  background: @well; color: @tool_ink; border: 1px solid @edge;
   border-radius: 5px; padding: 1px 6px; font-size: 11px; font-weight: 500;
 }
 button.context-row:hover { background: @well; }
-button.context-row.chosen { background: @selected; border-color: #485161; }
-button.context-row.included { box-shadow: inset 2px 0 @mint; }
-button.context-row.chosen .caption { color: #c5ccdb; }
+button.context-row.chosen { background: @selected; border-color: @edge_hover; }
+button.context-row.included { box-shadow: inset 2px 0 @accent; }
+button.context-row.chosen .caption { color: @tool_ink; }
 button.palette-row.chosen .file-name { color: @bright; font-weight: 600; }
-button.palette-row.chosen image, button.palette-row image.accent { color: @mint; }
-button.palette-row.chosen .keycap { background: @raised; color: @bright; border-color: #596475; }
+button.palette-row.chosen image, button.palette-row image.accent { color: @accent; }
+button.palette-row.chosen .keycap { background: @raised; color: @bright; border-color: @edge_hover; }
 
 /* Public assistant activity below the editor. */
 .timeline { background: @base; }
@@ -716,19 +693,19 @@ button.palette-row.chosen .keycap { background: @raised; color: @bright; border-
 .timeline-body { padding: 4px 7px; }
 button.timeline-entry { min-height: 20px; padding: 3px 7px; border-radius: 4px; }
 button.timeline-entry:hover { background: @hover; }
-button.timeline-entry.in-flight { background: @mint_low; }
+button.timeline-entry.in-flight { background: @accent_low; }
 .timeline .clock { font-family: monospace; }
 .progress button.timer { min-height: 17px; padding: 2px 3px; }
 .progress button.timer:hover { background: @active_chip; }
-.timeline button.timeline-entry image.accent { color: @mint; }
-.timeline button.timeline-entry image.warm-text { color: #ffb58b; }
+.timeline button.timeline-entry image.accent { color: @accent; }
+.timeline button.timeline-entry image.warm-text { color: @warm_text; }
 .timeline button.timeline-entry image.error { color: @danger; }
 
 .request-switch { padding: 1px 17px 0; border-bottom: 1px solid @rule; }
 .request-switch button.section { padding: 2px 9px; }
 button.request-change { padding: 6px 7px; }
 button.request-change.active { background: @selected; border-color: @edge_hover; }
-.permission-bar button.quiet image { color: #91cabe; }
+.permission-bar button.quiet image { color: @accent; }
 
 .compact-request .request-header { padding: 7px 14px; }
 .compact-request .request-content { padding: 6px 14px; }
@@ -746,11 +723,11 @@ button.request-change.active { background: @selected; border-color: @edge_hover;
 .canvas-tools .caption { padding: 8px; }
 button.add-tool { border: 1px solid @rule; border-radius: 8px; background: @well; padding: 6px 9px; }
 button.add-tool image { color: @blue; margin: 0; }
-button.add-tool image.tool-slider, button.add-tool image.tool-integer { color: @orange; }
-button.add-tool image.tool-toggle, button.add-tool image.tool-choice { color: @mint; }
-button.add-tool image.tool-date { color: #ceb8ff; }
+button.add-tool image.tool-slider, button.add-tool image.tool-integer { color: @warm; }
+button.add-tool image.tool-toggle, button.add-tool image.tool-choice { color: @accent; }
+button.add-tool image.tool-date { color: @purple; }
 button.add-tool:hover { background: @hover; border-color: @edge_hover; color: @bright; }
-.canvas-bar .accent { color: @mint; }
+.canvas-bar .accent { color: @accent; }
 .canvas-properties { background: @shelf; border-left: 1px solid @rule; }
 .canvas-properties button.section { min-height: 31px; }
 .canvas-fields { padding: 16px; }
@@ -763,11 +740,11 @@ button.canvas-hit { padding: 6px 8px; }
 button.canvas-hit .caption { color: @dim; }
 button.canvas-hit.page { background: @well; color: @blue; font-weight: 600; }
 button.canvas-hit.chosen { background: @selected; box-shadow: inset 2px 0 @blue; color: @bright; }
-button.canvas-hit.chosen .caption, button.canvas-hit.chosen image { color: #c3daf9; }
+button.canvas-hit.chosen .caption, button.canvas-hit.chosen image { color: @blue; }
 .canvas-properties .prop-label { font-weight: 600; font-size: 12px; color: @fg; }
 .canvas-properties entry, .canvas-properties combobox button { min-height: 26px; padding: 2px 7px; }
 .canvas-properties textview, .canvas-properties textview text { background: @field; color: @fg; }
-.canvas-properties button.chosen, .canvas-properties button.chosen image { color: #ffc787; }
+.canvas-properties button.chosen, .canvas-properties button.chosen image { color: @warm_text; }
 .canvas-properties entry.option-value { padding: 1px 5px; }
 .canvas-properties entry.invalid, .canvas-properties entry.invalid:focus,
 .canvas-properties button.invalid, .canvas-properties combobox.invalid button,
@@ -777,6 +754,7 @@ button.canvas-hit.chosen .caption, button.canvas-hit.chosen image { color: #c3da
 .prop-footer { padding: 11px 14px; border-top: 1px solid @rule; }
 .prop-footer button { min-height: 26px; }
 .prop-footer .error { color: @danger; }
+/* The form on the design canvas and its trial keep their own paper and ink. */
 .canvas-paper { background: #f9fbfe; border-radius: 13px; border-top: 4px solid #08796d; margin-bottom: 24px; }
 .canvas-rows { padding: 17px 13px 21px; }
 button.sample, button.sample-title { border: 2px solid transparent; border-radius: 9px; padding: 8px 11px; color: #223850; }
@@ -830,7 +808,7 @@ button.sample.selected.pending { border-color: #bd6f26; background: #fff4e7; }
 }
 .trial-field textview { border: 1px solid #8193a7; border-radius: 6px; }
 .trial-field textview:focus, .trial-field entry:focus, .trial-field combobox button:focus { border-color: #08796d; box-shadow: 0 0 0 1px #08796d; }
-.trial-field entry placeholder, .trial-field combobox arrow, .trial-field entry image { color: #526a83; }
+.trial-field entry placeholder, .trial-field .ghost, .trial-field combobox arrow, .trial-field entry image { color: @trial_hint; }
 .trial-field checkbutton { color: #23496b; }
 .trial-field checkbutton check { background: white; border-color: #8193a7; padding: 2px; }
 .trial-field checkbutton check:checked { color: white; background: #08796d; border-color: #08796d; }
@@ -853,8 +831,8 @@ button.sample.selected.pending { border-color: #bd6f26; background: #fff4e7; }
 .trial-footer button.trial-submit:hover { background: #056358; }
 .day-box { padding: 10px; }
 .day-box calendar { padding: 4px; border: none; color: @fg; }
-.day-box calendar:selected { background-color: @mint; color: #0a2923; }
-.day-box calendar:indeterminate { color: #7a879b; }
+.day-box calendar:selected { background-color: @accent; color: @accent_ink; }
+.day-box calendar:indeterminate { color: @quiet_ink; }
 .trial-field button.trial-select { color: #163451; background: white; border: 1px solid #8193a7; padding: 5px 10px; border-radius: 6px; }
 .trial-field button.trial-select:hover, .trial-field button.trial-select:focus { border-color: #08796d; background: #f2fcfa; }
 .trial-field button.trial-select.invalid { border-color: #b54138; }
@@ -868,7 +846,7 @@ button.sample.selected.pending { border-color: #bd6f26; background: #fff4e7; }
     font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 13px;
 }
 .dual-text gutter { background: @shelf; color: @dim; }
-.dual-text text selection { background: #375580; color: white; }
+.dual-text text selection { background: @selection; color: @selection_ink; }
 .dual-footer { background: @shelf; border-top: 1px solid @rule; padding: 9px 14px; }
 
 .shell-panel, .studio-pty { background-color: @field; }
@@ -877,20 +855,20 @@ button.sample.selected.pending { border-color: #bd6f26; background: #fff4e7; }
 button.term-tab { color: @dim; padding: 3px 9px; border: 1px solid transparent; }
 button.term-tab:hover { background: @hover; color: @bright; }
 button.term-tab.chosen { background: @active_chip; color: @bright; font-weight: 600; border-color: @edge; }
-button.term-tab.beside { color: @blue; background: #1e2a3d; }
+button.term-tab.beside { color: @blue; background: @blue_low; }
 .shell-frame.paired { border-top: 2px solid @rule; }
-.shell-frame.paired.focused { border-color: @mint; }
+.shell-frame.paired.focused { border-color: @accent; }
 .shell-split > separator { background: @edge; min-width: 4px; min-height: 4px; }
-.shell-split > separator:hover { background: @mint; }
+.shell-split > separator:hover { background: @accent; }
 .terminal-notice { padding: 4px 12px; background-color: @shelf; }
 
 .thread-strip { padding: 6px 8px 0; min-height: 30px; background: @shelf; }
 button.chat-chip { color: @dim; background: @frame; padding: 3px 8px; border: 1px solid @rule; }
 button.chat-chip:hover { color: @bright; background: @hover; }
 button.chat-chip.chosen { color: @bright; background: @active_chip; border-color: @edge; font-weight: 600; }
-button.chat-chip.running { color: @mint; }
-button.chat-chip.quiet-agent { color: #ffc596; background: #342a22; }
-button.chat-chip.unread, button.rail-item.unread, button.term-tab.unread, button.section.unread { color: @orange; }
+button.chat-chip.running { color: @accent; }
+button.chat-chip.quiet-agent { color: @warm_text; background: @warm_low; }
+button.chat-chip.unread, button.rail-item.unread, button.term-tab.unread, button.section.unread { color: @warm; }
 button.term-tab.error, button.section.panel-error, button.service.panel-error, button.rail-item.panel-error, button.panel-error image { color: @danger; }
 
 /* Settings keeps category selection, changed values and Apply distinct. */
@@ -901,11 +879,11 @@ button.term-tab.error, button.section.panel-error, button.service.panel-error, b
 button.settings-link { padding: 7px 10px; min-height: 23px; border-radius: 8px; color: @fg; }
 button.settings-link:hover { background: @hover; color: @bright; }
 button.settings-link.selected { background: @selected; color: @bright; font-weight: 600; }
-button.settings-link.selected image { color: @orange; }
+button.settings-link.selected image { color: @warm; }
 button.settings-link:focus { border-color: @edge_hover; }
 .settings-count { font-size: 11px; font-weight: 700; min-width: 18px; min-height: 18px; border-radius: 9px; }
-.settings-count.pending { color: #ffd0b9; background: #543b36; }
-.settings-removal { color: #ffc1a5; font-size: 11px; }
+.settings-count.pending { color: @warm_text; background: @warm_low; }
+.settings-removal { color: @warm_text; font-size: 11px; }
 .settings-header { padding: 19px 23px 16px; border-bottom: 1px solid @rule; }
 .settings-title { font-size: 21px; font-weight: 700; color: @bright; letter-spacing: -0.55px; }
 .settings-note { color: @dim; }
@@ -915,59 +893,79 @@ button.settings-link:focus { border-color: @edge_hover; }
 .settings-card { background: @shelf; border: 1px solid @rule; border-radius: 10px; }
 .settings-row { padding: 9px 10px 9px 13px; border-left: 3px solid transparent; }
 .settings-row.ruled { border-top: 1px solid @rule; }
-.settings-row.located { background: #1b2d2d; border-left-color: @mint; }
-.settings-row.changed { background: #2a2423; border-left-color: @orange; }
+.settings-row.located { background: @accent_low; border-left-color: @accent; }
+.settings-row.changed { background: @warm_muted; border-left-color: @warm; }
 .settings-row.located:first-child, .settings-row.changed:first-child { border-top-left-radius: 9px; border-top-right-radius: 9px; }
 .settings-row.located:last-child, .settings-row.changed:last-child { border-bottom-left-radius: 9px; border-bottom-right-radius: 9px; }
 .settings-label, .settings-check, button.switch-label { color: @bright; font-weight: 500; }
-button.settings-restore { color: @orange; }
+button.settings-restore { color: @warm; }
+.theme-strip { margin: 2px 0 3px; }
+button.theme-option {
+  padding: 4px; background: @field; border-radius: 8px;
+  border: 1px solid @edge; color: @fg; font-size: 12px;
+}
+button.theme-option:hover { border-color: @edge_hover; background: @hover; }
+button.theme-option.selected { border-color: @accent; background: @accent_low; color: @bright; }
+button.theme-option:focus { outline-offset: 1px; }
+button.theme-option .theme-name { margin: 0 3px 1px; }
+button.theme-option image.theme-check { margin: 0; color: @accent; opacity: 0; }
+button.theme-option.selected image.theme-check { opacity: 1; }
+.theme-sample { border-radius: 5px; }
+.mini-rail { border-radius: 5px 0 0 5px; min-width: 15px; }
+.mini-dot { min-height: 5px; min-width: 5px; border-radius: 3px; margin: 7px 5px; }
+.mini-code { padding: 8px; }
+.mini-line { min-height: 3px; border-radius: 2px; }
+.mini-keyword { margin-right: 15px; }
+.mini-type_name { margin-left: 7px; margin-right: 24px; }
+.mini-string { margin-left: 7px; margin-right: 6px; }
+.mini-function { margin-right: 31px; }
 .settings-check check { margin-right: 6px; }
-.settings-check:focus check { border-color: @orange; }
+.settings-check:focus check { border-color: @warm; }
 button.switch-label { padding: 0; border: none; background: transparent; }
-button.switch-label:hover { color: @mint; }
+button.switch-label:hover { color: @accent; }
 switch.settings-switch {
-  background: #414654; background-image: none; box-shadow: none;
-  border: 1px solid #565c6b; border-radius: 14px; padding: 2px;
+  background: @switch_off; background-image: none; box-shadow: none;
+  border: 1px solid @edge_hover; border-radius: 14px; padding: 2px;
   min-width: 32px; min-height: 16px; color: transparent;
 }
 switch.settings-switch image { color: transparent; opacity: 0; }
 switch.settings-switch slider {
   min-width: 16px; min-height: 16px; padding: 0; margin: 0; border: none;
-  border-radius: 50%; background: #e2e5ef; box-shadow: 0 1px 2px alpha(black,0.22);
+  border-radius: 50%; background: @switch_thumb; box-shadow: 0 1px 2px alpha(black,0.22);
 }
 switch.settings-switch:hover { border-color: @quiet_ink; }
-switch.settings-switch:checked { background: @mint; border-color: @mint; }
-switch.settings-switch:checked slider { background: @mint_ink; }
-switch.settings-switch:focus { outline: 1px solid @mint; outline-offset: 2px; }
+switch.settings-switch:checked { background: @accent; border-color: @accent; }
+switch.settings-switch:checked slider { background: @accent_ink; }
+switch.settings-switch:focus { outline: 1px solid @accent; outline-offset: 2px; }
 .settings-choice button { background: @field; border: 1px solid @edge; min-width: 152px; padding: 3px 8px; }
 .settings-choice button:hover { border-color: @edge_hover; }
-.settings-choice button:focus { border-color: @mint; }
+.settings-choice button:focus { border-color: @accent; }
 .settings-step { background: @field; border: 1px solid @edge; border-radius: 7px; padding: 1px; }
 .settings-size { font-weight: 600; min-width: 46px; margin: 0 4px; }
 .settings-sample { border-radius: 6px; background: @field; border: 1px solid @rule; margin-top: 6px; }
-.settings-sample.shell-sample { padding: 12px; color: @mint; }
+.settings-sample.shell-sample { padding: 12px; color: @accent; }
 .settings-guide { padding: 12px 14px; background: @well; border-radius: 8px; }
-.settings-guide button { color: @mint; }
+.settings-guide button { color: @accent; }
 .settings-empty { padding: 14px; }
 
 .settings-bottom { padding: 11px 16px; background: @shelf; border-top: 1px solid @rule; }
-.settings-bottom button.compact { color: #ffc1a5; }
+.settings-bottom button.compact { color: @warm_text; }
 .settings-key-bar { padding: 14px 18px 6px; }
 .settings-delta { padding: 6px 12px 6px 5px; }
 button.settings-jump { padding: 6px 9px; }
 button.settings-jump:hover, button.settings-jump:focus { background: @hover; }
-button.settings-jump:hover image, button.settings-jump:focus image { color: @mint; }
+button.settings-jump:hover image, button.settings-jump:focus image { color: @accent; }
 .settings-delta + .settings-delta { border-top: 1px solid @rule; }
 
 /* Chat comparison */
 .duo-head { background: @shelf; border-bottom: 1px solid @rule; padding: 10px 12px; }
-.duo-shared { background: #182432; border-bottom: 1px solid @rule; padding: 8px 12px; }
+.duo-shared { background: @blue_low; border-bottom: 1px solid @rule; padding: 8px 12px; }
 .duo-shared combobox button { background: @field; border-color: @rule; }
 .duo-controls { padding: 10px 12px 0; }
-.duo-columns > separator { background: #344052; min-width: 4px; min-height: 4px; }
-.duo-columns > separator:hover { background: @mint; }
+.duo-columns > separator { background: @edge; min-width: 4px; min-height: 4px; }
+.duo-columns > separator:hover { background: @accent; }
 .duo-actions { background: @shelf; border-top: 1px solid @rule; padding: 5px 10px; }
-.duo-body, .duo-body text { background: @frame; color: #dbe3ef; font-size: 13px; }
+.duo-body, .duo-body text { background: @frame; color: @fg; font-size: 13px; }
 .duo-head combobox button { font-weight: 600; }
 
 /* Compact spacing changes the frame only. Code, screenshots, previews,

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std color;
 use std fs;
 use std json;
 use std test;
@@ -58,6 +59,9 @@ fn test_settings_context_links() {
 
 fn test_settings_migration_and_validation() -> result<unit> {
     let mut old: Preferences=json.decode("{\"font\":17,\"wrap\":true,\"recent\":[],\"remember\":true,\"members\":false}")?;
+    test.equal(workspace_theme(old),"graphite");
+    old.theme=some("../custom.css");
+    test.equal(workspace_theme(old),"graphite");
     test.equal(setting_value(settings_draft(old,"editor"),"font"),"17");
     test.expect(!automatic_members(old) && !retain_scope(old) && old.wrap,"legacy defaults");
     test.equal(run_page(old,true,true,false),"split");
@@ -79,6 +83,67 @@ fn test_settings_migration_and_validation() -> result<unit> {
     test.equal(run_page(old,false,true,false),"split");
     test.equal(run_page(old,false,false,false),"preview");
     test.equal(run_page(old,true,true,true),"preview");
+    ok(())
+}
+
+fn test_studio_themes() {
+    let start=settings_draft(default_preferences(),"field:theme");
+    test.equal(start.page,"workspace");
+    let mut bases=set<text>();
+    for (id,title) in theme_choices() {
+        let panel=change_setting(start,"theme",id);
+        let saved=merge_settings(default_preferences(),panel);
+        test.equal(workspace_theme(saved),id);
+        test.equal(setting_destination(panel),("settings-row:theme","settings-theme:"+id));
+        test.equal(setting_value(restore_settings(settings_draft(saved,"workspace"),true),"theme"),"graphite");
+        let css=theme_css(id);
+        let xml=theme_scheme(id);
+        test.expect(text_contains(xml,"id=\"rustv-"+id+"\"") && !text_contains(xml,"{"),title+" source scheme");
+        for (role,color) in theme_palette(id) {
+            test.expect(text.byte_len(color)==7 && text.starts_with(color,"#"),title+" "+role);
+            test.expect(text_contains(css,"@define-color "+role+" "+color+";"),title+" style "+role);
+            if role=="base" {
+                test.expect(!set_contains(bases,color),title+" has its own background");
+                test.expect(text_contains(xml,"background=\""+color+"\""),title+" source and workspace agree");
+                set_insert(bases,color);
+            }
+        }
+    }
+    test.expect(light_theme("daylight") && light_theme("paper") && !light_theme("graphite"),"desktop brightness");
+}
+
+// Check the text pairs that share a surface in studio.css, studio.xml
+// and the editor's output tags. Include both normal and active states.
+fn test_studio_theme_contrast() -> result<unit> {
+    for (id,title) in theme_choices() {
+        let mut colors=map<text,color.Value>();
+        for (role,tone) in theme_palette(id) { map_set(colors,role,color.parse(tone)?); }
+        let syntax="source keyword comment string type_name function constant preprocessor blue gold error_ink";
+        for (surface,roles) in [
+            ("base",syntax+" gutter fg bright dim accent danger warm file_icon warning quiet_ink"),
+            ("current",syntax+" bright"),("field","fg dim quiet_ink tool_ink accent warm bright warning"),
+            ("frame","fg bright tool_ink dim accent warm danger quiet_ink warning"),
+            ("shelf","fg bright dim tool_ink file_icon folder_icon accent warm blue purple warning quiet_ink"),
+            ("sidebar","fg dim quiet_ink file_icon folder_icon"),("raised","fg bright dim"),
+            ("well","fg tool_ink dim file_icon quiet_ink accent warm"),
+            ("selected","bright fg file_icon folder_icon warm accent dim tool_ink warning blue"),
+            ("hover","bright fg dim tool_ink accent warm"),("active_chip","bright fg dim blue accent warm"),
+            ("pane_focus","dim tool_ink fg"),("picked","bright"),("accent_low","accent bright dim"),
+            ("accent","accent_ink"),("accent_hover","accent_ink"),("accent_press","accent_ink"),
+            ("warm_low","warm warm_text dim warning"),("warm_muted","fg dim warm"),
+            ("warm","warm_ink"),("warm_hover","warm_ink"),("warm_press","warm_ink"),
+            ("danger_low","danger remove_ink"),("blue_low","blue bright dim"),("purple_low","purple"),
+            ("selection","selection_ink"),("highlight_bg","highlight"),("jump_bg","source"),
+            ("insert_bg","insert_ink"),("insert_word","bright insert_ink"),
+            ("remove_bg","remove_ink"),("remove_word","bright remove_ink")
+        ] {
+            let background=option_ok_or(map_get(colors,surface),"Missing "+surface)?;
+            for role in text_split(roles," ") {
+                let ink=option_ok_or(map_get(colors,role),"Missing "+role)?;
+                test.expect(color.contrast(ink,background)>=4.5f64,title+" "+role+" on "+surface);
+            }
+        }
+    }
     ok(())
 }
 
@@ -117,12 +182,14 @@ fn test_settings_concurrent_windows() -> result<unit> {
     a=change_setting(change_setting(a,"profile","Bash"),"tabs","8");
     a.removed=["/projects/one"];
     b=change_setting(change_setting(b,"retain","1"),"shell-font","17");
+    b=change_setting(b,"theme","grove");
     let _=commit_settings(original,b)?;
     let _=save_preferences(original,"open","/projects/two",14,false)?;
     let mine=commit_settings(original,a)?;
     let disk=read_preferences(root.path)?;
     test.equal((shell_options(disk).profile,shell_options(disk).font),("Bash",17));
     test.equal(editor_style(disk).tabs,8);
+    test.equal((workspace_theme(disk),workspace_theme(mine)),("grove","graphite"));
     test.equal(mine.recent,["/projects/two"]);
     test.equal(mine.recent,disk.recent);
     test.expect(retain_scope(disk) && !retain_scope(mine),"other windows cannot grant permission here");

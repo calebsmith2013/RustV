@@ -50,6 +50,9 @@ workflow prints a success line.
   category counts, per-path undo, cancellation, compact layout, editor
   line spacing, applying, shortcut search, new-chat defaults,
   approval retention, per-chat resets and stale queue actions.
+- **Color themes.** Preview each palette with an unsaved selection.
+  Check Undo, Discard, retry after a failed save, startup, reset and
+  editor undo history. With VTE installed, preserve selected terminal text.
 - **Navigation.** Search Commands by category, page from the keyboard,
   open a named session, reject a stale click or action and switch among
   Terminal, Commands and Quick Open.

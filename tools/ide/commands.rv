@@ -8,7 +8,7 @@ fn studio_actions(Studio s) -> list<(text,text,text)> {
         ("new","New project","Ctrl+Shift+N"),("help","Keyboard shortcuts","F1"),
         ("mcp","RustV MCP tools","SDK API signatures, guides and environment   Ctrl+M"),
         ("preferences","Studio settings","Ctrl+comma"),
-        ("prefs:workspace","Settings   ·   Workspace","Spacing, panels and recent files"),
+        ("prefs:workspace","Settings   ·   Workspace","Color theme, spacing, panels and recent files"),
         ("prefs:editor","Settings   ·   Editor","Text size, spacing and typing"),
         ("prefs:preview","Settings   ·   Run & review","Preview width and screenshots"),
         ("prefs:terminal","Settings   ·   Terminal","Shell, size and scrollback"),

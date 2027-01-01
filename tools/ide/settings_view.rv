@@ -10,7 +10,7 @@ fn setting_title(text page) -> text {
 }
 
 fn setting_caption(text page) -> text {
-    if page=="workspace" { return "Adjust workspace spacing and choose what opens with each project."; }
+    if page=="workspace" { return "Preview a theme, adjust spacing and choose what opens with each project."; }
     if page=="editor" { return "Preview the changes here before applying them to all tabs."; }
     if page=="preview" { return "Set up the app view and your F8 review tools."; }
     if page=="terminal" { return "Choose the shell for new sessions and the display for all terminals."; }
@@ -50,6 +50,35 @@ fn settings_rail() {
     }
 }
 
+// Each miniature stays in its own palette while the rest of the window
+// previews the selected one. Keep the entire sample a single focus stop.
+fn theme_picker(text parent, Setting field) {
+    let narrow=width("window")<852;
+    let mut strip="settings-value:theme";
+    row(parent,strip,7,"equal theme-strip");
+    for i,item in field.items {
+        if narrow && i==3 {
+            strip="theme-lights";
+            row(parent,strip,7,"equal theme-strip");
+        }
+        let id="settings-theme:"+item.0;
+        widget(strip,id,"action","","theme-option theme-"+item.0,true);
+        tip(id,"Preview "+item.1+if light_theme(item.0) { "   ·   Light" } else { "   ·   Dark" });
+        column(id,id+"#tile",4);
+        row(id+"#tile",id+"#sample",0,"theme-sample mini-base");
+        column(id+"#sample",id+"#rail",0,"mini-rail mini-active_chip");
+        row(id+"#rail",id+"#dot",0,"mini-dot mini-accent");
+        column(id+"#sample",id+"#lines",4,"mini-code",true);
+        for role in ["keyword","type_name","string","function"] {
+            row(id+"#lines",id+"#"+role,0,"mini-line mini-"+role);
+        }
+        row(id+"#tile",id+"#name",2,"theme-name");
+        label(id+"#name",id+"#title",item.1,"",true);
+        glyph(id+"#name",id+"#check","object-select","theme-check");
+    }
+    if narrow { column(strip,"theme-spacer",0,"",true); }
+}
+
 fn setting_row(text parent, Setting field, bool divider) {
     let key=field.key;
     let id="settings-value:"+key;
@@ -62,7 +91,9 @@ fn setting_row(text parent, Setting field, bool divider) {
         restore_value(id,field.current);
     } else {
         label(cell+"#bar",cell+"#title",field.name,"settings-label",true);
-        if field.kind=="menu" {
+        if key=="theme" {
+            label(cell+"#bar","theme-hint","","caption");
+        } else if field.kind=="menu" {
             widget(cell+"#bar",id,"combo","","settings-choice",false);
             choice(id,[for item in field.items { item.1 }],setting_index(field));
             control_name(id,field.name);
@@ -73,12 +104,13 @@ fn setting_row(text parent, Setting field, bool divider) {
             button(cell+"#step","settings-more:"+key,"","quiet icon small-icon","list-add","Increase "+field.name);
         }
     }
-    // Keep the + and − in the same position after the first click.
+    // Reserve both dimensions so showing Undo never moves the controls below it.
     column(cell+"#bar",cell+"#undo",0);
-    size(cell+"#undo",28i32,-1i32);
+    size(cell+"#undo",28i32,22i32);
     button(cell+"#undo","settings-restore:"+key,"","icon small-icon quiet settings-restore","edit-undo",
         "Undo "+field.name+"   ·   Restore "+setting_text(field));
     show("settings-restore:"+key,false);
+    if key=="theme" { theme_picker(cell,field); }
     if field.hint!="" {
         setting_note(cell,cell+"#hint",field.hint);
     }
