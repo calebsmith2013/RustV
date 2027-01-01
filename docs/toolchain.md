@@ -880,10 +880,18 @@ For custom Unix builds, set `OPENSSL_DIR` or supply `OPENSSL_INCLUDE_DIR` and `O
 
 The bundled Git client uses RustV byte patterns. Use ordinary groups,
 alternatives, classes and repetitions for commit message searches. A
-final `$` also matches before a trailing LF. Replace lookaround,
-backreferences and possessive repetitions with simpler expressions or
-filter the messages in your application. A system libgit2 uses its own
-regex provider.
+final `$` also matches before a trailing LF. You can also use lookaround,
+numbered and named backreferences to earlier groups, atomic groups and
+possessive repetitions. For example, `:/fix(?=: )` finds a subject or body
+with `fix` followed by a colon and space. `:/(\w+) \1` finds repeated
+text such as `the the`.
+
+A variable-width lookbehind alternative can span up to 255 bytes. A fixed
+one can span up to 65,535. Avoid recursive calls and unbounded lookbehind.
+The bundled engine rejects those patterns. It limits searches with these
+extra operators to 10 million steps and bounds the saved branches. Reaching
+a limit reports a pattern error. A system libgit2 uses its own regex
+provider. The public `std regex` syntax stays the same.
 
 ### Build the native TLS provider
 

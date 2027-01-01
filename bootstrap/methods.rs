@@ -22,15 +22,27 @@ impl ReceiverCheck<'_> {
     pub fn resolve(
         &self, name: &str, ty: &str, parameter: Option<&str>, bounds: &[String],
     ) -> Result<String> {
-        let owner = match parameter {
-            Some(param) => self.contracts.receiver_from(param, name, Some(bounds))?,
-            None if self.methods.known(ty) => ty,
-            None => return Err(format!("unknown method {name} on `{ty}`")),
-        };
-        self.methods.resolve(Some(owner), name, self.namespace, Lookup::Method, |_, _| false)
+        #[cfg(rv_scanner)]
+        {
+            scanner::rv_deferred_method(
+                self.methods.clone(), name.into(), self.namespace.into(), ty.into(),
+                parameter.map(str::to_owned),
+                |param| self.contracts.receiver_from(&param, name, Some(bounds)).map(str::to_owned),
+            )
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            let owner = match parameter {
+                Some(param) => self.contracts.receiver_from(param, name, Some(bounds))?,
+                None if self.methods.known(ty) => ty,
+                None => return Err(format!("unknown method {name} on `{ty}`")),
+            };
+            self.methods.resolve(Some(owner), name, self.namespace, Lookup::Method, |_, _| false)
+        }
     }
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) enum Lookup {
     Associated,
     Method,
@@ -129,10 +141,6 @@ impl Methods {
         self.p_modules.as_map().contains_key(name)
     }
 
-    pub fn known(&self, name: &str) -> bool {
-        scanner::rv_method_known(self.clone(), name.into())
-    }
-
     pub fn named(&self, name: &str) -> bool {
         self.p_owners.as_map().contains_key(name)
     }
@@ -152,17 +160,6 @@ impl Methods {
 
     pub fn define(&mut self, owner: &str, name: &str) -> Result<()> {
         scanner::rv_define_method(owner.into(), name.into(), |key| self.p_definitions.insert(key))
-    }
-
-    pub fn resolve(
-        &self, receiver: Option<&str>, name: &str, namespace: &str, lookup: Lookup,
-        equivalent: impl Fn(&str, &str) -> bool,
-    ) -> Result<String> {
-        scanner::rv_method_lookup(
-            self.clone(), receiver.map(str::to_owned), name.into(), namespace.into(),
-            matches!(lookup, Lookup::Associated), matches!(lookup, Lookup::Layout),
-            |left, right| equivalent(&left, &right),
-        )
     }
 
     pub fn receiver(&self, words: &[String], bindings: &HashMap<String, String>) -> Option<String> {

@@ -121,7 +121,7 @@ impl Repository {
     fn message_search(&self, &Database<'_> odb, option<Arc<[u8]>> start, text pattern)
             -> option<rustv::rv__RevisionRead<Arc<[u8]>>> {
         use crate::regex_text::engine;
-        let pattern = engine::rv_compile_bytes(format!("(?-u:{pattern})"), false, false, false).ok()?;
+        let pattern = engine::rv__git_revision_pattern(!cfg!(rustv_system_git), pattern).ok()?;
         let (tips, ordered) = if let some(id) = start {
             (vec![id], true)
         } else {
@@ -139,7 +139,7 @@ impl Repository {
             let data = stored.data();
             rustv::rv__message_entry(stored.kind as int, len(data) as int,
                 |i| data[i as usize] as int, rustv::rv_map_get(overrides.clone(), key),
-                |i, j| engine::rv_matches_bytes(pattern.clone(), Arc::from(&data[i as usize..j as usize])),
+                |i, j| engine::rv__git_message_match(pattern.clone(), Arc::from(&data[i as usize..j as usize])),
             ).ok()
         }))
     }

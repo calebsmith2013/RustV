@@ -389,9 +389,9 @@ fn test_regex_git_bytes() -> result<unit> {
         let mut spans = list<(int,int,int)>();
         let count = draw(n, 4) % 6;
         let expected = [(0,0,4),(1,0,3),(2,~0,~0),(3,3,4),(4,~0,~0)];
-        test.expect(_git_search(git, input, count, |i,a,b| { push(spans,(i,a,b)); }), "byte match");
+        test.expect(_git_search(git, input, count, |i,a,b| { push(spans,(i,a,b)); })?, "byte match");
         test.equal(spans, expected[..count]);
-        test.expect(!_git_search(git, b"abc", count, |i,a,b| { push(spans,(i,a,b)); }), "short input");
+        test.expect(!_git_search(git, b"abc", count, |i,a,b| { push(spans,(i,a,b)); })?, "short input");
         test.equal(spans, expected[..count]);
         let public = regex.compile_bytes("(?-u:^[a-z]+[\\x80-\\xff]+$)",false,false,false)?;
         test.equal(regex.matches_bytes(public,input), bytes.len(suffix) == 0);
@@ -404,9 +404,89 @@ fn test_regex_git_bytes() -> result<unit> {
         test.expect(matches_bytes(_git_pattern(b"^\\h[\\b]\\v$", false)?,hex"a00885"), "spaces");
         test.expect(matches_bytes(_git_pattern(b"^{v}[[:digit:]]{2}$", false)?,b"{v}37"), "braces");
         test.expect(!matches_bytes(_git_pattern(b"(?m)^$", false)?,b"x\n"), "no trailing line");
-        for invalid in [b"[",b"[[:bad:]]",b"(?R)",b"(?u:.)",b"a++",b"(a)\\1",b"\\x{100}"] {
+        for invalid in [b"[",b"[[:bad:]]",b"(?R)",b"(?u:.)",b"a+?+",b"\\1",b"(a)\\2",b"(?<=a*)",b"(?<!a{1,256})",b"\\x{100}"] {
             test.expect(is_err(_git_pattern(invalid, false)), "unsupported pattern");
         }
+        ok(())
+    })
+}
+
+fn test_regex_git_groups() -> result<unit> {
+    trials(|n| {
+        let word = text.repeat("a",1 + draw(n,0) % 7);
+        let width = text.byte_len(word);
+        let high = option_ok_or(bytes.from_octets([128 + n % 128]),"high byte")?;
+        let data = bytes.concat(high,encoding.bytes(word+"-"+text.repeat("A",width)+"!"));
+        let expr = _git_pattern(b"(?<=[\\x80-\\xff])(?=(?<tag>a++))\\1-(?i:\\k<tag>)(?!\\w)",false)?;
+        let count = draw(n,2) % 4;
+        let mut spans = list<(int,int,int)>();
+        test.expect(_git_search(expr,data,count,|i,a,b| { push(spans,(i,a,b)); })?, "lookahead capture");
+        let wanted = [(0,1,2+2*width),(1,1,1+width),(2,~0,~0)];
+        test.equal(spans,wanted[..count]);
+        test.expect(!_git_search(expr,bytes.concat(data[..bytes.len(data)-1],b"x"),0,|i,a,b| {})?, "negative");
+        test.expect(is_err(_git_execute(expr.engine,data,bytes.len(data),1)), "search budget");
+        let same = bytes.concat(high,high);
+        let cases = [
+            (b"^(.)\\1$",same,true),
+            (b"^(?<name>.)\\g{name}$",same,true),
+            (b"^(?'tag'.)(?P=tag)$",same,true),
+            (b"^(.)(?<!x)\\g{-1}$",same,true),
+            (b"^(a)?\\1$",b"",false),
+            (b"^(a*)\\1$",b"",true),
+            (b"(?<![ab])x",b"ax",false),
+            (b"(?<!ab|y)x",b"x",true),
+            (b"(?<!ab|y)x",b"abx",false),
+            (b"(?<=ab|y)x",b"yx",true),
+            (b"(?<=a{2,4})x",b"aax",true),
+            (b"(?<=a{2,4})x",b"ax",false),
+            (b"(?<=(?:a|bc){2})x",b"abcx",true),
+            (b"(?<=a(?=b+))b",b"ab",true),
+            (b"^(?>a|ab)c",b"abc",false),
+            (b"^(?=(a|ab))\\1c",b"abc",false),
+            (b"^(?!a(b))a\\1",b"ab",false),
+            (b"^a++a",b"aaa",false),
+            (b"^a*+a",b"aaa",false),
+            (b"^a?+a",b"a",false),
+            (b"^a{1,3}+a",b"aa",false),
+            (b"(?U)^a++a",b"aa",false),
+            (b"^(?=a)(a?)*b",b"aab",true),
+            (b"^(?=a)(a?)*?b",b"aab",true),
+            (b"^(?:a?)*+(?=b)b",b"ab",true),
+            (b"^(?:(a)c|a(b))\\2",b"abb",true),
+            (b"^(?:(a)c|a(b))\\1",b"aba",false)
+        ];
+        for (pattern,input,expected) in cases {
+            let compiled = _git_pattern(pattern,false)?;
+            test.equal(_git_search(compiled,input,0,|i,a,b| {})?,expected);
+        }
+        for bad in [b"(?<=a+)",b"(?!",b"(?<x>a)\\k<y>",b"\\g{0}",b"(a)\\g{-2}",b"a+++"] {
+            test.expect(is_err(_git_pattern(bad,false)),"invalid Git syntax");
+        }
+        for pattern in ["a(?=b)","(?<!a)b","(a)\\1","(?>a)"] {
+            test.expect(is_err(regex.compile(pattern)), "public pattern syntax");
+            test.expect(is_err(regex.compile_bytes(pattern,false,false,false)), "public byte syntax");
+        }
+        ok(())
+    })
+}
+
+fn test_regex_history_pattern() -> result<unit> {
+    trials(|n| {
+        let label = int_text(n);
+        let raw = encoding.bytes("fix: [x]+. "+label+" "+label+"\n");
+        let replay = _git_revision_pattern(true,"(?<=fix: )\\Q[x]+.\\E (\\d+) \\1$")?;
+        test.expect(_git_message_match(replay,raw)?,"Git spelling");
+        test.expect(!_git_message_match(replay,bytes.concat(raw,b"x"))?,"strict end");
+        let high = option_ok_or(bytes.from_octets([128 + n%128]),"raw byte")?;
+        let input = bytes.concat(bytes.concat(b"v",high),encoding.bytes(label));
+        for bundled in [true,false] {
+            let plain = _git_revision_pattern(bundled,"^v.[[:digit:]]+")?;
+            test.expect(_git_message_match(plain,input)?,"one byte");
+            test.expect(!_git_message_match(plain,b"v")?,"short");
+            test.expect(is_err(_git_revision_pattern(bundled,"[")),"malformed pattern");
+        }
+        let shared = regex.compile_bytes("(?-u:^v.[[:digit:]]+)",false,false,false)?;
+        test.expect(regex.matches_bytes(shared,input),"same portable match");
         ok(())
     })
 }

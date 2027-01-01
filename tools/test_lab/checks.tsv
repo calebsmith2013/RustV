@@ -567,6 +567,7 @@ Integrity	compiler.abi	test_native_wrappers	compiler.native_bindings	Check both 
 Limits	compiler.abi	test_native_parameter_count	compiler.native_name compiler.native_scalar compiler.native_c_type compiler.native_prototype compiler.native_bindings	Check zero to 32 parameters in order, duplicate final fields, scalar widths, explicit void and the one-byte C boolean
 Limits	compiler.abi	test_native_window_bounds	compiler.native_array_header compiler.native_window compiler.native_c_type compiler.native_rust_type compiler.native_slice_argument compiler.native_borrows	Keep element counts 64-bit, preserve read and write access, and change the returned lifetime only when a window is present
 Limits	compiler.catalog	test_catalog_declaration_slots	compiler.catalog_comparison compiler.catalog_slots	Match parameter names and comparison bounds and keep each default range inside its declaration
+Integrity	compiler.catalog	test_editor_catalog_row	compiler.editor_catalog_row	Resolve editor parameters, awaited return types, record fields and borrowed enum and trait names from the generated tables
 Integrity	compiler.catalog	test_catalog_signature_order	compiler.catalog_signature	Visit free parameters in encounter order, ignoring letters inside identifiers and skipping empty input
 Input	compiler.catalog	test_catalog_arity_and_suggestions	compiler.catalog_arity compiler.catalog_missing	Check required and optional type counts, format qualified suggestions and skip name lookup on a valid call
 Integrity	compiler.catalog	test_catalog_callback_positions	compiler.catalog_callbacks	Read each parameter once in order and keep its callback position, arity and write flag
@@ -1745,6 +1746,8 @@ Integrity	stdlib.regex	test_regex_counted_runs	regex.compile regex.find_all rege
 Integrity	stdlib.regex	test_regex_record_stream	regex.replace_bytes regex.replace_records	Compare record output with per-record byte substitution
 Limits	stdlib.regex_budget	test_regex_output_budget	regex.compile regex.replace	Check replacements at the output byte budget
 Limits	stdlib.regex_budget	test_regex_replacement_blocks	regex.compile regex.compile_bytes regex.replace regex.replace_bytes	Compare text and byte output across replacement blocks
+Integrity	stdlib.regex_budget	test_regex_git_groups	regex.compile regex.compile_bytes	Check Git lookarounds, possessive and atomic groups, capture references and search limits independently of public syntax
+Integrity	stdlib.regex_budget	test_regex_history_pattern	regex.compile_bytes regex.matches_bytes	Compare byte patterns used for commit history with the common subset and preserve quoted text and backreferences
 Integrity	stdlib.regex_budget	test_regex_git_bytes	regex.compile_bytes regex.matches_bytes	Check Git byte patterns, final line anchors, raw classes and missing capture slots
 Integrity	stdlib.regex_budget	test_regex_ascii_classes	regex.compile regex.compile_bytes regex.matches_bytes regex.replace_bytes	Compare class membership with explicit ASCII alphabets
 Limits	stdlib.regex_budget	test_regex_boundary_offsets	regex.compile regex.find_all	Check offsets around word boundaries
@@ -2713,6 +2716,8 @@ Integrity	compiler.field_access	test_field_routes	compiler.field_route compiler.
 Integrity	compiler.field_access	test_field_access	compiler.field_access	Select the first matching field and keep private or positional labels out of suggestions.
 Integrity	compiler.field_access	test_unavailable_field	compiler.unavailable_field	Report missing fields on parameters and built-in values while leaving host types open.
 Integrity	compiler.method_index	test_method_headers	compiler.method_index compiler.method_record compiler.method_register compiler.indexed_type compiler.method_known compiler.indexed_receiver compiler.method_owners compiler.method_spellings	Index field types, aliases and visible methods while preserving local shadows and call form.
+Integrity	compiler.method_index	test_method_iteration	compiler.deferred_method compiler.iteration_method	Keep built-in iterators separate from user methods and preserve parameter bounds for saved closures
+Integrity	compiler.method_index	test_method_dispatch	compiler.method_dispatch	Separate callable fields, bounded parameters, deferred layouts and concrete leaf methods
 Integrity	compiler.method_index	test_method_inheritance	compiler.method_defaults compiler.method_lookup	Link inherited methods after explicit implementations, independent of file order.
 Integrity	compiler.method_resolution	test_receiver_aliases	compiler.method_key compiler.expand_receiver	Keep method keys stable and stop alias walks at the declaration count.
 Integrity	compiler.method_resolution	test_receiver_path	compiler.receiver_path	Follow projections while ignoring calls in nested receiver arguments.
@@ -3040,6 +3045,8 @@ Integrity	compiler.backend_messages	test_backend_suggestions	compiler.backend_bo
 Integrity	compiler.embedded_files	test_asset_paths	compiler.asset_relative compiler.asset_call	Accept only a relative literal path and recognize calls before watch and library scans
 Limits	compiler.embedded_files	test_asset_slots	compiler.asset_slot compiler.asset_access	Reuse each cached file before charging the project budget and check UTF-8 on the first text read
 Integrity	compiler.embedded_files	test_asset_output	compiler.asset_filename compiler.asset_body compiler.asset_definition	Use one staged name for each data slot and emit web paths, byte literals and shared accessors
+Input	compiler.console_client	test_console_options	compiler.console_arguments	Resolve the console library, help and duplicate lock flags without changing path spellings
+Integrity	compiler.console_client	test_console_client	compiler.console_client	Report failed snapshots, locks and writes while staging scratch and library sessions
 Input	compiler.preview_commands	test_play_selection	compiler.preview_plan	Select live, native and packaged previews while retaining original input positions
 Limits	compiler.preview_commands	test_play_failures	compiler.preview_plan	Check port bounds, repeated flags, help, missing operands and incompatible modes
 Integrity	compiler.preview_commands	test_play_build	compiler.preview_command	Keep output, controls, replay and arguments in their child command positions

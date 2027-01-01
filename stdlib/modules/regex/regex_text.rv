@@ -8,9 +8,11 @@ mod quoting {
 }
 pub use quoting::rv_escape;
 
-#[cfg(feature = "full")]
+// The command, service and developer kits also enable the full regex
+// API. They build the shared source locally without the bundled Git crate.
+#[cfg(all(feature = "full", not(any(rustv_command_sdk, rustv_service_sdk))))]
 pub(crate) use rustv_git::regex_engine as engine;
-#[cfg(not(feature = "full"))]
+#[cfg(any(not(feature = "full"), rustv_command_sdk, rustv_service_sdk))]
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub(crate) mod engine {

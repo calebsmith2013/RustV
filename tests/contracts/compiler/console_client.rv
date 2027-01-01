@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_console_options() -> result<unit> {
+    trials(|n| {
+        let name="library "+int_text(n);
+        let usage="usage "+int_text(n);
+        test.equal(console_arguments([],usage),ok(some(false)));
+        for args in [[name],["--locked",name],[name,"--locked"]] {
+            test.equal(console_arguments(args,usage),ok(some(true)));
+        }
+        for args in [["--locked"],["--locked","--locked",name],["--"],["-"],["-x",name],[name,name]] {
+            test.equal(console_arguments(args,usage),err(usage));
+            let mut help=args;
+            push(help,if n%2==0 { "-h" } else { "--help" });
+            test.equal(console_arguments(help,usage),ok(none::<bool>()));
+        }
+        ok(())
+    })
+}
+
+fn test_console_client() -> result<unit> {
+    trials(|n| {
+        let use_library = n%2==0;
+        let fail = draw(n,2)%8;
+        let library = if use_library { some("../lib "+int_text(n)) } else { none::<text>() };
+        let quote = |value| "\""+value+"\"";
+        let describe = || if !use_library || fail==0 { err("describe") } else { ok("api") };
+        let seal = || if fail==1 { err("seal") } else { ok("sealed") };
+        let mut writes = list<(bool,text,text)>();
+        let result = console_client(library,"RustV.lock",quote,describe,seal,|| "sdk",|local,path,data| {
+            push(writes,(local,path,data));
+            if fail==list_len(writes)+1 { return err("write"); }
+            ok(())
+        });
+        let mut manifest="[package]\nname = \"console-client\"\n";
+        if use_library { manifest+="[dependencies]\nsubject = \"../lib "+int_text(n)+"\"\n"; }
+        let api = if use_library { "api" } else { "{\"project\":\"\",\"modules\":{},\"items\":[]}" };
+        let expected = [(true,"RustV.toml",manifest),(true,"main.rv","fn main() {}\n"),
+            (true,"RustV.lock","sealed"),(false,"library.json",api),(false,"standard.json","sdk")];
+        if fail==0 && use_library {
+            test.equal(result,err("describe"));
+            test.equal(list_len(writes),0);
+        } else if fail==1 {
+            test.equal(result,err("seal"));
+            test.equal(writes,expected[..2]);
+        } else if fail>=2 && fail<=6 {
+            test.equal(result,err("write"));
+            test.equal(writes,expected[..fail-1]);
+        } else {
+            test.equal(result,ok(()));
+            test.equal(writes,expected);
+        }
+        ok(())
+    })
+}

@@ -57,6 +57,7 @@ build/arduino.rs: core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv
 build/modbus.rs: core/modbus/modbus_gateway.rv
 build/net.rs: core/net/net_tls.rv core/net/net_socket.rv core/net/net_lifetime.rv core/net/websocket_io.rv core/net/net_tds.rv
 build/http.rs: core/http/http_store.rv core/http/http_serve.rv core/http/http_tls.rv
+build/git_exchange.rs: core/git/git_route.rv
 build/http_client.rs: core/http/http_cursor.rv
 build/http_stream.rs: core/time/civil_calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv \
     core/http/http_response.rv core/http/http_tus.rv
@@ -699,7 +700,7 @@ build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 $(GENERATOR_RULES)
 REGEX_TEMPLATE_SOURCES := core/bytes/byte_search.rv core/bytes/utf8_decode.rv core/regex/regex_template.rv \
     core/regex/regex_unicode.rv core/regex/regex_ranges.rv core/regex/regex_escape.rv core/regex/regex_class.rv \
     core/regex/regex_groups.rv core/regex/regex_parse.rv core/regex/regex_program.rv core/regex/regex_assert.rv \
-    core/regex/regex_search.rv core/regex/regex_filter.rv core/regex/regex_runs.rv core/regex/regex_api.rv \
+    core/regex/regex_search.rv core/regex/regex_filter.rv core/regex/regex_runs.rv core/regex/regex_git.rv core/regex/regex_api.rv \
     core/regex/regex_rewrite.rv
 build/regex_template.rs: $(REGEX_TEMPLATE_SOURCES) core/regex/unicode_regex.bin build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(REGEX_TEMPLATE_SOURCES))
@@ -762,7 +763,7 @@ build/audio.rs: core/audio/audio.rv core/audio/audio_device.rv build/rustv0 $(GE
 NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_lexical.rs build/fs_paths.rs build/fs_write.rs \
     build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/system.rs build/vault.rs build/wav.rs \
     build/watch_queue.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
-GIT_TREE := core/git/git_tree.rv core/git/git_worktrees.rv core/git/git_transport.rv core/git/git_smart.rv core/git/git_update.rv core/git/git_publish.rv core/git/git_clone.rv core/git/git_pack_write.rv core/git/git_receive.rv core/git/git_fetch.rv core/git/git_backup.rv core/git/git_push.rv core/git/git_install.rv core/git/git_status.rv core/git/git_changes.rv core/git/git_similarity.rv core/git/git_submodules.rv core/git/git_attributes.rv core/git/git_ancestry.rv core/git/git_commit.rv core/git/git_index.rv core/git/git_ignore.rv core/git/git_tag.rv core/git/git_wildmatch.rv core/git/git_config.rv core/git/git_locations.rv core/git/git_reference.rv core/git/git_revision.rv core/git/git_messages.rv core/time/civil_calendar.rv core/git/git_dates.rv core/git/git_storage.rv core/git/git_pack.rv
+GIT_TREE := core/git/git_tree.rv core/git/git_worktrees.rv core/git/git_transport.rv core/git/git_route.rv core/git/git_smart.rv core/git/git_update.rv core/git/git_publish.rv core/git/git_clone.rv core/git/git_pack_write.rv core/git/git_receive.rv core/git/git_fetch.rv core/git/git_backup.rv core/git/git_push.rv core/git/git_install.rv core/git/git_status.rv core/git/git_changes.rv core/git/git_similarity.rv core/git/git_submodules.rv core/git/git_attributes.rv core/git/git_ancestry.rv core/git/git_commit.rv core/git/git_index.rv core/git/git_ignore.rv core/git/git_tag.rv core/git/git_wildmatch.rv core/git/git_config.rv core/git/git_locations.rv core/git/git_reference.rv core/git/git_revision.rv core/git/git_messages.rv core/time/civil_calendar.rv core/git/git_dates.rv core/git/git_storage.rv core/git/git_pack.rv
 build/git_tree.rs: $(GIT_TREE) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GIT_TREE))
 

@@ -24,8 +24,10 @@ The [regex adapter](rustv_git_regex.h) gives the bundled client a
 compiled RustV [byte pattern](../../core/regex/regex_api.rv). The full
 SDK shares a single copy with the standard library. The driver passes
 raw bytes for paths and messages, including invalid UTF-8. Dispose each
-pattern after use. The HTTP test also calls this interface directly to
-check match offsets, spare slots, failed patterns and repeated disposal.
+pattern after use. [Lookarounds and capture references](../../core/regex/regex_git.rv)
+use bounded stacks. A search returns `GIT_EINVALIDSPEC` on exhaustion and
+`GIT_ENOTFOUND` for a miss. The HTTP test calls this interface directly
+to check match offsets, spare slots, failed patterns and repeated disposal.
 
 Run `python3 tests/sdk/vendor_sources.py` to check the pins and
 `python3 tests/sdk/git_layout.py` to compare the bindings with the

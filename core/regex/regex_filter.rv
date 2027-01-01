@@ -47,7 +47,7 @@ fn _filter(_Tree tree) -> _Filter {
                     push(work, items[n]);
                 }
             }
-            _Expr::Choice(_) { exact = false; push(work, ~0); }
+            _Expr::Choice(_) | _Expr::Block(_, _, _, _) | _Expr::Recall(_, _) { exact = false; push(work, ~0); }
             _Expr::Repeat(child, low, high, _) {
                 // Only the first required iteration is guaranteed adjacent
                 // to the preceding run. Never expand a counted repetition.
@@ -86,6 +86,8 @@ fn _leading(list<_Inst> code, int entry) -> _Lead {
             if seen[pc] == bit { continue; }
             seen[pc] = bit;
             match code[pc] {
+                _Inst::Recall(_, _, _) | _Inst::Block(_, _, _) |
+                _Inst::Rewind(_, _, _) | _Inst::Progress(_, _, _, _) { }
                 _Inst::Accept { return _Lead(masks, width, bit >> 1); }
                 _Inst::Check(_, _, target) | _Inst::Save(_, target) { push(layer, target); }
                 _Inst::Split(a, b) { push(layer, a); push(layer, b); }

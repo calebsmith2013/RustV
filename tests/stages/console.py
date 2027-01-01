@@ -75,6 +75,11 @@ def exercise(driver, root):
         assert (proc.returncode == 0) == succeeds, (args, proc)
         return proc.stdout if succeeds else proc.stderr
 
+    usage = "rustv console [--locked] [LIBRARY]"
+    for args in (("--locked",), ("--locked", lib, "--locked"), ("-",), ("--unknown", lib), (lib, lib)):
+        assert usage in run("console", *args, succeeds=False)
+    assert ":help" in run("console", "--bad", "--help")
+    assert usage in run("console", lib, "-h")
     assert "missing" in run("console", "--locked", lib, succeeds=False)
     run("lock", lib)
     output = run("console", "--locked", lib, commands=SESSION)

@@ -19,26 +19,38 @@ fn write(path: &Path, contents: &str) -> Result<()> {
     fs::write(path, contents).map_err(|e| format!("cannot prepare console {}: {e}", path.display()))
 }
 
-pub(super) fn run(options: &[OsString]) -> Result<()> {
-    if options.iter().any(|a| a == "--help" || a == "-h") {
-        println!(
-            "{USAGE}\nOpen a native session. Use :help for commands and :run to execute code."
-        );
-        return Ok(());
-    }
+#[cfg(not(rv_scanner))]
+fn selection(options: &[OsString]) -> Result<Option<bool>> {
+    if options.iter().any(|a| a == "--help" || a == "-h") { return Ok(None); }
     let mut args = options.to_vec();
     let locked = super::watch::take(&mut args, "--locked");
     if args.len() > 1 || args.iter().any(|s| s.as_encoded_bytes().starts_with(b"-")) {
         return Err(USAGE.into());
     }
-    let library = match args.as_slice() {
-        [] if !locked => None,
-        [_] => {
-            let project = workspace::resolve(options)?.ok_or("expected a local library project")?;
-            Some(project)
-        }
-        _ => return Err(USAGE.into()),
+    match args.as_slice() {
+        [] if !locked => Ok(Some(false)),
+        [_] => Ok(Some(true)),
+        _ => Err(USAGE.into()),
+    }
+}
+
+#[cfg(rv_scanner)]
+fn selection(options: &[OsString]) -> Result<Option<bool>> {
+    use super::scanner::{rv_console_arguments, RvList};
+    let words = options.iter().map(|s| s.to_string_lossy().into_owned()).collect();
+    rv_console_arguments(RvList::new(words), USAGE.into())
+}
+
+pub(super) fn run(options: &[OsString]) -> Result<()> {
+    let Some(import) = selection(options)? else {
+        println!(
+            "{USAGE}\nOpen a native session. Use :help for commands and :run to execute code."
+        );
+        return Ok(());
     };
+    let library = if import {
+        Some(workspace::resolve(options)?.ok_or("expected a local library project")?)
+    } else { None };
     let mut tests = env::current_dir().map_err(|e| e.to_string())?;
     let mut work = Work::new(&env::temp_dir())?;
     if let Some(lib) = &library {
@@ -51,23 +63,37 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
     }
     let client = work.0.join("client");
     fs::create_dir(&client).map_err(|e| e.to_string())?;
-    let mut manifest = String::from("[package]\nname = \"console-client\"\n");
-    let mut api = r#"{"project":"","modules":{},"items":[]}"#.to_owned();
-    if let Some(project) = library {
+    let relative = if let Some(project) = library {
         let root = project.root.canonicalize().map_err(|e| e.to_string())?;
-        let relative =
-            lockfile::relative(&client.canonicalize().map_err(|e| e.to_string())?, &root)?;
-        manifest.push_str(&format!("[dependencies]\nsubject = {}\n", quote(&relative)));
-        api = lsp::snapshot(options)?;
+        Some(lockfile::relative(&client.canonicalize().map_err(|e| e.to_string())?, &root)?)
+    } else { None };
+    #[cfg(rv_scanner)]
+    super::scanner::rv_console_client(
+        relative, lockfile::NAME.into(), |path| quote(&path), || lsp::snapshot(options),
+        || lockfile::contents(&workspace::Project::load(&client)?),
+        lsp::console_signatures,
+        |local, name, data| {
+            let dir = if local { &client } else { &work.0 };
+            write(&dir.join(name), &data)
+        },
+    )?;
+    #[cfg(not(rv_scanner))]
+    {
+        let mut manifest = String::from("[package]\nname = \"console-client\"\n");
+        let mut api = r#"{"project":"","modules":{},"items":[]}"#.to_owned();
+        if let Some(relative) = relative {
+            manifest.push_str(&format!("[dependencies]\nsubject = {}\n", quote(&relative)));
+            api = lsp::snapshot(options)?;
+        }
+        write(&client.join("RustV.toml"), &manifest)?;
+        write(&client.join("main.rv"), "fn main() {}\n")?;
+        // Lock the library itself as well as its dependencies. A live session
+        // must not silently load a changed definition for an earlier value.
+        let project = workspace::Project::load(&client)?;
+        write(&client.join(lockfile::NAME), &lockfile::contents(&project)?)?;
+        write(&work.0.join("library.json"), &api)?;
+        write(&work.0.join("standard.json"), &lsp::console_signatures())?;
     }
-    write(&client.join("RustV.toml"), &manifest)?;
-    write(&client.join("main.rv"), "fn main() {}\n")?;
-    // Lock the library itself as well as its dependencies. A live session
-    // must not silently load a changed definition for an earlier value.
-    let project = workspace::Project::load(&client)?;
-    write(&client.join(lockfile::NAME), &lockfile::contents(&project)?)?;
-    write(&work.0.join("library.json"), &api)?;
-    write(&work.0.join("standard.json"), &lsp::console_signatures())?;
 
     let program = work.0.join(format!("session{}", env::consts::EXE_SUFFIX));
     let evaluator = work.0.join(format!("evaluate{}", env::consts::EXE_SUFFIX));

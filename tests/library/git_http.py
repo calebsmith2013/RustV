@@ -52,6 +52,15 @@ unsafe fn check_patterns() {
     git_regexp_dispose(&mut pattern);
     assert!(pattern.is_null());
     git_regexp_dispose(&mut pattern);
+    let expr = b"(?<=:)(?=([A-Z]++))\\1-(?i:\\1)(?!\\w)\0";
+    assert_eq!(git_regexp_compile(&mut pattern, expr.as_ptr().cast(), 0), 0);
+    let mut out = [Span {start: 7, end: 8}; 3];
+    let input = b":ABC-abc!\0".as_ptr().cast();
+    assert_eq!(git_regexp_match(&pattern, input), 0);
+    assert_eq!(git_regexp_search(&pattern, input, 3, out.as_mut_ptr()), 0);
+    assert_eq!(out.map(|s| (s.start,s.end)), [(1,8),(1,4),(-1,-1)]);
+    assert_eq!(git_regexp_match(&pattern, b":ABC-abc1\0".as_ptr().cast()), GIT_ENOTFOUND as c_int);
+    git_regexp_dispose(&mut pattern);
     assert_eq!(git_regexp_compile(&mut pattern, b"([a-z]\0".as_ptr().cast(), 0), GIT_EINVALIDSPEC as c_int);
     assert!(pattern.is_null());
     assert!(!git_error_last().is_null());

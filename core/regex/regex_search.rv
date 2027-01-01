@@ -60,6 +60,9 @@ fn _search(_Program program, bytes data, int size, mut int at, bool capture, boo
                 if seen[path.pc] == at { break; }
                 seen[path.pc] = at;
                 match program.code[path.pc] {
+                    // Capture-dependent instructions only run in _git_execute.
+                    _Inst::Recall(_, _, _) | _Inst::Block(_, _, _) |
+                    _Inst::Rewind(_, _, _) | _Inst::Progress(_, _, _, _) { break; }
                     _Inst::Accept {
                         best = _Hit(path.start, at, path.slots);
                         if any { return some(best); }

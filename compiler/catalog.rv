@@ -286,3 +286,68 @@ fn catalog_search(mut fn(CatalogSide) -> option<i64> visit) -> bool {
     }
     false
 }
+
+// Traits and enum variants can borrow their spelling from the static
+// catalog. Retain UTF-8 byte offsets into that row for the editor index.
+eq enum EditorCatalogRow {
+    Call(text, text, list<text>, text, bool),
+    Trait(text, text, int, int),
+    Enum(text, list<(int,int)>),
+    Record(text, list<(text,text)>)
+}
+
+// Resolve compact argument names against the compiler's type table.
+// Expanded calls already contain a return type and typed parameters.
+fn editor_catalog_row(text line, fn(text) -> option<text> signature) -> option<EditorCatalogRow> {
+    let row = text_split(line,"\t");
+    if list_len(row)<2 || row[1]=="" { return none(); }
+    let name = row[1];
+    let begin = utf8.byte_len(row[0])+1;
+    if row[0]=="trait" {
+        let dot = utf8.find(name,".")?;
+        if dot==0 || dot+1==utf8.byte_len(name) || list_len(row)!=2 { return none(); }
+        return some(EditorCatalogRow::Trait(name,"trait "+name,begin,begin+dot));
+    }
+    if row[0]=="enum" {
+        let mut variants = list<(int,int)>();
+        let mut at = begin+utf8.byte_len(name);
+        for i in 2..list_len(row) {
+            if row[i]=="" { return none(); }
+            let end = at+1+utf8.byte_len(row[i]);
+            push(variants,(at+1,end));
+            at=end;
+        }
+        return some(EditorCatalogRow::Enum(name,variants));
+    }
+    if row[0]=="record" {
+        let mut fields = list<(text,text)>();
+        for i in 2..list_len(row) {
+            let field = row[i];
+            let space = utf8.rfind(field," ")?;
+            if space==0 || space+1==utf8.byte_len(field) { return none(); }
+            push(fields,(field[space+1..],field[..space]));
+        }
+        return some(EditorCatalogRow::Record(name,fields));
+    }
+    let mut params = list<text>();
+    let mut output = "";
+    if row[0]=="args" {
+        let types = text_split(signature(name)?,"\t");
+        if list_len(types)+1!=list_len(row) { return none(); }
+        output=types[0];
+        for i in 2..list_len(row) { push(params,types[i-1]+" "+row[i]); }
+    } else if row[0]=="call" && list_len(row)>=3 {
+        output=row[2];
+        params=row[3..];
+    } else { return none(); }
+    let mut call = name+"("+text_join(params,", ")+")";
+    let mut awaited = false;
+    if let some(rest) = utf8.strip_prefix(output,"Future<") {
+        if let some(inner) = utf8.strip_suffix(rest,">") {
+            output=inner;
+            call="await_rust("+call+")";
+            awaited=true;
+        }
+    }
+    some(EditorCatalogRow::Call(name,call+" -> "+output,params,output,awaited))
+}

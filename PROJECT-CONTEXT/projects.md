@@ -426,7 +426,11 @@ edited inputs, damaged archives and rollback run
 
 ### Native project console
 
-`bootstrap/console.rs` creates a private client with a lock over the library
+`compiler/console_client.rv` selects the console arguments and prepares
+the client manifest, source, lock and catalogs in order. The host keeps
+the original OS paths, resolves projects, writes the files and runs the
+session. The Rust seed in `bootstrap/console.rs` prepares an equivalent
+private client with a lock over the library
 and its transitive inputs. It stages the same public API snapshot used by
 `api diff` and the standard signature list from `bootstrap/lsp/catalog.rs`.
 `tools/console.rv` prompts, checks, evaluates and writes tests. It parses

@@ -61,7 +61,7 @@ endif
 # the system ABI out of both the hosted and ordinary service builds.
 ifeq ($(RUSTV_SERVICE_SDK)$(RUSTV_SYSTEM_GIT),11)
 STANDALONE_MODULES := $(sort $(STANDALONE_MODULES) git lfs)
-STANDALONE_GENERATED += git_tree git_history lfs_checkout
+STANDALONE_GENERATED += git_tree git_history git_exchange lfs_checkout
 endif
 
 # File and record adapters use the same codecs as the full target.

@@ -3,6 +3,7 @@
 // Keep the query text independent of the user-supplied function name.
 use std db;
 use std env;
+use std regex;
 use std syntax;
 use std unicode;
 use std url;
@@ -20,6 +21,10 @@ fn main() -> result<unit> {
     if list_len(functions) != 1 { return err("expected one declaration"); }
     let node = option_ok_or(syntax.field(functions[0],"name"),"missing function name")?;
     let symbol = syntax.text(node,64);
+    let identifier = regex.compile("^[a-z_][a-z_0-9]*$")?;
+    if !regex.is_match(identifier,symbol) || regex.is_match(identifier,title) {
+        return err("identifier check");
+    }
     let query = db.select_by(db.Dialect::Postgres,"symbols",["file"],"name",symbol)?;
     if query.sql != "SELECT \"file\" FROM \"symbols\" WHERE \"name\" = $1" ||
        query.values != [some("greet")] { return err("wrong query"); }

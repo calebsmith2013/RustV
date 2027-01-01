@@ -224,6 +224,8 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             sources.append(ROOT / "core/time/clock_read.rv")
         if name == "random":
             sources.append(ROOT / "core/random/random_host.rv")
+        if name == "git_exchange":
+            sources.append(ROOT / "core/git/git_route.rv")
         if name == "http_client":
             sources.append(ROOT / "core/http/http_cursor.rv")
         if name == "net":
@@ -429,7 +431,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal_parse", "decimal_shortest", "csv_float", "csv_input", "csv_output")
     regex = ["byte_search", "utf8_decode", "regex_template", "regex_unicode", "regex_ranges", "regex_escape",
              "regex_class", "regex_groups", "regex_parse", "regex_program", "regex_assert", "regex_search",
-             "regex_filter", "regex_runs", "regex_api", "regex_rewrite"]
+             "regex_filter", "regex_runs", "regex_git", "regex_api", "regex_rewrite"]
     translate("regex_template", [core_source(name) for name in regex], "emit-sync", "--inline")
     translate("csv", [core_source(name) for name in csv_sources], "emit-sync", "--inline")
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api", "auth")
