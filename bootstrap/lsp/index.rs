@@ -151,24 +151,34 @@ impl Document {
     #[cfg(rv_scanner)]
     fn reuse(&mut self, mut old: Self) -> Option<usize> {
         if old.uri != self.uri { return None; }
-        let n = old.restarts.partition_point(|&(at, _)| {
-            let end = old.offset(at + 1);
-            self.text.as_bytes().starts_with(&old.text.as_bytes()[..end])
-        });
-        let (at, count) = *old.restarts.get(n.checked_sub(1)?)?;
-        if self.starts.get(..=at) != old.starts.get(..=at)
-            || self.names.get(..=at) != old.names.get(..=at)
-            || old.names[at..].iter().any(|word| word == "use")
-            || old.definitions[..count].iter().any(|d| d.kind != 2 && d.limit > at)
-            || old.visible_from.range(..at).any(|(_, &end)| end > at)
-        {
+        let restart = scanner::rv_editor_restart(
+            old.restarts.len() as u64,
+            |i| old.offset(old.restarts[i as usize].0 + 1) as u64,
+            |first, end| {
+                let range = first as usize..end as usize;
+                self.text.as_bytes().get(range.clone()) == Some(&old.text.as_bytes()[range])
+            },
+        )? as usize;
+        let (at, count) = old.restarts[restart];
+        let mut visible = old.visible_from.iter();
+        if !scanner::rv_editor_reusable(
+            at as u64, count as u64,
+            self.starts.get(..=at) == old.starts.get(..=at)
+                && self.names.get(..=at) == old.names.get(..=at),
+            || old.names[at..].iter().any(|word| word == "use"),
+            |i| {
+                let d = &old.definitions[i as usize];
+                (d.kind.into(), d.limit as u64)
+            },
+            || visible.next().map(|(&i, &end)| (i as u64, end as u64)),
+        ) {
             return None;
         }
         old.definitions.truncate(count);
         if let Some(module) = old.definitions.first_mut().filter(|d| d.kind == 2) {
             module.limit = self.names.len();
         }
-        old.restarts.truncate(n);
+        old.restarts.truncate(restart + 1);
         old.visible_from.retain(|&i, _| i < at);
         old.callback_headers.retain(|&i, _| i < at);
         self.restarts = old.restarts;

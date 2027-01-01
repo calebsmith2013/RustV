@@ -188,3 +188,40 @@ fn editor_index(list<text> words, bool global, list<int> methods, int from=0) ->
     }
     steps
 }
+
+// The lexer records increasing byte offsets at completed free functions.
+// Once a prefix matches, a later probe only needs to compare its extension.
+// A shortened document can fail a probe without having a byte at its end.
+fn editor_restart(int count, fn(int) -> int end, mut fn(int,int) -> bool equal) -> option<int> {
+    let mut low = 0;
+    let mut high = count;
+    let mut checked = 0;
+    while low<high {
+        let mid = low+(high-low)/2;
+        let stop = end(mid);
+        if stop<checked { return none(); }
+        if equal(checked,stop) {
+            low = mid+1;
+            checked = stop;
+        } else { high = mid; }
+    }
+    if low==0 { return none(); }
+    some(low-1)
+}
+
+// A matching byte prefix can still have different tokens after recovery.
+// Module definitions span the file. Every other scope and initializer
+// retained in the index must end at or before the chosen boundary.
+fn editor_reusable(int at, int count, bool same_tokens, fn() -> bool later_import,
+                   fn(int) -> (int,int) definition, mut fn() -> option<(int,int)> visibility) -> bool {
+    if !same_tokens || later_import() { return false; }
+    for i in 0..count {
+        let (kind,limit) = definition(i);
+        if kind!=2 && limit>at { return false; }
+    }
+    loop {
+        let some((binding,limit)) = visibility() else { return true; };
+        if binding>=at { return true; }
+        if limit>at { return false; }
+    }
+}

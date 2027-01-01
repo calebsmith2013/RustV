@@ -2981,6 +2981,8 @@ Integrity	compiler.editor_index	test_editor_local	compiler.editor_local	Scope pl
 Integrity	compiler.editor_index	test_editor_loop	compiler.editor_loop	Plan separate loop key and value captures with a shared visibility position
 Integrity	compiler.editor_index	test_editor_index_sites	compiler.editor_callback_site compiler.editor_pattern_site	Distinguish callback and match pattern sites from ordinary expressions
 Integrity	compiler.editor_index	test_editor_index	compiler.editor_index	Collect ordered definition and visibility steps across complete and unfinished documents
+Limits	compiler.editor_index	test_editor_restart_search	compiler.editor_restart	Find the last unchanged function boundary without comparing a verified prefix twice
+Integrity	compiler.editor_index	test_editor_restart_scopes	compiler.editor_reusable	Reject changed tokens, late imports and crossing definition and initializer lifetimes
 Integrity	compiler.driver_commands	test_driver_entry	compiler.driver_entry	Separate embedded image and JSON diagnostic entry points from nested commands
 Integrity	compiler.driver_commands	test_manual_route	compiler.manual_escape compiler.manual_file compiler.manual_anchor compiler.manual_route	Resolve local manual paths and escape UTF-8 query text without changing option ordering
 Integrity	compiler.driver_commands	test_driver_command	compiler.driver_command	Select native and portable operations with inventory and host precedence

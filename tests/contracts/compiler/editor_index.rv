@@ -102,3 +102,57 @@ fn test_editor_index() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_restart_search() -> result<unit> {
+    trials(|n| {
+        let total = n%127;
+        let step = 1+draw(n,0)%31;
+        let size = total*step;
+        let prefix = draw(n,1)%(size+step+1);
+        let mut verified = 0;
+        let mut probes = 0;
+        let selected = editor_restart(total,|i| (i+1)*step,|a,b| {
+            test.equal(a,verified);
+            test.expect(b>a && b<=size,"probe outside the old text");
+            probes+=1;
+            if b>prefix { return false; }
+            verified=b;
+            true
+        });
+        let mut expected = none::<int>();
+        for i in 0..total {
+            if (i+1)*step<=prefix { expected=some(i); }
+        }
+        test.equal(selected,expected);
+        test.equal(verified,if prefix>=size { size } else { prefix-prefix%step });
+        test.expect(probes<=7,"more than seven probes for 126 functions");
+        test.equal(editor_restart(3,|i| 4-i,|a,b| true),none());
+        ok(())
+    })
+}
+
+fn test_editor_restart_scopes() -> result<unit> {
+    trials(|n| {
+        let at = 8+draw(n,0)%300;
+        let changed = n%2==0;
+        let imported = n%4>=2;
+        let crossing = n%8>=4;
+        let pending = n%16>=8;
+        let mut reads = 0;
+        let valid = editor_reusable(at,3,!changed,|| imported,|i| {
+            if i==0 { return (2,at+100); }
+            if i==1 && crossing { return (6,at+1); }
+            (13,at)
+        },|| {
+            reads+=1;
+            if reads==1 { return some((at-2,at-1)); }
+            if reads==2 { return some((at-1,if pending { at+1 } else { at })); }
+            if reads==3 { return some((at,at+1)); }
+            none()
+        });
+        test.equal(valid,!changed && !imported && !crossing && !pending);
+        test.equal(reads,if changed || imported || crossing { 0 } else if pending { 2 } else { 3 });
+        test.expect(editor_reusable(at,0,true,|| false,|i| (0,at+1),|| none()),"empty prefix");
+        ok(())
+    })
+}
