@@ -93,3 +93,33 @@ fn project_root(int levels, bool source, bool tests, bool current,
 fn project_test_file(text name) -> bool {
     utf8.ends_with(name,"_test.rv") || utf8.ends_with(name,".test.rv")
 }
+
+// Manifest spellings and the four default entry names are UTF-8. Leave
+// the directory itself on the host. Render paths only in diagnostics.
+fn project_package(bool workspace, option<text> name, option<text> entry, fn() -> text fallback,
+                   fn(text) -> bool regular, fn(bool) -> text display) -> result<(text,text)> {
+    if workspace { return err(display(true)+" is a workspace. Use --workspace or select a member directory"); }
+    let label = if let some(value)=name { value } else { fallback() };
+    if let some(value)=entry { return ok((label,value)); }
+    let some(path)=project_entry(|value| regular(value)) else {
+        return err(display(false)+" needs main.rv, lib.rv or a [package] entry in RustV.toml");
+    };
+    ok((label,path))
+}
+
+// Explicit lists are authoritative, including a deliberate test filename.
+// During discovery skip tests before resolving direct-file dependencies.
+// Register each source before looking ahead to preserve the first error.
+fn project_members(bool explicit, int count, fn(int) -> option<text> name,
+                   fn(int) -> result<bool> dependency, mut fn(int) -> result<unit> add) -> result<unit> {
+    for i in 0..count {
+        if !explicit {
+            if let some(file)=name(i) {
+                if project_test_file(file) { continue; }
+            }
+            if dependency(i)? { continue; }
+        }
+        add(i)?;
+    }
+    ok(())
+}

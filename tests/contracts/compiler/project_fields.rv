@@ -206,3 +206,52 @@ fn test_project_search_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_project_package() -> result<unit> {
+    trials(|n| {
+        let file = "src/part"+int_text(n)+".rv";
+        let name = "library"+int_text(n);
+        let display = |manifest| if manifest { "repo/RustV.toml" } else { "repo" };
+        let guessed = || name;
+        let entry = if n%2==0 { "main.rv" } else { "src/lib.rv" };
+        let probe = |path| path==entry;
+        test.equal(project_package(false,none(),none(),guessed,probe,display),ok((name,entry)));
+        test.equal(project_package(false,some("demo"),some(file),guessed,probe,display),ok(("demo",file)));
+        test.equal(project_package(false,some(name),none(),guessed,|path| false,display),
+                   err("repo needs main.rv, lib.rv or a [package] entry in RustV.toml"));
+        test.equal(project_package(true,none(),some(file),guessed,probe,display),
+                   err("repo/RustV.toml is a workspace. Use --workspace or select a member directory"));
+        ok(())
+    })
+}
+
+fn test_project_member_files() -> result<unit> {
+    trials(|n| {
+        let explicit = n%2==0;
+        let names = [some("main.rv"),some("tests.test.rv"),some("input.rv"),none::<text>(),some("b_test.rv"),some("z.rv")];
+        let fail = draw(n,1)%7;
+        let mut files = list<int>();
+        let result = project_members(explicit,list_len(names),|i| names[i],|i| {
+            if explicit || i==1 || i==4 { return err("unexpected query"); }
+            if i==2 && fail==2 { return err("dependency"); }
+            ok(i==2)
+        },|i| {
+            if i==fail { return err("source"); }
+            push(files,i);
+            ok(())
+        });
+        let mut expected = list<int>();
+        let mut problem = ok(());
+        for i in 0..6 {
+            if !explicit && (i==1 || i==4) { continue; }
+            if i==fail {
+                problem=err(if !explicit && i==2 { "dependency" } else { "source" });
+                break;
+            }
+            if explicit || i!=2 { push(expected,i); }
+        }
+        test.equal(files,expected);
+        test.equal(result,problem);
+        ok(())
+    })
+}

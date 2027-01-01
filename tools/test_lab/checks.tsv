@@ -2520,6 +2520,8 @@ Integrity	compiler.portable_runtime	test_runtime_inventory_order	compiler.sdk_ru
 Integrity	compiler.portable_runtime	test_runtime_arguments	compiler.sdk_runtime_link	Check exact platform arguments, startup objects and errors for missing or unsupported targets
 Limits	compiler.portable_runtime	test_runtime_manifest_limits	compiler.sdk_runtime compiler.sdk_export_manifest compiler.sdk_cache_pack compiler.sdk_runtime_link	Check agreement on final marker lines, target libraries and Darwin runtime directory handling after export
 Limits	compiler.portable_runtime	test_runtime_inventory_limits	compiler.sdk_runtime_inventory	Stop verification on the failing row and reject an empty final filename before calling the reader
+Input	compiler.project_fields	test_project_package	compiler.project_package	Resolve package labels and entry points after rejecting workspace roots
+Integrity	compiler.project_fields	test_project_member_files	compiler.project_members	Preserve explicit sources, filter discovered test and dependency paths and stop on the first failure
 Integrity	compiler.project_fields	test_project_importer_protocol	compiler.project_fields	Preserve the order of assets, sources and dependencies and distinguish explicit source lists
 Limits	compiler.project_fields	test_project_default_names	compiler.project_default_name	Replace one unsupported scalar at a time and stop at the 96 byte output limit
 Integrity	compiler.project_fields	test_project_repository_boundary	compiler.project_root	Choose the closest manifest without crossing a repository boundary

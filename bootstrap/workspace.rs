@@ -62,7 +62,7 @@ struct Package {
     resources: Resources,
     members: Vec<PathBuf>,
     name: Option<String>,
-    entry: Option<PathBuf>,
+    entry: Option<String>,
     explicit: bool,
     extra: Vec<PathBuf>,
     dependencies: BTreeMap<String, PathBuf>,
@@ -127,7 +127,7 @@ fn decode_manifest(data: &str) -> Result<Package> {
         },
         members: fields.p_members.into_vec().into_iter().map(PathBuf::from).collect(),
         name: fields.p_name,
-        entry: fields.p_entry.map(PathBuf::from),
+        entry: fields.p_entry,
         explicit: fields.p_explicit,
         extra: fields.p_sources.into_vec().into_iter().map(PathBuf::from).collect(),
         dependencies: fields.p_dependencies.into_vec().into_iter()
@@ -425,50 +425,68 @@ impl Graph {
         let path = root.join(MANIFEST);
         let package = if candidate.is_some() || path.try_exists().map_err(|e| e.to_string())? {
             let info = read_manifest(candidate.unwrap_or(&path))?;
-            if !info.members.is_empty() {
+            self.manifests.push(path.clone());
+            info
+        } else {
+            Package::default()
+        };
+        #[cfg(rv_scanner)]
+        let (name, entry) = {
+            let (name, relative) = super::scanner::rv_project_package(
+                !package.members.is_empty(), package.name, package.entry, || default_name(root),
+                |file| root.join(file).is_file(),
+                |manifest| if manifest { path.display().to_string() } else { root.display().to_string() },
+            )?;
+            (name, root.join(relative))
+        };
+        #[cfg(not(rv_scanner))]
+        let (name, entry) = {
+            if !package.members.is_empty() {
                 return Err(format!(
                     "{} is a workspace. Use --workspace or select a member directory",
                     path.display()
                 ));
             }
-            self.manifests.push(path);
-            info
-        } else {
-            Package::default()
-        };
-        let name = package.name.unwrap_or_else(|| default_name(root));
-        let entry = if let Some(entry) = package.entry {
-            root.join(entry)
-        } else {
-            default_entry(root).ok_or_else(|| {
-                format!(
-                    "{} needs main.rv, lib.rv or a [package] entry in RustV.toml",
-                    root.display()
-                )
-            })?
+            let name = package.name.unwrap_or_else(|| default_name(root));
+            let entry = if let Some(entry) = package.entry {
+                root.join(entry)
+            } else {
+                default_entry(root).ok_or_else(|| {
+                    format!(
+                        "{} needs main.rv, lib.rv or a [package] entry in RustV.toml",
+                        root.display()
+                    )
+                })?
+            };
+            (name, entry)
         };
         let start = self.files.len();
         self.add(entry.clone(), id, id)?;
-        if package.explicit {
-            for file in package.extra {
-                self.add(root.join(file), id, id)?;
-            }
+        // Keep every native spelling, including non-Unicode sibling names.
+        let mut direct = BTreeSet::new();
+        let paths = if package.explicit {
+            package.extra.into_iter().map(|file| root.join(file)).collect::<Vec<_>>()
         } else {
-            // A directly declared single-file library can live beside
-            // main.rv. Do not discover it as an editable sibling too.
-            let direct = package
-                .dependencies
-                .values()
-                .filter_map(|p| {
-                    let path = root.join(p);
-                    path.is_file().then(|| path.canonicalize().ok()).flatten()
-                })
-                .collect::<BTreeSet<_>>();
-            for file in siblings(entry.parent().unwrap_or(root))? {
-                if !test_file(&file) && (direct.is_empty() || !direct.contains(&canonical(&file)?))
-                {
-                    self.add(file, id, id)?;
-                }
+            direct = package.dependencies.values().filter_map(|file| {
+                let path = root.join(file);
+                path.is_file().then(|| path.canonicalize().ok()).flatten()
+            }).collect();
+            siblings(entry.parent().unwrap_or(root))?
+        };
+        let dependency = |file: &Path| -> Result<bool> {
+            Ok(!direct.is_empty() && direct.contains(&canonical(file)?))
+        };
+        #[cfg(rv_scanner)]
+        super::scanner::rv_project_members(
+            package.explicit, paths.len() as u64,
+            |i| paths[i as usize].file_name()?.to_str().map(str::to_owned),
+            |i| dependency(&paths[i as usize]),
+            |i| self.add(paths[i as usize].clone(), id, id),
+        )?;
+        #[cfg(not(rv_scanner))]
+        for file in paths {
+            if package.explicit || (!test_file(&file) && !dependency(&file)?) {
+                self.add(file, id, id)?;
             }
         }
         let owned = self.files.len();
