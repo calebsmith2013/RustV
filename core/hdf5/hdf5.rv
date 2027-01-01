@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Classic HDF5 numeric datasets, following the HDF Group file format
+// Classic HDF5 datasets, following the HDF Group file format
 // specification, sections II, III.A.1, III.B, III.D-E and IV.A. Never
 // follow a link to another resource. All addresses refer to the input.
 use std bytes as buf;
@@ -160,8 +160,14 @@ fn _children(bytes data, _Message symbols, _Object parent, int room, int budget)
 // binary16/32/64 or bfloat16. Check the exponent, fraction and bias.
 fn _type(bytes data, _Message message) -> result<(text,int,bool)> {
     let at = message.at;
-    if message.size<16 { return err("short HDF5 datatype"); }
+    if message.size<8 { return err("short HDF5 datatype"); }
     let width = _num(data,at+4,4)?;
+    // Untagged opaque records have no byte order or numeric semantics.
+    // Leave their interpretation to the consumer of raw().
+    if data[at]==21 && message.size==8 && _num(data,at+1,3)?==0 && width>0 && width<=_LIMIT {
+        return ok(("V"+int_text(width),width,false));
+    }
+    if message.size<16 { return err("short HDF5 numeric datatype"); }
     let little = (data[at+1]&1)==0;
     if data[at]==16 && (data[at+1]&0xf6)==0 && _num(data,at+2,2)?==0 &&
         list_contains([1,2,4,8],width) && _num(data,at+8,2)?==0 && _num(data,at+10,2)?==8*width {
@@ -175,7 +181,7 @@ fn _type(bytes data, _Message message) -> result<(text,int,bool)> {
         if layout==hex"1f000400000000002000170800177f000000" { return ok(("F32",4,little)); }
         if layout==hex"3f000800000000004000340b0034ff030000" { return ok(("F64",8,little)); }
     }
-    err("unsupported HDF5 numeric datatype")
+    err("unsupported HDF5 datatype")
 }
 
 fn _space(bytes data, _Message message, int width) -> result<(list<int>,int)> {

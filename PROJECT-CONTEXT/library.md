@@ -11,9 +11,9 @@
 
 ## Classic HDF5
 
-[The numeric HDF5 reader](../core/hdf5/hdf5.rv) is a shared RustV module. The file directory uses version 1 object messages, group B-trees and local name heaps. Keep addresses local to one byte buffer and enforce the per-file metadata budget before processing a chunk. Dataset views use validated offsets. Scalar text attributes can also refer to a global heap collection, so validate those references on lookup. No native HDF5 library or plug-ins are needed.
+[The numeric HDF5 reader](../core/hdf5/hdf5.rv) is a shared RustV module. The file directory uses version 1 object messages, group B-trees and local name heaps. Keep addresses local to one byte buffer and enforce the per-file metadata budget before processing a chunk. Dataset views use validated offsets. Keep untagged opaque records distinct from numeric data even when a separate attribute describes a numeric type. Only the application knows the producer’s convention. Scalar text attributes can also refer to a global heap collection, so validate those references on lookup. No native HDF5 library or plug-ins are needed.
 
-The [contracts](../tests/contracts/stdlib/hdf5.rv) use independent h5py files with four floating-point formats, both byte orders, a fixed string, a variable UTF-8 string and an integer. Run `python3 tools/contracts.py stdlib.hdf5 --stage 2 --cases 256 --sdk-coverage`. Keep digits after the first character in the module-name patterns used for standard signatures, documentation and the target matrix.
+The [contracts](../tests/contracts/stdlib/hdf5.rv) use independent h5py files with four floating-point formats, both byte orders, a fixed string, a variable UTF-8 string, opaque records and an integer. Run `python3 tools/contracts.py stdlib.hdf5 --stage 2 --cases 256 --sdk-coverage`. Keep digits after the first character in the module-name patterns used for standard signatures, documentation and the target matrix.
 
 ## Portable modules added for 0.1.0
 

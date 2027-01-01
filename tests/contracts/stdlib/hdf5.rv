@@ -81,6 +81,29 @@ fn test_hdf5_half() -> result<unit> {
     ok(())
 }
 
+// h5py array of four untagged V2 records with an application-defined
+// scalar attribute. A numeric label cannot change their storage type.
+fn test_hdf5_opaque() -> result<unit> {
+    let data = compression.gunzip(encoding.decode64(text_join([
+        "H4sIAAAAAAAC/+v0cHHj5ZLiYgABDg4GFgYBBmTwHwo4JFD5MPkEKM0IpTug9AommDgjWA6qnUEQaj66upAgV1eQ",
+        "6v9oAGaPAQuE5mAYBSMReLg6BoDoCCgflkpPMKGqK07MLchJLYanRw8K7WVkYIOYxQjjQ1IyIyNEAJos4TQzMIWC",
+        "ZESBGOQ0ViifiYmJEZJ+IfqZGWFJGTVF8zA4wO0VAcqllFQWpAL5kkD7BKD+ZkTSB/MnByT7IokF0CQegv38XUA5",
+        "GuZqBebRtDkKRsGQBQ0MDCZCa++5O/v7MCIVrMjlCggkpeXkJ5YYmsG03eAfDbpRMApGwSgYBaNgFIyCUTAKRsEo",
+        "GAWjYKgBAOq9TyYIGAAA"
+    ],""))?,6152)?;
+    let file = h.parse(data)?;
+    let entry = option_ok_or(h.stat(file,"/samples"),"missing opaque samples")?;
+    test.equal(entry.dtype,"V2");
+    test.equal(entry.shape,[4]);
+    test.equal(h.raw(file,entry.name)?,hex"008000003412adde");
+    test.equal(h.string_attribute(file,entry.name,"dtype")?,some("bfloat16"));
+    test.expect(is_err(h.read_f32(file,entry.name)),"opaque data has no numeric type");
+    for (at,value) in [(857,hex"08"),(859,hex"01"),(860,hex"00000000"),(860,hex"ffffffff"),(860,hex"03000000")] {
+        test.expect(is_err(h.parse(replaced(data,at,value))),f"invalid opaque record at {at}");
+    }
+    ok(())
+}
+
 fn test_hdf5_attributes() -> result<unit> {
     let data = measurements()?;
     let file = h.parse(data)?;

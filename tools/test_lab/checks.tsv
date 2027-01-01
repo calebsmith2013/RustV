@@ -151,6 +151,7 @@ Limits	stdlib.paged_decoder	test_decoder_round_limits	transformer.batch transfor
 Limits	stdlib.transformer	test_transformer_parameter_budget	transformer.plan transformer.shapes	Sum all nine matrix sizes at the parameter limit and reject one extra position before allocating weights
 Integrity	stdlib.hdf5	test_hdf5_numeric	hdf5.parse hdf5.entries hdf5.stat hdf5.raw hdf5.read_f32 hdf5.read_f64	Verify numeric dataset paths, byte order, exact floating point words and raw integer bytes
 Integrity	stdlib.hdf5	test_hdf5_half	hdf5.parse hdf5.entries hdf5.read_f32	Widen binary16 and bfloat16 in either byte order, including subnormal values and signed zero
+Integrity	stdlib.hdf5	test_hdf5_opaque	hdf5.parse hdf5.stat hdf5.raw hdf5.string_attribute hdf5.read_f32	Keep opaque bytes separate from numeric types and reject invalid record widths and tags
 Input	stdlib.hdf5	test_hdf5_attributes	hdf5.parse hdf5.string_attribute	Read fixed and variable scalar strings and reject damaged heap references
 Limits	stdlib.hdf5	test_hdf5_bounds	hdf5.parse	Reject oversized offsets, cyclic links, external files, overlapping storage and truncated HDF5 data
 Limits	stdlib.safetensors	test_safetensors_directory	safetensors.stat safetensors.parse safetensors.raw safetensors.entries safetensors.read safetensors.read_slice safetensors.source safetensors.build safetensors.metadata safetensors.tensors	Check sorted offsets, metadata and the last slice of a generated tensor
