@@ -193,6 +193,18 @@ fn test_raster_png() -> result<unit> {
         test.equal(encoded[43]&7,if h<64 { 3 } else { 5 });
         test.equal(image_bytes(raster.decode(encoded)?),image_bytes(source));
     }
+    // In a constant row the repeated residuals straddle the 258-byte
+    // DEFLATE run boundary. Vary the row end and change both edge pixels.
+    for w in 84..93 {
+        let pixels = [for i in 0..(w*72) {
+            let color = if i%w == 0 || i%w == w-1 { draw(40,i) } else { draw(50,i/w) };
+            ((color&0xffffff)<<8)|255
+        }];
+        let source = image_from_pixels(w,72,pixels)?;
+        let encoded = raster.encode(source,"png-rgb")?;
+        test.equal(encoded[43]&7,5);
+        test.equal(image_bytes(raster.decode(encoded)?),image_bytes(source));
+    }
     // Smooth rows, noisy rows and a transition between the two.
     for rows in [0,9,48,96] {
         let pixels = [for i in 0..(97*96) {
@@ -237,6 +249,28 @@ fn test_raster_png() -> result<unit> {
     test.equal(narrow_png[43]&7,5);
     test.expect(bytes.len(narrow_png)<12000, "filter literals get proportional code weights");
     test.equal(image_bytes(raster.decode(narrow_png)?),image_bytes(narrow));
+    // Equal single channels occur by chance in a small palette. These
+    // independent residuals still compress well with literal codes.
+    let shades = [for i in 0..(171*65) {
+        let n = draw(31,i)%27;
+        ((n/9)<<24)|(((n/3)%3)<<16)|((n%3)<<8)|255
+    }];
+    let varied = image_from_pixels(171,65,shades)?;
+    let varied_png = raster.encode(varied,"png-rgb")?;
+    test.equal(varied_png[43]&7,5);
+    test.expect(bytes.len(varied_png)<12000, "low-amplitude color variation");
+    test.equal(image_bytes(raster.decode(varied_png)?),image_bytes(varied));
+    // Some recurring sequences do not align with the pixel or row above.
+    let motif = [for i in 0..(300*165) {
+        let x = i%300;
+        let y = i/300;
+        (((x+7*y)%6)<<24)|(((17*x+11*y)%2)<<16)|(((x*x+y*y)%13)<<8)|255
+    }];
+    let tiled = image_from_pixels(300,165,motif)?;
+    let repeated = raster.encode(tiled,"png-rgb")?;
+    test.equal(repeated[43]&7,3);
+    test.expect(bytes.len(repeated)<15000, "repeated multi-pixel sequences");
+    test.equal(image_bytes(raster.decode(repeated)?),image_bytes(tiled));
     // At this height the old sampling step aligned with the filter bytes.
     let noise = [for i in 0..(100*8192) { ((draw(7,i)&0xf0f0f0)<<8)|255 }];
     let noisy = image_from_pixels(100,8192,noise)?;

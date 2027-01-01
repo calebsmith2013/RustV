@@ -36,9 +36,8 @@ fn _write_rgb_png(image source) -> result<bytes> {
             let length = (width*3+1)*height;
             let rows = native.region(work,0,length);
             _filter_rows(native.view(file),rows,width,height,3);
-            let table = native.region(work,length,deflate_workspace(length,3));
             let block = native.region(file,_png_block_start(),deflate_bound(length));
-            let packed = _pixel_block(native.view(rows),block,table,width);
+            let packed = _pixel_block(native.view(rows),block,width);
             if packed!=0 { return ok(_png_assemble(width,height,3,file,rows,packed)); }
             let used = _png_filtered(width,height,3,file,work);
             if used==0 { return err("PNG compression failed"); }
@@ -51,9 +50,33 @@ fn _write_rgb_png(image source) -> result<bytes> {
 // around zero. Code the literals and runs with one dynamic DEFLATE block.
 // Leave small or noisy inputs to the general-purpose match finder.
 
-// RFC 1951 sections 3.2.2 and 3.2.7. Sample at most 8,192 pixel bytes.
+// Neighboring pixels often share a single component after enlargement.
+// Confirm a repeating pattern with eight-byte windows before selecting
+// the match finder. Ignore single-byte runs, which both encoders support.
+fn _repeating_pixels(native.View data, int stride, int pixels) -> bool {
+    if stride < 8 { return false; }
+    let mut recent = array[0;128];
+    let mut hits = 0;
+    for i in 0..2048 {
+        let pixel = ((i*pixels)/2048 + i%stride)%pixels;
+        if pixel%stride+8 > stride { continue; }
+        let at = pixel+pixel/stride+1;
+        let key = native.u64(data,at);
+        if key == (key&255)*0x0101010101010101 { continue; }
+        let folded = (key>>32) ^ (key&0xffffffff);
+        let slot = ((folded*2654435761)>>25)&127;
+        if recent[slot] == key {
+            hits += 1;
+            if hits >= 32 { return true; }
+        }
+        recent[slot] = key;
+    }
+    false
+}
+
+// RFC 1951 sections 3.2.2 and 3.2.7. Count 8,192 pixel bytes for the tree.
 // A positive weight for every symbol keeps unsampled bytes encodable.
-fn _pixel_codes(native.View data, native.Buffer output, native.Buffer words, int width) -> int {
+fn _pixel_codes(native.View data, native.Buffer output, int width) -> option<(int,array<int,286>)> {
     let size = native.length(data);
     let stride = width*3;
     let pixels = size-size/(stride+1);
@@ -78,7 +101,7 @@ fn _pixel_codes(native.View data, native.Buffer output, native.Buffer words, int
     }
     let mut near = weight[0];
     for i in 1..4 { near += weight[i]+weight[256-i]; }
-    if near*8 < samples || repeats*4>=samples { return 0; }
+    if near*8 < samples || repeats*4>=samples || _repeating_pixels(data,stride,pixels) { return none(); }
     // Account for filter literals in proportion to the pixel samples.
     let rows = size/(stride+1);
     let filters = samples/stride;
@@ -137,7 +160,7 @@ fn _pixel_codes(native.View data, native.Buffer output, native.Buffer words, int
     for i in 0..570 {
         let j = 569-i;
         let depth = parents[parents[j]]+1;
-        if depth>15 { return 0; }
+        if depth>15 { return none(); }
         parents[j] = depth;
         if j<286 { frequency[depth] += 1; }
     }
@@ -148,39 +171,44 @@ fn _pixel_codes(native.View data, native.Buffer output, native.Buffer words, int
     let mut pos = _bits(output,0,5 | (29 << 3) | (15 << 13),17);
     pos = _bits(output,pos,0,9);
     for i in 0..16 { pos = _bits(output,pos,4,3); }
+    // Index the packed code table directly for each literal or run.
+    let mut words = array[0;286];
     for i in 0..286 {
         let n = parents[i];
         pos = _bits(output,pos,_reverse_code(n,4),4);
-        native.put_u32(words,4*i,(_reverse_code(codes[n],n)<<4) | n);
+        words[i] = (_reverse_code(codes[n],n)<<4) | n;
         codes[n] += 1;
     }
     // A run uses the single distance symbol 0 with a one-bit code.
-    _bits(output,pos,_reverse_code(1,4),4)
+    some((_bits(output,pos,_reverse_code(1,4),4),words))
 }
 
 // A zero return requests the ordinary encoder. Even on early exit no
-// write can cross the output or scratch bounds.
-fn _pixel_block(native.View data, native.Buffer output, native.Buffer table, int row_width) -> int {
+// write can cross the output bounds.
+fn _pixel_block(native.View data, native.Buffer output, int row_width) -> int {
     let size = native.length(data);
-    if size < 16384 || native.capacity(table)<4*286 || native.capacity(output)<deflate_bound(size) { return 0; }
-    let words = native.region(table,0,4*286);
-    let pos = _pixel_codes(data,output,words,row_width);
-    if pos==0 { return 0; }
+    if size < 16384 || native.capacity(output)<deflate_bound(size) { return 0; }
+    let some((pos,words)) = _pixel_codes(data,output,row_width) else { return 0; };
     let mut write = pos/8;
     let mut fill = pos&7;
     let mut bits = native.u8(native.view(output),write) & ((1<<fill)-1);
+    // Previous is a sentinel until the first literal. A distance-one
+    // run needs four bytes equal to the last byte already encoded.
+    let mut previous = 256;
     let mut at = 0;
     while at < size {
         let mut span = 1;
-        let mut item = native.u32(native.view(words),4*native.u8(data,at));
+        let value = native.u8(data,at);
+        let mut item = words[value];
         let mut extra = 0;
         let mut width = 0;
-        if at>0 && size-at>=4 && native.u32(data,at)==native.u32(data,at-1) {
+        if value==previous && size-at>=4 && native.u8(data,at+1)==value &&
+           native.u8(data,at+2)==value && native.u8(data,at+3)==value {
             let end = if size-at>258 { 258 } else { size-at };
             span = 4;
-            while span<end && native.u8(data,at+span)==native.u8(data,at) { span+=1; }
+            while span<end && native.u8(data,at+span)==value { span+=1; }
             let run = _length_code(span);
-            item = native.u32(native.view(words),4*run.number);
+            item = words[run.number];
             extra = run.extra;
             width = run.width+1;
         }
@@ -196,9 +224,10 @@ fn _pixel_block(native.View data, native.Buffer output, native.Buffer table, int
             fill -= 32;
             write += 4;
         }
+        previous = value;
         at += span;
     }
-    let stop = native.u32(native.view(words),4*256);
+    let stop = words[256];
     bits = bits | ((stop>>4)<<fill);
     let tail = (fill+(stop&15)+7)/8;
     if write+tail>=deflate_bound(size) { return 0; }

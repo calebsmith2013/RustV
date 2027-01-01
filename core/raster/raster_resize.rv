@@ -142,7 +142,13 @@ fn _light_byte(f32 sample) -> int {
         let root = sqrt(x);
         -0.074312538 + 0.852548197*root + 0.284336309*sqrt(root) - 0.063628643*x
     };
-    _min(255, math.saturating_int(value*255.0 + 0.5))
+    // This finite, clipped sample has an unbiased binary32 exponent
+    // from 0 to 7 when its integer part is between 1 and 254.
+    let scaled = value*255.0 + 0.5;
+    if scaled < 1.0 { return 0; }
+    if scaled >= 255.0 { return 255; }
+    let bits = math.bits(scaled);
+    (0x800000 | (bits & 0x7fffff)) >> (150 - (bits >> 23))
 }
 
 // Enlarge an opaque picture in approximate linear light. RGB only, so
