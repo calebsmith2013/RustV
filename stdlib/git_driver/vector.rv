@@ -3,7 +3,7 @@ use rust native;
 // The vector header and its array of opaque pointers are shared with the
 // pinned client's inline operations. The client's allocator owns the array.
 use super::{Compare, Vector, primitives, rustv_git_tsort};
-use std::ffi::{c_char,c_int,c_void};
+use std::ffi::{c_int,c_void};
 use std::ptr;
 
 type Entry = *mut c_void;
@@ -11,21 +11,7 @@ type Duplicate = unsafe extern "C" fn(*mut Entry, Entry) -> c_int;
 type Remove = unsafe extern "C" fn(*const Vector, usize, Entry) -> c_int;
 type Release = unsafe extern "C" fn(Entry);
 
-#[repr(C)]
-struct Allocator {
-    unsafe extern "C" fn(usize,*const c_char,c_int) -> Entry allocate,
-    unsafe extern "C" fn(Entry,usize,*const c_char,c_int) -> Entry resize,
-    Release free,
-}
-
-unsafe extern "C" {
-    // Match git2/sys/alloc.h so a custom client allocator also receives frees.
-    static mut git__allocator: Allocator;
-    // Check the byte count and report allocation errors through the client.
-    fn git__reallocarray(Entry old, usize count, usize width) -> Entry;
-    // Preserve the allocation diagnostic on an overflowing length addition.
-    fn git_error_set_oom();
-}
+use super::{git__allocator,git__reallocarray,git_error_set_oom};
 
 // Publish neither a new base pointer nor a larger capacity on failure.
 fn reserve(&mut Vector v, usize capacity) -> c_int {

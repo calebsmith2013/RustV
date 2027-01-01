@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Object names](../../core/git/git_oid.rv) have twenty bytes in the
+bundled client. A parsed prefix clears its remaining digits. The
+shortener packs full names into a bounded trie and owns the stored bytes.
+Its [adapter](oid.rv) also supplies the client's thread-local formatter,
+empty blob and tree names and object arrays.
+
 [Newline conversion](../../core/git/git_filters.rv) respects text
 attributes, automatic binary detection and existing index content.
 The buffered filter and direct checkout count the extra bytes before

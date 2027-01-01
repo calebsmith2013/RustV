@@ -190,6 +190,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_oid.rv` implements object names for the bundled client's
+20-byte layout. An odd string prefix implicitly ends in a zero low
+nibble. Binary prefix comparison ignores that nibble. Shortening takes
+complete 40-digit names and stores its own packed copy. Duplicate IDs
+need 41 digits under the client's convention. Use `stdlib.git_build`,
+`python3 tests/sdk/git_layout.py` and `python3 tests/library/git_http.py`
+to exercise the shared rules and the linked archive.
+
 `_git_filter_ending` reads the pinned client's configuration keys in
 autocrlf, safecrlf, eol order. `git_install.rv` and the buffered filter
 share `_git_ending_size` and `_git_ending_copy`. Automatic clean preserves

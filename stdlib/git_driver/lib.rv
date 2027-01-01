@@ -523,6 +523,27 @@ mod paths {
         u32 flags,
     }
 
+    // Both vectors and object arrays return memory to the allocator
+    // that the client configured before initialization.
+    #[repr(C)]
+    struct Allocator {
+        unsafe extern "C" fn(usize,*const c_char,c_int) -> *mut c_void allocate,
+        unsafe extern "C" fn(*mut c_void,usize,*const c_char,c_int) -> *mut c_void resize,
+        unsafe extern "C" fn(*mut c_void) free,
+    }
+
+    unsafe extern "C" {
+        static mut git__allocator: Allocator;
+        // Resize a counted array with the client's checked allocator.
+        fn git__reallocarray(*mut c_void old, usize count, usize width) -> *mut c_void;
+        // Record the configured allocator's out-of-memory error.
+        fn git_error_set_oom();
+    }
+
+    mod oid {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_oid.rs"));
+    }
+
     mod vector {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_vector.rs"));
     }

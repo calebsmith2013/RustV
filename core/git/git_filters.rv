@@ -59,12 +59,6 @@ fn _git_ident_edit(_GitIdent scan, int size, bool expand) -> (int,int,int) {
     (0,0,size)
 }
 
-// Only a non-zero object identifier reaches the expansion path. The
-// client supplies twenty raw bytes, each rendered high digit first.
-fn _git_ident_hex(int digit) -> int {
-    if digit<10 { 48+digit } else { 87+digit }
-}
-
 // A buffered client expects an output even for "$Id$" on the clean
 // path. Share the edit boundaries with the streaming path and reserve
 // the entire output once, including room for the final NUL.
@@ -84,8 +78,8 @@ fn _git_ident_write(int size, bool expand, int limit, fn(int) -> int read,
         write(start+3,32);
         for i in 0..20 {
             let byte = oid(i);
-            write(start+4+i*2,_git_ident_hex(byte>>4));
-            write(start+5+i*2,_git_ident_hex(byte&15));
+            write(start+4+i*2,_git_oid_hex(byte>>4));
+            write(start+5+i*2,_git_oid_hex(byte&15));
         }
         write(start+44,32);
     }

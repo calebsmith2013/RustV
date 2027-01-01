@@ -10,9 +10,10 @@ Rust language bindings of the earlier Cargo packages are excluded.
 The build uses RustV for zlib streams, pack CRCs, HTTP response framing,
 pack deltas, rename scoring, path text, wildcards, index varints, queues,
 vector operations, stable sorting, line parsing, message cleanup,
-identity expansion, line endings and regular expressions. It skips the bundled compression,
+identity expansion, line endings, object names, abbreviations, object
+arrays and regular expressions. It skips the bundled compression,
 utf8.c, varint.c, tsort.c, pqueue.c, zstream.c, delta.c, hashsig.c, vector.c,
-parse.c, message.c, ident.c, crlf.c, wildmatch.c, llhttp and PCRE2 sources. The internal zstream header uses the RustV workspace layout.
+parse.c, message.c, ident.c, crlf.c, oid.c, oidarray.c, wildmatch.c, llhttp and PCRE2 sources. The internal zstream header uses the RustV workspace layout.
 
 Each archive below comes from a previously locked local source archive.
 The SHA-256 on the first line of each pair identifies that input and the

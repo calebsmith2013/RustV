@@ -255,7 +255,7 @@ PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 TDS_CLIENT = ("db_client", "tds_rpc", "tds_rows", "tds_session", "tds_login", "tds_values")
 COMPANIONS = {
     **TARGET_SOURCES,
-    "stdlib.git_build": ("utf8_decode", "git_delta", "git_runs", "git_filters", *TARGET_SOURCES["stdlib.git_build"]),
+    "stdlib.git_build": ("utf8_decode", "git_delta", "git_runs", "git_filters", "git_oid", *TARGET_SOURCES["stdlib.git_build"]),
     "stdlib.cert_policy": ("civil_calendar", *TARGET_SOURCES["stdlib.cert_policy"]),
     # Byte search is already measured in the SDK. Include its masks
     # in this fixture without classifying them as target-only helpers.

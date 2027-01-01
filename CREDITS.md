@@ -59,7 +59,8 @@ of another. Check the lockfile and notices for the build you distribute.
   counted line parser and commit message cleanup follow the behavior
   of libgit2's parse.c and message.c. We checked the identity filter
   against its ident.c implementation, including the final four-byte marker. Line
-  conversion follows crlf.c and the byte classification in str.c.
+  conversion follows crlf.c and the byte classification in str.c. The object-name and
+  abbreviation rules follow oid.c, oid.h and oidarray.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

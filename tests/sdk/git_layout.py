@@ -24,6 +24,7 @@ def assertions(source):
         if line.startswith("assert!("):
             body = line.removeprefix("assert!(").removesuffix(");")
             body = re.sub(r"\bFilter\b", "git_filter", body)
+            body = re.sub(r"\bOidArray\b", "git_oidarray", body)
             body = re.sub(r"\bIndexEntry\b", "git_index_entry", body)
             body = body.replace("DiffFile", "git_diff_file").replace("DiffDelta", "git_diff_delta")
             body = re.sub(r"size_of::<(\w+)>\(\)", r"sizeof(\1)", body)
@@ -49,6 +50,7 @@ def main():
         parser.error(f"missing {include / 'git2.h'}")
     source = (ROOT / "stdlib/modules/git/git_system.rv").read_text(encoding="utf-8")
     source += (ROOT / "stdlib/git_driver/filters.rv").read_text(encoding="utf-8")
+    source += (ROOT / "stdlib/git_driver/oid.rv").read_text(encoding="utf-8")
     checks = list(assertions(source))
     if len(checks) < 60:
         raise ValueError("expected the Git adapter's constants and layout assertions")

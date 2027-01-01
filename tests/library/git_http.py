@@ -298,6 +298,74 @@ unsafe fn check_ident(repo: *mut git_repository) {
     }
 }
 
+#[repr(C)]
+struct ObjectList { ids: *mut [u8;20], count: usize }
+#[repr(C)]
+struct ObjectStorage { ids: *mut [u8;20], count: usize, capacity: usize }
+extern "C" {
+    static rustv_git_oid__empty_tree_sha1: [u8;20];
+    static rustv_git_oid__empty_blob_sha1: [u8;20];
+    fn rustv_git_oid_fromstrn(out: *mut [u8;20], value: *const u8, count: usize) -> c_int;
+    fn rustv_git_oid_nfmt(out: *mut u8, size: usize, oid: *const [u8;20]) -> c_int;
+    fn rustv_git_oid_pathfmt(out: *mut u8, oid: *const [u8;20]) -> c_int;
+    fn rustv_git_oid_tostr_s(oid: *const [u8;20]) -> *mut c_char;
+    fn rustv_git_oid_ncmp(a: *const [u8;20], b: *const [u8;20], n: usize) -> c_int;
+    fn rustv_git_oid_shorten_new(min: usize) -> *mut c_void;
+    fn rustv_git_oid_shorten_add(set: *mut c_void, name: *const u8) -> c_int;
+    fn rustv_git_oid_shorten_free(set: *mut c_void);
+    fn rustv_git_oidarray__add(array: *mut ObjectStorage, id: *const [u8;20]) -> c_int;
+    fn rustv_git_oidarray__remove(array: *mut ObjectStorage, id: *const [u8;20]) -> bool;
+    fn rustv_git_oidarray__from_array(out: *mut ObjectList, array: *const ObjectStorage);
+    fn rustv_git_oidarray__reverse(out: *mut ObjectList);
+    fn rustv_git_oidarray_dispose(out: *mut ObjectList);
+}
+
+unsafe fn check_objects() {
+    let tree=b"4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let empty=b"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+    let mut id=[0xff;20];
+    assert_eq!(rustv_git_oid_fromstrn(&mut id,tree.as_ptr(),3),0);
+    assert_eq!(&id[..3],&[0x4b,0x80,0]);
+    assert_eq!(rustv_git_oid_ncmp(&id,&rustv_git_oid__empty_tree_sha1,3),0);
+    assert_eq!(rustv_git_oid_ncmp(&id,&rustv_git_oid__empty_tree_sha1,4),1);
+    let mut out=[0xff;44];
+    assert_eq!(rustv_git_oid_nfmt(out.as_mut_ptr(),43,&rustv_git_oid__empty_tree_sha1),0);
+    assert_eq!(&out[..40],tree);
+    assert_eq!(&out[40..],&[0,0,0,255]);
+    assert_eq!(rustv_git_oid_pathfmt(out.as_mut_ptr(),&rustv_git_oid__empty_blob_sha1),0);
+    assert_eq!(&out[..3],b"e6/");
+    assert_eq!(&out[3..41],&empty[2..]);
+    let local=rustv_git_oid_tostr_s(&rustv_git_oid__empty_tree_sha1);
+    std::thread::spawn(move || {
+        let ptr=rustv_git_oid_tostr_s(&rustv_git_oid__empty_blob_sha1);
+        assert_eq!(CStr::from_ptr(ptr).to_bytes(),empty);
+    }).join().unwrap();
+    assert_eq!(CStr::from_ptr(local).to_bytes(),tree);
+    let set=rustv_git_oid_shorten_new(4);
+    assert!(!set.is_null());
+    let mut key=*tree;
+    assert_eq!(rustv_git_oid_shorten_add(set,key.as_ptr()),4);
+    key[38]=b'f';
+    assert_eq!(rustv_git_oid_shorten_add(set,key.as_ptr()),39);
+    assert_eq!(rustv_git_oid_shorten_add(set,tree.as_ptr()),41);
+    rustv_git_oid_shorten_free(set);
+    let mut array: ObjectStorage=std::mem::zeroed();
+    for first in 0..25 {
+        id[0]=first;
+        assert_eq!(rustv_git_oidarray__add(&mut array,&id),0);
+        assert_eq!(rustv_git_oidarray__add(&mut array,&id),0);
+    }
+    assert_eq!(array.count,25);
+    assert!(rustv_git_oidarray__remove(&mut array,&id));
+    assert!(!rustv_git_oidarray__remove(&mut array,&id));
+    let mut list: ObjectList=std::mem::zeroed();
+    rustv_git_oidarray__from_array(&mut list,&array);
+    rustv_git_oidarray__reverse(&mut list);
+    assert_eq!(list.count,24);
+    assert_eq!((*list.ids)[0],23);
+    rustv_git_oidarray_dispose(&mut list);
+}
+
 unsafe fn check_lines() {
     let input=b"From \t0x1F\r\n0123456789abcdef0123456789ABCDEF01234567\0\n9223372036854775808";
     let mut c: Cursor=std::mem::zeroed();
@@ -534,6 +602,7 @@ fn main() {
         check_queues();
         check_vectors();
         check_lines();
+        check_objects();
         check_zstream();
         check_delta();
         check_similarity(&args[1]);
@@ -635,4 +704,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

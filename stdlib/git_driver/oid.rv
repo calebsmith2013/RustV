@@ -1,0 +1,355 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The pinned client uses the twenty-byte object layout throughout.
+// Only the C adapters borrow pointers and manage the client's allocator.
+use super::{git__allocator,git__reallocarray,git_error_set_oom,primitives};
+use std::cell::UnsafeCell;
+use std::ffi::{c_char,c_int,CStr};
+use std::mem::{offset_of,size_of};
+use std::ptr;
+
+pub type Oid = [u8;20];
+
+#[no_mangle]
+pub static rustv_git_oid__empty_blob_sha1: Oid = [
+    0xe6,0x9d,0xe2,0x9b,0xb2,0xd1,0xd6,0x43,0x4b,0x8b,
+    0x29,0xae,0x77,0x5a,0xd8,0xc2,0xe4,0x8c,0x53,0x91
+];
+
+#[no_mangle]
+pub static rustv_git_oid__empty_tree_sha1: Oid = [
+    0x4b,0x82,0x5d,0xc6,0x42,0xcb,0x6e,0xb9,0xa0,0x60,
+    0xe5,0x4b,0xf8,0xd6,0x92,0x88,0xfb,0xee,0x49,0x04
+];
+
+unsafe extern "C" {
+    // Object format and shortener failures use the invalid input class.
+    fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+}
+
+// Keep the client diagnostic stable across all entry points.
+fn invalid(u64 code) -> c_int {
+    let message=match code {
+        1 => b"unable to parse OID - unknown type\0".as_ptr(),
+        2 => b"unable to parse OID - too short\0".as_ptr(),
+        3 => b"unable to parse OID - too long\0".as_ptr(),
+        4 => b"unable to parse OID - contains invalid characters\0".as_ptr(),
+        5 => b"unable to shorten OID - invalid hex value\0".as_ptr(),
+        _ => b"unable to shorten OID - OID set full\0".as_ptr(),
+    };
+    unsafe { git_error_set_str(3,message.cast()); }
+    -1
+}
+
+// Parse a counted prefix. A bad digit leaves earlier bytes decoded.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid__fromstrn(*mut Oid out, *const u8 src, usize n, c_int kind) -> c_int {
+    if out.is_null() || src.is_null() { return -1; }
+    let issue=primitives::rv__git_oid_parse(kind as u64,n as u64,
+        |i| unsafe { *src.add(i as usize) as u64 },
+        |i,value| unsafe { *out.cast::<u8>().add(i as usize)=value as u8 });
+    if issue==0 { 0 } else { invalid(issue) }
+}
+
+// A terminated prefix may have an odd number of digits.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid__fromstrp(*mut Oid out, *const u8 src, c_int kind) -> c_int {
+    if src.is_null() { return -1; }
+    let n=unsafe { CStr::from_ptr(src.cast()) }.to_bytes().len();
+    unsafe { rustv_git_oid__fromstrn(out,src,n,kind) }
+}
+
+// Read the full width without looking for a terminator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid__fromstr(*mut Oid out, *const u8 src, c_int kind) -> c_int {
+    unsafe { rustv_git_oid__fromstrn(out,src,40,kind) }
+}
+
+// Public counted prefixes use the client's default object layout.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_fromstrn(*mut Oid out, *const u8 src, usize n) -> c_int {
+    unsafe { rustv_git_oid__fromstrn(out,src,n,1) }
+}
+
+// Parse up to a terminating NUL using the default layout.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_fromstrp(*mut Oid out, *const u8 src) -> c_int {
+    unsafe { rustv_git_oid__fromstrp(out,src,1) }
+}
+
+// Read one full default object name.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_fromstr(*mut Oid out, *const u8 src) -> c_int {
+    unsafe { rustv_git_oid__fromstr(out,src,1) }
+}
+
+// The caller of nfmt owns exactly n bytes. A missing object zeroes them.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_nfmt(*mut u8 out, usize n, *const Oid oid) -> c_int {
+    if n>isize::MAX as usize || (n>0 && out.is_null()) { return -1; }
+    primitives::rv__git_oid_format(n as u64,false,!oid.is_null(),
+        |i| unsafe { *oid.cast::<u8>().add(i as usize) as u64 },
+        |i,c| unsafe { *out.add(i as usize)=c as u8 });
+    0
+}
+
+// Write exactly forty digits without a terminator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_fmt(*mut u8 out, *const Oid oid) -> c_int {
+    unsafe { rustv_git_oid_nfmt(out,40,oid) }
+}
+
+// Insert the loose-object directory separator after two digits.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_pathfmt(*mut u8 out, *const Oid oid) -> c_int {
+    if out.is_null() || oid.is_null() { return -1; }
+    primitives::rv__git_oid_format(41,true,true,
+        |i| unsafe { *oid.cast::<u8>().add(i as usize) as u64 },
+        |i,c| unsafe { *out.add(i as usize)=c as u8 });
+    0
+}
+
+// Shared strings are thread-local and need no registry or heap allocation.
+std::thread_local! {
+    static DISPLAY: UnsafeCell<[u8;41]> = const { UnsafeCell::new([0;41]) };
+}
+
+// Thread-local storage becomes available on first use.
+#[no_mangle]
+pub extern "C" fn rustv_git_oid_global_init() -> c_int { 0 }
+
+// Reuse the calling thread's buffer until its next conversion.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_tostr_s(*const Oid oid) -> *mut u8 {
+    DISPLAY.with(|slot| {
+        let raw=slot.get().cast::<u8>();
+        unsafe { rustv_git_oid_nfmt(raw,41,oid); }
+        raw
+    })
+}
+
+// Return a terminated name owned by the client's allocator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_allocfmt(*const Oid oid) -> *mut u8 {
+    let out=unsafe { (git__allocator.allocate)(41,b"oid.rv\0".as_ptr().cast(),line!() as c_int) }.cast::<u8>();
+    if !out.is_null() { unsafe { rustv_git_oid_nfmt(out,41,oid); } }
+    out
+}
+
+// Reserve the last available byte for the terminator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_tostr(*mut u8 out, usize n, *const Oid oid) -> *mut u8 {
+    if out.is_null() || n==0 { return b"\0".as_ptr().cast_mut(); }
+    let count=if oid.is_null() { 0 } else { (n-1).min(40) };
+    unsafe {
+        rustv_git_oid_nfmt(out,count,oid);
+        *out.add(count)=0;
+    }
+    out
+}
+
+// Only the twenty-byte layout is enabled in the bundled client.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid__fromraw(*mut Oid out, *const u8 src, c_int kind) -> c_int {
+    if kind!=1 { return invalid(1); }
+    if out.is_null() || src.is_null() { return -1; }
+    unsafe { ptr::copy(src,out.cast(),20); }
+    0
+}
+
+// Copy one default binary name from a byte buffer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_fromraw(*mut Oid out, *const u8 src) -> c_int {
+    unsafe { rustv_git_oid__fromraw(out,src,1) }
+}
+
+// Copy the complete object representation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_cpy(*mut Oid out, *const Oid src) -> c_int {
+    unsafe { rustv_git_oid__fromraw(out,src.cast(),1) }
+}
+
+// ncmp reports equality as zero and any mismatch as one.
+fn compare(*const Oid a, *const Oid b, usize n) -> c_int {
+    primitives::rv__git_oid_compare(n as u64,
+        |i| unsafe { *a.cast::<u8>().add(i as usize) as u64 },
+        |i| unsafe { *b.cast::<u8>().add(i as usize) as u64 })
+}
+
+// Use the sign of the first differing byte for object ordering.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_cmp(*const Oid a, *const Oid b) -> c_int {
+    compare(a,b,40)
+}
+
+// Compare a digit prefix with the client's zero-or-one result.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_ncmp(*const Oid a, *const Oid b, usize n) -> c_int {
+    c_int::from(compare(a,b,n)!=0)
+}
+
+// Object equality requires all twenty bytes to match.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_equal(*const Oid a, *const Oid b) -> c_int {
+    c_int::from(compare(a,b,40)==0)
+}
+
+// Compare the decoded digits until a mismatch or a terminator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_strcmp(*const Oid oid, *const u8 value) -> c_int {
+    if value.is_null() || oid.is_null() { return -1; }
+    primitives::rv__git_oid_string(
+        |i| unsafe { *oid.cast::<u8>().add(i as usize) as u64 },
+        |i| unsafe { *value.add(i as usize) as u64 })
+}
+
+// The string predicate reports success as zero.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_streq(*const Oid oid, *const u8 value) -> c_int {
+    if unsafe { rustv_git_oid_strcmp(oid,value) }==0 { 0 } else { -1 }
+}
+
+// An all-zero name represents an absent object.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_is_zero(*const Oid oid) -> c_int {
+    c_int::from(compare(oid,&[0;20],40)==0)
+}
+
+// Keep the older spelling used by bundled callers.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_iszero(*const Oid oid) -> c_int {
+    unsafe { rustv_git_oid_is_zero(oid) }
+}
+
+// Keep a single owner for the packed trie while RustV inserts an ID.
+pub struct Shortener { Option<primitives::rv__GitShort> index }
+
+// Allocate the handle with the client's allocator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_shorten_new(usize minimum) -> *mut Shortener {
+    if minimum>c_int::MAX as usize { return ptr::null_mut(); }
+    let raw=unsafe { (git__allocator.allocate)(size_of::<Shortener>(),b"oid.rv\0".as_ptr().cast(),line!() as c_int) }.cast::<Shortener>();
+    if !raw.is_null() {
+        let index=Some(primitives::rv__git_short_start(minimum as u64));
+        unsafe { raw.write(Shortener { index }); }
+    }
+    raw
+}
+
+// Taking ownership of the packed cells avoids copying the trie on every insertion.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_shorten_add(*mut Shortener raw, *const u8 name) -> c_int {
+    let Some(short)=(unsafe { raw.as_mut() }) else { return -1; };
+    let Some(index)=short.index.as_ref() else { return -1; };
+    if index.p_full { return invalid(6); }
+    if name.is_null() { return index.p_minimum as c_int; }
+    let Some(key)=primitives::rv__git_short_key(|i| unsafe { *name.add(i as usize) as u64 }) else { return invalid(5); };
+    let Some(old)=short.index.take() else { return -1; };
+    let updated=short.index.insert(primitives::rv__git_short_insert(old.p_minimum,old.p_cells,key));
+    if updated.p_full { invalid(6) } else { updated.p_minimum as c_int }
+}
+
+// Drop owned cells before returning the handle to the client.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oid_shorten_free(*mut Shortener raw) {
+    if !raw.is_null() { unsafe { ptr::drop_in_place(raw); (git__allocator.free)(raw.cast()); } }
+}
+
+// Conversion between public arrays and the client's internal array
+// transfers the same storage. A public array carries no spare capacity.
+#[repr(C)]
+pub struct OidArray { *mut Oid ids, usize count }
+
+#[repr(C)]
+pub struct OidStorage { *mut Oid ids, usize count, usize capacity }
+
+#[cfg(target_pointer_width="64")]
+const _: () = {
+    assert!(size_of::<OidArray>() == 16);
+    assert!(offset_of!(OidArray, count) == 8);
+};
+
+// The public array owns its allocation after a transfer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oidarray_dispose(*mut OidArray raw) {
+    if let Some(array)=unsafe { raw.as_ref() } { unsafe { (git__allocator.free)(array.ids.cast()); } }
+}
+
+// Preserve the legacy release entry point.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oidarray_free(*mut OidArray raw) {
+    unsafe { rustv_git_oidarray_dispose(raw); }
+}
+
+// Transfer storage to a public view without copying names.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oidarray__from_array(*mut OidArray out, *const OidStorage raw) {
+    let Some(array)=(unsafe { raw.as_ref() }) else { return; };
+    if !out.is_null() { unsafe { out.write(OidArray { ids: array.ids, count: array.count }); } }
+}
+
+// A public view only guarantees space for its current count.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oidarray__to_array(*mut OidStorage out, *const OidArray raw) {
+    let Some(array)=(unsafe { raw.as_ref() }) else { return; };
+    if !out.is_null() {
+        unsafe { out.write(OidStorage { ids: array.ids, count: array.count, capacity: array.count }); }
+    }
+}
+
+// Swap whole object names in the caller's storage.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oidarray__reverse(*mut OidArray raw) {
+    let Some(array)=(unsafe { raw.as_mut() }) else { return; };
+    primitives::rv__git_vector_reverse(array.count as u64,|i,j| unsafe {
+        ptr::swap(array.ids.add(i as usize),array.ids.add(j as usize));
+    });
+}
+
+// Reuse the same first-match search for insertion and removal.
+fn locate(&OidStorage array, *const Oid key) -> Option<usize> {
+    let (found,at)=primitives::rv__git_vector_find(array.count as u64,false,
+        |i| compare(unsafe { array.ids.add(i as usize) },key,40));
+    found.then_some(at as usize)
+}
+
+// The client clears and frees its internal array on a failed growth.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oidarray__add(*mut OidStorage raw, *const Oid id) -> c_int {
+    let Some(array)=(unsafe { raw.as_mut() }) else { return -1; };
+    if id.is_null() || array.count>array.capacity || (array.capacity!=0 && array.ids.is_null()) { return -1; }
+    if locate(array,id).is_some() { return 0; }
+    let value=unsafe { *id };
+    if array.count==array.capacity {
+        let capacity=primitives::rv__git_oid_capacity(array.count as u64,array.capacity as u64,usize::MAX as u64);
+        let slots=match capacity {
+            Some(n) => unsafe { git__reallocarray(array.ids.cast(),n as usize,size_of::<Oid>()) }.cast::<Oid>(),
+            None => { unsafe { git_error_set_oom(); } ptr::null_mut() }
+        };
+        if slots.is_null() {
+            unsafe { (git__allocator.free)(array.ids.cast()); }
+            array.ids=ptr::null_mut();
+            array.count=0;
+            array.capacity=0;
+            return -1;
+        }
+        array.ids=slots;
+        array.capacity=capacity.unwrap_or_default() as usize;
+    }
+    unsafe { array.ids.add(array.count).write(value); }
+    array.count+=1;
+    0
+}
+
+// Close the first matching gap without changing capacity.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_oidarray__remove(*mut OidStorage raw, *const Oid id) -> bool {
+    let Some(array)=(unsafe { raw.as_mut() }) else { return false; };
+    if id.is_null() || array.ids.is_null() || array.count>array.capacity { return false; }
+    let Some(at)=locate(array,id) else { return false; };
+    array.count-=1;
+    if at<array.count {
+        unsafe { ptr::copy(array.ids.add(at+1),array.ids.add(at),array.count-at); }
+    }
+    true
+}
