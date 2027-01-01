@@ -982,6 +982,51 @@ fn library(backend: &mut Command, name: &str, file: &Path) -> Result<()> {
     Ok(())
 }
 
+// Only the filesystem operands stay native. A bad directory entry stops
+// the same search as a missing archive and leaves later inputs untouched.
+#[cfg(rv_scanner)]
+pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()> {
+    use super::scanner::{rv_lantern_link, rv_LanternArea as Area, rv_LanternStep as Step};
+
+    let visual = super::lantern_target(sdk, "lantern-engine");
+    let deps = sdk.join("stdlib-deps");
+    let root = |area| match area {
+        Area::v_Engine => visual.as_path(),
+        Area::v_Kit => sdk,
+        Area::v_Packages => deps.as_path(),
+    };
+    let mut entries = None;
+    rv_lantern_link(cfg!(portable_sdk), tests, visual.join("liblantern_engine.rlib").is_file(),
+        || fs::read_to_string(visual.join("REVISION"))
+            .map_err(|e| format!("missing LanternEngine revision: {e}")),
+        || {
+            let directory = match &mut entries {
+                Some(directory) => directory,
+                slot => slot.insert(fs::read_dir(&visual).map_err(|e| e.to_string())?),
+            };
+            for entry in directory {
+                if let Ok(name) = entry.map_err(|e| e.to_string())?.file_name().into_string() {
+                    return Ok(Some(name));
+                }
+            }
+            Ok(None)
+        },
+        || sdk.join("standalone.modules").is_file(),
+        || fs::read_to_string(sdk.join("packages/host-libraries.txt"))
+            .map_err(|e| format!("missing native host library manifest: {e}")),
+        |step| {
+            match step {
+                Step::v_Flag(arg) => { backend.arg(arg); }
+                Step::v_Variable(key, value) => { backend.env(key, value); }
+                Step::v_Search(area) => { backend.arg("-L").arg(root(area)); }
+                Step::v_Library(area, name, file) => library(backend, &name, &root(area).join(file))?,
+            }
+            Ok(())
+        })
+}
+
+// Independent seed for the RustV host linker in compiler/targets.rv.
+#[cfg(not(rv_scanner))]
 pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()> {
     let visual = super::lantern_target(sdk, "lantern-engine");
     let engine = visual.join("liblantern_engine.rlib");
@@ -1036,7 +1081,7 @@ pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()>
     Ok(())
 }
 
-#[cfg(rv_scanner)]
+#[cfg(all(test, rv_scanner))]
 fn host_libraries(libraries: &str) -> Result<Vec<(String, String)>> {
     super::scanner::rv_host_libraries(libraries.to_owned()).map(|rows| rows.into_vec())
 }
@@ -1065,11 +1110,6 @@ fn host_libraries(libraries: &str) -> Result<Vec<(String, String)>> {
     Ok(files)
 }
 
-#[cfg(rv_scanner)]
-fn valid_library(file: &str, name: &str) -> bool {
-    super::scanner::rv_native_artifact(file.to_owned(), name.to_owned())
-}
-
 #[cfg(not(rv_scanner))]
 fn valid_library(file: &str, name: &str) -> bool {
     file.strip_prefix(&format!("lib{name}-"))
@@ -1080,6 +1120,54 @@ fn valid_library(file: &str, name: &str) -> bool {
 #[cfg(test)]
 mod host_tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_link_keeps_paths_and_profile_boundaries() {
+        let scratch = crate::launch::Work::new(&std::env::temp_dir()).unwrap();
+        let kit = scratch.0.join("named kit");
+        #[cfg(unix)]
+        let kit = {
+            use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+            kit.join(OsString::from_vec(vec![b'a', 255]))
+        };
+        let engine = super::super::lantern_target(&kit, "lantern-engine");
+        fs::create_dir_all(&engine).unwrap();
+        let run = || {
+            let mut backend = Command::new("rustc");
+            link(&mut backend, &kit, true)?;
+            Ok::<_,String>(backend)
+        };
+        assert!(run().unwrap_err().contains("requires the Lantern SDK"));
+        fs::write(engine.join("liblantern_engine.rlib"), []).unwrap();
+        fs::write(engine.join("REVISION"), "1234\n").unwrap();
+        assert_eq!(run().unwrap_err(), "invalid LanternEngine revision");
+        let id = "0123456789ABCDEF0123456789abcdef01234567";
+        fs::write(engine.join("REVISION"), format!(" {id}\r\n")).unwrap();
+        fs::write(engine.join("libsdl3_sys-1.rlib.old"), []).unwrap();
+        assert_eq!(run().unwrap_err(), "missing LanternEngine library sdl3_sys");
+        fs::write(engine.join("libsdl3_sys-1.rlib"), []).unwrap();
+        let extra = engine.join("libsdl3_sys-AA.rlib");
+        fs::write(&extra, []).unwrap();
+        assert_eq!(run().unwrap_err(), "ambiguous LanternEngine library sdl3_sys");
+        fs::remove_file(extra).unwrap();
+        if !cfg!(portable_sdk) {
+            assert!(run().unwrap_err().ends_with("librustv_std.rlib"));
+            fs::write(kit.join("librustv_std.rlib"), []).unwrap();
+            fs::write(kit.join("librustv_modules.rlib"), []).unwrap();
+            assert!(run().unwrap_err().contains("missing native host library manifest"));
+            fs::write(kit.join("standalone.modules"), []).unwrap();
+        }
+        let backend = run().unwrap();
+        let args: Vec<_> = backend.get_args().collect();
+        assert_eq!(args[2], "--test");
+        assert_eq!(args[6], engine.as_os_str());
+        assert_eq!(args.iter().filter(|&&arg| arg == "--extern").count(), if cfg!(portable_sdk) { 2 } else { 4 });
+        let mut sdl = std::ffi::OsString::from("sdl3_sys=");
+        sdl.push(engine.join("libsdl3_sys-1.rlib"));
+        assert_eq!(args[10], sdl);
+        assert!(backend.get_envs().any(|(key,value)| key == "RUSTV_LANTERN_REVISION" && value == Some(id.as_ref())));
+    }
 
     #[test]
     fn record_profiles_are_explicit_and_complete() {

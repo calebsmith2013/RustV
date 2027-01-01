@@ -751,3 +751,75 @@ fn test_compiler_embedded_build() -> result<unit> {
         ok(())
     })
 }
+
+fn test_lantern_binding() -> result<unit> {
+    test.equal(lantern_binding(|| ok(none())),err("missing LanternEngine library sdl3_sys"));
+    test.equal(lantern_binding(|| err("directory")),err("directory"));
+    let mut reads = 0;
+    test.equal(lantern_binding(|| {
+        reads+=1;
+        if reads>2 { return err("late"); }
+        ok(some("libsdl3_sys-"+int_text(reads)+".rlib"))
+    }),err("ambiguous LanternEngine library sdl3_sys"));
+    test.equal(reads,2);
+    trials(|n| {
+        let name = "libsdl3_sys-0AB"+int_text(n)+".rlib";
+        let files = ["libsdl3_sys.rlib",name+".old","./"+name,name,"liburl-a.rlib"];
+        let mut i = 0;
+        let found = lantern_binding(|| {
+            if i==list_len(files) { return ok(none()); }
+            i+=1;
+            ok(some(files[i-1]))
+        });
+        test.equal(found,ok(name));
+        test.equal(i,5);
+        ok(())
+    })
+}
+
+fn test_lantern_link() -> result<unit> {
+    let id = "0123456789aBcDeF0123456789aBcDeF01234567";
+    let absent = "a native game host requires the Lantern SDK. Check rustv1 --lantern and rustv1 --sdl";
+    test.equal(lantern_link(false,false,false,|| err("revision"),|| err("read"),|| false,
+                            || err("packages"),|step| err("send")),err(absent));
+    for bad in ["",id+"0","g123456789aBcDeF0123456789aBcDeF01234567"] {
+        test.equal(lantern_link(false,false,true,|| ok(bad),|| err("read"),|| false,
+                                || err("packages"),|step| err("send")),err("invalid LanternEngine revision"));
+    }
+    test.equal(lantern_link(false,true,true,|| ok(id),|| err("read"),|| false,
+                            || err("packages"),|step| err("send")),err("send"));
+    trials(|n| {
+        let portable = n%3==0;
+        let command = n%3==1;
+        let tests = n%2==0;
+        let binding = "libsdl3_sys-"+int_text(n)+".rlib";
+        let url = "liburl-"+int_text(n)+".rlib";
+        let mut expected = [LanternStep::Flag("--cfg"),LanternStep::Flag("rustv_lantern_revision=\""+id+"\""),
+                            LanternStep::Variable("RUSTV_LANTERN_REVISION",id)];
+        if tests { push(expected,LanternStep::Flag("--test")); }
+        push(expected,LanternStep::Flag("--cfg"));
+        push(expected,LanternStep::Flag("rustv_host"));
+        push(expected,LanternStep::Search(LanternArea::Engine));
+        push(expected,LanternStep::Library(LanternArea::Engine,"lantern_engine","liblantern_engine.rlib"));
+        push(expected,LanternStep::Library(LanternArea::Engine,"sdl3_sys",binding));
+        if !portable {
+            push(expected,LanternStep::Search(LanternArea::Kit));
+            push(expected,LanternStep::Search(LanternArea::Packages));
+            push(expected,LanternStep::Library(LanternArea::Kit,"rustv_std","librustv_std.rlib"));
+            push(expected,LanternStep::Library(LanternArea::Kit,"rustv_modules","librustv_modules.rlib"));
+            if !command { push(expected,LanternStep::Library(LanternArea::Packages,"url",url)); }
+        }
+        let mut actual = list<LanternStep>();
+        let mut fetched = false;
+        lantern_link(portable,tests,true,|| ok(" \t"+id+"\r\n"),|| {
+            if fetched { return ok(none()); }
+            fetched=true;
+            ok(some(binding))
+        },|| command,|| {
+            if portable || command { return err("unexpected manifest"); }
+            ok("records direct\nurl "+url+"\n")
+        },|step| { push(actual,step); ok(()) })?;
+        test.equal(actual,expected);
+        ok(())
+    })
+}

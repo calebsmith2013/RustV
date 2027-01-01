@@ -290,6 +290,8 @@ Input	compiler.dispatch	test_capability_queries	compiler.capability_issue compil
 Input	compiler.dispatch	test_command_capabilities	compiler.command_access compiler.target_problem	Check provider-dependent calls, missing modules, engine and package availability against the command SDK
 Integrity	compiler.dispatch	test_compiler_embedded_build	compiler.embedded_build	Build embedded modules once in registry passes and stop at the first failed import
 Integrity	compiler.dispatch	test_compiler_embedded_imports	compiler.embedded_imports	Resolve overlapping imports and cycles once per reachable module.
+Integrity	compiler.dispatch	test_lantern_binding	compiler.lantern_binding	Select one exact SDL archive and stop at the first duplicate or read error.
+Integrity	compiler.dispatch	test_lantern_link	compiler.lantern_link	Check ordered engine flags, SDK roots and host libraries for each kit.
 Integrity	compiler.dispatch	test_native_host_libraries	compiler.native_artifact compiler.host_libraries	Validate complete artifact names and each explicit native record profile before linking
 Input	stdlib.bytes	test_mutated_utf8	bytes.utf8_prefix bytes.utf8_range bytes.valid_utf8 bytes.plain_utf8 bytes.utf8_lossy	Check scalar boundaries, invalid prefixes and the exact number of replacements after byte mutations
 Integrity	stdlib.initrd	test_initrd_roundtrip	initrd.file initrd.build initrd.parse initrd.stat initrd.read_range	Compute archive alignment from header, path and data sizes and reassemble the file at a random split

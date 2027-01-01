@@ -319,10 +319,13 @@ That path runs the client and reference examples against its installed
 component. Its source was compiled under `build/portable-generated/<host>`
 by `tools/build_http_component.py` and needs no local stage artifacts.
 
-The separate full-SDK Lantern host manifest lists `serde`, `serde_json`
-and `url`. `bootstrap/synchronous.rs` also links `rustv_std` and
-`rustv_modules` from the same SDK. Never inject those libraries into
-the smaller portable game component. Run `python3 tests/sdk/lantern_host.py build`.
+`lantern_link` in `compiler/targets.rv` selects the exact SDL library and
+orders host arguments. `bootstrap/synchronous.rs` keeps the native paths
+and an independent seed. Portable games stop after the engine and SDL.
+Command and full kits also link `rustv_std` and `rustv_modules`. Only the
+full SDK reads the manifest for `url` and, unless marked `records direct`,
+`serde` and `serde_json`. Check `compiler.dispatch` and run
+`python3 tests/sdk/lantern_host.py build` with an installed engine.
 
 ## Portable archives
 
