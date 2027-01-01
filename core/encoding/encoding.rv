@@ -42,22 +42,23 @@ fn hex_int(int value) -> text {
     out
 }
 
-// Decode pairs of case-insensitive hexadecimal digits.
+// Decode pairs of case-insensitive hexadecimal digits directly into bytes.
 fn unhex(text value) -> result<bytes> {
     let size = utf8.byte_len(value);
     if size % 2 != 0 { return err("hex value had odd length"); }
-    let mut out = list<int>();
-    let mut byte = 0;
-    for i in 0..size {
-        let c = text_byte_at(value, i);
-        let digit = if c >= 48 && c <= 57 { c - 48 }
-            else if c >= 65 && c <= 70 { c - 55 }
-            else if c >= 97 && c <= 102 { c - 87 }
-            else { return err("invalid hex digit"); };
-        if (i & 1) == 0 { byte = digit << 4; }
-        else { push(out, byte | digit); }
+    // Index by raw UTF-8 byte. 0-9, A-F and a-f map to nibbles, all other bytes to 255.
+    let table = hex"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff00010203040506070809ffffffffffffff0a0b0c0d0e0fffffffffffffffffffffffffffffffffffffffffffffffffffff0a0b0c0d0e0fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+    let mut out = buf.zeroed(size / 2);
+    for i in 0..(size / 2) {
+        let start = i * 2;
+        let first = text_byte_at(value, start);
+        let second = text_byte_at(value, start + 1);
+        let high = byte_at(table, first);
+        let low = byte_at(table, second);
+        if (high | low) >= 16 { return err("invalid hex digit"); }
+        out[i] = (high << 4) | low;
     }
-    ok(option_unwrap_or(buf.from_octets(out), b""))
+    ok(out)
 }
 
 // RFC 4648 standard alphabet, padded to a complete group of four.
@@ -85,34 +86,59 @@ fn base64(bytes bytes) -> text {
     out
 }
 
-// Decode one Base64 alphabet character or return the sentinel 64.
-fn _base64_value(int c) -> int {
-    if c >= 65 && c <= 90 { return c - 65; }
-    if c >= 97 && c <= 122 { return c - 71; }
-    if c >= 48 && c <= 57 { return c + 4; }
-    if c == 43 { return 62; }
-    if c == 47 { return 63; }
-    64
-}
-
 // Preserve byte positions even for non-ASCII input. Only the final group
 // may be padded, and its unused low bits must all be zero.
 fn decode64(text text) -> result<bytes> {
     let size = utf8.byte_len(text);
     if size == 0 { return ok(b""); }
+    // Map A-Z, a-z, 0-9, + and / to 0..63 in order. All other bytes
+    // including padding and UTF-8 continuation bytes map to 64.
+    let table = hex"404040404040404040404040404040404040404040404040404040404040404040404040404040404040403e4040403f3435363738393a3b3c3d40404040404040000102030405060708090a0b0c0d0e0f101112131415161718194040404040401a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323340404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040";
     // An invalid trailing byte in a one-symbol group takes precedence.
     if size % 4 == 1 {
         let last = size - 1;
         let c = text_byte_at(text, last);
-        if c != 61 && _base64_value(c) == 64 {
+        if c != 61 && byte_at(table, c) == 64 {
             return err(f"Invalid symbol {c}, offset {last}.");
         }
     }
-    let mut out = list<int>();
+    // Exclude up to two trailing padding bytes when reserving space.
+    // The last group is checked separately to preserve diagnostic order.
+    let mut count = size;
+    if text_byte_at(text, size - 1) == 61 {
+        count -= 1;
+        if count > 0 && text_byte_at(text, count - 1) == 61 { count -= 1; }
+    }
+    // Divide before multiplying to keep the capacity within the input length.
+    let mut out = buf.zeroed((count / 4) * 3 + (count % 4) * 3 / 4);
+    // No padding is allowed before the final group.
+    let groups = (size - 1) / 4;
+    for i in 0..groups {
+        let start = i * 4;
+        let first = text_byte_at(text, start);
+        let a = byte_at(table, first);
+        let second = text_byte_at(text, start + 1);
+        let b = byte_at(table, second);
+        let third = text_byte_at(text, start + 2);
+        let c = byte_at(table, third);
+        let fourth = text_byte_at(text, start + 3);
+        let d = byte_at(table, fourth);
+        if (a | b | c | d) >= 64 {
+            for j in start..start + 4 {
+                let bad = text_byte_at(text, j);
+                if byte_at(table, bad) == 64 { return err(f"Invalid symbol {bad}, offset {j}."); }
+            }
+        }
+        let dest = 3 * i;
+        out[dest] = (a << 2) | (b >> 4);
+        out[dest + 1] = ((b & 15) << 4) | (c >> 2);
+        out[dest + 2] = ((c & 3) << 6) | d;
+    }
+    let mut written = 3 * groups;
     let mut pending = 0;
     let mut bits = 0;
     let mut symbols = size;
-    for i in 0..size {
+    for i in 4 * groups..size {
         let c = text_byte_at(text, i);
         if c == 61 {
             if i % 4 < 2 || size - (i - i % 4) > 4 {
@@ -122,13 +148,14 @@ fn decode64(text text) -> result<bytes> {
             continue;
         }
         if symbols < size { return err(f"Invalid symbol 61, offset {symbols}."); }
-        let digit = _base64_value(c);
+        let digit = byte_at(table, c);
         if digit >= 64 { return err(f"Invalid symbol {c}, offset {i}."); }
         pending = (pending << 6) | digit;
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            push(out, (pending >> bits) & 255);
+            out[written] = (pending >> bits) & 255;
+            written += 1;
         }
     }
     if symbols % 4 == 1 { return err(f"Invalid input length: {symbols}"); }
@@ -138,7 +165,7 @@ fn decode64(text text) -> result<bytes> {
         let c = text_byte_at(text, last);
         return err(f"Invalid last symbol {c}, offset {last}.");
     }
-    ok(option_unwrap_or(buf.from_octets(out), b""))
+    ok(out)
 }
 
 // All unsigned field widths use the same significance order. Validate

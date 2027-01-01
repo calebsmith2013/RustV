@@ -32,6 +32,39 @@ fn test_encoding_alphabets() -> result<unit> {
     })
 }
 
+fn test_encoding_groups() -> result<unit> {
+    test.equal(encoding.unhex("00aBfF")?, hex"00abff");
+    test.equal(encoding.unhex("abé0"), err("hex value had odd length"));
+    test.equal(encoding.unhex("abé"), err("invalid hex digit"));
+    test.equal(encoding.decode64("Zm9vYg==")?, b"foob");
+    test.equal(encoding.decode64("Zm9vYmE=")?, b"fooba");
+    test.equal(encoding.decode64("Zm9vYmFy")?, b"foobar");
+    test.equal(encoding.decode64("Zm=vYmFy"), err("Invalid symbol 61, offset 2."));
+    test.equal(encoding.decode64("Aé#YmFy"), err("Invalid symbol 195, offset 1."));
+    test.equal(encoding.decode64("Z?9vYmFy!"), err("Invalid symbol 33, offset 8."));
+    test.equal(encoding.decode64("Zm9vYh=="), err("Invalid last symbol 104, offset 5."));
+    test.equal(encoding.decode64("Zm9vYmF="), err("Invalid last symbol 70, offset 6."));
+    test.equal(encoding.decode64("Zm9vY"), err("Invalid input length: 5"));
+    test.equal(encoding.decode64("Zm9vYg="), err("Invalid padding"));
+    test.equal(encoding.decode64("Zm9vYg=X"), err("Invalid symbol 61, offset 6."));
+    trials(|n| {
+        // Begin at a quartet boundary and move the first non-ASCII byte
+        // across every position, including the end of a complete group.
+        let raw = sample_bytes(n, 3 * (n % 33));
+        let prefix = encoding.base64(raw);
+        let slot = (n / 33) % 4;
+        let at = text.byte_len(prefix) + slot;
+        let group = "AAAAAA";
+        let invalid = prefix + group[..slot] + "é" + group[slot..];
+        test.equal(encoding.decode64(invalid), err(f"Invalid symbol 195, offset {at}."));
+        test.equal(encoding.decode64(prefix + "Zm8=")?, bytes.join([raw, b"fo"], b""));
+        let pairs = encoding.hex_upper(raw);
+        test.equal(encoding.unhex(pairs + "é"), err("invalid hex digit"));
+        test.equal(encoding.unhex(pairs + "aF")?, bytes.join([raw, hex"af"], b""));
+        ok(())
+    })
+}
+
 fn test_encoding_fields() -> result<unit> {
     for width in [0, 9, 1 << 32, MAX_INT] {
         test.expect(is_err(encoding.uint_be(0, width)) && is_err(encoding.uint_le(0, width)), "field width");
