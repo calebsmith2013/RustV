@@ -1,0 +1,27 @@
+--- a/libgit2/src/util/regexp.h
++++ b/libgit2/src/util/regexp.h
+@@ -12,9 +12,7 @@
+
+ #if defined(GIT_REGEX_BUILTIN)
+-# define PCRE2_CODE_UNIT_WIDTH 8
+-# include "pcre2.h"
+-typedef pcre2_code *git_regexp;
++typedef void *git_regexp;
+ # define GIT_REGEX_INIT NULL
+ #elif defined(GIT_REGEX_PCRE)
+ # include <pcre.h>
+ typedef pcre *git_regexp;
+--- a/libgit2/src/util/regexp.c
++++ b/libgit2/src/util/regexp.c
+@@ -74,6 +74,10 @@
+ }
+
+-#elif defined(GIT_REGEX_BUILTIN) || defined(GIT_REGEX_PCRE2)
++#elif defined(GIT_REGEX_BUILTIN)
++
++#include <rustv_git_regex.h>
++
++#elif defined(GIT_REGEX_PCRE2)
+
+ int git_regexp_compile(git_regexp *r, const char *pattern, int flags)
+ {

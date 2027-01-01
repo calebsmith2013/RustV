@@ -37,6 +37,10 @@ of another. Check the lockfile and notices for the build you distribute.
   The Git HTTP reader follows [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html)
   and implements the response callbacks used by libgit2. Its archive
   retains [llhttp](https://github.com/nodejs/llhttp) and its notices.
+  The Git byte matcher uses the RustV regex engine. We checked its
+  behavior against [PCRE2](https://www.pcre.org/current/doc/html/pcre2pattern.html)
+  and the built-in driver patterns in the pinned libgit2 sources.
+  The unmodified archive retains the PCRE2 sources and notices.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

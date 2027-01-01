@@ -12,3 +12,60 @@ pub use engine::*;
 mod stream {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/git_stream.rs"));
 }
+
+// The full SDK links this engine once for Git and std regex. Other SDKs
+// include the same generated code directly from the regex module.
+#[doc(hidden)]
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod regex_engine {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/regex_template.rs"));
+}
+
+#[cfg(not(rustv_system_git))]
+mod patterns {
+    use super::regex_engine::{rv_BytePattern, rv__git_pattern, rv__git_search};
+    use std::ffi::{c_char, c_void, CStr};
+    use std::sync::Arc;
+
+    // Match libgit2's git_regmatch, including its signed missing offsets.
+    #[repr(C)]
+    pub struct Span { isize start, isize end }
+
+    // The engine owns the compiled pattern until git_regexp_dispose.
+    // The C client lends a terminated pattern and a 256-byte error buffer.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_pattern(*const c_char source, u32 fold, *mut u8 message) -> *mut c_void {
+        let bytes = unsafe { CStr::from_ptr(source) }.to_bytes();
+        match rv__git_pattern(Arc::from(bytes), fold != 0) {
+            Ok(pattern) => Box::into_raw(Box::new(pattern)).cast(),
+            Err(error) => {
+                let n = error.len().min(255);
+                unsafe {
+                    std::ptr::copy_nonoverlapping(error.as_ptr(),message,n);
+                    *message.add(n) = 0;
+                }
+                std::ptr::null_mut()
+            }
+        }
+    }
+
+    // Dispose accepts a null slot after failed compilation or prior cleanup.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_pattern_dispose(*mut c_void raw) {
+        if !raw.is_null() { drop(unsafe { Box::from_raw(raw.cast::<rv_BytePattern>()) }); }
+    }
+
+    // No Rust reference outlives this call. A match-only query passes no
+    // output buffer and avoids capture tracking entirely.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_search(*const c_void raw, *const c_char input,
+                                             usize count, *mut Span matches) -> u32 {
+        let pattern = unsafe { &*raw.cast::<rv_BytePattern>() };
+        let data = unsafe { CStr::from_ptr(input) }.to_bytes();
+        rv__git_search(pattern.clone(), Arc::from(data), count as u64, |i,a,b| {
+            // These slots can be uninitialized before the first match.
+            unsafe { matches.add(i as usize).write(Span { start: a as isize, end: b as isize }); }
+        }) as u32
+    }
+}

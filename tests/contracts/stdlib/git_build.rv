@@ -4,21 +4,23 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"pcre2_fuzzsupport.c","httpparser.c"];
+        let files = |dir| [file,"httpparser.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
                                       ("windows","win32","win32")] {
             let sources = _git_build_sources("git",os,files);
-            test.equal(list_len(sources),13);
+            test.equal(list_len(sources),12);
             test.equal(sources[0],"libgit2/src/libgit2/"+file);
-            test.equal(sources[6],"libgit2/src/util/"+folder+"/"+file);
-            test.equal(sources[9],"libgit2/src/util/hash/collisiondetect.c");
-            test.equal(sources[12],"libgit2/src/util/hash/"+provider+".c");
+            test.equal(sources[5],"libgit2/src/util/"+folder+"/"+file);
+            test.equal(sources[8],"libgit2/src/util/hash/collisiondetect.c");
+            test.equal(sources[11],"libgit2/src/util/hash/"+provider+".c");
         }
         test.equal(_git_build_includes("ssh"),["libssh2/include","libssh2/src"]);
         test.equal(list_contains(_git_build_includes("git"),"zlib"),false);
         test.equal(list_contains(_git_build_includes("git"),"libgit2/deps/llhttp"),false);
+        test.equal(list_contains(_git_build_includes("git"),"libgit2/deps/pcre2"),false);
+        test.equal(list_contains(_git_build_directories("git",n%2==0),"libgit2/deps/pcre2"),false);
         ok(())
     })
 }
@@ -55,7 +57,7 @@ fn test_git_build_options() -> result<unit> {
     trials(|n| {
         let debug = n%2==0;
         let flags = _git_build_defines("linux",false);
-        for flag in ["PCRE2_STATIC","SUPPORT_UNICODE=1","HEAP_LIMIT=20000000","PCRE2_CODE_UNIT_WIDTH=8",
+        for flag in ["GIT_REGEX_BUILTIN=1",
                      "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\""] {
             test.equal(list_contains(flags,flag),true);
         }
@@ -69,7 +71,8 @@ fn test_git_build_options() -> result<unit> {
         test.equal(list_contains(_git_build_ssh(true,false),"LIBSSH2_WINCNG"),true);
         let linux = _git_build_options("git","linux",false,false,false);
         test.equal(list_contains(linux,"-fPIC"),true);
-        test.equal(list_contains(linux,"-DPCRE2_STATIC"),true);
+        test.equal(list_contains(linux,"-DPCRE2_STATIC"),false);
+        test.equal(list_contains(linux,"-DGIT_REGEX_BUILTIN=1"),true);
         let win = _git_build_options("git","windows",true,true,false);
         test.equal(list_contains(win,"/MT"),true);
         test.equal(list_contains(win,"/D_CRT_SECURE_NO_WARNINGS"),true);

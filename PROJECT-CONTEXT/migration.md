@@ -188,7 +188,16 @@ The [include patch](../tools/patches/libgit2-rustv-http.patch) selects
 `transports/httpparser.c`. The original archives remain reproducible.
 Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
-The decoder owns no sockets. Compare [HTTP/1.1 framing](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)
+The decoder owns no sockets.
+
+The [regex patch](../tools/patches/libgit2-rustv-regex.patch) also
+keeps `GIT_REGEX_BUILTIN`. Omit `deps/pcre2` from both compiler inputs
+and includes. The full SDK imports `rustv_git::regex_engine` in
+`stdlib/modules/regex/regex_text.rv` to share one emitted engine.
+Portable and browser builds still include `regex_template.rs` directly.
+`python3 tests/library/git_http.py` exercises the pinned regex interface
+as well as transport framing. The [toolchain guide](../docs/toolchain.md)
+lists differences for custom expressions. Compare [HTTP/1.1 framing](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)
 and run `python3 tools/contracts.py kernel.git_http --stage 2 --cases 256`.
 
 ## Byte allocation and validation

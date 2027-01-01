@@ -2,14 +2,13 @@
 // Build the pinned Git and SSH sources for the target SDK.
 // Keep all feature selection here, including cross builds from another OS.
 
-// Select platform files explicitly. The named directories contain only
-// library sources except for the PCRE2 fuzz harness and the unused
-// transport parser wrapper. The client calls the RustV decoder directly.
+// Select platform files explicitly. The Git client calls the RustV
+// decoder directly, so skip its unused HTTP transport parser wrapper.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
      "libgit2/src/libgit2/streams","libgit2/deps/xdiff",
-     "libgit2/deps/pcre2",if windows { "libgit2/src/util/win32" } else { "libgit2/src/util/unix" }]
+     if windows { "libgit2/src/util/win32" } else { "libgit2/src/util/unix" }]
 }
 
 // A source is a pair of relative paths. The host reads each requested
@@ -18,7 +17,7 @@ fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> 
     let mut selected = list<text>();
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
-            if file!="pcre2_fuzzsupport.c" && file!="httpparser.c" {
+            if file!="httpparser.c" {
                 push(selected,directory+"/"+file);
             }
         }
@@ -41,7 +40,7 @@ fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> 
 fn _git_build_includes(text group) -> list<text> {
     if group=="ssh" { return ["libssh2/include","libssh2/src"]; }
     ["libgit2/include","libgit2/src/libgit2","libgit2/src/util",
-     "libgit2/deps/xdiff","libgit2/deps/pcre2","libssh2/include"]
+     "libgit2/deps/xdiff","libssh2/include"]
 }
 
 // libgit2 tests these names in git2_features.h. Keep the standard
@@ -73,13 +72,9 @@ fn _git_build_features(text system, bool wide) -> list<text> {
     flags
 }
 
-// Compile the same PCRE2 dialect and bounded match settings on every SDK.
+// The private builtin backend calls RustV on every bundled SDK.
 fn _git_build_defines(text system, bool msvc) -> list<text> {
-    let mut flags = ["GIT_REGEX_BUILTIN=1","PCRE2_STATIC","PCRE2_EXPORT=","PCRE2_EXP_DECL=",
-        "PCRE2_EXP_DEFN=","PCRE2_CODE_UNIT_WIDTH=8","SUPPORT_PCRE2_8=1","SUPPORT_UNICODE=1",
-        "LINK_SIZE=2","HEAP_LIMIT=20000000","MATCH_LIMIT=10000000","MATCH_LIMIT_DEPTH=MATCH_LIMIT",
-        "MAX_VARLOOKBEHIND=255","NEWLINE_DEFAULT=2","PARENS_NEST_LIMIT=250","MAX_NAME_SIZE=128",
-        "MAX_NAME_COUNT=10000","SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\"",
+    let mut flags = ["GIT_REGEX_BUILTIN=1","SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\"",
         "SHA1DC_CUSTOM_INCLUDE_UBC_CHECK_C=\"common.h\""];
     if system=="windows" {
         push(flags,"STRSAFE_NO_DEPRECATE");

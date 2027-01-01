@@ -8,6 +8,9 @@ mod quoting {
 }
 pub use quoting::rv_escape;
 
+#[cfg(feature = "full")]
+pub(crate) use rustv_git::regex_engine as engine;
+#[cfg(not(feature = "full"))]
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub(crate) mod engine {

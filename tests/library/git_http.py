@@ -17,11 +17,53 @@ use std::ffi::{CString,CStr};
 use std::ptr::null_mut;
 use rustv_git::*;
 
+use std::ffi::{c_char, c_int, c_void};
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+struct Span { start: isize, end: isize }
+
+extern "C" {
+    fn git_regexp_compile(p: *mut *mut c_void, pattern: *const c_char, flags: c_int) -> c_int;
+    fn git_regexp_dispose(p: *mut *mut c_void);
+    fn git_regexp_search(p: *const *mut c_void, input: *const c_char, n: usize, out: *mut Span) -> c_int;
+    fn git_regexp_match(p: *const *mut c_void, input: *const c_char) -> c_int;
+}
+
+// Invoke the actual libgit2 interface to check its return codes, ownership
+// and output lengths. Exercise an invalid UTF-8 byte in both arguments.
+unsafe fn check_patterns() {
+    let mut pattern = null_mut();
+    let text = b"abc\xff\n\0".as_ptr().cast();
+    assert_eq!(git_regexp_compile(&mut pattern, b"^([A-Z]+)(z)?([\x80-\xff])$\0".as_ptr().cast(), 1), 0);
+    assert_eq!(git_regexp_match(&pattern, text), 0);
+    for n in 0..=5 {
+        let mut out = [Span {start: 7, end: 8}; 6];
+        assert_eq!(git_regexp_search(&pattern, text, n, out.as_mut_ptr()), 0);
+        for (i, span) in out.iter().enumerate() {
+            let expected = if i >= n { (7,8) } else {
+                [(0,4),(0,3),(-1,-1),(3,4),(-1,-1)][i]
+            };
+            assert_eq!((span.start,span.end),expected);
+        }
+        assert_eq!(git_regexp_search(&pattern, b"abc\0".as_ptr().cast(), n, out.as_mut_ptr()),
+                   GIT_ENOTFOUND as c_int);
+    }
+    git_regexp_dispose(&mut pattern);
+    assert!(pattern.is_null());
+    git_regexp_dispose(&mut pattern);
+    assert_eq!(git_regexp_compile(&mut pattern, b"([a-z]\0".as_ptr().cast(), 0), GIT_EINVALIDSPEC as c_int);
+    assert!(pattern.is_null());
+    assert!(!git_error_last().is_null());
+    git_regexp_dispose(&mut pattern);
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).map(|s| CString::new(s).unwrap()).collect();
     let mut repo = null_mut();
     unsafe {
         assert!(git_libgit2_init() > 0);
+        check_patterns();
         let code = git_clone(&mut repo, args[0].as_ptr(), args[1].as_ptr(), std::ptr::null());
         if code < 0 {
             let error = git_error_last();
@@ -118,4 +160,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git regex captures, fixed and chunked clones, trailers and rejected framing passed")

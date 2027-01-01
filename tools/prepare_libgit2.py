@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Verify native Git sources and the two SDK patches for an offline build."""
+"""Verify native Git sources and the SDK patches for an offline build."""
 import hashlib
 from io import BytesIO
 import os
@@ -15,8 +15,9 @@ SOURCES = {
     "libgit2.tar.xz": (1360908, "65476f4a622dbd5392792fc74d50eb1f6379801c31113c0a5c73d038bcf7d44b"),
     "libssh2.tar.xz": (377348, "ddf4f925110a37300950b16d21b0a480e2ddfbeadeb61055df0fc8a8293ad208"),
 }
-PATCHES = ("libgit2-worktree-mode.patch", "libgit2-known-hosts.patch", "libgit2-rustv-http.patch")
-TREE = "765cc2c9439ff65867b8e86020c64d829c19ccb772d57f3d84673ca0d27c3754"
+PATCHES = ("libgit2-worktree-mode.patch", "libgit2-known-hosts.patch",
+           "libgit2-rustv-http.patch", "libgit2-rustv-regex.patch")
+TREE = "b9db8141ee6313f40b7505394123fc9ac9ad7025c7292b01b0ed18c9a9705de6"
 
 
 def digest(path):
@@ -43,7 +44,7 @@ def fingerprint(tree, label="Git engine"):
 
 def inputs(root):
     """Include both original sources and exact patches in the frozen build."""
-    for name in (*SOURCES, "NOTICE.txt", "zlib.h", "rustv_git_http.h"):
+    for name in (*SOURCES, "NOTICE.txt", "zlib.h", "rustv_git_http.h", "rustv_git_regex.h"):
         yield root / "stdlib/git_driver" / name
     for name in PATCHES:
         yield root / "tools/patches" / name
@@ -108,6 +109,7 @@ def prepare(root, build, *, bundle=True):
     install(build / "git_engine.id", (key + "\n").encode("ascii"))
     install(build / "git_zlib.h", files["zlib.h"])
     install(build / "rustv_git_http.h", files["rustv_git_http.h"])
+    install(build / "rustv_git_regex.h", files["rustv_git_regex.h"])
     if not bundle:
         return stage, []
     destination = build / "sources/git-engine"
