@@ -4,22 +4,17 @@
 //! testing other variants. Only the selected payload appears in a witness.
 #[cfg(not(rv_scanner))]
 use super::super::super::coverage::{pattern_gap, Axis, Decision};
-use super::{Arm, Case, Declarations, Fields, Result};
+use super::{Case, Declarations, Fields, Result};
 #[cfg(not(rv_scanner))]
-use super::Width;
+use super::{Arm, Width};
 #[cfg(rv_scanner)]
 use super::syntax;
 #[cfg(not(rv_scanner))]
 use std::collections::BTreeSet;
 
 pub(crate) struct Product {
-    rows: Vec<Case>,
-    fallback: Option<String>,
-}
-
-#[cfg(rv_scanner)]
-fn correlated(case: &Case) -> bool {
-    syntax::rv_coverage_correlated(case.clone())
+    pub(super) rows: Vec<Case>,
+    pub(super) fallback: Option<String>,
 }
 
 #[cfg(not(rv_scanner))]
@@ -33,6 +28,7 @@ fn correlated(case: &Case) -> bool {
     }
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn queue(
     declarations: &mut Declarations,
     pos: usize,

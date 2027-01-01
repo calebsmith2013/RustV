@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_match_program_order() -> result<unit> {
+    trials(|n| {
+        let tree = MatchTree([MatchPart::Truth(n%2==0)],0);
+        let mut read_count = 0;
+        let mut parsed = 0;
+        let plan = match_program("v",|| {
+            read_count+=1;
+            if read_count>2 { return ok(none()); }
+            ok(some(MatchHeader(5,[tree,tree],[],true)))
+        },|header,index| {
+            parsed+=1;
+            ok((some("guard"),"{}"))
+        },|borrow| none());
+        let err(issue) = plan else { return err("duplicate guard"); };
+        test.equal(issue,"duplicate or unreachable match arm");
+        test.equal((read_count,parsed),(1,0));
+        let mut left = 1;
+        let output = match_program("v",|| {
+            if left==0 { return ok(none()); }
+            left-=1;
+            ok(some(MatchHeader(n,[tree],[],true)))
+        },|header,index| {
+            test.equal((header.start,index),(n,0));
+            ok((some("ok"),"{}"))
+        },|borrow| none());
+        let err(problem) = output else { return err("missing fallback"); };
+        test.equal(problem,"match needs an unconditional arm");
+        ok(())
+    })
+}
+
+fn test_match_program_subject() -> result<unit> {
+    trials(|n| {
+        let word = MatchTree([MatchPart::Quoted("\"rv\"")],0);
+        let guarded = n%3==0;
+        let bound = n%3==1;
+        let last = if bound { MatchTree([MatchPart::Local("x")],0) }
+            else { MatchTree([MatchPart::Any],0) };
+        let mut pending = [MatchHeader(1,[last],if bound { ["x"] } else { [] },false),
+                           MatchHeader(0,[word],[],guarded)];
+        let plan = match_program("input",|| ok(list_pop(pending)),|arm,index| {
+            test.equal(arm.start,index);
+            ok((if arm.guarded { some("guard") } else { none() },"{}"))
+        },|borrow| if borrow { some("borrowed_view") } else { none() })?;
+        test.equal(text_contains(plan.code,"borrowed_view"),!guarded && !bound);
+        test.equal(text_contains(plan.code,"String::as_str(&(input))"),guarded || bound);
+        test.equal(list_len(plan.rows),0);
+        test.equal(list_len(plan.checks),0);
+        test.equal(plan.fallback,none::<text>());
+        ok(())
+    })
+}
+
+fn test_match_program_rows() -> result<unit> {
+    trials(|n| {
+        let bit = MatchPart::Truth(n%2==0);
+        let simple = MatchTree([bit],0);
+        let pair = MatchTree([bit,MatchPart::Tuple([0,0])],1);
+        let one = MatchArm([pair],[],none(),"{}");
+        let skipped = MatchArm([pair;513],[],some("guard"),"{}");
+        test.equal(match_rows([skipped,one]),[pair]);
+        test.equal(match_rows([MatchArm([simple;512],[],none(),"{}")]),list<MatchTree>());
+        let rest = MatchArm([pair;511],[],none(),"{}");
+        test.equal(list_len(match_rows([rest,skipped,one])),512);
+        test.equal(list_len(match_rows([rest,one,one])),0);
+        test.equal(list_len(match_rows([one,rest,rest])),0);
+        ok(())
+    })
+}
+
+fn test_match_program_series() -> result<unit> {
+    trials(|n| {
+        let tree = MatchTree([MatchPart::Truth(n%2==0)],0);
+        let other = MatchTree([MatchPart::Truth(n%2!=0)],0);
+        let x = "x"+int_text(n);
+        let names = [x];
+        let words = ["|","true","end"];
+        test.equal(pattern_series(words,0,true,tree,names,|i| ok((i+1,tree,[]))),
+            err((2,"all binding alternatives must bind the same names")));
+        test.equal(pattern_series(words,0,true,tree,names,|i| ok((i+1,tree,names))),
+            err((2,"duplicate or unreachable match arm")));
+        test.equal(pattern_series(words,0,true,tree,names,|i| ok((i+1,other,names))),
+            ok((2,[tree,other])));
+        test.equal(pattern_series(words,0,false,tree,names,|i| ok((i+1,tree,names))),
+            ok((2,[tree,tree])));
+        test.equal(pattern_series(words,2,false,tree,names,|i| err((i,x))),ok((2,[tree])));
+        ok(())
+    })
+}

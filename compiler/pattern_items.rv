@@ -483,3 +483,33 @@ fn pattern_key(MatchTree tree) -> text {
         }
     })
 }
+
+// A binding has its own reachability check. Match alternatives are
+// checked against earlier arms after the final guard is known.
+fn pattern_series(list<text> tokens, int start, bool binding, MatchTree first, list<text> names,
+                  mut fn(int) -> result<(int,MatchTree,list<text>),(int,text)> read)
+    -> result<(int,list<MatchTree>),(int,text)> {
+    let mut choices = [first];
+    if type_token(tokens,start)!="|" { return ok((start,choices)); }
+    let mut levels = list<MatchLevel>();
+    if binding {
+        match history_observe(levels,first,false) {
+            err(reason) { return err((start,reason)); }
+            ok(found) { levels = found; }
+        }
+    }
+    let pos = pattern_alternatives(tokens,start,binding,pattern_standalone(first,false),|at| {
+        let (next,choice,keys) = read(at)?;
+        let same = keys==names;
+        let mut status = ok(());
+        if binding && same {
+            match history_observe(levels,choice,false) {
+                ok(found) { levels = found; }
+                err(reason) { status = err(reason); }
+            }
+        }
+        push(choices,choice);
+        ok(PatternChoice(next,same,pattern_standalone(choice,false),status))
+    })?;
+    ok((pos,choices))
+}

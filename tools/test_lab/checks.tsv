@@ -3075,3 +3075,7 @@ Integrity	compiler.pattern_tree	test_pattern_tree_fields	compiler.pattern_tree c
 Limits	compiler.pattern_tree	test_pattern_tree_bounds	compiler.pattern_range compiler.pattern_decimal compiler.pattern_node compiler.pattern_atom compiler.pattern_tree	Check full integer domains, missing operands and the nesting limit
 Integrity	compiler.pattern_tree	test_pattern_tree_resolution	compiler.pattern_tree	Resolve imports and retain the first binding error before a second capture
 Integrity	compiler.pattern_tree	test_pattern_guard_keys	compiler.pattern_key	Compare guarded fields independently of child indices and retain literal and slice order
+Integrity	compiler.match_program	test_match_program_order	compiler.match_program	Observe alternatives before parsing the guard and fallback
+Integrity	compiler.match_program	test_match_program_subject	compiler.match_program	Select a borrowed text view only when every guard and capture is absent
+Limits	compiler.match_program	test_match_program_rows	compiler.match_rows	Defer correlated alternatives up to the product limit and omit guarded rows
+Integrity	compiler.match_program	test_match_program_series	compiler.pattern_series	Report different bindings and unreachable alternatives at their token boundary

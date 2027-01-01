@@ -210,45 +210,6 @@ impl Case {
 
 // Keep the source-order history in RustV. A parse error ends this match,
 // so a failed observation never needs to restore a previous snapshot.
-#[cfg(rv_scanner)]
-#[derive(Default)]
-struct Coverage {
-    family: Option<String>,
-    complete: bool,
-    levels: Option<syntax::RvList<syntax::rv_MatchLevel>>,
-    projected: bool,
-}
-
-#[cfg(rv_scanner)]
-impl Coverage {
-    fn observe(&mut self, case: &Case, guarded: bool) -> Result<()> {
-        let levels = self.levels.take().unwrap_or_else(|| syntax::RvList::new(Vec::new()));
-        let tree = case.clone();
-        self.projected = self.projected || syntax::rv_binding_projected(tree.clone());
-        let levels = syntax::rv_history_observe(levels, tree, guarded)?;
-        let root = &levels.as_slice()[0];
-        self.complete = root.p_complete;
-        self.family = Some(root.p_family.clone());
-        self.levels = Some(levels);
-        Ok(())
-    }
-
-    fn check(&self, declarations: &mut Declarations, pos: usize) -> Result<()> {
-        let levels = self.levels.as_ref().ok_or("match needs an unconditional arm")?;
-        let checks = syntax::rv_history_check(levels.clone(), 0)?;
-        for (owner, variants) in checks.into_vec() {
-            declarations.exhaustive(pos, &owner, variants.into_vec().into_iter().collect());
-        }
-        Ok(())
-    }
-
-    fn check_projected(&self) -> Result<()> {
-        if let Some(levels) = &self.levels {
-            syntax::rv_history_projected(levels.clone())?;
-        }
-        Ok(())
-    }
-}
 // Record only unconditional coverage. A guard can fail, so a later
 // alternative is free to retry it with bindings from different fields.
 #[cfg(not(rv_scanner))]
@@ -303,6 +264,7 @@ impl VariantCoverage {
     }
 }
 
+#[cfg(not(rv_scanner))]
 const UNREACHABLE: &str = "duplicate or unreachable match arm";
 
 #[cfg(not(rv_scanner))]
@@ -495,7 +457,7 @@ fn bind_locals(scope: &mut Scope, names: BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
-fn with_names(scope: &Scope, names: &BTreeSet<String>) -> Scope {
+fn with_names<'a>(scope: &Scope, names: impl IntoIterator<Item = &'a String>) -> Scope {
     let mut inner = scope.clone();
     for name in names {
         inner.bindings.define(name.clone(), Binding::v_Immutable, 0);
@@ -521,6 +483,7 @@ impl LoopBinding {
     }
 }
 
+#[cfg(not(rv_scanner))]
 struct Arm {
     choices: Vec<Case>,
     names: BTreeSet<String>,
@@ -531,21 +494,6 @@ struct Arm {
 #[cfg(rv_scanner)]
 fn match_choices(choices: &[Case]) -> syntax::RvList<syntax::rv_MatchTree> {
     syntax::RvList::new(choices.to_vec())
-}
-
-#[cfg(rv_scanner)]
-fn lower_match(value: String, arms: Vec<Arm>, projected: bool) -> String {
-    let rows = arms.into_iter().map(|arm| syntax::rv_MatchArm {
-        p_choices: match_choices(&arm.choices),
-        p_names: syntax::RvList::new(arm.names.into_iter().collect()),
-        p_guard: arm.guard,
-        p_body: arm.body,
-    }).collect();
-    if projected {
-        syntax::rv_match_projected(value, syntax::RvList::new(rows))
-    } else {
-        syntax::rv_match_direct(value, syntax::RvList::new(rows))
-    }
 }
 
 // An or-pattern shares one guard and body. For alternatives that test
@@ -915,6 +863,100 @@ impl Parser {
 
     // Keep a single set of names for type checking. The parser controls
     // the order of child reads and the precedence of diagnostics.
+    #[cfg(rv_scanner)]
+    fn pattern_alternatives(
+        &mut self,
+        first: Case,
+        names: &BTreeSet<String>,
+        binding: bool,
+    ) -> Result<Vec<Case>> {
+        let result = syntax::rv_pattern_series(
+            syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64, binding, first,
+            syntax::RvList::new(names.iter().cloned().collect()),
+            |at| {
+                self.words.pos = at as usize;
+                let mut bindings = BTreeSet::new();
+                let case = self.pattern(&mut bindings, 0)
+                    .map_err(|error| (self.words.pos as u64, error))?;
+                Ok((self.words.pos as u64, case, syntax::RvList::new(bindings.into_iter().collect())))
+            },
+        );
+        self.pattern_result(result).map(syntax::RvList::into_vec)
+    }
+
+    #[cfg(rv_scanner)]
+    pub(super) fn match_body(&mut self, scope: &Scope) -> Result<String> {
+        let pos = self.words.pos - 1;
+        let value = self.expression(scope, 0)?;
+        let input = self.expression_type(scope, pos + 1);
+        let end = self.words.pos;
+        self.expect("{")?;
+        let output = self.declarations.typing.graph.branch(pos);
+        self.flow.push(FlowOp::v_Choice);
+        // The reader, arm parser and final type event use the same cursor
+        // in sequence. Recursion enters the parser with a fresh cursor borrow.
+        let parser = std::cell::RefCell::new(&mut *self);
+        let program = syntax::rv_match_program(value, || {
+            let mut p = parser.borrow_mut();
+            if p.at("}") {
+                p.expect("}")?;
+                p.flow.close();
+                return Ok(None);
+            }
+            let start = p.words.pos;
+            let mut names = BTreeSet::new();
+            let first = p.pattern(&mut names, 0)?;
+            let choices = p.pattern_alternatives(first, &names, false)?;
+            Ok(Some(syntax::rv_MatchHeader {
+                p_start: start as u64, p_choices: syntax::RvList::new(choices),
+                p_names: syntax::RvList::new(names.into_iter().collect()), p_guarded: p.at("if"),
+            }))
+        }, |arm, index| {
+            let mut p = parser.borrow_mut();
+            let first = arm.p_start as usize;
+            let mut inner = with_names(scope, arm.p_names.as_slice());
+            for case in arm.p_choices.as_slice() {
+                case.bind_types(&mut p, &mut inner, first, input);
+            }
+            let last = p.words.pos;
+            p.pattern_locals(first, last, &inner);
+            let guard = if arm.p_guarded {
+                p.discard()?;
+                let start = p.words.pos;
+                p.flow.push(FlowOp::v_Guard);
+                let guard = p.expression(&inner, 0)?;
+                p.flow.close();
+                let expected = p.declarations.typing.graph.atom("bool");
+                p.expect_expression(&inner, start, expected);
+                Some(guard)
+            } else { None };
+            for name in arm.p_names.as_slice() {
+                inner.bindings.mark_local(name, p.words.pos + 1);
+            }
+            let hit = p.arm_probe(pos, "match", index as usize);
+            let mut body = String::new();
+            p.block_with_prefix(inner, &mut body, &hit, output)?;
+            Ok((guard, body))
+        }, |borrow| {
+            let mut p = parser.borrow_mut();
+            let next = p.words.pos;
+            p.declarations.typing.graph.remember(pos, next, output);
+            if !borrow { return None; }
+            let reads = super::reads::Reads { scope, graph: &p.declarations.typing.graph };
+            reads.text_piece(&p.words.all[pos+1..end])
+        })?;
+        for (owner, variants) in program.p_checks.into_vec() {
+            self.declarations.exhaustive(pos, &owner, variants.into_vec().into_iter().collect());
+        }
+        if !program.p_rows.as_slice().is_empty() {
+            self.declarations.product(pos, matrix::Product {
+                rows: program.p_rows.into_vec(), fallback: program.p_fallback,
+            });
+        }
+        Ok(program.p_code)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn pattern_alternatives(
         &mut self,
         first: Case,
@@ -925,47 +967,19 @@ impl Parser {
         if !self.at("|") { return Ok(choices); }
         let mut coverage = Coverage::default();
         if binding { coverage.observe(&choices[0], false)?; }
-        #[cfg(rv_scanner)]
-        {
-            let result = syntax::rv_pattern_alternatives(
-                syntax::shared_tokens(self.words.all.clone()),
-                self.words.pos as u64,
-                binding,
-                syntax::rv_pattern_standalone(choices[0].clone(), false),
-                |at| {
-                    self.words.pos = at as usize;
-                    let mut bindings = BTreeSet::new();
-                    let case = self.pattern(&mut bindings, 0)
-                        .map_err(|error| (self.words.pos as u64, error))?;
-                    let same = &bindings == names;
-                    let choice = syntax::rv_PatternChoice {
-                        p_next: self.words.pos as u64,
-                        p_same: same,
-                        p_wildcard: syntax::rv_pattern_standalone(case.clone(), false),
-                        p_coverage: if binding && same { coverage.observe(&case, false) } else { Ok(()) },
-                    };
-                    choices.push(case);
-                    Ok(choice)
-                },
-            );
-            self.pattern_result(result.map(|next| (next, ())))?;
+        while self.at("|") {
+            self.discard()?;
+            let mut bindings = BTreeSet::new();
+            let case = self.pattern(&mut bindings, 0)?;
+            if &bindings != names {
+                let kind = if binding { "binding" } else { "match" };
+                return Err(format!("all {kind} alternatives must bind the same names"));
+            }
+            if binding { coverage.observe(&case, false)?; }
+            choices.push(case);
         }
-        #[cfg(not(rv_scanner))]
-        {
-            while self.at("|") {
-                self.discard()?;
-                let mut bindings = BTreeSet::new();
-                let case = self.pattern(&mut bindings, 0)?;
-                if &bindings != names {
-                    let kind = if binding { "binding" } else { "match" };
-                    return Err(format!("all {kind} alternatives must bind the same names"));
-                }
-                if binding { coverage.observe(&case, false)?; }
-                choices.push(case);
-            }
-            if !binding && choices.iter().any(|case| matches!(case.shape(), Case::Any)) {
-                return Err("a wildcard must have its own match arm".into());
-            }
+        if !binding && choices.iter().any(|case| matches!(case.shape(), Case::Any)) {
+            return Err("a wildcard must have its own match arm".into());
         }
         Ok(choices)
     }
@@ -1269,6 +1283,7 @@ impl Parser {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     pub(super) fn match_body(&mut self, scope: &Scope) -> Result<String> {
         let pos = self.words.pos - 1;
         let mut value = self.expression(scope, 0)?;
@@ -1288,11 +1303,7 @@ impl Parser {
             let mut distinct = BTreeSet::new();
             for case in &choices {
                 if guarded && choices.len() > 1 {
-                    #[cfg(rv_scanner)]
-                    let key = syntax::rv_pattern_key(case.clone());
-                    #[cfg(not(rv_scanner))]
-                    let key = case;
-                    if !distinct.insert(key) { return Err(UNREACHABLE.into()); }
+                    if !distinct.insert(case) { return Err(UNREACHABLE.into()); }
                 }
                 coverage.observe(case, guarded)?;
             }
@@ -1332,9 +1343,6 @@ impl Parser {
         }
         self.declarations.typing.graph.remember(pos, self.words.pos, output);
         coverage.check(&mut self.declarations, pos)?;
-        #[cfg(rv_scanner)]
-        let projected = coverage.projected;
-        #[cfg(not(rv_scanner))]
         let projected = arms.iter().any(|arm| arm.choices.iter().any(Case::needs_extraction));
         if !coverage.complete {
             let fallback = if projected { coverage.check_projected().err() } else { None };

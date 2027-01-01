@@ -344,3 +344,76 @@ fn coverage_finish(CoverageState state, mut fn(int) -> result<unit> visit) -> re
         _ { err(required) }
     }
 }
+
+struct MatchHeader(int start, list<MatchTree> choices, list<text> names, bool guarded);
+struct MatchProgram(text code, list<(text,list<text>)> checks, list<MatchTree> rows, option<text> fallback);
+
+// Keep the 512-row bound on deferred products. Only unconditional
+// alternatives can contribute to a proof that every input is covered.
+fn match_rows(list<MatchArm> arms) -> list<MatchTree> {
+    let mut rows = list<MatchTree>();
+    let mut correlated = false;
+    for arm in arms {
+        if is_none(arm.guard) {
+            if list_len(arm.choices)>512-list_len(rows) { return []; }
+            for tree in arm.choices {
+                correlated = correlated || coverage_correlated(tree);
+                push(rows,tree);
+            }
+        }
+    }
+    if correlated { rows } else { [] }
+}
+
+// Read a complete group before evaluating its guard. This preserves
+// source error order and lets all alternatives share one guard and body.
+fn match_program(text value, mut fn() -> result<option<MatchHeader>> read,
+                 mut fn(MatchHeader,int) -> result<(option<text>,text)> finish,
+                 fn(bool) -> option<text> subject) -> result<MatchProgram> {
+    let mut levels = list<MatchLevel>();
+    let mut arms = list<MatchArm>();
+    let mut projected = false;
+    let mut unconditional = false;
+    let mut borrow = true;
+    while let some(header) = read()? {
+        if list_len(header.choices)==0 { return err("expected pattern"); }
+        let mut distinct = set<text>();
+        for choice in header.choices {
+            if header.guarded && list_len(header.choices)>1 {
+                let key = pattern_key(choice);
+                if set_contains(distinct,key) { return err(MATCH_DUPLICATE); }
+                set_insert(distinct,key);
+            }
+            projected = projected || binding_projected(choice);
+            levels = history_observe(levels,choice,header.guarded)?;
+        }
+        let (guard,body) = finish(header,list_len(arms))?;
+        unconditional = unconditional || is_none(guard);
+        borrow = borrow && is_none(guard) && list_len(header.names)==0;
+        push(arms,MatchArm(header.choices,header.names,guard,body));
+    }
+    if !unconditional { return err("match needs an unconditional arm"); }
+    let direct = !projected && levels[0].family=="text";
+    // A guard can change the input before another arm runs. Only
+    // unguarded string tests without captures may use the borrowed view.
+    let piece = subject(direct && borrow);
+    let checks = history_check(levels,0)?;
+    let mut rows = list<MatchTree>();
+    let mut fallback = none::<text>();
+    if !levels[0].complete {
+        rows = match_rows(arms);
+        if projected {
+            if let err(reason) = history_projected(levels) {
+                if list_len(rows)==0 { return err(reason); }
+                fallback = some(reason);
+            }
+        }
+    }
+    let code = if projected { match_projected(value,arms) }
+        else if direct {
+            let view = if let some(text_view) = piece { text_view }
+                else { "String::as_str(&("+value+"))" };
+            match_direct(view,arms)
+        } else { match_direct(value,arms) };
+    ok(MatchProgram(code,checks,rows,fallback))
+}
