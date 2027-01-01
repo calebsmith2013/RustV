@@ -2881,6 +2881,8 @@ Integrity	compiler.editor_fixes	test_editor_suggestions	compiler.editor_mention 
 Integrity	compiler.editor_fixes	test_editor_hints	compiler.editor_hint compiler.editor_quick_fix	Screen diagnostics for automatic fixes and quote explicit workspace actions.
 Integrity	compiler.editor_fixes	test_editor_semicolon	compiler.editor_semicolon	Match the URI, message and exact range of a discarded final semicolon.
 Integrity	compiler.editor_fixes	test_editor_apply	compiler.editor_edit_boundary compiler.editor_apply	Apply ordered edits as a single operation and refuse overlaps and invalid byte ranges.
+Integrity	compiler.editor_fixes	test_editor_write_order	compiler.editor_write	Check every input before writing and unwind only the replaced files after a failure.
+Integrity	compiler.editor_fixes	test_editor_commit_modes	compiler.editor_commit	Keep check and preview modes read-only and report edits only after verification.
 Integrity	compiler.editor_bounds	test_editor_bound_slots	compiler.editor_bound_words compiler.editor_bound_list compiler.editor_bound_slot	Distinguish supertraits, generic parameters and where predicates from completed or unrelated expressions.
 Integrity	compiler.editor_bounds	test_editor_bound_members	compiler.editor_bound_name compiler.editor_parameter compiler.editor_bound_owner	Select the nearest type parameter and visible trait alias without guessing unavailable names.
 Integrity	compiler.editor_bounds	test_editor_bound_changes	compiler.editor_keep_bound compiler.editor_bound_change	Compare canonical trait names and preserve local spellings and comments when replacing weaker bounds.

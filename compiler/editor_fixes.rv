@@ -225,3 +225,53 @@ fn editor_quick_fix(text title, bool preferred, text uri, text range, text repla
     "{\"title\":"+editor_quote(title)+",\"kind\":\"quickfix\",\"isPreferred\":"+flag+
         ",\"edit\":{\"changes\":"+changes+"}}"
 }
+
+eq enum EditorWrite { Writable, Compare, Replace, Restore }
+
+// Check every destination and every input, including unchanged files,
+// before publishing anything. Only the successfully replaced prefix is
+// eligible for rollback. Keep going after a failed restoration so the
+// caller gets all failures in reverse publication order.
+fn editor_write(int files, int inputs, mut fn(EditorWrite,int) -> result<unit> step) -> result<unit> {
+    for i in 0..files { step(EditorWrite::Writable,i)?; }
+    for i in 0..inputs { step(EditorWrite::Compare,i)?; }
+    for i in 0..files {
+        if let err(issue) = step(EditorWrite::Replace,i) {
+            let mut report = issue;
+            let mut prior = i;
+            while prior>0 {
+                prior-=1;
+                if let err(reason) = step(EditorWrite::Restore,prior) {
+                    text_append(report,"\ncould not restore "+reason);
+                }
+            }
+            return err(report);
+        }
+    }
+    ok(())
+}
+
+// Verify the combined snapshot once before reporting changes. Preview
+// and check modes must never ask for writable files or start publication.
+fn editor_commit(list<text> actions, int files, int inputs, bool check_only, bool dry,
+                 mut fn() -> result<option<text>> verify, mut fn(text) -> unit report,
+                 mut fn(EditorWrite,int) -> result<unit> step) -> result<unit> {
+    if files==0 {
+        report("No automatic fixes");
+        return ok(());
+    }
+    if let some(message) = verify()? {
+        return err("proposed edits failed verification, no files changed\n"+message);
+    }
+    for action in actions { report(action); }
+    let count = int_text(list_len(actions));
+    if check_only { return err(count+" automatic fixes available"); }
+    let summary = count+" edits in "+int_text(files)+" files";
+    if dry {
+        report("Would apply "+summary);
+        return ok(());
+    }
+    editor_write(files,inputs,step)?;
+    report("Applied "+summary);
+    ok(())
+}

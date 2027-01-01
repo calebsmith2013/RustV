@@ -213,3 +213,87 @@ fn test_editor_apply() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_write_order() -> result<unit> {
+    trials(|n| {
+        let files = 3+n%10;
+        let inputs = files+1+draw(n,1)%4;
+        let mut order = list<(EditorWrite,int)>();
+        for i in 0..files { push(order,(EditorWrite::Writable,i)); }
+        for i in 0..inputs { push(order,(EditorWrite::Compare,i)); }
+        for i in 0..files { push(order,(EditorWrite::Replace,i)); }
+        let mut seen = list<(EditorWrite,int)>();
+        editor_write(files,inputs,|step,i| { push(seen,(step,i)); ok(()) })?;
+        test.equal(seen,order);
+        for at in [n%files,files+n%inputs,files+inputs,files+inputs+draw(n,2)%files,
+                   list_len(order)-1] {
+            let mut expected = list<(EditorWrite,int)>();
+            for i in 0..at+1 { push(expected,order[i]); }
+            let mut error = "failed";
+            let (stage,index) = order[at];
+            if stage==EditorWrite::Replace {
+                for offset in 0..index {
+                    let prior = index-offset-1;
+                    push(expected,(EditorWrite::Restore,prior));
+                    if prior%2==0 { text_append(error,"\ncould not restore file "+int_text(prior)); }
+                }
+            }
+            let mut trace = list<(EditorWrite,int)>();
+            let outcome = editor_write(files,inputs,|step,i| {
+                push(trace,(step,i));
+                if (step,i)==order[at] { return err("failed"); }
+                if step==EditorWrite::Restore && i%2==0 { return err("file "+int_text(i)); }
+                ok(())
+            });
+            test.equal(outcome,err(error));
+            test.equal(trace,expected);
+        }
+        ok(())
+    })
+}
+
+fn test_editor_commit_modes() -> result<unit> {
+    trials(|n| {
+        let files = n%7+1;
+        let actions = ["change "+int_text(n),"second"];
+        let mut calls = 0;
+        let mut messages = list<text>();
+        editor_commit(actions,0,1,true,false,|| err("verify"),|s| { push(messages,s); },
+                      |step,i| err("write"))?;
+        test.equal(messages,["No automatic fixes"]);
+        for detail in [false,true] {
+            let failure = editor_commit(actions,files,files,false,false,|| {
+                calls+=1;
+                if detail { return ok(some("rejected")); }
+                err("compiler failed")
+            },|s| { push(messages,s); },|step,i| err("write"));
+            let reason = if detail { "proposed edits failed verification, no files changed\nrejected" }
+                         else { "compiler failed" };
+            test.equal(failure,err(reason));
+        }
+        test.equal(messages,["No automatic fixes"]);
+        test.equal(calls,2);
+        for (check,dry) in [(true,false),(true,true),(false,true),(false,false)] {
+            let mut log = list<text>();
+            let mut writes = 0;
+            let result_value = editor_commit(actions,files,files+1,check,dry,
+                || { calls+=1; ok(none()) },|s| { push(log,s); },|step,i| { writes+=1; ok(()) });
+            let mut expected = actions;
+            if check { test.equal(result_value,err("2 automatic fixes available")); }
+            else {
+                test.equal(result_value,ok(()));
+                let verb = if dry { "Would apply" } else { "Applied" };
+                push(expected,verb+" 2 edits in "+int_text(files)+" files");
+            }
+            test.equal(log,expected);
+            if check || dry { test.equal(writes,0); } else { test.equal(writes,files*3+1); }
+        }
+        test.equal(calls,6);
+        let mut log = list<text>();
+        let refused = editor_commit(actions,files,files,false,false,|| ok(none()),
+                      |s| { push(log,s); },|step,i| err("read only"));
+        test.equal(refused,err("read only"));
+        test.equal(log,actions);
+        ok(())
+    })
+}

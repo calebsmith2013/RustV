@@ -460,63 +460,102 @@ pub(super) fn run(mut project: Project, check_only: bool, dry: bool) -> Result<(
         .iter()
         .filter(|path| project.index.files[*path].text != project.original[*path])
         .collect();
-    if changed.is_empty() {
-        println!("No automatic fixes");
-        return Ok(());
-    }
-    // The snapshot compiler checks all files with the normal native backend
-    // and disables Cargo. It cannot execute dependency build scripts.
-    let result = check::compiler(&project.index)?;
-    if !result.status.success() {
-        return Err(format!(
-            "proposed edits failed verification, no files changed\n{}",
-            String::from_utf8_lossy(&result.stderr).trim()
-        ));
-    }
-    for action in &actions {
-        println!("{action}");
-    }
-    if check_only {
-        return Err(format!("{} automatic fixes available", actions.len()));
-    }
-    if dry {
-        println!(
-            "Would apply {} edits in {} files",
-            actions.len(),
-            changed.len()
-        );
-        return Ok(());
-    }
-    for path in &changed {
-        writable(path)?;
-    }
-    for (path, original) in &project.original {
-        if fs::read_to_string(path).as_ref().ok() != Some(original) {
-            return Err(format!("{} changed during inspection", path.display()));
-        }
-    }
-    for (index, &path) in changed.iter().enumerate() {
-        if let Err(mut error) = super::super::format::save(
-            path,
-            &project.original[path],
-            &project.index.files[path].text,
-        ) {
-            // Undo earlier replacements only if they still contain our edits.
-            for &prior in changed[..index].iter().rev() {
-                if let Err(reason) = super::super::format::save(
-                    prior,
-                    &project.index.files[prior].text,
-                    &project.original[prior],
-                ) {
-                    error.push_str(&format!(
-                        "\ncould not restore {}: {reason}",
-                        prior.display()
-                    ));
+    #[cfg(rv_scanner)]
+    {
+        use scanner::rv_EditorWrite as Step;
+        let mut originals = project.original.iter();
+        scanner::rv_editor_commit(
+            scanner::RvList::new(actions), changed.len() as u64, project.original.len() as u64, check_only, dry,
+            || {
+                // Compile the complete snapshot without running dependency build scripts.
+                let result = check::compiler(&project.index)?;
+                Ok((!result.status.success()).then(|| String::from_utf8_lossy(&result.stderr).trim().to_owned()))
+            },
+            |message| println!("{message}"),
+            |step, i| match step {
+                Step::v_Compare => {
+                    let (path, original) = originals.next().expect("one check per input");
+                    if fs::read_to_string(path).as_ref().ok() == Some(original) {
+                        Ok(())
+                    } else {
+                        Err(format!("{} changed during inspection", path.display()))
+                    }
                 }
-            }
-            return Err(error);
-        }
+                Step::v_Writable => writable(changed[i as usize]),
+                Step::v_Replace | Step::v_Restore => {
+                    let path = changed[i as usize];
+                    let original = &project.original[path];
+                    let edited = &project.index.files[path].text;
+                    if step == Step::v_Replace {
+                        super::super::format::save(path, original, edited)
+                    } else {
+                        super::super::format::save(path, edited, original)
+                            .map_err(|reason| format!("{}: {reason}", path.display()))
+                    }
+                }
+            },
+        )
     }
-    println!("Applied {} edits in {} files", actions.len(), changed.len());
-    Ok(())
+    #[cfg(not(rv_scanner))]
+    {
+        if changed.is_empty() {
+            println!("No automatic fixes");
+            return Ok(());
+        }
+        // The snapshot compiler checks all files with the normal native backend
+        // and disables Cargo. It cannot execute dependency build scripts.
+        let result = check::compiler(&project.index)?;
+        if !result.status.success() {
+            return Err(format!(
+                "proposed edits failed verification, no files changed\n{}",
+                String::from_utf8_lossy(&result.stderr).trim()
+            ));
+        }
+        for action in &actions {
+            println!("{action}");
+        }
+        if check_only {
+            return Err(format!("{} automatic fixes available", actions.len()));
+        }
+        if dry {
+            println!(
+                "Would apply {} edits in {} files",
+                actions.len(),
+                changed.len()
+            );
+            return Ok(());
+        }
+        for path in &changed {
+            writable(path)?;
+        }
+        for (path, original) in &project.original {
+            if fs::read_to_string(path).as_ref().ok() != Some(original) {
+                return Err(format!("{} changed during inspection", path.display()));
+            }
+        }
+        for (index, &path) in changed.iter().enumerate() {
+            if let Err(mut error) = super::super::format::save(
+                path,
+                &project.original[path],
+                &project.index.files[path].text,
+            ) {
+                // Undo earlier replacements only if they still contain our edits.
+                for &prior in changed[..index].iter().rev() {
+                    if let Err(reason) = super::super::format::save(
+                        prior,
+                        &project.index.files[prior].text,
+                        &project.original[prior],
+                    ) {
+                        error.push_str(&format!(
+                            "\ncould not restore {}: {reason}",
+                            prior.display()
+                        ));
+                    }
+                }
+                return Err(error);
+            }
+        }
+        println!("Applied {} edits in {} files", actions.len(), changed.len());
+        Ok(())
+    }
 }
