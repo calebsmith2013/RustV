@@ -156,6 +156,14 @@ fn test_utf8_byte_storage() -> result<unit> {
         let source = sample_text(n);
         let data = encoding.bytes(source);
         test.equal(bytes.len(data),text.byte_len(source));
+        let copy: fn(text) -> bytes = encoding.bytes;
+        let mut result = copy(source);
+        test.equal(result,data);
+        if bytes.len(data)!=0 {
+            result[0] = result[0]^255;
+            test.equal(text_byte_at(source,0),data[0]);
+            test.expect(result[0]!=data[0],"encoded bytes must be independent");
+        }
         for i in 0..bytes.len(data) {
             test.equal(byte_at(data,i),text_byte_at(source,i));
         }

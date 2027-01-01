@@ -36,12 +36,6 @@ pub(super) fn rv_segment_width(width: u64) -> u64 {
     width
 }
 
-// Construct a buffer from indexed reads, checking each byte conversion.
-pub(super) fn rv_fill_bytes(size: u64, read: impl Fn(u64) -> u64) -> Arc<[u8]> {
-    let count = usize::try_from(size).expect("byte buffer too large");
-    (0..count).map(|i| u8::try_from(read(i as u64)).expect("invalid byte")).collect()
-}
-
 // Decode UTF-8 or report the length of the valid prefix in bytes.
 pub(super) fn rv_store_text(source: Arc<[u8]>) -> Result<String, u64> {
     std::str::from_utf8(&source)

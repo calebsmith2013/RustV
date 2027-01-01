@@ -23,3 +23,10 @@ fn _utf8_text(bytes data, int start, int size) -> result<text> {
     }
     ok(out)
 }
+
+// Both encoders allocate the exact number of octets before calling here.
+// A checked text input cannot contain an invalid byte or a partial scalar.
+fn _utf8_fill(text value, int size, mut bytes data) -> bytes {
+    for i in 0..size { data[i] = text_byte_at(value,i); }
+    data
+}

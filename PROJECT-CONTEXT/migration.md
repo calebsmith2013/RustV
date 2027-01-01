@@ -160,6 +160,13 @@ and both UTF-8 predicates share `_prefix` in `core/bytes/bytes.rv`. CSV
 uses the byte count for malformed fields. Run `python3 tools/contracts.py stdlib.bytes stdlib.csv stdlib.platform stdlib.wav --stage 2`
 to compare prefix offsets, copy behavior, padding and PCM headers.
 
+The first-class `encoding.bytes` path and the embedded implementation
+call `_utf8_fill` in `core/bytes/utf8_text.rv` with an exact allocation.
+The underlying module supplies `zeroed` directly inside `BYTE_SOURCES`
+and through `std bytes` in `encoding_sync.rv`. Keep both covered when
+optimizing resolved calls. Check `make check-value-seeds` and run
+`python3 tools/contracts.py stdlib.adapters stdlib.encoding --stage 2`.
+
 ## Shared text input
 
 Archive names, CSV fields, JSON input, regular expressions, statistics

@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Native and compiled web adapters fill one contiguous byte buffer. Supply
-// its exact length and contents without an intermediate list<int>.
+// First-class function calls use the same RustV encoder as embedded programs.
 use std text as utf8;
-
-// Fill a byte span by requesting the value at each offset.
-host fn fill_bytes(int size, fn(int) -> int read) -> bytes;
 
 // Encode a text value as a UTF-8 byte buffer. The result has no added terminator.
 fn bytes(text text) -> bytes {
     let size = utf8.byte_len(text);
-    fill_bytes(size, |i| text_byte_at(text,i))
+    _utf8_fill(text, size, zeroed(size))
 }
 
 // Checked string storage can copy a complete buffer at once. If this

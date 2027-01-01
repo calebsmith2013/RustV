@@ -6,11 +6,8 @@ use std text as utf8;
 
 // Collect the UTF-8 bytes of a text value for a synchronous caller.
 fn bytes(text value) -> bytes {
-    let mut octets = list<int>();
-    for i in 0..utf8.byte_len(value) {
-        push(octets, text_byte_at(value, i));
-    }
-    option_unwrap_or(buf.from_octets(octets), b"")
+    let size = utf8.byte_len(value);
+    _utf8_fill(value, size, buf.zeroed(size))
 }
 
 // Validate the entire byte span as UTF-8 and report a decoding error for malformed input.

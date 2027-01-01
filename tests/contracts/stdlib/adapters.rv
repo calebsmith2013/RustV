@@ -15,6 +15,12 @@ fn test_adapter_utf8() -> result<unit> {
         let word = sample_text(n);
         let raw = encoding.bytes(word);
         test.equal(bytes(word), raw);
+        let encode: fn(text) -> bytes = bytes;
+        test.equal(encode(word),raw);
+        let size = buf.len(raw);
+        let blank = buf.zeroed(size);
+        test.equal(_utf8_fill(word,size,blank),raw);
+        test.equal(blank,buf.zeroed(size));
         test.equal(text(raw)?, word);
         for i in 0..buf.len(raw) { test.equal(text_byte_at(word, i), raw[i]); }
         test.equal(text_byte_at(word, buf.len(raw)), 256);
