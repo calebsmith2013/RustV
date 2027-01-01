@@ -210,8 +210,10 @@ Only a first-page control failure permits a fresh, limited search. Never
 combine a partial page with this result. The optional `review_users`,
 `review_profiles` and `review_affiliations` reads in `lib.rv` retain
 eligibility issues in a separate list only after validating the complete
-response and checking the rejected identities. Keep ordinary reads and
-`replace` strict. `make check-winldap-host` substitutes
+response. `Entry::checked_user` checks GUIDs and case-insensitive names on
+every review row, including filtered accounts. Keep the identity sets for
+the whole scan or lookup, and validate a batch before reading policy
+evidence. Keep ordinary reads and `replace` strict. `make check-winldap-host` substitutes
 an in-memory session. `make check-winldap` links a read-only example and
 runs the target tests in Wine. `tools/contract_winldap.py` instruments
 the kit separately. `make check-winldap-coverage` runs both sets of

@@ -227,13 +227,18 @@ impl Entry {
     fn has(&self, &str key, &str value) -> bool {
         self.0.get(key).is_some_and(|values| values.iter().any(|v| v == value.as_bytes()))
     }
+    // A filtered or unverified account still occupies one identity in a review.
+    fn identity(&self) -> result<(Guid, text), Error> {
+        let account = self.string("sAMAccountName")?;
+        if account.is_empty() { return err(Error::Read); }
+        let id = Guid::from_directory(self.scalar("objectGUID")?.ok_or(Error::Read)?)?;
+        ok((id, account))
+    }
     // Preserve the original fail-fast behavior unless a caller explicitly
     // requested a review. Even rejected rows must have a distinct identity.
     fn reject(&self, &mut option<Vec<UnverifiedAccount>> issues, &str field) -> result<option<User>, Error> {
         let rejected = issues.as_mut().ok_or(Error::Account)?;
-        let account = self.string("sAMAccountName")?;
-        if account.is_empty() { return err(Error::Read); }
-        let id = Guid::from_directory(self.scalar("objectGUID")?.ok_or(Error::Read)?)?;
+        let (id, account) = self.identity()?;
         let absent = matches!(self.scalar(field), Ok(None));
         let issue = match (field, absent) {
             ("userAccountControl", true) => AccountIssue::MissingControl,
@@ -244,6 +249,22 @@ impl Entry {
         };
         rejected.push(UnverifiedAccount { id, account, issue });
         ok(none())
+    }
+    // Validate every review row, including those excluded by eligibility.
+    // Ordinary reads still check only users that passed the status filter.
+    fn checked_user(&self, &Scope scope, &mut option<Vec<UnverifiedAccount>> issues,
+        impl FnOnce(Guid, &str) -> bool accept) -> result<option<User>, Error> {
+        let user = self.user(scope, issues)?;
+        let valid = match &user {
+            Some(row) => accept(row.id, &row.account),
+            None if issues.is_some() => {
+                let (id, account) = self.identity()?;
+                accept(id, &account)
+            }
+            None => true,
+        };
+        if !valid { return err(Error::Incomplete); }
+        ok(user)
     }
     // Discard disabled, non-user and expired accounts after checking the naming context.
     fn user(&self, &Scope scope, &mut option<Vec<UnverifiedAccount>> issues) -> result<option<User>, Error> {
@@ -448,20 +469,12 @@ impl Directory {
         let mut accounts = BTreeSet::new();
         let mut entries = Vec::new();
         for entry in page.entries {
-            if let Some(user) = entry.user(&self.scope, &mut issues)? {
-                if !wanted.remove(&user.id) || (review && !accounts.insert(user.account.to_lowercase())) {
-                    return err(Error::Incomplete);
-                }
-                entries.push((user, entry));
-            }
+            let user = entry.checked_user(&self.scope, &mut issues, |id, name| {
+                wanted.remove(&id) && (!review || accounts.insert(name.to_lowercase()))
+            })?;
+            if let Some(user) = user { entries.push((user, entry)); }
         }
-        let unverified = issues.unwrap_or_default();
-        for row in &unverified {
-            if !wanted.remove(&row.id) || !accounts.insert(row.account.to_lowercase()) {
-                return err(Error::Incomplete);
-            }
-        }
-        ok(AccountReview { entries, unverified })
+        ok(AccountReview { entries, unverified: issues.unwrap_or_default() })
     }
 
     /// Fetch direct group names and organization details only on request.
@@ -530,21 +543,13 @@ impl Directory {
             if count > 100_000 { return err(Error::Limit); }
             if page.entries.is_empty() && !page.next.is_empty() { return err(Error::Incomplete); }
             for row in page.entries {
-                if let Some(user) = row.user(&self.scope, &mut issues)? {
-                    if !ids.insert(user.id) || !accounts.insert(user.account.to_lowercase()) {
-                        return err(Error::Incomplete);
-                    }
-                    users.push(user);
-                }
+                let user = row.checked_user(&self.scope, &mut issues, |id, name| {
+                    ids.insert(id) && accounts.insert(name.to_lowercase())
+                })?;
+                if let Some(user) = user { users.push(user); }
             }
             if page.next.is_empty() {
-                let unverified = issues.unwrap_or_default();
-                for row in &unverified {
-                    if !ids.insert(row.id) || !accounts.insert(row.account.to_lowercase()) {
-                        return err(Error::Incomplete);
-                    }
-                }
-                return ok(AccountReview { entries: users, unverified });
+                return ok(AccountReview { entries: users, unverified: issues.unwrap_or_default() });
             }
             cookie = page.next;
         }
