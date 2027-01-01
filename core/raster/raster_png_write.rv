@@ -38,7 +38,7 @@ fn _write_rgb_png(image source) -> result<bytes> {
             _filter_rows(native.view(file),rows,width,height,3);
             let table = native.region(work,length,deflate_workspace(length,3));
             let block = native.region(file,_png_block_start(),deflate_bound(length));
-            let packed = _pixel_block(native.view(rows),block,table);
+            let packed = _pixel_block(native.view(rows),block,table,width);
             if packed!=0 { return ok(_png_assemble(width,height,3,file,rows,packed)); }
             let used = _png_filtered(width,height,3,file,work);
             if used==0 { return err("PNG compression failed"); }
@@ -51,21 +51,31 @@ fn _write_rgb_png(image source) -> result<bytes> {
 // around zero. Code the literals and runs with one dynamic DEFLATE block.
 // Leave small or noisy inputs to the general-purpose match finder.
 
-// RFC 1951 sections 3.2.2 and 3.2.7. Sample at most 16,383 bytes.
+// RFC 1951 sections 3.2.2 and 3.2.7. Sample at most 8,192 pixel bytes.
 // A positive weight for every symbol keeps unsampled bytes encodable.
-fn _pixel_codes(native.View data, native.Buffer output, native.Buffer words) -> int {
+fn _pixel_codes(native.View data, native.Buffer output, native.Buffer words, int width) -> int {
     let size = native.length(data);
+    let stride = width*3;
+    let pixels = size-size/(stride+1);
+    let samples = 8192;
     let mut weight = array[1; 286];
-    let step = (size/8192) | 1;
-    let mut at = 0;
-    while at < size {
-        weight[native.u8(data,at)] += 1;
-        at += step;
+    let mut repeats = 0;
+    for i in 0..samples {
+        // Vary the column even when evenly spaced samples align with rows.
+        let pixel = ((i*pixels)/samples + i%stride)%pixels;
+        let column = pixel%stride;
+        let at = pixel+pixel/stride+1;
+        let value = native.u8(data,at);
+        weight[value] += 1;
+        if column>0 && value!=native.u8(data,at-1) {
+            if (column>=3 && value==native.u8(data,at-3)) || (at>stride+1 && value==native.u8(data,at-stride-1)) {
+                repeats += 1;
+            }
+        }
     }
-    let samples = size / step;
     let mut near = weight[0];
     for i in 1..4 { near += weight[i]+weight[256-i]; }
-    if near*8 < samples { return 0; }
+    if near*8 < samples || repeats*4>=samples { return 0; }
     // Reserve short codes for the most frequent run lengths and the
     // maximum length, which repeats across constant spans.
     for i in 257..286 {
@@ -140,11 +150,11 @@ fn _pixel_codes(native.View data, native.Buffer output, native.Buffer words) -> 
 
 // A zero return requests the ordinary encoder. Even on early exit no
 // write can cross the output or scratch bounds.
-fn _pixel_block(native.View data, native.Buffer output, native.Buffer table) -> int {
+fn _pixel_block(native.View data, native.Buffer output, native.Buffer table, int row_width) -> int {
     let size = native.length(data);
     if size < 16384 || native.capacity(table)<4*286 || native.capacity(output)<deflate_bound(size) { return 0; }
     let words = native.region(table,0,4*286);
-    let pos = _pixel_codes(data,output,words);
+    let pos = _pixel_codes(data,output,words,row_width);
     if pos==0 { return 0; }
     let mut write = pos/8;
     let mut fill = pos&7;

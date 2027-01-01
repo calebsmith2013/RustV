@@ -194,15 +194,32 @@ fn test_raster_png() -> result<unit> {
         test.equal(image_bytes(raster.decode(encoded)?),image_bytes(source));
     }
     // Smooth rows, noisy rows and a transition between the two.
-    for rows in [0,9,96] {
+    for rows in [0,9,48,96] {
         let pixels = [for i in 0..(97*96) {
             let shade = if i<97*rows { (i%97)*0x010101 } else { draw(7,i)&0xffffff };
             (shade<<8)|255
         }];
         let source = image_from_pixels(97,96,pixels)?;
         let encoded = raster.encode(source,"png-rgb")?;
+        if rows==48 { test.equal(encoded[43]&7,5); }
         test.equal(image_bytes(raster.decode(encoded)?),image_bytes(source));
     }
+    let pattern = [for i in 0..(336*480) {
+        let x = i%336;
+        let y = i/336;
+        (((x+73*y)&255)<<24)|(((2*x+73*y)&255)<<16)|(((3*x+73*y)&255)<<8)|255
+    }];
+    let patterned = image_from_pixels(336,480,pattern)?;
+    let pattern_png = raster.encode(patterned,"png-rgb")?;
+    test.equal(pattern_png[43]&7,3);
+    test.expect(bytes.len(pattern_png)<20000, "repeating RGB residuals use the match finder");
+    test.equal(image_bytes(raster.decode(pattern_png)?),image_bytes(patterned));
+    // At this height the old sampling step aligned with the filter bytes.
+    let noise = [for i in 0..(100*8192) { ((draw(7,i)&0xf0f0f0)<<8)|255 }];
+    let noisy = image_from_pixels(100,8192,noise)?;
+    let noisy_png = raster.encode(noisy,"png-rgb")?;
+    test.equal(noisy_png[43]&7,3);
+    test.equal(image_bytes(raster.decode(noisy_png)?),image_bytes(noisy));
     trials(|n| {
         let w = 1 + n % 13;
         let h = 1 + draw(n,1) % 11;
