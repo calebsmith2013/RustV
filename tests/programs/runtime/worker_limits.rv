@@ -23,7 +23,19 @@ fn main() -> result<unit> {
         return ok(());
     }
     let mode = values[0];
-    if mode == "full" {
+    if mode == "input-bytes" {
+        let head = io.read_stdin(0)?;
+        if head != b"" { return err("nonempty prefix"); }
+        io.save_file(path("input.bin"),io.read_stdin(~0)?)?;
+        if io.read_stdin(1)? != b"" { return err("trailing bytes"); }
+    } else if mode == "input-mixed" {
+        print(encoding.hex(io.read_stdin(1)?));
+        match io.read_line() {
+            err(_) { print("invalid line"); }
+            ok(line) { print(option_unwrap_or(line,"EOF")); }
+        }
+        io.save_file(path("tail.bin"),io.read_stdin(3)?)?;
+    } else if mode == "full" {
         io.write_text(text.repeat("λ",32766))?;
         stderr("猫");
         print("suppressed");
