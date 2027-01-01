@@ -72,6 +72,44 @@ extern "C" {
                              patch: *const u8, width: usize) -> c_int;
 }
 
+extern "C" {
+    fn rustv_git_hashsig_create(out: *mut *mut c_void, data: *const u8, len: usize, flags: c_int) -> c_int;
+    fn rustv_git_hashsig_create_fromfile(out: *mut *mut c_void, path: *const c_char, flags: c_int) -> c_int;
+    fn rustv_git_hashsig_compare(a: *const c_void, b: *const c_void) -> c_int;
+    fn rustv_git_hashsig_free(sig: *mut c_void);
+}
+
+unsafe fn check_similarity(dest: &CStr) {
+    let path = format!("{}.samples",dest.to_str().unwrap());
+    let name = CString::new(path.as_str()).unwrap();
+    let sample = b"hello world\nred\nblue\ngreen\n";
+    let spaces = b"  hello  world\r\nred\n blue\ngreen\n";
+    let mut a = null_mut();
+    let mut b = null_mut();
+    assert_eq!(rustv_git_hashsig_create(&mut a,sample.as_ptr(),5,0),-6);
+    assert_eq!(rustv_git_hashsig_create(&mut a,sample.as_ptr(),5,3),-1);
+    assert!(a.is_null());
+    std::fs::write(&path,spaces).unwrap();
+    for (flags,score) in [(0,50),(1,100),(2,75)] {
+        assert_eq!(rustv_git_hashsig_create(&mut a,sample.as_ptr(),sample.len(),flags),0);
+        assert_eq!(rustv_git_hashsig_create_fromfile(&mut b,name.as_ptr(),flags),0);
+        assert_eq!(rustv_git_hashsig_compare(a,b),score);
+        rustv_git_hashsig_free(a);
+        rustv_git_hashsig_free(b);
+    }
+    let mut many = b"x\n".repeat(2047);
+    many.extend_from_slice(b"\n  tail\n");
+    std::fs::write(&path,&many).unwrap();
+    assert_eq!(rustv_git_hashsig_create_fromfile(&mut a,name.as_ptr(),2),0);
+    assert_eq!(rustv_git_hashsig_create(&mut b,many.as_ptr(),many.len(),2),0);
+    assert_eq!(rustv_git_hashsig_compare(a,b),100);
+    rustv_git_hashsig_free(a);
+    rustv_git_hashsig_free(b);
+    rustv_git_hashsig_free(null_mut());
+    std::fs::remove_file(&path).unwrap();
+    assert!(rustv_git_hashsig_create_fromfile(&mut null_mut(),name.as_ptr(),4)<0);
+}
+
 unsafe fn check_delta() {
     let base: Vec<u8> = (0..155_000).map(|i| (i * 17 % 251) as u8).collect();
     let mut target = base.clone();
@@ -325,6 +363,7 @@ fn main() {
         check_queues();
         check_zstream();
         check_delta();
+        check_similarity(&args[1]);
         let code = git_clone(&mut repo, args[0].as_ptr(), args[1].as_ptr(), std::ptr::null());
         if code < 0 {
             let error = git_error_last();
@@ -421,4 +460,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

@@ -53,7 +53,8 @@ of another. Check the lockfile and notices for the build you distribute.
   We also checked pack windows and object buffers against their zstream
   adapter. We checked pack delta creation and application against
   libgit2's delta implementation, which credits JGit and the original
-  Git patch code by Nicolas Pitre.
+  Git patch code by Nicolas Pitre. Rename scoring follows the run and
+  whitespace rules of libgit2's similarity signatures.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

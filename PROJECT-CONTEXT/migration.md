@@ -190,6 +190,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_runs.rv` shares rename samples between staged blobs
+and the pinned client's `git_hashsig` callbacks. Include it in both
+`GIT_TREE` and `GIT_BYTES`. A working tree file ends a run at each
+4 KiB window. Carry the indentation state across windows and never
+read beyond the supplied range to skip trailing spaces. Staged blobs
+use one window with smart whitespace and allow small files. Test
+`stdlib.git_build` and `stdlib.git` with `tools/contracts.py` and
+the linked callbacks with `python3 tests/library/git_http.py`.
+
 `core/git/git_delta.rv` decodes sizes and copy ranges in the direct
 file reader and the bundled engine. Include it in both `GIT_TREE` and
 `GIT_BYTES`. The archive uses `git_delta_write.rv` for its reusable

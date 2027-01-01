@@ -43,6 +43,10 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Rename similarity](../../core/git/git_runs.rv) uses the same run
+sampler as staged changes. Worktree files are read in 4 KiB windows.
+The sampler retains at most 127 values at each end of the distribution.
+
 The [pack decoder](../../core/git/git_delta.rv) validates both lengths
 and the ranges of literal and copy commands before reading the base.
 The [delta writer](../../core/git/git_delta_write.rv) reuses the same

@@ -4,7 +4,7 @@
 
 // Select platform files explicitly. The Git client calls the RustV
 // HTTP decoder, index codec, stable sort, priority queues, UTF-8 helpers,
-// wildcard matcher, compression windows and pack deltas.
+// wildcard matcher, compression windows, pack deltas and similarity scores.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
@@ -16,7 +16,7 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
-    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c"];
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
             if !list_contains(supplied,file) {
@@ -85,6 +85,9 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
         "git_pqueue_pop=rustv_git_pqueue_pop",
         "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\"",
         "SHA1DC_CUSTOM_INCLUDE_UBC_CHECK_C=\"common.h\""];
+    for name in ["create","create_fromfile","free","compare"] {
+        push(flags,"git_hashsig_"+name+"=rustv_git_hashsig_"+name);
+    }
     for name in ["index_init","index_size","index_free","create_from_index",
                  "read_header","read_header_fromstream","apply"] {
         push(flags,"git_delta_"+name+"=rustv_git_delta_"+name);

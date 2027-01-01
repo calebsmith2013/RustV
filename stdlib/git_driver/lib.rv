@@ -348,6 +348,88 @@ mod buffers {
     }
 }
 
+// The similarity callbacks keep the client's path handling and short
+// file policy. Both buffers and working tree files use the same samples.
+#[cfg(not(rustv_system_git))]
+mod similarity {
+    use super::paths::primitives;
+    use std::ffi::{c_char, c_int};
+
+    unsafe extern "C" {
+        // Open a UTF-8 path with the platform-specific client flags.
+        fn git_futils_open_ro(*const c_char path) -> c_int;
+        // The portable reader retries interrupted calls and fills a window.
+        fn p_read(c_int fd, *mut u8 storage, usize capacity) -> isize;
+        // Match the client's p_close macro on each target.
+        #[cfg_attr(windows, link_name="_close")]
+        #[cfg_attr(not(windows), link_name="close")]
+        fn close_fd(c_int fd) -> c_int;
+        // Store a diagnostic on the calling thread.
+        fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+    }
+
+    // The client treats signatures as opaque handles.
+    pub struct Sample {
+        primitives::rv__RenameSignature signature,
+        bool ignore,
+    }
+
+    // GIT_HASHSIG_ALLOW_SMALL_FILES waives the four-run minimum.
+    fn finish(*mut *mut Sample out, primitives::rv__RenameSamples state) -> c_int {
+        if state.p_mode&4==0 && state.p_signature.p_low.as_slice().len()<4 {
+            unsafe { git_error_set_str(3,b"file too small for similarity signature calculation\0".as_ptr().cast()); }
+            return -6;
+        }
+        let ignore=state.p_mode&1!=0;
+        let signature=primitives::rv__rename_finish(state);
+        unsafe { *out=Box::into_raw(Box::new(Sample { signature, ignore })); }
+        0
+    }
+
+    // The two whitespace flags are mutually exclusive.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_hashsig_create(*mut *mut Sample out, *const u8 data, usize size, c_int flags) -> c_int {
+        if out.is_null() || flags&3==3 || (size!=0 && data.is_null()) || size>isize::MAX as usize { return -1; }
+        let state=primitives::rv__rename_start(flags as u64);
+        finish(out,primitives::rv__rename_window(state,size as u64,|i| unsafe { *data.add(i as usize) as u64 }))
+    }
+
+    // Preserve the sampling windows used by git_hashsig_create_fromfile.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_hashsig_create_fromfile(*mut *mut Sample out, *const c_char path, c_int flags) -> c_int {
+        if out.is_null() || path.is_null() || flags&3==3 { return -1; }
+        let fd=unsafe { git_futils_open_ro(path) };
+        if fd<0 { return fd; }
+        let mut state=primitives::rv__rename_start(flags as u64);
+        let mut storage=[0u8;4096];
+        loop {
+            let count=unsafe { p_read(fd,storage.as_mut_ptr(),storage.len()) };
+            if count<=0 {
+                unsafe { close_fd(fd); }
+                if count<0 {
+                    unsafe { git_error_set_str(2,b"read error calculating similarity hashes\0".as_ptr().cast()); }
+                    return count as c_int;
+                }
+                return finish(out,state);
+            }
+            state=primitives::rv__rename_window(state,count as u64,|i| storage[i as usize] as u64);
+        }
+    }
+
+    // The left operand selects the treatment of blank files.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_hashsig_compare(*const Sample a, *const Sample b) -> c_int {
+        let (left,right)=unsafe { (&*a,&*b) };
+        primitives::rv__rename_compare(left.signature.clone(),right.signature.clone(),left.ignore) as c_int
+    }
+
+    // Null is valid when creation failed.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_hashsig_free(*mut Sample sig) {
+        if !sig.is_null() { unsafe { drop(Box::from_raw(sig)); } }
+    }
+}
+
 // The full SDK links this engine once for Git and std regex. Other SDKs
 // include the same generated code directly from the regex module.
 #[doc(hidden)]

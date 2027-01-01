@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A similarity signature stores the two tails of the run distribution.
+// Keep the run boundary state between file reads, never the file contents.
+struct _RenameSignature(int size, bool terminated, list<int> low, list<int> high);
+struct _RenameSamples(int mode, bool leading, _RenameSignature signature);
+
+// Modes select exact bytes, ignored whitespace or indentation only.
+fn _rename_start(int mode) -> _RenameSamples {
+    _RenameSamples(mode,true,_RenameSignature(0,false,[],[]))
+}
+
+// Keep the most extreme samples at either end of the range. When the
+// boundary is crossed on a full heap the old root is retired. The next
+// run fills its slot, a detail visible in comparisons of large files.
+fn _rename_sample(mut list<int> heap, int value, bool low) -> list<int> {
+    if list_len(heap)<127 {
+        let mut at = list_len(heap);
+        push(heap,value);
+        while at>0 {
+            let parent = (at-1)/2;
+            if (low && heap[parent]>=value) || (!low && heap[parent]<=value) { break; }
+            list_swap(heap,at,parent);
+            at=parent;
+        }
+    } else if (low && value<heap[0]) || (!low && value>heap[0]) {
+        list_swap_remove(heap,0);
+        let mut at = 0;
+        while at<list_len(heap)/2 {
+            let mut child = at*2+1;
+            if child+1<list_len(heap) && ((low && heap[child+1]>heap[child]) ||
+                (!low && heap[child+1]<heap[child])) { child+=1; }
+            if (low && heap[at]>=heap[child]) || (!low && heap[at]<=heap[child]) { break; }
+            list_swap(heap,at,child);
+            at=child;
+        }
+    }
+    heap
+}
+
+// The native client supplies either one buffer or successive 4 KiB
+// file windows. A window ends the current run. A newline starts a new
+// indentation region, a NUL terminates the run without stripping spaces.
+fn _rename_window(_RenameSamples input, int size, fn(int) -> int read) -> _RenameSamples {
+    let mode = input.mode&3;
+    let mut leading = input.leading;
+    let mut terminated = input.signature.terminated;
+    let mut low = input.signature.low;
+    let mut high = input.signature.high;
+    let mut at = 0;
+    while at<size {
+        let mut n = 0;
+        let mut value = 0x8abcdef0;
+        while at<size && n<80 {
+            let c = read(at);
+            at+=1;
+            if mode!=0 {
+                if c==13 { continue; }
+                if (mode==1 || leading) && (c==32 || c==9 || c==11 || c==12) { continue; }
+            }
+            leading=c==10;
+            if c==0 || leading { terminated=true; break; }
+            value=(31*value+c)&0xffffffff;
+            n+=1;
+        }
+        if n==0 { continue; }
+        low=_rename_sample(low,value,true);
+        high=_rename_sample(high,value,false);
+        while at<size {
+            let c = read(at);
+            if c!=10 && c!=0 { break; }
+            at+=1;
+        }
+    }
+    let signature = _RenameSignature(input.signature.size+size,terminated,low,high);
+    _RenameSamples(input.mode,leading,signature)
+}
+
+// Sort just once. The caller decides whether to admit short files.
+fn _rename_finish(_RenameSamples input) -> _RenameSignature {
+    let mut low = input.signature.low;
+    let mut high = input.signature.high;
+    list_sort(low);
+    list_sort(high);
+    _RenameSignature(input.signature.size,input.signature.terminated,low,high)
+}
+
+// Count duplicate runs once per occurrence and round each tail down.
+fn _rename_overlap(list<int> a, list<int> b) -> int {
+    let mut i = 0;
+    let mut j = 0;
+    let mut common = 0;
+    while i<list_len(a) && j<list_len(b) {
+        if a[i]==b[j] { common+=1; i+=1; j+=1; }
+        else if a[i]<b[j] { i+=1; }
+        else { j+=1; }
+    }
+    200*common/(list_len(a)+list_len(b))
+}
+
+// With fewer than 127 low samples on the left, the client compares only the low tail.
+// Empty and blank inputs are equivalent in the ignore-whitespace mode.
+fn _rename_compare(_RenameSignature a, _RenameSignature b, bool ignore) -> int {
+    if list_len(a.low)==0 && list_len(b.low)==0 {
+        if ignore || (!a.terminated && !b.terminated) { return 100; }
+        return 0;
+    }
+    let score = _rename_overlap(a.low,b.low);
+    if list_len(a.low)<127 { return score; }
+    (score+_rename_overlap(a.high,b.high))/2
+}

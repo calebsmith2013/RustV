@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -67,6 +67,10 @@ fn test_git_build_options() -> result<unit> {
                      "git_zstream_deflatebuf=rustv_git_zstream_deflatebuf",
                      "git_zstream_inflatebuf=rustv_git_zstream_inflatebuf",
                      "git_zstream_get_output_chunk=rustv_git_zstream_get_output_chunk",
+                     "git_hashsig_create=rustv_git_hashsig_create",
+                     "git_hashsig_create_fromfile=rustv_git_hashsig_create_fromfile",
+                     "git_hashsig_compare=rustv_git_hashsig_compare",
+                     "git_hashsig_free=rustv_git_hashsig_free",
                      "git_delta_create_from_index=rustv_git_delta_create_from_index",
                      "git_delta_read_header_fromstream=rustv_git_delta_read_header_fromstream",
                      "git_delta_apply=rustv_git_delta_apply",
@@ -312,6 +316,38 @@ fn test_git_build_delta() -> result<unit> {
         test.expect(complete,"patch");
         test.equal(written,529);
         test.expect(!_git_delta_replay(529,529,4,end-1,read,discard),"truncated patch");
+        ok(())
+    })
+}
+
+// Keep the indentation rule across reads. A newline permits stripping
+// spaces, a NUL preserves them, and trailing spaces may fill a window.
+fn test_git_build_similarity() -> result<unit> {
+    let empty = _rename_start(2);
+    let blank = _rename_window(empty,6,|i| if i==0 { 10 } else { 32 });
+    test.expect(blank.leading,"indentation");
+    let a = _rename_finish(empty);
+    let b = _rename_finish(blank);
+    test.equal(_rename_compare(a,a,false),100);
+    test.equal(_rename_compare(a,b,false),0);
+    test.equal(_rename_compare(b,a,true),100);
+    let zero = _rename_window(empty,1,|i| 0);
+    test.expect(!zero.leading,"binary");
+    let c = _rename_window(zero,4096,|i| 32);
+    test.equal(list_len(c.signature.low),52);
+    test.equal(c.signature.size,4097);
+    let d = _rename_window(blank,4096,|i| 32);
+    test.equal(list_len(d.signature.low),0);
+    test.equal(d.signature.size,4102);
+    trials(|n| {
+        let lines = n%256+1;
+        let data = |i: int| if i%3==0 { 32 } else if i%3==1 { 33+(i+n%90)%90 } else { 10 };
+        let norm = _rename_finish(_rename_window(_rename_start(0),lines*3,data));
+        let smart = _rename_finish(_rename_window(_rename_start(2),lines*3,data));
+        let plain = _rename_finish(_rename_window(_rename_start(1),lines*3,data));
+        test.equal(_rename_compare(norm,smart,false),0);
+        test.equal(_rename_compare(plain,smart,false),100);
+        test.equal(_rename_compare(norm,norm,false),100);
         ok(())
     })
 }
