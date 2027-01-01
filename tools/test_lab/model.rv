@@ -364,7 +364,7 @@ fn manifest_path(text name) -> bool {
         "tools/patches/libgit2-known-hosts.patch" | "tools/patches/libgit2-worktree-mode.patch" |
         "stdlib/aws_lc_driver/aws-lc.tar.xz" | "stdlib/aws_lc_driver/configuration.txt" |
         "stdlib/git_driver/NOTICE.txt" | "stdlib/git_driver/libgit2.tar.xz" |
-        "stdlib/git_driver/libssh2.tar.xz" | "stdlib/git_driver/zlib.tar.xz" |
+        "stdlib/git_driver/libssh2.tar.xz" | "stdlib/git_driver/zlib.h" |
         "stdlib/sqlite_driver/sqlite3.c.xz" |
         "tests/contracts/stdlib/certs/root.der" | "tests/contracts/stdlib/certs/issuer.der" |
         "tests/contracts/stdlib/certs/peer.der" | "tests/contracts/stdlib/certs/clear.der" |

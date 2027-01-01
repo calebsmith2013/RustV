@@ -112,9 +112,11 @@ fn main() -> io::Result<()> {
     for key in flags.as_slice() { header.push_str(&format!("#define {key} 1\n")); }
     header.push_str("#endif\n");
     fs::write(tools.out.join("git2_features.h"),header)?;
+    // This header takes precedence over any zlib on the build host.
+    fs::write(tools.out.join("zlib.h"),include_bytes!(concat!(std::env!("RUSTV_CORE_DIR"),"/git_zlib.h")))?;
     let mut files = Vec::new();
     let mut batches = Vec::new();
-    for group in ["git","ssh","zlib"] {
+    for group in ["git","ssh"] {
         let start = files.len();
         files.extend(sources(&root,group,&tools.system)?);
         batches.push((group,start,files.len()));

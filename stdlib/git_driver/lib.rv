@@ -7,3 +7,8 @@ mod engine {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_system.rs"));
 }
 pub use engine::*;
+
+// Export only the three archive entry points consumed by zlib.h.
+mod stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/git_stream.rs"));
+}

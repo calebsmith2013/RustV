@@ -14,10 +14,9 @@ from vendor_sdk import install
 SOURCES = {
     "libgit2.tar.xz": (1360908, "65476f4a622dbd5392792fc74d50eb1f6379801c31113c0a5c73d038bcf7d44b"),
     "libssh2.tar.xz": (377348, "ddf4f925110a37300950b16d21b0a480e2ddfbeadeb61055df0fc8a8293ad208"),
-    "zlib.tar.xz": (236724, "672628c3528bd275221aecbd433fe86129d16d865ff31022527eaa65cf148dbe"),
 }
 PATCHES = ("libgit2-worktree-mode.patch", "libgit2-known-hosts.patch")
-TREE = "b3d1bf25151627c5e169c264f3ccd7baf544595138e99509bd5714347764ac49"
+TREE = "5c32281f7a5851c96c9234046a1e33f8b3a09b2c887e4e3dd5b3a702f3bc7c9d"
 
 
 def digest(path):
@@ -44,7 +43,7 @@ def fingerprint(tree, label="Git engine"):
 
 def inputs(root):
     """Include both original sources and exact patches in the frozen build."""
-    for name in (*SOURCES, "NOTICE.txt"):
+    for name in (*SOURCES, "NOTICE.txt", "zlib.h"):
         yield root / "stdlib/git_driver" / name
     for name in PATCHES:
         yield root / "tools/patches" / name
@@ -107,6 +106,7 @@ def prepare(root, build, *, bundle=True):
     if fingerprint(stage) != TREE:
         raise ValueError("modified Git engine build inputs")
     install(build / "git_engine.id", (key + "\n").encode("ascii"))
+    install(build / "git_zlib.h", files["zlib.h"])
     if not bundle:
         return stage, []
     destination = build / "sources/git-engine"
@@ -115,7 +115,7 @@ def prepare(root, build, *, bundle=True):
     destination.mkdir(parents=True, exist_ok=True)
     for name, data in files.items():
         install(destination / name, data)
-    for name, license_file in [("libgit2", "COPYING"), ("libssh2", "COPYING"), ("zlib", "LICENSE")]:
+    for name, license_file in [("libgit2", "COPYING"), ("libssh2", "COPYING")]:
         license_name = f"{name}-{license_file}"
         files[license_name] = (stage / name / license_file).read_bytes()
         install(destination / license_name, files[license_name])

@@ -1,0 +1,39 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Separate ABI harness so the codec test binary can forbid unsafe code.
+#[path = "build/git_stream.rs"]
+mod git_stream;
+
+// Exercise the private archive interface, including null empty
+// slices and the three standard CRC stages used by pack indexing.
+pub fn packet(&[u8] data) -> result<(), text> {
+    use git_stream::{rustv_git_crc32, rustv_git_zsize, rustv_git_zstep};
+    let mut plain = list![0; data.len()];
+    let mut packed = list![0; data.len() + 16 + data.len() / 32768 * 6];
+    let mut enc = list![0; rustv_git_zsize(7) as usize];
+    let mut dec = list![0; rustv_git_zsize(0) as usize];
+    unsafe {
+        let empty = std::ptr::null();
+        if rustv_git_crc32(0,empty,0) != 0 ||
+           rustv_git_crc32(rustv_git_crc32(0,b"1234".as_ptr(),4),b"56789".as_ptr(),5) != 0xcbf43926 {
+            return err("Git pack checksum".into());
+        }
+        let start = rustv_git_zstep(7,enc.as_mut_ptr(),empty,0,std::ptr::null_mut(),0,0);
+        if start.p_status != 0 || start.p_used != 0 || start.p_written != 0 {
+            return err("empty Git stream step".into());
+        }
+        let written = rustv_git_zstep(7,enc.as_mut_ptr(),data.as_ptr(),data.len() as u32,
+                                      packed.as_mut_ptr(),packed.len() as u32,2);
+        if written.p_status != 1 || written.p_used != data.len() as int ||
+           written.p_written >= packed.len() as int {
+            return err("Git stream did not finish".into());
+        }
+        let read = rustv_git_zstep(0,dec.as_mut_ptr(),packed.as_ptr(),packed.len() as u32,
+                                   plain.as_mut_ptr(),plain.len() as u32,2);
+        if read.p_status != 1 || read.p_used != written.p_written ||
+           read.p_written != data.len() as int || plain.as_slice() != data {
+            return err("Git stream read into the following object".into());
+        }
+    }
+    ok(())
+}

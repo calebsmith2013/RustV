@@ -252,6 +252,8 @@ for suite_name, required in {
                                 "tools/native/lower.rv", "tools/native/tokens.rv"},
     "stdlib.net_tls": {"tests/contracts/tls_peer.rv"},
     "stdlib.codec_streams": {"tests/contracts/codec_fixture.rv", "core/io/io_send.rv",
+                             "tests/contracts/git_stream_fixture.rv", "core/compression/zlib_read.rv",
+                             "core/compression/zlib_write.rv",
                              "core/io/io_prefix.rv", "core/compression/zstd_frame.rv",
                              "core/compression/snappy.rv", *contract_coverage.CODEC_ADAPTERS.values()},
     "stdlib.channel_errors": {"stdlib/modules/task/task_error.rv", "tests/contracts/channel_fixture.rv"},

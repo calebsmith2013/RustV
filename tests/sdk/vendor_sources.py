@@ -61,9 +61,12 @@ with tempfile.TemporaryDirectory() as td:
     git, bundled = prepare_libgit2.prepare(ROOT, build)
     assert prepare_libgit2.fingerprint(git) == prepare_libgit2.TREE
     assert (build / "git_engine.id").read_text().strip() == git.name
+    assert set(prepare_libgit2.SOURCES) == {"libgit2.tar.xz", "libssh2.tar.xz"}
+    assert not (git / "zlib").exists()
+    assert (build / "git_zlib.h").read_bytes() == (ROOT / "stdlib/git_driver/zlib.h").read_bytes()
     assert not list(git.rglob("*.rs"))
     assert {p.name for p in bundled} == {*prepare_libgit2.SOURCES, *prepare_libgit2.PATCHES,
-                                         "NOTICE.txt", "libgit2-COPYING", "libssh2-COPYING", "zlib-LICENSE", "SHA256SUMS"}
+                                         "NOTICE.txt", "libgit2-COPYING", "libssh2-COPYING", "zlib.h", "SHA256SUMS"}
     for line in (build / "sources/git-engine/SHA256SUMS").read_text().splitlines():
         expected, name = line.split("  ")
         assert vendor_sdk.sha256(build / "sources/git-engine" / name) == expected
@@ -71,7 +74,7 @@ with tempfile.TemporaryDirectory() as td:
     assert prepare_libgit2.prepare(ROOT, build, bundle=False) == (git, [])
     assert (git / "libgit2/include/git2.h").stat().st_mtime_ns == stamp
     for file in ("libgit2/src/libgit2/checkout.c", "libgit2/src/libgit2/transports/ssh_libssh2.c",
-                 "libssh2/src/agent.c", "zlib/inflate.c"):
+                 "libssh2/src/agent.c"):
         old = (git / file).read_bytes()
         (git / file).write_bytes(old + b"changed")
         with rejected("modified Git engine"):

@@ -302,6 +302,7 @@ build/url_scope.rs: $(URL_SOURCES) core/url/url_idna.bin core/url/url_mappings.b
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(URL_SOURCES))
 
 # Standalone page packages and shared short-I/O adapters are native RustV.
+build/git_stream.rs: stdlib/git_driver/stream.rv
 build/snap.rs: stdlib/snap/lib.rv
 build/snap_raw.rs: stdlib/snap/raw.rv
 build/zstd.rs: stdlib/zstd/lib.rv
@@ -310,7 +311,7 @@ build/zstd_blocks.rs: stdlib/zstd/block_io.rv
 build/zstd_bulk.rs: stdlib/zstd/bulk.rv
 build/io_input_blocks.rs: stdlib/modules/io/input_blocks.rv
 build/io_output_blocks.rs: stdlib/modules/io/output_blocks.rv
-CODEC_ADAPTERS := build/snap.rs build/snap_raw.rs build/zstd.rs build/zstd_stream.rs build/zstd_blocks.rs \
+CODEC_ADAPTERS := build/git_stream.rs build/snap.rs build/snap_raw.rs build/zstd.rs build/zstd_stream.rs build/zstd_blocks.rs \
     build/zstd_bulk.rs build/io_input_blocks.rs build/io_output_blocks.rs
 
 # Native RustV implements comparison, sockets, TLS and HTTP. Lowering writes

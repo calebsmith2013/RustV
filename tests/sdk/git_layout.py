@@ -17,7 +17,10 @@ def assertions(source):
         line = line.strip()
         if line.startswith("pub const GIT_"):
             name, value = line.split(" = ")
-            yield f"{name.split(':')[0].split()[-1]} == {int(value.removesuffix(';'))}"
+            # Checkout flags can be written as a single shifted bit.
+            literal, shift, width = value.removesuffix(";").partition(" << ")
+            number = int(literal) << int(width) if shift else int(literal)
+            yield f"{name.split(':')[0].split()[-1]} == {number}"
         if line.startswith("assert!("):
             body = line.removeprefix("assert!(").removesuffix(");")
             body = body.replace("DiffFile", "git_diff_file").replace("DiffDelta", "git_diff_delta")

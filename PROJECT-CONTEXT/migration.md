@@ -165,6 +165,18 @@ Run `python3 tools/contracts.py kernel.git_zlib --stage 2 --cases 128`.
 The kernel harness attributes both the native image helpers and the
 direct DEFLATE calls to the same source bodies.
 
+`tools/prepare_libgit2.py` stages the two upstream trees and the
+private header separately. `tools/git_build.rv` puts the header ahead
+of system includes. Keep `stdlib/git_driver/zlib.h` limited to calls in
+those pins. Neither the system library nor a bundled upstream zlib is
+linked by this provider. `stdlib/git_driver/stream.rv` borrows buffers
+for one call. SSH's literal-only mode must never reuse earlier payloads.
+`tests/contracts/git_stream_fixture.rv` links the ABI probe separately
+to keep the codec host under `-Funsafe-code`. The Linux system provider
+still selects its own dependencies.
+Run `make check-codecs`, `python3 tests/sdk/vendor_sources.py` and
+`python3 tools/contracts.py stdlib.codec_streams stdlib.git_build --stage 2`.
+
 ## Byte allocation and validation
 
 `bytes.zeroed` uses the same checked storage allocation as `bytes.join`.

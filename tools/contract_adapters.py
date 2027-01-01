@@ -112,6 +112,7 @@ JSON_SUPPORT = {
 }
 JSON_API = "stdlib/modules/json/api.rv"
 CODECS = "stdlib.codec_streams"
+GIT_STREAM_TEST = "tests/contracts/git_stream_fixture.rv"
 METRICS = "stdlib.metric_adapters"
 SOCKET = "stdlib.socket_io"
 RETRY = "stdlib.socket_retry"
@@ -539,7 +540,7 @@ def files(name):
     if name == CODECS:
         kernels = {f"core/compression/{stem}.rv" for group in contract_coverage.CODEC_MODULES.values()
                    for stem in group}
-        return {HOST[name], *SOURCES[name].values(), *kernels, "core/io/io_prefix.rv", "core/io/io_send.rv"}
+        return {HOST[name], *SOURCES[name].values(), *kernels, GIT_STREAM_TEST, "core/io/io_prefix.rv", "core/io/io_send.rv"}
     if name == BLOCKING:
         return {HOST[name], *SOURCES[name].values(), "core/runtime/blocking_jobs.rv"}
     return {HOST[name], *SOURCES[name].values()} | ({STREAM, MEDIA} if name == WEB else set())
@@ -963,6 +964,12 @@ def build(work, root, driver, suite, timeout, env, measured):
             (work / file).write_text(lower(source), encoding="utf-8")
     for file, source in SOURCES[name].items():
         code = lower(source)
+        if name == CODECS and file == "git_stream.rs":
+            # The SDK already exports the three C symbols. Keep the fixture's
+            # copy private so its probes cannot replace the production driver.
+            if code.count("#[no_mangle]\n") != 3:
+                raise ValueError("unexpected Git stream exports")
+            code = code.replace("#[no_mangle]\n", "")
         if name == PKI and measured:
             # The measured copy calls the runtime probe even for constructors
             # normally usable in constant expressions.
@@ -1245,6 +1252,15 @@ def build(work, root, driver, suite, timeout, env, measured):
             "--extern", f"rustv_std={sdk}/librustv_std.rlib", "-L", sdk, "-L", sdk / "stdlib-deps",
             output / f"{stem}.rs", "-o", device)
         flags.extend(["--extern", f"{crate}={device}"])
+    if name == CODECS:
+        # Keep the raw C pointers and exported symbols outside the safe host.
+        device = work / "librustv_git_fixture.rlib"
+        (work / "git_fixture.rs").write_text(lower(GIT_STREAM_TEST), encoding="utf-8")
+        run("rustc", "--edition=2021", "--crate-name=rustv_git_fixture", "--crate-type=rlib",
+            "-Dunsafe-op-in-unsafe-fn", "-C", "overflow-checks=yes", "--extern",
+            f"rustv_std={sdk}/librustv_std.rlib", "-L", sdk, "-L", sdk / "stdlib-deps",
+            "git_fixture.rs", "-o", device)
+        flags.extend(["--extern", f"rustv_git_fixture={device}"])
     if name == METRICS:
         device = work / "librustv_metric_devices.rlib"
         run("rustc", "--edition=2021", "--crate-name=rustv_metric_devices", "--crate-type=rlib",

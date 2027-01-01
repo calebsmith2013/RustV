@@ -47,6 +47,7 @@ CODEC_MODULES = {
 
 # The standalone fixture reaches helpers shared by compressed and ordinary files.
 CODEC_ADAPTERS = {
+    "git_stream.rs": "stdlib/git_driver/stream.rv",
     "snap.rs": "stdlib/snap/lib.rv", "snap_raw.rs": "stdlib/snap/raw.rv",
     "zstd.rs": "stdlib/zstd/lib.rv", "zstd_bulk.rs": "stdlib/zstd/bulk.rv",
     "zstd_stream.rs": "stdlib/zstd/stream.rv", "zstd_blocks.rs": "stdlib/zstd/block_io.rv",
@@ -744,6 +745,7 @@ def compile_sdk(sdk, stage, root=ROOT):
     key = hashlib.sha256()
     key.update(bytes.fromhex(sqlite_source.SOURCE))
     key.update(bytes.fromhex(prepare_libgit2.TREE))
+    key.update(hashlib.sha256((root / "stdlib/git_driver/zlib.h").read_bytes()).digest())
     key.update(bytes.fromhex(prepare_aws_lc.TREE))
     key.update(hashlib.sha256((root / "stdlib/aws_lc_driver/configuration.txt").read_bytes()).digest())
     for file in sorted(sdk.glob("*.rs")):

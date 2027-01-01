@@ -187,7 +187,7 @@ SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard stdlib/packages/*/Cargo.toml \
     stdlib/packages/*/*.rs) $(wildcard stdlib/*/Cargo.toml) \
     native/Cargo.toml stdlib/Cargo.toml stdlib/Cargo.lock \
     tools/build_std.py tools/prepare_libgit2.py $(wildcard tools/patches/libgit2-*.patch)
-SDK_INPUTS += $(wildcard stdlib/git_driver/*.tar.xz) stdlib/git_driver/NOTICE.txt
+SDK_INPUTS += $(wildcard stdlib/git_driver/*.tar.xz) stdlib/git_driver/NOTICE.txt stdlib/git_driver/zlib.h
 SDK_INPUTS += tools/prepare_aws_lc.py stdlib/aws_lc_driver/aws-lc.tar.xz \
     stdlib/aws_lc_driver/NOTICE.txt stdlib/aws_lc_driver/configuration.txt
 SDK_INPUTS += bootstrap/native_test.rs bootstrap/native_host_test.rs bootstrap/native_build.rs

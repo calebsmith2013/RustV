@@ -6,8 +6,6 @@ fn test_git_build_sources() -> result<unit> {
         let file = "file"+int_text(n)+".c";
         let files = |dir| [file,"pcre2_fuzzsupport.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
-        test.equal(_git_build_directories("zlib",true),["zlib"]);
-        test.equal(_git_build_sources("zlib","windows",files),["zlib/"+file]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
                                       ("windows","win32","win32")] {
@@ -18,8 +16,8 @@ fn test_git_build_sources() -> result<unit> {
             test.equal(sources[10],"libgit2/src/util/hash/collisiondetect.c");
             test.equal(sources[13],"libgit2/src/util/hash/"+provider+".c");
         }
-        test.equal(_git_build_includes("zlib"),["zlib"]);
-        test.equal(_git_build_includes("ssh"),["libssh2/include","libssh2/src","zlib"]);
+        test.equal(_git_build_includes("ssh"),["libssh2/include","libssh2/src"]);
+        test.equal(list_contains(_git_build_includes("git"),"zlib"),false);
         test.equal(list_contains(_git_build_includes("git"),"libgit2/deps/llhttp"),true);
         ok(())
     })
@@ -81,11 +79,8 @@ fn test_git_build_options() -> result<unit> {
         let msvc = _git_build_options("ssh","windows",true,false,debug);
         test.equal(list_contains(msvc,"/MD"),true);
         test.equal(list_contains(msvc,"/DLIBSSH2_WINCNG"),true);
-        let z = _git_build_options("zlib","linux",false,false,false);
-        test.equal(list_contains(z,"-D_LARGEFILE64_SOURCE"),true);
-        let zip = _git_build_options("zlib","windows",true,false,false);
-        test.equal(list_contains(zip,"/DSTDC"),true);
-        test.equal(list_contains(zip,"/D_LARGEFILE64_SOURCE"),false);
+        test.equal(list_contains(linux,"-D_LARGEFILE64_SOURCE"),false);
+        test.equal(list_contains(msvc,"/DSTDC"),false);
         let count = n%33;
         let (library,objects,args) = _git_build_outputs(count,debug);
         test.equal(list_len(objects),count);

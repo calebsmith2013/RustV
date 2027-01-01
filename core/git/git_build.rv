@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Build the pinned Git, SSH and compression sources for the target SDK.
+// Build the pinned Git and SSH sources for the target SDK.
 // Keep all feature selection here, including cross builds from another OS.
 
 // Select platform files explicitly. The named directories contain only
 // library sources except for the PCRE2 fuzz harness filtered below.
 fn _git_build_directories(text group, bool windows) -> list<text> {
-    if group=="zlib" { return ["zlib"]; }
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
      "libgit2/src/libgit2/streams","libgit2/deps/llhttp","libgit2/deps/xdiff",
@@ -37,10 +36,9 @@ fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> 
 // Include directories are relative to the verified engine sources.
 // Generated headers take precedence over every packaged directory.
 fn _git_build_includes(text group) -> list<text> {
-    if group=="zlib" { return ["zlib"]; }
-    if group=="ssh" { return ["libssh2/include","libssh2/src","zlib"]; }
+    if group=="ssh" { return ["libssh2/include","libssh2/src"]; }
     ["libgit2/include","libgit2/src/libgit2","libgit2/src/util",
-     "libgit2/deps/llhttp","libgit2/deps/xdiff","libgit2/deps/pcre2","libssh2/include","zlib"]
+     "libgit2/deps/llhttp","libgit2/deps/xdiff","libgit2/deps/pcre2","libssh2/include"]
 }
 
 // libgit2 tests these names in git2_features.h. Keep the standard
@@ -126,8 +124,7 @@ fn _git_build_options(text group, text system, bool msvc, bool static_crt, bool 
         push(args,"-fvisibility=hidden");
     }
     let defines = if group=="git" { _git_build_defines(system,msvc) }
-        else if group=="ssh" { _git_build_ssh(windows,debug) }
-        else if windows { ["STDC"] } else { ["STDC","_LARGEFILE64_SOURCE"] };
+        else { _git_build_ssh(windows,debug) };
     let prefix = if msvc { "/D" } else { "-D" };
     for name in defines { push(args,prefix+name); }
     args

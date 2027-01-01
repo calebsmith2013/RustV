@@ -211,6 +211,7 @@ def generate_native(work, translate, profile, prepare_importer):
         return
     build_portable_sdk.generate_library(work, translate, prepare_importer=prepare_importer)
     translate("rustv_git", [ROOT / "stdlib/git_driver/lib.rv"], "project", "lower")
+    translate("git_stream", [ROOT / "stdlib/git_driver/stream.rv"], "project", "lower")
     translate("rustv_git_build", [ROOT / "tools/git_build.rv"], "project", "lower")
     translate("git_build", [core_source("native_tools"), core_source("git_build")], "emit-sync", "--inline")
     translate("git_zlib", [core_source(name) for name in

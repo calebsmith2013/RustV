@@ -31,8 +31,9 @@ of another. Check the lockfile and notices for the build you distribute.
   [Rustls 0.23.49](https://docs.rs/rustls/0.23.49/rustls/) and OpenSSL for
   interoperability testing. The native engine
   sources and notices identify [AWS-LC](https://github.com/aws/aws-lc),
-  [SQLite](https://sqlite.org/), [libgit2](https://libgit2.org/),
-  [libssh2](https://libssh2.org/) and [zlib](https://zlib.net/).
+  [SQLite](https://sqlite.org/), [libgit2](https://libgit2.org/) and
+  [libssh2](https://libssh2.org/). The RustV stream codec uses
+  [zlib](https://zlib.net/) through Python for interoperability tests.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

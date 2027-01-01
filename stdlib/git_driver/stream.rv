@@ -1,0 +1,33 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Borrow only for one call. The private C header owns each allocation
+// and advances its pointers after these borrows expire.
+include!(concat!(env!("RUSTV_CORE_DIR"), "/git_zlib.rs"));
+
+// Match the allocation for the mode selected at stream initialization.
+#[no_mangle]
+pub extern "C" fn rustv_git_zsize(u32 mode) -> u32 {
+    let bytes = if mode == 0 { rustv::rv_zlib_read_workspace() }
+                else { rustv::rv_zlib_write_workspace() };
+    bytes as u32
+}
+
+// The indexer passes null only to obtain the initial CRC.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_crc32(u32 previous, *const u8 input, u32 size) -> u32 {
+    if input.is_null() { return 0; }
+    let data = unsafe { std::slice::from_raw_parts(input, size as usize) };
+    rustv::rv_crc32_append(previous as int, data) as u32
+}
+
+// The two callers use separate input, output and state allocations.
+// A zero-length slice may have a null pointer in either C library.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_zstep(u32 mode, *mut u8 storage, *const u8 input, u32 size,
+                                       *mut u8 output, u32 cap, u32 flush) -> rustv::rv_ZlibStep {
+    let state = unsafe { std::slice::from_raw_parts_mut(storage, rustv_git_zsize(mode) as usize) };
+    let src = if size == 0 { &[] } else { unsafe { std::slice::from_raw_parts(input, size as usize) } };
+    let dst = if cap == 0 { &mut [] } else { unsafe { std::slice::from_raw_parts_mut(output, cap as usize) } };
+    if mode == 0 { rustv::rv_zlib_read(src, dst, state) }
+    else { rustv::rv_zlib_write(src, dst, state, (mode - 1) as int, flush as int) }
+}

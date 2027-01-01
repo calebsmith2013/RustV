@@ -92,6 +92,7 @@ mod host {
     // Check the block API and the stream API on the same generated input.
     pub async fn rv_codec_frames(Arc<[u8]> first, Arc<[u8]> second, int chunk) -> result<Arc<[u8]>, text> {
         if !(1..=24).contains(&chunk) { return err("invalid read size".into()); }
+        rustv_git_fixture::packet(&first)?;
         raw(&first)?;
         raw(&second)?;
         page(&first).map_err(|e| e.to_string())?;
