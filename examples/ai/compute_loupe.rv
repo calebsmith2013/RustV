@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Evaluate Loupe's twelve learned channels in one three-pass submission.
+// Use the same checkpoint and compare with the original f64 training graph.
+use local loupe;
+use local loupe_samples as masks;
+use sdk compute;
+use std math;
+use std tensor as t;
+use std time;
+use std vision as v;
+
+// Each pixel needs nine neighboring features, each from a 3x3 filter.
+// Their overlapping input windows fit in one 5x5 patch. Four flags tell
+// the first layer which neighbors lie outside the image.
+fn patches(t.Tensor image) -> result<t.Tensor> {
+    let d = t.shape(image);
+    if list_len(d) != 4 || d[3] != 1 || t.size(image) > 16_777_216 / 108 {
+        return err("expected NHW1 with room for 108 features per pixel");
+    }
+    let h = d[1];
+    let w = d[2];
+    let src = t.data(image);
+    let mut values = list<f64>();
+    for plane in 0..d[0] {
+        let start = plane * h * w;
+        for y in 0..h {
+            for x in 0..w {
+                if math.abs64(src[start + y * w + x]) > 1f64 { return err("pixel outside unit range"); }
+                for j in y..y + 5 {
+                    for i in x..x + 5 {
+                        if i >= 2 && j >= 2 && i < w + 2 && j < h + 2 {
+                            push(values, src[start + (j - 2) * w + i - 2]);
+                        } else { push(values, 0f64); }
+                    }
+                }
+                push(values, if y == 0 { 1f64 } else { 0f64 });
+                push(values, if y + 1 == h { 1f64 } else { 0f64 });
+                push(values, if x == 0 { 1f64 } else { 0f64 });
+                push(values, if x + 1 == w { 1f64 } else { 0f64 });
+            }
+        }
+    }
+    t.create([t.size(image), 29], values)
+}
+
+fn layers(map<text,t.Tensor> weights) -> result<list<compute.Step>> {
+    let edge = t.data(option_ok_or(map_get(weights, "edge"), "missing edge")?);
+    let shift = t.data(option_ok_or(map_get(weights, "bias"), "missing bias")?);
+    let context = t.data(option_ok_or(map_get(weights, "context"), "missing context")?);
+    let offset = option_ok_or(map_get(weights, "offset"), "missing offset")?;
+    let mix = option_ok_or(map_get(weights, "mix"), "missing mix")?;
+    let mut first = [0f64; 29 * 108];
+    let mut second = [0f64; 108 * 12];
+    let mut bias = list<f64>();
+    for cell in 0..9 {
+        for channel in 0..12 {
+            let column = cell * 12 + channel;
+            let mut bound = math.abs64(shift[channel]);
+            for tap in 0..9 {
+                let pixel = (cell / 3 + tap / 3) * 5 + cell % 3 + tap % 3;
+                let value = edge[tap * 12 + channel];
+                first[pixel * 108 + column] = value;
+                bound += math.abs64(value);
+            }
+            // For |pixel| <= 1 the sum of absolute coefficients bounds the
+            // response. Force missing neighbors below zero before ReLU.
+            let padding = -2f64 * (1f64 + bound);
+            if cell / 3 == 0 { first[25 * 108 + column] = padding; }
+            if cell / 3 == 2 { first[26 * 108 + column] = padding; }
+            if cell % 3 == 0 { first[27 * 108 + column] = padding; }
+            if cell % 3 == 2 { first[28 * 108 + column] = padding; }
+            push(bias, shift[channel]);
+            // The depthwise filter reads its own channel. Add the residual
+            // connection to the center tap before packing the matrix.
+            let skip = if cell == 4 { 1f64 } else { 0f64 };
+            second[column * 12 + channel] = context[column] + skip;
+        }
+    }
+    ok([compute.matmul(t.create([29, 108], first)?), compute.bias(t.create([108], bias)?), compute.relu(),
+        compute.matmul(t.create([108, 12], second)?), compute.bias(offset), compute.relu(),
+        compute.matmul(t.reshape(mix, [12, 4])?)])
+}
+
+// Shuffle four subpixels into a 2x2 tile and restore its mean in f64.
+// The correction uses the original pixel, before conversion to f32.
+fn recover(t.Tensor image, t.Tensor cells) -> result<t.Tensor> {
+    let d = t.shape(image);
+    if t.shape(cells) != [t.size(image), 4] { return err("unexpected subpixel shape"); }
+    let raw = t.data(cells);
+    let mut pixels = [0f64; t.size(cells)];
+    let width = d[2];
+    for i, pixel in t.data(image) {
+        let src = 4 * i;
+        let dst = 4 * width * (i / width) + 2 * (i % width);
+        let sum = raw[src] + raw[src + 1] + raw[src + 2] + raw[src + 3];
+        let adjust = pixel - sum / 4f64;
+        for pos in 0..4 {
+            pixels[dst + (pos / 2) * 2 * width + pos % 2] = raw[src + pos] + adjust;
+        }
+    }
+    t.create([d[0], 2 * d[1], 2 * width, 1], pixels)
+}
+
+fn loss(t.Tensor x, t.Tensor y) -> f64 {
+    let target = t.data(y);
+    let mut sum = 0f64;
+    for i, value in t.data(x) {
+        let delta = value - target[i];
+        sum += delta * delta;
+    }
+    sum / math.real(list_len(target))
+}
+
+fn main() -> result<unit> {
+    let backend = if list_len(args()) == 0 { "cpu" } else { path_text(args()[0])? };
+    let weights = loupe.load(embed_bytes("loupe.safetensors"))?;
+    let model = loupe.network()?;
+    let steps = layers(weights)?;
+    let session = compute.open(backend)?;
+    let device = compute.info(session);
+    print(f"{device.backend} on {device.name}");
+    let target = masks.batch(71761, 128)?;
+    let small = t.avg_pool2d(target, 2, 2)?;
+    // Check both edges at once on thin inputs, then reuse the same matrices
+    // for a batch with different content and dimensions.
+    let strip = t.create([1, 1, 5, 1], [0f64, 1f64, 0.5f64, 0.25f64, 1f64])?;
+    let inputs = [t.filled([1, 1, 1, 1], 0.75f64)?, strip, t.reshape(strip, [1, 5, 1, 1])?, small];
+    for i, x in inputs {
+        let expected = loupe.predict(model, weights, x)?;
+        let start = time.monotonic_ms();
+        let out = await_rust(compute.run_f32(session, patches(x)?, steps))?;
+        let actual = recover(x, out.value)?;
+        let elapsed = time.monotonic_ms() - start;
+        if out.dispatches != 3 || out.reused_weights != (i > 0) || t.shape(actual) != t.shape(expected) {
+            return err("unexpected Loupe passes, weight reuse or output shape");
+        }
+        let reference = t.data(expected);
+        let mut largest = 0f64;
+        for j, value in t.data(actual) {
+            largest = math.max64(largest, math.abs64(value - reference[j]));
+        }
+        let area = loss(t.avg_pool2d(actual, 2, 2)?, x);
+        if largest > 2e-6f64 || area > 1e-24f64 { return err(f"max error {largest}, recovery MSE {area}"); }
+        if i + 1 == list_len(inputs) {
+            let nearest = loss(v.resize(x, 16, 16, v.Filter::Nearest)?, target);
+            let linear = loss(v.resize(x, 16, 16, v.Filter::Bilinear)?, target);
+            let mse = loss(actual, target);
+            if mse > 0.016f64 || mse > nearest * 0.8f64 || mse > linear * 0.8f64 {
+                return err(f"mask MSE {mse} vs nearest {nearest} and bilinear {linear}");
+            }
+            print(f"{t.size(actual)} subpixels in {out.dispatches} passes, reused {out.reused_weights}");
+            print(f"max error {largest}, recovery MSE {area}, mask MSE {mse}");
+            print(f"{elapsed} ms including patches and correction, compute {out.elapsed_us} us");
+            print(f"uploaded {out.uploaded_bytes} bytes, downloaded {out.downloaded_bytes} bytes");
+        }
+    }
+    ok(())
+}

@@ -17,6 +17,22 @@ build/compute-marks cpu
 SDL_VIDEO_DRIVER=offscreen build/compute-marks vulkan
 ```
 
+[Run the trained Loupe model](compute_loupe.rv) with the same kit.
+It packs each 5×5 input patch into a row alongside four border flags.
+The first product computes the twelve channels at nine positions.
+The second combines neighboring features and adds the center residual.
+The third predicts four subpixels. A final correction in double precision
+makes each 2×2 average recover the original pixel. The example checks
+thin images and [128 masks](loupe_samples.rv) against the
+[original network](loupe.rv), using its existing weights and error limits.
+Packing patches expands the input. Compare total time on your own device.
+
+```sh
+build/compute-sdk/rustv build --sdk-only -O examples/ai/compute_loupe.rv examples/ai/loupe.rv examples/ai/loupe_samples.rv -o build/compute-loupe
+build/compute-loupe cpu
+SDL_VIDEO_DRIVER=offscreen build/compute-loupe vulkan
+```
+
 Run `rustv run examples/ai/guide_search.rv` to [rank places](guide_search.rv)
 using word counts and cosine similarity. [Save the guide and reopen it](../../docs/text-models.md#search-a-local-guide)
 in a new process, or supply your own vectors to the same index.

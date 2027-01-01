@@ -15,6 +15,7 @@ SDK = ROOT / "build/compute-sdk"
 EXAMPLE = ROOT / "examples/ai/compute.rv"
 MARKS = ROOT / "examples/ai/compute_marks.rv"
 INK = ROOT / "examples/ai/ink.rv"
+LOUPE = [ROOT / "examples/ai" / name for name in ("compute_loupe.rv", "loupe.rv", "loupe_samples.rv")]
 CHECKS = ROOT / "tests/programs/compute/tensors.rv"
 CHAINS = ROOT / "tests/programs/compute/chains.rv"
 
@@ -30,7 +31,7 @@ def verify_trace(path, name):
                          r'libshaderc|\.spv"|/icd.d/|absent.json)|'
                          r'execve\("([^"]*/)?(cargo|glslc|nvcc|glslangValidator|llvm-spirv[^"]*|clang-\d+)"',
                          observed, re.IGNORECASE), name
-    if name == "application":
+    if name in ("application", "loupe"):
         assert "libcompute.rlib" in observed
     if name in ("plain", "editor"):
         assert "libcompute.rlib" not in observed and "libsdl3_sys.rlib" not in observed
@@ -162,6 +163,18 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
             "64 correct clean marks in 2 passes, reused false",
             "4096 correct damaged marks in 2 passes, reused true",
         ], output
+        print(output.strip())
+    run(driver, "build", "--sdk-only", "-O", *LOUPE, "-o", executable, log="loupe")
+    for backend in ["cpu", *devices]:
+        output = run(executable, backend, enabled=backend in devices)
+        lines = output.splitlines()
+        assert len(lines) == 5 and lines[0].startswith(backend + " on "), output
+        assert lines[1] == "32768 subpixels in 3 passes, reused true", output
+        # Each pixel in the 128 masks uses 25 samples and four border
+        # flags. Only the four subpixels and one status word per batch return.
+        cells = 128 * 8 * 8
+        up, down = (0, 0) if backend == "cpu" else (4 * (cells * 29 + 1), 4 * (cells * 4 + 1))
+        assert lines[-1] == f"uploaded {up} bytes, downloaded {down} bytes", output
         print(output.strip())
     print("Verified compiler-only checks, offline links, strict selection and identical ordinary binaries")
 

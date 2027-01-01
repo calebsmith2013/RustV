@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run alongside examples/ai/compute_loupe.rv from the repository root.
+use local loupe;
+use sdk compute;
+use std atlas as sprites;
+use std env;
+use std fs;
+use std math;
+use std tensor as t;
+use std vision as v;
+
+// Compare full-frame batches with Loupe's tiled, single-plane reference.
+// Restore each trimmed frame before filtering so neighbors cannot bleed in.
+fn enlarge_frame(compute.Session session, list<compute.Step> steps, sprites.Sprite frame) -> result<sprites.Sprite> {
+    let w = frame.width;
+    let h = frame.height;
+    let rgba = v.premultiply(frame.rgba, w, h)?;
+    let planes = t.permute(rgba, [3, 1, 2, 0])?;
+    let out = await_rust(compute.run_f32(session, patches(planes)?, steps))?;
+    if out.dispatches != 3 { return err("unexpected Loupe pass count"); }
+    let src = t.data(planes);
+    let mut dest = t.data(recover(planes, out.value)?);
+    // Match loupe.patch's 3x3 range limit on each premultiplied plane.
+    for plane in 0..4 {
+        let start = plane * w * h;
+        for y in 0..h {
+            for x in 0..w {
+                let mut low = src[start + y * w + x];
+                let mut high = low;
+                for j in y..y + 3 {
+                    for i in x..x + 3 {
+                        if j > 0 && j <= h && i > 0 && i <= w {
+                            let sample = src[start + (j - 1) * w + i - 1];
+                            low = math.min64(low, sample);
+                            high = math.max64(high, sample);
+                        }
+                    }
+                }
+                for cell in 0..4 {
+                    let index = 4 * start + 2 * w * (2 * y + cell / 2) + 2 * x + cell % 2;
+                    dest[index] = math.clamp64(dest[index], low, high);
+                }
+            }
+        }
+    }
+    let big = t.permute(t.create([4, 2 * h, 2 * w, 1], dest)?, [3, 1, 2, 0])?;
+    ok(sprites.Sprite(frame.name, 2 * w, 2 * h, v.straight_rgba(big, 0)?))
+}
+
+fn test_compute_sheets() -> result<unit> {
+    let backend = option_unwrap_or(env.get("RUSTV_TEST_COMPUTE"), "cpu");
+    let session = compute.open(backend)?;
+    let device = compute.info(session);
+    let weights = loupe.load(fs.read_regular_bounded(path("examples/ai/loupe.safetensors"), 65536)?)?;
+    let steps = layers(weights)?;
+    print(f"{device.backend} on {device.name}");
+    for name in ["petal_post", "reef_roll"] {
+        let data = fs.read_regular_bounded(path("examples/lantern/" + name + ".rvat"), 1048576)?;
+        let sheet = sprites.decode(data)?;
+        let reference = sprites.encode(loupe.enlarge_sheet(weights, sheet, 16)?)?;
+        let mut frames = list<sprites.Sprite>();
+        for frame in sprites.frames(sheet) {
+            let src = sprites.extract(sheet, frame.name)?;
+            push(frames, enlarge_frame(session, steps, src)?);
+        }
+        let actual = sprites.balanced(frames, sprites.Options(2048, 2048, 1, 1, 1, false))?;
+        if sprites.encode(actual)? != reference { return err(f"{name} differs from the f64 export"); }
+        print(f"{name} matched all {list_len(frames)} frames");
+    }
+    ok(())
+}

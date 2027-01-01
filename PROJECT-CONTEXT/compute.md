@@ -109,6 +109,23 @@ templates from `ink.mark` and checks all one-pixel changes in a second,
 larger batch. It implements a two-layer voting rule with exact integer
 scores in single precision. Ink's trained convolutional model is separate.
 
+The [Loupe inference example](../examples/ai/compute_loupe.rv) reads the
+unchanged `loupe-x2-v1` checkpoint. Its three products have widths
+29 → 108 → 12 → 4. A row holds 25 samples and flags for missing top,
+bottom, left and right neighbors. The flags suppress absent first-layer
+features before ReLU so the depthwise filter sees zero padding even with a
+nonzero bias. The suppression bound requires pixel magnitudes at most one.
+The center tap incorporates the residual. Keep the area correction in
+`f64` with the original input. A fully single-precision correction can
+miss the recovery threshold in `examples/ai/loupe_test.rv`.
+This inference layout duplicates work and storage across overlapping
+windows. Compare end-to-end time, including packing. Reproduce with
+`python3 tests/sdk/compute.py` or pass a device as above.
+The separate [atlas comparison](../tests/programs/compute/README.md)
+runs the same helpers on the Petal Post and Reef Roll sheets. It checks
+quantized RGBA and packing against the original export. It is outside the
+instrumented coverage run because exact bytes can depend on the driver.
+
 `examples/ai/compute_bench.rv` times complete calls, including copies and
 readback. It checks first and last results for square matrices and one
 output channel of the first Loupe layer on batches of 8×8 masks.

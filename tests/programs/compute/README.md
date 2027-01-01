@@ -19,6 +19,12 @@ The [template classifier](../../../examples/ai/compute_marks.rv) checks
 the winning label and vote on 64 clean marks and all 4,096 variants with
 one flipped pixel. Its two passes keep the template scores on the device.
 
+The [trained Loupe example](../../../examples/ai/compute_loupe.rv) checks
+all twelve feature channels through a three-pass chain. It compares thin
+inputs and a batch of 128 masks with the original graph, including the
+mean squared error after reducing the prediction to the source size.
+The SDK test checks the warm byte counts and the offline application build.
+
 Run `make check-compute` from the repository root for CPU coverage.
 [The SDK test](../../sdk/compute.py) also runs explicit backends in
 a [Linux compute kit](../../../docs/toolchain.md#build-a-linux-compute-sdk).
@@ -29,3 +35,14 @@ Run the storage checks alone with
 `build/rustv1 test stdlib/compute/geometry.rv tests/programs/compute/buffers.rv`.
 They exercise both alternating allocations through 64 passes without
 requiring a device.
+
+Run the [strict atlas comparison](loupe_sheets.rv) from the repository
+root with an installed compute kit. It compares both packed sprite sheets
+byte for byte with Loupe's tiled, double-precision exports. This stronger
+check is specific to the Petal Post and Reef Roll fixtures. Other images
+or drivers can round differently. Set `RUSTV_TEST_COMPUTE` to `vulkan`,
+`opencl` or `opencl-cpu` to test a particular backend.
+
+```sh
+build/compute-sdk/rustv test examples/ai/compute_loupe.rv examples/ai/loupe.rv examples/ai/loupe_samples.rv tests/programs/compute/loupe_sheets.rv
+```

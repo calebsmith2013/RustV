@@ -29,7 +29,9 @@ def inputs(root):
                  "tools/contract_coverage.py", "tests/sdk/compute.py",
                  "tests/programs/compute/buffers.rv",
                  "tests/programs/compute/tensors.rv", "tests/programs/compute/chains.rv",
-                 "examples/ai/compute.rv", "examples/ai/compute_marks.rv", "examples/ai/ink.rv"):
+                 "examples/ai/compute.rv", "examples/ai/compute_marks.rv", "examples/ai/ink.rv",
+                 "examples/ai/compute_loupe.rv", "examples/ai/loupe.rv", "examples/ai/loupe_samples.rv",
+                 "examples/ai/loupe.safetensors"):
         yield root / name
 
 

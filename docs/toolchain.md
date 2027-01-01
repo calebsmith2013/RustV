@@ -1209,6 +1209,24 @@ The first pass scores 64 templates. The second combines their votes into
 four class scores for each input. The example checks the predictions for
 every possible single-pixel change to the templates.
 
+The [Loupe example](../examples/ai/compute_loupe.rv) runs a trained
+image model. It sends one batch of 5×5 patches with four border flags per
+pixel. Three matrix products keep all twelve feature channels on the device
+until the last pass returns four values per pixel. The example restores
+the mean of each 2×2 tile in `f64` and checks all 32,768 predictions against
+[Loupe's original graph](../examples/ai/loupe.rv). It prints the compute
+time and the total prediction time including patch preparation and
+correction. The latter excludes session setup and the reference checks.
+
+```sh
+build/compute-sdk/rustv build --sdk-only -O examples/ai/compute_loupe.rv examples/ai/loupe.rv examples/ai/loupe_samples.rv -o build/compute-loupe
+build/compute-loupe cpu
+SDL_VIDEO_DRIVER=offscreen build/compute-loupe vulkan
+```
+
+Open a session once and reuse it across images. Drivers can still spend
+time preparing the embedded SPIR-V when you open the first session.
+
 Run the [workload comparison](../examples/ai/compute_bench.rv) on the
 deployment machine. Compare setup and first call separately from the
 median and 95th percentile of repeated calls. Small images can cost more

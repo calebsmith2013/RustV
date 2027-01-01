@@ -2608,11 +2608,13 @@ impl<T: Writer> Writer for Buffer<T> {
     check_source.write_bytes(calls + b"\n")
     assert contract_winldap.catalog(extra_copy)["source_id"] != ldap_kit["source_id"]
     check_source.write_bytes(calls)
-    chains = extra_copy / "tests/programs/compute/chains.rv"
-    original = chains.read_bytes()
-    chains.write_bytes(original + b"\n")
-    assert contract_compute.catalog(extra_copy)["source_id"] != compute["source_id"]
-    chains.write_bytes(original)
+    for path in ("tests/programs/compute/chains.rv", "examples/ai/compute_loupe.rv",
+                 "examples/ai/loupe.safetensors"):
+        fixture = extra_copy / path
+        original = fixture.read_bytes()
+        fixture.write_bytes(original + b"\n")
+        assert contract_compute.catalog(extra_copy)["source_id"] != compute["source_id"]
+        fixture.write_bytes(original)
     (extra_copy / "stdlib/compute/kernels/compute.comp").write_text("// edited", encoding="utf-8")
     assert contract_compute.catalog(extra_copy)["source_id"] != compute["source_id"]
     (extra_copy / "tests/sdk/service_clients.py").write_text("# edited", encoding="utf-8")
