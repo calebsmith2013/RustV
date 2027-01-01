@@ -373,17 +373,13 @@ fn checkout_source(&Repository repo, Arc<[u8]> head, text url, text initial,
 pub(super) async fn smart_mirror(super::Repository handle, text address) -> result<bool, text> {
     use super::repository_lock;
     use rustv_std::worker;
-    let some((first, next)) = rustv::rv__smart_service(address.clone(), true) else { return ok(false); };
+    if rustv::rv__smart_service(address.clone(), true).is_none() { return ok(false); }
     let before = await_rust(worker({
         let handle = handle.clone();
         move || -> result<_, text> { ok(repository_lock(&handle)?.mirror_source()) }
     }))?;
     let some(local) = before else { return ok(false); };
-    let client = await_rust(crate::http::rv_client(1, 30000))?;
-    let auth = TransportAuth::Anonymous;
-    let some(data) = await_rust(smart_exchange(client.clone(), first, none(), &address, &auth))?
-        else { return ok(false); };
-    let plan = await_rust(worker(move || -> result<_, text> {
+    let exchange = await_rust(smart_transfer(address, true, &TransportAuth::Anonymous, move |data| {
         let repo = repository_lock(&handle)?;
         let validate = || -> result<(), text> {
             if repo.mirror_source().as_ref() != some(&local) {
@@ -394,39 +390,40 @@ pub(super) async fn smart_mirror(super::Repository handle, text address) -> resu
         validate()?;
         let plan = repo.push_body(&local, data);
         validate()?;
-        ok(plan)
+        ok(plan.map(|(names, body)| {
+            let send = !names.as_slice().is_empty();
+            (names, send.then_some(body))
+        }))
     }))?;
-    let some((names, body)) = plan else { return ok(false); };
-    if names.as_slice().is_empty() { return ok(true); }
-    let result = await_rust(smart_exchange(client, next, some(body), &address, &auth))?
-        .ok_or("incomplete Git backup report")?;
-    rustv::rv__push_report(result, names)?;
+    let some((names, reply)) = exchange else { return ok(false); };
+    if let some(report) = reply { rustv::rv__push_report(report, names)?; }
     ok(true)
 }
 
 #[cfg(target_os = "linux")]
-#[allow(nonstandard_style, unused_parens)]
+#[allow(unused, nonstandard_style)]
 mod exchange {
     use crate as rustv_modules;
     use rustv_std::prelude::*;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/git_exchange.rs"));
 }
 
-// Keep the identity scoped to the original route. RustV opens the
-// request anonymously and invokes this callback only for a challenge.
+// Credentials are read only on a challenge. The worker sees the
+// advertisement and repository snapshot, never a live HTTP response.
 #[cfg(target_os = "linux")]
-async fn smart_exchange(crate::http::Client client, rustv::rv__SmartRequest request,
-                        option<Arc<[u8]>> body, &str base, &TransportAuth auth)
-        -> result<option<Arc<[u8]>>, text> {
-    let base = base.to_owned();
+async fn smart_transfer<T: Clone + Send + Sync + 'static>(
+    text address, bool backup, &TransportAuth auth,
+    impl Fn(Arc<[u8]>) -> result<option<(T, option<Arc<[u8]>>)>, text> + Send + Sync + 'static prepare,
+) -> result<option<(T, option<Arc<[u8]>>)>, text> {
     let credentials = match auth { TransportAuth::Https(pair) => some(pair.clone()), _ => none() };
-    await_rust(exchange::rv__smart_exchange(client, request.p_method.clone(), request.p_url.clone(),
-        request.p_accept.clone(), request.p_content.clone(), request.p_limit, body,
-        credentials.is_some(), move |values: rustv_std::RvList<String>| {
-            std::future::ready(credentials.as_ref().and_then(|pair| {
-                rustv::rv__smart_authorize(base.clone(), request.clone(), rustv::RvList::new(values.into_vec()),
-                    pair.username.clone(), pair.password.clone(), |url| pair.permits(&url))
-            }))
+    let permit = credentials.clone();
+    let prepare = Arc::new(prepare);
+    await_rust(exchange::rv__smart_transfer(address, backup, credentials.is_some(),
+        move || std::future::ready(credentials.as_ref().map(|pair| (pair.username.clone(), pair.password.clone()))),
+        move |url: String| std::future::ready(permit.as_ref().is_some_and(|pair| pair.permits(&url))),
+        move |data| {
+            let prepare = prepare.clone();
+            rustv_std::worker(move || prepare(data))
         }))
 }
 
@@ -450,25 +447,19 @@ fn received_pack(Arc<[u8]> image, rustv::RvList<Arc<[u8]>> tips,
 // before making the first request.
 #[cfg(target_os = "linux")]
 pub(super) async fn smart_clone(text address, &TransportAuth auth) -> result<option<CloneTree>, text> {
-    let some((first, next)) = rustv::rv__smart_requests(address.clone()) else { return ok(none()); };
+    if rustv::rv__smart_requests(address.clone()).is_none() { return ok(none()); }
     let settings = await_rust(rustv_std::worker(|| {
         let (_, files, _, _) = config_locations(false).ok()?;
         rustv::rv__clone_settings(files, true, config_bytes)
     }));
     let some(config) = settings else { return ok(none()); };
-    let client = await_rust(crate::http::rv_client(1, 30000))?;
-    let some(data) = await_rust(smart_exchange(client.clone(), first, none(), &address, auth))? else { return ok(none()); };
-    let listing = await_rust(rustv_std::worker(move || {
-        let refs = rustv::rv__smart_discovery(data)?;
-        let wants = rustv::rv__smart_wants(refs.clone())?;
-        some((refs, wants))
-    }));
-    let some((remote, wants)) = listing else { return ok(none()); };
-    let reply = if wants.is_empty() { none() } else {
-        let some(data) = await_rust(smart_exchange(client, next, some(wants), &address, auth))?
-            else { return ok(none()); };
-        some(data)
-    };
+    let exchange = await_rust(smart_transfer(address.clone(), false, auth, |data| {
+        let some(refs) = rustv::rv__smart_discovery(data) else { return ok(none()); };
+        let some(wants) = rustv::rv__smart_wants(refs.clone()) else { return ok(none()); };
+        let send = !wants.is_empty();
+        ok(some((refs, send.then_some(wants))))
+    }))?;
+    let some((remote, reply)) = exchange else { return ok(none()); };
     ok(await_rust(rustv_std::worker(move || {
         let (pack, objects) = rustv::rv__smart_clone_objects(remote.clone(), reply,
             |data, tips| received_pack(data, tips, |_, _| false))?;
@@ -542,7 +533,7 @@ pub(super) async fn smart_fetch(super::Repository handle, text address, option<t
         -> result<option<super::FetchedUpdate>, text> {
     use super::{repository_lock, update_preflight};
     use rustv_std::worker;
-    let some((first, next)) = rustv::rv__smart_requests(address.clone()) else { return ok(none()); };
+    if rustv::rv__smart_requests(address.clone()).is_none() { return ok(none()); }
     // Pinned and authenticated requests always require origin. A
     // default request revalidates its own mapping on every observation.
     let pinned = selected.is_none();
@@ -562,28 +553,24 @@ pub(super) async fn smart_fetch(super::Repository handle, text address, option<t
     }))?;
     if status != "ready" { return ok(some(super::FetchedUpdate::unchanged(&status))); }
     let some(state) = start else { return ok(none()); };
-    let client = await_rust(crate::http::rv_client(1, 30000))?;
-    let some(data) = await_rust(smart_exchange(client.clone(), first, none(), &address, auth))? else { return ok(none()); };
-    let pending = await_rust(worker({
+    let exchange = await_rust(smart_transfer(address.clone(), false, auth, {
         let repo = handle.clone();
         let url = address.clone();
         let prior = state.clone();
         let selected = selected.clone();
-        move || -> result<_, text> {
+        move |data| {
             let some(refs) = rustv::rv__smart_discovery(data) else { return ok(none()); };
             let repo = repository_lock(&repo)?;
             if repo.public_checkout(&url, selected.as_deref()).as_ref() != some(&prior) {
                 return err("Git checkout changed during fetch".into());
             }
-            ok(repo.public_plan(prior.2, refs.clone()).map(|plan| (refs, plan)))
+            ok(repo.public_plan(prior.2.clone(), refs.clone()).map(|plan| {
+                let upload = plan.p_plan.p_download.then(|| plan.p_request.clone());
+                ((refs, plan), upload)
+            }))
         }
     }))?;
-    let some((refs, fetch)) = pending else { return ok(none()); };
-    let reply = if fetch.p_plan.p_download {
-        let packet = await_rust(smart_exchange(client, next, some(fetch.p_request.clone()), &address, auth))?;
-        let some(body) = packet else { return ok(none()); };
-        some(body)
-    } else { none() };
+    let some(((refs, fetch), reply)) = exchange else { return ok(none()); };
     await_rust(worker(move || {
         let repo = repository_lock(&handle)?;
         let validate = || -> result<(), text> {

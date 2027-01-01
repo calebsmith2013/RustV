@@ -224,6 +224,8 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             sources.append(ROOT / "core/time/clock_read.rv")
         if name == "random":
             sources.append(ROOT / "core/random/random_host.rv")
+        if name == "git_exchange":
+            sources.append(ROOT / "core/git/git_route.rv")
         if name == "http_client":
             sources.append(ROOT / "core/http/http_cursor.rv")
         if name == "net":

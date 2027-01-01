@@ -1955,6 +1955,20 @@ fn test_git_pinned_transfers() -> result<unit> {
 }
 
 fn git_absent_repository(http.Request request) -> result<http.Reply> {
+    if text.starts_with(request.path,"/round/") {
+        if is_some(http.request_header(request,"authorization")) { return http.plain(403,"identity"); }
+        if request.method=="GET" && request.path=="/round/info/refs" {
+            let media = if request.query=="service=git-receive-pack" { "receive" } else { "upload" };
+            return http.reply(200,"application/x-git-"+media+"-pack-advertisement",b"ready");
+        }
+        if request.method=="POST" && request.path=="/round/git-upload-pack" {
+            return http.reply(200,"application/x-git-upload-pack-result",request.body);
+        }
+        if request.method=="POST" && request.path=="/round/git-receive-pack" {
+            return http.plain(200,"unexpected receipt");
+        }
+        return http.plain(400,"unexpected request");
+    }
     if request.path=="/exchange" || request.path=="/denied" {
         if request.method!="POST" || http.request_header(request,"content-type")!=some("application/x-git-upload-pack-request") ||
            http.request_header(request,"accept")!=some("application/x-git-upload-pack-result") {
@@ -2017,19 +2031,51 @@ fn test_git_http_exchange() -> result<unit> {
     let results = trials(|n| {
         let body = encoding.bytes("packet-"+int_text(n));
         let url = base+"/exchange";
+        let request = _SmartRequest("POST",url,accept,content,64);
         // A single slot has to be returned on both 401 and 200. Only
         // this local fixture accepts a synthetic challenge response.
-        let reply = _smart_exchange(client,"POST",url,accept,content,64,some(body),true,|values| {
+        let reply = _smart_exchange(client,request,some(body),true,|values| {
             if values==["Basic realm=\"fixture\""] { some("fixture") } else { none() }
         })?;
         test.equal(reply,some(body));
         let refused = if n%2==0 { url } else { base+"/denied" };
-        test.equal(_smart_exchange(client,"POST",refused,accept,content,64,some(body),n%2!=0,
+        test.equal(_smart_exchange(client,_SmartRequest("POST",refused,accept,content,64),some(body),n%2!=0,
             |_| some("fixture")),err("remote authentication unavailable"));
-        test.equal(_smart_exchange(client,"POST",url,accept,content,64,some(body),true,
+        test.equal(_smart_exchange(client,request,some(body),true,
             |_| none()),err("remote authentication unavailable"));
-        test.equal(_smart_exchange(client,"POST",url,accept,content,1,some(body),true,
+        test.equal(_smart_exchange(client,_SmartRequest("POST",url,accept,content,1),some(body),true,
             |_| none()),ok(none::<bytes>()));
+        ok(())
+    });
+    task.cancel_group(jobs);
+    let _ = task.gather(jobs)?;
+    results
+}
+
+fn test_git_smart_session() -> result<unit> {
+    let jobs: task.Group<result<unit>> = task.group();
+    defer task.cancel_group(jobs);
+    let address = "http://"+git_absent_fixture(jobs)?+"/round";
+    let results = trials(|n| {
+        let body = encoding.bytes("want "+int_text(n));
+        let send = n%2==0;
+        let command = if send { some(body) } else { none() };
+        let fetch = _smart_transfer(address,false,false,|| none(),|route| false,|advert| {
+            if advert!=b"ready" { return err("bad discovery"); }
+            ok(some((n,command)))
+        })?;
+        test.equal(fetch,some((n,command)));
+        // The server accepts the command but returns a non-Git receipt.
+        // A provider retry could publish this backup a second time.
+        let pushed = _smart_transfer(address,true,false,|| none(),|route| false,
+            |advert| ok(some((advert,some(body)))));
+        test.equal(pushed,err("incomplete Git backup report"));
+        let skipped = _smart_transfer(address,true,false,|| none(),|route| false,
+            |advert| ok(some((advert,none()))))?;
+        test.equal(skipped,some((b"ready",none::<bytes>())));
+        let decline = _smart_transfer(address,false,false,|| none(),|route| false,
+            |advert| ok(none::<(int,option<bytes>)>()))?;
+        test.equal(decline,none::<(int,option<bytes>)>());
         ok(())
     });
     task.cancel_group(jobs);

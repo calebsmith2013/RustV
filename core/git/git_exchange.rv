@@ -1,7 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // One smart Git request and its optional authentication challenge.
+use std encoding;
 use std http;
 use std text as utf8;
+
+// Recognize one Basic realm and an optional UTF-8 charset. A quoted
+// realm can include a comma. Never match a scheme inside another realm.
+fn _smart_basic(text field) -> bool {
+    if utf8.byte_len(field)>8192 || utf8.has_control(field) { return false; }
+    let some(parameters) = utf8.strip_prefix(utf8.ascii_lower(utf8.trim(field)),"basic ") else { return false; };
+    let ok(pair) = utf8.split_once(parameters,"=") else { return false; };
+    if utf8.trim(pair[0])!="realm" { return false; }
+    let realm = utf8.trim(pair[1]);
+    let size = utf8.byte_len(realm);
+    if size==0 { return false; }
+    let mut at = 0;
+    if text_byte_at(realm,0)==34 {
+        at=1;
+        loop {
+            if at==size { return false; }
+            let c = text_byte_at(realm,at);
+            at+=1;
+            if c==34 { break; }
+            if c==92 {
+                if at==size { return false; }
+                at+=1;
+            }
+        }
+    } else {
+        while at<size {
+            let c = text_byte_at(realm,at);
+            if (c>=48 && c<=57) || (c>=97 && c<=122) || list_contains(
+                [33,35,36,37,38,39,42,43,45,46,94,95,96,124,126],c) { at+=1; }
+            else { break; }
+        }
+        if at==0 { return false; }
+    }
+    let tail = utf8.trim(realm[at..]);
+    if tail=="" { return true; }
+    let some(extra) = utf8.strip_prefix(tail,",") else { return false; };
+    let ok(parameter) = utf8.split_once(extra,"=") else { return false; };
+    utf8.trim(parameter[0])=="charset" && list_contains(["utf-8","\"utf-8\""],utf8.trim(parameter[1]))
+}
+
+// A request starts anonymously. Only a 401 on its original HTTPS URL
+// can request a retry. Verify the exact generated route as well as the
+// account's origin before constructing the sensitive header.
+fn _smart_authorize(text base, _SmartRequest request, list<text> challenges,
+                    text username, text password, fn(text) -> bool allowed) -> option<text> {
+    if !utf8.starts_with(base,"https://") || list_len(challenges)!=1 || !_smart_basic(challenges[0]) ||
+       username=="" || password=="" || text_contains(username,":") ||
+       utf8.has_control(username) || utf8.has_control(password) { return none(); }
+    let (first,next) = _smart_requests(base)?;
+    let route = if request.method=="GET" && request.url==first.url {
+        utf8.strip_suffix(first.url,"?service=git-upload-pack")?
+    } else if request.method=="POST" && request.url==next.url { next.url }
+    else { return none(); };
+    if !allowed(route) { return none(); }
+    some("Basic "+encoding.base64(encoding.bytes(username+":"+password)))
+}
 
 // The client opens a fresh, anonymous exchange for each request. A
 // challenge authorizes at most one retry on that request. Never hand
@@ -29,16 +86,15 @@ fn _smart_reply(text accept, list<text> media) -> bool {
 
 // Keep the response inside one iteration. A challenge must release the
 // client's only stream slot before opening the authenticated request.
-fn _smart_exchange(http.Client client, text method, text address, text accept, text content,
-                   int limit, option<bytes> body, bool identity,
+fn _smart_exchange(http.Client client, _SmartRequest request, option<bytes> body, bool identity,
                    fn(list<text>) -> option<text> authorize) -> result<option<bytes>> {
-    let mut call = http.set_header(http.request(method,address)?,"accept",accept)?;
+    let mut call = http.set_header(http.request(request.method,request.url)?,"accept",request.accept)?;
     if let some(data) = body {
-        call = http.set_header(http.bytes_body(call,data),"content-type",content)?;
+        call = http.set_header(http.bytes_body(call,data),"content-type",request.content)?;
     }
     let mut tried = false;
     loop {
-        let stream = match http.open(client,call,limit) {
+        let stream = match http.open(client,call,request.limit) {
             ok(reply) { reply }
             err(reason) {
                 if reason=="response exceeds byte limit" && !tried { return ok(none()); }
@@ -47,7 +103,7 @@ fn _smart_exchange(http.Client client, text method, text address, text accept, t
         };
         match _smart_status(stream.status,identity,tried)? {
             _SmartAction::Read {
-                if !_smart_reply(accept,http.header_values(stream,"content-type")) { return ok(none()); }
+                if !_smart_reply(request.accept,http.header_values(stream,"content-type")) { return ok(none()); }
                 return match http.read_bytes(stream) {
                     ok(data) { ok(some(data)) }
                     err(_) { ok(none()) }
@@ -62,4 +118,32 @@ fn _smart_exchange(http.Client client, text method, text address, text accept, t
             }
         }
     }
+}
+
+// Plan on a worker between the advertisement and the POST. A missing
+// plan declines the transport. A plan with no body has already finished.
+// Once a mirror sends its command, replay through a provider is unsafe.
+fn _smart_transfer<T: send>(text address, bool backup, bool identity,
+                            fn() -> option<(text,text)> login, fn(text) -> bool allowed,
+                            fn(bytes) -> result<option<(T,option<bytes>)>> prepare)
+    -> result<option<(T,option<bytes>)>> {
+    let some((first,next)) = _smart_service(address,backup) else { return ok(none()); };
+    let client = http.client(1,30000)?;
+    let offer = !backup && identity;
+    let advert = _smart_exchange(client,first,none(),offer,|values| {
+        let (user,secret) = login()?;
+        _smart_authorize(address,first,values,user,secret,allowed)
+    })?;
+    let some(data) = advert else { return ok(none()); };
+    let some((plan,upload)) = prepare(data)? else { return ok(none()); };
+    let some(body) = upload else { return ok(some((plan,none()))); };
+    let reply = _smart_exchange(client,next,some(body),offer,|values| {
+        let (user,secret) = login()?;
+        _smart_authorize(address,next,values,user,secret,allowed)
+    })?;
+    if is_none(reply) {
+        if backup { return err("incomplete Git backup report"); }
+        return ok(none());
+    }
+    ok(some((plan,reply)))
 }

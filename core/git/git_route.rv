@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Share the exact URL grammar between the synchronous repository checks
+// and the asynchronous HTTP client.
+use std text as utf8;
+
+// The caller has checked the origin with both URL readers.
+struct _SmartRequest(text method, text url, text accept, text content, int limit);
+
+// Prepare discovery and upload-pack requests for a smart HTTP fetch.
+fn _smart_requests(text address) -> option<(_SmartRequest,_SmartRequest)> {
+    _smart_service(address,false)
+}
+
+// Only the designated mirror transport uses receive-pack. Derive the
+// service parameter, route and both media types from that one choice.
+fn _smart_service(text address, bool backup) -> option<(_SmartRequest,_SmartRequest)> {
+    if utf8.byte_len(address)>8192 || utf8.has_control(address) ||
+       utf8.contains_any(address,[32,34,35,37,63,64,92]) { return none(); }
+    let ok(parts) = utf8.split_once(address,"://") else { return none(); };
+    if parts[0]!="http" && parts[0]!="https" { return none(); }
+    let base = option_unwrap_or(utf8.strip_suffix(address,"/"),address);
+    if parts[1]=="" || utf8.starts_with(parts[1],"/") || text_contains(parts[1],"//") { return none(); }
+    for field in utf8.iter_split(parts[1],"/") {
+        if field=="." || field==".." { return none(); }
+    }
+    let service = if backup { "git-receive-pack" } else { "git-upload-pack" };
+    let media = "application/x-"+service;
+    let discover = _SmartRequest("GET",base+"/info/refs?service="+service,
+        media+"-advertisement","",8388608);
+    let fetch = _SmartRequest("POST",base+"/"+service,media+"-result",media+"-request",
+        if backup { 8388608 } else { 50331648 });
+    some((discover,fetch))
+}
