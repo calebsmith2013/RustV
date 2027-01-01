@@ -1010,3 +1010,242 @@ fn test_tensor_probability_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Use the general F64 convolution as a reference. Small integer taps
+// make differences in any axis or in border handling exactly observable.
+fn test_tensor_f32_rows() -> result<unit> {
+    trials(|n| {
+        let h = 2+draw(n,0)%4;
+        let w = 1+draw(n,1)%8;
+        let c = 1+draw(n,2)%3;
+        let o = 1+draw(n,3)%17;
+        let samples = [for i in 0..(h*w*c) { math.from_int(draw(n,4+i)%9)-4.0 }];
+        let taps = [for i in 0..(9*c*o) { math.from_int(draw(n,200+i)%5)-2.0 }];
+        let bias = [for i in 0..o { math.from_int(i)-4.0 }];
+        let src = t.image3x3_f32(samples,h,w,c)?;
+        let kernel = t.kernel3x3_f32(taps,c,o,"HWIO")?;
+        let mut ohwi = list<f32>();
+        let mut oihw = list<f32>();
+        for out in 0..o {
+            for i in 0..(9*c) {
+                push(ohwi,taps[i*o+out]);
+                push(oihw,taps[((i%9)*c+i/9)*o+out]);
+            }
+        }
+        test.expect(kernel==t.kernel3x3_f32(ohwi,c,o,"OHWI")?,"OHWI filter order");
+        test.expect(kernel==t.kernel3x3_f32(oihw,c,o,"OIHW")?,"OIHW filter order");
+        let image = t.create([1,h,w,c],[for v in samples { math.widen(v) }])?;
+        let filters = t.create([3,3,c,o],[for v in taps { math.widen(v) }])?;
+        let values = t.data(t.conv2d(image,filters,1,1)?);
+        let expected = [for i in 0..list_len(values) { 2.0*math.narrow(values[i])+bias[i%o] }];
+        let split = 1+draw(n,10)%(h-1);
+        let mut rows = t.conv3x3_rows_f32([src,src],[kernel,kernel],bias,0,split)?;
+        list_extend(rows,t.conv3x3_rows_f32([src,src],[kernel,kernel],bias,split,h)?);
+        test.equal(rows,expected);
+        ok(())
+    })
+}
+
+// Dimensions are untrusted until validated. Never wrap a length or index
+// an empty bank, including on platforms with narrow list indices.
+fn test_tensor_f32_errors() -> result<unit> {
+    let bad = 3.0e38*2.0;
+    let src = t.image3x3_f32([2.0],1,1,1)?;
+    let filter = t.kernel3x3_f32([1.0;9],1,1,"HWIO")?;
+    test.equal(t.conv3x3_rows_f32([src],[filter],[3.0],0,1)?,[5.0]);
+    test.expect(is_err(t.image3x3_f32([bad],1,1,1)),"infinite sample");
+    test.expect(is_err(t.image3x3_f32([],1,~0,1)),"width overflow");
+    test.expect(is_err(t.image3x3_f32([],0,2,1)),"empty image");
+    test.expect(is_err(t.kernel3x3_f32([1.0;9],1,1,"CHW")),"bad order");
+    test.expect(is_err(t.kernel3x3_f32([1.0;9],~0,1,"HWIO")),"tap overflow");
+    test.expect(is_err(t.kernel3x3_f32([bad;9],1,1,"HWIO")),"infinite weight");
+    test.expect(is_err(t.conv3x3_rows_f32([],[],[0.0],0,1)),"no sources");
+    test.expect(is_err(t.conv3x3_rows_f32([src],[filter],[bad],0,1)),"infinite bias");
+    test.expect(is_err(t.conv3x3_rows_f32([src],[filter],[],0,1)),"no bias");
+    test.expect(is_err(t.conv3x3_rows_f32([src],[filter],[0.0],0,~0)),"past end");
+    test.expect(is_err(t.conv3x3_rows_f32([src],[filter],[0.0],1,1)),"empty rows");
+    let other = t.image3x3_f32([1.0,1.0],1,1,2)?;
+    test.expect(is_err(t.conv3x3_rows_f32([other],[filter],[0.0],0,1)),"wrong inputs");
+    test.expect(is_err(t.conv3x3_rows_f32([src],[filter],[0.0,0.0],0,1)),"wrong outputs");
+    let huge = t.kernel3x3_f32([3.0e38;9],1,1,"HWIO")?;
+    test.expect(is_err(t.conv3x3_rows_f32([src],[huge],[0.0],0,1)),"output overflow");
+    trials(|n| {
+        let height = 1 + draw(n,0)%8;
+        let channels = 1 + draw(n,1)%5;
+        let samples = [1.0;height*channels];
+        let taps = [1.0;9*channels];
+        let image = t.image3x3_f32(samples,height,1,channels)?;
+        let weights = t.kernel3x3_f32(taps,channels,1,"HWIO")?;
+        let start = draw(n,2)%height;
+        test.expect(is_err(t.image3x3_f32(samples,height+1,1,channels)),"short image");
+        test.expect(is_err(t.kernel3x3_f32(taps,channels,2,"HWIO")),"short kernel");
+        test.expect(is_err(t.conv3x3_rows_f32([image],[weights],[0.0],start,height+1)),
+                    "end beyond image");
+        test.expect(is_err(t.conv3x3_rows_f32([image],[weights],[0.0],start,start)),
+                    "empty partition");
+        ok(())
+    })
+}
+
+// Check each derivative against the adjoint identity for a bilinear map.
+// A second, independent bank and image make transpositions observable.
+fn test_tensor_f32_adjoint() -> result<unit> {
+    trials(|n| {
+        let h = 1+draw(n,0)%4;
+        let w = 1+draw(n,1)%5;
+        let c = 1+draw(n,2)%10;
+        let o = 1+draw(n,3)%11;
+        let layout = ["HWIO","OHWI","OIHW"][n%3];
+        let src = [for i in 0..(h*w*c) { math.from_int(draw(n,10+i)%7)-3.0 }];
+        let ds = [for i in 0..(h*w*c) { math.from_int(draw(n,250+i)%5)-2.0 }];
+        let weights = [for i in 0..(9*c*o) { math.from_int(draw(n,500+i)%5)-2.0 }];
+        let dw = [for i in 0..(9*c*o) { math.from_int(draw(n,1600+i)%7)-3.0 }];
+        let grad = [for i in 0..(w*h*o) { math.from_int(draw(n,2800+i)%7)-3.0 }];
+        let bias = [for i in 0..o { math.from_int(i)-4.0 }];
+        let original = t.image3x3_f32(src,h,w,c)?;
+        let kernel = t.kernel3x3_f32(weights,c,o,layout)?;
+        let (x,k,b) = t.conv3x3_backward_f32(original,kernel,grad,layout)?;
+        let reference = t.conv3x3_rows_f32([t.image3x3_f32(ds,h,w,c)?,original],
+            [kernel,t.kernel3x3_f32(dw,c,o,layout)?],bias,0,h)?;
+        let mut expected = 0.0;
+        let mut actual = 0.0;
+        for i,g in grad { expected += g*reference[i]; }
+        for i,v in ds { actual += v*x[i]; }
+        for i,v in dw { actual += v*k[i]; }
+        for i,v in bias { actual += v*b[i]; }
+        test.equal(actual,expected);
+        test.expect(is_err(t.conv3x3_backward_f32(original,kernel,[],layout)),"missing derivatives");
+        test.expect(is_err(t.conv3x3_backward_f32(original,kernel,grad,"bad")),"invalid layout");
+        ok(())
+    })
+}
+
+fn test_tensor_f32_activations() -> result<unit> {
+    let samples = [-2.0,3.0,-1.0,0.0,0.5,-0.25,1.0,-2.0];
+    test.equal(t.channel_mean_f32(samples,2)?,[-0.375,0.1875]);
+    test.equal(t.leaky_relu_f32(samples,0.25)?,[-0.5,3.0,-0.25,0.0,0.5,-0.0625,1.0,-0.5]);
+    let slopes = [1.0,2.0,1.0,2.0,1.0,2.0];
+    let active = t.channel_spline_f32(samples,slopes,0.5)?;
+    for i, x in samples {
+        let expected = if i%2==0 { x*0.5 } else { x };
+        test.expect(math.abs(active[i]-expected)<0.000001,"channel groups");
+    }
+    test.equal(t.channel_spline_f32([-3.0e38,3.0e38],[1.0;3],1.0)?,
+        [-3.0e38,3.0e38]);
+    let interior = t.channel_spline_f32([0.0,0.25],[3.0e38;3],1.0)?;
+    test.expect(math.abs(interior[0])<0.000001,"zero interior spline");
+    test.expect(math.abs(interior[1]-7.5e37)<0.000001,"large interior spline");
+    test.equal(t.channel_spline_f32([-0.5,0.0,0.5],[3.0e38;3],1.0)?,
+        [-1.5e38,0.0,1.5e38]);
+    test.equal(t.channel_spline_f32([3.0e38],[0.25;3],2.0)?,[1.5e38]);
+    let (_,zero) = t.channel_spline_backward_f32([2.0;2],[1.0;3],1.0,[3.0e38,-3.0e38])?;
+    test.equal(zero,[0.0;3]);
+    test.expect(is_err(t.channel_spline_backward_f32([2.0],[1.0;3],1.0,[3.0e38])),
+        "slope gradient overflow");
+    test.expect(is_err(t.channel_spline_backward_f32([0.5],[3.0e38;3],1.0,[2.0])),
+        "input gradient overflow");
+    let tails = t.channel_spline_f32([-2.0,2.0],[2.0,3.0,4.0],1.0)?;
+    test.expect(math.abs(tails[0]+4.5)<0.000001,"left spline tangent");
+    test.expect(math.abs(tails[1]-7.5)<0.000001,"right spline tangent");
+    let cancellation = t.channel_spline_f32([-1.0,1.0],[3.0e38,-3.0e38,3.0e38],1.0)?;
+    test.expect(math.abs(cancellation[0]/1.0e38-1.0)<0.000001,"left spline cancellation");
+    test.expect(math.abs(cancellation[1]/1.0e38+1.0)<0.000001,"right spline cancellation");
+    test.expect(is_err(t.channel_spline_f32([-3.0e38,3.0e38],[2.0;3],1.0)),
+        "overflowing spline result");
+    let (large_dx,_) = t.channel_spline_backward_f32([-0.5,0.5,0.125],[3.0e38;3],2.0,[0.25;3])?;
+    for v in large_dx {
+        test.expect(math.abs(v/1.5e38-1.0)<0.000001,"large spline input gradient");
+    }
+    test.expect(is_err(t.channel_spline_backward_f32([-0.5],[3.0e38;3],2.0,[1.0])),
+        "overflowing spline input gradient");
+    let (scaled_dx,scaled_dw) = t.channel_spline_backward_f32([3.0e38],[0.5;3],2.0,[0.25])?;
+    test.equal(scaled_dx,[0.25]);
+    test.expect(math.abs(scaled_dw[2]/1.5e38-1.0)<0.000001,"large scaled slope gradient");
+    let (negative_dx,negative_dw) = t.channel_spline_backward_f32([-3.0e38],[0.5;3],2.0,[0.25])?;
+    test.equal(negative_dx,[0.25]);
+    test.expect(math.abs(negative_dw[0]/1.5e38+1.0)<0.000001,"negative scaled slope gradient");
+    let (dx,dw) = t.channel_spline_backward_f32(samples,slopes,0.5,[1.0;8])?;
+    test.equal(dx,[0.5,1.0,0.5,1.0,0.5,1.0,0.5,1.0]);
+    for i in 0..6 {
+        let mut basis = [0.0;6];
+        basis[i] = 1.0;
+        let mut total = 0.0;
+        for v in t.channel_spline_f32(samples,basis,0.5)? { total += v; }
+        test.expect(math.abs(total-dw[i])<0.000001,"slope gradient");
+    }
+    let bad = 3.0e38*2.0;
+    test.expect(is_err(t.channel_mean_f32(samples,0)),"empty groups");
+    test.expect(is_err(t.channel_mean_f32([bad],1)),"infinite average");
+    test.expect(is_err(t.leaky_relu_f32([-2.0],3.0e38)),"overflowing activation");
+    test.expect(is_err(t.channel_spline_f32(samples,[],1.0)),"missing slopes");
+    test.expect(is_err(t.channel_spline_f32(samples,[bad;3],1.0)),"infinite slopes");
+    test.expect(is_err(t.channel_spline_backward_f32(samples,slopes,1.0,[])),"short derivatives");
+    // Equal slopes make every segment linear, including both knots.
+    trials(|n| {
+        let channels = 1+draw(n,0)%6;
+        let groups = 1+draw(n,1)%8;
+        let x = [for i in 0..(channels*groups) { math.from_int(draw(n,2+i)%17)*0.25-2.0 }];
+        let equal = [0.5;3*channels];
+        let y = t.channel_spline_f32(x,equal,1.0)?;
+        let (gradient,weights) = t.channel_spline_backward_f32(x,equal,1.0,[1.0;list_len(x)])?;
+        let negative = t.leaky_relu_f32(x,0.5)?;
+        let mean = t.channel_mean_f32(x,channels)?;
+        for i, value in x {
+            test.expect(math.abs(y[i]-value*0.5)<0.000001,"linear value");
+            test.expect(math.abs(gradient[i]-0.5)<0.000001,"linear derivative");
+            test.equal(negative[i],if value<0.0 { value*0.5 } else { value });
+        }
+        for j in 0..channels {
+            let sum = weights[j]+weights[j+channels]+weights[j+2*channels];
+            test.expect(math.abs(sum-mean[j]*math.from_int(groups))<0.00001,"slope sum");
+        }
+        ok(())
+    })
+}
+
+fn test_tensor_f32_matrix() -> result<unit> {
+    let a = t.image3x3_f32([for i in 0..30 { math.from_int(i) }],3,5,2)?;
+    let b = t.image3x3_f32([for i in 0..15 { math.from_int(15-i) }],3,5,1)?;
+    let f = t.kernel3x3_f32([for i in 0..162 { math.from_int(i%7)-3.0 }],2,9,"OIHW")?;
+    let g = t.kernel3x3_f32([for i in 0..81 { math.from_int(i%3)-1.0 }],1,9,"OHWI")?;
+    let bias = [for i in 0..9 { math.from_int(i) }];
+    let weights = t.kernel3x3_matrix_f32([f,g])?;
+    test.equal(t.shape(weights),[27,9]);
+    for y in 0..3 {
+        let x = t.unfold3x3_rows_f32([a,b],y,y+1)?;
+        test.equal(t.shape(x),[5,27]);
+        let product = t.matmul(x,weights)?;
+        let result = t.add_bias_f32(product,bias)?;
+        test.equal(result,t.conv3x3_rows_f32([a,b],[f,g],bias,y,y+1)?);
+    }
+    let c = t.image3x3_f32([1.0;3],3,1,1)?;
+    let k = t.kernel3x3_f32([1.0;9],1,1,"HWIO")?;
+    test.expect(is_err(t.kernel3x3_matrix_f32([])),"empty banks");
+    test.expect(is_err(t.kernel3x3_matrix_f32([f,k])),"different outputs");
+    test.expect(is_err(t.unfold3x3_rows_f32([a,c],0,1)),"different widths");
+    test.expect(is_err(t.unfold3x3_rows_f32([a],1,~0)),"past end");
+    test.expect(is_err(t.add_bias_f32(weights,[1.0])),"bias mismatch");
+    let overflow = t.create([1],[1e39f64])?;
+    test.expect(is_err(t.add_bias_f32(overflow,[0.0])),"narrowing overflow");
+    // Compare a random row interval with the direct filter. Small integer
+    // operands make both accumulation orders exact, including ragged lanes.
+    trials(|n| {
+        let height = 1+draw(n,0)%5;
+        let width = 1+draw(n,1)%6;
+        let inputs = 1+draw(n,2)%3;
+        let outputs = 1+draw(n,3)%10;
+        let first = draw(n,4)%height;
+        let end = first+1+draw(n,5)%(height-first);
+        let order = ["HWIO","OHWI","OIHW"][draw(n,6)%3];
+        let pixels = [for i in 0..(height*width*inputs) { math.from_int(draw(n,7+i)%9)-4.0 }];
+        let taps = [for i in 0..(9*inputs*outputs) { math.from_int(draw(n,128+i)%7)-3.0 }];
+        let frame = t.image3x3_f32(pixels,height,width,inputs)?;
+        let bank = t.kernel3x3_f32(taps,inputs,outputs,order)?;
+        let offset = [for i in 0..outputs { math.from_int(i)-3.0 }];
+        let patches = t.unfold3x3_rows_f32([frame],first,end)?;
+        let kernel = t.kernel3x3_matrix_f32([bank])?;
+        test.equal(t.add_bias_f32(t.matmul(patches,kernel)?,offset)?,
+                   t.conv3x3_rows_f32([frame],[bank],offset,first,end)?);
+        ok(())
+    })
+}

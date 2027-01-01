@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Independent 64 KiB LZMA2 chunks. Each keeps a single recent match
+// per hash bucket and tests the most recent distance as a second choice.
+// Use a stored chunk whenever the coded payload and header are larger.
+use native;
+
+copy struct _XzRange(int low, int span, int cache, int pending, int at);
+
+// Delay a run of 0xff until the next shift settles its carry.
+fn _xz_shift(native.Buffer out, _XzRange r) -> _XzRange {
+    let low = r.low & 0xffffffff;
+    let carry = r.low >> 32;
+    let next = (low & 0xffffff) << 8;
+    if low >= 0xff000000 && carry == 0 {
+        return _XzRange(next,r.span,r.cache,r.pending+1,r.at);
+    }
+    native.put_u8(out,r.at,r.cache+carry);
+    for i in 1..r.pending { native.put_u8(out,r.at+i,255+carry); }
+    _XzRange(next,r.span,low >> 24,1,r.at+r.pending)
+}
+
+// Select a sub-interval and shift out the next byte when necessary.
+fn _xz_interval(native.Buffer out, _XzRange r, int start, int span) -> _XzRange {
+    let low = r.low+start;
+    if span >= 0x1000000 { return _XzRange(low,span,r.cache,r.pending,r.at); }
+    _xz_shift(out,_XzRange(low,span << 8,r.cache,r.pending,r.at))
+}
+
+// Encode a bit and adapt its probability using the LZMA update rule.
+fn _xz_bit(native.Buffer out, native.Buffer models, _XzRange r, int index, int bit) -> _XzRange {
+    let p = native.u16(native.view(models),2*index);
+    let bound = (r.span >> 11)*p;
+    if bit == 0 {
+        native.put_u16(models,2*index,p+((2048-p) >> 5));
+        return _xz_interval(out,r,0,bound);
+    }
+    native.put_u16(models,2*index,p-(p >> 5));
+    _xz_interval(out,r,bound,r.span-bound)
+}
+
+// Follow the same tree path as the decoder.
+fn _xz_tree(native.Buffer out, native.Buffer models, mut _XzRange r, int base,
+            int width, int value, bool reverse) -> _XzRange {
+    let mut node = 1;
+    for i in 0..width {
+        let shift = if reverse { i } else { width-i-1 };
+        let bit = (value >> shift) & 1;
+        r = _xz_bit(out,models,r,base+node,bit);
+        node = 2*node+bit;
+    }
+    r
+}
+
+// Code the length and its position-dependent low or middle tree.
+fn _xz_length(native.Buffer out, native.Buffer models, mut _XzRange r, int base,
+              int place, int length) -> _XzRange {
+    if length < 10 {
+        r = _xz_bit(out,models,r,base,0);
+        return _xz_tree(out,models,r,base+2+place*8,3,length-2,false);
+    }
+    r = _xz_bit(out,models,r,base,1);
+    if length < 18 {
+        r = _xz_bit(out,models,r,base+1,0);
+        return _xz_tree(out,models,r,base+130+place*8,3,length-10,false);
+    }
+    r = _xz_bit(out,models,r,base+1,1);
+    _xz_tree(out,models,r,base+258,8,length-18,false)
+}
+
+// Encode a zero-based distance, including direct and alignment bits.
+fn _xz_distance(native.Buffer out, native.Buffer models, mut _XzRange r,
+                int length, int dist) -> _XzRange {
+    let tree = if length < 5 { length-2 } else { 3 };
+    let mut width = 0;
+    while (dist >> width) > 3 { width += 1; }
+    let slot = 2*width+(dist >> width);
+    r = _xz_tree(out,models,r,_LZ_SLOT+64*tree,6,slot,false);
+    if width == 0 { return r; }
+    if slot < 14 {
+        let start = (dist >> width) << width;
+        return _xz_tree(out,models,r,_LZ_SPECIAL+start-slot-1,width,dist,true);
+    }
+    for i in 0..(width-4) {
+        let half = r.span >> 1;
+        r = _xz_interval(out,r,half*((dist >> (width-i-1)) & 1),half);
+    }
+    _xz_tree(out,models,r,_LZ_ALIGN,4,dist,true)
+}
+
+// Bound matches by the remaining bytes and the largest length code.
+fn _xz_run(native.View data, int at, int previous) -> int {
+    let mut n = 0;
+    while n < 273 && at+n < native.length(data) &&
+          native.u8(data,previous+n) == native.u8(data,at+n) { n += 1; }
+    n
+}
+
+// Hash three bytes. A 16-bit offset plus one fits for all triples.
+fn _xz_hash(native.View data, int at) -> int {
+    let word = _read16(data,at) | (native.u8(data,at+2) << 16);
+    ((word*0x1e35a7bd) >> 17) & 32767
+}
+
+// Encode one independent chunk with lc=3, lp=0 and pb=2. No match
+// can refer to the output of another chunk.
+fn _xz_chunk(native.View data, native.Buffer out, native.Buffer work,
+             native.Buffer offsets) -> int {
+    _lz_reset(work,93);
+    let models = native.region(work,20,_LZ_MODELS*2);
+    native.fill_u8(offsets,0,65536,0);
+    let mut r = _XzRange(0,0xffffffff,0,1,0);
+    let mut mode = 0;
+    let mut last = 1;
+    let mut at = 0;
+    let n = native.length(data);
+    while at < n {
+        if r.at >= native.capacity(out) { return 0; }
+        let mut distance = last;
+        let mut length = if at >= last { _xz_run(data,at,at-last) } else { 0 };
+        if at+3 <= n {
+            let prev = native.u16(native.view(offsets),2*_xz_hash(data,at));
+            if prev != 0 && at+1-prev != last {
+                let count = _xz_run(data,at,prev-1);
+                if count >= 3 && count > length+1 {
+                    length = count;
+                    distance = at+1-prev;
+                }
+            }
+        }
+        let place = at & 3;
+        let index = 16*mode+place;
+        if length < 2 {
+            r = _xz_bit(out,models,r,index,0);
+            let context = if at == 0 { 0 } else { native.u8(data,at-1) >> 5 };
+            let value = native.u8(data,at);
+            let reference = if mode < 7 { 0 } else { native.u8(data,at-last) };
+            let mut guided = mode >= 7;
+            let mut node = 1;
+            for i in 0..8 {
+                let mark = (reference >> (7-i)) & 1;
+                let extra = if guided { 256+256*mark } else { 0 };
+                let bit = (value >> (7-i)) & 1;
+                r = _xz_bit(out,models,r,_LZ_LITERAL+768*context+extra+node,bit);
+                if bit != mark { guided = false; }
+                node = node*2+bit;
+            }
+            mode = if mode < 4 { 0 } else if mode < 10 { mode-3 } else { mode-6 };
+            length = 1;
+        } else {
+            r = _xz_bit(out,models,r,index,1);
+            if distance == last {
+                r = _xz_bit(out,models,r,_LZ_REP+mode,1);
+                r = _xz_bit(out,models,r,_LZ_G0+mode,0);
+                r = _xz_bit(out,models,r,_LZ_SHORT+index,1);
+                r = _xz_length(out,models,r,_LZ_REPLEN,place,length);
+                mode = if mode < 7 { 8 } else { 11 };
+            } else {
+                r = _xz_bit(out,models,r,_LZ_REP+mode,0);
+                r = _xz_length(out,models,r,_LZ_LENGTH,place,length);
+                r = _xz_distance(out,models,r,length,distance-1);
+                last = distance;
+                mode = if mode < 7 { 7 } else { 10 };
+            }
+        }
+        for i in at..(at+length) {
+            if i+3 <= n { native.put_u16(offsets,2*_xz_hash(data,i),i+1); }
+        }
+        at += length;
+    }
+    for _ in 0..5 { r = _xz_shift(out,r); }
+    if r.at <= native.capacity(out) { r.at } else { 0 }
+}
+
+// Write a shortest base-128 integer and return the following offset.
+fn _xz_vli(native.Buffer out, mut int at, mut int n) -> int {
+    while n >= 128 {
+        native.put_u8(out,at,128 | (n & 127));
+        n >>= 7;
+        at += 1;
+    }
+    native.put_u8(out,at,n);
+    at+1
+}
+
+// Include the stream header, a single block, stored chunk headers,
+// the terminator, padding, CRC64, one index entry and the footer.
+export fn xz_bound(int size) -> int {
+    if size > 67108864 { return 0; }
+    64+size+3*((size+65535)/65536)
+}
+
+// Add the 32K-entry match table to the base decoder's workspace.
+export fn xz_encode_space() -> int { xz_workspace()+65536 }
+
+// Write a complete XZ stream, even for an empty input.
+export fn xz_pack(native.View data, native.Buffer out, native.Buffer work) -> int {
+    let size = native.length(data);
+    let bound = xz_bound(size);
+    if bound == 0 || native.capacity(out) < bound || native.capacity(work) < xz_encode_space() {
+        return 0;
+    }
+    let offsets = native.region(work,xz_workspace(),65536);
+    let file = native.view(out);
+    native.copy(out,0,hex"fd377a585a000004",0,8);
+    _little32(out,8,crc32(native.slice(file,6,2)));
+    // A 64 KiB dictionary has property value 8.
+    native.copy(out,12,hex"0200210108000000",0,8);
+    _little32(out,20,crc32(native.slice(file,12,8)));
+    let mut at = 24;
+    let mut pos = 0;
+    while pos < size {
+        let n = if size-pos > 65536 { 65536 } else { size-pos };
+        let mut packed = 0;
+        if n >= 10 {
+            packed = _xz_chunk(native.slice(data,pos,n),native.region(out,at+6,n-3),work,offsets);
+        }
+        native.put_u8(out,at+1,(n-1) >> 8);
+        native.put_u8(out,at+2,n-1);
+        if packed == 0 {
+            native.put_u8(out,at,1);
+            native.copy(out,at+3,data,pos,n);
+            at += 3+n;
+        } else {
+            native.put_u8(out,at,224);
+            native.put_u8(out,at+3,(packed-1) >> 8);
+            native.put_u8(out,at+4,packed-1);
+            native.put_u8(out,at+5,93);
+            at += 6+packed;
+        }
+        pos += n;
+    }
+    native.put_u8(out,at,0);
+    at += 1;
+    let unpadded = at-12+8;
+    while at%4 != 0 { native.put_u8(out,at,0); at += 1; }
+    _xz_table(work);
+    let check = _xz_crc64(data,native.view(work));
+    _little32(out,at,check & 0xffffffff);
+    _little32(out,at+4,check >> 32);
+    let index = at+8;
+    native.put_u8(out,index,0);
+    native.put_u8(out,index+1,1);
+    at = _xz_vli(out,index+2,unpadded);
+    at = _xz_vli(out,at,size);
+    while at%4 != 0 { native.put_u8(out,at,0); at += 1; }
+    _little32(out,at,crc32(native.slice(file,index,at-index)));
+    _little32(out,at+8,(at-index)/4);
+    native.copy(out,at+12,hex"0004595a",0,4);
+    _little32(out,at+4,crc32(native.slice(file,at+8,6)));
+    at+16
+}

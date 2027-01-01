@@ -249,7 +249,7 @@ build/library_archive.rs: $(LIBRARY_ARCHIVE_SOURCES) build/rustv0 $(GENERATOR_RU
 	$(call emit_source,build/rustv0 emit-sync $(LIBRARY_ARCHIVE_SOURCES))
 
 COMPRESSION_SOURCES := core/compression/checksum.rv core/compression/deflate.rv core/compression/inflate.rv core/compression/gzip_write.rv \
-    core/compression/gzip_read.rv
+    core/compression/gzip_read.rv core/compression/lzma2.rv core/compression/xz.rv core/compression/xz_write.rv
 build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
 

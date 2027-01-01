@@ -20,6 +20,9 @@ Compute with tensors. Import with `use std tensor;`.
 | Warp a batch of images | `tensor.affine_grid2d`, `tensor.grid_sample2d`, `tensor.grid_sample2d_backward`, `tensor.affine_grid2d_backward` |
 | Filter one channel at a time | `tensor.depthwise2d` |
 | Filter an image | `tensor.conv2d`, `tensor.max_pool2d` |
+| [Convert F32 filters to matrix products](../../docs/api/tensor.md#convert-f32-filters-to-matrix-products) | `tensor.kernel3x3_matrix_f32`, `tensor.unfold3x3_rows_f32`, `tensor.add_bias_f32` |
+| [Transform F32 channels](../../docs/api/tensor.md#transform-f32-channels) | `tensor.channel_mean_f32`, `tensor.channel_spline_f32`, `tensor.channel_spline_backward_f32`, `tensor.leaky_relu_f32` |
+| [Filter single-precision rows](../../docs/api/tensor.md#apply-f32-filters-to-image-rows) | `tensor.image3x3_f32`, `tensor.kernel3x3_f32`, `tensor.conv3x3_rows_f32`, `tensor.conv3x3_backward_f32` |
 | Reconstruct an image | `tensor.conv2d_with`, `tensor.conv_transpose2d` |
 | Move channels into pixels | `tensor.avg_pool2d`, `tensor.pixel_shuffle`, `tensor.pixel_unshuffle` |
 | Store weights in four or eight bits | `tensor.quantize`, `tensor.quantized_shape`, `tensor.quantized_bits` |

@@ -4,7 +4,7 @@ Use `std compression` for a response body, snapshot or data block in a
 native or compiled web program. Start from bytes. Convert text with
 [encoding.bytes](encoding.md#send-text-through-a-binary-field) and convert back after decoding.
 
-Choose an output limit from the application protocol. All four decoders
+Choose an output limit from the application protocol. All decoders
 return an error if the decoded bytes would exceed it. A limit of zero
 accepts a valid encoding of empty data. The input to an encoder and the
 decoder's output limit can each be at most 64 MiB. A decoder accepts up to
@@ -169,3 +169,44 @@ Decode an entire sequence of dictionary-free frames with independent
 histories. Verify checksums when present. A skipped frame consumes input
 and contributes zero bytes to the output. Reject incomplete data, invalid
 blocks and frames requiring an external dictionary.
+
+## Exchange XZ files
+
+A stored or compressed LZMA2 chunk belongs to one block. This example
+reads two complete streams together. The output limit covers both.
+
+```rustv playground
+use std bytes;
+use std compression;
+use std encoding;
+
+fn main() -> result<unit> {
+    let first = compression.xz(b"red ")?;
+    let second = compression.xz(b"green")?;
+    let file = bytes.concat(first, second);
+    print(encoding.text(compression.unxz(file, 9)?)?);
+    print(f"{is_err(compression.unxz(file, 8))}");
+    ok(())
+}
+```
+
+```text
+red green
+true
+```
+
+### `compression.xz`
+
+Write one deterministic XZ stream with a CRC64 data check. The encoder
+restarts its 64 KiB dictionary at each chunk and stores a chunk when
+compression would increase its size. It accepts empty input.
+
+### `compression.unxz`
+
+Decode complete XZ streams with a single LZMA2 filter per block. The
+reader checks headers, index entries, stream footers and block checks
+(none, CRC32 or CRC64). Four-byte stream padding and concatenated streams
+are supported. A damaged stream, unsupported filter chain or check,
+trailing garbage or output beyond the supplied byte limit returns an
+error. The result contains no partial output. Raw LZMA and .lzma files
+use different framing.

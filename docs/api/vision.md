@@ -54,6 +54,38 @@ Multiply by the standard deviation and add the mean. This reverses normalization
 
 Select one image by its zero-based index in an NHWC batch. Choose the order used to prepare it. The output contains opaque RGBA bytes. Channel values outside zero through one are clamped. Values halfway between two bytes round up. To show the result, pass the column count, row count and these bytes to `image_rgba`.
 
+## Enlarge F32 image bands
+
+Use a flat channel-last list between the image codec and a model with single-precision filters. Split the low-resolution rows into adjacent intervals to bound output storage. Keep the entire input available so taps can read across interval boundaries.
+
+```rustv playground
+use std vision as v;
+
+fn main() -> result<unit> {
+    let rgb = v.rgb_f32(hex"000000ffffffffff","identity")?;
+    let band = v.upsample_rgb_rows_f32(rgb,2,1,2,0,1,[])?;
+    let rgba = v.rgba_f32(band,"identity")?;
+    print(f"{rgba[0]} {rgba[4]} {rgba[8]} {rgba[12]}");
+    ok(())
+}
+```
+
+```text
+0 64 191 255
+```
+
+### `vision.rgb_f32`
+
+Unpack straight RGBA8 into normalized RGB triples. Ignore alpha. Supply `"identity"` to keep the stored transfer or `"srgb"` to convert sRGB into linear light. Use `"srgb-fast"` for models trained with a cubic approximation of that conversion. Each call requires at least one complete pixel and at most 16,777,216 output samples.
+
+### `vision.upsample_rgb_rows_f32`
+
+Pass a full RGB list, width, height, integer factor from 1 to 64, a half-open input row interval and an optional residual as a list. Pass `[]` for interpolation alone. The bilinear sampler places output pixels at half-pixel centers and extends the closest edge. An optional residual stores one RGB triple per subpixel, in `[end - first, width, factor, factor, 3]` order. The result has shape `[(end - first) * factor, width * factor, 3]`. An input can have up to 65,536 pixels on an edge and 67,108,864 pixels in total. Each nonempty band must fit 16,777,216 output samples. Nonfinite outputs return an error.
+
+### `vision.rgba_f32`
+
+Clamp finite RGB samples to the unit interval, apply the requested transfer, round to the nearest byte and append alpha 255. Use `"identity"` for an already encoded signal, `"srgb"` for encoding linear light as sRGB or `"srgb-fast"` for a square-root approximation paired with the cubic decoder. Supply complete triples and between 1 and 16,777,216 samples.
+
 ## Restore a mask
 
 Extract a single score plane from a model output. Resize it to the model input size before mapping it back. A class ID mask needs nearest sampling. Probabilities can use interpolation.

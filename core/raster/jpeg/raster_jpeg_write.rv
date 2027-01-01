@@ -1,16 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Baseline JFIF, three components at full sampling. The quantizers are
-// T.81 Annex K tables at quality 75. Use the Annex K Huffman tables for
+// scaled from T.81 Annex K. Use the Annex K Huffman tables for
 // both the file and the symbol lookup so their assignments always agree.
 use native;
 use std math;
 
+// Scale the two Annex K tables in natural order, then store both in
+// the file's zigzag order. The transform reads those same quantizers.
+fn _j_quality(native.Buffer out, int quality) {
+    let luminance = array[
+        16,11,10,16,24,40,51,61, 12,12,14,19,26,58,60,55,
+        14,13,16,24,40,57,69,56, 14,17,22,29,51,87,80,62,
+        18,22,37,56,68,109,103,77, 24,35,55,64,81,104,113,92,
+        49,64,78,87,103,121,120,101, 72,92,95,98,112,100,103,99
+    ];
+    let chrominance = array[
+        17,18,24,47,99,99,99,99, 18,21,26,66,99,99,99,99,
+        24,26,56,99,99,99,99,99, 47,66,99,99,99,99,99,99,
+        99,99,99,99,99,99,99,99, 99,99,99,99,99,99,99,99,
+        99,99,99,99,99,99,99,99, 99,99,99,99,99,99,99,99
+    ];
+    let scale = if quality < 50 { 5000/quality } else { 200-2*quality };
+    for i in 0..64 {
+        let at = _j_zig(i);
+        for channel in 0..2 {
+            let base = if channel == 0 { luminance[at] } else { chrominance[at] };
+            let step = (base*scale+50)/100;
+            let q = if step == 0 { 1 } else if step > 255 { 255 } else { step };
+            native.put_u8(out,25+65*channel+i,q);
+        }
+    }
+}
+
 // Write the JFIF header, coding tables and frame dimensions.
-fn _j_header(native.Buffer out, int w, int h) {
-    native.copy(out, 0, hex"ffd8ffe000104a46494600010100000100010000ffdb008400080606070605080707070909080a0c", 0, 40);
-    native.copy(out, 40, hex"140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c20242e2720222c231c1c2837292c30313434341f27", 0, 40);
-    native.copy(out, 80, hex"393d38323c2e333432010909090c0b0c180d0d1832211c2132323232323232323232323232323232", 0, 40);
-    native.copy(out, 120, hex"32323232323232323232323232323232323232323232323232323232323232323232ffc000110800", 0, 40);
+fn _j_header(native.Buffer out, int w, int h, int quality) {
+    native.copy(out, 0, hex"ffd8ffe000104a46494600010100000100010000ffdb008400", 0, 25);
+    native.put_u8(out, 89, 1);
+    _j_quality(out, quality);
+    native.copy(out, 154, hex"ffc000110800", 0, 6);
     native.copy(out, 160, hex"00000003011100021101031101ffc401a20000010501010101010100000000000000000102030405", 0, 40);
     native.copy(out, 200, hex"060708090a0b100002010303020403050504040000017d0102030004110512213141061351610722", 0, 40);
     native.copy(out, 240, hex"7114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a", 0, 40);
@@ -140,8 +167,8 @@ fn _j_forward(native.View data, int w, int h, int col, int row, int channel,
 }
 
 // Write the JPEG headers, encoded blocks and end marker.
-fn _j_send(native.View data, int w, int h, native.Buffer out, native.Buffer work) -> result<int> {
-    _j_header(out, w, h);
+fn _j_send(native.View data, int w, int h, int quality, native.Buffer out, native.Buffer work) -> result<int> {
+    _j_header(out, w, h, quality);
     let file = native.view(out);
     let state = native.view(work);
     native.put_u32(work, 0, 607);
@@ -166,7 +193,7 @@ fn _j_send(native.View data, int w, int h, native.Buffer out, native.Buffer work
 }
 
 // Encode JPEG with bounded retries as the output capacity grows.
-fn _write_jpeg(image source) -> result<bytes> {
+fn _write_jpeg(image source, int quality) -> result<bytes> {
     let (w, h) = shape(source)?;
     let blocks = ((w + 7) / 8) * ((h + 7) / 8);
     // Most photographs fit the first estimate. Bound each retry and
@@ -175,7 +202,7 @@ fn _write_jpeg(image source) -> result<bytes> {
     let mut size = 1024 + blocks * 128;
     loop {
         let file = encode_pixels(source, size, |data, out| {
-            storage(4120, |work| { _j_send(data, w, h, out, work) })
+            storage(4120, |work| { _j_send(data, w, h, quality, out, work) })
         })?;
         // A zero-length result requests a retry. byte_at returns 256 at EOF.
         if byte_at(file, 0) < 256 { return ok(file); }

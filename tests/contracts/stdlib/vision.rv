@@ -572,3 +572,87 @@ fn test_vision_tiled_errors() -> result<unit> {
         ok(())
     })
 }
+
+fn test_vision_f32_pixels() -> result<unit> {
+    let rgba = hex"0000ffff80400011ff008000";
+    let opaque = hex"0000ffff804000ffff0080ff";
+    let unit = v.rgb_f32(rgba,"identity")?;
+    test.equal(unit[2],1.0);
+    test.equal(unit[3],128.0/255.0);
+    test.equal(v.rgba_f32(unit,"identity")?,opaque);
+    let decoded = v.rgb_f32(rgba,"srgb")?;
+    test.expect(math.abs(decoded[3]-0.2158605)<0.000002,"middle gray");
+    test.equal(v.rgba_f32(decoded,"srgb")?,opaque);
+    let fast = v.rgb_f32(hex"00000001ffffffff","srgb-fast")?;
+    test.equal(v.rgba_f32(fast,"srgb-fast")?,hex"000000ffffffffff");
+    test.equal(v.rgba_f32([-2.0,0.5,4.0],"identity")?,hex"0080ffff");
+    // Vary all three input channels across a page boundary. The output
+    // always has opaque alpha, including the final partial page.
+    let gradient = [for i in 0..12_291 { math.from_int(i%256)/255.0 }];
+    let pixels = v.rgba_f32(gradient,"identity")?;
+    for i in 0..4097 {
+        test.equal(pixels[i*4],(i*3)%256);
+        test.equal(pixels[i*4+1],(i*3+1)%256);
+        test.equal(pixels[i*4+2],(i*3+2)%256);
+        test.equal(pixels[i*4+3],255);
+    }
+    test.expect(v.rgb_f32(pixels,"identity")? == gradient,"RGB page boundary");
+    let long = v.rgba_f32([1.0;12_291],"identity")?;
+    test.equal(buf.len(long),16_388);
+    test.equal(long[16_387],255);
+    test.expect(is_err(v.rgb_f32(b"abc","identity")),"partial pixel");
+    test.expect(is_err(v.rgba_f32([0.0],"identity")),"partial triple");
+    test.expect(is_err(v.rgb_f32(rgba,"other")),"unknown transfer");
+    test.expect(is_err(v.rgba_f32([3.0e38*2.0;3],"srgb")),"nonfinite RGB");
+    trials(|n| {
+        let r = draw(n,0)%256;
+        let g = draw(n,1)%256;
+        let b = draw(n,2)%256;
+        let input = option_ok_or(buf.from_octets([r,g,b,draw(n,3)%256]),"source")?;
+        let expected = option_ok_or(buf.from_octets([r,g,b,255]),"opaque")?;
+        for mode in ["identity","srgb"] {
+            test.equal(v.rgba_f32(v.rgb_f32(input,mode)?,mode)?,expected);
+        }
+        ok(())
+    })
+}
+
+fn test_vision_f32_rows() -> result<unit> {
+    let src = [0.0;6];
+    let mut ramp = src;
+    list_extend(ramp,[1.0;6]);
+    let first = v.upsample_rgb_rows_f32(ramp,2,2,2,0,1,[])?;
+    let second = v.upsample_rgb_rows_f32(ramp,2,2,2,1,2,[])?;
+    test.equal(first[0],0.0);
+    test.equal(first[12],0.25);
+    test.equal(second[0],0.75);
+    test.equal(second[23],1.0);
+    let mut joined = first;
+    list_extend(joined,second);
+    test.equal(v.upsample_rgb_rows_f32(ramp,2,2,2,0,2,[])?,joined);
+    let packed = [for i in 0..24 { math.from_int(i) }];
+    let result = v.upsample_rgb_rows_f32(src,2,1,2,0,1,packed)?;
+    test.equal(result,[0.0,1.0,2.0,3.0,4.0,5.0,12.0,13.0,14.0,15.0,16.0,17.0,
+        6.0,7.0,8.0,9.0,10.0,11.0,18.0,19.0,20.0,21.0,22.0,23.0]);
+    let one = v.upsample_rgb_rows_f32([1.0,0.0,0.0],1,1,3,0,1,[])?;
+    test.equal(list_len(one),27);
+    test.expect(math.abs(one[24]-1.0)<0.00001,"odd scale");
+    test.expect(is_err(v.upsample_rgb_rows_f32(src,2,1,2,0,1,[1.0])),"partial residual");
+    test.expect(is_err(v.upsample_rgb_rows_f32(src,2,1,~0,0,1,[])),"oversized scale");
+    test.expect(is_err(v.upsample_rgb_rows_f32(src,2,1,2,0,2,[])),"missing row");
+    test.expect(is_err(v.upsample_rgb_rows_f32([3.0e38*2.0;3],1,1,2,0,1,[])),"infinite input");
+    trials(|n| {
+        let height = 2+draw(n,0)%4;
+        let width = 1+draw(n,1)%6;
+        let factor = 1+draw(n,2)%6;
+        let cut = 1+draw(n,3)%(height-1);
+        let data = [for i in 0..(width*height*3) { math.from_int(draw(n,4+i)%16) }];
+        let size = width*factor*factor*3;
+        let delta = [for i in 0..(size*height) { math.from_int((i*17)%23) }];
+        let full = v.upsample_rgb_rows_f32(data,width,height,factor,0,height,delta)?;
+        let mut pair = v.upsample_rgb_rows_f32(data,width,height,factor,0,cut,delta[..cut*size])?;
+        list_extend(pair,v.upsample_rgb_rows_f32(data,width,height,factor,cut,height,delta[cut*size..])?);
+        test.equal(pair,full);
+        ok(())
+    })
+}

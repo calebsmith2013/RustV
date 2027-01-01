@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// XZ stream, block and index framing. Read indexes from the end and
+// validate payloads with bounded block scratch before allocating output.
+use native;
+
+copy struct _XzNumber(int end, int value);
+copy struct _XzIndex(int start, int records, int count, int size, int check);
+
+// Accept canonical base-128 integers only. This in-memory API cannot
+// admit a size larger than 32 bits, even in an optional header field.
+fn _xz_number(native.View input, int at, int stop) -> _XzNumber {
+    let mut value = 0;
+    for i in 0..5 {
+        if at+i >= stop { break; }
+        let byte = native.u8(input,at+i);
+        if (byte == 0 && i != 0) || (i == 4 && byte > 15) { break; }
+        value |= (byte & 127) << (7*i);
+        if byte < 128 { return _XzNumber(at+i+1,value); }
+    }
+    _XzNumber(0,0)
+}
+
+// Check a bounded run of block, header or index padding.
+fn _xz_zeros(native.View data, int at, int stop) -> bool {
+    for i in at..stop { if native.u8(data,i) != 0 { return false; } }
+    true
+}
+
+// Compute the reflected CRC-64/XZ. The table is built once per call.
+fn _xz_table(native.Buffer work) {
+    for i in 0..256 {
+        let mut v = i;
+        for _ in 0..8 {
+            v = (v >> 1) ^ (if (v & 1) != 0 { 0xc96c5795d7870f42 } else { 0 });
+        }
+        native.put_u64(work,8*i,v);
+    }
+}
+
+// Update from all ones and complement the final register.
+fn _xz_crc64(native.View data, native.View table) -> int {
+    let mut v = ~0;
+    for i in 0..native.length(data) {
+        let slot = (v ^ native.u8(data,i)) & 255;
+        v = (v >> 8) ^ native.u64(table,slot*8);
+    }
+    ~v
+}
+
+// Validate the footer, index CRC and byte counts before using them to
+// locate the stream header. Size fields are checked before addition.
+fn _xz_index(native.View data, int end, int remaining) -> _XzIndex {
+    let bad = _XzIndex(0,0,0,0,0);
+    if end < 32 || !native.equal(native.slice(data,end-2,2),b"YZ") ||
+       crc32(native.slice(data,end-8,6)) != _read32(data,end-12) { return bad; }
+    let check = native.u8(data,end-3);
+    if native.u8(data,end-4) != 0 || (check != 0 && check != 1 && check != 4) { return bad; }
+    let width = (_read32(data,end-8)+1)*4;
+    if width < 8 || width > end-24 { return bad; }
+    let index = end-12-width;
+    let stop = end-16;
+    if native.u8(data,index) != 0 || crc32(native.slice(data,index,width-4)) != _read32(data,stop) {
+        return bad;
+    }
+    let entries = _xz_number(data,index+1,stop);
+    if entries.end == 0 || entries.value > (stop-entries.end)/2 { return bad; }
+    let mut pos = entries.end;
+    let mut size = 0;
+    let mut start = index-12;
+    for _ in 0..entries.value {
+        let packed = _xz_number(data,pos,stop);
+        if packed.end == 0 || packed.value < 13 { return bad; }
+        let bytes_used = ((packed.value+3)/4)*4;
+        if bytes_used > start { return bad; }
+        start -= bytes_used;
+        let plain = _xz_number(data,packed.end,stop);
+        if plain.end == 0 || plain.value > remaining-size { return bad; }
+        size += plain.value;
+        pos = plain.end;
+    }
+    if stop-pos > 3 || !_xz_zeros(data,pos,stop) ||
+       !native.equal(native.slice(data,start,7),hex"fd377a585a0000") ||
+       native.u8(data,start+7) != check ||
+       crc32(native.slice(data,start+6,2)) != _read32(data,start+8) { return bad; }
+    _XzIndex(start,entries.end,entries.value,size,check)
+}
+
+// Parse an optional pair of sizes, then require one LZMA2 filter.
+// Block padding precedes the data check but is omitted from the index.
+fn _xz_block_bounded(native.View block, int unpadded, int check, native.Buffer output,
+                     native.Buffer work, native.View table, int expected) -> int {
+    let header = (native.u8(block,0)+1)*4;
+    let flags = native.u8(block,1);
+    let trailer = if check == 4 { 8 } else { check*4 };
+    if header < 12 || header+trailer >= unpadded || (flags & 63) != 0 ||
+       crc32(native.slice(block,0,header-4)) != _read32(block,header-4) { return 0; }
+    let packed = unpadded-header-trailer;
+    let mut pos = 2;
+    if (flags & 64) != 0 {
+        let n = _xz_number(block,pos,header-4);
+        if n.end == 0 || n.value != packed { return 0; }
+        pos = n.end;
+    }
+    if (flags & 128) != 0 {
+        let n = _xz_number(block,pos,header-4);
+        if n.end == 0 || n.value != expected { return 0; }
+        pos = n.end;
+    }
+    if pos+3 > header-4 || native.u8(block,pos) != 33 || native.u8(block,pos+1) != 1 ||
+       !_xz_zeros(block,pos+3,header-4) { return 0; }
+    let bits = native.u8(block,pos+2);
+    if bits > 40 { return 0; }
+    let dict = if bits == 40 { 0xffffffff } else { (2+(bits & 1)) << (11+bits/2) };
+    let at = native.length(block)-trailer;
+    if !_xz_zeros(block,header+packed,at) { return 0; }
+    let count = _lzma2_bounded(native.slice(block,header,packed),output,dict,work,expected);
+    if count == 0 || count-1 > native.capacity(output) { return count; }
+    if check == 1 && crc32(native.view(output)) != _read32(block,at) { return 0; }
+    if check == 4 {
+        let checksum = _read32(block,at) | (_read32(block,at+4) << 32);
+        if _xz_crc64(native.view(output),table) != checksum { return 0; }
+    }
+    count
+}
+
+// Only whole four-byte padding words are permitted after a stream.
+fn _xz_skip(native.View data, mut int end) -> int {
+    while end >= 4 && _read32(data,end-4) == 0 { end -= 4; }
+    end
+}
+
+// Return total bytes plus one, or zero on malformed or oversized input.
+// This pass checks framing, not payloads. Validate payloads separately.
+export fn xz_size(native.View data, int limit) -> int {
+    let mut end = native.length(data);
+    if end == 0 || end%4 != 0 || end > 83886080 || limit > 67108864 { return 0; }
+    let mut total = 0;
+    while end > 0 {
+        let info = _xz_index(data,_xz_skip(data,end),limit-total);
+        if info.records == 0 { return 0; }
+        total += info.size;
+        end = info.start;
+    }
+    total+1
+}
+
+// Probability models and four distances, followed by a CRC lookup table.
+export fn xz_workspace() -> int { 20+2*_LZ_MODELS+2048 }
+
+// Validate payloads before reserving the indexed aggregate output.
+// Return one on success, zero on invalid input, or the next required
+// block scratch capacity plus one. Only LZMA2 chunks request growth;
+// each block starts at zero, independent of preceding indexed sizes.
+export fn xz_validate_bounded(native.View data, native.Buffer output,
+                              native.Buffer work, int limit) -> int {
+    let mut end = native.length(data);
+    if end == 0 || end%4 != 0 || end > 83886080 || limit > 67108864 ||
+       native.capacity(work) < xz_workspace() { return 0; }
+    let scratch = native.region(work,0,xz_workspace()-2048);
+    let table = native.region(work,xz_workspace()-2048,2048);
+    _xz_table(table);
+    let mut left = limit;
+    while end > 0 {
+        let info = _xz_index(data,_xz_skip(data,end),left);
+        if info.records == 0 { return 0; }
+        left -= info.size;
+        let mut block = info.start+12;
+        let mut pos = info.records;
+        for _ in 0..info.count {
+            let packed = _xz_number(data,pos,end);
+            let plain = _xz_number(data,packed.end,end);
+            let width = ((packed.value+3)/4)*4;
+            let capacity = if plain.value < native.capacity(output) {
+                plain.value
+            } else { native.capacity(output) };
+            let count = _xz_block_bounded(native.slice(data,block,width),packed.value,info.check,
+                                         native.region(output,0,capacity),scratch,native.view(table),
+                                         plain.value);
+            if count == 0 || count-1 > capacity { return count; }
+            pos = plain.end;
+            block += width;
+        }
+        end = info.start;
+    }
+    1
+}
+
+// Decode and verify every block of every stream, with no shared history.
+export fn xz_unpack(native.View data, native.Buffer output, native.Buffer work) -> bool {
+    let mut end = native.length(data);
+    let mut left = native.capacity(output);
+    if end == 0 || end%4 != 0 || end > 83886080 || left > 67108864 ||
+       native.capacity(work) < xz_workspace() { return false; }
+    let scratch = native.region(work,0,xz_workspace()-2048);
+    let table = native.region(work,xz_workspace()-2048,2048);
+    _xz_table(table);
+    while end > 0 {
+        let info = _xz_index(data,_xz_skip(data,end),left);
+        if info.records == 0 { return false; }
+        left -= info.size;
+        let mut offset = left;
+        let mut block = info.start+12;
+        let mut pos = info.records;
+        for _ in 0..info.count {
+            let packed = _xz_number(data,pos,end);
+            let plain = _xz_number(data,packed.end,end);
+            let width = ((packed.value+3)/4)*4;
+            if _xz_block_bounded(native.slice(data,block,width),packed.value,info.check,
+                                 native.region(output,offset,plain.value),scratch,native.view(table),
+                                 plain.value) != plain.value+1 {
+                return false;
+            }
+            offset += plain.value;
+            pos = plain.end;
+            block += width;
+        }
+        end = info.start;
+    }
+    left == 0
+}

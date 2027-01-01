@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std compression;
+use std encoding;
+use std test;
+use std text;
+
+fn test_lzma2_stored_chunk_transitions() -> result<unit> {
+    // xz 5.4.5/liblzma encoded "abcde" repeated 419431 times. Insert
+    // "deabc" as stored data between its 0xFF and 0x80 chunks. The
+    // periodic dictionary remains compatible with the encoded continuation.
+    // These fixtures have no block check: invalid controls cannot be
+    // rejected merely because a mutation invalidated the data checksum.
+    let preserving = hex"fd377a585a000000ff12d9410200210108000000d80f2313ffff1501725d00309888983ed5f7c35e5adce9d1887ae10e1841a92b6454de8f6d72c8fa90e28f1528694e606c66a9143ccc05258d88b02c410e6a5ee2491f3770a8b5d8665fda2f4199e2269d71164bc96ca7d721a4eba217786f1ff89615c1d1c3e24abfc065c42553f8f591363105a5b0ee6fc1704d470cd19111aaad601dbaceb127185c5986e9665258bee976ac59e4e55b0508f9c7daadfcfb522b74cd1e5b2042f9dd533df82964093b80cb2a6cdfb53bf0c4bd2e5faa0f3e4b664290130eff1093f8717859f80bcdff9528460fa9fc7cdefb9a302e56c08f85f38381c065c42553f8f591363105a5b0ee6fc1704d470cd19111aaad601dbaceb127185c5986e9665258bee976ac59e4e55b0508f9c7daadfcfb522b74cd1e5b2042f9dd533df82964093b80cb2a6cdfb53bf0c4bd2e5faa0f3e4b664290130eff1093f8717859f80bcdff9528460fa9fc7cdefb9a302e56c08f85f38381c065c42553f8f591363105a5b0ee6fc1704d470cd19111aaad5fd18be8cf02000464656162638000ec0005001c8ab45d000000000000019903888080010fc4c03ba8000afc020000000000595a";
+    let repeated = encoding.bytes(text.repeat("abcde", 419432));
+    test.equal(compression.unxz(preserving, bytes.len(repeated))?, repeated);
+    test.expect(is_err(compression.unxz(preserving, bytes.len(repeated)-1)),
+                "stored and preserving chunks share the output limit");
+    let mut missing_reset = preserving;
+    missing_reset[401] = 1;
+    test.expect(is_err(compression.unxz(missing_reset, bytes.len(repeated))),
+                "0x01 requires state and properties reset before 0x80");
+
+    // Independently encoded payloads joined with 0x01 followed by 0xC0.
+    let reset = hex"fd377a585a000004e6d6b4460200210108000000d80f2313e0004c000e5d00381c88cdf09e599e79a9c3f0000001000372617721c00054000b5d003a18497259d1779789400000007d256f07fecf06ed000143a6010000004ca1420db1c467fb020000000004595a";
+    let expected = encoding.bytes(text.repeat("prefix-", 11)+"raw!"+text.repeat("tail-", 17));
+    test.equal(compression.unxz(reset, bytes.len(expected))?, expected);
+    trials(|n| {
+        let limit = draw(n,0) % bytes.len(expected);
+        test.expect(is_err(compression.unxz(reset,limit)),"short reset budget");
+        test.equal(compression.unxz(reset,bytes.len(expected) + limit)?,expected);
+        ok(())
+    })
+}
+
+fn test_lzma2_state_and_properties_resets() -> result<unit> {
+    // Independently encode 84-byte "prefix-" and 85-byte "tail-" runs
+    // with xz --format=raw --lzma2=dict=64KiB. The prefix length aligns
+    // the second payload's pb=2 position states without resetting history.
+    let state = hex"fd377a585a000000ff12d9410200210108000000d80f2313e00053000e5d00381c88cdf09e599e7b9257f00000a00054000b003a18497259d177978940000000000133a9010000005c3b3084a8000afc020000000000595a";
+    // The second payload uses lc=2, lp=1, pb=1 (property 0x38).
+    let properties = hex"fd377a585a000000ff12d9410200210108000000d80f2313e00053000e5d00381c88cdf09e599e7b9257f00000c00054000b38003a1849905c0150d817000000000134a901000000e40b3599a8000afc020000000000595a";
+    let expected = encoding.bytes(text.repeat("prefix-", 12)+text.repeat("tail-", 17));
+    for valid in [state, properties] {
+        test.equal(compression.unxz(valid,169)?,expected);
+        test.expect(is_err(compression.unxz(valid,168)),"reset chunk output budget");
+    }
+    let mut invalid_properties = properties;
+    invalid_properties[50] = 255;
+    test.expect(is_err(compression.unxz(invalid_properties,169)),
+                "property-reset chunk rejects invalid properties");
+    let mut omitted_reset = state;
+    omitted_reset[45] = 128;
+    test.expect(is_err(compression.unxz(omitted_reset,169)),
+                "independently encoded payload requires its state reset");
+
+    // Valid XZ framing around invalid initial and post-dictionary-reset
+    // controls; liblzma rejects each without relying on a block checksum.
+    let initial_state = hex"fd377a585a000000ff12d9410200210108000000d80f2313a00053000e00381c88cdf09e599e7b9257f00000000000000001215425351fc006729e7a010000000000595a";
+    let stored_state = hex"fd377a585a000000ff12d9410200210108000000d80f231301000372617721a00053000e00381c88cdf09e599e7b9257f00000000001285847c26b1806729e7a010000000000595a";
+    let stored_preserving = hex"fd377a585a000000ff12d9410200210108000000d80f231301000372617721800053000e00381c88cdf09e599e7b9257f00000000001285847c26b1806729e7a010000000000595a";
+    for invalid in [initial_state, stored_state, stored_preserving] {
+        test.expect(is_err(compression.unxz(invalid,88)),"invalid reset sequence");
+    }
+    trials(|n| {
+        let source = if draw(n,0)%2 == 0 { state } else { properties };
+        let at = draw(n,1) % bytes.len(source);
+        test.expect(is_err(compression.unxz(source[..at],169)),"truncated reset stream");
+        test.equal(compression.unxz(source,169 + draw(n,2)%200)?,expected);
+        ok(())
+    })
+}

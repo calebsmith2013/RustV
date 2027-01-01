@@ -6,6 +6,7 @@ Prepare images and locate objects. Import with `use std vision;`.
 
 | Task | Start with |
 | --- | --- |
+| [Enlarge F32 image bands](../../docs/api/vision.md#enlarge-f32-image-bands) | `vision.rgb_f32`, `vision.upsample_rgb_rows_f32`, `vision.rgba_f32` |
 | Prepare a model input | `vision.plan`, `vision.prepare`, `vision.normalize` |
 | Restore a mask | `vision.resize`, `vision.plane`, `vision.restore` |
 | Preserve transparent edges | `vision.premultiply`, `vision.straight_rgba` |

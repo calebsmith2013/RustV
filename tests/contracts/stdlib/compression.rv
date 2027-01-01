@@ -564,3 +564,74 @@ fn test_compression_deflate() -> result<unit> {
         ok(())
     })
 }
+
+// Independent xz streams, including optional block sizes and all three
+// supported checks. The first uses matched literals and repeated runs.
+fn test_xz_interchange() -> result<unit> {
+    let compressed = hex"fd377a585a000004e6d6b4460200210116000000742fe5a3e017ff002f5d00341949ee8de917893a335ffd8d829e4c12310852b0d31a6a5b29b99cee9bd41fa88a999c5790c583bf76ad2d5500000000b30c06b1a724396f00014b8030000000416607e7b1c467fb020000000004595a";
+    let blocks = hex"fd377a585a0000016922de3602c00d09210116008b21405f010008626c6f636b206f6e650000000001ffbb2b02c00d09210116008b21405f010008626c6f636b2074776f0000000096f31d4000021d091d090000b90947ed3e300d8b020000000001595a";
+    let unchecked = hex"fd377a585a000000ff12d9410200210116000000742fe5a3010004776f7264730000000000011505b0a7596706729e7a010000000000595a";
+    let raw = encoding.bytes(text.repeat("hello world!",512));
+    test.equal(compression.unxz(compressed,6144)?,raw);
+    test.equal(compression.unxz(blocks,18)?,b"block oneblock two");
+    let joined = bytes.join([unchecked,blocks,compressed],hex"00000000");
+    test.equal(compression.unxz(joined,6167)?,bytes.concat(b"wordsblock oneblock two",raw));
+    test.expect(is_err(compression.unxz(joined,6166)),"shared byte limit");
+    for at in 0..bytes.len(compressed) {
+        let mut damaged = compressed;
+        damaged[at] ^= 1;
+        test.expect(is_err(compression.unxz(damaged,6144)),f"corrupt XZ byte {at}");
+        test.expect(is_err(compression.unxz(compressed[..at],6144)),"truncated XZ");
+    }
+    for bad in [b"",hex"00000000",bytes.concat(compressed,hex"00"),bytes.concat(compressed,b"abcd")] {
+        test.expect(is_err(compression.unxz(bad,6144)),"invalid framing");
+    }
+    test.expect(is_err(compression.unxz(unchecked,~0)),"unbounded XZ");
+    // Python liblzma generated SHA-256 and Delta+LZMA2 streams for "words".
+    // The unknown filter changes only the filter ID and recomputes its header CRC.
+    let sha256 = hex"fd377a585a00000ae1fb0ca10200210116000000742fe5a3010004776f72647300000000dba36bffa5cab0f922d087a3aeb179f9d4e745df40b323e1b1471402848c8a3e000135051283ddf2189b4b9a01000000000a595a";
+    let unknown_filter = hex"fd377a585a000000ff12d9410200220116000000da5d7125010004776f7264730000000000011505b0a7596706729e7a010000000000595a";
+    let two_filters = hex"fd377a585a0000016922de3602010301002101167920c4ee01000477f803f20f000000008c1e7d7100011905bce8eccb9042990d010000000001595a";
+    for unsupported in [sha256,unknown_filter,two_filters] {
+        test.expect(is_err(compression.unxz(unsupported,5)),"unsupported XZ capability with valid CRCs");
+    }
+    // Only the indexed size is forged; both the index and footer CRCs are valid.
+    let inflated_index = hex"fd377a585a000000ff12d9410200210116000000742fe5a3010004776f7264730000000000011580808020007e7e40b8a8000afc020000000000595a";
+    test.expect(is_err(compression.unxz(inflated_index,67108864)),"indexed size differs from decoded payload");
+    // Combine an independent stream with our own writer. Inter-stream
+    // padding is a multiple of four and consumes no output budget.
+    trials(|n| {
+        let extra = sample_bytes(n,draw(n,0)%65);
+        let padding = hex"00000000000000000000000000000000"[..4*(draw(n,1)%5)];
+        let pair = bytes.join([unchecked,compression.xz(extra)?],padding);
+        let count = 5 + bytes.len(extra);
+        test.equal(compression.unxz(pair,count)?,bytes.concat(b"words",extra));
+        test.expect(is_err(compression.unxz(pair,count-1)),"shared stream limit");
+        ok(())
+    })
+}
+
+fn test_xz_round_trip() -> result<unit> {
+    let empty = compression.xz(b"")?;
+    test.equal(compression.unxz(empty,0)?,b"");
+    let long = encoding.bytes(text.repeat("abc",43691));
+    let coded = compression.xz(long)?;
+    test.expect(bytes.len(coded) < 512,"expected LZMA2 matches across long runs");
+    test.equal(compression.unxz(coded,bytes.len(long))?,long);
+    test.equal(compression.xz(long)?,coded);
+    for width in [65535,65536,65537] {
+        let data = sample_bytes(73,width);
+        let packed = compression.xz(data)?;
+        test.equal(compression.unxz(packed,width)?,data);
+        test.expect(is_err(compression.unxz(packed,width-1)),"stored boundary byte limit");
+    }
+    trials(|n| {
+        let data = sample_bytes(n,n%1025);
+        let packed = compression.xz(data)?;
+        test.equal(compression.unxz(packed,bytes.len(data))?,data);
+        if bytes.len(data) != 0 {
+            test.expect(is_err(compression.unxz(packed,bytes.len(data)-1)),"short XZ budget");
+        }
+        ok(())
+    })
+}

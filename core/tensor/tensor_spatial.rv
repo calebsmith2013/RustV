@@ -364,3 +364,400 @@ fn grid_sample2d_backward(Tensor x, Tensor grid, Tensor upstream, bool align_cor
     }
     ok((_checked(x.dims,dx)?,_checked(grid.dims,dg)?))
 }
+
+// Reuse zero-padded HWC samples across filters and across row jobs. Packed
+// weights are shared by successive images. Only the constructors know how
+// much guard space the four-column loop needs.
+type _Block3x3 = array<f32,8>;
+eq struct Image3x3(private int height, private int width, private int channels,
+    private list<f32> samples);
+eq struct Kernel3x3(private int inputs, private int outputs,
+    private list<_Block3x3> blocks);
+
+// Prepare one HWC image for shape-preserving F32 cross-correlation.
+fn image3x3_f32(list<f32> samples, int height, int width, int channels) -> result<Image3x3> {
+    if height==0 || width==0 || channels==0 || height>16_777_216 || width>16_777_216 ||
+        channels>16_777_216/(height+2)/(width+5) || height*width*channels!=list_len(samples) {
+        return err("invalid or oversized HWC image");
+    }
+    for i in 0..list_len(samples) {
+        if !math.finite(samples[i]) { return err("nonfinite image sample"); }
+    }
+    let stride = width*channels;
+    let border = [0.0;(width+5)*channels];
+    let extra = [0.0;5*channels];
+    let mut padded = border;
+    list_extend(padded,[0.0;channels]);
+    for row in 0..height {
+        list_extend(padded,samples[row*stride..(row+1)*stride]);
+        list_extend(padded,extra);
+    }
+    list_extend(padded,border[channels..]);
+    ok(Image3x3(height,width,channels,padded))
+}
+
+// Prepare a bank of 3 by 3 filters. Adjacent lanes share an input sample.
+fn kernel3x3_f32(list<f32> weights, int inputs, int outputs, text layout) -> result<Kernel3x3> {
+    if outputs==0 || outputs>16_777_216 || inputs==0 ||
+        inputs>16_777_216/9/8/((outputs+7)/8) || 9*inputs*outputs!=list_len(weights) {
+        return err("invalid or oversized 3x3 filters");
+    }
+    let hwio = layout=="HWIO";
+    let ohwi = layout=="OHWI";
+    if !hwio && !ohwi && layout!="OIHW" { return err("expected HWIO, OHWI or OIHW"); }
+    let mut blocks = list<_Block3x3>();
+    for block in 0..((outputs+7)/8) {
+        for tap in 0..(9*inputs) {
+            let mut row = array[0.0;8];
+            for lane in 0..8 {
+                let channel = block*8+lane;
+                if channel>=outputs { break; }
+                let index = if hwio { tap*outputs+channel }
+                            else if ohwi { channel*9*inputs+tap }
+                            else { (channel*inputs+tap%inputs)*9+tap/inputs };
+                let w = weights[index];
+                if !math.finite(w) { return err("nonfinite filter weight"); }
+                row[lane] = w;
+            }
+            push(blocks,row);
+        }
+    }
+    ok(Kernel3x3(inputs,outputs,blocks))
+}
+
+// Sum the cross-correlations from parallel inputs, then add one channel
+// bias. All coordinates are relative to the full image, even at job edges.
+fn conv3x3_rows_f32(list<Image3x3> images, list<Kernel3x3> filters, list<f32> bias,
+                    int first, int end) -> result<list<f32>> {
+    let pairs = list_len(images);
+    if pairs==0 || pairs!=list_len(filters) { return err("expected one filter bank per image"); }
+    let width = images[0].width;
+    let height = images[0].height;
+    let outputs = list_len(bias);
+    if first>=end || end>height || outputs==0 || outputs>16_777_216/(end-first)/width {
+        return err("empty or oversized convolution row range");
+    }
+    for i in 0..pairs {
+        if images[i].width!=width || images[i].height!=height ||
+            images[i].channels!=filters[i].inputs || filters[i].outputs!=outputs {
+            return err("3x3 image, filter or bias dimensions do not match");
+        }
+    }
+    for v in bias { if !math.finite(v) { return err("nonfinite convolution bias"); } }
+    let groups = (outputs+7)/8;
+    let mut pixels = list<f32>();
+    let mut parts = [array[0.0;8];4*groups];
+    for y in first..end {
+        for group in 0..((width+3)/4) {
+            let x = group*4;
+            for block in 0..groups {
+                let mut a = array[0.0;8];
+                let mut b = array[0.0;8];
+                let mut c = array[0.0;8];
+                let mut d = array[0.0;8];
+                for i in 0..pairs {
+                    let stride = filters[i].inputs;
+                    let data = images[i].samples;
+                    let weights = filters[i].blocks;
+                    let base = block*9*stride;
+                    for dy in 0..3 {
+                        let row = ((y+dy)*(width+5)+x)*stride;
+                        let kernel = base+dy*3*stride;
+                        for j in 0..(3*stride) {
+                            let coeff = weights[kernel+j];
+                            let at = row+j;
+                            let v0 = data[at];
+                            let v1 = data[at+stride];
+                            let v2 = data[at+2*stride];
+                            let v3 = data[at+3*stride];
+                            for lane in 0..8 {
+                                let w = coeff[lane];
+                                a[lane] += v0*w;
+                                b[lane] += v1*w;
+                                c[lane] += v2*w;
+                                d[lane] += v3*w;
+                            }
+                        }
+                    }
+                }
+                parts[block] = a;
+                parts[groups+block] = b;
+                parts[2*groups+block] = c;
+                parts[3*groups+block] = d;
+            }
+            let count = if width-x<4 { width-x } else { 4 };
+            for dx in 0..count {
+                for block in 0..groups {
+                    let values = parts[dx*groups+block];
+                    for lane in 0..8 {
+                        let channel = block*8+lane;
+                        if channel>=outputs { break; }
+                        let v = values[lane]+bias[channel];
+                        if !math.finite(v) { return err("nonfinite convolution result"); }
+                        push(pixels,v);
+                    }
+                }
+            }
+        }
+    }
+    ok(pixels)
+}
+
+// The input gradient is a cross-correlation with reversed spatial taps
+// and exchanged channel axes. Build its packed bank in that order.
+fn _reverse3x3(Kernel3x3 filters) -> result<Kernel3x3> {
+    let inputs = filters.outputs;
+    let outputs = filters.inputs;
+    if inputs>16_777_216/9/8/((outputs+7)/8) {
+        return err("oversized reversed 3x3 filters");
+    }
+    let mut blocks = list<_Block3x3>();
+    for block in 0..((outputs+7)/8) {
+        for pos in 0..9 {
+            for channel in 0..inputs {
+                let mut row = array[0.0;8];
+                let base = (9*(channel/8)+8-pos)*outputs;
+                for lane in 0..8 {
+                    let out = block*8+lane;
+                    if out>=outputs { break; }
+                    row[lane] = filters.blocks[base+out][channel%8];
+                }
+                push(blocks,row);
+            }
+        }
+    }
+    ok(Kernel3x3(inputs,outputs,blocks))
+}
+
+// Differentiate one image and bank. For a sum of banks pass the same
+// upstream values to each pair and take the bias derivative only once.
+fn conv3x3_backward_f32(Image3x3 image, Kernel3x3 filters, list<f32> upstream, text layout)
+    -> result<(list<f32>,list<f32>,list<f32>)> {
+    let height = image.height;
+    let width = image.width;
+    let channels = image.channels;
+    let outputs = filters.outputs;
+    let hwio = layout=="HWIO";
+    let ohwi = layout=="OHWI";
+    if !hwio && !ohwi && layout!="OIHW" { return err("expected HWIO, OHWI or OIHW"); }
+    if channels!=filters.inputs || height*width>16_777_216/8 {
+        return err("invalid or oversized 3x3 gradient");
+    }
+    let dy = image3x3_f32(upstream,height,width,outputs)?;
+    let transposed = _reverse3x3(filters)?;
+    let dx = conv3x3_rows_f32([dy],[transposed],[0.0;channels],0,height)?;
+    let mut dw = [0.0;9*channels*outputs];
+    let mut db = list<f32>();
+    for block in 0..((outputs+7)/8) {
+        // Extract one group of adjoints for the bias and all input taps.
+        let mut packed = list<_Block3x3>();
+        let mut sums = array[0.0;8];
+        for p in 0..(height*width) {
+            let mut row = array[0.0;8];
+            for lane in 0..8 {
+                let out = block*8+lane;
+                if out>=outputs { break; }
+                let g = upstream[p*outputs+out];
+                row[lane] = g;
+                sums[lane] += g;
+            }
+            push(packed,row);
+        }
+        for lane in 0..8 {
+            if block*8+lane>=outputs { break; }
+            if !math.finite(sums[lane]) { return err("nonfinite convolution bias gradient"); }
+            push(db,sums[lane]);
+        }
+        for tap in 0..(9*channels) {
+            let mut values = array[0.0;8];
+            let offset = (tap/(3*channels))*(width+5)*channels+tap%(3*channels);
+            for y in 0..height {
+                let base = offset+y*(width+5)*channels;
+                for x in 0..width {
+                    let sample = image.samples[base+x*channels];
+                    let grad = packed[y*width+x];
+                    for lane in 0..8 { values[lane] += grad[lane]*sample; }
+                }
+            }
+            for lane in 0..8 {
+                let out = block*8+lane;
+                if out>=outputs { break; }
+                if !math.finite(values[lane]) { return err("nonfinite convolution weight gradient"); }
+                let index = if hwio { tap*outputs+out }
+                            else if ohwi { out*9*channels+tap }
+                            else { (out*channels+tap%channels)*9+tap/channels };
+                dw[index] = values[lane];
+            }
+        }
+    }
+    ok((dx,dw,db))
+}
+
+// Reduce the leading axes of a channel-last F32 sample array in order.
+fn channel_mean_f32(list<f32> samples, int channels) -> result<list<f32>> {
+    let n = list_len(samples);
+    if n==0 || n>16_777_216 || channels==0 || n%channels!=0 {
+        return err("expected complete channel groups");
+    }
+    let scale = 1.0/math.from_int(n/channels);
+    let mut mean = [0.0;channels];
+    for i in 0..(n/channels) {
+        for j in 0..channels { mean[j] += scale*samples[i*channels+j]; }
+    }
+    for x in mean { if !math.finite(x) { return err("nonfinite channel mean"); } }
+    ok(mean)
+}
+
+// Check complete sample rows and three finite knot slopes per channel.
+fn _spline_shape(int n, list<f32> slopes, f32 scale) -> result<int> {
+    let channels = list_len(slopes)/3;
+    if n==0 || n>16_777_216 || channels==0 || n%channels!=0 ||
+        list_len(slopes)%3!=0 || list_len(slopes)>16_777_216 || !math.finite(scale) {
+        return err("expected a finite scale and three slopes per channel");
+    }
+    for k in slopes { if !math.finite(k) { return err("nonfinite slope"); } }
+    ok(channels)
+}
+
+// Integrate the quadratic Lagrange basis through the three slopes. The
+// same coefficients give the derivative with respect to each slope.
+// A finite F32 result can involve a much larger scaled input or sum.
+fn _spline_weights(f64 x) -> (f64,f64,f64) {
+    if x<=-1f64 { return (x+7f64/12f64, -2f64/3f64, 1f64/12f64); }
+    if x>=1f64 { return (-1f64/12f64, 2f64/3f64, x-7f64/12f64); }
+    let x2 = x*x;
+    (x2*(x/6f64-0.25f64), x*(1f64-x2/3f64), x2*(x/6f64+0.25f64))
+}
+
+// Apply a learned channel-wise cubic with affine tails outside [-1,1].
+// The three rows give the slope at -1, 0 and 1 in that order.
+fn channel_spline_f32(mut list<f32> samples, list<f32> slopes, f32 scale) -> result<list<f32>> {
+    let n = _spline_shape(list_len(samples),slopes,scale)?;
+    let factor = math.widen(scale);
+    for i in 0..list_len(samples) {
+        let c = i%n;
+        let (a,b,d) = _spline_weights(math.widen(samples[i])*factor);
+        let value = math.narrow(a*math.widen(slopes[c])+b*math.widen(slopes[n+c])+
+            d*math.widen(slopes[2*n+c]));
+        if !math.finite(value) { return err("nonfinite spline value"); }
+        samples[i] = value;
+    }
+    ok(samples)
+}
+
+// Differentiate with respect to the input and all three slope rows.
+// Accumulate each row before narrowing so opposite contributions can cancel.
+fn channel_spline_backward_f32(list<f32> samples, list<f32> slopes, f32 scale,
+    mut list<f32> upstream) -> result<(list<f32>,list<f32>)> {
+    let n = _spline_shape(list_len(samples),slopes,scale)?;
+    if list_len(upstream)!=list_len(samples) { return err("spline gradient length mismatch"); }
+    let factor = math.widen(scale);
+    let mut weights = [0f64;3*n];
+    for i in 0..list_len(samples) {
+        let x = math.widen(samples[i])*factor;
+        let c = i%n;
+        let g = math.widen(upstream[i]);
+        let slope = if x<=-1f64 { math.widen(slopes[c]) }
+            else if x>=1f64 { math.widen(slopes[2*n+c]) }
+            else {
+                math.widen(slopes[n+c])*(1f64-x*x)+0.5f64*x*(
+                    math.widen(slopes[c])*(x-1f64)+math.widen(slopes[2*n+c])*(x+1f64))
+            };
+        upstream[i] = math.narrow(g*slope*factor);
+        if !math.finite(upstream[i]) { return err("nonfinite spline derivative"); }
+        let (a,b,d) = _spline_weights(x);
+        weights[c] += g*a;
+        weights[n+c] += g*b;
+        weights[2*n+c] += g*d;
+    }
+    let mut gradient = list<f32>();
+    for weight in weights {
+        let value = math.narrow(weight);
+        if !math.finite(value) { return err("nonfinite slope derivative"); }
+        push(gradient,value);
+    }
+    ok((upstream,gradient))
+}
+
+// Multiply negative samples by a fixed slope. Use zero for ordinary ReLU.
+fn leaky_relu_f32(mut list<f32> samples, f32 slope) -> result<list<f32>> {
+    if list_len(samples)==0 || list_len(samples)>16_777_216 || !math.finite(slope) {
+        return err("expected samples and a finite slope");
+    }
+    for i in 0..list_len(samples) {
+        if samples[i]<0.0 { samples[i] *= slope; }
+        if !math.finite(samples[i]) { return err("nonfinite activation"); }
+    }
+    ok(samples)
+}
+
+// Convert prepared 3x3 filters to a product for precompiled accelerators.
+// The columns of the patch matrix and rows of the weight matrix both
+// follow source, kernel row, kernel column, input channel order.
+fn kernel3x3_matrix_f32(list<Kernel3x3> filters) -> result<Tensor> {
+    if list_len(filters)==0 { return err("expected at least one filter bank"); }
+    let outputs = filters[0].outputs;
+    let mut rows = 0;
+    for bank in filters {
+        rows += 9*bank.inputs;
+        if bank.outputs!=outputs || rows>16_777_216/outputs {
+            return err("incompatible or oversized matrix of filters");
+        }
+    }
+    let mut matrix = list<f64>();
+    for bank in filters {
+        let n = bank.inputs*9;
+        for tap in 0..n {
+            for c in 0..outputs {
+                push(matrix,math.widen(bank.blocks[(c/8)*n+tap][c%8]));
+            }
+        }
+    }
+    create([rows,outputs],matrix)
+}
+
+// Unfold zero-padded windows. Keep row intervals small enough to avoid
+// materializing every overlapping input window of a large image at once.
+fn unfold3x3_rows_f32(list<Image3x3> images, int first, int end) -> result<Tensor> {
+    if list_len(images)==0 || first>=end || end>images[0].height {
+        return err("invalid image rows");
+    }
+    let width = images[0].width;
+    let height = images[0].height;
+    let rows = (end-first)*width;
+    let mut columns = 0;
+    for image in images {
+        columns += 9*image.channels;
+        if image.width!=width || image.height!=height || columns>16_777_216/rows {
+            return err("incompatible or oversized image windows");
+        }
+    }
+    let mut patches = list<f64>();
+    for y in first..end {
+        for x in 0..width {
+            for i in 0..list_len(images) {
+                let channels = images[i].channels;
+                for dy in 0..3 {
+                    let pos = ((y+dy)*(width+5)+x)*channels;
+                    for k in 0..(3*channels) { push(patches,math.widen(images[i].samples[pos+k])); }
+                }
+            }
+        }
+    }
+    create([rows,columns],patches)
+}
+
+// Round a tensor to F32, then add a bias along the last axis.
+fn add_bias_f32(Tensor values, list<f32> bias) -> result<list<f32>> {
+    let dims = shape(values);
+    let n = list_len(bias);
+    if list_len(dims)==0 || dims[list_len(dims)-1]!=n { return err("bias length mismatch"); }
+    let mut result = list<f32>();
+    let input = data(values);
+    for i in 0..list_len(input) {
+        let value = math.narrow(input[i])+bias[i%n];
+        if !math.finite(value) { return err("nonfinite F32 output"); }
+        push(result,value);
+    }
+    ok(result)
+}

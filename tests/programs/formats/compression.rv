@@ -9,6 +9,19 @@ mod compression {
 use compression::{decode, encode, rustv};
 use std::fs;
 
+// A CRC-correct index cannot drive allocation before its payload validates.
+#[test]
+fn xz_index_does_not_drive_scratch() {
+    let data = b"\xfd\x37\x7a\x58\x5a\x00\x00\x00\xff\x12\xd9\x41\x02\x00\x21\x01\x16\x00\x00\x00\x74\x2f\xe5\xa3\x01\x00\x04\x77\x6f\x72\x64\x73\x00\x00\x00\x00\x00\x01\x15\x80\x80\x80\x20\x00\x7e\x7e\x40\xb8\xa8\x00\x0a\xfc\x02\x00\x00\x00\x00\x00\x59\x5a";
+    let mut work = list![0; rustv::rv_xz_workspace() as usize];
+    assert_eq!(rustv::rv_xz_size(data, 67108864), 67108865);
+    assert_eq!(rustv::rv_xz_validate_bounded(data, &mut [], &mut work, 67108864), 6);
+    let mut out = [0xcc; 6];
+    assert_eq!(rustv::rv_xz_validate_bounded(data, &mut out[..5], &mut work, 67108864), 0);
+    assert_eq!(&out[..5], b"words");
+    assert_eq!(out[5], 0xcc);
+}
+
 // Check each writer level and streams produced by a separate encoder.
 #[test]
 fn gzip_interchange() {

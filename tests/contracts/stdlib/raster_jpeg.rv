@@ -705,3 +705,66 @@ fn test_jpeg_predictive_padding() -> result<unit> {
         ok(())
     })
 }
+
+fn test_jpeg_quality() -> result<unit> {
+    let pixels = [for i in 0..187 { ((i*0x5372d11f) & 0xffffffff) | 255 }];
+    let source = image_from_pixels(17,11,pixels)?;
+    test.equal(raster.encode_jpeg(source,75)?,raster.encode(source,"jpg")?);
+    // Complete output of the fixed-table writer from 3ad66a4 for these pixels.
+    let previous = bytes.join([
+        hex"ffd8ffe000104a46494600010100000100010000ffdb008400080606070605080707070909080a0c",
+        hex"140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c20242e2720222c231c1c2837292c30313434341f27",
+        hex"393d38323c2e333432010909090c0b0c180d0d1832211c2132323232323232323232323232323232",
+        hex"32323232323232323232323232323232323232323232323232323232323232323232ffc000110800",
+        hex"0b001103011100021101031101ffc401a20000010501010101010100000000000000000102030405",
+        hex"060708090a0b100002010303020403050504040000017d0102030004110512213141061351610722",
+        hex"7114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a",
+        hex"434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a",
+        hex"92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5",
+        hex"d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9fa010003010101010101010101000000",
+        hex"0000000102030405060708090a0b1100020102040403040705040400010277000102031104052131",
+        hex"061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a2627",
+        hex"28292a35363738393a434445464748494a535455565758595a636465666768696a73747576777879",
+        hex"7a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4",
+        hex"c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c030100",
+        hex"02110311003f00644e1201144e208a35d91417223da01c29db8ea32d8da3030c72a164dcafdaa49e",
+        hex"31abca578c54576eabaa6ecd2eba68db56645d9c54ae96eda7b72bb4aeb974ba5797bada4bde8a9c",
+        hex"79a4fca5932c6f23c4e87cc9124773197ddca8c73d141ddc300b9058a3864e8ba9fec5cd7bddca4a",
+        hex"d7b5b757d3aa8a5b6b77149ab0aa3945b4d49e96d7def77e15a778bd126eeaca329c64926fd8edfd",
+        hex"743ffc04b5ff001adfebf82ff9f3f83ff217d6f2eff9fbff00934bff00948cb6bcb8b9d5becf3c86",
+        hex"48bc991f6b007930249d7d373b903a0dc40c0245744e94218a94a0adc91f76da5ad2e4d969f0e9f7",
+        hex"3dd264d56e315cba7bf4e3a69eebe66d7de934f74d26acc34f666d622b72ee6191dcb26e38258cc0",
+        hex"9fa9f2a324faae7a924f8f56a496595eaaf8b9ad7b6b651834bd1734acba276d88c3569d7a32a955",
+        hex"ddaa4e7ff6f5bf277778fc2faa64dfd9d65ff3e90ffdf02be9bfb1303fcaff00f0297ff24777b05f",
+        hex"cf2ffc0e7ffc91ffd9"
+    ],b"");
+    test.equal(raster.encode_jpeg(source,75)?,previous);
+    for quality in [0,101,~0] {
+        test.expect(is_err(raster.encode_jpeg(source,quality)),"out-of-range JPEG quality");
+    }
+    // The first luma and chroma entries at quality 50 are 16 and 17.
+    for (quality,y,c) in [(1,255,255),(25,32,34),(50,16,17),(75,8,9),(100,1,1)] {
+        let file = raster.encode_jpeg(source,quality)?;
+        test.equal(file[25],y);
+        test.equal(file[90],c);
+        let decoded = raster.decode(file)?;
+        test.equal(image_width(decoded),17);
+        test.equal(image_height(decoded),11);
+    }
+    trials(|n| {
+        let q = 1 + draw(n,0)%100;
+        let scale = if q < 50 { 5000/q } else { 200-2*q };
+        let pixel = (draw(n,1) & 0xffffff00) | 255;
+        let tile = image_from_pixels(1,1,[pixel])?;
+        let file = raster.encode_jpeg(tile,q)?;
+        for (at,value) in [(25,16),(90,17)] {
+            let step = (value*scale + 50)/100;
+            let bounded = if step == 0 { 1 } else if step > 255 { 255 } else { step };
+            test.equal(file[at],bounded);
+        }
+        test.equal(raster.encode_jpeg(tile,75)?,raster.encode(tile,"jpeg")?);
+        let decoded = raster.decode(file)?;
+        test.equal((image_width(decoded),image_height(decoded)),(1,1));
+        ok(())
+    })
+}

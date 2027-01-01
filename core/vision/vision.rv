@@ -2,6 +2,7 @@
 // Pixel edges are integer coordinates. The first center is (0.5,0.5).
 // Keep the exact integer placement alongside the tensor, including any
 // rounding during a fit. The same placement maps boxes in either direction.
+use std buffer;
 use std bytes as buf;
 use std math;
 use std tensor;
@@ -743,4 +744,117 @@ fn tiled(tensor.Tensor batch, int side, int margin, int scale,
         }
     }
     tensor.create([d[0],oh,ow,channels],out)
+}
+
+// Floating point image models. Rows follow the original (unscaled) RGB
+// image. Preserve the same half-pixel centers on both sides of a band.
+copy struct _RGBTap(int low, int high, f32 weight);
+
+// Map the output pixel center to its two clamped source samples and weight.
+fn _rgb_tap(int index, int count, int factor, f32 step, f32 start) -> _RGBTap {
+    let phase = index+factor-factor/2;
+    let next = phase/factor;
+    let lo = if next == 0 { 0 } else { next-1 };
+    let hi = if next == count { count-1 } else { next };
+    _RGBTap(lo,hi,start-step*math.from_int(phase%factor))
+}
+
+// Enlarge HWC RGB rows, optionally adding a packed pixel-shuffle residual.
+fn upsample_rgb_rows_f32(list<f32> samples, int width, int height, int factor,
+    int first, int end, list<f32> residual) -> result<list<f32>> {
+    if width==0 || height==0 || width>65_536 || height>65_536 ||
+        width*height>67_108_864 || list_len(samples)!=width*height*3 ||
+        first>=end || end>height || factor==0 || factor>64 {
+        return err("invalid RGB source, scale or row interval");
+    }
+    let count = (end-first)*width*factor*factor*3;
+    let add = list_len(residual)>0;
+    if count>16_777_216 || (add && list_len(residual)!=count) {
+        return err("oversized output band or inconsistent packed residual");
+    }
+    let step = 1.0/math.from_int(factor);
+    let start = if factor%2==0 { 1.0-0.5*step } else { 1.0 };
+    let columns = [for x in 0..(width*factor) { _rgb_tap(x,width,factor,step,start) }];
+    let mut out = list<f32>();
+    for y in (first*factor)..(end*factor) {
+        let row = _rgb_tap(y,height,factor,step,start);
+        for x in 0..(width*factor) {
+            let col = columns[x];
+            let a = 3*(row.low*width+col.low);
+            let b = 3*(row.low*width+col.high);
+            let d = 3*(row.high*width+col.low);
+            let e = 3*(row.high*width+col.high);
+            let w0 = row.weight*col.weight;
+            let w1 = row.weight*(1.0-col.weight);
+            let w2 = (1.0-row.weight)*col.weight;
+            let w3 = (1.0-row.weight)*(1.0-col.weight);
+            let pos = (((y/factor-first)*width+x/factor)*factor*factor+y%factor*factor+x%factor)*3;
+            for c in 0..3 {
+                let mut value = w0*samples[a+c]+w1*samples[b+c]+w2*samples[d+c]+w3*samples[e+c];
+                if add { value += residual[pos+c]; }
+                if !math.finite(value) { return err("nonfinite interpolated sample"); }
+                push(out,value);
+            }
+        }
+    }
+    ok(out)
+}
+
+// The fast transfer pair is useful for models trained with polynomial
+// approximations. Use srgb for the standard piecewise transfer function.
+fn _rgb_transfer(text transfer) -> result<int> {
+    if transfer=="identity" { return ok(0); }
+    if transfer=="srgb" { return ok(1); }
+    if transfer=="srgb-fast" { return ok(2); }
+    err("expected identity, srgb or srgb-fast")
+}
+
+// Decode a normalized channel with the selected transfer curve.
+fn _rgb_decode(f32 x, int mode) -> f32 {
+    if mode==0 { return x; }
+    if x<=0.04045 { return x/12.92; }
+    if mode==1 { return math.pow((x+0.055)/1.055,2.4); }
+    0.001522305+0.012475774*x+0.662456816212772*x*x+0.32679397543773*x*x*x
+}
+
+// Unpack straight RGBA8 into a flat RGB list, ignoring alpha.
+fn rgb_f32(bytes rgba, text transfer) -> result<list<f32>> {
+    let mode = _rgb_transfer(transfer)?;
+    let n = buf.len(rgba);
+    if n==0 || n%4!=0 || n/4>16_777_216/3 {
+        return err("expected complete RGBA pixels within the RGB sample limit");
+    }
+    let mut values = list<f32>();
+    let mut lut = array[0.0;256];
+    for i in 0..256 { lut[i] = _rgb_decode(math.from_int(i)/255.0,mode); }
+    for i in 0..(n/4) {
+        for c in 0..3 { push(values,lut[rgba[4*i+c]]); }
+    }
+    ok(values)
+}
+
+// Clamp RGB triples to [0,1], apply the transfer and round to opaque RGBA8.
+fn rgba_f32(list<f32> samples, text transfer) -> result<bytes> {
+    let mode = _rgb_transfer(transfer)?;
+    let n = list_len(samples);
+    if n==0 || n%3!=0 || n>16_777_216 { return err("invalid RGB sample count"); }
+    // Prefill alpha and write directly into the final RGBA buffer. Avoid
+    // boxing an async conversion or building an integer list per block.
+    let mut pixels = buffer.fill(n/3*4,255)?;
+    for i in 0..n {
+        let sample = samples[i];
+        if !math.finite(sample) { return err("nonfinite RGB sample"); }
+        let x = if sample<0.0 { 0.0 } else if sample>1.0 { 1.0 } else { sample };
+        let value = if mode==0 { x }
+            else if mode==1 {
+                if x<=0.0031308 { x*12.92 } else { 1.055*math.pow(x,1.0/2.4)-0.055 }
+            } else if x<=0.00313066844250063 { x*12.92 }
+            else {
+                let root = sqrt(x);
+                -0.074312538+0.852548197*root+0.284336309*sqrt(root)-0.063628643*x
+            };
+        let byte = math.saturating_int(value*255.0+0.5);
+        pixels[i+i/3] = if byte>255 { 255 } else { byte };
+    }
+    ok(pixels)
 }

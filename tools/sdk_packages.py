@@ -128,7 +128,7 @@ TEMPORARY_HOST = {
 DIRECTORY_SOURCES = [core_source(name) for name in ("directory_batch", "entry_times", "io_prefix", "unix_open")]
 METRIC_SOURCES = [core_source(name) for name in ("metric_text", "io_prefix", "unix_open")]
 COMPRESSION_SOURCES = [core_source(name)
-                       for name in ("checksum", "deflate", "inflate", "gzip_write", "gzip_read")]
+                       for name in ("checksum", "deflate", "inflate", "gzip_write", "gzip_read", "lzma2", "xz", "xz_write")]
 ZIP_SOURCES = [core_source("zip_" + part) for part in ("layout", "writer", "reader")]
 SHA256_SOURCES = [core_source(name) for name in ("digest_blocks", "sha256", "sha256_api")]
 LIBRARY_ARCHIVE_SOURCES = ZIP_SOURCES + SHA256_SOURCES + [core_source("library_archive")]
