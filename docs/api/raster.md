@@ -27,7 +27,7 @@ fn main() -> result<unit> {
 
 ### `raster.encode`
 
-Use `raster.encode(tile, "png")` to store 8-bit RGBA channels. For an opaque image, `raster.encode(tile, "png-rgb")` stores three 8-bit channels per pixel. This option returns an error if any alpha byte is below 255. Both produce a standard PNG file. Decode either with `raster.decode` or `raster.decode_as(data, "png")`.
+Use `raster.encode(tile, "png")` to store 8-bit RGBA channels. For an opaque image, `raster.encode(tile, "png-rgb")` stores three 8-bit channels per pixel. This option returns an error if any alpha byte is below 255. Both produce a standard PNG file. The RGB writer can use a dynamic Huffman table for larger images with smooth gradients. The compressed bytes can vary between encoders. Decode either with `raster.decode` or `raster.decode_as(data, "png")`.
 
 Compression and row filtering can change the encoded bytes without changing any pixels. Compare decoded pixels when checking a round trip.
 

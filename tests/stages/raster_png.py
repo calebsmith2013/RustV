@@ -143,14 +143,32 @@ def check_png(work):
     for width, height in sizes:
         pixels = opaque[:4 * width * height]
         lines.append(f'    print(encoding.hex(raster.encode(image_rgba({width},{height},hex"{pixels.hex()}")?,"png-rgb")?));')
+    # A gradient larger than 16 KiB uses the RGB dynamic Huffman block.
+    lines.append('    let ramp = [for i in 0..(129*103) { (i%129)*0x01010100+255 }];')
+    lines.append('    print(encoding.hex(raster.encode(image_from_pixels(129,103,ramp)?,"png-rgb")?));')
+    lines.append('    let narrow = image_from_pixels(1,16384,[0x325064ff;16384])?;')
+    lines.append('    print(encoding.hex(raster.encode(narrow,"png-rgb")?));')
+    lines.append('    let checker = [for i in 0..(336*480) { if (i%336+i/336)%2==0 { 0x325064ff } else { 0x335267ff } }];')
+    lines.append('    print(encoding.hex(raster.encode(image_from_pixels(336,480,checker)?,"png-rgb")?));')
     lines.extend(["    ok(())", "}"])
     source = work / "png.rv"
     source.write_text("\n".join(lines), encoding="utf-8")
     actual = run(work, source).splitlines()
-    assert len(actual) == len(cases) + 1 + len(sizes)
+    assert len(actual) == len(cases) + 4 + len(sizes)
     for i, (_, expected) in enumerate(cases):
         assert bytes.fromhex(actual[i]) == expected, i
     assert read_pixels(bytes.fromhex(actual[len(cases)]), 16, 12, 4) == rgba
-    for (w, h), line in zip(sizes, actual[len(cases)+1:]):
+    for (w, h), line in zip(sizes, actual[len(cases)+1:len(cases)+1+len(sizes)]):
         assert read_pixels(bytes.fromhex(line), w, h, 3) == rgb[:3 * w * h]
+    ramp = bytes.fromhex(actual[-3])
+    assert ramp[43] & 7 == 5
+    assert read_pixels(ramp, 129, 103, 3) == bytes(i // 3 for i in range(129 * 3)) * 103
+    narrow = bytes.fromhex(actual[-2])
+    assert narrow[43] & 7 == 5 and len(narrow) < 12000
+    assert read_pixels(narrow, 1, 16384, 3) == bytes((50, 80, 100)) * 16384
+    checker = bytes.fromhex(actual[-1])
+    assert checker[43] & 7 == 3 and len(checker) < 10000
+    assert read_pixels(checker, 336, 480, 3) == b"".join(
+        bytes((50, 80, 100)) if (x + y) % 2 == 0 else bytes((51, 82, 103))
+        for y in range(480) for x in range(336))
     print(f"PNG passed {len(cases)} decoded images, {len(bad)} malformed inputs and independent RGB and RGBA zlib readback")
