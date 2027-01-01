@@ -737,6 +737,14 @@ def install_driver(build, sdk, stage):
         shutil.copy2(build / name, sdk / name)
 
 
+# The bundled Git library owns the regex implementation used by std
+# regex. Its instrumented code writes to the same runtime as the tests.
+PROBE_FEATURES = (
+    "rustv_temp/contract-probes", "rustv_sqlite/contract-probes", "rustv_git/contract-probes",
+    "clock_metrics/rustv_std", "host_metrics/rustv_std", "rustv_std/shared-runtime",
+)
+
+
 def compile_sdk(sdk, stage, root=ROOT):
     """Use locked, offline dependencies in a separate Cargo target directory."""
     target = CACHE / "cargo"
@@ -785,9 +793,7 @@ def compile_sdk(sdk, stage, root=ROOT):
                # support remains available to the timer and worker fixtures.
                *docs_api.sdk_packages.DIRECT_FEATURES,
                "--message-format=json-render-diagnostics", "--features",
-               "rustv_temp/contract-probes,rustv_sqlite/contract-probes,"
-               "clock_metrics/rustv_std,host_metrics/rustv_std,"
-               "rustv_std/shared-runtime",
+               ",".join(PROBE_FEATURES),
                # The host adapter is a workspace package named rustv_host_url.
                # Its library is named url and belongs in stdlib-deps.
                "-p", "rustv_host_url",

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import vendor_sdk
 import build_portable_sdk
+import contract_coverage
 from package_portable_release import HOSTS
 import sdk_packages
 import sqlite_source
@@ -333,6 +334,19 @@ with tempfile.TemporaryDirectory() as td:
             if package["source"]:
                 assert Path(package["manifest_path"]).parent == (
                     build / "registry" / f"{package['name']}-{package['version']}")
+    # Coverage probes in the shared regex engine use the runtime sink.
+    # Normal Git builds still have no dependency on the standard runtime.
+    for measured in (False, True):
+        features = ["--features", ",".join(contract_coverage.PROBE_FEATURES)] if measured else []
+        graph = metadata(ROOT / "stdlib", *features)
+        nodes = {node["id"]: node for node in graph["resolve"]["nodes"]}
+        packages = {package["name"]: package["id"] for package in graph["packages"]}
+        git = nodes[packages["rustv_git"]]
+        assert ("contract-probes" in git["features"]) == measured
+        assert (packages["rustv_std"] in git["dependencies"]) == measured
+        if measured:
+            assert "contract-probes" in nodes[packages["rustv_std"]]["features"]
+
     # Compare the host macros as well as target dependencies. The kit,
     # HTTP component and application must use one runtime identity.
     def runtime_graph(target, data_libs, *, http=False, tests=False):

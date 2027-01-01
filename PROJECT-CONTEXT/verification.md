@@ -2650,8 +2650,13 @@ active input after a group finishes and leave the interrupted row's
 coverage empty.
 
 For `--require-all`, every SDK body must also be reached inside `trial_group`
-or a kernel input trial. Only measured SDK builds enable the Cargo feature
-`rustv_temp/contract-probes`. Both stderr paths in `stdlib/prelude/prelude.rv`
+or a kernel input trial. Only measured SDK builds select `PROBE_FEATURES` in
+`tools/contract_coverage.py`. The Git, SQLite and temporary file adapters
+then depend on the runtime's probe sink. The full SDK emits the shared
+regex engine into `rustv_git`. Keep its body and branch instrumentation,
+even though the driver's native bindings need none. Compare both graphs
+with `python3 tests/sdk/vendor_sources.py` and run
+`python3 tools/contracts.py stdlib.regex --sdk-coverage --stage 2`. Both stderr paths in `stdlib/prelude/prelude.rv`
 observe the `RustV trial` and `RustV trials done` markers. A process runs
 one test, including its worker threads. SDK entry probes emit again if
 setup entered a body before its first trial hit. Kernel probes run only

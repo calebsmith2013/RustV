@@ -135,6 +135,9 @@ version = "0.1.0"
 [[package]]
 name = "rustv_git"
 version = "0.1.0"
+dependencies = [
+ "rustv_std",
+]
 
 [[package]]
 name = "rustv_host_url"

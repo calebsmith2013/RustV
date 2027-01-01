@@ -13,3 +13,9 @@ path = "../../bootstrap/native_library.rs"
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_system_git)'] }
+
+[features]
+contract-probes = ["dep:rustv_std"]
+
+[dependencies]
+rustv_std = { path = "..", optional = true, features = ["contract-probes"] }
