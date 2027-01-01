@@ -347,6 +347,31 @@ extern "C" {
     fn rustv_git_str_decode_base85(out:*mut StringBuf, data:*const u8, n:usize, bytes:usize) -> c_int;
     fn rustv_git_str_decode_base64(out:*mut StringBuf, data:*const u8, n:usize) -> c_int;
 }
+#[repr(C)]
+struct Trailer { key:*const c_char, value:*const c_char }
+#[repr(C)]
+struct TrailerArray { trailers:*mut Trailer, count:usize, block:*mut c_char }
+extern "C" {
+    fn rustv_git_message_trailers(out:*mut TrailerArray, msg:*const u8) -> c_int;
+    fn rustv_git_message_trailer_array_free(out:*mut TrailerArray);
+}
+unsafe fn check_trailers() {
+    let mut parsed:TrailerArray=std::mem::zeroed();
+    let mut input=b"Subject\n\nTag: one\n continued\nTag \t:\ttwo\xff\n# note\n--- a\nTag: patch\n\0".to_vec();
+    assert_eq!(rustv_git_message_trailers(&mut parsed,input.as_ptr()),0);
+    input.fill(0);
+    assert_eq!(parsed.count,2);
+    let rows=std::slice::from_raw_parts(parsed.trailers,parsed.count);
+    for row in rows { assert_eq!(CStr::from_ptr(row.key).to_bytes(),b"Tag"); }
+    assert_eq!(CStr::from_ptr(rows[0].value).to_bytes(),b"one\n continued");
+    assert_eq!(CStr::from_ptr(rows[1].value).to_bytes(),b"two\xff");
+    rustv_git_message_trailer_array_free(&mut parsed);
+    assert_eq!(rustv_git_message_trailers(&mut parsed,b"Title: only\n\0".as_ptr()),0);
+    assert_eq!(parsed.count,0);
+    assert!(!parsed.block.is_null());
+    rustv_git_message_trailer_array_free(&mut parsed);
+}
+
 unsafe fn check_strings() {
     let mut out:StringBuf=std::mem::zeroed();
     let mut other:StringBuf=std::mem::zeroed();
@@ -703,6 +728,7 @@ fn main() {
         check_objects();
         check_buffers();
         check_strings();
+        check_trailers();
         check_zstream();
         check_delta();
         check_similarity(&args[1]);
@@ -804,4 +830,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

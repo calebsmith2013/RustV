@@ -43,6 +43,10 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Commit trailers](../../core/git/git_trailers.rv) preserve byte offsets
+and order across repeated keys and continuations. The [adapter](buffers.rv)
+allocates the selected paragraph and a single array of key and value pointers.
+
 [String storage](../../core/git/git_strings.rv), [binary patch codecs](../../core/git/git_codecs.rv)
 and [path escapes](../../core/git/git_escape.rv) operate on counted bytes.
 The [adapter](strings.rv) keeps the client allocator and distinguishes

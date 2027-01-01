@@ -221,7 +221,7 @@ def generate_native(work, translate, profile, prepare_importer):
     translate("rustv_git_build", [ROOT / "tools/git_build.rv"], "project", "lower")
     translate("git_build", [core_source("native_tools"), core_source("git_build")], "emit-sync", "--inline")
     translate("git_http", [core_source("git_http")], "emit-sync", "--slices")
-    translate("git_bytes", [core_source(name) for name in ("utf8_decode", "git_wildmatch", "git_text", "git_varint", "git_sort", "git_queue", "git_zstream", "git_delta", "git_delta_write", "git_runs", "git_vector", "git_lines", "git_filters", "git_oid", "git_buffers", "git_strings", "git_codecs", "git_escape")],
+    translate("git_bytes", [core_source(name) for name in ("utf8_decode", "git_wildmatch", "git_text", "git_varint", "git_sort", "git_queue", "git_zstream", "git_delta", "git_delta_write", "git_runs", "git_vector", "git_lines", "git_filters", "git_oid", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers")],
               "emit-sync", "--inline")
     translate("git_zlib", [core_source(name) for name in
                             ("checksum", "deflate", "inflate", "zlib_read", "zlib_write")], "emit-sync", "--slices")

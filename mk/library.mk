@@ -254,7 +254,7 @@ COMPRESSION_SOURCES := core/compression/checksum.rv core/compression/deflate.rv 
 build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
 
-GIT_BYTES := core/bytes/utf8_decode.rv core/git/git_wildmatch.rv core/git/git_text.rv core/git/git_varint.rv core/git/git_sort.rv core/git/git_queue.rv core/git/git_zstream.rv core/git/git_delta.rv core/git/git_delta_write.rv core/git/git_runs.rv core/git/git_vector.rv core/git/git_lines.rv core/git/git_filters.rv core/git/git_oid.rv core/git/git_buffers.rv core/git/git_strings.rv core/git/git_codecs.rv core/git/git_escape.rv
+GIT_BYTES := core/bytes/utf8_decode.rv core/git/git_wildmatch.rv core/git/git_text.rv core/git/git_varint.rv core/git/git_sort.rv core/git/git_queue.rv core/git/git_zstream.rv core/git/git_delta.rv core/git/git_delta_write.rv core/git/git_runs.rv core/git/git_vector.rv core/git/git_lines.rv core/git/git_filters.rv core/git/git_oid.rv core/git/git_buffers.rv core/git/git_strings.rv core/git/git_codecs.rv core/git/git_escape.rv core/git/git_trailers.rv
 build/git_bytes.rs: $(GIT_BYTES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(GIT_BYTES))
 

@@ -63,7 +63,8 @@ of another. Check the lockfile and notices for the build you distribute.
   abbreviation rules follow oid.c, oid.h and oidarray.c. Buffer and
   string-list behavior follows buf.c, strarray.c and strlist.c. String
   operations, binary patch encoding and path quoting follow str.c and
-  str.h. The splice operation in str.c credits the Git project.
+  str.h. The splice operation in str.c credits the Git project. The
+  message trailer rules follow libgit2's trailer.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

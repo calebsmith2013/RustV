@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,8 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_message_trailers=rustv_git_message_trailers",
+                     "git_message_trailer_array_free=rustv_git_message_trailer_array_free",
                      "git_str__initstr=rustv_git_str__initstr","git_str__oom=rustv_git_str__oom",
                      "git_str_printf=rustv_git_str_printf","git_str_join_n=rustv_git_str_join_n",
                      "git_str_unquote=rustv_git_str_unquote","git_str_decode_base85=rustv_git_str_decode_base85",
@@ -819,6 +821,46 @@ fn test_git_build_quoted_paths() -> result<unit> {
         let mut runs=list<(int,int,int)>();
         _git_escape_write(4,k,1,selected,|i,a,b| { push(runs,(i,a,b)); });
         test.equal(runs,[(0,0,1),(1,0,k),(0,1,1),(2,0,1),(1,0,k),(0,2,1),(2,0,1),(0,3,1)]);
+        ok(())
+    })
+}
+
+fn test_git_build_message_trailers() -> result<unit> {
+    test.equal(_git_trailer_block(4,|i| [10,10,45,58][i]),(1,4));
+    let mut empty=list<int>();
+    test.equal(_git_trailer_fields(3,|i| [10,45,58][i],|i| { push(empty,i); },|i,a,b| {}),0);
+    test.equal(empty,[2]);
+    let title="Title\n\n";
+    let body="Tag-2 \t: \tvalue\n continued\nTag-2: again\n";
+    let read=|i| text_byte_at(body,i);
+    test.equal(_git_trailer_region(40,read),(40,40));
+    test.equal(_git_trailer_block(40,read),(40,40));
+    test.expect(_git_trailer_prefix(27,40,"Tag-2:",read),"second key");
+    test.equal(_git_trailer_token(0,40,read),5);
+    test.equal(_git_trailer_gap(5,40,read),7);
+    test.expect(!_git_trailer_blank(5,40,read),"key has a separator");
+    let mut cuts=list<int>();
+    let mut pairs=list<(int,int,int)>();
+    test.equal(_git_trailer_fields(40,read,|i| { push(cuts,i); },|i,a,b| { push(pairs,(i,a,b)); }),2);
+    test.equal(cuts,[5,26,32,39]);
+    test.equal(pairs,[(0,0,10),(1,27,34)]);
+    trials(|n| {
+        let suffixes=["","# comment\n","\nConflicts:\n\tfilename\n","--- a\nTag: patch\n","\n# note\n---\n"];
+        let message=title+body+suffixes[n%5];
+        let mut size=0;
+        while text_byte_at(message,size)!=256 { size+=1; }
+        let input=|i| text_byte_at(message,i);
+        test.equal(_git_trailer_region(size,input),(6,47));
+        test.equal(_git_trailer_block(size,input),(7,47));
+        let lines=draw(n,2)%8;
+        let mut mixed=title;
+        for i in 0..lines { mixed+="ordinary "+int_text(i)+"\n"; }
+        let signed=n%2==0;
+        mixed+=if signed { "Signed-off-by: A" } else { "Other: B" };
+        let mut end=0;
+        while text_byte_at(mixed,end)!=256 { end+=1; }
+        let first=if lines==0 || (signed && lines<=3) { 7 } else { end };
+        test.equal(_git_trailer_block(end,|i| text_byte_at(mixed,i)),(first,end));
         ok(())
     })
 }

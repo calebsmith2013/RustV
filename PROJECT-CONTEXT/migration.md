@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_trailers.rv` selects the last eligible message paragraph
+before a patch or old conflicts list. Check generated sign-offs against
+the mixed paragraph threshold before parsing the values. The adapter
+in `stdlib/git_driver/buffers.rv` frees the block if the second allocation
+fails. Verify with `stdlib.git_build`, `tests/sdk/git_layout.py` and
+`tests/library/git_http.py`.
+
 `core/git/git_strings.rv` plans growth, joins and splices for the internal
 Git buffers. Keep the empty and failed sentinels distinct.
 `core/git/git_codecs.rv` handles counted binary patch data, including
