@@ -64,6 +64,7 @@ color	Palette	-	none
 color	Value	-	eq
 compute	Device	-
 compute	Output	-
+compute	Resident	-
 compute	Session	-
 compute	Step	-
 crc	Model	-	eq

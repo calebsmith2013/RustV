@@ -59,12 +59,16 @@ for devices in ([], ["opencl-cpu"], ["vulkan"], ["opencl", "vulkan"]):
     proof = dict(source_id=compute["source_id"], devices=devices, hits=hits)
     assert contract_compute.validate(proof, compute) == proof
     assert ("stdlib/compute/geometry.rv/dispatch_grid" in hits) == bool(devices)
-    assert ("stdlib/compute/lib.rv/buffers" in hits) == bool(devices)
+    for name in ("buffers", "pair"):
+        assert (f"stdlib/compute/lib.rv/{name}" in hits) == bool(devices)
+    for name in ("upload_f32", "apply_f32", "download_f32", "shape", "reshape", "Allocation.drop"):
+        assert f"stdlib/compute/lib.rv/{name}" in hits
     assert ("stdlib/compute/geometry.rv/buffer_sizes" in hits) == bool(devices)
     assert "stdlib/compute/geometry.rv/plan" in hits
     assert "stdlib/compute/cpu_rows.rv/cpu_finish" in hits
-    assert ("stdlib/compute/vulkan.rv/Gpu.run" in hits) == ("vulkan" in devices)
-    assert ("stdlib/compute/opencl.rv/Device.run" in hits) == any(d.startswith("opencl") for d in devices)
+    for name in ("run", "upload", "download", "retire"):
+        assert (f"stdlib/compute/vulkan.rv/Gpu.{name}" in hits) == ("vulkan" in devices)
+        assert (f"stdlib/compute/opencl.rv/Device.{name}" in hits) == any(d.startswith("opencl") for d in devices)
     assert "stdlib/compute/cpu_rows.rv/cpu_rows" in hits
     for name in ("providers", "select_provider", "transfer_f32"):
         assert f"stdlib/compute/execution.rv/{name}" in hits

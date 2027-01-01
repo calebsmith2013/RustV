@@ -5,6 +5,11 @@ use std test;
 // possible position through the public limit without allocating a tensor.
 fn test_buffer_sizes() -> result<unit> {
     for count in 1..65 {
+        // A resident run owns both endpoints. Scratch covers only passes
+        // before the last, so the first two passes need zero or one buffer.
+        let (even,odd) = buffer_sizes(count-1,0,0,|i| if i%2==0 { 19 } else { 23 });
+        test.equal(even,if count>2 { 92 } else { 0 });
+        test.equal(odd,if count>1 { 76 } else { 0 });
         let tail = if count==1 { 0 } else { 1 };
         for wide in 0..count {
             let (a,b) = buffer_sizes(count,11+tail,17+tail,|i| {
@@ -18,6 +23,33 @@ fn test_buffer_sizes() -> result<unit> {
     }
     test.equal(buffer_sizes(2,16_777_217,16_777_217,|i| 1),(67_108_868,4));
     test.equal(buffer_sizes(3,16_777_217,16_777_217,|i| 1),(67_108_868,67_108_868));
+    ok(())
+}
+
+// A filter too narrow to fill an 8x8 tile uses the pointwise grid.
+// Check both sides of the 65,535-group limit and each orientation.
+fn test_sample_grid() -> result<unit> {
+    for size in [1, 63, 64, 65, 4_194_240, 4_194_241, 16_777_216] {
+        for dims in [[1, size], [size, 1]] {
+            let activation = plan(dims, [Operand(Operation::Relu, [], 0)])?;
+            let filter = geometry(true, dims, [3, 3])?;
+            let (rows, x, y, linear) = dispatch_grid(activation[0].shape);
+            test.equal(dispatch_grid(filter), (rows, x, y, linear));
+            let groups = (size + 63) / 64;
+            test.equal(rows, dims[0]);
+            test.equal(linear, size);
+            test.equal(x <= 65535 && y <= 65535, true);
+            test.equal(y, (groups + 65534) / 65535);
+            test.equal(x * y >= groups && x * y < groups + y, true);
+        }
+    }
+    // Use flattened rows to select the filter grid. Regular filters and
+    // products keep their tiles, including the partial ones on each edge.
+    test.equal(dispatch_grid(geometry(true, [7, 1, 37], [3, 1])?), (7, 5, 1, 259));
+    test.equal(dispatch_grid(geometry(true, [8, 1, 37], [3, 1])?), (8, 5, 1, 0));
+    test.equal(dispatch_grid(geometry(true, [9, 9], [3, 3])?), (9, 4, 1, 0));
+    test.equal(dispatch_grid(geometry(false, [1, 2], [2, 33])?), (1, 2, 1, 0));
+    test.equal(dispatch_grid(geometry(false, [33, 2], [2, 33])?), (33, 4, 1, 0));
     ok(())
 }
 

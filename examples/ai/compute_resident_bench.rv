@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Apply the same blur eight times. Independent calls may pass images via
+// the host or keep them on the device. Use one chain if all passes are known.
+use sdk compute;
+use std math;
+use std tensor as t;
+
+struct Sample(t.Tensor value, int us, int up, int down);
+
+fn sample(compute.Session s, t.Tensor input, compute.Step blur, text mode) -> result<Sample> {
+    if mode == "chain" {
+        let out = await_rust(compute.run_f32(s, input, [blur; 8]))?;
+        if out.dispatches != 8 || !out.reused_weights { return err("cold chain"); }
+        return ok(Sample(out.value, out.elapsed_us, out.uploaded_bytes, out.downloaded_bytes));
+    }
+    if mode == "host" {
+        let mut x = input;
+        let mut us = 0;
+        let mut up = 0;
+        let mut down = 0;
+        for i in 0..8 {
+            let out = await_rust(compute.run_f32(s, x, [blur]))?;
+            if out.dispatches != 1 || !out.reused_weights { return err("cold host call"); }
+            x = out.value;
+            us += out.elapsed_us;
+            up += out.uploaded_bytes;
+            down += out.downloaded_bytes;
+        }
+        return ok(Sample(x, us, up, down));
+    }
+    let mut x = await_rust(compute.upload_f32(s, input))?;
+    let mut us = x.elapsed_us;
+    let up = x.uploaded_bytes;
+    for i in 0..8 {
+        x = await_rust(compute.apply_f32(x, [blur]))?;
+        if x.dispatches != 1 || !x.reused_weights || x.uploaded_bytes != 0 || x.downloaded_bytes != 0 {
+            return err("unexpected resident dispatch or transfer");
+        }
+        us += x.elapsed_us;
+    }
+    let out = await_rust(compute.download_f32(x))?;
+    ok(Sample(out.value, us + out.elapsed_us, up, out.downloaded_bytes))
+}
+
+fn check(t.Tensor actual, t.Tensor expected) -> result<unit> {
+    if t.shape(actual) != t.shape(expected) { return err("wrong output shape"); }
+    let reference = t.data(expected);
+    for i, value in t.data(actual) {
+        if math.abs64(value - reference[i]) > 0.000001f64 {
+            return err(f"wrong output at {i}: {value} vs {reference[i]}");
+        }
+    }
+    ok(())
+}
+
+fn measure(compute.Session s, int side, int rounds, t.Tensor kernel) -> result<unit> {
+    let cpu = compute.info(s).backend == "cpu";
+    let pixels = [for i in 0..side * side { math.real((i * 17 + i / 11) % 251) / 256f64 }];
+    let input = t.create([side, side], pixels)?;
+    let mut image = t.reshape(input, [1, side, side, 1])?;
+    let filter = t.reshape(kernel, [3, 3, 1, 1])?;
+    for i in 0..8 { image = t.conv2d(image, filter, 1, 1)?; }
+    let expected = t.reshape(image, [side, side])?;
+
+    // Pin one filter for all three modes. Discard the first triplet and
+    // use all six orders on every six warm trials.
+    let blur = compute.filter(kernel);
+    let warm = await_rust(compute.run_f32(s, input, [blur]))?;
+    let modes = ["host", "resident", "chain"];
+    let orders = [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0], [1, 0, 2], [0, 2, 1]];
+    let mut times = [list<int>(); 3];
+    for round in 0..rounds + 1 {
+        for index in orders[round % 6] {
+            let mode = modes[index];
+            let out = sample(s, input, blur, mode)?;
+            let bytes = if cpu { 0 } else if mode == "host" { 32 * side * side } else { 4 * (side * side + 1) };
+            if out.up != bytes || out.down != bytes { return err(f"{mode} transfer count"); }
+            if round == 0 || round == rounds { check(out.value, expected)?; }
+            if round > 0 { push(times[index], out.us); }
+            if round == rounds {
+                let mut values = times[index];
+                list_sort(values);
+                let p50 = values[(rounds - 1) / 2];
+                let p95 = values[(95 * rounds + 99) / 100 - 1];
+                print(f"{side} {mode} {p50} {p95} {out.up} {out.down}");
+            }
+        }
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let backend = if list_len(args()) == 0 { "cpu" } else { path_text(args()[0])? };
+    let rounds = if list_len(args()) < 2 { 30 } else { parse_int(path_text(args()[1])?)? };
+    if rounds < 1 || rounds > 10000 { return err("choose 1 to 10000 warm trials"); }
+    let session = compute.open(backend)?;
+    let device = compute.info(session);
+    print(f"{device.backend} on {device.name}, {rounds} warm trials");
+    print("side mode p50_us p95_us warm_upload_B download_B");
+    let kernel = t.create([3, 3], [0.0625f64, 0.125f64, 0.0625f64,
+        0.125f64, 0.25f64, 0.125f64, 0.0625f64, 0.125f64, 0.0625f64])?;
+    for side in [32, 128, 512] { measure(session, side, rounds, kernel)?; }
+    ok(())
+}

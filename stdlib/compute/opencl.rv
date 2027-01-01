@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // A small OpenCL 2.1+ ICD binding for the optional Linux host package.
 // The ICD and device libraries are loaded only by open("opencl...").
-use super::{Stage, Update};
+use super::{Link, Location, Pool, Stage, Update};
 use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
@@ -61,6 +61,7 @@ functions! {
     read = c"clEnqueueReadBuffer"(Obj, Obj, u32, usize, usize, Obj, u32, *const Obj, *mut Obj) -> i32;
     bind = c"clSetKernelArg"(Obj, u32, usize, Data) -> i32;
     dispatch = c"clEnqueueNDRangeKernel"(Obj, Obj, u32, *const usize, *const usize, *const usize, u32, *const Obj, *mut Obj) -> i32;
+    finish = c"clFinish"(Obj) -> i32;
     free_buffer = c"clReleaseMemObject"(Obj) -> i32;
     free_kernel = c"clReleaseKernel"(Obj) -> i32;
     free_program = c"clReleaseProgram"(Obj) -> i32;
@@ -181,6 +182,7 @@ pub(super) struct Device {
     Buffer weights,
     Buffer output,
     Buffer fault,
+    Pool<Buffer> resident,
     bool failed,
 }
 
@@ -199,7 +201,7 @@ impl Device {
         unsafe {
             let context = (api.context)(properties.as_ptr(), 1, &id, none(), null_mut(), &mut status);
             let mut device = Self {
-                api, name, context: created(context, status, "context creation")?,
+                api, name, resident: Pool::new(), context: created(context, status, "context creation")?,
                 queue: null_mut(), program: null_mut(), kernel: null_mut(), failed: false,
                 input: Buffer::empty(), weights: Buffer::empty(), output: Buffer::empty(), fault: Buffer::empty(),
             };
@@ -214,41 +216,97 @@ impl Device {
         }
     }
 
-    // Upload inputs and changed weights, then read only the final result.
+    // Only indices cross the session mutex. The device owns every cl_mem.
+    pub(super) fn claim(&mut self) -> usize {
+        self.resident.claim(Buffer::empty)
+    }
+
+    // Free the previous spare when another tensor becomes available.
+    pub(super) fn retire(&mut self, usize slot) {
+        if let Some(buffer) = self.resident.retire(slot, Buffer::empty()) {
+            if !buffer.handle.is_null() { unsafe { (self.api.free_buffer)(buffer.handle); } }
+        }
+    }
+
+    // Reserve space for the device values and their sticky error word.
+    fn destination(&mut self, Location target) -> result<Obj, text> {
+        let slot = &mut self.resident.slots[target.slot];
+        slot.reserve(self.api, self.context, 4 * (target.cells + 1), CL_MEM_READ_WRITE)?;
+        ok(slot.handle)
+    }
+
+    // Keep the input slice alive through the blocking write.
+    pub(super) fn upload(&mut self, Location target, &[f32] values) -> result<int, text> {
+        if self.failed { return err("OpenCL session failed, open a new session".into()); }
+        let handle = self.destination(target)?;
+        let bytes = std::mem::size_of_val(values);
+        self.failed = true;
+        unsafe {
+            check((self.api.write)(self.queue, handle, 1, 0, bytes, values.as_ptr().cast(),
+                0, null(), null_mut()), "input upload")?;
+        }
+        self.failed = false;
+        ok(bytes as u64)
+    }
+
+    // Read the logical range and its status word in one operation.
+    pub(super) fn download(&mut self, Location source, &mut [f32] values) -> result<(), text> {
+        if self.failed { return err("OpenCL session failed, open a new session".into()); }
+        let handle = self.resident.slots[source.slot].handle;
+        self.failed = true;
+        unsafe {
+            check((self.api.read)(self.queue, handle, 1, 0, std::mem::size_of_val(values),
+                values.as_mut_ptr().cast(), 0, null(), null_mut()), "readback")?;
+        }
+        self.failed = false;
+        ok(())
+    }
+
+    // Submit the same kernels for resident and one-shot operations.
     pub(super) fn run(&mut self, &[Stage] stages, &[f32] input, &[f32] weights, &[Update] updates,
-                      &mut [f32] output) -> result<(), text> {
+                      &mut [f32] output, option<Link> link) -> result<(), text> {
         if self.failed { return err("OpenCL session failed, open a new session".into()); }
         let api = self.api;
         let a = std::mem::size_of_val(input);
         let b = std::mem::size_of_val(weights);
         let n = std::mem::size_of_val(output);
-        let sizes = super::buffers(stages, input.len(), output.len());
+        let sizes = super::buffers(stages, input.len(), output.len(), link.is_some());
         self.input.reserve(api, self.context, sizes[0], CL_MEM_READ_WRITE)?;
         self.output.reserve(api, self.context, sizes[1], CL_MEM_READ_WRITE)?;
         self.weights.reserve(api, self.context, b.max(4), CL_MEM_READ_ONLY)?;
         self.fault.reserve(api, self.context, 4, CL_MEM_READ_WRITE)?;
         let slots = [self.input.handle, self.output.handle];
+        let (first, last, start, end) = if let Some(route) = link {
+            let source = self.resident.slots[route.source.slot].handle;
+            (source, self.destination(route.target)?, route.source.cells * 4, route.target.cells * 4)
+        } else {
+            (slots[0], slots[stages.len()%2], a-4, n-4)
+        };
+        let control = link.is_some() || stages.len() > 1;
         let local = [8usize, 8usize];
         self.failed = true;
         unsafe {
-            check((api.write)(self.queue, slots[0], 1, 0, a, input.as_ptr().cast(),
-                0, null(), null_mut()), "input upload")?;
+            if link.is_none() {
+                check((api.write)(self.queue, first, 1, 0, a, input.as_ptr().cast(),
+                    0, null(), null_mut()), "input upload")?;
+            }
             for update in updates {
                 let values = &weights[update.start..update.end];
                 check((api.write)(self.queue, self.weights.handle, 1, update.start * 4,
                     std::mem::size_of_val(values), values.as_ptr().cast(),
                     0, null(), null_mut()), "weight upload")?;
             }
-            if stages.len() > 1 {
-                check((api.copy)(self.queue, slots[0], self.fault.handle, a-4, 0, 4,
+            if control {
+                check((api.copy)(self.queue, first, self.fault.handle, start, 0, 4,
                     0, null(), null_mut()), "initialize error word")?;
             }
             // The queue is in order. Each enqueued kernel captures its
-            // arguments, and the single blocking read retires every pass.
+            // arguments. A final blocking read or finish retires the work.
             for (index, stage) in stages.iter().enumerate() {
-                let (args, x, y) = super::grid(stage, index + 1 < stages.len());
+                let (source, target) = super::pair(slots, first, last, index, stages.len());
+                let (args, x, y) = super::grid(stage, link.is_some() || index + 1 < stages.len());
                 let global = [8*x as usize, 8*y as usize];
-                let objects = [slots[index%2], self.weights.handle, slots[(index+1)%2], self.fault.handle];
+                let objects = [source, self.weights.handle, target, self.fault.handle];
                 for (i, obj) in objects.iter().enumerate() {
                     check((api.bind)(self.kernel, i as u32, std::mem::size_of::<Obj>(),
                         std::ptr::from_ref(obj).cast()), "buffer binding")?;
@@ -259,13 +317,16 @@ impl Device {
                 check((api.dispatch)(self.queue, self.kernel, 2, null(), global.as_ptr(), local.as_ptr(),
                     0, null(), null_mut()), "dispatch")?;
             }
-            let last = slots[stages.len()%2];
-            if stages.len() > 1 {
-                check((api.copy)(self.queue, self.fault.handle, last, 0, n-4, 4,
+            if control {
+                check((api.copy)(self.queue, self.fault.handle, last, 0, end, 4,
                     0, null(), null_mut()), "collect error word")?;
             }
-            check((api.read)(self.queue, last, 1, 0, n, output.as_mut_ptr().cast(),
-                0, null(), null_mut()), "readback")?;
+            if link.is_some() {
+                check((api.finish)(self.queue), "resident submission")?;
+            } else {
+                check((api.read)(self.queue, last, 1, 0, n, output.as_mut_ptr().cast(),
+                    0, null(), null_mut()), "readback")?;
+            }
         }
         self.failed = false;
         ok(())
@@ -276,7 +337,8 @@ impl Drop for Device {
     // Release buffers, kernel, program and queue before the context.
     fn drop(&mut self) {
         unsafe {
-            for buf in [&self.input, &self.weights, &self.output, &self.fault] {
+            for buf in [&self.input, &self.weights, &self.output, &self.fault]
+                    .into_iter().chain(&self.resident.slots) {
                 if !buf.handle.is_null() { (self.api.free_buffer)(buf.handle); }
             }
             if !self.kernel.is_null() { (self.api.free_kernel)(self.kernel); }

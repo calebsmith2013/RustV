@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Run alongside examples/ai/compute_loupe.rv from the repository root.
 use local loupe;
+use local loupe_samples as masks;
 use sdk compute;
 use std atlas as sprites;
 use std env;
@@ -24,6 +25,41 @@ fn test_compute_patches() -> result<unit> {
     for pixel in [-1.01f64, 1.01f64] {
         let bad = t.filled([2, 5, 5, 1], pixel)?;
         if is_ok(patches(bad)) { return err("accepted pixel outside unit range"); }
+    }
+    ok(())
+}
+
+// Split the learned output matrix by tile row. The two heads share
+// the same twelve features. Only the four final subpixels come back.
+fn test_compute_heads() -> result<unit> {
+    let backend = option_unwrap_or(env.get("RUSTV_TEST_COMPUTE"), "cpu");
+    let session = compute.open(backend)?;
+    let weights = loupe.load(fs.read_regular_bounded(path("examples/ai/loupe.safetensors"), 65536)?)?;
+    let steps = layers(weights)?;
+    let mix = t.reshape(option_ok_or(map_get(weights, "mix"), "missing mix")?, [12, 4])?;
+    let image = t.avg_pool2d(masks.batch(71761, 128)?, 2, 2)?;
+    let x = await_rust(compute.upload_f32(session, patches(image)?))?;
+    let features = await_rust(compute.apply_f32(x, steps[0..6]))?;
+    if compute.shape(features) != [t.size(image), 12] || features.dispatches != 2 ||
+        features.downloaded_bytes != 0 { return err("unexpected feature pass"); }
+    let cpu = compute.info(session).backend == "cpu";
+    let up = if cpu { 0 } else { 4 * 12 * 2 };
+    let down = if cpu { 0 } else { 4 * (2 * t.size(image) + 1) };
+    let mut rows = list<t.Tensor>();
+    for start in [0, 2] {
+        let head = compute.matmul(t.slice(mix, 1, start, start + 2)?);
+        let row = await_rust(compute.apply_f32(features, [head]))?;
+        let out = await_rust(compute.download_f32(row))?;
+        if row.dispatches != 1 || row.uploaded_bytes != up || row.downloaded_bytes != 0 ||
+           out.downloaded_bytes != down { return err("unexpected head transfers"); }
+        push(rows, out.value);
+    }
+    let actual = recover(image, t.concat(rows, 1)?)?;
+    let expected = loupe.predict(loupe.network()?, weights, image)?;
+    if t.shape(actual) != t.shape(expected) { return err("wrong prediction size"); }
+    let reference = t.data(expected);
+    for i, value in t.data(actual) {
+        if math.abs64(value - reference[i]) > 2e-6f64 { return err(f"split prediction at {i}"); }
     }
     ok(())
 }
