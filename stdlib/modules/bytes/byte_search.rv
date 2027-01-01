@@ -110,6 +110,11 @@ pub async fn rv_utf8_prefix(Arc<[u8]> value) -> int {
     rustv::rv_utf8_prefix(value)
 }
 
+// Decode a checked half-open range with offsets relative to its first byte.
+pub async fn rv_utf8_range(Arc<[u8]> value, int start, int end) -> result<text, text> {
+    rustv::rv_utf8_range(value, start, end)
+}
+
 // Check every byte sequence for valid UTF-8.
 pub async fn rv_valid_utf8(Arc<[u8]> value) -> bool {
     rustv::rv_valid_utf8(value)

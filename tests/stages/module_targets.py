@@ -25,7 +25,7 @@ def command(driver, *args, success=True):
 PARTS = {
     "arduino": ("arduino_records", "arduino_blocks", "arduino_control", "arduino_avr", "arduino_pins"),
     "autodiff": ("autodiff_ops", "autodiff_recurrent", "autodiff_lora"),
-    "bytes": ("byte_search", "byte_runs", "byte_segments", "utf8_decode"),
+    "bytes": ("byte_search", "byte_runs", "byte_segments", "utf8_decode", "utf8_text"),
     "disk": ("disk_tables",),
     "encoding": ("utf8_decode", "utf8_text", "encoding_sync"),
     "error": ("error_context",),

@@ -108,7 +108,8 @@ fn test_fixture_contents() -> result<unit> {
         let binary = test.fixture_bytes("samples/binary")?;
         test.equal(bytes.len(binary),256);
         test.equal(byte_at(binary,n%256),n%256);
-        test.expect(is_err(test.fixture("samples/binary")), "invalid UTF-8 decoded");
+        test.equal(test.fixture("samples/binary"),
+                   err("expected a UTF-8 fixture: invalid utf-8 sequence of 1 bytes from index 128"));
         let illegal = f"samples/../{name}";
         test.equal(test.fixture(illegal),err("expected a relative path inside tests/fixtures"));
         test.equal(test.fixture_bytes("samples"),err("samples is not a file inside tests/fixtures"));

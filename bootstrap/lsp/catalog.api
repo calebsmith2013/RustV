@@ -260,6 +260,7 @@ args	bytes.strip_prefix	value	prefix
 args	bytes.strip_suffix	value	suffix
 args	bytes.utf8_lossy	value
 args	bytes.utf8_prefix	value
+args	bytes.utf8_range	value	start	end
 args	bytes.valid_utf8	value
 args	bytes.windows	data	width
 args	bytes.zeroed	size

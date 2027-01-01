@@ -43,11 +43,6 @@ mod host {
     pub(super) fn rv_read_file(PathBuf name) -> Result<Arc<[u8]>, String> {
         std::fs::read(name).map(Arc::from).map_err(|e| e.to_string())
     }
-
-    // Reject invalid UTF-8 before copying a text fixture.
-    pub(super) fn rv_as_text(Arc<[u8]> data) -> Result<String, String> {
-        std::str::from_utf8(&data).map(str::to_owned).map_err(|e| e.to_string())
-    }
 }
 
 // The enclosing test runner associates the panic with its original site.

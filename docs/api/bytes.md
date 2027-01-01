@@ -142,6 +142,37 @@ fn main() {
 Return the number of bytes before the first malformed or incomplete
 UTF-8 sequence. A fully valid input returns its length.
 
+## Read text inside a binary record
+
+A record can contain text between two bytes that are invalid UTF-8.
+The start offset includes the letter `A`. The end offset stops before
+the final `ff` byte.
+
+```rustv playground
+use std bytes;
+
+fn main() -> result<unit> {
+    let record = hex"ff41e282acff";
+    print(bytes.utf8_range(record, 1, 5)?);
+    if let err(issue) = bytes.utf8_range(record, 1, 4) {
+        print(issue);
+    }
+    ok(())
+}
+```
+
+```text
+A€
+incomplete utf-8 byte sequence from index 1
+```
+
+### `bytes.utf8_range`
+
+Decode `value[start..end]` directly. Both offsets count bytes. Empty
+ranges through the end of the buffer succeed. Reversed ranges and
+offsets beyond the buffer return `UTF-8 range out of bounds`. An invalid
+or incomplete sequence reports its byte offset from `start`.
+
 ## Split a binary record
 
 A short label and version surround a binary payload. Find the two markers,

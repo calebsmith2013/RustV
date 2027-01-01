@@ -227,12 +227,10 @@ fn write_record(mut _Encoder writer, option<bool> same, fn() -> list<text> names
     _send(writer, fields(), send)
 }
 
-// Convert the completed CSV byte stream to text or report invalid encoding.
-host fn encoded_text(bytes output) -> result<text>;
-
 // Encode typed rows with the default dialect and convert the result to text.
 fn encode(list<text> names, int count, fn(int) -> list<bytes> fields) -> result<text> {
-    encoded_text(encode_with(names, count, fields, dialect())?)
+    let data = encode_with(names, count, fields, dialect())?;
+    buf.utf8_range(data,0,buf.len(data))
 }
 
 // Fetch each record on demand. The declaration supplies the header even

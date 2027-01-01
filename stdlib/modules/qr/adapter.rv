@@ -25,13 +25,6 @@ mod host {
         Image::from_rgba(edge, edge, &rgba)
     }
 
-    // Return the decoded payload as text only if every UTF-8 sequence is valid.
-    pub(super) fn rv_as_text(Arc<[u8]> data) -> result<text, text> {
-        std::str::from_utf8(&data)
-            .map(str::to_owned)
-            .map_err(|e| e.to_string())
-    }
-
     // Check the source dimensions before sharing immutable RGB bytes with the scanner.
     pub(super) fn rv_rgb(Image source) -> result<(int, int, Arc<[u8]>), text> {
         let (width, height) = source.dimensions();

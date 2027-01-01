@@ -68,13 +68,6 @@ mod host {
     use std::sync::Arc;
     pub(super) use crate::unicode::shared::rv__tab_width as rv_cell_width;
 
-    // Check UTF-8 before handing encoded bytes to a text caller.
-    pub(super) fn rv_encoded_text(Arc<[u8]> output) -> result<text, text> {
-        std::str::from_utf8(&output)
-            .map(str::to_owned)
-            .map_err(|e| e.to_string())
-    }
-
     // Create the requested run of ASCII spaces for a column gap.
     pub(super) fn rv_spaces(int count) -> Arc<[u8]> {
         list![b' '; count as usize].into()

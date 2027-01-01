@@ -3,8 +3,6 @@ use std encoding;
 use std bytes;
 use std test;
 
-fn literal(bytes data) -> result<text> { encoding.text(data) }
-
 fn xml_events(bytes input, int width) -> result<list<(text,text)>> {
     let mut offset = 0;
     let mut reader = _reader(b"",false);
@@ -116,7 +114,9 @@ fn test_xml_delimiter_errors() -> result<unit> {
         let invalid = [hex"80",hex"eda080",hex"e08080",hex"f4908080",hex"ff"][n%5];
         for (left,right) in [(b"<",b"/>"),(b"<![CDATA[",b"]]>"),(b"&",b";"),(b"",b"")] {
             let data = bytes.join([left,invalid,right],b"");
-            test.expect(is_err(xml_events(data,width)),"malformed UTF-8 event");
+            test.equal(xml_events(data,width),err("invalid utf-8 sequence of 1 bytes from index 0"));
+            let part = bytes.join([left,hex"41c3a9f09f",right],b"");
+            test.equal(xml_events(part,width),err("incomplete utf-8 byte sequence from index 3"));
         }
         let corrupt = bytes.join([b"<a></",invalid,b">"],b"");
         test.equal(xml_events(corrupt,width),err("ill-formed document: expected `</a>`, but `</>` was found"));

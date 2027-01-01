@@ -368,6 +368,12 @@ require("./pearlight.cjs")(options => {
         ' print(int_text(bytes.utf8_prefix(field))); print(int_text(bytes.utf8_prefix(blank))); }');
     assert.equal(filled.stdout, "3\n5\n", filled.error || filled.stderr);
     assert.match(run("use std bytes; fn main() { bytes.zeroed(~0); }").error, /too large/);
+    const span = run('use std bytes; fn main() -> result<unit> {' +
+        ' let data = hex"ff41e282acff"; print(bytes.utf8_range(data,1,5)?);' +
+        ' if let err(issue) = bytes.utf8_range(data,1,4) { print(issue); }' +
+        ' if let err(issue) = bytes.utf8_range(data,0,~0) { print(issue); } ok(()) }');
+    assert.equal(span.stdout, "A€\nincomplete utf-8 byte sequence from index 1\nUTF-8 range out of bounds\n",
+        span.error || span.stderr);
     for (const [expression, expected] of [
         ['chunks(b"", 0)', /non-zero/],
         ['windows(b"abc", 0)', /non-zero/],

@@ -5,9 +5,6 @@ use host;
 use std bytes as buf;
 use std encoding;
 
-// Convert XML bytes to text and report invalid encoding.
-host fn literal(bytes data) -> result<text>;
-
 struct Item(text kind, text value);
 struct _Reader(bytes data, int at, bool initial, bool final, bool done,
                list<bytes> names, result<option<Item>> event);
@@ -159,14 +156,26 @@ fn _unclosed(_Token token) -> text {
     "syntax error: tag not closed: `>` not found before end of input"
 }
 
-// Decode token bytes into a typed XML item.
+// Decode the selected content directly from a source block. A token
+// spanning blocks uses the same offsets in the joined token buffer.
+fn _content(_Kind kind, bytes data, int start, int end) -> result<option<Item>> {
+    if kind == _Kind::Reference {
+        return ok(some(Item("reference",buf.utf8_range(data,start+1,end-1)?)));
+    }
+    if kind == _Kind::Cdata {
+        return ok(some(Item("cdata",buf.utf8_range(data,start+9,end-3)?)));
+    }
+    ok(some(Item("text",buf.utf8_range(data,start,end)?)))
+}
+
+// Tag names also serve as keys on the open element stack.
 fn _item(text kind, bytes value) -> result<option<Item>> {
-    ok(some(Item(kind, literal(value)?)))
+    ok(some(Item(kind,buf.utf8_range(value,0,buf.len(value))?)))
 }
 
 // Decode a diagnostic label with an empty fallback.
 fn _label(bytes value) -> text {
-    match literal(value) { ok(name) { return name; } err(_) { return ""; } }
+    match buf.utf8_range(value,0,buf.len(value)) { ok(name) { return name; } err(_) { return ""; } }
 }
 
 // Match an end tag to the expected opening tag.
@@ -251,6 +260,11 @@ fn _advance(mut _Reader reader, mut fn() -> result<bytes> fill, bool names_only)
                     !(names_only && (token.kind == _Kind::Plain || token.kind == _Kind::Reference ||
                                      token.kind == _Kind::Cdata)) {
                     if ended && list_len(pieces) == 0 {
+                        if token.kind == _Kind::Plain || token.kind == _Kind::Reference ||
+                           token.kind == _Kind::Cdata {
+                            reader.event = _content(token.kind,data,start,reader.at);
+                            return reader;
+                        }
                         raw = data[start..reader.at];
                     } else {
                         if start < reader.at { push(pieces, data[start..reader.at]); }
@@ -279,10 +293,9 @@ fn _advance(mut _Reader reader, mut fn() -> result<bytes> fill, bool names_only)
             return reader;
         }
         if names_only { continue; }
-        if token.kind == _Kind::Plain { reader.event = _item("text", raw); }
-        else if token.kind == _Kind::Reference { reader.event = _item("reference", raw[1..token.size - 1]); }
-        else if token.kind == _Kind::Cdata { reader.event = _item("cdata", raw[9..token.size - 3]); }
-        else { continue; }
+        if token.kind != _Kind::Plain && token.kind != _Kind::Reference &&
+           token.kind != _Kind::Cdata { continue; }
+        reader.event = _content(token.kind,raw,0,token.size);
         return reader;
     }
     reader

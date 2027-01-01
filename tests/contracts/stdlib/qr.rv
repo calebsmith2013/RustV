@@ -64,10 +64,9 @@ fn test_qr_symbols() -> result<unit> {
         test.equal(image_height(picture),image_width(picture));
         test.equal(qr.read_bytes(picture)?,[data]);
         test.equal(qr.level(symbol),["low","medium","quartile","high"][n%4]);
-        if let ok(message) = encoding.text(data) {
-            test.equal(qr.read(picture)?,[message]);
-        } else {
-            test.expect(is_err(qr.read(picture)), "invalid UTF-8 QR message");
+        match encoding.text(data) {
+            ok(message) { test.equal(qr.read(picture)?,[message]); }
+            err(issue) { test.equal(qr.read(picture),err(issue)); }
         }
         let margin = n%9;
         let edge = size+2*margin;

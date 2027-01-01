@@ -148,8 +148,6 @@ fn unicode(Code code, int margin, bool invert) -> result<text> {
 
 // Grid detection runs on the same worker as symbol and text decoding.
 host fn rgb(image source) -> result<(int, int, bytes)>;
-// Decode the QR payload as text through the host.
-host fn as_text(bytes data) -> result<text>;
 
 // Scan an image and return each decoded payload as raw bytes.
 fn read_bytes(image source) -> result<list<bytes>> {
@@ -168,7 +166,7 @@ fn read_bytes(image source) -> result<list<bytes>> {
 fn read(image source) -> result<list<text>> {
     let mut messages = list<text>();
     for data in read_bytes(source)? {
-        push(messages, as_text(data)?);
+        push(messages, buf.utf8_range(data,0,buf.len(data))?);
     }
     ok(messages)
 }

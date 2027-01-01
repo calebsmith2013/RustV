@@ -452,7 +452,7 @@ FRAGMENTS = {
                           ("fn _accept(", None)),
     "websocket_frame": (("use std bytes ", "fn inspect("), ("fn header(", "fn mask("),
                         ("struct Decoded(", None)),
-    "xml": (("use std bytes ", "host fn literal("), ("struct Item(", "fn elements(")),
+    "xml": (("use std bytes ", "fn elements("),),
     "zip_reader": (("use std bytes ", "host fn expand_file("), ("struct _Directory(", None)),
     "zip_writer": (("use std bytes ", "host fn compress_file("), ("struct ZipFile(", None)),
 }

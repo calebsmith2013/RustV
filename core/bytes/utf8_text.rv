@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Report the start of the invalid subsequence. A leading byte that
 // can never start a scalar is invalid even when it is the last byte.
-fn _utf8_text(bytes data, int start, int size) -> result<text> {
+fn _utf8_text(bytes data, int start, int size, int base) -> result<text> {
     let mut out = "";
     let mut i = start;
     while i < size {
@@ -13,9 +13,9 @@ fn _utf8_text(bytes data, int start, int size) -> result<text> {
             let (point, next) = _utf8_read(i,size,|at| byte_at(data,at));
             let some(scalar) = point else {
                 if next == size && first >= 0xc2 && first <= 0xf4 {
-                    return err("incomplete utf-8 byte sequence from index " + int_text(i));
+                    return err("incomplete utf-8 byte sequence from index " + int_text(i-base));
                 }
-                return err("invalid utf-8 sequence of " + int_text(next-i) + " bytes from index " + int_text(i));
+                return err("invalid utf-8 sequence of " + int_text(next-i) + " bytes from index " + int_text(i-base));
             };
             text_push_codepoint(out,scalar);
             i = next;

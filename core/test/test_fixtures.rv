@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
 // Work with native paths until reading so an ancestor can be non-Unicode.
 host fn normal(path name) -> bool;
 // Join a fixture name to a host root path.
@@ -11,8 +13,6 @@ host fn within(path root, path name) -> bool;
 host fn regular(path name) -> bool;
 // Read raw bytes from a fixture file.
 host fn read_file(path name) -> result<bytes>;
-// Convert fixture bytes to text with decoding errors reported.
-host fn as_text(bytes data) -> result<text>;
 
 // Attach fixture location information to a failed operation.
 fn _located<T>(text name, result<T> operation) -> result<T> {
@@ -39,7 +39,7 @@ fn fixture_bytes(text name) -> result<bytes> {
 // Read a UTF-8 text file under `tests/fixtures/`.
 fn fixture(text name) -> result<text> {
     let data = fixture_bytes(name)?;
-    match as_text(data) {
+    match buf.utf8_range(data,0,buf.len(data)) {
         ok(value) { ok(value) }
         err(message) { err("expected a UTF-8 fixture: " + message) }
     }

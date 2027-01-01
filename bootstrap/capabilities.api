@@ -260,6 +260,7 @@ call	bytes.strip_prefix	FPSWB	-
 call	bytes.strip_suffix	FPSWB	-
 call	bytes.utf8_lossy	FPSWB	-
 call	bytes.utf8_prefix	FPSWB	-
+call	bytes.utf8_range	FPSWB	-
 call	bytes.valid_utf8	FPSWB	-
 call	bytes.windows	FPSWB	-
 call	bytes.zeroed	FPSWB	-

@@ -247,6 +247,7 @@ bytes	strip_prefix	option<bytes>	bytes	bytes
 bytes	strip_suffix	option<bytes>	bytes	bytes
 bytes	utf8_lossy	text	bytes
 bytes	utf8_prefix	int	bytes
+bytes	utf8_range	result<text>	bytes	int	int
 bytes	valid_utf8	bool	bytes
 bytes	windows	bytes.Windows	bytes	int
 bytes	zeroed	bytes	int

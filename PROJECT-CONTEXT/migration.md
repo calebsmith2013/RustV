@@ -167,6 +167,17 @@ and through `std bytes` in `encoding_sync.rv`. Keep both covered when
 optimizing resolved calls. Check `make check-value-seeds` and run
 `python3 tools/contracts.py stdlib.adapters stdlib.encoding --stage 2`.
 
+`bytes.utf8_range` checks both unsigned offsets in `core/bytes/bytes.rv`
+before the seed or SDK converts either one to a storage index. The byte
+store returns the length of a valid prefix. `_utf8_text` reports errors
+relative to the span, including partial scalars at its end. Native
+`encoding.text`, QR, fixtures and CSV use this path. Embedded
+`encoding.text` keeps its short error. The XML reader can borrow a whole
+token from one block and decode only its contents, or join fragments
+when a token crosses a refill. Run `python3 tools/contracts.py stdlib.bytes stdlib.xml_input stdlib.qr stdlib.test --stage 2`
+and `python3 tests/stages/xml_stream.py`. Keep the two byte storage
+implementations in sync.
+
 ## Shared text input
 
 Archive names, CSV fields, JSON input, regular expressions, statistics

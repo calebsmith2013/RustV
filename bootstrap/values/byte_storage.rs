@@ -36,9 +36,9 @@ pub(super) fn rv_segment_width(width: u64) -> u64 {
     width
 }
 
-// Decode UTF-8 or report the length of the valid prefix in bytes.
-pub(super) fn rv_store_text(source: Arc<[u8]>) -> Result<String, u64> {
-    std::str::from_utf8(&source)
+// RustV checks the bounds against the allocation before either conversion to usize.
+pub(super) fn rv_store_text(source: Arc<[u8]>, start: u64, end: u64) -> Result<String, u64> {
+    std::str::from_utf8(&source[start as usize..end as usize])
         .map(str::to_owned)
         .map_err(|error| error.valid_up_to() as u64)
 }

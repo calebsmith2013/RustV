@@ -496,7 +496,7 @@ companion_sources! {
     ],
     "bytes" => [
         "core/bytes/byte_search.rv", "core/bytes/byte_runs.rv", "core/bytes/byte_segments.rv",
-        "core/bytes/utf8_decode.rv",
+        "core/bytes/utf8_decode.rv", "core/bytes/utf8_text.rv",
     ],
     "datagrid" => ["core/datagrid/datagrid_edits.rv"],
     "disk" => ["core/uefi/disk_tables.rv"],

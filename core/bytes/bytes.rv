@@ -5,6 +5,9 @@ use std math;
 // Read the length of the backing byte sequence.
 host fn length(bytes data) -> int;
 
+// Copy a checked byte span into text storage or return its valid prefix length.
+host fn store_text(bytes source, int start, int end) -> result<text,int>;
+
 // The host supplies a contiguous allocation and a bulk copy. The RustV
 // plan computes the exact size before filling it in source order.
 host fn allocate(int size) -> bytes;
@@ -105,6 +108,17 @@ fn _prefix(bytes value, bool plain) -> int {
 
 // Count complete UTF-8 bytes before the first malformed or incomplete sequence.
 fn utf8_prefix(bytes value) -> int { _prefix(value, false) }
+
+// Decode a half-open byte range without first copying it into a new buffer.
+// A decoding error reports the byte offset relative to the selected span.
+fn utf8_range(bytes value, int start, int end) -> result<text> {
+    if start > end || end > length(value) { return err("UTF-8 range out of bounds"); }
+    if start == end { return ok(""); }
+    match store_text(value,start,end) {
+        ok(decoded) { return ok(decoded); }
+        err(prefix) { _utf8_text(value,start+prefix,end,start) }
+    }
+}
 
 // Require valid UTF-8 and reject byte values 0 through 8, 14 through 31 and 127.
 fn plain_utf8(bytes value) -> bool { _prefix(value, true) == length(value) }

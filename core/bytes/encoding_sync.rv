@@ -12,7 +12,7 @@ fn bytes(text value) -> bytes {
 
 // Validate the entire byte span as UTF-8 and report a decoding error for malformed input.
 fn text(bytes value) -> result<text> {
-    match _utf8_text(value,0,buf.len(value)) {
+    match _utf8_text(value,0,buf.len(value),0) {
         ok(decoded) { ok(decoded) }
         err(_) { err("invalid UTF-8") }
     }
