@@ -107,3 +107,112 @@ fn test_project_binding_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_project_traversal() -> result<unit> {
+    trials(|n| {
+        let left = "first"+int_text(n);
+        let path = left+".common";
+        let mut visits = list<text>();
+        let mut reads = list<text>();
+        project_traverse([left,"second","file","alias"],|step| {
+            match step {
+                ProjectStep::Resolve(origin,key,first) {
+                    push(visits,first);
+                    let directory = key!="file" && key!="alias";
+                    let route = if key=="common" { path } else if !directory { "file" } else { first };
+                    // Even a directory ending in .rv takes the directory path.
+                    ok(ProjectReply::Target(route,directory,true))
+                }
+                ProjectStep::Read(origin,key,route,directory) {
+                    push(reads,route);
+                    let children = if key==left || key=="second" { ["common"] } else { list<text>() };
+                    ok(ProjectReply::Names(children))
+                }
+                ProjectStep::Describe(chain) { err("unexpected path request") }
+            }
+        })?;
+        test.equal(visits,[left,path,"second","second.common","file","alias"]);
+        test.equal(reads,[left,path,"second","file","file"]);
+        test.equal(project_traverse([],|step| err("unexpected request")),ok(()));
+        ok(())
+    })
+}
+
+fn test_project_traversal_errors() -> result<unit> {
+    trials(|n| {
+        let key = "dep"+int_text(n);
+        let mut paths = list<text>();
+        let result = project_traverse([key,"later"],|step| {
+            match step {
+                ProjectStep::Resolve(origin,name,first) {
+                    if name=="later" { return err("late resolution"); }
+                    ok(ProjectReply::Target(if name==key { key } else { "" },true,false))
+                }
+                ProjectStep::Read(origin,name,route,directory) { ok(ProjectReply::Names(["back"])) }
+                ProjectStep::Describe(chain) {
+                    paths=chain;
+                    ok(ProjectReply::Names(["app","lib","app"]))
+                }
+            }
+        });
+        test.equal(paths,["",key,""]);
+        test.equal(result,err("local dependency cycle: app -> lib -> app"));
+        test.equal(project_traverse([key],|step| ok(ProjectReply::Target(key,false,false))),
+            err("dependency "+key+" must point to a .rv file or project directory"));
+        test.equal(project_traverse([key],|step| err(key)),err(key));
+        test.equal(project_traverse([key],|step| {
+            if let ProjectStep::Read(origin,name,route,directory) = step { return err("read "+name); }
+            ok(ProjectReply::Target(key,true,false))
+        }),err("read "+key));
+        ok(())
+    })
+}
+
+fn test_project_traversal_limits() -> result<unit> {
+    trials(|n| {
+        let limit = "too many nested local dependencies";
+        let suffix = int_text(n);
+        let mut names = [for i in 0..255 { int_text(i)+"-"+suffix }];
+        push(names,"shared");
+        for full in [false,true] {
+            if full { push(names,"extra"); }
+            let mut opened = 0;
+            let result = project_traverse(names,|step| {
+                match step {
+                    ProjectStep::Resolve(origin,key,first) {
+                        let route = if key=="shared" { names[0] } else { first };
+                        ok(ProjectReply::Target(route,true,false))
+                    }
+                    ProjectStep::Read(origin,key,route,dir) { opened+=1; ok(ProjectReply::Names([])) }
+                    ProjectStep::Describe(chain) { err("unexpected cycle") }
+                }
+            });
+            test.equal(opened,255);
+            test.equal(result,if full { err(limit) } else { ok(()) });
+        }
+        for back in [false,true] {
+            let mut level = 1;
+            let result = project_traverse(["x"],|step| {
+                match step {
+                    ProjectStep::Resolve(origin,key,first) {
+                        let target = if back && level==64 { "" } else { first };
+                        ok(ProjectReply::Target(target,true,false))
+                    }
+                    ProjectStep::Read(origin,key,route,dir) {
+                        level+=1;
+                        if level>64 { return err("overflow"); }
+                        ok(ProjectReply::Names(["x"]))
+                    }
+                    ProjectStep::Describe(chain) {
+                        test.equal(list_len(chain),65);
+                        ok(ProjectReply::Names([suffix,"cycle",suffix]))
+                    }
+                }
+            });
+            test.equal(level,64);
+            let message = "local dependency cycle: "+suffix+" -> cycle -> "+suffix;
+            test.equal(result,err(if back { message } else { limit }));
+        }
+        ok(())
+    })
+}

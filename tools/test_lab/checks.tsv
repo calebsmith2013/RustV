@@ -2520,6 +2520,9 @@ Limits	compiler.project_lock	test_lock_read_limits	compiler.lock_contents compil
 Integrity	compiler.project_graph	test_project_routes	compiler.project_route compiler.project_bindings	Keep unambiguous local names short and qualify transitive aliases that point to different packages
 Input	compiler.project_graph	test_project_walk	compiler.project_source compiler.project_source_limit	Reject nonregular files and conflicting owners and count unique sources only once
 Limits	compiler.project_graph	test_project_visit_limits	compiler.project_visit compiler.project_source compiler.project_source_limit	Check depth, package and source limits, diagnose a cycle first and avoid unnecessary path rendering
+Integrity	compiler.project_graph	test_project_traversal	compiler.project_traverse	Visit a diamond once in dependency order and check every spelling of file aliases
+Input	compiler.project_graph	test_project_traversal_errors	compiler.project_traverse	Report the first failing edge, preserve directory cycle paths and propagate read errors
+Limits	compiler.project_graph	test_project_traversal_limits	compiler.project_traverse	Count the root in both limits, allow shared targets at capacity and prioritize cycles
 Limits	compiler.project_graph	test_project_binding_limits	compiler.project_bindings compiler.project_route	A final conflicting target qualifies earlier aliases without changing the root spelling or label order
 Limits	compiler.library_plan	test_library_version_limits	compiler.library_version	Test the 80-byte release string limit and reject leading zeros in every release component
 Limits	compiler.library_plan	test_library_names_and_lists	compiler.library_notice compiler.library_folder compiler._library_list compiler.library_manifest	Match notice stems and check exact directory padding, empty lists, field quoting and dependency order

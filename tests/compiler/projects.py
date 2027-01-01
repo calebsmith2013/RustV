@@ -63,6 +63,32 @@ with tempfile.TemporaryDirectory(prefix="RustV projects ") as tmp:
     run("check", root, error="cycle")
     chain = [root.resolve(), (work / "counter").resolve(), root.resolve()]
     run("sources", root, error="local dependency cycle: " + " -> ".join(map(str, chain)))
+
+    # Visit shared directories once, resolve aliases by first encounter and
+    # preserve the error order of the independent Rust seed.
+    graph = work / "project walk"
+    for directory in ["app", "left", "right", "shared.rv"]:
+        package = graph / directory
+        package.mkdir(parents=True)
+        (package / "lib.rv").write_text("// " + directory + "\n")
+    tree = graph / "app"
+    deps = tree / "RustV.toml"
+    deps.write_text('[dependencies]\nz = "../right"\na = "../left"\n')
+    for side in ["left", "right"]:
+        (graph / side / "RustV.toml").write_text('[dependencies]\nchild = "../shared.rv"\n')
+    listing = run("sources", tree).splitlines()[1:]
+    assert [Path(row.split(" ", 1)[1]).parent.name for row in listing] == [
+        "app", "left", "shared.rv", "right"
+    ], listing
+    assert [row.split()[0] for row in listing] == ["entry"] + ["dependency"] * 3
+    (graph / "shared.rv/RustV.toml").write_text('[dependencies]\nloop = "../left"\n')
+    deps.write_text('[dependencies]\nz = "missing"\na = "../left"\n')
+    chain = [tree, graph / "left", graph / "shared.rv", graph / "left"]
+    run("sources", tree, error="local dependency cycle: " + " -> ".join(str(p.resolve()) for p in chain))
+    (graph / "file.txt").write_text("\n")
+    deps.write_text('[dependencies]\na = "../file.txt"\n')
+    run("sources", tree, error="dependency a must point to a .rv file or project directory")
+
     for value, error in [
         ('name = "bad"', "duplicate"),
         ('entry = "../counter/lib.rv"', "relative"),

@@ -326,7 +326,9 @@ pub(super) struct Project {
 struct Graph {
     units: BTreeMap<PathBuf, Unit>,
     edges: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
+    #[cfg(not(rv_scanner))]
     active: Vec<PathBuf>,
+    #[cfg(not(rv_scanner))]
     seen: BTreeSet<PathBuf>,
     routes: BTreeMap<PathBuf, String>,
     packages: Packages,
@@ -415,28 +417,11 @@ impl Graph {
         Ok(())
     }
 
-    fn visit(&mut self, root: &Path, candidate: Option<&Path>) -> Result<(String, PathBuf, usize)> {
-        let id = canonical(root)?;
-        let active = self.active.contains(&id);
-        let cycle = || self.active.iter().chain(std::iter::once(&id))
-            .map(|p| p.display().to_string()).collect::<Vec<_>>();
-        #[cfg(rv_scanner)]
-        super::scanner::rv_project_visit(
-            active, self.active.len() as u64, self.seen.len() as u64,
-            || super::scanner::RvList::new(cycle()),
-        )?;
-        #[cfg(not(rv_scanner))]
-        {
-            if active {
-                return Err(format!("local dependency cycle: {}", cycle().join(" -> ")));
-            }
-            if self.active.len() >= 64 || self.seen.len() >= 256 {
-                return Err("too many nested local dependencies".into());
-            }
-        }
-        self.active.push(id.clone());
-        self.routes.entry(id.clone()).or_default();
-        self.seen.insert(id.clone());
+    // File identities and original spellings stay on the host. The
+    // package boundary follows its final owned file, before dependencies.
+    fn collect(&mut self, root: &Path, id: &Path, candidate: Option<&Path>)
+        -> Result<((String, PathBuf, usize), BTreeMap<String, PathBuf>)>
+    {
         let path = root.join(MANIFEST);
         let package = if candidate.is_some() || path.try_exists().map_err(|e| e.to_string())? {
             let info = read_manifest(candidate.unwrap_or(&path))?;
@@ -463,10 +448,10 @@ impl Graph {
             })?
         };
         let start = self.files.len();
-        self.add(entry.clone(), &id, &id)?;
+        self.add(entry.clone(), id, id)?;
         if package.explicit {
             for file in package.extra {
-                self.add(root.join(file), &id, &id)?;
+                self.add(root.join(file), id, id)?;
             }
         } else {
             // A directly declared single-file library can live beside
@@ -482,21 +467,97 @@ impl Graph {
             for file in siblings(entry.parent().unwrap_or(root))? {
                 if !test_file(&file) && (direct.is_empty() || !direct.contains(&canonical(&file)?))
                 {
-                    self.add(file, &id, &id)?;
+                    self.add(file, id, id)?;
                 }
             }
         }
         let owned = self.files.len();
         self.units.insert(
-            id.clone(),
+            id.to_owned(),
             Unit {
-                root: id.clone(),
+                root: id.to_owned(),
                 name: name.clone(),
                 files: self.files[start..].to_vec(),
                 resources: package.resources,
             },
         );
-        for (dep, relative) in package.dependencies {
+        Ok(((name, entry, owned), package.dependencies))
+    }
+
+    fn add_dependency(&mut self, path: PathBuf, target: &Path, name: String) -> Result<()> {
+        let parent = target.parent().ok_or("missing dependency directory")?;
+        self.units.entry(target.to_owned()).or_insert_with(|| Unit {
+            root: parent.to_owned(),
+            name,
+            files: vec![target.to_owned()],
+            resources: Resources::default(),
+        });
+        self.add(path, parent, target)
+    }
+
+    // The first route of a canonical target remains stable across aliases.
+    // Keep directory spellings separate so relative dependencies in linked
+    // projects are still resolved against the path the user selected.
+    #[cfg(rv_scanner)]
+    fn visit(&mut self, root: &Path, candidate: Option<&Path>) -> Result<(String, PathBuf, usize)> {
+        use super::scanner::{rv_project_traverse, rv_ProjectReply::*, rv_ProjectStep::*, RvList};
+
+        let id = canonical(root)?;
+        self.routes.insert(id.clone(), String::new());
+        let (main, deps) = self.collect(root, &id, candidate)?;
+        let keys = RvList::new(deps.keys().cloned().collect());
+        let mut directories = BTreeMap::from([(String::new(), (root.to_owned(), id, deps))]);
+        rv_project_traverse(keys, |step| match step {
+            v_Resolve(origin, key, first) => {
+                let (root, from, paths) = &directories[&origin];
+                let path = root.join(&paths[&key]);
+                let target = canonical(&path).map_err(|e| format!("local dependency {key}: {e}"))?;
+                let route = self.routes.entry(target.clone()).or_insert(first).clone();
+                let directory = target.is_dir();
+                let source = path.extension().is_some_and(|s| s == "rv");
+                self.edges.entry(from.clone()).or_default().insert(key.clone(), target);
+                self.packages.edges.entry(origin).or_default().insert(key, route.clone());
+                Ok(v_Target(route, directory, source))
+            }
+            v_Read(origin, key, route, directory) => {
+                let (root, from, paths) = &directories[&origin];
+                let path = root.join(&paths[&key]);
+                let target = self.edges[from][&key].clone();
+                if directory {
+                    let (_, deps) = self.collect(&path, &target, None)?;
+                    let names = RvList::new(deps.keys().cloned().collect());
+                    directories.insert(route, (path, target, deps));
+                    Ok(v_Names(names))
+                } else {
+                    self.add_dependency(path, &target, key)?;
+                    Ok(v_Names(RvList::new(Vec::new())))
+                }
+            }
+            v_Describe(routes) => Ok(v_Names(RvList::new(routes.into_vec().into_iter()
+                .map(|route| directories[&route].1.display().to_string()).collect()))),
+        })?;
+        Ok(main)
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn visit(&mut self, root: &Path, candidate: Option<&Path>) -> Result<(String, PathBuf, usize)> {
+        let id = canonical(root)?;
+        let active = self.active.contains(&id);
+        let cycle = || self.active.iter().chain(std::iter::once(&id))
+            .map(|p| p.display().to_string()).collect::<Vec<_>>();
+        {
+            if active {
+                return Err(format!("local dependency cycle: {}", cycle().join(" -> ")));
+            }
+            if self.active.len() >= 64 || self.seen.len() >= 256 {
+                return Err("too many nested local dependencies".into());
+            }
+        }
+        self.active.push(id.clone());
+        self.routes.entry(id.clone()).or_default();
+        self.seen.insert(id.clone());
+        let (main, deps) = self.collect(root, &id, candidate)?;
+        for (dep, relative) in deps {
             let path = root.join(&relative);
             let target = canonical(&path).map_err(|e| format!("local dependency {dep}: {e}"))?;
             self.edges
@@ -505,9 +566,6 @@ impl Graph {
                 .insert(dep.clone(), target.clone());
             let origin = self.routes[&id].clone();
             let route = self.routes.entry(target.clone()).or_insert_with(|| {
-                #[cfg(rv_scanner)]
-                { super::scanner::rv_project_route(origin.clone(), dep.clone()) }
-                #[cfg(not(rv_scanner))]
                 if origin.is_empty() {
                     dep.clone()
                 } else {
@@ -524,17 +582,7 @@ impl Graph {
                     self.visit(&path, None)?;
                 }
             } else if path.extension().is_some_and(|s| s == "rv") {
-                self.units.entry(target.clone()).or_insert_with(|| Unit {
-                    root: target.parent().unwrap().to_owned(),
-                    name: dep.clone(),
-                    files: vec![target.clone()],
-                    resources: Resources::default(),
-                });
-                self.add(
-                    path,
-                    target.parent().ok_or("missing dependency directory")?,
-                    &target,
-                )?;
+                self.add_dependency(path, &target, dep)?;
             } else {
                 return Err(format!(
                     "dependency {dep} must point to a .rv file or project directory"
@@ -542,7 +590,7 @@ impl Graph {
             }
         }
         self.active.pop();
-        Ok((name, entry, owned))
+        Ok(main)
     }
 }
 

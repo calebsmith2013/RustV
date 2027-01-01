@@ -58,3 +58,59 @@ fn project_source_limit(int count, bool testing) -> result<unit> {
     let suffix = if testing { " including tests" } else { "" };
     err("a project supports up to 1024 sources"+suffix)
 }
+
+// A route names one canonical target. The driver retains native path
+// spellings and sorted manifest keys. Resolve each edge just before use
+// so an invalid later sibling cannot mask an earlier subtree error.
+enum ProjectStep {
+    Resolve(text,text,text),
+    Read(text,text,text,bool),
+    Describe(list<text>)
+}
+enum ProjectReply { Target(text,bool,bool), Names(list<text>) }
+
+// Walk directories in manifest order with an explicit stack. A diamond
+// reuses the first route, but only an edge to an active directory cycles.
+// Every file spelling still needs its own regular-file and owner checks.
+fn project_traverse(list<text> roots, mut fn(ProjectStep) -> result<ProjectReply> visit) -> result<unit> {
+    let mut seen = set<text>();
+    let mut active = set<text>();
+    set_insert(seen,"");
+    set_insert(active,"");
+    let mut frames = [("",roots,0)];
+    while let some((origin,keys,at)) = list_pop(frames) {
+        if at==list_len(keys) {
+            set_remove(active,origin);
+            continue;
+        }
+        let key = keys[at];
+        push(frames,(origin,keys,at+1));
+        let edge = visit(ProjectStep::Resolve(origin,key,project_route(origin,key)))?;
+        let ProjectReply::Target(route,directory,source) = edge else {
+            return err("expected a local dependency target");
+        };
+        if directory {
+            let cycle = set_contains(active,route);
+            if !cycle && set_contains(seen,route) { continue; }
+            let mut paths = list<text>();
+            if cycle {
+                let mut chain = list<text>();
+                for (parent,siblings,index) in frames { push(chain,parent); }
+                push(chain,route);
+                let ProjectReply::Names(labels) = visit(ProjectStep::Describe(chain))? else {
+                    return err("expected dependency cycle paths");
+                };
+                paths=labels;
+            }
+            project_visit(cycle,list_len(frames),set_len(seen),|| paths)?;
+            set_insert(seen,route);
+            set_insert(active,route);
+        } else if !source {
+            return err("dependency "+key+" must point to a .rv file or project directory");
+        }
+        let reply = visit(ProjectStep::Read(origin,key,route,directory))?;
+        let ProjectReply::Names(children) = reply else { return err("expected local dependency names"); };
+        if directory { push(frames,(route,children,0)); }
+    }
+    ok(())
+}
