@@ -212,7 +212,8 @@ for inputs in inputs_by_suite.values():
 for suite_name, required in {
     "stdlib.math_f32": {"core/math/angles.rv", "core/math/elementary.rv"},
     "stdlib.compression": {"core/compression/compression.rv", "stdlib/modules/compression/adapter.rv",
-                           "stdlib/modules/compression/gzip_memory.rv"},
+                           "stdlib/modules/compression/gzip_memory.rv", "core/compression/codec_buffers.rv"},
+    "stdlib.codec_buffers": {"core/compression/codec_buffers.rv"},
     "compiler.operations": {"compiler/operations.rv"},
     "compiler.native_builder": {"tools/native/calls.rv", "tools/native/headers.rv",
                                 "tools/native/lower.rv", "tools/native/tokens.rv"},
@@ -542,6 +543,7 @@ assert {"identifier_ranges.rs", "unicode-ident.rs"} <= contract_coverage.STANDAL
 assert outputs["async_entry.rs"] == ["core/runtime/async_entry.rv"]
 assert outputs["tokio-macros.rs"] == ["stdlib/async_macros/lib.rv"]
 assert {"async_entry.rs", "tokio-macros.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert outputs["codec_buffers.rs"] == ["core/compression/codec_buffers.rv"]
 assert outputs["buffer_window.rs"] == ["core/bytes/buffer_window.rv"]
 assert outputs["pkg_bytes.rs"] == ["stdlib/async_bytes/lib.rv"]
 assert {"buffer_window.rs", "pkg_bytes.rs"} <= contract_coverage.STANDALONE_OUTPUTS

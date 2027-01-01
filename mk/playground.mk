@@ -48,7 +48,7 @@ WEB_SDK_SOURCES += build/host_digest_stream.rs build/host_sha256_stream.rs
 WEB_SDK_SOURCES += build/runtime_callbacks.rs build/host_error.rs build/error_host.rs build/error_context.rs build/error.rs
 WEB_SDK_SOURCES += build/host_math_values.rs build/bounds_host.rs build/math.rs
 WEB_SDK_SOURCES += build/tracing.rs
-WEB_SDK_SOURCES += build/compression_api.rs build/compression_host.rs build/gzip_memory.rs \
+WEB_SDK_SOURCES += build/codec_buffers.rs build/compression_api.rs build/compression_host.rs build/gzip_memory.rs \
     build/compression.rs build/snappy.rs build/zstandard.rs
 WEB_SDK_SOURCES += build/csv_format_host.rs build/json_source_host.rs build/record_nodes_host.rs \
     build/toml_values.rs build/json_model.rs build/playground_json.rs

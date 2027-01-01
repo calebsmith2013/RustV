@@ -40,22 +40,18 @@ mod host {
     // Size inspection has no side effects and does not visit payload bytes.
     pub(super) async fn rv_raw_size(Arc<[u8]> data) -> result<int, text> {
         let header = raw::rv_snappy_size(&data);
-        if !header.p_valid { return err("invalid Snappy length prefix".into()); }
-        ok(header.p_size)
+        gzip::plan::rv__snappy_length(header.p_valid, header.p_size)
     }
 
-    // No Snappy tag produces more than 64 bytes. Reject impossible lengths
-    // before reserving memory even if the caller supplied a large limit.
+    // Supply a destination only after RustV accepts the prefix and byte budget.
     fn read_raw(&[u8] data, int limit) -> result<list<u8>, text> {
         let header = raw::rv_snappy_size(data);
-        if !header.p_valid || header.p_size > (len(data) as int - header.p_prefix) * 64 {
-            return err("invalid Snappy block length".into());
-        }
-        if header.p_size > limit { return err("Snappy output exceeds the byte limit".into()); }
-        let mut output = buffer(header.p_size)?;
-        if raw::rv_snappy_unpack(data, &mut output) != header.p_size + 1 {
-            return err("invalid Snappy block".into());
-        }
+        let mut output = Vec::new();
+        gzip::plan::rv__snappy_output(len(data) as int, header.p_valid, header.p_prefix,
+                                    header.p_size, limit, |size| {
+            output = buffer(size)?;
+            ok(raw::rv_snappy_unpack(data, &mut output))
+        })?;
         ok(output)
     }
 
@@ -75,28 +71,20 @@ mod host {
     // A missing size and an explicit zero are distinct frame headers.
     pub(super) async fn rv_frame_size(Arc<[u8]> data) -> result<option<int>, text> {
         let header = frame::rv_zstd_content_size(&data);
-        if !header.p_valid { return err("invalid Zstandard frame header".into()); }
-        ok(header.p_known.then_some(header.p_size))
+        gzip::plan::rv__zstd_length(header.p_valid, header.p_known, header.p_size)
     }
 
-    // Grow from decoded blocks only. A declared length cannot request an
-    // allocation. Retry from the first frame so each history is independent.
+    // Reuse both fixed workspaces on each pass through the frame sequence.
     fn read_frames(&[u8] data, int limit) -> result<list<u8>, text> {
         let mut work = buffer(frame::rv_zstd_decode_space())?;
         let mut block = buffer(frame::rv_zstd_block_size())?;
-        let mut capacity = limit.min(65536);
-        loop {
-            let mut output = buffer(capacity)?;
-            let count = frame::rv_zstd_unpack_bounded(data, &mut output, &mut work, &mut block);
-            if count == 0 { return err("invalid Zstandard stream".into()); }
-            let needed = count - 1;
-            if needed > limit { return err("Zstandard output exceeds the byte limit".into()); }
-            if needed <= capacity {
-                output.truncate(needed as usize);
-                return ok(output);
-            }
-            capacity = limit.min(needed.max(2 * capacity));
-        }
+        let mut output = Vec::new();
+        let written = gzip::plan::rv__zstd_output(limit, |capacity| {
+            gzip::reset(&mut output, capacity)?;
+            ok(frame::rv_zstd_unpack_bounded(data, &mut output, &mut work, &mut block))
+        })?;
+        output.truncate(written as usize);
+        ok(output)
     }
 
     // Share the validated API's codec constants and freeze the finished bytes.

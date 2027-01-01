@@ -4,12 +4,25 @@ use rust native;
 // output length crosses the boundary. An untrusted trailer cannot allocate.
 include!(concat!(env!("RUSTV_CORE_DIR"), "/compression.rs"));
 
-// Reserve a fallible, initialized destination for one bounded operation.
-pub(crate) fn buffer(int bytes) -> result<list<u8>, text> {
+mod limits {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/codec_buffers.rs"));
+}
+pub(super) use limits::rustv as plan;
+
+// Reuse the allocation on a counting retry. Clear stale data even if the
+// old capacity is large enough for the new destination.
+pub(super) fn reset(&mut list<u8> output, int bytes) -> result<(), text> {
     let size = usize::try_from(bytes).map_err(|_| "compression buffer too large")?;
-    let mut output = Vec::new();
+    output.clear();
     output.try_reserve_exact(size).map_err(|e| e.to_string())?;
     output.resize(size, 0);
+    ok(())
+}
+
+// Reserve a fallible, initialized destination for one bounded operation.
+pub(crate) fn buffer(int bytes) -> result<list<u8>, text> {
+    let mut output = Vec::new();
+    reset(&mut output, bytes)?;
     ok(output)
 }
 
@@ -57,26 +70,12 @@ pub(crate) fn expand(
     impl Fn(&mut [u8], &mut [u8]) -> rustv::rv_InflateResult read,
 ) -> result<list<u8>, text> {
     let mut table = buffer(rustv::rv_inflate_workspace())?;
-    // For short messages the initial buffer often suffices. On overflow
-    // the reader keeps checking lengths and counts the exact space needed.
-    let mut output = buffer(limit.min((len(input) as int).saturating_mul(3)).min(65536))?;
-    loop {
-        let result = read(&mut output, &mut table);
-        match result.p_status {
-            0 if result.p_end != len(input) as int => return err("trailing DEFLATE data".into()),
-            0 if result.p_written > len(output) as int => {
-                output = buffer(result.p_written)?;
-            }
-            0 => {
-                output.truncate(result.p_written as usize);
-                return ok(output);
-            }
-            2 => return err(too_large.into()),
-            3 => return err("invalid gzip header".into()),
-            4 => return err("corrupt gzip stream does not have a matching checksum".into()),
-            5 => return err("unexpected end of file".into()),
-            6 => return err("gzip header field too long".into()),
-            _ => return err("corrupt deflate stream".into()),
-        }
-    }
+    let mut output = Vec::new();
+    let written = plan::rv__inflate_output(len(input) as int, limit, too_large.into(), |capacity| {
+        reset(&mut output, capacity)?;
+        let step = read(&mut output,&mut table);
+        ok((step.p_status,step.p_end,step.p_written))
+    })?;
+    output.truncate(written as usize);
+    ok(output)
 }

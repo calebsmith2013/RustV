@@ -344,6 +344,7 @@ COMPANIONS = {
     "stdlib.glb": ("glb_file", "glb_mesh", "glb_vertex"),
     "stdlib.ready_tasks": ("ready_tasks",),
     "stdlib.task_snapshot": ("task_snapshot",),
+    "stdlib.codec_buffers": ("codec_buffers",),
     "stdlib.timer_queue": ("timer_queue",),
     "stdlib.task_policy": ("task", "task_state", "task_schedule", "task_queue", "blocking_jobs", "child_jobs"),
     "stdlib.url_policy": (
@@ -694,6 +695,7 @@ def suite_sources(root, name, calls, owners):
     if name == "stdlib.net_tls":
         paths.add("tests/contracts/tls_peer.rv")
     if name == "stdlib.compression":
+        paths.add("core/compression/codec_buffers.rv")
         paths.update(("stdlib/modules/compression/adapter.rv", "stdlib/modules/compression/gzip_memory.rv"))
     if name == "stdlib.cert_policy":
         paths.update(("core/net/distrusted_spki.bin", "tests/contracts/stdlib/certs/peer.der",

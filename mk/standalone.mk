@@ -69,7 +69,7 @@ STANDALONE_GENERATED += io io_read io_write io_frame io_input_blocks io_output_b
     terminal terminal_session terminal_unix terminal_windows socket_ready unix_host unix_process unix_poll windows_private windows_security pipe_jobs storage_host \
     csv_file csv_index csv_stream_host json json_scan json_records json_source_host json_stream_host \
     $(addprefix json_,$(JSON_BINDINGS)) json_pages_host json_snapshot json_snapshot_host record_nodes_host toml toml_values \
-    compression compression_api compression_host gzip_memory snappy zstandard zstd zstd_stream zstd_bulk zstd_blocks block_io
+    compression codec_buffers compression_api compression_host gzip_memory snappy zstandard zstd zstd_stream zstd_bulk zstd_blocks block_io
 STANDALONE_GENERATED += archive archive_host cli windows_arguments docopt docopt_host dotenv process regex regex_template \
     tree_walk fs file_time directory_batch fs_paths fs_read fs_lexical fs_stream watch_snapshot watch_queue watch_windows inotify fsevents \
     qr qr_host raster raster_host raster_filters service streams system wav wav_host sdl_api \
@@ -100,7 +100,7 @@ $(STANDALONE)/packages/libclock_metrics.rlib: build/clock_state.rs
 $(STANDALONE)/packages/libdirectory_reader.rlib: build/directory_batch.rs build/entry_stamp.rs build/read_prefix.rs
 $(STANDALONE)/packages/libdirectory_tree.rlib: build/host_tree_walk.rs build/tree_walk.rs
 $(STANDALONE)/packages/libfile_metadata.rlib: build/entry_stamp.rs build/file_time.rs
-$(STANDALONE)/packages/libgzip.rlib: build/gzip_memory.rs build/compression.rs
+$(STANDALONE)/packages/libgzip.rlib: build/gzip_memory.rs build/codec_buffers.rs build/compression.rs
 $(STANDALONE)/packages/libhost_metrics.rlib: build/host_counters.rs build/sample_text.rs build/read_prefix.rs \
     build/host_metrics_linux.rs build/host_metrics_macos.rs build/host_metrics_observed.rs \
     build/host_metrics_unsupported.rs build/host_metrics_windows.rs
