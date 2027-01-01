@@ -1128,6 +1128,18 @@ fn test_tensor_f32_activations() -> result<unit> {
     test.expect(math.abs(cancellation[1]/1.0e38+1.0)<0.000001,"right spline cancellation");
     test.expect(is_err(t.channel_spline_f32([-3.0e38,3.0e38],[2.0;3],1.0)),
         "overflowing spline result");
+    let (large_dx,_) = t.channel_spline_backward_f32([-0.5,0.5,0.125],[3.0e38;3],2.0,[0.25;3])?;
+    for v in large_dx {
+        test.expect(math.abs(v/1.5e38-1.0)<0.000001,"large spline input gradient");
+    }
+    test.expect(is_err(t.channel_spline_backward_f32([-0.5],[3.0e38;3],2.0,[1.0])),
+        "overflowing spline input gradient");
+    let (scaled_dx,scaled_dw) = t.channel_spline_backward_f32([3.0e38],[0.5;3],2.0,[0.25])?;
+    test.equal(scaled_dx,[0.25]);
+    test.expect(math.abs(scaled_dw[2]/1.5e38-1.0)<0.000001,"large scaled slope gradient");
+    let (negative_dx,negative_dw) = t.channel_spline_backward_f32([-3.0e38],[0.5;3],2.0,[0.25])?;
+    test.equal(negative_dx,[0.25]);
+    test.expect(math.abs(negative_dw[0]/1.5e38+1.0)<0.000001,"negative scaled slope gradient");
     let (dx,dw) = t.channel_spline_backward_f32(samples,slopes,0.5,[1.0;8])?;
     test.equal(dx,[0.5,1.0,0.5,1.0,0.5,1.0,0.5,1.0]);
     for i in 0..6 {

@@ -652,33 +652,41 @@ fn channel_spline_backward_f32(list<f32> samples, list<f32> slopes, f32 scale,
     mut list<f32> upstream) -> result<(list<f32>,list<f32>)> {
     let n = _spline_shape(list_len(samples),slopes,scale)?;
     if list_len(upstream)!=list_len(samples) { return err("spline gradient length mismatch"); }
-    let mut weights = [0.0;3*n];
+    let mut weights = [0.0f64;3*n];
     for i in 0..list_len(samples) {
-        let x = samples[i]*scale;
+        let wx = math.widen(samples[i])*math.widen(scale);
         let c = i%n;
         let g = upstream[i];
-        if x<=-1.0 {
-            upstream[i] *= slopes[c]*scale;
-            weights[c] += g*(x+7.0/12.0);
-            weights[n+c] -= g*(2.0/3.0);
-            weights[2*n+c] += g/12.0;
-        } else if x>=1.0 {
-            upstream[i] *= slopes[2*n+c]*scale;
-            weights[c] -= g/12.0;
-            weights[n+c] += g*(2.0/3.0);
-            weights[2*n+c] += g*(x-7.0/12.0);
+        let wg = math.widen(g);
+        if wx<=-1.0f64 {
+            upstream[i] = math.narrow(wg*math.widen(slopes[c])*math.widen(scale));
+            weights[c] += wg*(wx+7.0f64/12.0f64);
+            weights[n+c] -= wg*(2.0f64/3.0f64);
+            weights[2*n+c] += wg/12.0f64;
+        } else if wx>=1.0f64 {
+            upstream[i] = math.narrow(wg*math.widen(slopes[2*n+c])*math.widen(scale));
+            weights[c] -= wg/12.0f64;
+            weights[n+c] += wg*(2.0f64/3.0f64);
+            weights[2*n+c] += wg*(wx-7.0f64/12.0f64);
         } else {
-            let x2 = x*x;
-            upstream[i] *= (slopes[n+c]*(1.0-x2)+
-                x*(slopes[c]*(0.5*x-0.5)+slopes[2*n+c]*(0.5*x+0.5)))*scale;
-            weights[c] += g*((x/6.0-0.25)*x2);
-            weights[n+c] += g*(x-x*x2/3.0);
-            weights[2*n+c] += g*((x/6.0+0.25)*x2);
+            let x2 = wx*wx;
+            let derivative = math.widen(slopes[n+c])*(1.0f64-x2)+
+                wx*(math.widen(slopes[c])*(0.5f64*wx-0.5f64)+
+                    math.widen(slopes[2*n+c])*(0.5f64*wx+0.5f64));
+            upstream[i] = math.narrow(wg*derivative*math.widen(scale));
+            weights[c] += wg*((wx/6.0f64-0.25f64)*x2);
+            weights[n+c] += wg*(wx-wx*x2/3.0f64);
+            weights[2*n+c] += wg*((wx/6.0f64+0.25f64)*x2);
         }
         if !math.finite(upstream[i]) { return err("nonfinite spline derivative"); }
     }
-    for g in weights { if !math.finite(g) { return err("nonfinite slope derivative"); } }
-    ok((upstream,weights))
+    let mut result = list<f32>();
+    for g in weights {
+        let value = math.narrow(g);
+        if !math.finite(value) { return err("nonfinite slope derivative"); }
+        push(result,value);
+    }
+    ok((upstream,result))
 }
 
 // Multiply negative samples by a fixed slope. Use zero for ordinary ReLU.

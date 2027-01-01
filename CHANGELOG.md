@@ -576,7 +576,7 @@
 - Methods that share a parameter list and return type keep their arguments when the compiler reuses the signature. This also fixes rename verification for unrelated methods with matching signatures.
 - Checks, builds and watches diagnose an incremental cache path that the native compiler cannot read as UTF-8. This prevents a backend panic on Unix. Choose a UTF-8 path for the cache.
 - The native compiler accepts worker callbacks with more nested timeouts and cancellation waits. The backend previously reported an `E0275` overflow when checking whether the callback could run on another thread.
-- F32 channel splines evaluate tail and interior polynomials in F64, preserving large finite inputs and interior slopes without F32 intermediate overflow.
+- F32 channel splines evaluate forward polynomials and gradients in F64, preserving finite results without F32 intermediate overflow.
 - XZ readers accept a state-preserving compressed chunk after a `0x02` stored chunk while still rejecting missing dictionary, state or property resets.
 - Nested deadlines and cancellation waits use less stack space. The compiler forwards simple nested waits without an extra async frame. Debug builds box the callback state for each wait. RustV keeps cancellation first and still polls the job once at a zero timeout.
 - A child that panics during both polling and cleanup now reports the original failure to its parent. On builds with panic unwinding, standalone and shared workers release the future and any discarded output separately before waking the parent.
