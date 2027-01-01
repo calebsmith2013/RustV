@@ -13,7 +13,7 @@ use {super::{parser, spelling}, std::collections::BTreeSet};
 #[path = "constant_bridge.rs"]
 mod bridge;
 #[cfg(rv_scanner)]
-pub(super) use bridge::{array_length, fold, fold_arrays, scalar};
+pub(super) use bridge::{apply_layouts, array_length, fold, fold_arrays, scalar, with_files};
 #[cfg(rv_scanner)]
 pub(super) use super::scanner::rv_Constant as Value;
 #[cfg(not(rv_scanner))]

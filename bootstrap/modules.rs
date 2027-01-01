@@ -63,43 +63,13 @@ pub(super) fn bind(
     }) {
         return Ok(String::new());
     }
-    let inputs = scanner::RvList::new(
-        files.iter_mut().map(|f| scanner::RvList::new(std::mem::take(&mut f.words))).collect(),
-    );
-    let result = scanner::rv_module_bind(
-        inputs.clone(),
+    let plan = super::constants::with_files(files, |inputs| scanner::rv_module_bind(
+        inputs,
         scanner::RvList::new(interfaces.iter().map(|name| name.to_string()).collect()),
         |file, name| scope.namespace(owners[file as usize], &name),
         |file, key, name| scope.resolve(packages, owners[file as usize], key.as_deref(), &name),
-    );
-    for (file, input) in files.iter_mut().zip(inputs.into_vec()) {
-        file.words = input.into_vec();
-    }
-    let plan = result.map_err(|(file, index, message)| (file as usize, index as usize, message))?;
-    for (file, edits) in files.iter_mut().zip(plan.p_edits.into_vec()) {
-        let edits = edits.into_vec();
-        if edits.is_empty() {
-            continue;
-        }
-        let mut words = std::mem::take(&mut file.words).into_iter();
-        let mut starts = std::mem::take(&mut file.starts).into_iter();
-        let mut cursor = 0;
-        for edit in edits {
-            let keep = edit.p_first as usize - cursor;
-            file.words.extend(words.by_ref().take(keep));
-            file.starts.extend(starts.by_ref().take(keep));
-            let skip = (edit.p_last - edit.p_first) as usize;
-            words.nth(skip);
-            let offset = starts.nth(skip).expect("module edit inside source");
-            for word in edit.p_words.into_vec() {
-                file.words.push(word);
-                file.starts.push(offset);
-            }
-            cursor = edit.p_last as usize + 1;
-        }
-        file.words.extend(words);
-        file.starts.extend(starts);
-    }
+    )).map_err(|(file, index, message)| (file as usize, index as usize, message))?;
+    super::constants::apply_layouts(files, plan.p_edits);
     Ok(plan.p_imports)
 }
 

@@ -612,6 +612,7 @@ Limits	compiler.constructors	test_compiler_closest_spelling	compiler.spelling_hi
 Integrity	compiler.module_binding	test_module_headers	compiler.module_header compiler.module_standard	Match module aliases, namespace, body offset and omitted tokens to the parsed header
 Input	compiler.module_binding	test_module_header_errors	compiler.module_bind	Check the file, token and diagnostic when a module header fails to bind
 Integrity	compiler.module_binding	test_module_declarations	compiler.module_bind compiler.module_collect compiler.module_labels	Match declared names, labels and visibility and leave unmatched delimiters for the parser
+Integrity	compiler.module_binding	test_module_layouts	compiler.module_bind compiler.module_symbol	Keep shorthand locations and distinguish an untouched file from one containing only a module header.
 Integrity	compiler.module_binding	test_module_binding	compiler.module_bind compiler.module_symbol	Match the expanded tokens and ensure generated name edits preserve the surrounding code
 Input	compiler.module_binding	test_module_visibility	compiler.module_bind compiler.module_edits compiler.module_symbol compiler.spelling_unknown compiler.spelling_width	Keep private names in scope and withhold suggestions for ambiguous or non-ASCII spellings
 Integrity	compiler.module_binding	test_module_interfaces	compiler.module_bind compiler.module_standard compiler.module_symbol	Preserve standard module aliases and point a missing member diagnostic at its use

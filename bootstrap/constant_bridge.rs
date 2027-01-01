@@ -26,7 +26,7 @@ impl Value {
     }
 }
 
-fn with_files<T>(sources: &mut [Source], read: impl FnOnce(RvList<RvList<String>>) -> T) -> T {
+pub(in super::super) fn with_files<T>(sources: &mut [Source], read: impl FnOnce(RvList<RvList<String>>) -> T) -> T {
     let files = RvList::from_vec(
         sources
             .iter_mut()
@@ -65,7 +65,7 @@ impl Source {
     }
 }
 
-fn apply(sources: &mut [Source], plans: RvList<RvList<rv_SourcePart>>) {
+pub(in super::super) fn apply_layouts(sources: &mut [Source], plans: RvList<RvList<rv_SourcePart>>) {
     for (source, parts) in sources.iter_mut().zip(plans.into_vec()) {
         source.apply_layout(parts);
     }
@@ -74,7 +74,7 @@ fn apply(sources: &mut [Source], plans: RvList<RvList<rv_SourcePart>>) {
 pub(in super::super) fn fold(sources: &mut [Source]) -> Checked<Values> {
     let (values, plan) = with_files(sources, rv_constant_layout)
         .map_err(|(file, at, issue)| (file as usize, at as usize, issue))?;
-    apply(sources, plan);
+    apply_layouts(sources, plan);
     Ok(values.into_map())
 }
 
@@ -95,6 +95,6 @@ pub(in super::super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
     let plan = with_files(sources, |files| {
         rv_length_plan(files, |name| values.get(&name).cloned())
     }).map_err(|(file, at, issue)| (file as usize, at as usize, issue))?;
-    apply(sources, plan);
+    apply_layouts(sources, plan);
     Ok(values)
 }
