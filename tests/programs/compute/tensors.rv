@@ -107,18 +107,44 @@ fn invalid(compute.Session session) -> result<unit> {
     }
     let high = tensor.filled([1, 1], 1e20f64)?;
     let too_big = tensor.filled([1, 1], 1e40f64)?;
-    if is_ok(await_rust(compute.matmul_f32(session, too_big, unit_matrix))) ||
-       is_ok(await_rust(compute.matmul_f32(session, unit_matrix, too_big))) ||
-       is_ok(await_rust(compute.matmul_f32(session, high, high))) {
-        return err("nonfinite f32 accepted");
+    let first = await_rust(compute.matmul_f32(session, unit_matrix, unit_matrix))?;
+    close(first.value, unit_matrix)?;
+    let err(input_error) = await_rust(compute.matmul_f32(session, too_big, unit_matrix)) else {
+        return err("nonfinite input accepted");
+    };
+    if input_error != "compute input outside the finite f32 range" { return err(input_error); }
+    let after_input = await_rust(compute.matmul_f32(session, unit_matrix, unit_matrix))?;
+    if !after_input.reused_weights { return err("bad input evicted valid weights"); }
+    let err(weight_error) = await_rust(compute.matmul_f32(session, unit_matrix, too_big)) else {
+        return err("nonfinite weight accepted");
+    };
+    if weight_error != input_error { return err(weight_error); }
+    let after_weight = await_rust(compute.matmul_f32(session, unit_matrix, unit_matrix))?;
+    if after_weight.reused_weights { return err("partly packed weights kept"); }
+    let err(output_error) = await_rust(compute.matmul_f32(session, high, high)) else {
+        return err("nonfinite f32 result accepted");
+    };
+    if output_error != "compute produced a nonfinite f32 result" { return err(output_error); }
+    let after_output = await_rust(compute.matmul_f32(session, unit_matrix, high))?;
+    if after_output.reused_weights { return err("failed dispatch cached weights"); }
+    close(after_output.value, high)?;
+    // Two adjacent ties round in opposite directions. Use the identity
+    // filter to check both packing and readback on every device.
+    let ties = tensor.create([1, 2], [1.000000059604644775390625f64, 1.000000178813934326171875f64])?;
+    let rounded = await_rust(compute.filter_f32(session, ties, unit_matrix))?;
+    if tensor.data(rounded.value) != [1f64, 1.0000002384185791015625f64] {
+        return err("binary32 rounding");
     }
-    let valid = await_rust(compute.matmul_f32(session, unit_matrix, unit_matrix))?;
-    close(valid.value, unit_matrix)
+    ok(())
 }
 
 fn main() -> result<unit> {
     let requested = path_text(args()[0])?;
-    if is_ok(compute.open("unknown-provider")) { return err("unknown provider accepted"); }
+    for label in ["unknown-provider", "", "CPU", "vulkan", "opencl", "opencl-cpu"] {
+        if list_contains(compute.installed(), label) { continue; }
+        let err(reason) = compute.open(label) else { return err("unknown provider accepted"); };
+        if reason != f"compute backend '{label}' is not installed in this SDK" { return err(reason); }
+    }
     let session = compute.open(requested)?;
     let device = compute.info(session);
     if !list_contains(compute.installed(), device.backend) { return err("missing provider"); }

@@ -22,10 +22,17 @@ in sync with their geometry and precision limits.
   buffers. A retained Arc pins the last successful weight snapshot. An
   equal shape or a recycled address cannot establish a hit. Always submit
   fresh dimensions, including after a reshape.
+- `execution.rv` lists providers and selects a device before loading a
+  driver. The same RustV code checks binary32 conversion and readback on
+  CPU, Vulkan and OpenCL. An invalid input leaves the old weights usable.
+  Failed weight packing, dispatch or readback invalidates the snapshot.
+  `tests/programs/compute/tensors.rv` checks all three paths and rounding
+  at adjacent ties. Run `make check-compute-coverage` after adding a file
+  to the builder and the `SYNC` inventory in `tools/contract_compute.py`.
 - `cpu_rows.rv` computes the row partition and accumulates products in
   single precision. It clips both axes before reading a filter tap.
   `cpu.rv` lends input slices and disjoint, zeroed output slices to at
-  most eight scoped workers. The builder emits both RustV sources into
+  most eight scoped workers. The builder emits the shared RustV sources into
   one module so they share the validated geometry. `make check-compute`
   covers a short final chunk and a filter larger than each batch plane.
   `geometry.rv` also computes the flattened device grid. Distinguish

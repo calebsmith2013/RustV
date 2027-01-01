@@ -12,7 +12,7 @@ import tempfile
 import contract_coverage as coverage
 
 ROOT = Path(__file__).resolve().parents[1]
-SYNC = ("geometry", "cpu_rows")
+SYNC = ("geometry", "cpu_rows", "execution")
 NATIVE = ("lib", "cpu", "vulkan", "opencl")
 SOURCES = frozenset(f"stdlib/compute/{name}.rv" for name in (*SYNC, *NATIVE))
 DEVICES = {"vulkan": "vulkan", "opencl": "opencl", "opencl-cpu": "opencl"}
