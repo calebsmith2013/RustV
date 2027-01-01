@@ -2107,6 +2107,9 @@ Limits	kernel.wave	test_kernel_wave_chunk_bounds	kernel.sdl_wave_begin kernel.sd
 Limits	kernel.wave	test_kernel_wave_block_lengths	kernel.sdl_wave_begin kernel.sdl_wave_decode kernel.sdl_wave_plan	Compare partial ADPCM lengths with explicit and inferred block sizes
 Input	kernel.wave	test_kernel_wave_format_errors	kernel.sdl_wave_begin kernel.sdl_wave_decode kernel.sdl_wave_plan	Check format error precedence and unchanged output after rejection
 Limits	kernel.wave	test_kernel_wave_clip_bounds	kernel.sdl_wave_clip kernel.sdl_wave_encode kernel.sdl_wave_stereo	Bound stereo output and compare channel order across short and repeated input
+Limits	kernel.git_http	test_kernel_git_http_fields	kernel.git_http_workspace kernel.git_http_step	Check Git field spans, persistence and pauses before the next response
+Integrity	kernel.git_http	test_kernel_git_http_chunks	kernel.git_http_step kernel.git_http_workspace	Split chunk lengths, quoted extensions, body bytes and trailers at refill boundaries
+Input	kernel.git_http	test_kernel_git_http_errors	kernel.git_http_step kernel.git_http_workspace	Reject ambiguous lengths, misplaced payloads, incomplete line endings and short stores
 Limits	kernel.git_zlib	test_kernel_git_zlib_blocks	kernel.adler32 kernel.adler32_append kernel.crc32 kernel.crc32_append kernel.deflate kernel.deflate_bound kernel.deflate_workspace kernel.inflate kernel.inflate_prefix kernel.inflate_workspace kernel.inflate_zlib_payload	Check bounded raw blocks, prefix decoding and incremental checksums
 Integrity	kernel.git_zlib	test_kernel_git_zlib_packets	kernel.zlib_read kernel.zlib_read_workspace kernel.zlib_write kernel.zlib_write_workspace	Split packets at byte boundaries and verify a continuous stream through the last checksum
 Input	kernel.git_zlib	test_kernel_git_zlib_dynamic	kernel.zlib_read kernel.zlib_read_workspace	Split a dynamic tree and overlapping copies, preserve trailing bytes and reject damaged frames

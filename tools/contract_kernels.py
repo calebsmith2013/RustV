@@ -33,7 +33,7 @@ NATIVE_HELPERS = (
 def sources(root):
     # Keep the build order within SDL_KERNELS and each codec.
     codecs = (name for group in contract_coverage.CODEC_MODULES.values() for name in group)
-    extra = ("mesh", "ink", "stamp", "sound", "notes", "light_pass", "checksum", *codecs)
+    extra = ("mesh", "ink", "stamp", "sound", "notes", "light_pass", "checksum", "git_http", *codecs)
     return [*sorted((root / "stdlib/sdl/src").glob("*.rv")),
             *(core_source(name, root) for name in dict.fromkeys(extra))]
 

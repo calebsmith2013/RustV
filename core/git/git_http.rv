@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// HTTP/1.x responses for the pinned Git client (RFC 9112 sections 4–7).
+// The client stops at the header boundary, replaces its callback context
+// and then consumes a length-delimited or chunked body. Retain one line,
+// never a reference to a read buffer or a callback context.
+use native;
+
+// 0 refill, 1 field, 2 headers complete, 3 payload, 4 message complete,
+// 5 invalid. Field names start at byte 32 of the workspace. start and
+// size address a trimmed value there or a payload in this input slice.
+copy struct GitHttpStep(int event, int used, int name, int start, int size, int status, int keep);
+
+const _GH_STATUS = 0;
+const _GH_FIELDS = 1;
+const _GH_FIXED = 2;
+const _GH_SIZE = 3;
+const _GH_PAYLOAD = 4;
+const _GH_BREAK = 5;
+const _GH_TRAILERS = 6;
+const _GH_END = 7;
+const _GH_BAD = 8;
+
+const _GH_11 = 1;
+const _GH_KEEP = 2;
+const _GH_CLOSE = 4;
+const _GH_LENGTH = 8;
+const _GH_CHUNKED = 16;
+
+// Bytes 0..3 hold phase, flags and pending CR. Offsets 4, 8, 16 and 20
+// hold the line length, remaining body bytes, status and metadata count.
+export fn git_http_workspace() -> int { 32 + 8192 }
+
+// Compare a case-insensitive ASCII field or token with its lowercase spelling.
+fn _gh_equal(native.View value, native.View lower) -> bool {
+    if native.length(value) != native.length(lower) { return false; }
+    for i in 0..native.length(lower) {
+        let c = native.u8(value, i);
+        let folded = if c >= 65 && c <= 90 { c + 32 } else { c };
+        if folded != native.u8(lower, i) { return false; }
+    }
+    true
+}
+
+// Return an out-of-band byte at the end of an optional grammar element.
+fn _gh_peek(native.View line, int i) -> int {
+    if i < native.length(line) { native.u8(line, i) } else { 256 }
+}
+
+// HTTP optional whitespace contains only space and horizontal tab.
+fn _gh_space(int c) -> bool { c == 32 || c == 9 }
+
+// Skip whitespace without crossing the current line.
+fn _gh_skip(native.View line, mut int i) -> int {
+    while _gh_space(_gh_peek(line, i)) { i += 1; }
+    i
+}
+
+// Read the token alphabet used by field names, Connection and extensions.
+fn _gh_word(native.View line, mut int i) -> int {
+    while i < native.length(line) {
+        let c = native.u8(line, i);
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 ||
+             c == 33 || c >= 35 && c <= 39 || c == 42 || c == 43 || c == 45 || c == 46 ||
+             c >= 94 && c <= 96 || c == 124 || c == 126) { break; }
+        i += 1;
+    }
+    i
+}
+
+// The Git client stores Content-Length as a signed 64-bit quantity.
+fn _gh_number(native.View line, int base) -> (int,int) {
+    let mut value = 0;
+    let mut i = 0;
+    while i < native.length(line) {
+        let c = native.u8(line, i);
+        let lower = c | 32;
+        let digit = if c >= 48 && c <= 57 { c - 48 }
+                    else if lower >= 97 && lower <= 102 { lower - 87 } else { 16 };
+        if digit >= base { break; }
+        if value > (0x7fffffffffffffff - digit) / base { return (0,0); }
+        value = value * base + digit;
+        i += 1;
+    }
+    (value,i)
+}
+
+// Accept HTTP/1.0 and HTTP/1.1 with a three-digit status. Ignore reason text.
+fn _gh_status(native.View line) -> (int,int) {
+    let n = native.length(line);
+    if n < 12 || !native.equal(native.slice(line, 0, 7), b"HTTP/1.") ||
+       native.u8(line, 8) != 32 || (n > 12 && native.u8(line, 12) != 32) { return (0,0); }
+    let minor = native.u8(line, 7);
+    if minor != 48 && minor != 49 { return (0,0); }
+    let (status,count) = _gh_number(native.slice(line, 9, 3), 10);
+    if count != 3 || status < 100 || status > 599 { return (0,0); }
+    (status,minor - 48)
+}
+
+// A close token wins over keep-alive, even across multiple fields.
+fn _gh_connection(native.View value, mut int flags) -> option<int> {
+    let mut i = 0;
+    loop {
+        let end = _gh_word(value, i);
+        if end == i { return none(); }
+        let word = native.slice(value, i, end - i);
+        if _gh_equal(word, b"keep-alive") { flags = flags | _GH_KEEP; }
+        if _gh_equal(word, b"close") { flags = flags | _GH_CLOSE; }
+        i = _gh_skip(value, end);
+        if i == native.length(value) { return some(flags); }
+        if native.u8(value, i) != 44 { return none(); }
+        i = _gh_skip(value, i + 1);
+    }
+}
+
+// The downstream client recognizes just one decimal length or one
+// chunked coding. Reject duplicates and ambiguity before dispatch.
+fn _gh_field(native.View line, native.Buffer state, int status, bool trailer) -> (int,int,int) {
+    let name = _gh_word(line, 0);
+    if name == 0 || _gh_peek(line, name) != 58 { return (0,0,0); }
+    let key = native.slice(line, 0, name);
+    let start = _gh_skip(line, name + 1);
+    let mut end = native.length(line);
+    while end > start && _gh_space(native.u8(line, end - 1)) { end -= 1; }
+    let value = native.slice(line, start, end - start);
+    let flags = native.u8(native.view(state), 1);
+    let length = _gh_equal(key, b"content-length");
+    if length || _gh_equal(key, b"transfer-encoding") {
+        if trailer || status < 200 || status == 204 || (flags & (_GH_LENGTH | _GH_CHUNKED)) != 0 {
+            return (0,0,0);
+        }
+        if length {
+            let (size,count) = _gh_number(value, 10);
+            if count == 0 || count != end - start { return (0,0,0); }
+            native.put_u64(state, 8, size);
+            native.put_u8(state, 1, flags | _GH_LENGTH);
+        } else {
+            if (flags & _GH_11) == 0 || !_gh_equal(value, b"chunked") { return (0,0,0); }
+            native.put_u8(state, 1, flags | _GH_CHUNKED);
+        }
+        // A 304 can describe the selected representation, but it has
+        // no body. Do not tell the client to start a body read.
+        if status == 304 { return (name,0,0); }
+    } else if _gh_equal(key, b"connection") || _gh_equal(key, b"proxy-connection") {
+        if trailer { return (0,0,0); }
+        let some(updated) = _gh_connection(value, flags) else { return (0,0,0); };
+        native.put_u8(state, 1, updated);
+    }
+    (name,start,end - start)
+}
+
+// Discard chunk extensions only after validating their token or quoted
+// values. A quoted pair consumes both bytes, including an escaped quote.
+fn _gh_extensions(native.View line, mut int i) -> bool {
+    let n = native.length(line);
+    while i < n {
+        i = _gh_skip(line, i);
+        if _gh_peek(line, i) != 59 { return false; }
+        i = _gh_skip(line, i + 1);
+        let name = _gh_word(line, i);
+        if name == i { return false; }
+        i = name;
+        let equal = _gh_skip(line, i);
+        if _gh_peek(line, equal) != 61 { continue; }
+        i = _gh_skip(line, equal + 1);
+        if _gh_peek(line, i) == 34 {
+            i += 1;
+            while i < n && native.u8(line, i) != 34 {
+                if native.u8(line, i) == 92 { i += 1; }
+                i += 1;
+            }
+            if i >= n { return false; }
+            i += 1;
+        } else {
+            let end = _gh_word(line, i);
+            if end == i { return false; }
+            i = end;
+        }
+    }
+    true
+}
+
+// Once a line fails, only initialization for another request may reset it.
+fn _gh_error(native.Buffer state, int used) -> GitHttpStep {
+    if native.capacity(state) > 0 { native.put_u8(state, 0, _GH_BAD); }
+    GitHttpStep(5,used,0,0,0,0,0)
+}
+
+// Finish exactly one head. Git reads only explicitly framed bodies. A
+// close-delimited reply must not leave a connection eligible for reuse.
+fn _gh_head(native.Buffer state, int status, int used) -> GitHttpStep {
+    let flags = native.u8(native.view(state), 1);
+    let empty = status < 200 || status == 204 || status == 304;
+    let chunked = (flags & _GH_CHUNKED) != 0;
+    let fixed = (flags & _GH_LENGTH) != 0;
+    let persistent = (flags & (_GH_11 | _GH_KEEP)) != 0 && (flags & _GH_CLOSE) == 0;
+    let keep = persistent && (empty || chunked || fixed) && status != 101;
+    let phase = if empty { _GH_END } else if chunked { _GH_SIZE }
+        else if fixed && native.u64(native.view(state), 8) > 0 { _GH_FIXED } else { _GH_END };
+    native.put_u8(state, 0, phase);
+    native.put_u32(state, 20, 0);
+    GitHttpStep(2,used,0,0,0,status,if keep { 1 } else { 0 })
+}
+
+// Feed one fragment and stop at the next callback. The caller supplies
+// zeroed storage on first use. A final empty call distinguishes completion
+// from a missing byte, including a missing CRLF after the last chunk.
+export fn git_http_step(native.View input, native.Buffer state, bool eof) -> GitHttpStep {
+    if native.capacity(state) < git_http_workspace() { return _gh_error(state, 0); }
+    let saved = native.view(state);
+    let n = native.length(input);
+    let mut at = 0;
+    let mut phase = native.u8(saved, 0);
+    let mut cr = native.u8(saved, 2) != 0;
+    let mut have = native.u32(saved, 4);
+    let mut status = native.u32(saved, 16);
+    let mut count = native.u32(saved, 20);
+    if phase > _GH_END || have > 8192 { return _gh_error(state, 0); }
+    loop {
+        if phase == _GH_END { return GitHttpStep(4,at,0,0,0,0,0); }
+        if at == n {
+            if eof { return _gh_error(state, at); }
+            native.put_u8(state, 0, phase);
+            native.put_u8(state, 2, if cr { 1 } else { 0 });
+            native.put_u32(state, 4, have);
+            native.put_u32(state, 20, count);
+            return GitHttpStep(0,at,0,0,0,0,0);
+        }
+        if phase == _GH_FIXED || phase == _GH_PAYLOAD {
+            let left = native.u64(saved, 8);
+            if left == 0 { return _gh_error(state, at); }
+            let size = if left < n - at { left } else { n - at };
+            native.put_u64(state, 8, left - size);
+            if size == left { phase = if phase == _GH_FIXED { _GH_END } else { _GH_BREAK }; }
+            native.put_u8(state, 0, phase);
+            return GitHttpStep(3,at + size,0,at,size,0,0);
+        }
+        let c = native.u8(input, at);
+        at += 1;
+        if phase == _GH_STATUS || phase == _GH_FIELDS || phase == _GH_TRAILERS {
+            count += 1;
+            if count > 32768 { return _gh_error(state, at); }
+        }
+        if !cr {
+            if c == 13 { cr = true; continue; }
+            let limit = if phase == _GH_SIZE { 1024 } else { 8192 };
+            if have >= limit || phase == _GH_BREAK || c == 127 || (c < 32 && c != 9) {
+                return _gh_error(state, at);
+            }
+            native.put_u8(state, 32 + have, c);
+            have += 1;
+            continue;
+        }
+        if c != 10 { return _gh_error(state, at); }
+        cr = false;
+        let line = native.slice(saved, 32, have);
+        have = 0;
+        native.put_u8(state, 2, 0);
+        native.put_u32(state, 4, 0);
+        if phase == _GH_STATUS {
+            let (code,minor) = _gh_status(line);
+            if code == 0 { return _gh_error(state, at); }
+            status = code;
+            native.put_u8(state, 1, minor);
+            native.put_u32(state, 16, code);
+            phase = _GH_FIELDS;
+        } else if phase == _GH_FIELDS || phase == _GH_TRAILERS {
+            if native.length(line) == 0 {
+                if phase == _GH_FIELDS { return _gh_head(state, status, at); }
+                native.put_u8(state, 0, _GH_END);
+                return GitHttpStep(4,at,0,0,0,0,0);
+            }
+            let trailer = phase == _GH_TRAILERS;
+            let (name,start,size) = _gh_field(line, state, status, trailer);
+            if name == 0 { return _gh_error(state, at); }
+            // The body context has no response header destination.
+            if !trailer && start != 0 {
+                native.put_u8(state, 0, phase);
+                native.put_u32(state, 20, count);
+                return GitHttpStep(1,at,name,32 + start,size,0,0);
+            }
+        } else if phase == _GH_SIZE {
+            let (size,digits) = _gh_number(line, 16);
+            if digits == 0 || !_gh_extensions(line, digits) { return _gh_error(state, at); }
+            native.put_u64(state, 8, size);
+            phase = if size == 0 { _GH_TRAILERS } else { _GH_PAYLOAD };
+        } else {
+            phase = _GH_SIZE;
+        }
+    }
+}

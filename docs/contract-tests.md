@@ -5151,6 +5151,11 @@ The Zstandard tests measure the compression code separately.
 
 ## Check compression kernels
 
+The [Git response trials](../tests/contracts/kernel/git_http.rv) split
+headers and chunk boundaries across reads, pause before the first body
+byte, and check for premature EOF and unexpected framing fields. Run
+`python3 tools/contracts.py kernel.git_http --stage 2 --cases 256`.
+
 The [zlib trials](../tests/contracts/kernel/git_zlib.rv) split Huffman
 tables and overlapping copies across calls, check partial flushes and
 leave the next Git object unread. They also compare prefix reads with

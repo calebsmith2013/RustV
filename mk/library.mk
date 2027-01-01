@@ -253,6 +253,9 @@ COMPRESSION_SOURCES := core/compression/checksum.rv core/compression/deflate.rv 
 build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
 
+build/git_http.rs: core/git/git_http.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --slices $<)
+
 GIT_ZLIB := core/compression/checksum.rv core/compression/deflate.rv core/compression/inflate.rv \
     core/compression/zlib_read.rv core/compression/zlib_write.rv
 
@@ -850,7 +853,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += build/codec_buffers.rs build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTERS)
-SDK_SUPPORT += build/sqlite_build.rs build/git_build.rs build/git_zlib.rs
+SDK_SUPPORT += build/sqlite_build.rs build/git_build.rs build/git_zlib.rs build/git_http.rs
 SDK_INPUTS += core/unicode/unicode_identifiers.bin
 SDK_SUPPORT += build/aws_lc_build.rs build/aws_lc_errors.rs build/input_cursor.rs
 SDK_SUPPORT += $(SHARED_KERNELS)

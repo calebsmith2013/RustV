@@ -177,6 +177,15 @@ still selects its own dependencies.
 Run `make check-codecs`, `python3 tests/sdk/vendor_sources.py` and
 `python3 tools/contracts.py stdlib.codec_streams stdlib.git_build --stage 2`.
 
+The Git HTTP slice kernel in `core/git/git_http.rv` reports one field,
+header boundary, payload or message boundary per call. Its 8 KiB line
+and 32 KiB head and trailer limits follow `core/http_stream/http_stream.rv`.
+The pinned client accepts a single Content-Length or chunked transfer
+coding and reads only explicitly framed bodies. Close-delimited replies
+disable reuse. Keep trailers out of the body reader's callback context.
+The decoder owns no sockets. Compare [HTTP/1.1 framing](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)
+and run `python3 tools/contracts.py kernel.git_http --stage 2 --cases 256`.
+
 ## Byte allocation and validation
 
 `bytes.zeroed` uses the same checked storage allocation as `bytes.join`.

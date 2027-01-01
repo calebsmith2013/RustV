@@ -100,6 +100,9 @@ def main():
     readers = {path.stem for path in (docs_api.ROOT / "core/git").glob("*.rv")}
     assert contracts.COMPANIONS["stdlib.git_build"] == ("git_build",)
     readers.remove("git_build")
+    # The private response parser is measured through the slice ABI.
+    assert docs_api.ROOT / "core/git/git_http.rv" in contracts.contract_kernels.sources(docs_api.ROOT)
+    readers.remove("git_http")
     assert sorted(contracts.COMPANIONS["stdlib.git"]) == sorted(readers | {"civil_calendar"})
     assert "git.status_report" in functions["git"]["rustv"]
     assert {"git.commit", "git.head_commit", "git.blob", "git.snapshot_text", "git.sha256_checkout"} <= set(functions["git"]["rustv"])

@@ -479,6 +479,7 @@ for suite_name, required in {
     "stdlib.tree_walk": {"core/fs/tree_walk.rv", "tests/contracts/tree_host.rv"},
     "stdlib.arduino_settings": {"core/arduino/avr_settings.rv"},
     "lantern.clock": {"core/lantern/lantern_clock.rv"},
+    "kernel.git_http": {"core/git/git_http.rv", "tests/contracts/kernel_host.rv"},
     "kernel.zstandard": {"core/compression/zstd_frame.rv", "tests/contracts/kernel_host.rv"},
     "kernel.records": {"tests/contracts/packed_kernel.rv", "tests/contracts/packed_reference.rv"},
 }.items():

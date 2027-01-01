@@ -214,6 +214,7 @@ def generate_native(work, translate, profile, prepare_importer):
     translate("git_stream", [ROOT / "stdlib/git_driver/stream.rv"], "project", "lower")
     translate("rustv_git_build", [ROOT / "tools/git_build.rv"], "project", "lower")
     translate("git_build", [core_source("native_tools"), core_source("git_build")], "emit-sync", "--inline")
+    translate("git_http", [core_source("git_http")], "emit-sync", "--slices")
     translate("git_zlib", [core_source(name) for name in
                             ("checksum", "deflate", "inflate", "zlib_read", "zlib_write")], "emit-sync", "--slices")
     translate("audio", [core_source("audio"), core_source("audio_device")], "emit-sync")
