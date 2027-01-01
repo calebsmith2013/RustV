@@ -15,17 +15,9 @@ fn array(rows: impl Iterator<Item = String>) -> String {
     format!("[{}]", rows.collect::<Vec<_>>().join(","))
 }
 
+#[cfg(not(rv_scanner))]
 fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail: &str, docs: &str) {
     completion_owner(list, name, kind, detail, docs, "");
-}
-
-#[cfg(rv_scanner)]
-fn completion_owner(list: &mut BTreeMap<String, String>, name: &str, kind: u8,
-                    detail: &str, docs: &str, owner: &str) {
-    let item = scanner::rv_editor_completion(
-        name.to_owned(), kind as u64, detail.to_owned(), docs.to_owned(), String::new(), owner.to_owned(),
-    );
-    list.insert(name.to_owned(), item);
 }
 
 #[cfg(not(rv_scanner))]
@@ -233,6 +225,45 @@ fn complete_variants(
 }
 
 #[cfg(rv_scanner)]
+fn receiver_items(list: &mut BTreeMap<String, String>, index: &Index, doc: &Document,
+                  namespace: &str, owner: &str, through_type: bool, prefix: &str) {
+    if !through_type {
+        let inherited = index.inherited(namespace, owner);
+        let mut rows = inherited.iter().enumerate();
+        scanner::rv_editor_receiver_items(
+            prefix.to_owned(), false, true,
+            || rows.next().map(|(i, (_, d))| (i as u64, d.name.clone(), d.kind as u64)),
+            |i| {
+                let (source, d) = inherited[i as usize];
+                doc.namespace == source.namespace || index.public(source, d)
+            },
+            |_| false,
+            |i| {
+                let d = inherited[i as usize].1;
+                (d.detail.clone(), d.docs.clone())
+            },
+            |name, item| { list.insert(name, item); },
+        );
+    }
+    for source in index.files.values().filter(|file| file.namespace == namespace) {
+        let mut rows = source.definitions.iter().enumerate().filter(|(_, d)| {
+            matches!(&d.key, Key::v_Method(_, ty, _) | Key::v_Field(_, ty, _) if ty == owner)
+        });
+        scanner::rv_editor_receiver_items(
+            prefix.to_owned(), through_type, false,
+            || rows.next().map(|(i, d)| (i as u64, d.name.clone(), d.kind as u64)),
+            |i| doc.namespace == namespace || index.public(source, &source.definitions[i as usize]),
+            |i| source.associated(&source.definitions[i as usize]),
+            |i| {
+                let d = &source.definitions[i as usize];
+                (d.detail.clone(), d.docs.clone())
+            },
+            |name, item| { list.insert(name, item); },
+        );
+    }
+}
+
+#[cfg(rv_scanner)]
 fn project_items(list: &mut BTreeMap<String, String>, file: &Document, prefix: &str,
                  public_only: bool, binding: Option<usize>) {
     let mut items = file.definitions.iter().enumerate().filter(|(_, def)| {
@@ -270,11 +301,6 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     let (prefix, length, zone) = completion_context(source);
     let before = &source[..length as usize];
     let mut list = BTreeMap::new();
-    // Don't render hundreds of signatures and doc comments that the
-    // same prefix check would immediately discard from the result.
-    #[cfg(rv_scanner)]
-    let matches = |name: &str| prefix.is_empty()
-        || scanner::rv_editor_completion_matches(name.to_owned(), prefix.clone());
     #[cfg(not(rv_scanner))]
     let matches = |_: &str| true;
     #[cfg(rv_scanner)]
@@ -513,11 +539,25 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             let known = library.as_ref().and_then(|name| api.fields.get_key_value(name));
             let fields = known.or_else(|| standard_fields(api, index, doc, end));
             if let Some((owner, fields)) = fields {
+                #[cfg(rv_scanner)]
+                {
+                    let mut rows = fields.iter();
+                    scanner::rv_editor_sdk_fields(
+                        prefix.clone(), owner.clone(), || rows.next().map(|(key, ty)| (key.clone(), ty.clone())),
+                        || api.warning(owner).to_owned(), |name, item| { list.insert(name, item); },
+                    );
+                }
+                #[cfg(not(rv_scanner))]
                 for (field, ty) in fields.iter().filter(|(field, _)| matches(field)) {
                     completion_owner(&mut list, field, 5, &format!("{ty} {field}"), api.warning(owner), owner);
                 }
             }
             let through_type = index.type_path(doc, end).is_some();
+            #[cfg(rv_scanner)]
+            for (ns, owner) in receivers {
+                receiver_items(&mut list, index, doc, &ns, &owner, through_type, &prefix);
+            }
+            #[cfg(not(rv_scanner))]
             for (ns, owner) in receivers {
                 if !through_type {
                     for (file, def) in index.inherited(&ns, &owner) {
@@ -626,6 +666,9 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             }
         }
         let at = doc.starts.partition_point(|&n| n < before.len());
+        #[cfg(rv_scanner)]
+        argument_names(&mut list, index, api, doc, at, &prefix);
+        #[cfg(not(rv_scanner))]
         argument_names(&mut list, index, api, doc, at);
         #[cfg(rv_scanner)]
         {
@@ -672,33 +715,26 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
 // A named argument is useful at the start of an argument slot. Exclude
 // positional arguments already filled and labels already supplied.
 #[cfg(rv_scanner)]
-fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, api: &Catalog, doc: &Document, at: usize) {
-    let word = |i: u64| doc.word(i as usize).to_owned();
-    let header = |i: u64| doc.callback_headers.get(&(i as usize)).map(|&open| open as u64);
-    let Some((callee, count)) = scanner::rv_editor_argument_slot(at as u64, word, header) else {
-        return;
-    };
-    let Some(key) = index.resolve(doc, callee as usize) else {
-        return;
-    };
-    let params = if let Some((source, def)) = index.find(&key) {
-        if !scanner::rv_editor_argument_target(
-            def.kind as u64, source.uri == doc.uri, def.index as u64, callee,
-        ) {
-            return;
-        }
-        &def.params
-    } else if let Key::v_Api(name) = key {
-        if super::super::semantic_types::standard_labels(&name).is_none() { return; }
-        let Some(entry) = api.entries.get(&name) else { return; };
-        &entry.params
-    } else {
-        return;
-    };
-    let (positional, labels) = scanner::rv_editor_argument_scan(
-        callee, count, at as u64, doc.names.len() as u64, word, header,
+fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, api: &Catalog,
+                  doc: &Document, at: usize, prefix: &str) {
+    use scanner::rv_EditorParameters as Parameters;
+    let items = scanner::rv_editor_argument_choices(
+        at as u64, doc.names.len() as u64, prefix.to_owned(),
+        |i| doc.word(i as usize).to_owned(),
+        |i| doc.callback_headers.get(&(i as usize)).map(|&open| open as u64),
+        |callee| {
+            let key = index.resolve(doc, callee as usize)?;
+            if let Some((source, def)) = index.find(&key) {
+                return Some(Parameters::v_Project(
+                    def.kind as u64, source.uri == doc.uri, def.index as u64,
+                    scanner::RvList::new(def.params.clone()),
+                ));
+            }
+            let Key::v_Api(name) = key else { return None };
+            super::super::semantic_types::standard_labels(&name)?;
+            Some(Parameters::v_Library(scanner::RvList::new(api.entries.get(&name)?.params.clone())))
+        },
     );
-    let items = scanner::rv_editor_argument_items(scanner::RvList::new(params.clone()), positional, labels);
     list.extend(items.into_vec());
 }
 

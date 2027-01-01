@@ -161,6 +161,26 @@ fn test_editor_argument_scan() -> result<unit> {
     })
 }
 
+fn test_editor_argument_choices() -> result<unit> {
+    trials(|n| {
+        let name="size"+int_text(n);
+        let params=["int width","text "+name,"int speed","int height"];
+        let stream=["f","(","1",",","si",",","speed",":","5",")"];
+        let choices=|at,source| editor_argument_choices(at,10,"S",|i| if i<10 { stream[i] } else { "" },
+            |_| none::<int>(),|callee| if callee==0 { source } else { none() });
+        let fields=editor_argument_items(params,1,["speed","height"]);
+        let library=some(EditorParameters::Library(params));
+        test.equal(choices(4,library),fields);
+        test.equal(choices(4,some(EditorParameters::Project(12,false,0,params))),fields);
+        let empty=list<(text,text)>();
+        test.equal(choices(4,none::<EditorParameters>()),empty);
+        test.equal(choices(4,some(EditorParameters::Project(12,true,0,params))),empty);
+        test.equal(choices(4,some(EditorParameters::Project(8,false,0,params))),empty);
+        test.equal(choices(5,library),empty);
+        ok(())
+    })
+}
+
 fn test_editor_argument_items() -> result<unit> {
     trials(|n| {
         let name = "size"+int_text(n);

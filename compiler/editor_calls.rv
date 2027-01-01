@@ -390,12 +390,12 @@ fn editor_argument_scan(int callee, int count, int at, int length,
 }
 
 // Preserve parameter spelling for display and insert the colon and space.
-fn editor_argument_items(list<text> params, int positional, list<text> labels)
+fn editor_argument_items(list<text> params, int positional, list<text> labels, text prefix="")
         -> list<(text,text)> {
     let mut items = list<(text,text)>();
     for i in positional..list_len(params) {
         if let some(name) = editor_parameter_name(params[i]) {
-            if !list_contains(labels,name) {
+            if editor_completion_matches(name,prefix) && !list_contains(labels,name) {
                 let label = name+":";
                 let item = "{\"label\":"+editor_quote(label)+",\"kind\":5,\"detail\":"+
                     editor_quote(params[i])+",\"documentation\":\"\",\"insertText\":"+
@@ -405,6 +405,30 @@ fn editor_argument_items(list<text> params, int positional, list<text> labels)
         }
     }
     items
+}
+
+enum EditorParameters {
+    Project(int,bool,int,list<text>),
+    Library(list<text>)
+}
+
+// Resolve a callee only at an open argument slot. The signature may be
+// declared in the same buffer, including at the token being edited.
+fn editor_argument_choices(int at, int length, text prefix, fn(int) -> text word,
+                           fn(int) -> option<int> header, fn(int) -> option<EditorParameters> resolve)
+        -> list<(text,text)> {
+    let mut choices=list<(text,text)>();
+    let some((callee,count))=editor_argument_slot(at,word,header) else { return choices; };
+    let some(source)=resolve(callee) else { return choices; };
+    let params=match source {
+        EditorParameters::Project(kind,same,definition,fields) {
+            if !editor_argument_target(kind,same,definition,callee) { return choices; }
+            fields
+        }
+        EditorParameters::Library(fields) { fields }
+    };
+    let (positional,labels)=editor_argument_scan(callee,count,at,length,word,header);
+    editor_argument_items(params,positional,labels,prefix)
 }
 
 // Match explicit propagation and indexing against the SDK return type.

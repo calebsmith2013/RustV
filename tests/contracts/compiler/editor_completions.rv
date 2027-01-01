@@ -272,6 +272,45 @@ fn test_editor_project_choices() -> result<unit> {
     })
 }
 
+fn test_editor_receiver_items() -> result<unit> {
+    trials(|n| {
+        let name="Read"+int_text(n);
+        let mut seen=list<text>();
+        let mut left=2;
+        editor_sdk_fields("rE","io.File",|| {
+            if left==0 { return none(); }
+            left-=1;
+            some((if left==0 { name } else { "Other" },"int"))
+        },|| "warning",|key,item| { push(seen,item); });
+        for through in [false,true] {
+            for inherited in [true,false] {
+                let mut i=0;
+                editor_receiver_items("Re",through,inherited,|| {
+                    if i==5 { return none(); }
+                    i+=1;
+                    some((i,if i==1 { "Other" } else { name },if i==3 { 8 } else { 6 }))
+                },|slot| {
+                    test.equal(slot==1,false);
+                    slot!=2 && (!inherited || slot==4)
+                },|slot| {
+                    test.equal(inherited,false);
+                    slot==5
+                },|slot| {
+                    test.equal(slot>=3,true);
+                    (int_text(slot),if inherited { "parent" } else { "direct" })
+                },|key,item| { push(seen,item); });
+                test.equal(i,if through && inherited { 0 } else { 5 });
+            }
+        }
+        test.equal(seen,[editor_completion(name,5,"int "+name,"warning","","io.File"),
+                         editor_completion(name,2,"4","parent"),
+                         editor_completion(name,5,"3","direct"),
+                         editor_completion(name,2,"4","direct"),
+                         editor_completion(name,3,"5","direct")]);
+        ok(())
+    })
+}
+
 fn test_editor_qualified_module() -> result<unit> {
     trials(|n| {
         let calls=EditorMemberKind::Call;

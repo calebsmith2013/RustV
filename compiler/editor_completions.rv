@@ -166,6 +166,31 @@ fn editor_project_choices(text prefix, bool binding, mut fn() -> option<(int,tex
     }
 }
 
+// Keep an SDK field's owner for target advice in the details pane.
+fn editor_sdk_fields(text prefix, text owner, mut fn() -> option<(text,text)> next,
+                     fn() -> text warning, mut fn(text,text) -> unit add) {
+    while let some((name,ty))=next() {
+        if !editor_completion_matches(name,prefix) { continue; }
+        add(name,editor_completion(name,5,ty+" "+name,warning(),"",owner));
+    }
+}
+
+// Direct methods replace inherited ones in the host's map. A type name
+// selects associated functions. An instance offers methods and fields.
+fn editor_receiver_items(text prefix, bool through_type, bool inherited,
+                         mut fn() -> option<(int,text,int)> next, fn(int) -> bool visible,
+                         fn(int) -> bool associated, fn(int) -> (text,text) describe,
+                         mut fn(text,text) -> unit add) {
+    if through_type && inherited { return; }
+    while let some((slot,name,symbol))=next() {
+        if !editor_completion_matches(name,prefix) || !visible(slot) { continue; }
+        if !inherited && through_type!=associated(slot) { continue; }
+        let kind=if inherited { 2 } else if symbol==8 { 5 } else if through_type { 3 } else { 2 };
+        let (detail,docs)=describe(slot);
+        add(name,editor_completion(name,kind,detail,docs));
+    }
+}
+
 // A collection constructor supplies its own signature in an expression.
 // In annotations the type description takes precedence instead.
 fn editor_scope_words(text prefix, bool annotation, fn(text) -> bool constructor) -> list<(text,text)> {
