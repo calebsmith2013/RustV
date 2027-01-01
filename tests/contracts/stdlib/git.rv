@@ -7943,6 +7943,91 @@ fn test_git_install_commit() -> result<unit> {
     })
 }
 
+fn test_git_backup_order() -> result<unit> {
+    trials(|n| {
+        let kind = 0o160000;
+        let pins = [_InstallFile(b"src",b"",0o100644,b""),_InstallFile(b"child",b"",kind,b""),
+                    _InstallFile(b"held",b"",kind,b""),_InstallFile(b"other",b"",kind,b"")];
+        test.equal(_install_pins(pins,[b"child",b"other/path"]),[b"held",b"other"]);
+        _install_save(0,0,|_| err("empty checkout opened a backup"))?;
+        let order = [_BackupStep::Inspect(0),_BackupStep::Inspect(1),_BackupStep::Open,
+            _BackupStep::Check,_BackupStep::File(0),_BackupStep::Check,_BackupStep::File(1),
+            _BackupStep::Check,_BackupStep::File(2),_BackupStep::Check,_BackupStep::Directory(0),
+            _BackupStep::Check,_BackupStep::Directory(1),_BackupStep::Verify];
+        for cutoff in 0..list_len(order)+1 {
+            let mut calls = 0;
+            let outcome = _install_save(3,2,|op| {
+                test.equal(op,order[calls]);
+                calls += 1;
+                if calls==cutoff { return err("stopped"); }
+                ok(())
+            });
+            if cutoff==0 {
+                test.equal(outcome,ok(()));
+                test.equal(calls,list_len(order));
+            } else {
+                test.equal(outcome,err("stopped"));
+                test.equal(calls,cutoff);
+            }
+        }
+        let files = n%8;
+        let folders = (n/8)%5;
+        for rollback in [false,true] {
+            let mut visited = list<_BackupEnd>();
+            _install_finish(files,folders,rollback,|op| { push(visited,op); });
+            test.equal(list_len(visited),files+folders);
+            for i in 0..files {
+                let at = if rollback { folders+i } else { i };
+                test.equal(visited[at],_BackupEnd::File(files-i-1));
+            }
+            for i in 0..folders {
+                let at = if rollback { folders-i-1 } else { files+i };
+                test.equal(visited[at],_BackupEnd::Directory(i));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_git_backup_checks() -> result<unit> {
+    trials(|n| {
+        let files = 1+n%6;
+        let replacements = (n/6)%(files+1);
+        let mut expected = [_BackupProbe::Module(0),_BackupProbe::Module(1),_BackupProbe::Empty(0)];
+        for i in replacements..files { push(expected,_BackupProbe::Absent(i)); }
+        for i in 0..files { push(expected,_BackupProbe::Original(i)); }
+        for stop in 0..list_len(expected)+1 {
+            let mut calls = 0;
+            let result = _install_verify(files,replacements,2,1,|| ok(()),|op| {
+                test.equal(op,expected[calls]);
+                calls += 1;
+                calls!=stop
+            });
+            if stop==0 {
+                test.equal(result,ok(()));
+                test.equal(calls,list_len(expected));
+            } else {
+                let message = match expected[stop-1] {
+                    _BackupProbe::Module(_) { "Git submodule directory changed during checkout" }
+                    _BackupProbe::Empty(_) { "Git checkout directory changed" }
+                    _BackupProbe::Absent(_) { "removed Git checkout path reappeared" }
+                    _BackupProbe::Original(_) { "Git checkout original changed" }
+                };
+                test.equal(calls,stop);
+                test.equal(result,err(message));
+            }
+        }
+        let mut seen = list<_BackupProbe>();
+        let failed = _install_verify(files,replacements,1,1,|| err("stage replaced"),|item| {
+            push(seen,item);
+            true
+        });
+        test.equal(failed,err("stage replaced"));
+        test.equal(seen,[_BackupProbe::Module(0)]);
+        ok(())
+    })
+}
+
 fn test_git_install_provider() -> result<unit> {
     trials(|n| {
         let id = hex"0ff1ce6789abcdef0123456789abcdef01234567";

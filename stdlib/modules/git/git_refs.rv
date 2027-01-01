@@ -896,63 +896,75 @@ impl CheckoutEdits {
         // Same-path updates keep the existing directory open through
         // publication. New child directories belong to CheckoutFolders.
         let mut modules = Vec::new();
-        for item in added.as_slice().iter().filter(|item| item.p_mode == 0o160000) {
-            if moves.p_create.as_slice().contains(&item.p_name) { continue; }
-            let relative = Path::new(stored_git_name(&item.p_name)?);
+        for key in rustv::rv__install_pins(added.clone(), moves.p_create.clone()).into_vec() {
+            let relative = Path::new(stored_git_name(&key)?);
             let (held, _) = CheckoutParent::pin(root, relative).ok()?;
-            modules.push((item.p_name.clone(), held));
+            modules.push((key, held));
         }
         let retired = CheckoutFolders::retire(root, &moves.p_prune)?;
         some(Self { entries, modules, replacements: moves.p_replacements as usize, retired, blocked,
             stage: none(), folders: moves.p_backup, created: none(), pending: true })
     }
 
-    // Use a private directory on this volume, with an exclusive rename
-    // for each original. A saved file can never replace another writer.
+    // Use a private directory on the same volume. Only a successful
+    // exclusive rename records a new backup for the drop guard.
     fn save(&mut self, &Path gitdir) -> result<(), text> {
-        if self.entries.is_empty() { return ok(()); }
-        if self.blocked.iter().any(|dir| !dir.contains_only(dir.children)) {
-            return err("Git checkout directory contains other entries".into());
-        }
-        let dir = rustv_temp::Entry::directory(gitdir, ".checkout-").map_err(|e| e.to_string())?;
-        self.stage = some(dir);
-        let stage = self.stage.as_ref().ok_or("missing checkout rollback directory")?;
-        self.created = some(CheckoutFolders::prepare(stage.path(), self.folders.clone())?);
-        for item in &mut self.entries {
-            stage.verify().map_err(|e| e.to_string())?;
-            if !item.matches(&item.name) { return err("Git checkout file changed".into()); }
-            let (parent, path) = CheckoutParent::pin(stage.path(), &item.parent.relative)?;
-            let saved = path.join(item.name.file_name().ok_or("missing original checkout name")?);
-            rustv_temp::publish_new(&item.name, &saved).map_err(|e| e.to_string())?;
-            item.saved = some((parent, saved));
-        }
-        for dir in &mut self.blocked {
-            stage.verify().map_err(|e| e.to_string())?;
-            dir.save(stage.path(), &mut self.entries)?;
-        }
-        self.verify()
+        use rustv::rv__BackupStep as Step;
+        rustv::rv__install_save(self.entries.len() as int, self.blocked.len() as int, |step| {
+            match step {
+                Step::v_Inspect(i) => {
+                    let dir = &self.blocked[i as usize];
+                    if !dir.contains_only(dir.children) {
+                        return err("Git checkout directory contains other entries".into());
+                    }
+                }
+                Step::v_Open => {
+                    let dir = rustv_temp::Entry::directory(gitdir, ".checkout-").map_err(|e| e.to_string())?;
+                    self.stage = some(dir);
+                    self.created = some(CheckoutFolders::prepare(self.backup()?.path(), self.folders.clone())?);
+                }
+                Step::v_Check => self.backup()?.verify().map_err(|e| e.to_string())?,
+                Step::v_File(i) => {
+                    let stage = self.backup()?;
+                    let item = &self.entries[i as usize];
+                    if !item.matches(&item.name) { return err("Git checkout file changed".into()); }
+                    let (parent, path) = CheckoutParent::pin(stage.path(), &item.parent.relative)?;
+                    let saved = path.join(item.name.file_name().ok_or("missing original checkout name")?);
+                    rustv_temp::publish_new(&item.name, &saved).map_err(|e| e.to_string())?;
+                    self.entries[i as usize].saved = some((parent, saved));
+                }
+                Step::v_Directory(i) => {
+                    let stage = self.stage.as_ref().ok_or("missing checkout rollback directory")?;
+                    self.blocked[i as usize].save(stage.path(), &mut self.entries)?;
+                }
+                Step::v_Verify => self.verify()?,
+            }
+            ok(())
+        })
     }
 
-    // Do not install the new index while an original is being edited.
+    // A move must have an open stage, even if no new parent was required.
+    fn backup(&self) -> result<&rustv_temp::Entry, text> {
+        self.stage.as_ref().ok_or_else(|| "missing checkout rollback directory".into())
+    }
+
+    // Test each path through its pinned parent or its original file descriptor.
     fn verify(&self) -> result<(), text> {
-        if self.modules.iter().any(|(_, dir)| !dir.unchanged()) {
-            return err("Git submodule directory changed during checkout".into());
-        }
-        if let some(stage) = self.stage.as_ref() { stage.verify().map_err(|e| e.to_string())?; }
-        if self.blocked.iter().any(|dir| !dir.contains_only(0)) {
-            return err("Git checkout directory changed".into());
-        }
-        for item in self.entries.iter().skip(self.replacements) {
-            if !item.name.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-                return err("removed Git checkout path reappeared".into());
-            }
-        }
-        for item in &self.entries {
-            if !item.saved.as_ref().is_some_and(|(parent, path)| parent.unchanged() && item.matches(path)) {
-                return err("Git checkout original changed".into());
-            }
-        }
-        ok(())
+        use rustv::rv__BackupProbe as Probe;
+        rustv::rv__install_verify(self.entries.len() as int, self.replacements as int,
+            self.modules.len() as int, self.blocked.len() as int, || {
+                if let some(stage) = self.stage.as_ref() { stage.verify().map_err(|e| e.to_string())?; }
+                ok(())
+            }, |probe| match probe {
+                Probe::v_Module(i) => self.modules[i as usize].1.unchanged(),
+                Probe::v_Empty(i) => self.blocked[i as usize].contains_only(0),
+                Probe::v_Absent(i) => self.entries[i as usize].name.symlink_metadata()
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+                Probe::v_Original(i) => {
+                    let item = &self.entries[i as usize];
+                    item.saved.as_ref().is_some_and(|(parent, path)| parent.unchanged() && item.matches(path))
+                }
+            })
     }
 }
 
@@ -965,27 +977,28 @@ impl Drop for CheckoutEdits {
         let same = is_ok(stage.verify());
         let directory = stage.keep();
         if !same { return; }
-        if self.pending {
-            for dir in self.blocked.iter().rev() { dir.finish(true); }
-        }
-        for item in self.entries.iter().rev() {
-            let some((_, saved)) = item.saved.as_ref() else { continue; };
-            if self.pending {
-                // Preserve writes through the original descriptor, but
-                // never put a substitute entry into the working tree.
-                use std::os::unix::fs::MetadataExt;
-                let ok(open) = item.file.metadata() else { continue; };
-                let ok(current) = saved.symlink_metadata() else { continue; };
-                if open.dev() == current.dev() && open.ino() == current.ino() {
-                    let _ = rustv_temp::publish_new(saved, &item.name);
+        use rustv::rv__BackupEnd as End;
+        rustv::rv__install_finish(self.entries.len() as int, self.blocked.len() as int, self.pending, |step| {
+            match step {
+                End::v_Directory(i) => self.blocked[i as usize].finish(self.pending),
+                End::v_File(i) => {
+                    let item = &self.entries[i as usize];
+                    let some((_, saved)) = item.saved.as_ref() else { return; };
+                    if self.pending {
+                        // Preserve writes through the original descriptor, but
+                        // never put a substitute entry into the working tree.
+                        use std::os::unix::fs::MetadataExt;
+                        let ok(open) = item.file.metadata() else { return; };
+                        let ok(current) = saved.symlink_metadata() else { return; };
+                        if open.dev() == current.dev() && open.ino() == current.ino() {
+                            let _ = rustv_temp::publish_new(saved, &item.name);
+                        }
+                    } else if item.matches(saved) {
+                        let _ = std::fs::remove_file(saved);
+                    }
                 }
-            } else if item.matches(saved) {
-                let _ = std::fs::remove_file(saved);
             }
-        }
-        if !self.pending {
-            for dir in &self.blocked { dir.finish(false); }
-        }
+        });
         drop(self.created.take());
         let _ = std::fs::remove_dir(directory);
     }

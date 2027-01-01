@@ -685,6 +685,76 @@ fn _install_rights(int mode, option<(int,int,int)> previous)
     (mode & 0o777,none())
 }
 
+// Keep an open directory for each updated gitlink. New submodule paths
+// are pinned separately by the guard that creates their directories.
+fn _install_pins(list<_InstallFile> added, list<bytes> created) -> list<bytes> {
+    let mut fresh = set<bytes>();
+    for name in created { set_insert(fresh,name); }
+    let mut pins = list<bytes>();
+    for item in added {
+        if item.mode==0o160000 && !set_contains(fresh,item.name) { push(pins,item.name); }
+    }
+    pins
+}
+
+eq enum _BackupStep { Inspect(int), Open, Check, File(int), Directory(int), Verify }
+
+// Check the number of existing children before opening a private stage.
+// Verify the stage before every rename, including the last directory.
+// A failure leaves all earlier moves in the hands of the rollback guard.
+fn _install_save(int files, int folders, mut fn(_BackupStep) -> result<unit> action) -> result<unit> {
+    if files==0 { return ok(()); }
+    for i in 0..folders { action(_BackupStep::Inspect(i))?; }
+    action(_BackupStep::Open)?;
+    for i in 0..files {
+        action(_BackupStep::Check)?;
+        action(_BackupStep::File(i))?;
+    }
+    for i in 0..folders {
+        action(_BackupStep::Check)?;
+        action(_BackupStep::Directory(i))?;
+    }
+    action(_BackupStep::Verify)
+}
+
+eq enum _BackupProbe { Module(int), Empty(int), Absent(int), Original(int) }
+
+// Recheck the moved originals before writing and again before publication.
+// A replacement can legitimately occupy its old path on the second pass.
+// Removed paths must still be absent and the backed-up directories empty.
+fn _install_verify(int files, int replacements, int modules, int folders,
+                   fn() -> result<unit> stage, mut fn(_BackupProbe) -> bool probe) -> result<unit> {
+    for i in 0..modules {
+        if !probe(_BackupProbe::Module(i)) { return err("Git submodule directory changed during checkout"); }
+    }
+    stage()?;
+    for i in 0..folders {
+        if !probe(_BackupProbe::Empty(i)) { return err("Git checkout directory changed"); }
+    }
+    for i in replacements..files {
+        if !probe(_BackupProbe::Absent(i)) { return err("removed Git checkout path reappeared"); }
+    }
+    for i in 0..files {
+        if !probe(_BackupProbe::Original(i)) { return err("Git checkout original changed"); }
+    }
+    ok(())
+}
+
+eq enum _BackupEnd { File(int), Directory(int) }
+
+// On rollback reattach parent directories before their original children.
+// On success remove the saved files first. Each host operation verifies
+// identity independently and leaves concurrent replacements untouched.
+fn _install_finish(int files, int folders, bool rollback, mut fn(_BackupEnd) -> unit action) {
+    if rollback {
+        for i in 0..folders { action(_BackupEnd::Directory(folders-1-i)); }
+    }
+    for i in 0..files { action(_BackupEnd::File(files-1-i)); }
+    if !rollback {
+        for i in 0..folders { action(_BackupEnd::Directory(i)); }
+    }
+}
+
 eq enum _InstallStep {
     Save, Folders, Module(bytes), Link(bytes,bytes),
     File(bytes,bytes,int,option<(int,int,int)>),
