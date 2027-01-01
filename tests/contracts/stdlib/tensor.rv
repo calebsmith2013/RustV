@@ -1117,6 +1117,9 @@ fn test_tensor_f32_activations() -> result<unit> {
     }
     test.equal(t.channel_spline_f32([-3.0e38,3.0e38],[1.0;3],1.0)?,
         [-3.0e38,3.0e38]);
+    let interior = t.channel_spline_f32([0.0,0.25],[3.0e38;3],1.0)?;
+    test.expect(math.abs(interior[0])<0.000001,"zero interior spline");
+    test.expect(math.abs(interior[1]-7.5e37)<0.000001,"large interior spline");
     let tails = t.channel_spline_f32([-2.0,2.0],[2.0,3.0,4.0],1.0)?;
     test.expect(math.abs(tails[0]+4.5)<0.000001,"left spline tangent");
     test.expect(math.abs(tails[1]-7.5)<0.000001,"right spline tangent");

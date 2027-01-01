@@ -627,17 +627,19 @@ fn channel_spline_f32(mut list<f32> samples, list<f32> slopes, f32 scale) -> res
         let left = slopes[c];
         let center = slopes[n+c];
         let right = slopes[2*n+c];
-        let x = samples[i]*scale;
-        let value = if x<=-1.0 {
-            math.narrow(math.widen(left)*math.widen(x)+(7f64*math.widen(left)-
+        let wx = math.widen(samples[i])*math.widen(scale);
+        let value = if wx<=-1.0f64 {
+            math.narrow(math.widen(left)*wx+(7f64*math.widen(left)-
                 8f64*math.widen(center)+math.widen(right))/12f64)
-        } else if x>=1.0 {
-            math.narrow(math.widen(right)*math.widen(x)+(8f64*math.widen(center)-
+        } else if wx>=1.0f64 {
+            math.narrow(math.widen(right)*wx+(8f64*math.widen(center)-
                 math.widen(left)-7f64*math.widen(right))/12f64)
         } else {
-            let x2 = x*x;
-            let x3 = x2*x;
-            (-1.0/3.0)*(center*x3-3.0*center*x-0.5*(left+right)*x3+0.75*(left-right)*x2)
+            let x2 = wx*wx;
+            let x3 = x2*wx;
+            math.narrow((-1f64/3f64)*(math.widen(center)*x3-3f64*math.widen(center)*wx-
+                0.5f64*(math.widen(left)+math.widen(right))*x3+
+                0.75f64*(math.widen(left)-math.widen(right))*x2))
         };
         if !math.finite(value) { return err("nonfinite spline value"); }
         samples[i] = value;
