@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A version 4 index stores the number of bytes to remove from the last
+// name in most-significant group order. Each continuation increases the
+// high part by one. The first two-byte value is 128, encoded as 80 00.
+use std bytes as buf;
+
+// Count groups without allocating the encoded field.
+fn _git_strip_size(mut int value) -> int {
+    let mut width = 1;
+    while value>=128 {
+        value=(value>>7)-1;
+        width+=1;
+    }
+    width
+}
+
+// Fill the result from the last group so even the highest unsigned
+// value fits without an extra carry or a wider intermediate type.
+fn _git_strip_bytes(mut int value) -> bytes {
+    let mut pos = _git_strip_size(value)-1;
+    let mut output = buf.zeroed(pos+1);
+    output[pos]=value&127;
+    while pos>0 {
+        value=(value>>7)-1;
+        pos-=1;
+        output[pos]=128|(value&127);
+    }
+    output
+}
+
+// Read only as far as the caller's byte and value limits allow. A
+// complete maximum-width value can end exactly on the last input byte.
+fn _git_strip_read(int size, int limit, fn(int) -> int read) -> option<(int,int)> {
+    let mut value = 0;
+    let mut pos = 0;
+    while pos<size {
+        let octet = read(pos);
+        let digit = octet&127;
+        if digit>limit-value { return none(); }
+        value+=digit;
+        pos+=1;
+        if octet<128 { return some((value,pos)); }
+        if value>=limit/128 { return none(); }
+        value=(value+1)*128;
+    }
+    none()
+}
+
+// The bundled client needs both lengths to size its reconstructed path.
+// The byte budget excludes the trailing index checksum.
+fn _git_index_field(int size, fn(int) -> int read) -> option<(int,int,int)> {
+    let (remove,width) = _git_strip_read(size,0xffffffffffffffff,read)?;
+    let mut pos = width;
+    while pos<size {
+        if read(pos)==0 { return some((remove,width,pos-width)); }
+        pos+=1;
+    }
+    none()
+}

@@ -613,9 +613,7 @@ fn _install_name(int version, bytes previous, bytes name, int fixed=62) -> resul
     while shared<count && shared<width && byte_at(name,shared)==byte_at(previous,shared) {
         shared+=1;
     }
-    let drop = width-shared;
-    let strip = if drop<128 { encoding.uint_be(drop,1)? }
-                else { encoding.uint_be(((127+drop/128)<<8) | (drop&127),2)? };
+    let strip = _git_strip_bytes(width-shared);
     ok(buf.join([strip,name[shared..],hex"00"],b""))
 }
 

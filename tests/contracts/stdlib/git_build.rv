@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -60,6 +60,7 @@ fn test_git_build_options() -> result<unit> {
         for flag in ["GIT_REGEX_BUILTIN=1","wildmatch=rustv_git_wildmatch",
                      "git_utf8_iterate=rustv_git_utf8_iterate","git_utf8_char_length=rustv_git_utf8_char_length",
                      "git_utf8_valid_buf_length=rustv_git_utf8_valid_buf_length",
+                     "git_encode_varint=rustv_git_encode_varint",
                      "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\""] {
             test.equal(list_contains(flags,flag),true);
         }

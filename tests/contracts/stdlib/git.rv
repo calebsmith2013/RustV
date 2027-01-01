@@ -2437,6 +2437,34 @@ fn test_commit_grafts() -> result<unit> {
     })
 }
 
+// Version 4 index prefixes have no redundant leading groups. Round
+// trip every width and stop at the first NUL of the byte suffix.
+fn test_git_index_field() -> result<unit> {
+    trials(|n| {
+        for value in [0,1,127,128,255,256,4095,16511,16512,MAX_INT-1,MAX_INT,n] {
+            let data = _git_strip_bytes(value);
+            let size = _git_strip_size(value);
+            test.equal(bytes.len(data),size);
+            test.equal(_git_strip_read(size,value,|i| byte_at(data,i)),some((value,size)));
+            if value>0 {
+                test.equal(_git_strip_read(size,value-1,|i| byte_at(data,i)),none::<(int,int)>());
+            }
+            let row = bytes.concat(data,hex"ff610062");
+            test.equal(_git_index_field(size+4,|i| byte_at(row,i)),some((value,size,2)));
+            for stop in 0..size+3 {
+                test.equal(_git_index_field(stop,|i| byte_at(row,i)),none::<(int,int,int)>());
+            }
+        }
+        test.equal(_git_strip_bytes(127),hex"7f");
+        test.equal(_git_strip_bytes(128),hex"8000");
+        test.equal(_git_strip_bytes(16511),hex"ff7f");
+        test.equal(_git_strip_bytes(16512),hex"808000");
+        test.equal(_git_index_field(2,|_| 0),some((0,1,0)));
+        test.equal(_git_strip_read(32,MAX_INT,|_| 255),none::<(int,int)>());
+        ok(())
+    })
+}
+
 fn test_git_index_entries() -> result<unit> {
     let zero = encoding.bytes(text.repeat("\0",20));
     let id = hex"0123456789abcdef00112233445566778899aabb";

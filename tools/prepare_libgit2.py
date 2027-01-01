@@ -16,8 +16,9 @@ SOURCES = {
     "libssh2.tar.xz": (377348, "ddf4f925110a37300950b16d21b0a480e2ddfbeadeb61055df0fc8a8293ad208"),
 }
 PATCHES = ("libgit2-worktree-mode.patch", "libgit2-known-hosts.patch",
-           "libgit2-rustv-http.patch", "libgit2-rustv-regex.patch")
-TREE = "b9db8141ee6313f40b7505394123fc9ac9ad7025c7292b01b0ed18c9a9705de6"
+           "libgit2-rustv-http.patch", "libgit2-rustv-regex.patch",
+           "libgit2-rustv-index.patch")
+TREE = "366bfefde08241d2e3a861d733ab74233560d84ffe3282b0b4f99a9763bb4fb6"
 
 
 def digest(path):

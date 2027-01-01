@@ -190,6 +190,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+The pinned Git driver and the repository reader share
+`core/git/git_varint.rv`. The fixture for `_git_index_field` also checks
+the NUL after the suffix. Its byte budget excludes the index checksum.
+A zero field width means failure. A one-byte zero keeps the previous
+name, which is valid for successive conflict stages. Keep `git_varint`
+in both `GIT_TREE` and `GIT_BYTES` and run `python3 tools/contracts.py
+stdlib.git stdlib.git_build --stage 2` and `python3 tests/library/git_http.py`.
+
 `core/git/git_text.rv` shares `_utf8_read` with the standard library.
 The pinned client also rejects Unicode noncharacters in path comparisons.
 `_git_text_span` uses only structural widths, even for overlong encodings.

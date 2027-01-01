@@ -25,6 +25,12 @@ as the repository reader. Pathspecs can match across slashes. Directory
 rules keep a single star within a component and use a double star to
 match complete directories. Both accept non-UTF-8 names.
 
+The [version 4 index codec](../../core/git/git_varint.rv) reads and writes
+the number of bytes to remove from the previous filename. The [index
+patch](../../tools/patches/libgit2-rustv-index.patch) passes the available
+byte count so the decoder can check the prefix and the suffix terminator
+without reading into the checksum.
+
 [Git text](../../core/git/git_text.rv) uses the shared UTF-8 reader for
 path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping

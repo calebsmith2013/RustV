@@ -35,6 +35,29 @@ extern "C" {
     fn rustv_git_utf8_iterate(out: *mut u32, input: *const c_char, size: usize) -> c_int;
     fn rustv_git_utf8_char_length(input: *const c_char, size: usize) -> usize;
     fn rustv_git_utf8_valid_buf_length(input: *const c_char, size: usize) -> usize;
+    fn rustv_git_encode_varint(out: *mut u8, size: usize, value: u64) -> c_int;
+    fn rustv_git_index_field(input: *const u8, size: usize, width: *mut usize, suffix: *mut usize) -> u64;
+}
+
+unsafe fn check_index_fields() {
+    for value in [0, 127, 128, 4095, 16511, 16512, u64::MAX] {
+        let width = rustv_git_encode_varint(null_mut(), 0, value);
+        assert!((1..=10).contains(&width));
+        let n = width as usize;
+        let mut data = [0x55u8; 16];
+        assert_eq!(rustv_git_encode_varint(data.as_mut_ptr(), n-1, value), -1);
+        assert_eq!(data, [0x55; 16]);
+        assert_eq!(rustv_git_encode_varint(data.as_mut_ptr(), n, value), width);
+        assert_eq!(data[n], 0x55);
+        data[n+1] = 0;
+        let (mut used, mut tail) = (42,42);
+        for size in 0..n+2 {
+            assert_eq!(rustv_git_index_field(data.as_ptr(), size, &mut used, &mut tail), 0);
+            assert_eq!((used,tail), (0,0));
+        }
+        assert_eq!(rustv_git_index_field(data.as_ptr(), data.len(), &mut used, &mut tail), value);
+        assert_eq!((used,tail), (n,1));
+    }
 }
 
 unsafe fn check_text() {
@@ -137,6 +160,7 @@ fn main() {
         check_patterns();
         check_wildcards();
         check_text();
+        check_index_fields();
         let code = git_clone(&mut repo, args[0].as_ptr(), args[1].as_ptr(), std::ptr::null());
         if code < 0 {
             let error = git_error_last();
@@ -233,4 +257,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

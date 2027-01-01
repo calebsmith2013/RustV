@@ -61,6 +61,7 @@ with tempfile.TemporaryDirectory() as td:
     # The engine is an independent, pinned input to native builds.
     git, bundled = prepare_libgit2.prepare(ROOT, build)
     assert prepare_libgit2.fingerprint(git) == prepare_libgit2.TREE
+    assert b"rustv_git_index_field(" in (git / "libgit2/src/libgit2/index.c").read_bytes()
     assert (build / "git_engine.id").read_text().strip() == git.name
     assert set(prepare_libgit2.SOURCES) == {"libgit2.tar.xz", "libssh2.tar.xz"}
     assert not (git / "zlib").exists()

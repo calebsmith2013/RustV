@@ -367,6 +367,7 @@ fn manifest_path(text name) -> bool {
         "stdlib/git_driver/libssh2.tar.xz" | "stdlib/git_driver/zlib.h" |
         "stdlib/git_driver/rustv_git_http.h" | "tools/patches/libgit2-rustv-http.patch" |
         "stdlib/git_driver/rustv_git_regex.h" | "tools/patches/libgit2-rustv-regex.patch" |
+        "tools/patches/libgit2-rustv-index.patch" |
         "stdlib/sqlite_driver/sqlite3.c.xz" |
         "tests/contracts/stdlib/certs/root.der" | "tests/contracts/stdlib/certs/issuer.der" |
         "tests/contracts/stdlib/certs/peer.der" | "tests/contracts/stdlib/certs/clear.der" |

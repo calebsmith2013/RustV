@@ -83,6 +83,34 @@ mod paths {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_bytes.rs"));
     }
 
+    // The pinned 64-bit index writer queries the length before writing.
+    // Never write part of a field into a short destination.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_encode_varint(*mut u8 dest, usize room, u64 value) -> c_int {
+        let width = primitives::rv__git_strip_size(value) as usize;
+        if !dest.is_null() {
+            if room<width { return -1; }
+            let data = primitives::rv__git_strip_bytes(value);
+            unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), dest, data.len()); }
+        }
+        width as c_int
+    }
+
+    // Zero width signals failure to the client. Keep a decoded zero
+    // distinct from an incomplete prefix or an unterminated suffix.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_index_field(*const u8 input, usize size, *mut usize width,
+                                                   *mut usize suffix) -> u64 {
+        if width.is_null() || suffix.is_null() { return 0; }
+        unsafe { width.write(0); suffix.write(0); }
+        if input.is_null() || size==0 || size>isize::MAX as usize { return 0; }
+        let data = unsafe { std::slice::from_raw_parts(input, size) };
+        let some((value,used,tail)) = primitives::rv__git_index_field(size as int, |i| data[i as usize] as int)
+            else { return 0; };
+        unsafe { width.write(used as usize); suffix.write(tail as usize); }
+        value
+    }
+
     // The pinned client supplies a pointer and a byte count. Slice
     // borrows stay inside the call, including on malformed input.
     #[no_mangle]

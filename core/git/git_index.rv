@@ -10,19 +10,11 @@ fn _index_error(text reason) -> text {
 }
 
 // Version 4 stores the number of bytes to strip from the previous name.
-// Each further group starts one past the preceding representable range.
-fn _index_strip(bytes data, mut int at, int end, int previous) -> option<(int,int)> {
-    let mut value = 0;
-    while at<end {
-        let octet = byte_at(data,at);
-        at+=1;
-        value+=octet&127;
-        if value>previous { return none(); }
-        if octet<128 { return some((previous-value,at)); }
-        if previous<128 || value>=previous/128 { return none(); }
-        value = (value+1)*128;
-    }
-    none()
+// The name length bounds every group, even before the final byte.
+fn _index_strip(bytes data, int at, int end, int previous) -> option<(int,int)> {
+    if at>=end { return none(); }
+    let (drop,width) = _git_strip_read(end-at,previous,|i| byte_at(data,at+i))?;
+    some((previous-drop,at+width))
 }
 
 // Return the full raw name, the stage and the offset of the next entry.

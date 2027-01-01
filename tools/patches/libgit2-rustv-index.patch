@@ -1,0 +1,32 @@
+--- a/libgit2/src/util/varint.h
++++ b/libgit2/src/util/varint.h
+@@ -12,6 +12,7 @@
+ #include <stdint.h>
+
+ extern int git_encode_varint(unsigned char *, size_t, uintmax_t);
+-extern uintmax_t git_decode_varint(const unsigned char *, size_t *);
++extern uintmax_t rustv_git_index_field(const unsigned char *, size_t,
++    size_t *, size_t *);
+
+ #endif
+--- a/libgit2/src/libgit2/index.c
++++ b/libgit2/src/libgit2/index.c
+@@ -2626,14 +2626,16 @@
+ 		size_t varint_len, last_len, prefix_len, suffix_len, path_len;
+ 		uintmax_t strip_len;
+
+-		strip_len = git_decode_varint((const unsigned char *)path_ptr, &varint_len);
++		if (path_offset >= buffer_size - checksum_size)
++			return index_error_invalid("incorrect prefix length");
++		strip_len = rustv_git_index_field((const unsigned char *)path_ptr,
++			buffer_size - checksum_size - path_offset, &varint_len, &suffix_len);
+ 		last_len = strlen(last);
+
+ 		if (varint_len == 0 || last_len < strip_len)
+ 			return index_error_invalid("incorrect prefix length");
+
+ 		prefix_len = last_len - (size_t)strip_len;
+-		suffix_len = strlen(path_ptr + varint_len);
+
+ 		GIT_ERROR_CHECK_ALLOC_ADD(&path_len, prefix_len, suffix_len);
+ 		GIT_ERROR_CHECK_ALLOC_ADD(&path_len, path_len, 1);

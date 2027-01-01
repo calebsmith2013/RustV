@@ -26,7 +26,7 @@ Inspect and synchronize Git repositories. Import with `use std git;`.
 
 ## Source files
 
-[`git_ancestry.rv`](git_ancestry.rv) [`git_commit.rv`](git_commit.rv) [`git_index.rv`](git_index.rv) [`git_history.rv`](git_history.rv) [`git_records.rv`](git_records.rv) [`git_pack.rv`](git_pack.rv) [`git_status.rv`](git_status.rv) [`git_storage.rv`](git_storage.rv) [`git_tag.rv`](git_tag.rv) [`git_transport.rv`](git_transport.rv) [`git_tree.rv`](git_tree.rv) [View all sources](.)
+[`git_ancestry.rv`](git_ancestry.rv) [`git_commit.rv`](git_commit.rv) [`git_index.rv`](git_index.rv) [`git_varint.rv`](git_varint.rv) [`git_history.rv`](git_history.rv) [`git_records.rv`](git_records.rv) [`git_pack.rv`](git_pack.rv) [`git_status.rv`](git_status.rv) [`git_storage.rv`](git_storage.rv) [`git_tag.rv`](git_tag.rv) [`git_transport.rv`](git_transport.rv) [`git_tree.rv`](git_tree.rv) [View all sources](.)
 
 The [SDK adapter](../../stdlib/modules/git/git.rv) links the implementation to the native runtime.
 
