@@ -200,7 +200,7 @@ def check(kit, work, service=False, developer=False):
 
     # Check the adapters through a relocated four-library kit. The command
     # has no access to the full SDK or its transport dependencies.
-    assert {"db", "env", "parallel", "service", "syntax", "unicode", "url"} <= set(modules)
+    assert {"db", "env", "parallel", "regex", "service", "syntax", "unicode", "url"} <= set(modules)
     shutil.copyfile(ROOT / "tests/programs/runtime/command_data.rv", source)
     run(compiler, "build", source, "-o", app)
     assert run(app).stdout == "Café / greet\n"
