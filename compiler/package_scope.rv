@@ -1,6 +1,62 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text as utf8;
 
+// Count distinct owners, not source files. An empty owner denotes the
+// application itself. A missing module declaration contributes nothing.
+// Keep one ordered list of direct dependencies per package for lookups,
+// transitive walks and diagnostics in the compiler, editor and exporter.
+struct PackageIndex(map<text,int> counts, set<(text,text)> sources,
+                    map<text,list<(text,text)>> routes);
+
+fn package_index(mut fn() -> option<(text,text)> next,
+                 mut fn() -> option<(text,list<(text,text)>)> dependencies) -> PackageIndex {
+    let mut counts = map<text,int>();
+    let mut sources = set<(text,text)>();
+    let mut routes = map<text,list<(text,text)>>();
+    while let some((owner,name)) = next() {
+        if name!="" && set_insert(sources,(name,owner)) {
+            let total = option_unwrap_or(map_get(counts,name),0);
+            put(counts,name,total+1);
+        }
+    }
+    while let some((owner,entries)) = dependencies() { put(routes,owner,entries); }
+    PackageIndex(counts,sources,routes)
+}
+
+// Multiple files in the same namespace still share their generated names.
+fn package_label(PackageIndex index, text owner, text name) -> text {
+    package_namespace(owner,name,option_unwrap_or(map_get(index.counts,name),0))
+}
+
+// Manifest entries are in key order. A quoted dependency name may
+// contain non-identifier characters and must retain its original spelling
+// in a diagnostic. Strip only the delimiting quotes for lookup.
+fn package_target(list<(text,text)> entries, text label) -> option<text> {
+    let mut start = 0;
+    let mut end = utf8.byte_len(label);
+    while start<end && text_byte_at(label,start)==34 { start+=1; }
+    while end>start && text_byte_at(label,end-1)==34 { end-=1; }
+    let key = label[start..end];
+    let mut lo = 0;
+    let mut hi = list_len(entries);
+    while lo<hi {
+        let mid = lo+(hi-lo)/2;
+        let (name,target) = entries[mid];
+        if key==name { return some(target); }
+        if key<name { hi = mid; } else { lo = mid+1; }
+    }
+    none()
+}
+
+// Keep the same ownership snapshot for explicit and unqualified imports.
+fn package_resolve(PackageIndex index, text owner, option<text> key, text name,
+                   fn(text) -> text quote) -> result<text> {
+    let count = option_unwrap_or(map_get(index.counts,name),0);
+    let edges = |from| option_unwrap_or(map_get(index.routes,from),list<(text,text)>());
+    package_import(owner,key,name,count,|target| set_contains(index.sources,(name,target)),
+                   |label| package_target(edges(owner),label),edges,quote)
+}
+
 // A dependency's identity is the first path of dependency keys in the
 // manifest graph. Never mix a filesystem path into generated symbols.
 fn package_namespace(text owner, text name, int declarations) -> text {

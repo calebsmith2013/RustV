@@ -710,6 +710,8 @@ Integrity	compiler.native_builder	test_builder_edit_bounds	compiler.expressions	
 Input	compiler.operations	test_core_call_forms	compiler.core_operation	Distinguish array length arguments, scalar constants and operations allowed as stored values
 Input	compiler.operations	test_operation_lookup	compiler.library_operation compiler.operation_diagnostic	Check lookup counts, calling convention and exact suggestions for unknown operations
 Integrity	compiler.operations	test_standard_leaf_calls	compiler.library_operation compiler.native_statistics	Match the direct call decision for individual standard functions and statistics operations
+Integrity	compiler.package_scope	test_package_index	compiler.package_index compiler.package_label compiler.package_resolve	Share declarations and ordered dependencies across qualified, transitive and ambiguous imports.
+Input	compiler.package_scope	test_package_target	compiler.package_target	Match quoted keys in sorted dependency tables and preserve Unicode key spelling.
 Input	compiler.package_scope	test_package_identity	compiler.package_ambiguity compiler.package_import compiler.package_namespace	Check package qualification and report a missing member against the selected dependency
 Integrity	compiler.package_scope	test_package_graph_closure	compiler.package_import	Compare package resolution with reachable dependencies and preserve the selected module name
 Limits	compiler.package_scope	test_package_edit_ranges	compiler.package_exports	Bound file and name lookups and check the exact number and positions of generated export edits

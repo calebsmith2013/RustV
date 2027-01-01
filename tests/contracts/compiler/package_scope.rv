@@ -241,3 +241,56 @@ fn test_package_edit_ranges() -> result<unit> {
         ok(())
     })
 }
+
+fn test_package_index() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let common = "cfg"+suffix;
+        let unique = "only"+suffix;
+        let quote = |value| "\""+value+"\"";
+        let mut files = [("east",common),("east",common),("west",common),("east",unique),
+                         ("east",unique),("","shared"),("up","shared"),("west","")];
+        let direct = [("a","east"),("blue-kit","west"),("z","east")];
+        let mut links = [("",direct),("east",[("parent","up")]),("west",[("parent","up")]),
+                         ("up",[("again","east")])];
+        let index = package_index(|| list_pop(files),|| list_pop(links));
+        test.equal(list_len(files),0);
+        test.equal(list_len(links),0);
+        test.equal(map_get(index.counts,common),some(2));
+        test.equal(map_get(index.counts,unique),some(1));
+        test.equal(map_get(index.counts,"shared"),some(2));
+        test.equal(map_get(index.counts,""),none());
+        test.equal(package_label(index,"east",common),"east."+common);
+        test.equal(package_label(index,"east",unique),unique);
+        test.equal(package_label(index,"","shared"),"shared");
+        test.equal(package_resolve(index,"",some("\"blue-kit\""),common,quote),ok("west."+common));
+        test.equal(package_resolve(index,"west",none(),common,quote),ok("west."+common));
+        test.equal(package_resolve(index,"",none(),common,quote),err("ambiguous module "+common+
+            "\n  = use local a."+common+" as alias; or use local \"blue-kit\"."+common+
+            " as alias; or use local z."+common+" as alias;"));
+        test.equal(package_resolve(index,"",none(),unique,quote),ok(unique));
+        test.equal(package_resolve(index,"",some("\"missing\""),unique,quote),
+            err("unknown dependency \"missing\". Add a path for it under [dependencies]"));
+        test.equal(package_resolve(index,"east",none(),"shared",quote),ok("up.shared"));
+        test.equal(package_resolve(index,"",none(),"unknown",quote),ok("unknown"));
+        test.equal(package_resolve(index,"",some("blue-kit"),unique,quote),
+            err("dependency blue-kit has no module "+unique));
+        ok(())
+    })
+}
+
+fn test_package_target() -> result<unit> {
+    trials(|n| {
+        let owner = "p"+int_text(n);
+        let entries = [("base",owner),("mid","b"),("one-two","c"),("z","d"),("雪","e")];
+        for (key,target) in entries {
+            test.equal(package_target(entries,key),some(target));
+            test.equal(package_target(entries,"\""+key+"\""),some(target));
+        }
+        for bad in ["","\"","\"\"","a","one","BASE","雪x","p"+owner] {
+            test.equal(package_target(entries,bad),none());
+        }
+        test.equal(package_target([],"base"),none());
+        ok(())
+    })
+}

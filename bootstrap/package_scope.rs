@@ -5,7 +5,9 @@
 use super::Result;
 #[cfg(rv_scanner)]
 use super::scanner;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(any(not(rv_scanner), not(target_arch = "wasm32")))]
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -31,6 +33,20 @@ impl Packages {
             .map_or("", String::as_str)
     }
 
+    #[cfg(rv_scanner)]
+    pub fn modules<'a>(&self, mut files: impl Iterator<Item = (&'a Path, &'a str)>) -> Modules {
+        let mut edges = self.edges.iter();
+        let index = scanner::rv_package_index(
+            || files.next().map(|(path, module)| (self.owner(path).into(), module.into())),
+            || edges.next().map(|(owner, direct)| {
+                let entries = direct.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                (owner.clone(), scanner::RvList::new(entries))
+            }),
+        );
+        Modules { index }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn modules<'a>(&self, files: impl Iterator<Item = (&'a Path, &'a str)>) -> Modules {
         let mut names = Modules::default();
         for (path, module) in files {
@@ -62,41 +78,30 @@ impl Packages {
     }
 }
 
-#[derive(Default)]
+#[cfg_attr(not(rv_scanner), derive(Default))]
 pub(super) struct Modules {
+    #[cfg(rv_scanner)]
+    index: scanner::rv_PackageIndex,
+    #[cfg(not(rv_scanner))]
     declaring: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Modules {
     #[cfg(rv_scanner)]
     pub fn namespace(&self, owner: &str, module: &str) -> String {
-        let count = self.declaring.get(module).map_or(0, BTreeSet::len);
-        scanner::rv_package_namespace(owner.into(), module.into(), count as u64)
+        scanner::rv_package_label(self.index.clone(), owner.into(), module.into())
     }
 
     #[cfg(rv_scanner)]
     pub fn resolve(
         &self,
-        packages: &Packages,
+        _packages: &Packages,
         owner: &str,
         key: Option<&str>,
         module: &str,
     ) -> Result<String> {
-        let candidates = self.declaring.get(module);
-        scanner::rv_package_import(
-            owner.into(),
-            key.map(str::to_owned),
-            module.into(),
-            candidates.map_or(0, BTreeSet::len) as u64,
-            |target| candidates.is_some_and(|sources| sources.contains(&target)),
-            |key| packages.edges.get(owner)?.get(key.trim_matches('"')).cloned(),
-            |source| {
-                scanner::RvList::new(
-                    packages.edges.get(&source).into_iter().flatten()
-                        .map(|(name, target)| (name.clone(), target.clone()))
-                        .collect(),
-                )
-            },
+        scanner::rv_package_resolve(
+            self.index.clone(), owner.into(), key.map(str::to_owned), module.into(),
             |name| format!("{name:?}"),
         )
     }
