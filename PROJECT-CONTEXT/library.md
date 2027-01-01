@@ -46,6 +46,12 @@ for stage comparisons so public type aliases are emitted as in the SDK.
   `devicetree`, `multiboot`, `tar`, `psf`, `packet` and ELF symbolization.
   Verify API examples and the `tween` curves with the [build checks](verification.md).
 
+## Classic AVI
+
+The [AVI module](../core/avi/avi.rv) works on file prefixes, packet headers and payload sizes. Keep file I/O in the caller so a writer can spool encoded chunks once. The four-byte `movi` tag counts towards the list length and index offsets. The pad after odd-sized payloads counts towards the following offset and is excluded from the stored payload length.
+
+Run `python3 tools/contracts.py stdlib.avi --stage 2 --cases 256 --sdk-coverage`. The [contracts](../tests/contracts/stdlib/avi.rv) include a two-frame FFmpeg fixture with audio first and check the index against explicit bytes.
+
 ## Application runtime
 
 - Keep the parallel entry point and the default `block_on` on the same `block_on_native` driver. The optional shared runtime uses its own `block_on` and can still enter RustV for a borrowed call. `trace::Site` implements `Display` to write frames straight into the diagnostic. Check both schedulers with `python3 tools/contracts.py stdlib.runtime_dispatch --stage 2 --cases 64`, then repeat with `--sdk-coverage`. Run `python3 tests/stages/runtime_sites.py` for full panic messages.

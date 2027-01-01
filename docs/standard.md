@@ -128,6 +128,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`resample`](api/resample.md) | [Sample numeric signals](api/resample.md) or reuse nearest, linear, cubic and Lanczos filter weights across image channels. |
 | [`wav`](api/wav.md) | `info(path)` returns channels, rate, frames and bits. `read_pcm16(path)` returns interleaved normalized floats. `encode_pcm16(rate, channels, samples)` returns WAV bytes, with samples scaled to signed 16-bit PCM. Read and encode are fallible. |
 | [`audio`](api/audio.md) | `play_wav(path)` opens the default audio output and waits for playback. File, decode and device errors return to the caller. |
+| [`avi`](api/avi.md) | Read and write AVI video packets and optional PCM audio in memory. |
 
 Stream and channel handles share state across copies. Concurrent reads consume from the same stream. A receiver yields `none()` after all senders have been dropped and queued messages are drained. The channel record itself holds a sender.
 
