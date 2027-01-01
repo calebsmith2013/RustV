@@ -303,6 +303,7 @@ COMPANIONS = {
     "stdlib.platform": ("archive", "glob_walk", "glob_cursor"),
     "stdlib.output_steps": ("io_write", "io_send"),
     "stdlib.io_frame": ("io_frame", "io"),
+    "stdlib.random": ("random_stream",),
     "stdlib.qr_payload": ("qr_data", "qr_decode"),
     "stdlib.raster_svg_pixels": (
         "raster_svg_numbers", "raster_svg_colors", "raster_svg_paint", "raster_svg_filter_pixels",

@@ -3,9 +3,11 @@
 // compatible with the RustV 0.0.9 generator, including draw rejections.
 use std math;
 
+const _BLOCK_DRAWS = 128;
 type State = array<u32, 1024>;
 type Seed = array<u8, 32>;
-struct Block(State table, int start, array<int, 128> draws);
+struct Block(State table, int start, array<int, _BLOCK_DRAWS> draws);
+struct Cursor(Block block, int index);
 
 // Convert a 32-bit word to the general unsigned integer type.
 fn widen(u32 value) -> int { option_unwrap_or(to_int(value), 0) }
@@ -41,7 +43,7 @@ fn expand(Seed seed) -> State {
 // Advance a quarter of a cycle per call so the native handle only
 // exchanges tables once for every 128 candidate draws.
 fn advance(mut State table, int start, bool preparing) -> Block {
-    let mut draws = array[0; 128];
+    let mut draws = array[0; _BLOCK_DRAWS];
     let base = start & 512;
     let other = 512 - base;
     let r = if base == 0 { 23 } else { 9 };
@@ -65,12 +67,12 @@ fn advance(mut State table, int start, bool preparing) -> Block {
 }
 
 // Warm up the expanded tables and initialize the stream cursor.
-fn initialize(Seed seed) -> Block {
+fn initialize(Seed seed) -> Cursor {
     let mut state = expand(seed);
     for page in 0..4 {
         state = advance(state, 256 * page, true).table;
     }
-    advance(state, 0, false)
+    Cursor(advance(state, 0, false), 0)
 }
 
 // Return the upper half of the product without a wider integer type.
@@ -88,10 +90,20 @@ fn bounded(int value, int upper) -> option<int> {
     some(hi * b + (mid >> 32) + carry)
 }
 
-// Reject an empty range and resample until the draw fits the bound.
-fn sample(int upper, fn() -> int next) -> result<int> {
+// Reject an empty range before reading the stream. The position counts
+// candidates, including rejected draws. Refill only on the first read
+// past a block, even if reaching that boundary took several retries.
+fn sample(int upper, int position, mut fn(int) -> int draw,
+          mut fn() -> unit refill) -> result<(int,int)> {
     if upper == 0 { return err("random bound must be positive"); }
+    let mut index = position;
     loop {
-        if let some(n) = bounded(next(), upper) { return ok(n); }
+        if index == _BLOCK_DRAWS {
+            refill();
+            index = 0;
+        }
+        let candidate = draw(index);
+        index += 1;
+        if let some(value) = bounded(candidate,upper) { return ok((value,index)); }
     }
 }

@@ -11,36 +11,28 @@ mod stream {
 }
 use stream::rustv as hc;
 
-pub struct Cursor {
-    hc::rv_Block block,
-    usize index,
-}
-
-impl Cursor {
-    // Consume a cached draw and advance the generator when the block is exhausted.
-    fn next(&mut self) -> int {
-        if self.index == len(self.block.p_draws.0) {
-            self.block = hc::rv_advance(self.block.p_table.clone(), self.block.p_start, false);
-            self.index = 0;
-        }
-        let value = self.block.p_draws.0[self.index];
-        self.index += 1;
-        value
-    }
-}
-
-pub type Generator = Arc<Mutex<Cursor>>;
+pub type Generator = Arc<Mutex<hc::rv_Cursor>>;
 
 // Initialize a locked stream from the supplied 32-byte key.
 pub(crate) async fn rv_start(RvArray<u8, 32> key) -> Generator {
-    Arc::new(Mutex::new(Cursor {
-        block: hc::rv_initialize(hc::RvArray(key.0)),
-        index: 0,
-    }))
+    Arc::new(Mutex::new(hc::rv_initialize(hc::RvArray(key.0))))
 }
 
-// Hold the shared cursor for the entire bounded draw, including retries.
+// Lend the block to the synchronous sampler without copying 128 draws
+// for every request. The same lock protects the refill and the index.
 pub(crate) async fn rv_sample_stream(Generator generator, int upper) -> result<int, text> {
     let cursor = RefCell::new(generator.lock().map_err(|e| e.to_string())?);
-    hc::rv_sample(upper, || cursor.borrow_mut().next())
+    let start = cursor.borrow().p_index;
+    let (value, next) = hc::rv_sample(
+        upper,
+        start,
+        |index| cursor.borrow().p_block.p_draws.0[index as usize],
+        || {
+            let mut locked = cursor.borrow_mut();
+            let block = &mut locked.p_block;
+            *block = hc::rv_advance(block.p_table.clone(), block.p_start, false);
+        },
+    )?;
+    cursor.into_inner().p_index = next;
+    ok(value)
 }

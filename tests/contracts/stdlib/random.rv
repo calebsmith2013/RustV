@@ -124,3 +124,39 @@ fn test_random_edited_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_random_cursor_boundaries() -> result<unit> {
+    let mut reads = 0;
+    let mut fills = 0;
+    let invalid = sample(0,128,|i| { reads+=1; i },|| { fills+=1; });
+    test.equal(invalid,err("random bound must be positive"));
+    test.equal((reads,fills),(0,0));
+    // The last candidate can succeed without preparing the next table.
+    test.equal(sample(1,127,|i| 0,|| { fills+=1; })?,(0,128));
+    test.equal(fills,0);
+    trials(|n| {
+        let start = n%129;
+        let rejects = draw(n,3)%386;
+        let mut offsets = list<int>();
+        let mut pages = 0;
+        // With an upper bound of one, MAX_INT is rejected and zero succeeds.
+        let pair = sample(1,start,|at| {
+            push(offsets,at);
+            if list_len(offsets)<=rejects { return MAX_INT; }
+            0
+        },|| { pages+=1; })?;
+        test.equal((pages,pair),((start+rejects)/128,(0,1+(start+rejects)%128)));
+        test.equal(offsets,[for i in 0..rejects+1 { (start+i)%128 }]);
+
+        let left = rng.hc128(some(n))?;
+        let alias = left;
+        let right = rng.hc128(some(n))?;
+        for i in 0..260 {
+            let cursor = if i%2==0 { left } else { alias };
+            if i%128==0 { test.expect(is_err(rng.below(cursor,0)),"zero bound advanced"); }
+            let bound = if i%3==0 { 1 } else { MAX_INT };
+            test.equal(rng.below(cursor,bound)?,rng.below(right,bound)?);
+        }
+        ok(())
+    })
+}
