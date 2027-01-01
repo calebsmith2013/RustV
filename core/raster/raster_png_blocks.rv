@@ -412,6 +412,17 @@ fn _png_filtered(int width, int height, int channels, native.Buffer out, native.
     let length = (width * channels + 1) * height;
     let raw = native.region(work, 0, length);
     let table = native.region(work, length, deflate_workspace(length, 3));
+    let block = native.region(out, _png_block_start(), deflate_bound(length));
+    let n = deflate(native.view(raw), 3, block, table);
+    if n == 0 { return 0; }
+    _png_assemble(width,height,channels,out,raw,n)
+}
+
+// Eight signature bytes, 25 IHDR bytes, the IDAT length and tag, and two zlib bytes.
+fn _png_block_start() -> int { 8 + 25 + 8 + 2 }
+
+// Wrap the compressed payload in the shared header, checksums and trailer.
+fn _png_assemble(int width, int height, int channels, native.Buffer out, native.Buffer raw, int n) -> int {
     native.copy(out, 0, hex"89504e470d0a1a0a", 0, 8);
     native.copy(out, 12, b"IHDR", 0, 4);
     _put32(out, 16, width);
@@ -422,9 +433,6 @@ fn _png_filtered(int width, int height, int channels, native.Buffer out, native.
     native.put_u8(out, 25, kind);
     let idat = _chunk_end(out, 8, 13);
     native.copy(out, idat + 4, hex"49444154785e", 0, 6);
-    let block = native.region(out, idat + 10, deflate_bound(length));
-    let n = deflate(native.view(raw), 3, block, table);
-    if n == 0 { return 0; }
     _put32(out, idat + 10 + n, native.adler32(native.view(raw)));
     let end = _chunk_end(out, idat, n + 6);
     native.copy(out, end + 4, b"IEND", 0, 4);

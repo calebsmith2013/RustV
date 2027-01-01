@@ -185,6 +185,24 @@ fn test_raster_png() -> result<unit> {
     let retained = raster.encode(clear,"png")?;
     test.equal(retained[25],6);
     test.equal(image_bytes(raster.decode(retained)?),image_bytes(clear));
+    // A filter byte and 85 RGB pixels make a 256-byte scanline.
+    // Check both sides of the 16 KiB threshold and runs spanning rows.
+    for h in 63..66 {
+        let source = image_from_pixels(85,h,[0x234567ff;85*h])?;
+        let encoded = raster.encode(source,"png-rgb")?;
+        test.equal(encoded[43]&7,if h<64 { 3 } else { 5 });
+        test.equal(image_bytes(raster.decode(encoded)?),image_bytes(source));
+    }
+    // Smooth rows, noisy rows and a transition between the two.
+    for rows in [0,9,96] {
+        let pixels = [for i in 0..(97*96) {
+            let shade = if i<97*rows { (i%97)*0x010101 } else { draw(7,i)&0xffffff };
+            (shade<<8)|255
+        }];
+        let source = image_from_pixels(97,96,pixels)?;
+        let encoded = raster.encode(source,"png-rgb")?;
+        test.equal(image_bytes(raster.decode(encoded)?),image_bytes(source));
+    }
     trials(|n| {
         let w = 1 + n % 13;
         let h = 1 + draw(n,1) % 11;

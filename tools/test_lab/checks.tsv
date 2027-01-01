@@ -1842,7 +1842,7 @@ Integrity	stdlib.raster	test_raster_edge_blocks	raster.blur raster.pixelate	Comp
 Limits	stdlib.raster	test_raster_transform_bounds	raster.crop raster.resize raster.thumbnail raster.threshold raster.tint raster.rotate raster.overlay	Reject bad dimensions, crop overflow, invalid color values and filter suffixes and clip extreme signed offsets
 Input	stdlib.raster	test_raster_formats	raster.decode raster.decode_as raster.decode_svg raster.encode	Round-trip PNG and QOI by signature and explicit format and reject malformed SVG
 Input	stdlib.raster	test_raster_qoi	raster.decode raster.encode	Reconstruct runs and color deltas and reject an incomplete end marker
-Input	stdlib.raster	test_raster_png	raster.decode raster.decode_as raster.encode	Check RGB and RGBA types, transparency rejection, signature, pixels, checksum and final trailer
+Input	stdlib.raster	test_raster_png	raster.decode raster.decode_as raster.encode	Check RGB and RGBA types, transparency rejection, compression thresholds, mixed scanlines, signature, pixels, checksum and final trailer
 Limits	stdlib.raster	test_raster_bitmap_rows	raster.decode raster.decode_as raster.encode	Check BMP row order and channel masks, then reject truncated rows, invalid widths and bad pixel offsets
 Limits	stdlib.texture_planes	test_texture_planes	raster.decode	Compare renderer and decoded channels after an image edit while preserving the original and rejecting invalid rectangles
 Integrity	stdlib.raster_png	test_texture_png_blocks	raster.decode	Check RGB and RGBA scanlines, stored block lengths, checksums and exact decoded bytes across the 65535-byte boundary

@@ -143,14 +143,20 @@ def check_png(work):
     for width, height in sizes:
         pixels = opaque[:4 * width * height]
         lines.append(f'    print(encoding.hex(raster.encode(image_rgba({width},{height},hex"{pixels.hex()}")?,"png-rgb")?));')
+    # A gradient larger than 16 KiB uses the RGB dynamic Huffman block.
+    lines.append('    let ramp = [for i in 0..(129*103) { (i%129)*0x01010100+255 }];')
+    lines.append('    print(encoding.hex(raster.encode(image_from_pixels(129,103,ramp)?,"png-rgb")?));')
     lines.extend(["    ok(())", "}"])
     source = work / "png.rv"
     source.write_text("\n".join(lines), encoding="utf-8")
     actual = run(work, source).splitlines()
-    assert len(actual) == len(cases) + 1 + len(sizes)
+    assert len(actual) == len(cases) + 2 + len(sizes)
     for i, (_, expected) in enumerate(cases):
         assert bytes.fromhex(actual[i]) == expected, i
     assert read_pixels(bytes.fromhex(actual[len(cases)]), 16, 12, 4) == rgba
     for (w, h), line in zip(sizes, actual[len(cases)+1:]):
         assert read_pixels(bytes.fromhex(line), w, h, 3) == rgb[:3 * w * h]
+    ramp = bytes.fromhex(actual[-1])
+    assert ramp[43] & 7 == 5
+    assert read_pixels(ramp, 129, 103, 3) == bytes(i // 3 for i in range(129 * 3)) * 103
     print(f"PNG passed {len(cases)} decoded images, {len(bad)} malformed inputs and independent RGB and RGBA zlib readback")

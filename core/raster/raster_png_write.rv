@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use native;
+use std math;
 
 // Encode filtered RGBA scanlines and assemble the PNG chunks.
 fn _write_png(image source, bool icon) -> result<bytes> {
@@ -32,11 +33,155 @@ fn _write_rgb_png(image source) -> result<bytes> {
             native.put_u8(file,3*i+2,native.u8(data,4*i+2));
         }
         storage(_png_pack_scratch(width,height,3),|work| {
-            let rows = native.region(work,0,(width*3+1)*height);
+            let length = (width*3+1)*height;
+            let rows = native.region(work,0,length);
             _filter_rows(native.view(file),rows,width,height,3);
+            let table = native.region(work,length,deflate_workspace(length,3));
+            let block = native.region(file,_png_block_start(),deflate_bound(length));
+            let packed = _pixel_block(native.view(rows),block,table);
+            if packed!=0 { return ok(_png_assemble(width,height,3,file,rows,packed)); }
             let used = _png_filtered(width,height,3,file,work);
             if used==0 { return err("PNG compression failed"); }
             ok(used)
         })
     })
+}
+
+// The residuals of a filtered RGB scanline are usually concentrated
+// around zero. Code the literals and runs with one dynamic DEFLATE block.
+// Leave small or noisy inputs to the general-purpose match finder.
+
+// RFC 1951 sections 3.2.2 and 3.2.7. Sample at most 16,383 bytes.
+// A positive weight for every symbol keeps unsampled bytes encodable.
+fn _pixel_codes(native.View data, native.Buffer output, native.Buffer words) -> int {
+    let size = native.length(data);
+    let mut weight = array[1; 286];
+    let step = (size/8192) | 1;
+    let mut at = 0;
+    while at < size {
+        weight[native.u8(data,at)] += 1;
+        at += step;
+    }
+    let samples = size / step;
+    let mut near = weight[0];
+    for i in 1..4 { near += weight[i]+weight[256-i]; }
+    if near*8 < samples { return 0; }
+    // Reserve short codes for the most frequent run lengths and the
+    // maximum length, which repeats across constant spans.
+    for i in 257..286 {
+        let rank = i-256;
+        weight[i] += samples / (64 * rank * rank);
+    }
+    weight[285] += samples/256;
+
+    // Store each queue item as weight and node index. The low 10 bits
+    // are enough for 286 leaves and their 285 parents.
+    let mut heap = array[0; 287];
+    for i in 0..286 {
+        let value = (weight[i] << 10) | i;
+        let mut j = i+1;
+        while j > 1 && heap[j/2] > value {
+            heap[j] = heap[j/2];
+            j = j/2;
+        }
+        heap[j] = value;
+    }
+    let mut parents = array[0; 571];
+    let mut count = 286;
+    for node in 286..571 {
+        let mut combined = 0;
+        for child in 0..2 {
+            let item = heap[1];
+            parents[item & 1023] = node;
+            combined += item >> 10;
+            let mut value = (combined << 10) | node;
+            if child == 0 {
+                value = heap[count];
+                count -= 1;
+            }
+            let mut k = 1;
+            while 2*k <= count {
+                let mut low = 2*k;
+                if low < count && heap[low+1] < heap[low] { low += 1; }
+                if value <= heap[low] { break; }
+                heap[k] = heap[low];
+                k = low;
+            }
+            heap[k] = value;
+        }
+    }
+
+    // Parents have higher indices, so root-to-leaf depths can overwrite
+    // the links in descending order. Decline trees deeper than DEFLATE permits.
+    let mut frequency = array[0;16];
+    for i in 0..570 {
+        let j = 569-i;
+        let depth = parents[parents[j]]+1;
+        if depth>15 { return 0; }
+        parents[j] = depth;
+        if j<286 { frequency[depth] += 1; }
+    }
+    let mut codes = array[0;16];
+    for i in 1..16 { codes[i] = (codes[i-1] + frequency[i-1]) << 1; }
+    // BFINAL, BTYPE=2, HLIT=29, HDIST=0 and HCLEN=15. Use a complete
+    // four-bit tree for lengths 0..15, without the three repeat codes.
+    let mut pos = _bits(output,0,5 | (29 << 3) | (15 << 13),17);
+    pos = _bits(output,pos,0,9);
+    for i in 0..16 { pos = _bits(output,pos,4,3); }
+    for i in 0..286 {
+        let n = parents[i];
+        pos = _bits(output,pos,_reverse_code(n,4),4);
+        native.put_u32(words,4*i,(_reverse_code(codes[n],n)<<4) | n);
+        codes[n] += 1;
+    }
+    // A run uses the single distance symbol 0 with a one-bit code.
+    _bits(output,pos,_reverse_code(1,4),4)
+}
+
+// A zero return requests the ordinary encoder. Even on early exit no
+// write can cross the output or scratch bounds.
+fn _pixel_block(native.View data, native.Buffer output, native.Buffer table) -> int {
+    let size = native.length(data);
+    if size < 16384 || native.capacity(table)<4*286 || native.capacity(output)<deflate_bound(size) { return 0; }
+    let words = native.region(table,0,4*286);
+    let pos = _pixel_codes(data,output,words);
+    if pos==0 { return 0; }
+    let mut write = pos/8;
+    let mut fill = pos&7;
+    let mut bits = native.u8(native.view(output),write) & ((1<<fill)-1);
+    let mut at = 0;
+    while at < size {
+        let mut span = 1;
+        let mut item = native.u32(native.view(words),4*native.u8(data,at));
+        let mut extra = 0;
+        let mut width = 0;
+        if at>0 && size-at>=4 && native.u32(data,at)==native.u32(data,at-1) {
+            let end = if size-at>258 { 258 } else { size-at };
+            span = 4;
+            while span<end && native.u8(data,at+span)==native.u8(data,at) { span+=1; }
+            let run = _length_code(span);
+            item = native.u32(native.view(words),4*run.number);
+            extra = run.extra;
+            width = run.width+1;
+        }
+        // Each step adds at most 15 code bits, five extra length bits
+        // and one zero distance bit to at most 31 buffered bits.
+        let n = item&15;
+        bits = bits | (((item>>4) | (extra<<n)) << fill);
+        fill += n+width;
+        if fill>=32 {
+            let word = if native.little_endian() { bits } else { math.swap_bytes32(bits) };
+            if !native.put_u32(output,write,word) { return 0; }
+            bits = bits >> 32;
+            fill -= 32;
+            write += 4;
+        }
+        at += span;
+    }
+    let stop = native.u32(native.view(words),4*256);
+    bits = bits | ((stop>>4)<<fill);
+    let tail = (fill+(stop&15)+7)/8;
+    if write+tail>=deflate_bound(size) { return 0; }
+    for i in 0..tail { native.put_u8(output,write+i,bits>>(8*i)); }
+    write+tail
 }
