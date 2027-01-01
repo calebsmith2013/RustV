@@ -661,7 +661,7 @@ pub(super) struct HeaderSyntax {
 
 #[cfg(rv_scanner)]
 struct PreparedSignature {
-    parameters: Vec<(usize, Binding, Option<String>)>,
+    parameters: syntax::RvList<syntax::rv_ParameterSlot>,
     output: String,
     text: std::rc::Rc<ParameterText>,
 }
@@ -675,9 +675,14 @@ struct ParsedHeader<T> {
 
 #[cfg(rv_scanner)]
 impl<T> ParsedHeader<T> {
-    fn matches(&self, tokens: &Tokens) -> bool {
-        let width = self.next - self.start;
-        tokens.as_slice().get(..=width) == Some(&tokens.all[self.start..=self.next])
+    fn end(&self, tokens: &Tokens) -> Option<u64> {
+        syntax::rv_cached_parameter_end(
+            tokens.pos as u64, tokens.all.len() as u64, self.start as u64, self.next as u64,
+            |a, b, count| {
+                let (a, b, count) = (a as usize, b as usize, count as usize);
+                tokens.all[a..a+count] == tokens.all[b..b+count]
+            },
+        )
     }
 }
 
@@ -4532,41 +4537,39 @@ impl Parser {
     }
 
     #[cfg(rv_scanner)]
-    fn parameter_references(&mut self, end: usize) -> Result<()> {
-        // The scanner gives us the position just after the parameter name.
-        // Only a leading mut modifies the binding. A mut inside a callback
-        // or generic type must go through ordinary type resolution.
-        if self.at(",") { self.discard()?; }
-        if self.at("mut") { self.discard()?; }
-        self.reference_types(self.words.pos..end - 1)?;
-        self.words.pos = end;
+    fn parameter_references(&mut self, first: u64, end: u64) -> Result<()> {
+        self.reference_types(first as usize..end as usize - 1)?;
+        self.words.pos = end as usize;
         Ok(())
     }
 
     #[cfg(rv_scanner)]
     fn signature(&mut self, values: &mut Parameters, borrowed: bool) -> Result<String> {
         let start = self.words.pos;
-        let share = !values.exported && !borrowed && !values.scope.callback_refs;
-        if share && self.headers.signature.as_ref().is_some_and(|h| h.matches(&self.words)) {
-            // Parameter text and layout have no type IDs. Bind fresh slots
-            // and record references at this declaration's own positions.
+        let (share, hit) = syntax::rv_parameter_reuse(
+            values.exported, borrowed, values.scope.callback_refs,
+            || self.headers.signature.as_ref()?.end(&self.words),
+        );
+        if let Some(next) = hit {
             let cached = self.headers.signature.take().unwrap();
             let layout = &cached.value;
-            let next = start + (cached.next - cached.start);
-            for (i, (offset, binding, receiver)) in layout.parameters.iter().enumerate() {
-                self.parameter_references(start + offset)?;
-                let name = &layout.text.names[i];
-                self.check_binding(name)?;
-                let expected = values.interface.inputs.get(i).copied().unwrap_or(0);
-                if values.scope.bindings.define(name.clone(), *binding, expected).is_some() {
-                    return Err(syntax::rv_duplicate_parameter(name.clone()));
-                }
-                if let Some(ty) = receiver {
-                    values.scope.receivers.insert(name.clone(), ty.clone());
-                }
-            }
-            self.reference_types(self.words.pos..next)?;
-            self.words.pos = next;
+            syntax::rv_parameter_replay(start as u64, layout.parameters.clone(),
+                |i, first, end, binding, receiver| {
+                    self.parameter_references(first, end)?;
+                    let name = &layout.text.names[i as usize];
+                    self.check_binding(name)?;
+                    let expected = values.interface.inputs.get(i as usize).copied().unwrap_or(0);
+                    if values.scope.bindings.define(name.clone(), binding, expected).is_some() {
+                        return Ok(Some(name.clone()));
+                    }
+                    if let Some(ty) = receiver {
+                        values.scope.receivers.insert(name.clone(), ty);
+                    }
+                    Ok(None)
+                },
+            )?;
+            self.reference_types(self.words.pos..next as usize)?;
+            self.words.pos = next as usize;
             values.shared = Some(layout.text.clone());
             let result = layout.output.clone();
             self.headers.signature = Some(cached);
@@ -4575,26 +4578,21 @@ impl Parser {
         let (params, next, result) = super::scanner::parse_signature(
             self.words.all.clone(), start, self.type_imports(), self.synchronous, values.exported,
         );
-        let cache = share && result.is_ok() && self.words.all.get(next).is_some_and(|s| s == "{");
-        let mut parameters = Vec::new();
-        for param in params {
-            self.parameter_references(param.p_next as usize)?;
-            let binding = if param.p_callback {
-                Binding::v_Callback(param.p_arity, param.p_writable)
-            } else if param.p_writable {
-                Binding::v_Mutable
-            } else {
-                Binding::v_Immutable
-            };
-            self.parameter(values, param.p_name, param.p_code, binding)?;
-            if cache && values.defaults.is_empty() {
-                let receiver = values.scope.receivers.get(values.names.last().unwrap()).cloned();
-                parameters.push((self.words.pos - start, binding, receiver));
-            }
-        }
+        let parameters = syntax::rv_parameter_slots(
+            start as u64, syntax::RvList::new(params), share,
+            result.is_ok() && self.words.all.get(next).is_some_and(|s| s == "{"),
+            |first, end, name, code, binding, keep| {
+                self.parameter_references(first, end)?;
+                self.parameter(values, name, code, binding)?;
+                let receiver = if keep {
+                    values.scope.receivers.get(values.names.last().unwrap()).cloned()
+                } else { None };
+                Ok((!values.defaults.is_empty(), receiver))
+            },
+        )?;
         if let Ok(output) = &result {
             self.reference_types(self.words.pos..next)?;
-            if cache && values.defaults.is_empty() {
+            if let Some(parameters) = parameters {
                 let text = std::rc::Rc::new(ParameterText {
                     rendered: values.params.join(","),
                     params: std::mem::take(&mut values.params),
@@ -4717,9 +4715,11 @@ impl Parser {
         if !self.at("<") { return Ok(TypeParameters::default()); }
         self.discard()?;
         let start = self.words.pos;
-        if let Some(header) = self.headers.generics.as_ref().filter(|h| owner.is_none() && h.matches(&self.words)) {
-            self.words.pos += header.next - header.start;
-            return Ok(header.value.clone());
+        if let Some(header) = self.headers.generics.as_ref().filter(|_| owner.is_none()) {
+            if let Some(end) = header.end(&self.words) {
+                self.words.pos = end as usize;
+                return Ok(header.value.clone());
+            }
         }
         let parsed = syntax::rv_parse_type_parameters(
             syntax::RvList::from_shared(self.words.all.clone()), start as u64,

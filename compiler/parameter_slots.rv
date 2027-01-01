@@ -27,3 +27,54 @@ fn parameter_output(text name, text ty, bool writable, bool exported, bool dupli
     let prefix = if writable { "mut " } else { "" };
     ok(ParameterOutput(name,text_join([prefix,symbol,": ",ty],""),external))
 }
+
+// A cached syntax entry includes the following token. For instance,
+// matching just a list of parameters could reuse a body signature when
+// the current declaration has an explicit result or no body at all.
+fn cached_parameter_end(int start, int size, int first, int next, fn(int,int,int) -> bool same) -> option<int> {
+    if first>next || next>=size || start>=size { return none(); }
+    let width = next-first;
+    if width>=size-start || !same(first,start,width+1) { return none(); }
+    some(start+width)
+}
+
+// Reuse syntax only. A C interface or callback borrowing mode requires
+// its own parameter spelling, even for otherwise identical tokens.
+fn parameter_reuse(bool exported, bool borrowed, bool references, fn() -> option<int> match_end)
+        -> (bool,option<int>) {
+    if exported || borrowed || references { return (false,none()); }
+    (true,match_end())
+}
+
+struct ParameterSlot(int first, int next, ScopeBinding binding, option<text> receiver);
+
+// The parser already knows the first token after the binding modifier.
+// Save both ends relative to the signature, never an inferred type ID.
+// Always bind the parsed prefix, including when a later token is invalid.
+fn parameter_slots(int start, list<SignatureParameter> params, bool reusable, bool body,
+                   mut fn(int,int,text,text,ScopeBinding,bool) -> result<(bool,option<text>)> declare)
+        -> result<option<list<ParameterSlot>>> {
+    let mut keep = reusable && body;
+    let mut layout = list<ParameterSlot>();
+    for param in params {
+        let binding = if param.callback { ScopeBinding::Callback(param.arity,param.writable) }
+                      else if param.writable { ScopeBinding::Mutable }
+                      else { ScopeBinding::Immutable };
+        let (defaulted,receiver) = declare(param.first,param.next,param.name,param.code,binding,keep)?;
+        if defaulted { keep=false; }
+        if keep { push(layout,ParameterSlot(param.first-start,param.next-start,binding,receiver)); }
+    }
+    if keep { ok(some(layout)) } else { ok(none()) }
+}
+
+// A second declaration keeps its own reference sites, receiver scope
+// and input type slots. Stop at the first rejected binding.
+fn parameter_replay(int start, list<ParameterSlot> layout,
+                    mut fn(int,int,int,ScopeBinding,option<text>) -> result<option<text>> bind)
+        -> result<unit> {
+    for i, slot in layout {
+        let duplicate = bind(i,start+slot.first,start+slot.next,slot.binding,slot.receiver)?;
+        if let some(name) = duplicate { return err(duplicate_parameter(name)); }
+    }
+    ok(())
+}

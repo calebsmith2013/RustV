@@ -50,6 +50,13 @@ fn sum(int n) -> int { iter.fold(iter.range(0, n), 0, |a, b| a + b) }
         header = "(mut int n, mut fn(int) -> int f) -> int { n += f(n); n }"
         main.write_text("fn first" + header + " fn second" + header + " fn main() {}")
         check(driver)
+        # The second occurrence must resolve its own names and defaults.
+        main.write_text("fn first(int n=1) -> int { n } fn second(int n=2) -> int { n } "
+                        "fn main() { print(int_text(first()+second())); }")
+        check(driver)
+        main.write_text("fn first(int n) {} fn second(int n) -> int { n } "
+                        "fn main() { print(int_text(second(1))); }")
+        check(driver)
         for marked in [
             "fn f(mut @mut n) {}",
             "fn f(int n, mut fn(int) -> @mut step) {}",

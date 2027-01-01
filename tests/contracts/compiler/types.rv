@@ -84,6 +84,8 @@ fn test_compiler_signatures() -> result<unit> {
     test.equal(parsed.output.code, "String");
     test.equal(list_len(parsed.params), 2);
     let callback = parsed.params[0];
+    test.equal((callback.first,callback.next),(1,11));
+    test.equal((parsed.params[1].first,parsed.params[1].next),(12,14));
     test.expect(callback.writable && callback.callback && callback.arity == 2, "writable callback");
     test.equal(callback.code, "impl RvAction<(u64,String,),bool>");
     test.expect(parse_signature(words, 0, [], [], aliases, true, true).output.error != "", "exported callback");

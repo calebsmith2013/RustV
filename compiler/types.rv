@@ -380,7 +380,7 @@ fn scan_default(int start, int end, fn(int) -> text token) -> int {
 
 // A partial signature retains the parameters preceding a syntax error.
 // Check their bindings in source order so an earlier duplicate still wins.
-struct SignatureParameter(text name, text code, bool writable, bool callback, int arity, int next);
+struct SignatureParameter(text name, text code, bool writable, bool callback, int arity, int first, int next);
 struct ParsedSignature(list<SignatureParameter> params, ParsedType output);
 
 fn parse_signature(list<text> tokens, int start, list<text> standard, list<text> external,
@@ -392,6 +392,7 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
     while pos < end && tokens[pos] != ")" {
         let writable = tokens[pos] == "mut";
         if writable { pos += 1; }
+        let first = pos;
         let callback = pos < end && tokens[pos] == "fn";
         let mut inputs = list<text>();
         if callback {
@@ -440,7 +441,7 @@ fn parse_signature(list<text> tokens, int start, list<text> standard, list<text>
             code = text_join(["impl ", trait_name, suffix, "(", parameters, ") -> ", code], "");
         }
         pos = name.next;
-        push(params, SignatureParameter(name.code, code, writable, callback, list_len(inputs), pos));
+        push(params, SignatureParameter(name.code, code, writable, callback, list_len(inputs), first, pos));
         if pos < end && tokens[pos] == "=" {
             pos = default_end(tokens, pos + 1, end);
         }

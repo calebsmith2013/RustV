@@ -47,3 +47,73 @@ fn test_compiler_parameter_slots() -> result<unit> {
         ok(())
     })
 }
+
+fn test_parameter_headers() -> result<unit> {
+    trials(|n| {
+        let at = 8+n%40;
+        let matches = |a,b,count| a==2 && b==at && count==6;
+        test.equal(cached_parameter_end(at,at+6,2,7,matches),some(at+5));
+        test.equal(cached_parameter_end(at,at+5,2,7,matches),none::<int>());
+        test.equal(cached_parameter_end(at,at+6,2,7,|_,_,_| false),none::<int>());
+        test.equal(cached_parameter_end(0,4,1,0,matches),none::<int>());
+        test.equal(cached_parameter_end(0,4,1,4,matches),none::<int>());
+        test.equal(cached_parameter_end(MAX_INT,MAX_INT,0,4,matches),none::<int>());
+        test.equal(cached_parameter_end(4,MAX_INT,3,MAX_INT-1,matches),none::<int>());
+        for bits in 0..8 {
+            let (share,hit) = parameter_reuse(bits&1!=0,bits&2!=0,bits&4!=0,|| some(at));
+            test.equal(share,bits==0);
+            test.equal(hit,if bits==0 { some(at) } else { none() });
+        }
+        test.equal(parameter_reuse(false,false,false,|| none::<int>()),(true,none::<int>()));
+        ok(())
+    })
+}
+
+fn test_parameter_replay() -> result<unit> {
+    trials(|n| {
+        let start = 5+n%51;
+        let later = 101+n%20;
+        let params = [
+            SignatureParameter("a","T",false,false,0,start,start+2),
+            SignatureParameter("b","T",true,false,0,start+4,start+6),
+            SignatureParameter("f","F",true,true,n,start+8,start+13)
+        ];
+        for mode in 0..4 {
+            let mut declared = list<(int,int,text,text,bool)>();
+            let slots = parameter_slots(start,params,mode!=1,mode!=2,
+                |a,b,name,code,binding,keep| {
+                    push(declared,(a,b,name,code,keep));
+                    let receiver = if name=="a" { some("Thing") } else { none() };
+                    ok((mode==3 && name=="b",receiver))
+                })?;
+            let cache = mode==0 || mode==3;
+            test.equal(declared,[(start,start+2,"a","T",cache),(start+4,start+6,"b","T",cache),
+                                 (start+8,start+13,"f","F",mode==0)]);
+            test.equal(is_some(slots),mode==0);
+            let some(entries) = slots else { continue; };
+            let mut positions = list<(int,int,int,int,option<text>)>();
+            parameter_replay(later,entries,|i,a,b,kind,receiver| {
+                let slot = match kind {
+                    ScopeBinding::Immutable { 1 }
+                    ScopeBinding::Mutable { 2 }
+                    ScopeBinding::Callback(size,true) { if size==n { 3 } else { 0 } }
+                    _ { 0 }
+                };
+                push(positions,(i,a,b,slot,receiver));
+                ok(none())
+            })?;
+            test.equal(positions,[(0,later,later+2,1,some("Thing")),
+                (1,later+4,later+6,2,none()),(2,later+8,later+13,3,none())]);
+            let mut visits = 0;
+            let clash = parameter_replay(later,entries,|i,_,_,_,_| {
+                visits+=1;
+                ok(if i==1 { some("b") } else { none() })
+            });
+            test.equal(clash,err("duplicate parameter b"));
+            test.equal(visits,2);
+            test.equal(parameter_replay(later,entries,|_,_,_,_,_| err("type")),err("type"));
+        }
+        test.expect(is_err(parameter_slots(start,params,true,true,|_,_,_,_,_,_| err("bad"))),"binding failed");
+        ok(())
+    })
+}
