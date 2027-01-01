@@ -11,6 +11,10 @@ the editor and checker alongside other optional SDK exports.
 
 ## Boundaries
 
+The [package guide](../stdlib/compute/README.md) links the adapters and
+the shared kernel. Keep [the tensor fixtures](../tests/programs/compute/README.md)
+in sync with their geometry and precision limits.
+
 - `stdlib/compute/geometry.rv` validates tensor ranks, output sizes, filter
   limits and leading dimensions once. Tensor storage stays immutable and
   finite `f64`. Only the two named `f32` calls narrow values. Both input and

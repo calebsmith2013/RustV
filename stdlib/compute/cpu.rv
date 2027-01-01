@@ -36,6 +36,7 @@ fn rows(&Geometry shape, &[f32] input, &[f32] weights, usize first, &mut [f32] o
     }
 }
 
+// Split complete rows across at most eight scoped workers.
 pub(super) fn run(&Geometry shape, &[f32] input, &[f32] weights, &mut [f32] output) -> result<(), text> {
     let work = output.len() as u64 * (shape.p_inner + shape.p_height * shape.p_width);
     let limit = std::thread::available_parallelism().map_or(1, usize::from).min(8);

@@ -76,6 +76,7 @@ pub fn installed() -> RvList<text> {
     ])
 }
 
+// Select a provider and record setup time and the reason for any fallback.
 pub fn open(text requested) -> result<Session, text> {
     let start = Instant::now();
     let mut reason = String::new();
@@ -110,10 +111,12 @@ pub fn open(text requested) -> result<Session, text> {
     ok(Session { device, state: Arc::new(Mutex::new(state)) })
 }
 
+// Return the immutable device description without locking the session.
 pub fn info(Session session) -> Device {
     session.device
 }
 
+// Reject inputs that overflow finite single precision.
 fn narrow(&[f64] source, &mut [f32] dest) -> result<(), text> {
     for (slot, value) in dest.iter_mut().zip(source) {
         *slot = *value as f32;
@@ -145,6 +148,7 @@ fn grid(&rustv::rv_Geometry shape) -> ([u32; 8], u32, u32) {
 }
 
 impl State {
+    // Reuse resident weights only for the retained immutable allocation.
     fn execute(&mut self, &rustv::rv_Geometry shape, &[f64] left, Arc<Vec<f64>> right)
             -> result<Completed, text> {
         self.input.resize(left.len(), 0.0);
@@ -182,6 +186,7 @@ impl State {
     }
 }
 
+// Check shapes before dispatching blocking work and rebuild the result tensor.
 async fn evaluate(Session session, Tensor input, Tensor weights, bool filter) -> result<Output, text> {
     let start = Instant::now();
     let left = await_rust(rv_shape(input.clone()));

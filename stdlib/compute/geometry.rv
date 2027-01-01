@@ -4,6 +4,7 @@
 // two dimensions explicit so filters can never cross a plane boundary.
 struct Geometry(list<int> dims, int planes, int rows, int cols, int inner, int height, int width);
 
+// Flatten batch axes and validate filters and output extents before dispatch.
 fn geometry(bool filter, list<int> left, list<int> right) -> result<Geometry> {
     let rank = list_len(left);
     if rank < 2 || list_len(right) != 2 {
