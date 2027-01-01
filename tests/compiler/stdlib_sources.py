@@ -350,6 +350,7 @@ def main():
     assert len(functions["raster"]["rustv"]) == 17 and not functions["raster"]["other"]
     assert {"compression.xz", "compression.unxz"} <= set(functions["compression"]["rustv"])
     assert {"tensor.kernel3x3_f32", "tensor.image3x3_f32", "tensor.conv3x3_rows_f32",
+            "tensor.valid_image3x3_f32",
             "tensor.conv3x3_backward_f32", "tensor.channel_mean_f32", "tensor.leaky_relu_f32",
             "tensor.unfold3x3_rows_f32", "tensor.kernel3x3_matrix_f32", "tensor.add_bias_f32",
             "tensor.channel_spline_f32", "tensor.channel_spline_backward_f32"} <= set(functions["tensor"]["rustv"])

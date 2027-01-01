@@ -3463,6 +3463,7 @@ args	tensor.subtract	a	b
 args	tensor.sum	x	axis
 args	tensor.top_k	x	k
 args	tensor.unfold3x3_rows_f32	images	first	end
+args	tensor.valid_image3x3_f32	samples	height	width	channels
 args	tensor.vector_index	width
 args	tensor.vector_shape	index
 args	tensor.view	source

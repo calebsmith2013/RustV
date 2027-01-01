@@ -674,7 +674,7 @@ Take each channel’s maximum independently over square windows. Supply a positi
 
 ## Apply F32 filters to image rows
 
-Pack a 3 × 3 filter bank once and reuse it for any image with the same input channels. Give workers disjoint row ranges of one padded image. Each range can read the neighboring rows on both sides, so joining the results in row order gives the same values as one call for the entire image.
+Pack a 3 × 3 filter bank once and reuse it for any image with the same input channels. Give workers disjoint row ranges of one prepared image. Each range can read the neighboring rows on both sides, so joining the results in row order gives the same values as one call for the entire image.
 
 ```rustv playground
 use std tensor as t;
@@ -686,6 +686,9 @@ fn main() -> result<unit> {
     print(f"{row[0]:.0} {row[1]:.0}");
     let (input,filter,bias) = t.conv3x3_backward_f32(samples,weights,[1.0;4],"HWIO")?;
     print(f"{input[0]:.0} {filter[4]:.0} {bias[0]:.0}");
+    let tile = t.valid_image3x3_f32([1.0;12],3,4,1)?;
+    let line = t.conv3x3_rows_f32([tile],[weights],[0.0],0,1)?;
+    print(f"{line[0]:.0} {line[1]:.0}");
     ok(())
 }
 ```
@@ -693,6 +696,7 @@ fn main() -> result<unit> {
 ```text
 11 11
 4 10 4
+9 9
 ```
 
 The backward pass uses all four output pixels. With an upstream gradient of one at each pixel, each input contributes four times. The center tap sees the sum of the inputs, and the bias contributes once per output.
@@ -701,17 +705,23 @@ The backward pass uses all four output pixels. With an upstream gradient of one 
 
 Supply finite F32 samples in height, width, channel order and the three positive dimensions. The [image](../api-types.md#tensorimage3x3) has zero padding for taps beyond the boundary. The allocation including guard columns needs `(height + 2) * (width + 5) * channels` values and must fit the 16,777,216 element limit.
 
+### `tensor.valid_image3x3_f32`
+
+Supply finite F32 samples in height, width, channel order. Both spatial dimensions must be at least three. Each output uses a complete window of nine input pixels. The output height and width are each two smaller than the input. The 3 × 4 tile in the example produces one row of two values. The allocation including guard columns needs `height * (width + 3) * channels` values and must fit the 16,777,216 element limit.
+
+For tiles, include one extra input pixel on each side. Take those samples from neighboring tiles or fill the border according to the image boundary rule. Pass row ranges in output coordinates to the filter or the matrix operation.
+
 ### `tensor.kernel3x3_f32`
 
 Supply finite F32 weights, input channel count, output channel count and one of `"HWIO"`, `"OHWI"` or `"OIHW"`. The letters specify the axes from slowest to fastest varying. H and W each have length three, I counts input channels and O counts output channels. The [filter bank](../api-types.md#tensorkernel3x3) packs output channels in groups of eight. Packed weights must fit the same element limit.
 
 ### `tensor.conv3x3_rows_f32`
 
-Pass a nonempty list of images, one corresponding filter bank per image, a bias per output channel and a half-open interval of rows `first..end`. All images must agree on height and width and all banks must agree on output width in channels. This operation sums unit-stride cross-correlations in input order, then adds the bias once. Supply a zero bias for a linear map. The returned list has shape `[end - first, width, outputs]`. An empty or invalid range, an oversized result, a channel mismatch or a nonfinite bias or result returns an error.
+Pass a nonempty list of images, one corresponding filter bank per image, a bias per output channel and a half-open interval of rows `first..end`. All images must agree on output height and width and all banks must agree on output width in channels. This operation sums unit-stride cross-correlations in input order, then adds the bias once. Supply a zero bias for a linear map. The returned list has shape `[end - first, width, outputs]`. An empty or invalid range, an oversized result, a channel mismatch or a nonfinite bias or result returns an error.
 
 ### `tensor.conv3x3_backward_f32`
 
-Differentiate one image and filter bank given the gradient for all output rows. Return input, weight and bias gradients, in that order. The input and upstream lists use HWC order. Request the weight gradient in `"HWIO"`, `"OHWI"` or `"OIHW"` order. When combining several banks, use the same upstream list for each input pair and apply only one bias gradient. The reversed bank and padded upstream image must also fit the storage limit. The packed gradient group requires eight values per pixel.
+Differentiate one image and filter bank given the gradient for all output rows. Return input, weight and bias gradients, in that order. The input and upstream lists use HWC order. For complete windows the input derivative includes every border pixel and has the original input dimensions. The upstream list has the smaller output dimensions. Request the weight gradient in `"HWIO"`, `"OHWI"` or `"OIHW"` order. When combining several banks, use the same upstream list for each input pair and apply only one bias gradient. The reversed bank and padded upstream image must also fit the storage limit. The packed gradient group requires eight values per pixel.
 
 ## Convert F32 filters to matrix products
 
@@ -741,7 +751,7 @@ Combine a nonempty list of filter banks with a shared output count. Each column 
 
 ### `tensor.unfold3x3_rows_f32`
 
-Supply one prepared image per filter bank in the same order, plus the first and exclusive end row. The images must have equal width and height. Each result row groups all input windows for one pixel in the filter matrix order. Positions beyond an image boundary are zero. The temporary window matrix has `(end - first) * width` rows and nine columns per input channel. Both matrices must fit the standard tensor limit.
+Supply one prepared image per filter bank in the same order, plus the first and exclusive end row. The images must have equal output width and height. Each result row groups all input windows for one pixel in the filter matrix order. Zero-padded images include zeros beyond the boundary. Complete windows use only the supplied samples. The temporary window matrix has `(end - first) * width` rows and nine columns per input channel. Both matrices must fit the standard tensor limit.
 
 ### `tensor.add_bias_f32`
 
