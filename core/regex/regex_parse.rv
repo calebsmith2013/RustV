@@ -29,7 +29,8 @@ fn _atom(list<int> chars, int start, int flags, int limit) -> result<(_Node, int
     let c = chars[start];
     let unicode = flags & RX_UNICODE != 0;
     if c == 91 {
-        let (set, end, height) = _bracket(chars, start, flags, limit / 16)?;
+        let mode = if flags & RX_GIT != 0 { flags & ~RX_SPACE } else { flags };
+        let (set, end, height) = _bracket(chars, start, mode, limit / 16)?;
         return ok((_class_node(set, unicode, height), end));
     }
     if c == 46 {
@@ -45,7 +46,7 @@ fn _atom(list<int> chars, int start, int flags, int limit) -> result<(_Node, int
         92 { _escape(chars, start, flags)? }
         94 { (_Token::Check(RX_BOL), start + 1) }
         36 { (_Token::Check(RX_EOL), start + 1) }
-        _ { (_Token::Rune(c, false), start + 1) }
+        _ { (_Token::Rune(c, flags & RX_GIT != 0), start + 1) }
     };
     let node = match token {
         _Token::Check(kind) { _Node(_Expr::Check(kind, flags), 0, true, 32) }
@@ -101,7 +102,23 @@ fn _check_node(_Node node, int start, int limit) -> result<unit> {
 // Parse a bounded pattern into an expression tree and capture metadata.
 fn _parse(text pattern, int flags, int limit) -> result<_Tree> {
     if utf8.byte_len(pattern) > limit { return err("regex pattern too large"); }
-    let chars = utf8.codepoints(pattern);
+    _parse_units(utf8.codepoints(pattern), flags, limit)
+}
+
+// A brace with no complete count is literal in a Git expression.
+fn _git_count(list<int> chars, mut int at) -> bool {
+    let first = at;
+    while _at(chars, at) >= 48 && _at(chars, at) <= 57 { at += 1; }
+    if at == first { return false; }
+    if _at(chars, at) == 44 {
+        at += 1;
+        while _at(chars, at) >= 48 && _at(chars, at) <= 57 { at += 1; }
+    }
+    _at(chars, at) == 125
+}
+
+// Share the grammar and expansion limits for text scalars and raw bytes.
+fn _parse_units(list<int> chars, int flags, int limit) -> result<_Tree> {
     let mut nodes = list<_Node>();
     let mut stack = list<_Frame>();
     let mut frame = _frame(0, flags, 0);
@@ -171,7 +188,7 @@ fn _parse(text pattern, int flags, int limit) -> result<_Tree> {
             at += 1;
             continue;
         }
-        if c == 63 || c == 42 || c == 43 || c == 123 {
+        if c == 63 || c == 42 || c == 43 || (c == 123 && (flags & RX_GIT == 0 || _git_count(chars, at + 1))) {
             if !frame.repeatable { return err(_error(at, "repetition operator missing expression")); }
             let some(child) = list_pop(frame.items) else { return err(_error(at, "missing expression")); };
             let repeat = _quantifier(chars, at, frame.flags)?;
@@ -180,6 +197,7 @@ fn _parse(text pattern, int flags, int limit) -> result<_Tree> {
             push(frame.items, list_len(nodes));
             push(nodes, node);
             at = repeat.end;
+            if flags & RX_GIT != 0 { frame.repeatable = false; }
         } else {
             let (node, next) = _atom(chars, at, frame.flags, limit)?;
             _check_node(node, at, limit)?;

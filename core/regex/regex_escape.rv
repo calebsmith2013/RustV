@@ -10,6 +10,9 @@ const RX_UNICODE = 16;
 const RX_CRLF = 32;
 const RX_SPACE = 64;
 const RX_BYTES = 128;
+// Private mode for Git's byte patterns. Public byte regexes still begin
+// in Unicode mode and keep RustV's normal class and anchor rules.
+const RX_GIT = 256;
 
 const RX_START = 1;
 const RX_END = 2;
@@ -21,6 +24,7 @@ const RX_LEFT = 7;
 const RX_RIGHT = 8;
 const RX_LEFT_HALF = 9;
 const RX_RIGHT_HALF = 10;
+const RX_FINAL = 11;
 
 // Under -u, only a fixed-width \xHH escape can denote a non-ASCII raw
 // byte. A literal or braced escape still spells a UTF-8 character.
@@ -72,6 +76,7 @@ fn _hex_escape(list<int> chars, int start, int flags) -> result<(_Token, int)> {
             break;
         }
         let d = _hex(_at(chars, at));
+        if d == 16 && !braced && flags & RX_GIT != 0 { break; }
         if d == 16 { return err(_error(at, "expected a hexadecimal digit")); }
         value = value * 16 + d;
         if value > 0x10ffff { return err(_error(start, "invalid Unicode scalar")); }
@@ -81,6 +86,10 @@ fn _hex_escape(list<int> chars, int start, int flags) -> result<(_Token, int)> {
         at = _spacing(chars, at, flags);
     }
     if value >= 0xd800 && value <= 0xdfff { return err(_error(start, "invalid Unicode scalar")); }
+    if flags & RX_GIT != 0 {
+        if value > 255 { return err(_error(start, "escape exceeds a byte")); }
+        return ok((_Token::Rune(value, true), at));
+    }
     let raw = !braced && width == 2 && flags & RX_UNICODE == 0;
     if raw && value >= 128 && flags & RX_BYTES == 0 {
         return err(_error(start, "pattern can match invalid UTF-8"));
@@ -185,6 +194,18 @@ fn _escape(list<int> chars, int start, int flags) -> result<(_Token, int)> {
     let at = start + 1;
     let c = _at(chars, at);
     if c == 0x110000 { return err(_error(start, "trailing backslash")); }
+    if flags & RX_GIT != 0 {
+        if c == 90 { return ok((_Token::Check(RX_FINAL), at + 1)); }
+        if c >= 128 || c == 60 || c == 62 { return ok((_Token::Rune(c, true), at + 1)); }
+        if c == 101 { return ok((_Token::Rune(27, true), at + 1)); }
+        if c == 67 { return ok((_Token::Set([(0, 255)]), at + 1)); }
+        if c == 118 || c == 86 || c == 104 || c == 72 {
+            let horizontal = c == 104 || c == 72;
+            let ranges = if horizontal { [(9, 9), (32, 32), (160, 160)] } else { [(10, 13), (133, 133)] };
+            return ok((_Token::Set(_final_set(ranges, flags, c < 97, start)?), at + 1));
+        }
+        if c == 117 || c == 85 { return err(_error(start, "expected a byte escape")); }
+    }
     if c == 120 || c == 117 || c == 85 { return _hex_escape(chars, at, flags); }
     if c == 112 || c == 80 { return _property_escape(chars, at, flags); }
     let lower = c | 32;

@@ -92,3 +92,53 @@ fn captures(Pattern pattern, text text) -> option<list<option<text>>> {
     }
     some(out)
 }
+
+// Git supplies NUL-terminated byte patterns. Even a valid UTF-8 sequence
+// consists of separate atoms. Quoted metacharacters must remain literal
+// inside or outside brackets and under extended spacing.
+fn _git_pattern(bytes pattern, bool fold) -> result<BytePattern> {
+    let size = buf.len(pattern);
+    let limit = 10 << 20;
+    if size > limit { return err("regex pattern too large"); }
+    let mut chars = list<int>();
+    let mut quoted = false;
+    let mut at = 0;
+    while at < size {
+        let c = byte_at(pattern, at);
+        at += 1;
+        if c == 92 && at < size {
+            let next = byte_at(pattern, at);
+            if next == 69 || (!quoted && next == 81) {
+                quoted = next == 81;
+                at += 1;
+                continue;
+            }
+            if !quoted {
+                push(chars, c);
+                push(chars, next);
+                at += 1;
+                continue;
+            }
+        }
+        if quoted && c < 128 && !(c >= 48 && c <= 57) &&
+                !(c >= 65 && c <= 90) && !(c >= 97 && c <= 122) {
+            push(chars, 92);
+        }
+        push(chars, c);
+    }
+    let mut flags = RX_BYTES | RX_GIT;
+    if fold { flags |= RX_FOLD; }
+    ok(BytePattern(_assemble(_parse_units(chars, flags, limit)?, true)))
+}
+
+// Only report participating spans after a successful search. Every unused
+// slot in the caller's array is reset, including slots beyond the pattern.
+fn _git_search(BytePattern pattern, bytes input, int count, mut fn(int, int, int) -> unit record) -> bool {
+    let some(hit) = _search(pattern.engine, input, buf.len(input), 0, count > 1, count == 0)
+        else { return false; };
+    for i in 0..count {
+        if let some((start, end)) = _capture(hit, i) { record(i, start, end); }
+        else { record(i, ~0, ~0); }
+    }
+    true
+}

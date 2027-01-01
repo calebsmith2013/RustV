@@ -377,3 +377,36 @@ fn test_regex_unicode_fold_offsets() -> result<unit> {
         ok(())
     })
 }
+
+// The Git driver treats each pattern byte as a separate atom. Offset
+// zero is a valid match, so unmatched groups use the all-ones sentinel.
+fn test_regex_git_bytes() -> result<unit> {
+    trials(|n| {
+        let high = option_ok_or(bytes.from_octets([128 + n % 128]), "high byte")?;
+        let suffix = if n & 1 == 0 { b"\n" } else { b"" };
+        let input = bytes.concat(bytes.concat(b"abc", high), suffix);
+        let git = _git_pattern(bytes.concat(b"^([A-Z]+)(z)?([", bytes.concat(high, b"]+)$")), true)?;
+        let mut spans = list<(int,int,int)>();
+        let count = draw(n, 4) % 6;
+        let expected = [(0,0,4),(1,0,3),(2,~0,~0),(3,3,4),(4,~0,~0)];
+        test.expect(_git_search(git, input, count, |i,a,b| { push(spans,(i,a,b)); }), "byte match");
+        test.equal(spans, expected[..count]);
+        test.expect(!_git_search(git, b"abc", count, |i,a,b| { push(spans,(i,a,b)); }), "short input");
+        test.equal(spans, expected[..count]);
+        let public = regex.compile_bytes("(?-u:^[a-z]+[\\x80-\\xff]+$)",false,false,false)?;
+        test.equal(regex.matches_bytes(public,input), bytes.len(suffix) == 0);
+        let exact = _git_pattern(b"^abc.\\z", false)?;
+        test.equal(matches_bytes(exact,input), bytes.len(suffix) == 0);
+        test.expect(matches_bytes(_git_pattern(b"^abc.\\Z\\n?", false)?,input), "last newline");
+        test.expect(matches_bytes(_git_pattern(b"^[][&~]+$", false)?,b"[]&&~~"), "brackets");
+        test.expect(matches_bytes(_git_pattern(b"^[a&&b]+$", false)?,b"a&b"), "literal pair");
+        test.expect(matches_bytes(_git_pattern(b"(?x)^[ #]+\\Q.+#\\E$", false)?,b" #.+#"), "quoted");
+        test.expect(matches_bytes(_git_pattern(b"^\\h[\\b]\\v$", false)?,hex"a00885"), "spaces");
+        test.expect(matches_bytes(_git_pattern(b"^{v}[[:digit:]]{2}$", false)?,b"{v}37"), "braces");
+        test.expect(!matches_bytes(_git_pattern(b"(?m)^$", false)?,b"x\n"), "no trailing line");
+        for invalid in [b"[",b"[[:bad:]]",b"(?R)",b"(?u:.)",b"a++",b"(a)\\1",b"\\x{100}"] {
+            test.expect(is_err(_git_pattern(invalid, false)), "unsupported pattern");
+        }
+        ok(())
+    })
+}

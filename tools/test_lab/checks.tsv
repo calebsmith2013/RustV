@@ -1745,6 +1745,7 @@ Integrity	stdlib.regex	test_regex_counted_runs	regex.compile regex.find_all rege
 Integrity	stdlib.regex	test_regex_record_stream	regex.replace_bytes regex.replace_records	Compare record output with per-record byte substitution
 Limits	stdlib.regex_budget	test_regex_output_budget	regex.compile regex.replace	Check replacements at the output byte budget
 Limits	stdlib.regex_budget	test_regex_replacement_blocks	regex.compile regex.compile_bytes regex.replace regex.replace_bytes	Compare text and byte output across replacement blocks
+Integrity	stdlib.regex_budget	test_regex_git_bytes	regex.compile_bytes regex.matches_bytes	Check Git byte patterns, final line anchors, raw classes and missing capture slots
 Integrity	stdlib.regex_budget	test_regex_ascii_classes	regex.compile regex.compile_bytes regex.matches_bytes regex.replace_bytes	Compare class membership with explicit ASCII alphabets
 Limits	stdlib.regex_budget	test_regex_boundary_offsets	regex.compile regex.find_all	Check offsets around word boundaries
 Input	stdlib.regex_budget	test_regex_escape_limits	regex.compile regex.compile_bytes regex.find regex.is_match regex.matches_bytes	Distinguish valid scalar escapes from out-of-range values and raw byte escapes

@@ -23,11 +23,15 @@ fn _left(bytes data, int at, bool unicode) -> int {
 fn _check(bytes data, int size, int at, int current, int point, int kind, int flags) -> bool {
     if kind == RX_START { return at == 0; }
     if kind == RX_END { return at == size; }
+    if kind == RX_FINAL || (kind == RX_EOL && flags & RX_GIT != 0 && flags & RX_MULTI == 0) {
+        return at == size || (at + 1 == size && current == 10);
+    }
     let lines = flags & RX_MULTI != 0;
     let crlf = flags & RX_CRLF != 0;
     if kind == RX_BOL {
         if at == 0 { return true; }
         if !lines { return false; }
+        if flags & RX_GIT != 0 && at == size { return false; }
         let prev = byte_at(data, at - 1);
         return prev == 10 || (crlf && prev == 13 && current != 10);
     }

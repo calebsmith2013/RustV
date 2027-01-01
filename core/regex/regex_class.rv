@@ -37,8 +37,11 @@ fn _ascii_class(list<int> chars, int start, int flags) -> result<option<(_Ranges
 // Parse a character class member and return the next cursor.
 fn _member(list<int> chars, int start, int flags) -> result<(_Token, int)> {
     if start >= list_len(chars) { return err(_error(start, "unclosed character class")); }
+    if flags & RX_GIT != 0 && chars[start] == 92 && _at(chars, start + 1) == 98 {
+        return ok((_Token::Rune(8, true), start + 2));
+    }
     let (token, end) = if chars[start] == 92 { _escape(chars, start, flags)? }
-        else { (_Token::Rune(chars[start], false), start + 1) };
+        else { (_Token::Rune(chars[start], flags & RX_GIT != 0), start + 1) };
     match token {
         _Token::Check(_) { return err(_error(start, "assertion in character class")); }
         _Token::Rune(code, raw) {
@@ -112,7 +115,7 @@ fn _bracket(list<int> chars, int start, int flags, mut int budget) -> result<(_R
         if budget == 0 { return err(_error(start, "character class too large")); }
         let c = chars[at];
         let closing = c == 93;
-        if closing || ((c == 38 || c == 45 || c == 126) && _at(chars, at + 1) == c) {
+        if closing || (flags & RX_GIT == 0 && (c == 38 || c == 45 || c == 126) && _at(chars, at + 1) == c) {
             let mut height = item.height;
             if item.prior > 0 {
                 if height < item.prior { height = item.prior; }
@@ -139,6 +142,14 @@ fn _bracket(list<int> chars, int start, int flags, mut int budget) -> result<(_R
                 list_extend(item.right, set);
                 at = _spacing(chars, next, flags);
             } else {
+                if flags & RX_GIT != 0 {
+                    if _at(chars, at + 1) == 58 { return err(_error(at, "unknown ASCII class")); }
+                    let (literal, next) = _span(chars, at, flags)?;
+                    list_extend(item.right, literal);
+                    at = next;
+                    budget -= 1;
+                    continue;
+                }
                 if list_len(stack) >= 249 { return err(_error(at, "character class nesting limit exceeded")); }
                 let (nested, next) = _open_bracket(chars, at, flags);
                 push(stack, item);

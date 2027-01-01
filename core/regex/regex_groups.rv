@@ -69,6 +69,9 @@ fn _group(list<int> chars, int start, mut int flags) -> result<_Group> {
                 61 | 33 { return err(_error(at, "look-around is not supported")); }
                 _ { return err(_error(at, "unrecognized flag")); }
             };
+            if flags & RX_GIT != 0 && (bit == RX_UNICODE || bit == RX_CRLF) {
+                return err(_error(at, "unsupported byte flag"));
+            }
             if seen & bit != 0 { return err(_error(at, "duplicate flag")); }
             seen = seen | bit;
             flags = if disable { flags & ~bit } else { flags | bit };
