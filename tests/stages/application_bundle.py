@@ -60,6 +60,7 @@ def verify(folder):
     assert str(folder.parent) not in report
     data = json.loads(report)
     assert data["format"] == "rustv-application-v1" and data["entry"] == NAME, data
+    assert data["packages"] == ["application station@1.0.0", "dep-0001 calibration"], data
     assert sorted(data["assets"]) == ["data/station.txt", "dependencies/dep-0001/cal.bin"]
     assert data["images"][NAME]["architecture"] == data["architecture"]
     return data

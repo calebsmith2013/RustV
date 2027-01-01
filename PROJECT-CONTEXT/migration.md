@@ -1847,7 +1847,7 @@ Run `python3 tools/contracts.py compiler.benchmark_reports --stage 2`
 and `python3 tests/stages/benchmark.py` for cross-stage report exchange.
 
 `compiler/bundle_plans.rv` reads `bundle` switches by original argument index. Keep `-o` and `--executable` on `_launch_take` so the next token is consumed verbatim. Repeated library and notice options reject switches and empty operands. Only host library names need UTF-8 conversion during planning. The seed in `bootstrap/bundle.rs` retains its own parser. RustV uses the driver JSON writer to encode the
-dependency and publication plans. Preserve sorted host maps, user list
+dependency and publication plans. `bundle_project` sorts by dependency key and original slot before assigning labels. `bundle_notices` prefers the installed license tree to the registry fallback. Registry notice prefixes accept suffixes without a separator, unlike `library_notice`. Preserve sorted host maps, user list
 order and all control escapes. Decode both `bundled` and `host` before
 publishing either output. The RustV plan checks supplied names and
 loader presence, selects the launcher, executable and library locations

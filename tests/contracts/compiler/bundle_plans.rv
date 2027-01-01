@@ -155,3 +155,80 @@ fn test_bundle_arguments() -> result<unit> {
         ok(())
     })
 }
+
+fn test_bundle_packages() -> result<unit> {
+    trials(|n| {
+        test.equal(bundle_label(true,n),"application");
+        let wide = 10000+n%50000;
+        test.equal(bundle_label(false,wide),"dep-"+int_text(wide));
+        let owners = ["z","a","a","root"];
+        let version = int_text(n);
+        let mut order = list<(int,text,text)>();
+        let (assets,packages) = bundle_project(4,|i| (i==3,owners[i]),
+            |i| (int_text(i),if i==3 { some(version) } else { none() }),
+            |i,base,notice| {
+                push(order,(i,base,notice));
+                ok([base+"x",base+"y"])
+            })?;
+        test.equal(order,[(3,"","notices/application"),(1,"dependencies/dep-0001","notices/dep-0001"),
+            (2,"dependencies/dep-0002","notices/dep-0002"),(0,"dependencies/dep-0003","notices/dep-0003")]);
+        test.equal(packages,["application 3@"+version,"dep-0001 1","dep-0002 2","dep-0003 0"]);
+        test.equal(list_len(assets),8);
+        for i in 0..4 {
+            let (_,base,_) = order[i];
+            test.equal(assets[2*i],base+"x");
+            test.equal(assets[2*i+1],base+"y");
+        }
+        let mut calls = 0;
+        let stop = n%4;
+        let result = bundle_project(4,|i| (i==0,""),|i| ("",none()),|i,base,notice| {
+            calls+=1;
+            if i==stop { return err("copy"); }
+            ok([])
+        });
+        test.equal(result,err("copy"));
+        test.equal(calls,stop+1);
+        ok(())
+    })
+}
+
+fn test_bundle_notices() -> result<unit> {
+    trials(|n| {
+        let installed = n%2==0;
+        let mirror = (n&2)!=0;
+        let library = (n&4)!=0;
+        let mut steps = list<(BundleNotice,text,text)>();
+        bundle_notices(|path| {
+            if path=="licenses" { return installed; }
+            if path=="registry" { return mirror; }
+            true
+        },|name| library,|kind,source,dest| { push(steps,(kind,source,dest)); ok(()) })?;
+        let mut plan = list<(BundleNotice,text,text)>();
+        if installed { push(plan,(BundleNotice::Directory,"licenses","dependencies")); }
+        for (src,dst) in [("backend/licenses","backend"),("toolchain/rust/share/doc/rust/licenses","rust"),
+                          ("runtime-notices","runtime"),("components/lantern/licenses","lantern"),
+                          ("components/http/licenses","http")] {
+            push(plan,(BundleNotice::Directory,src,dst));
+        }
+        if library { push(plan,(BundleNotice::File,"toolchain/rust/share/doc/rust/COPYRIGHT-library.html",
+                               "rust/COPYRIGHT-library.html")); }
+        if !installed && mirror { push(plan,(BundleNotice::Registry,"registry","dependencies")); }
+        test.equal(steps,plan);
+        let stop = n%7;
+        let mut reached = 0;
+        let failed = bundle_notices(|path| true,|path| true,|kind,src,dst| {
+            reached+=1;
+            if reached==stop+1 { return err("failed"); }
+            ok(())
+        });
+        test.equal(failed,err("failed"));
+        test.equal(reached,stop+1);
+        for name in ["LicenseMIT","LICENCE.txt","COPYING","NOTICE-雪","copyright"] {
+            test.equal(bundle_registry_name(name+int_text(n)),true);
+        }
+        for name in ["","UNLICENSE","xLicense","copy","README"] {
+            test.equal(bundle_registry_name(name),false);
+        }
+        ok(())
+    })
+}
