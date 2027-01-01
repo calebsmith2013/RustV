@@ -216,8 +216,11 @@ the whole scan or lookup, and validate a batch before reading policy
 evidence. Keep ordinary reads and `replace` strict. The opt-in
 `Directory::set_status_recheck_limit` budgets one base-object read per
 account with missing status per review. Check any supplied expiration
-before deferring a missing control. A malformed or repeated expiration
-must not consume the next account's retry. `read_again` uses the same session, group,
+before deferring a missing control. Check principal decoding for both
+kinds of missing status. A malformed expiration or unreadable principal
+must not consume the next account's retry. An unreadable principal on a
+second reply yields `StatusCheck::Invalid` after identity and scope checks.
+`read_again` uses the same session, group,
 GUID and projection, accepts only a complete matching record and reports
 outcomes through `status_recheck`. The tests in `checks.rv` enforce
 cancellation, scope and the shared budget. `Session::returned_fields`

@@ -869,3 +869,49 @@ fn status_rechecks_skip_malformed_sibling_fields() {
     assert_eq!(review.entries.len(), 1);
     assert_eq!(book.status_recheck(review.entries[0].id), Some(StatusCheck::Verified));
 }
+
+// An unreadable principal cannot be compared with another reply. Do not
+// spend the next account's budget or turn a review into a transport error.
+#[test]
+fn status_rechecks_reserve_budget_for_comparable_principals() {
+    for field in ["userAccountControl", "accountExpires"] {
+        for values in [
+            vec![b"a".to_vec(), b"b".to_vec()],
+            vec![vec![0xff]],
+            vec![b"bad\0value".to_vec()],
+        ] {
+            let mut bad = missing(1, field);
+            bad.0.insert("userPrincipalName", values);
+            let mut book = open(fake(root(false), vec![
+                Ok(page(vec![bad, missing(2, field)], &[])),
+                Ok(page(vec![user(2, 1, "")], &[])),
+            ], false)).unwrap();
+            book.set_status_recheck_limit(1);
+            let result = book.review_users(|| false).unwrap();
+            assert_eq!(result.entries.len(), 1);
+            assert_eq!(result.entries[0].account, "test2");
+            assert_eq!(result.unverified.len(), 1);
+            assert_eq!(result.unverified[0].account, "test1");
+            assert_eq!(book.status_recheck(result.unverified[0].id), None);
+            assert_eq!(book.status_recheck(result.entries[0].id), Some(StatusCheck::Verified));
+        }
+    }
+}
+
+// A defective recheck only affects the original unverified account.
+#[test]
+fn status_recheck_holds_an_unreadable_fresh_principal() {
+    let mut fresh = user(1, 1, "");
+    fresh.0.insert("userPrincipalName", vec![vec![0xff]]);
+    let mut book = open(fake(root(false), vec![
+        Ok(page(vec![missing(1, "accountExpires"), user(2, 1, "")], &[])),
+        Ok(page(vec![fresh], &[])),
+    ], false)).unwrap();
+    book.set_status_recheck_limit(1);
+    let result = book.review_users(|| false).unwrap();
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].account, "test2");
+    assert_eq!(result.unverified.len(), 1);
+    assert_eq!(result.unverified[0].account, "test1");
+    assert_eq!(book.status_recheck(result.unverified[0].id), Some(StatusCheck::Invalid));
+}

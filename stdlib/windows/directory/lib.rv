@@ -442,6 +442,9 @@ impl Directory {
                         _ => return ok(()),
                     }
                 }
+                // The exact-object reply must agree with the original
+                // principal. An unreadable one cannot be compared safely.
+                if row.string("userPrincipalName").is_err() { return ok(()); }
                 pending.insert(last.id, row);
             }
         }
@@ -468,8 +471,13 @@ impl Directory {
         if id != issue.id { return err(Error::Incomplete); }
         let path = entry.string("distinguishedName")?;
         if !inside(&path, &self.scope.base) { return err(Error::Scope); }
-        if path != dn || account != issue.account
-            || entry.string("userPrincipalName")? != original.string("userPrincipalName")? {
+        if path != dn || account != issue.account {
+            return ok((StatusCheck::Changed, none()));
+        }
+        let Ok(principal) = entry.string("userPrincipalName") else {
+            return ok((StatusCheck::Invalid, none()));
+        };
+        if principal != original.string("userPrincipalName")? {
             return ok((StatusCheck::Changed, none()));
         }
         let mut problems = some(Vec::new());
