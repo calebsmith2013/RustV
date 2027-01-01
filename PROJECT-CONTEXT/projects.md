@@ -483,7 +483,13 @@ when a Linux launcher starts a private loader. Keep the loader and real
 entry point in the same directory. For source builds, the bundle target
 rejects `sdk_path()`. Imported prebuilt code can still require an SDK.
 
-`bootstrap/work.rs` owns command scratch directories. On Windows a child
+`compiler/driver_work.rv` selects a fixed-width cache name, then up to
+64 private alternatives on collisions. `bootstrap/work.rs` hashes native
+paths and attempts exclusive creates with private Unix permissions.
+Only the invocation that created a directory cleans it up. Do not
+decode its parent as text. Test exhaustion, early I/O failures and
+Windows retry limits with `python3 tools/contracts.py compiler.driver_work --stage 2`.
+On Windows a child
 can finish before all handles close. Hold a directory handle without
 delete sharing while clearing its contents so a second build cannot
 reuse the path during retries. Unlink directory links without descending.

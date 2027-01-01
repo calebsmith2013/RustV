@@ -206,6 +206,19 @@ if __name__ == "__main__":
         subprocess.run(["rustc", "--edition=2021", "--test", source, "-o", tests],
                        cwd=tmp, check=True, timeout=120)
         subprocess.run([tests], cwd=tmp, check=True, timeout=30)
+        # Run the same real directory tests with the RustV selection policy.
+        work = Path(tmp)
+        emitted = work / "scanner.rs"
+        policy = source.parents[1] / "compiler/driver_work.rv"
+        subprocess.run([STAGES[-1], "emit-sync", "--inline", policy, "-o", emitted], cwd=tmp, check=True, timeout=120)
+        (work / "launch").mkdir()
+        shutil.copyfile(source, work / "launch/work.rs")
+        harness = work / "staged.rs"
+        harness.write_text('#[allow(unused,nonstandard_style)] mod scanner;\nmod launch { mod work; }\n',
+                           encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2021", "--cfg", "rv_scanner", "--test", harness, "-o", tests],
+                       cwd=tmp, check=True, timeout=120)
+        subprocess.run([tests], cwd=tmp, check=True, timeout=30)
     for compiler in STAGES:
         with tempfile.TemporaryDirectory(prefix="RustV bundle ") as tmp:
             exercise(compiler, Path(tmp))

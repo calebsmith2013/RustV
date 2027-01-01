@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_driver_stage() -> result<unit> {
+    test.equal(driver_cache_name(0),".rustv-build-0000000000000000");
+    test.equal(driver_cache_name(0x0123456789abcdef),".rustv-build-0123456789abcdef");
+    test.equal(driver_cache_name(MAX_INT),".rustv-build-ffffffffffffffff");
+    let key = some(0xabcd);
+    let cached = ".rustv-build-000000000000abcd";
+    let busy = "cannot choose a temporary build directory";
+    let mut seen = list<text>();
+    test.equal(driver_stage(key,|| "unused",|name| {
+        push(seen,name);
+        ok(true)
+    }),ok(cached));
+    test.equal(seen,[cached]);
+    test.equal(driver_stage(key,|| "unused",|name| err("denied")),err("denied"));
+    trials(|n| {
+        let mut calls = list<text>();
+        let pin = n%2==0;
+        let count = n%65;
+        let limit = if pin { count+1 } else { count };
+        let stamp = "24-"+int_text(n);
+        let prefix = ".rustv-"+stamp+"-";
+        let hash = if pin { key } else { none() };
+        let actual = driver_stage(hash,|| stamp,|name| {
+            let ready = list_len(calls)==limit;
+            push(calls,name);
+            ok(ready)
+        });
+        let mut expected = list<text>();
+        if pin { push(expected,cached); }
+        let last = if count==64 { 63 } else { count };
+        for i in 0..last+1 { push(expected,prefix+int_text(i)); }
+        test.equal(calls,expected);
+        if count==64 { test.equal(actual,err(busy)); }
+        else { test.equal(actual,ok(prefix+int_text(count))); }
+        let mut tries = 0;
+        test.equal(driver_stage(none(),|| stamp,|name| {
+            tries+=1;
+            if name==prefix+int_text(last) { return err("volume full"); }
+            ok(false)
+        }),err("volume full"));
+        test.equal(tries,last+1);
+        ok(())
+    })
+}
+
+fn test_driver_cleanup() -> result<unit> {
+    let delays = [8,16,32,64,128,128,128];
+    for code in [5,32,33,145,303] {
+        for attempt,delay in delays {
+            test.equal(driver_cleanup_delay(code,1999,attempt),delay);
+            test.equal(driver_cleanup_delay(code,2000,attempt),0);
+        }
+        test.equal(driver_cleanup_delay(code,0,MAX_INT),128);
+    }
+    trials(|n| {
+        let code = n%512;
+        if code!=5 && code!=32 && code!=33 && code!=145 && code!=303 {
+            test.equal(driver_cleanup_delay(code,draw(n,0)%2000,n),0);
+        }
+        test.equal(driver_cleanup_delay(32,MAX_INT,n),0);
+        ok(())
+    })
+}

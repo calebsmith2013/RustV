@@ -39,6 +39,28 @@ impl FileComparison {
     }
 }
 
+#[cfg(rv_scanner)]
+use super::super::scanner::rv_driver_stage as stage_name;
+
+// Keep stage zero usable without the RustV driver.
+#[cfg(not(rv_scanner))]
+fn stage_name(
+    key: Option<u64>,
+    unique: impl Fn() -> String,
+    mut create: impl FnMut(String) -> Result<bool, String>,
+) -> Result<String, String> {
+    if let Some(key) = key {
+        let name = format!(".rustv-build-{key:016x}");
+        if create(name.clone())? { return Ok(name); }
+    }
+    let prefix = unique();
+    for n in 0..64 {
+        let name = format!(".rustv-{prefix}-{n}");
+        if create(name.clone())? { return Ok(name); }
+    }
+    Err("cannot choose a temporary build directory".into())
+}
+
 // A unique directory also contains the compiler's temporary outputs. Never
 // reuse another process's directory or place a binary beside a user's sources.
 pub(crate) struct Work(pub(crate) PathBuf);
@@ -60,30 +82,28 @@ impl Work {
             builder.mode(0o700);
             builder
         };
-        if let Some(key) = key {
+        let key = key.map(|key| {
             use std::hash::{DefaultHasher, Hash, Hasher};
             let mut hasher = DefaultHasher::new();
             key.hash(&mut hasher);
-            let dir = parent.join(format!(".rustv-build-{:016x}", hasher.finish()));
+            hasher.finish()
+        });
+        let unique = || {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            format!("{}-{stamp}", std::process::id())
+        };
+        let name = stage_name(key, unique, |name| {
+            let dir = parent.join(name);
             match builder.create(&dir) {
-                Ok(()) => return Ok(Self(dir)),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => (),
-                Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
+                Ok(()) => Ok(true),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
+                Err(e) => Err(format!("cannot create {}: {e}", dir.display())),
             }
-        }
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        for n in 0..64 {
-            let dir = parent.join(format!(".rustv-{}-{stamp}-{n}", std::process::id()));
-            match builder.create(&dir) {
-                Ok(()) => return Ok(Self(dir)),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
-            }
-        }
-        Err("cannot choose a temporary build directory".into())
+        })?;
+        Ok(Self(parent.join(name)))
     }
 }
 
@@ -105,6 +125,15 @@ impl Drop for Work {
 #[cfg(not(windows))]
 fn remove(path: &Path) -> io::Result<()> {
     fs::remove_dir_all(path)
+}
+
+#[cfg(all(windows, rv_scanner))]
+use super::super::scanner::rv_driver_cleanup_delay as cleanup_delay;
+
+#[cfg(all(windows, not(rv_scanner)))]
+fn cleanup_delay(code: u64, elapsed: u64, attempt: u64) -> u64 {
+    if elapsed >= 2000 || !matches!(code, 5 | 32 | 33 | 145 | 303) { return 0; }
+    8 << attempt.min(4)
 }
 
 #[cfg(windows)]
@@ -144,17 +173,13 @@ fn remove(path: &Path) -> io::Result<()> {
         Ok(())
     };
     let start = Instant::now();
-    let mut delay = Duration::from_millis(8);
+    let mut attempt = 0;
     while let Err(error) = clear() {
-        // Access denied, sharing or lock violation, delayed directory
-        // removal and delete pending can outlive a completed subprocess.
-        if !matches!(error.raw_os_error(), Some(5 | 32 | 33 | 145 | 303))
-            || start.elapsed() >= Duration::from_secs(2)
-        {
-            return Err(error);
-        }
-        std::thread::sleep(delay);
-        delay = (delay * 2).min(Duration::from_millis(128));
+        let code = error.raw_os_error().unwrap_or_default() as u64;
+        let delay = cleanup_delay(code, start.elapsed().as_millis() as u64, attempt);
+        if delay == 0 { return Err(error); }
+        std::thread::sleep(Duration::from_millis(delay));
+        attempt += 1;
     }
     drop(guard);
     fs::remove_dir(path)
@@ -199,6 +224,33 @@ mod tests {
         );
         let fresh = Work::stage(&root, Some(&key)).unwrap();
         assert_eq!(fresh.0, folder);
+    }
+
+    #[test]
+    fn stable_name_and_busy_fallback() {
+        let root = Work::new(&std::env::temp_dir()).unwrap();
+        let key = Path::new("build with spaces");
+        let first = Work::stage(&root.0, Some(key)).unwrap();
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut expected = DefaultHasher::new();
+        key.hash(&mut expected);
+        let pinned = root.0.join(format!(".rustv-build-{:016x}", expected.finish()));
+        assert_eq!(first.0, pinned);
+        let other = Work::stage(&root.0, Some(key)).unwrap();
+        assert!(other.0.file_name().unwrap().to_str().unwrap()
+            .starts_with(&format!(".rustv-{}-", std::process::id())));
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            for path in [&first.0, &other.0] {
+                assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
+            }
+        }
+        drop(first);
+        assert_eq!(Work::stage(&root.0, Some(key)).unwrap().0, pinned);
+        let blocked = root.0.join("blocked");
+        fs::write(&blocked, b"keep").unwrap();
+        assert!(Work::stage(&blocked, Some(key)).err().unwrap().starts_with("cannot create "));
+        assert_eq!(fs::read(&blocked).unwrap(), b"keep");
     }
 
     #[test]

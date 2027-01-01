@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Preserve the cache key's complete 64-bit spelling, including leading zeros.
+fn driver_cache_name(int key) -> text {
+    let mut name = ".rustv-build-";
+    let digits = "0123456789abcdef";
+    for i in 0..16 {
+        text_push_codepoint(name,text_byte_at(digits,(key >> (60-i*4)) & 15));
+    }
+    name
+}
+
+// Only a successful exclusive create gives the compiler ownership.
+// A busy cache name falls back to one private sequence. Other failures
+// stop at once, including an error encountered partway through the sequence.
+fn driver_stage(option<int> key, fn() -> text unique,
+                mut fn(text) -> result<bool> create) -> result<text> {
+    if let some(hash) = key {
+        let name = driver_cache_name(hash);
+        if create(name)? { return ok(name); }
+    }
+    let prefix = ".rustv-"+unique()+"-";
+    for i in 0..64 {
+        let candidate = prefix+int_text(i);
+        if create(candidate)? { return ok(candidate); }
+    }
+    err("cannot choose a temporary build directory")
+}
+
+// A just-exited Windows process may still hold an output. Retry access,
+// sharing and lock errors, nonempty directories and delete-pending files
+// for up to two seconds. A zero delay preserves the original error.
+fn driver_cleanup_delay(int code, int elapsed, int attempt) -> int {
+    if elapsed >= 2000 { return 0; }
+    match code {
+        5 | 32 | 33 | 145 | 303 {
+            if attempt >= 4 { return 128; }
+            8 << attempt
+        }
+        _ { 0 }
+    }
+}
