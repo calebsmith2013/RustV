@@ -4555,7 +4555,8 @@ fn test_git_message_entry() -> result<unit> {
         let data = encoding.bytes(source+"gpgsig header\n body\n ending\n\n\n"+label+"\0tail\n");
         let read = |i| byte_at(data,i);
         let size = bytes.len(data);
-        let matched = |start,end| data[start..end]==encoding.bytes(label);
+        let matched = |start,end| ok(data[start..end]==encoding.bytes(label));
+        test.equal(_message_entry(1,size,read,none(),|a,b| err("limit")),err("limit"));
         test.equal(_message_entry(1,size,read,none(),matched),
                    ok(_MessageEntry::Commit(key,true,[id])));
         test.equal(_message_entry(1,size,read,some([]),matched),
@@ -5623,7 +5624,7 @@ fn test_git_pattern_classes() -> result<unit> {
                         "x{,4}", "x{2,1}", "x{00", "x{0000}", "x\\", "x\\b", "x\\x20", "x}"] {
             test.expect(is_none(_message_pattern(false,pattern)),pattern);
         }
-        test.equal(_message_class(false,b"[^A-F]X",1),some(6));
+        test.equal(_message_class(b"[^A-F]X",1),some(6));
         test.equal(_message_repeat(b"a{1,20}b",2),some(7));
         let raw = encoding.bytes(suffix);
         let spec = ":/^[0-9]{1,3} "+suffix;
@@ -6990,7 +6991,7 @@ fn test_git_named_message_classes() -> result<unit> {
                      "space","upper","xdigit"] {
             let token = "[:" + name + ":]";
             let whole = "[" + token + "]";
-            test.equal(_message_class(false,encoding.bytes(whole),1),some(text.byte_len(whole)));
+            test.equal(_message_class(encoding.bytes(whole),1),some(text.byte_len(whole)));
             for pattern in [whole,"[^" + token + "]","[-" + token + "]","[" + token + "-]",
                             "[" + token + "A-Z]","[" + token + "[:digit:]]"] {
                 test.expect(is_some(_message_pattern(false,pattern)),pattern);
@@ -7877,42 +7878,21 @@ fn test_git_revision_candidates() -> result<unit> {
     })
 }
 
-// The bundled provider uses byte classes. A system build
-// keeps provider-specific escapes on its own revision parser.
+// The history walker compiles the bundled expression once, preserving
+// the original spelling for Git's private byte parser.
 fn test_git_message_escapes() -> result<unit> {
     trials(|n| {
         let digits = int_text(n);
-        let byte = encoding.hex(encoding.bytes(digits)[..1]);
-        test.equal(_message_hex(encoding.bytes("x"+byte),1),true);
-        test.equal(_message_hex(b"x0",1),false);
-        test.equal(_message_hex(b"0g",0),false);
-        test.equal(_message_ending(b"a$))",2),true);
-        test.equal(_message_ending(b"a$)+",2),false);
-        for end in ["$","\\Z"] {
-            let base = "(?s:(?i-s:"+digits;
-            test.equal(_message_pattern(true,base+end+"))"),some(base+"\\n?\\z))"));
-            test.equal(_message_pattern(true,base+end+"))+"),none::<text>());
-            test.equal(_message_pattern(true,base+end+")\\n)"),none::<text>());
-        }
-        for flags in ["is)","si:","i-s:","s-i)","-i:","-is)","-si:",":"] {
-            test.equal(_message_flags(encoding.bytes(flags),0),true);
-            let pattern = "(?"+flags+digits+if text.ends_with(flags,":") { ")" } else { "" };
-            test.equal(_message_pattern(true,pattern),some(pattern));
-            test.equal(_message_pattern(false,pattern),none::<text>());
-        }
-        for flags in [")","-:","i-)","--i:","ii:","ss)","s-s)","i-i:","i","m:","=",">"] {
-            test.equal(_message_flags(encoding.bytes(flags),0),false);
-        }
-        for part in ["[\\[\\]]","[\\-\\]]","[\\x00-\\x7f]","[\\w\\s]","[^\\x"+byte+"\\D]",
-                     "[\\d\\S]","[\\W_]","[\\\\]","[\\^\\$]","[\\t\\r\\n\\a\\f]","[\\x80-\\xFF]",
-                     "[[:digit:]\\-]","[\\]]+\\["] {
-            let pattern = "(?is:"+part+")"+digits+"$";
-            test.equal(_message_pattern(true,pattern),some("(?is:"+part+")"+digits+"\\n?\\z"));
+        for escape in ["\\b","\\B","\\A","\\z","\\w","\\W","\\s","\\S","\\d","\\D",
+                       "\\x41","\\x80","\\t","\\r","\\n","\\a","\\f","(?i:A)","(?s:.)",
+                       "[\\[\\]]","[\\-\\]]","[\\b]","(?=(.))\\1","(?<=ab)c","a++"] {
+            let part = escape+digits;
+            test.equal(_message_pattern(true,part),some(part));
             test.equal(_message_pattern(false,part),none::<text>());
         }
-        test.equal(_message_class(true,b"[\\]\\-]z",1),some(6));
-        for bad in ["[\\b]","[\\1]","[\\v]","[\\x]","[\\xa]","[\\xGg]","[\\","[\\]","[\\Q-\\E]"] {
+        for bad in ["","a\0b",digits+"\0","\\Qa\0b\\E"] {
             test.equal(_message_pattern(true,bad),none::<text>());
+            test.equal(_message_pattern(false,bad),none::<text>());
         }
         ok(())
     })
@@ -7921,22 +7901,11 @@ fn test_git_message_escapes() -> result<unit> {
 fn test_git_message_quotes() -> result<unit> {
     trials(|n| {
         let digits = int_text(n);
-        let marker = "\\Q[fix]+.\\E";
-        let literal = "\\x5b\\x66\\x69\\x78\\x5d\\x2b\\x2e";
-        test.equal(_message_quoted(encoding.bytes(marker),2),some((11,literal)));
-        test.equal(_message_quoted(b"\\E",0),none::<(int,text)>());
-        test.equal(_message_quoted(b"q\0",0),none::<(int,text)>());
-        test.equal(_message_quoted(b"\\t\\",0),some((3,"\\x5c\\x74\\x5c")));
-        test.equal(_message_pattern(false,marker),none::<text>());
-        test.equal(_message_pattern(true,"^"+marker+digits+"$"),some("^"+literal+digits+"\\n?\\z"));
-        test.equal(_message_pattern(true,"\\Qé\\E+"+digits),some("\\xc3\\xa9+"+digits));
-        test.equal(_message_pattern(true,marker+"λ"+marker),some(literal+"\\xce\\xbb"+literal));
-        test.equal(_message_pattern(true,"\\Q.*$"),some("\\x2e\\x2a\\x24"));
-        test.equal(_message_pattern(true,"\\Q\\d\\\\E"),some("\\x5c\\x64\\x5c"));
-        test.equal(_message_pattern(true,"\\\\Qx"),some("\\\\Qx"));
-        test.equal(_message_pattern(true,"\\Q\\E"),none::<text>());
-        test.equal(_message_pattern(true,"\\Qa\0b\\E"),none::<text>());
-        test.equal(_message_pattern(true,"[\\Qx\\E]"),none::<text>());
+        for raw in ["\\Q[fix]+.\\E","\\Qé\\E+","\\Q\\E","\\Q.*$","\\Q\\d\\\\E","\\Q[λ]\\E+"] {
+            let pattern = digits+raw;
+            test.equal(_message_pattern(false,pattern),none::<text>());
+            test.equal(_message_pattern(true,pattern),some(pattern));
+        }
         ok(())
     })
 }
@@ -7944,36 +7913,19 @@ fn test_git_message_quotes() -> result<unit> {
 fn test_git_message_anchors() -> result<unit> {
     trials(|n| {
         let digits = int_text(n);
-        let ending = "\\n?\\z";
-        let literal = digits+"éλ?🙂";
-        let raw = digits+"\\xc3\\xa9\\xce\\xbb?\\xf0\\x9f\\x99\\x82";
-        test.equal(_message_bytes(literal),raw);
-        test.equal(_message_bytes("街"+digits+"音"),"\\xe8\\xa1\\x97"+digits+"\\xe9\\x9f\\xb3");
-        test.equal(_message_pattern(false,literal),some(literal));
-        test.equal(_message_pattern(true,literal+"$"),some(raw+ending));
-        test.equal(_message_pattern(true,literal+"\\Z"),some(raw+ending));
-        test.equal(_message_pattern(true,"[$]\\$"),some("[$]\\$"));
-        test.equal(_message_pattern(true,"\\\\$"),some("\\\\"+ending));
-        for part in ["\\A","\\b","\\B","\\z","\\w","\\W","\\s","\\S","\\D","\\d",
-                     "\\t","\\r","\\n","\\a","\\f","\\xFf","(?:É)","(?s:.)","(?i)A","(?i:A)","(?s)."] {
-            test.equal(_message_pattern(false,part),none::<text>());
-            test.equal(_message_pattern(true,part),some(_message_bytes(part)));
-        }
-        for bad in ["a$z","\\Z.","\\1","\\k","\\v","\\b+","\\A{2}","\\B?","\\z*",
-                    "\\x","\\xa","\\x0g","\\xZZ","(?","(?=x)","(?<x>y)","(?m)x","(*SKIP)"] {
-            test.equal(_message_pattern(true,bad),none::<text>());
-        }
         let id = encoding.bytes(text.repeat("t",20));
-        let suffix = digits+"\\d+$";
-        for spec in [":/"+suffix,"HEAD^{/"+suffix+"}"] {
-            let resolve = |base| _RevisionRead::Found(id);
-            let search = |start,pattern| {
-                test.equal(start,if text.starts_with(spec,":/") { none::<bytes>() } else { some(id) });
-                test.equal(pattern,digits+"\\d+"+ending);
-                _RevisionRead::Found(id)
-            };
-            test.equal(_message_revision(true,spec,resolve,search),_RevisionRead::Found(encoding.hex(id)));
-            test.equal(_message_revision(false,spec,resolve,search),_RevisionRead::Retry);
+        for tail in ["éλ?🙂$","[\\w]$","(a\\Z)","\\z","(?<=y)\\d++$","\\Q$\\E","(?i:É)"] {
+            let suffix = digits+tail;
+            for spec in [":/"+suffix,"HEAD^{/"+suffix+"}"] {
+                let resolve = |base| _RevisionRead::Found(id);
+                let search = |start,pattern| {
+                    test.equal(start,if text.starts_with(spec,":/") { none::<bytes>() } else { some(id) });
+                    test.equal(pattern,suffix);
+                    _RevisionRead::Found(id)
+                };
+                test.equal(_message_revision(true,spec,resolve,search),_RevisionRead::Found(encoding.hex(id)));
+                test.equal(_message_revision(false,spec,resolve,search),_RevisionRead::Retry);
+            }
         }
         ok(())
     })

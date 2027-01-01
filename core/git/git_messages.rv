@@ -5,54 +5,10 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-// Byte mode accepts exactly two hexadecimal digits here. A shorter
-// escape or a braced code point has different rules across engines.
-fn _message_hex(bytes raw, int at) -> bool {
-    for i in at..at+2 {
-        if i>=buf.len(raw) || !buf.contains(b"0123456789abcdefABCDEF",byte_at(raw,i)) { return false; }
-    }
-    true
-}
-
-// A bundled search can enable or disable case folding and dot-all
-// together. Keep other modes and repeated flags for the full parser.
-fn _message_flags(bytes raw, int start) -> bool {
-    let mut fold = false;
-    let mut dot = false;
-    let mut negative = false;
-    let mut pending = false;
-    for at in start..buf.len(raw) {
-        match byte_at(raw,at) {
-            58 { return !pending; }
-            41 { return !pending && (fold || dot); }
-            45 {
-                if negative { return false; }
-                negative=true;
-                pending=true;
-                continue;
-            }
-            105 { if fold { return false; } fold=true; }
-            115 { if dot { return false; } dot=true; }
-            _ { return false; }
-        }
-        pending=false;
-    }
-    false
-}
-
-// A final anchor can sit inside a group. Its optional LF must never
-// consume input that some following token may need to match.
-fn _message_ending(bytes raw, int at) -> bool {
-    for i in at..buf.len(raw) {
-        if byte_at(raw,i)!=41 { return false; }
-    }
-    true
-}
-
 // Keep byte classes in the common Git syntax. Apart from POSIX names,
 // nested brackets and doubled set operators differ between engines.
 // A leading or trailing dash is a literal.
-fn _message_class(bool bundled, bytes raw, mut int at) -> option<int> {
+fn _message_class(bytes raw, mut int at) -> option<int> {
     let size = buf.len(raw);
     if at<size && byte_at(raw,at)==94 { at+=1; }
     let start = at;
@@ -73,20 +29,6 @@ fn _message_class(bool bundled, bytes raw, mut int at) -> option<int> {
             if is_none(_wild_class(raw[at+2..stop-1],0,false)) { return none(); }
             at=stop+1;
             if at+1<size && byte_at(raw,at)==45 && byte_at(raw,at+1)!=93 { return none(); }
-            continue;
-        }
-        if c==92 && bundled {
-            if at+1>=size { return none(); }
-            let escape = byte_at(raw,at+1);
-            if escape==120 {
-                if !_message_hex(raw,at+2) { return none(); }
-                at+=4;
-            } else {
-                // A closing bracket or dash here is a class member.
-                // The bundled engine handles \b as a backspace inside a class.
-                if !buf.contains(b"\\.[](){}^$|?*+-afnrtdDsSwW",escape) { return none(); }
-                at+=2;
-            }
             continue;
         }
         if c<32 || c>126 || c==92 || c==123 || c==125 { return none(); }
@@ -125,117 +67,41 @@ fn _message_repeat(bytes raw, mut int at) -> option<int> {
     none()
 }
 
-// The bundled engine reads a literal as individual bytes. Emit one
-// fixed-width escape per high byte so a following repetition applies
-// to the last byte, even when the source spelling is a UTF-8 scalar.
-fn _message_bytes(text value) -> text {
-    let raw = encoding.bytes(value);
-    let mut out = "";
-    let mut start = 0;
-    for i in 0..buf.len(raw) {
-        if byte_at(raw,i)<128 { continue; }
-        if start<i { out+=value[start..i]; }
-        out+="\\x"+encoding.hex(raw[i..i+1]);
-        start=i+1;
-    }
-    if start==0 { return value; }
-    out+value[start..]
-}
-
-// Git stops quoting before a backslash followed by E, or at pattern
-// end. Escape every byte so punctuation and character-class delimiters
-// stay literal. Repetition still applies to just the final byte.
-fn _message_quoted(bytes raw, mut int at) -> option<(int,text)> {
-    let mut out = list<text>();
-    while at<buf.len(raw) {
-        let c = byte_at(raw,at);
-        if c==0 { return none(); }
-        if c==92 && at+1<buf.len(raw) && byte_at(raw,at+1)==69 {
-            at+=2;
-            break;
-        }
-        push(out,"\\x"+encoding.hex(raw[at..at+1]));
-        at+=1;
-    }
-    // An empty quote can join operators or split a longer escape.
-    if list_len(out)==0 { return none(); }
-    some((at,text_join(out,"")))
-}
-
-// Keep portable expressions on either provider. The bundled RustV
-// configuration uses byte classes and LF. A final $ or \Z may also
-// match before one LF. Only closing parentheses may follow that match.
+// Preserve the spelling of bundled patterns, including high bytes and
+// escaped punctuation. A system Git may have a different regex provider.
+// Use the local walker there only for the common subset.
 fn _message_pattern(bool bundled, text pattern) -> option<text> {
     let raw = encoding.bytes(pattern);
     let size = buf.len(raw);
-    if size==0 { return none(); }
+    if size==0 || buf.contains(raw,0) { return none(); }
+    if bundled { return some(pattern); }
     let mut i = 0;
-    let mut end = size;
-    let mut after = size;
-    let mut start = 0;
-    let mut parts = list<text>();
     while i<size {
         let c = byte_at(raw,i);
-        if c==0 || c==93 || c==125 { return none(); }
+        if c==93 || c==125 || c==36 { return none(); }
         if c==40 && i+1<size {
             let next = byte_at(raw,i+1);
-            if next==42 { return none(); }
-            if next==63 && (!bundled || !_message_flags(raw,i+2)) { return none(); }
+            if next==42 || next==63 { return none(); }
         }
         if c==91 {
-            let some(stop) = _message_class(bundled,raw,i+1) else { return none(); };
-            i=stop;
+            i=_message_class(raw,i+1)?;
             continue;
         }
         if c==123 {
             if i==0 { return none(); }
-            let some(stop) = _message_repeat(raw,i+1) else { return none(); };
-            i=stop;
+            i=_message_repeat(raw,i+1)?;
             continue;
-        }
-        if c==36 {
-            if !bundled || !_message_ending(raw,i+1) { return none(); }
-            end=i;
-            after=i+1;
-            break;
         }
         if c==92 {
             i+=1;
-            if i==size { return none(); }
-            let escape = byte_at(raw,i);
-            if !buf.contains(b"\\.[]()^$|?*+-",escape) {
-                if !bundled { return none(); }
-                if escape==81 {
-                    let (next,literal) = _message_quoted(raw,i+1)?;
-                    push(parts,_message_bytes(pattern[start..i-1]));
-                    push(parts,literal);
-                    start=next;
-                    i=next;
-                    continue;
-                }
-                if escape==90 && _message_ending(raw,i+1) {
-                    end=i-1;
-                    after=i+1;
-                    break;
-                }
-                if escape==120 {
-                    if !_message_hex(raw,i+1) { return none(); }
-                    i+=2;
-                } else if buf.contains(b"AzbB",escape) {
-                    if i+1<size && buf.contains(b"*?+{",byte_at(raw,i+1)) { return none(); }
-                } else if !buf.contains(b"afnrtdDsSwW",escape) { return none(); }
-            }
+            if i==size || !buf.contains(b"\\.[]()^$|?*+-",byte_at(raw,i)) { return none(); }
         } else if c==43 && i>0 {
             let before = byte_at(raw,i-1);
             if before==42 || before==43 || before==63 || before==125 { return none(); }
         }
         i+=1;
     }
-    if !bundled { return some(pattern); }
-    let tail = _message_bytes(pattern[start..end]);
-    let body = if start==0 { tail } else { text_join(parts,"")+tail };
-    if end<size { return some(body+"\\n?\\z"+pattern[after..]); }
-    some(body)
+    some(pattern)
 }
 
 // A global search takes the rest of the expression. A caret search
@@ -316,7 +182,7 @@ eq enum _MessageEntry {
 // Extra headers, including continued signatures, end at the blank
 // line. Skip leading newlines and stop at the first NUL in the message.
 fn _message_entry(int kind, int size, fn(int) -> int read, option<list<bytes>> replacement,
-                  fn(int,int) -> bool matches) -> result<_MessageEntry> {
+                  fn(int,int) -> result<bool> matches) -> result<_MessageEntry> {
     if kind==4 {
         let (declared,id) = _tag_target(size,read)?;
         return ok(if declared==1 || declared==4 { _MessageEntry::Tag(id) } else { _MessageEntry::Other });
@@ -333,7 +199,7 @@ fn _message_entry(int kind, int size, fn(int) -> int read, option<list<bytes>> r
     while at<size && read(at)==10 { at+=1; }
     let mut end = at;
     while end<size && read(end)!=0 { end+=1; }
-    ok(_MessageEntry::Commit(stamp,matches(at,end),edges))
+    ok(_MessageEntry::Commit(stamp,matches(at,end)?,edges))
 }
 
 struct _SearchCommit(bytes id, int time, bool hit, list<bytes> parents);

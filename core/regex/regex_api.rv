@@ -144,3 +144,17 @@ fn _git_search(BytePattern pattern, bytes input, int count, mut fn(int, int, int
     }
     ok(true)
 }
+
+// The bundled driver and the history walker share the very same Git
+// parser. For system Git the caller has already established that this is
+// a portable expression, which can use the public non-Unicode mode.
+fn _git_revision_pattern(bool bundled, text pattern) -> result<BytePattern> {
+    if bundled { return _git_pattern(encoding.bytes(pattern), false); }
+    compile_bytes("(?-u:"+pattern+")",false,false,false)
+}
+
+// A limit error asks the history walker to retry with the complete
+// revision parser. Silently skipping a commit could select an older one.
+fn _git_message_match(BytePattern pattern, bytes data) -> result<bool> {
+    _git_search(pattern,data,0,|slot,start,end| {})
+}

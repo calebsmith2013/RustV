@@ -1726,14 +1726,20 @@ def exercise(app, work):
     # Check both directions and ensure packed and loose objects agree.
     git(graph, "config", "advice.graftFileDeprecated", "false")
     grafts = graph / ".git/info/grafts"
+    def anchor():
+        return subprocess.check_output([app, "read", "HEAD^{/anchor}", "anchor", "6"],
+                                       cwd=graph, env=env, timeout=30)
+
     grafts.write_bytes(f"{commits[9]} {commits[1]}\n".encode("ascii"))
     compare_distance(10, 2)
+    assert anchor() == b"=anchor"
     compare_distance(1, 10)
     git(graph, "repack", "-a", "-d")
     compare_distance(10, 2)
     compare_distance(1, 10)
     grafts.unlink()
     compare_distance(10, 2)
+    assert anchor() == b"-"
 
     if sys.platform.startswith("linux"):
         # The index must retain a link even when checkout deliberately

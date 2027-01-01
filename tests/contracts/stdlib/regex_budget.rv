@@ -469,3 +469,24 @@ fn test_regex_git_groups() -> result<unit> {
         ok(())
     })
 }
+
+fn test_regex_history_pattern() -> result<unit> {
+    trials(|n| {
+        let label = int_text(n);
+        let raw = encoding.bytes("fix: [x]+. "+label+" "+label+"\n");
+        let replay = _git_revision_pattern(true,"(?<=fix: )\\Q[x]+.\\E (\\d+) \\1$")?;
+        test.expect(_git_message_match(replay,raw)?,"Git spelling");
+        test.expect(!_git_message_match(replay,bytes.concat(raw,b"x"))?,"strict end");
+        let high = option_ok_or(bytes.from_octets([128 + n%128]),"raw byte")?;
+        let input = bytes.concat(bytes.concat(b"v",high),encoding.bytes(label));
+        for bundled in [true,false] {
+            let plain = _git_revision_pattern(bundled,"^v.[[:digit:]]+")?;
+            test.expect(_git_message_match(plain,input)?,"one byte");
+            test.expect(!_git_message_match(plain,b"v")?,"short");
+            test.expect(is_err(_git_revision_pattern(bundled,"[")),"malformed pattern");
+        }
+        let shared = regex.compile_bytes("(?-u:^v.[[:digit:]]+)",false,false,false)?;
+        test.expect(regex.matches_bytes(shared,input),"same portable match");
+        ok(())
+    })
+}
