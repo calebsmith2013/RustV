@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Synchronous directory rules. Keep host APIs, handles and the wall clock
+// outside the projection so every decision can be tested offline.
+use std text as utf8;
+
+// Accepted strings contain no C0 or C1 controls. Count the lead bytes in
+// valid UTF-8, charging two UTF-16 units for supplementary characters.
+fn _directory_clean(text value, int limit) -> bool {
+    let size = utf8.byte_len(value);
+    if size==0 { return false; }
+    let mut units = 0;
+    for i in 0..size {
+        let b = text_byte_at(value,i);
+        if b<32 || b==127 || (b==194 && text_byte_at(value,i+1)<160) { return false; }
+        if b<128 || b>=192 {
+            units += if b>=240 { 2 } else { 1 };
+            if units>limit { return false; }
+        }
+    }
+    true
+}
+
+// Match the ASCII DNS labels accepted by the Windows adapter. Reject
+// numeric IPv4 addresses. IPv6 syntax contains a forbidden colon.
+fn _directory_controller(text name) -> bool {
+    let size = utf8.byte_len(name);
+    if size<3 || size>253 { return false; }
+    let mut dots = 0;
+    let mut length = 0;
+    let mut ipv4 = true;
+    let mut octet = 0;
+    let mut hyphen = false;
+    for i in 0..size {
+        let b = text_byte_at(name,i);
+        if b==46 {
+            if length==0 || hyphen { return false; }
+            length = 0;
+            octet = 0;
+            dots += 1;
+            continue;
+        }
+        hyphen = b==45;
+        if length==63 || (hyphen && length==0) { return false; }
+        if b>=48 && b<=57 {
+            if ipv4 {
+                if length>0 && octet==0 { ipv4 = false; }
+                octet = octet*10+(b-48);
+                if octet>255 { ipv4 = false; }
+            }
+        } else {
+            if !hyphen && !(b>=65 && b<=90) && !(b>=97 && b<=122) { return false; }
+            ipv4 = false;
+        }
+        length += 1;
+    }
+    dots>0 && length>0 && !hyphen && !(ipv4 && dots==3)
+}
+
+// A distinguished name only folds ASCII case. Preserve the spelling of
+// non-ASCII components and compare whole UTF-8 sequences.
+fn _directory_lower(int b) -> int {
+    if b>=65 && b<=90 { b+32 } else { b }
+}
+
+// The separator before a suffix must be a comma preceded by an even
+// number of backslashes. An escaped comma is part of a name.
+fn _directory_inside(text dn, text base) -> bool {
+    let size = utf8.byte_len(dn);
+    let count = utf8.byte_len(base);
+    if count==0 || size<count { return false; }
+    let start = size-count;
+    if start>0 {
+        if text_byte_at(dn,start-1)!=44 { return false; }
+        let mut index = start-1;
+        while index>0 && text_byte_at(dn,index-1)==92 { index -= 1; }
+        if (start-1-index)%2!=0 { return false; }
+    }
+    for i in 0..count {
+        if _directory_lower(text_byte_at(dn,start+i))!=_directory_lower(text_byte_at(base,i)) {
+            return false;
+        }
+    }
+    true
+}
+
+// Find the first unescaped comma and return the byte offset after it.
+fn _directory_parent(text dn) -> option<int> {
+    let mut escaped = false;
+    for i in 0..utf8.byte_len(dn) {
+        let b = text_byte_at(dn,i);
+        if !escaped && b==44 { return some(i+1); }
+        escaped = !escaped && b==92;
+    }
+    none()
+}
+
+// Escape literal backslashes first, preserving subsequent RFC 4515 escapes.
+fn _directory_escape(text name) -> text {
+    let slashes = text_replace(name,"\\","\\5c");
+    let opening = text_replace(slashes,"(","\\28");
+    let closing = text_replace(opening,")","\\29");
+    let stars = text_replace(closing,"*","\\2a");
+    text_replace(stars,"\0","\\00")
+}
+
+// Only the optional group name is supplied by the caller. The selector
+// is a presence check or a disjunction of locally encoded GUIDs.
+fn _directory_filter(option<text> group, text selector) -> text {
+    let mut value = "(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2))";
+    if let some(dn) = group {
+        text_append(value,"(memberOf=");
+        text_append(value,_directory_escape(dn));
+        text_append(value,")");
+    }
+    text_append(value,selector);
+    text_append(value,")");
+    value
+}
+
+// Require unsigned decimal metadata and preserve the full 64-bit range.
+fn _directory_number(text digits) -> option<int> {
+    let size = utf8.byte_len(digits);
+    if size==0 { return none(); }
+    let mut value = 0;
+    for i in 0..size {
+        let b = text_byte_at(digits,i);
+        if b<48 || b>57 { return none(); }
+        let digit = b-48;
+        if value>(18446744073709551615-digit)/10 { return none(); }
+        value = value*10+digit;
+    }
+    some(value)
+}
+
+// A normal user must be enabled and have no trust-account flags or
+// machine-account suffix. Filter these before requesting expiration.
+fn _directory_person(int flags, text name) -> bool {
+    let size = utf8.byte_len(name);
+    (flags & 0x0200)!=0 && (flags & 0x3802)==0 && size>0 && text_byte_at(name,size-1)!=36
+}
+
+// The zero and maximum signed FILETIME values represent no scheduled expiry.
+fn _directory_current(int expires, int now) -> bool {
+    expires==0 || (expires<=9223372036854775807 && expires>now)
+}
+
+// Decode an ASCII hexadecimal digit in either case.
+fn _directory_hex(int b) -> option<int> {
+    if b>=48 && b<=57 { return some(b-48); }
+    let c = _directory_lower(b);
+    if c>=97 && c<=102 { return some(c-87); }
+    none()
+}
+
+// GUID strings print three little-endian fields followed by eight octets.
+fn _directory_octet(int i) -> int {
+    if i<4 { return 3-i; }
+    if i<6 { return 9-i; }
+    if i<8 { return 13-i; }
+    i
+}
+
+// Parse exactly 8-4-4-4-12 hex digits into the controller's wire order.
+fn _directory_guid(text source) -> option<array<int,16>> {
+    if utf8.byte_len(source)!=36 { return none(); }
+    let mut octets = array[0;16];
+    let mut at = 0;
+    let mut nonzero = false;
+    for i in 0..16 {
+        if i==4 || i==6 || i==8 || i==10 {
+            if text_byte_at(source,at)!=45 { return none(); }
+            at += 1;
+        }
+        let some(hi) = _directory_hex(text_byte_at(source,at)) else { return none(); };
+        let some(lo) = _directory_hex(text_byte_at(source,at+1)) else { return none(); };
+        let byte = hi*16+lo;
+        if byte!=0 { nonzero = true; }
+        octets[_directory_octet(i)] = byte;
+        at += 2;
+    }
+    if nonzero { some(octets) } else { none() }
+}
+
+// Search for the exact binary identifier or render the usual text spelling.
+fn _directory_guid_text(array<int,16> octets, bool filter) -> text {
+    let alphabet = "0123456789abcdef";
+    let mut out = if filter { "(objectGUID=" } else { "" };
+    for i in 0..16 {
+        let at = if filter {
+            text_push_codepoint(out,92);
+            i
+        } else {
+            if i==4 || i==6 || i==8 || i==10 { text_push_codepoint(out,45); }
+            _directory_octet(i)
+        };
+        let byte = octets[at];
+        text_push_codepoint(out,text_byte_at(alphabet,byte/16));
+        text_push_codepoint(out,text_byte_at(alphabet,byte%16));
+    }
+    if filter { text_push_codepoint(out,41); }
+    out
+}

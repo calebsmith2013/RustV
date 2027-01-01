@@ -210,7 +210,7 @@ fn host_scope_and_filter() {
     assert!(!inside(r"CN=test\,DC=example,DC=org", DOMAIN));
     assert!(!inside("DC=notexample,DC=org", DOMAIN));
     assert!(inside(r"CN=test\\,DC=example,DC=org", DOMAIN));
-    assert_eq!(escaped("X*()\0\\あ"), r"X\2a\28\29\00\5cあ");
+    assert_eq!(logic::rv__directory_escape("X*()\0\\あ".into()), r"X\2a\28\29\00\5cあ");
     let mut foreign = root(false);
     add(&mut foreign, "dnsHostName", "dc2.example.org");
     assert!(matches!(open(fake(foreign, vec![], false)), Err(Error::Controller)));
@@ -387,4 +387,80 @@ fn no_cross_domain_follow_or_fallback_to_another_user() {
     let context = client.policy_affiliations(&[id]).unwrap().pop().unwrap().policy.unwrap();
     assert!(context.incomplete && context.links.is_empty() && context.descriptions.is_empty());
     assert!(context.computer.is_empty());
+}
+
+// Compare the portable validator with the platform's UTF-16 and control definitions.
+#[test]
+fn contact_character_boundaries() {
+    for scalar in (0..=256).chain([0x7ff, 0x800, 0x200c, 0x2028, 0xffff, 0x10000, 0x10ffff]) {
+        let ch = char::from_u32(scalar).unwrap();
+        let value = format!("a{ch}b");
+        for limit in 2..=5 {
+            assert_eq!(clean(&value, limit), !ch.is_control() && value.encode_utf16().count() <= limit);
+        }
+    }
+    assert!(clean(&"中".repeat(2048), 2048));
+    assert!(!clean(&"🙂".repeat(1025), 2048));
+    assert!(!clean("", 2048));
+}
+
+// Exercise a full DNS name, decimal address limits and an odd/even escape run.
+#[test]
+fn controller_and_scope_boundaries() {
+    let label = "a".repeat(63);
+    let fqdn = format!("{label}.{label}.{label}.{}", "b".repeat(61));
+    assert!(valid_host(&fqdn));
+    assert!(!valid_host(&format!("{fqdn}c")));
+    assert!(!valid_host(&format!("{label}x.org")));
+    for name in ["d.c", "dc-1.example.ORG", "dc.1.2.3", "0.dc.1.0"] {
+        assert!(valid_host(name));
+    }
+    for name in ["1.2.3.4", "0.0.0.0", "255.255.255.255", "no.dot.", "d.-c", "d.é"] {
+        assert!(!valid_host(name));
+    }
+    for n in 0..=10 {
+        let dn = format!("CN=阿{},DC=Example,DC=Org", "\\".repeat(n));
+        assert_eq!(inside(&dn, DOMAIN), n % 2 == 0);
+    }
+    assert!(!inside("é", "x"));
+    assert!(!inside(DOMAIN, ""));
+    assert!(inside("OU=東京,DC=org", "ou=東京,dc=ORG"));
+    assert_eq!(logic::rv__directory_escape(r"\2a*(a)".into()), r"\5c2a\2a\28a\29");
+}
+
+// Vary every octet, including the little-endian fields and escaped filter bytes.
+#[test]
+fn round_trip_each_guid_octet() {
+    for i in 0..16 {
+        for value in [1u8, 15, 16, 42, 92, 255] {
+            let mut octets = [0u8; 16];
+            octets[i] = value;
+            let id = Guid::from_directory(&octets).unwrap();
+            assert_eq!(Guid::parse(&id.to_string().to_ascii_uppercase()).unwrap(), id);
+            let filter: text = octets.iter().map(|b| format!("\\{b:02x}")).collect();
+            assert_eq!(id.predicate(), format!("(objectGUID={filter})"));
+        }
+    }
+    for i in 0..36 {
+        let mut broken = FIRST.to_owned();
+        broken.replace_range(i..i+1, "g");
+        assert_eq!(Guid::parse(&broken), Err(Error::Invalid));
+    }
+}
+
+// Test decimal overflow, each exclusion bit, strict expiration and never-expiring values.
+#[test]
+fn numeric_account_boundaries() {
+    for value in ["", "-1", " 2", "1 ", "+1", "３", "18446744073709551616"] {
+        assert_eq!(logic::rv__directory_number(value.into()), None);
+    }
+    assert_eq!(logic::rv__directory_number("018446744073709551615".into()), Some(u64::MAX));
+    for flags in [0u64, 2, 0x800, 0x1000, 0x2000, 0x10000] {
+        let expected = flags == 0 || flags == 0x10000;
+        assert_eq!(logic::rv__directory_person(flags | 0x200, "user".into()), expected);
+    }
+    for (expiry, expected) in [(0, true), (99, false), (100, false), (101, true),
+        (i64::MAX as u64, true), (u64::MAX, false)] {
+        assert_eq!(logic::rv__directory_current(expiry, 100), expected);
+    }
 }

@@ -44,12 +44,7 @@ const EXTENSIONS: [(&str, &str); 10] = [
 
 // Skip escaped commas when walking to the next ancestor in a distinguished name.
 fn parent(&str dn) -> option<&str> {
-    let mut escaped = false;
-    for (i, byte) in dn.bytes().enumerate() {
-        if !escaped && byte == b',' { return dn.get(i + 1..); }
-        escaped = !escaped && byte == b'\\';
-    }
-    none()
+    dn.get(logic::rv__directory_parent(dn.into())? as usize..)
 }
 
 // Parse bounded policy links only inside the domain's Policies container.

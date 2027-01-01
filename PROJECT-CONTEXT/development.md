@@ -117,8 +117,11 @@ certificate parser and AWS-LC signing handles. The [TLS session](../stdlib/tls_s
 `stdlib/Cargo.lock` to zero external Rust packages. The SDK still uses
 host adapters and the AWS-LC, SQLite and Git engines.
 Goal 23 also covers the [Win64 directory library](../stdlib/windows/directory/README.md)
-from PR #66. This separate source target still uses native RustV syntax
-and WinLDAP. Run `make check-winldap-host` to check the scripted transport,
+from PR #66. `build/rustv0 emit-sync --export-runtime` compiles
+`stdlib/windows/directory/rules.rv` for host and Win64. GUID conversion,
+controller and scope checks, search filters and account eligibility are
+portable. The native projection still owns sessions, searches, policy
+lookups and updates through WinLDAP. Run `make check-winldap-host` to check the scripted transport,
 including input rejection before opening a connection. A live directory
 is unnecessary for these tests. The four grouped ranking calls from PR
 #67 use the existing `std neural` RustV implementation. Test them with

@@ -19,6 +19,10 @@ make compiler-winldap
 make check-winldap
 ```
 
+The seed compiler builds [the directory rules](rules.rv) in pure RustV.
+They handle controller names, distinguished names, filter escaping, GUIDs,
+UTF-16 length limits, decimal values and account eligibility. The native
+adapter still handles sessions, searches, changes and platform data.
 The last command needs Wine. Set `WINLDAP_RUNNER` for another launcher.
 The host and target suites use an in-memory directory. They do not search
 or modify a real domain. On native Windows, run
