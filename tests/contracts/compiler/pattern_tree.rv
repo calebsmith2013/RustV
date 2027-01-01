@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// A list skips its middle before binding the suffix. The wrapped child
+// and the outer capture can both reuse the same arena.
+fn test_pattern_tree_lists() -> result<unit> {
+    trials(|n| {
+        let word = "rest"+int_text(n);
+        let mut sites = list<PatternSite>();
+        let words = ["[","some","(","x",",",")",",","..",word,",","y","]","as","all","=>"];
+        let found = pattern_tree(words,0,0,|name| none(),|name| (false,false),|site| {
+            push(sites,site);
+            ok((0,""))
+        });
+        let nodes = [MatchPart::Local("x"),MatchPart::Payload("Option::Some",[0]),
+                     MatchPart::Local("y"),MatchPart::Slice([1],some(word),[2]),
+                     MatchPart::Capture("all",3)];
+        test.equal(found,ok((14,MatchTree(nodes,4))));
+        test.equal(sites,[PatternSite::Local(3,"x",false),PatternSite::Local(8,word,false),
+                          PatternSite::Local(10,"y",false),PatternSite::Local(13,"all",true)]);
+        let mut parts = list<MatchPart>();
+        let read = pattern_sequence(["(",")",",","_","]"],0,0,PatternLayout::List,
+            |name| none(),|name| (false,false),|site| ok((0,"")),
+            |part| { push(parts,part); list_len(parts)-1 });
+        test.equal(read,ok((PatternItems(5,false,2,none()),[0,1])));
+        test.equal(parts,[MatchPart::Tuple([]),MatchPart::Any]);
+        test.equal(pattern_standalone(MatchTree(nodes,4),true),false);
+        for part in [MatchPart::Any,MatchPart::Truth(n%2==0)] {
+            let tree = MatchTree([part,MatchPart::Capture(word,0)],1);
+            test.equal(pattern_standalone(tree,false),part==MatchPart::Any);
+            test.expect(pattern_standalone(tree,true),"condition precedence");
+        }
+        ok(())
+    })
+}
+
+// Verify the registration order independently of the final key order.
+fn test_pattern_tree_fields() -> result<unit> {
+    trials(|n| {
+        let ty = "Rec"+int_text(n);
+        let tag = "rv_"+ty+"::v_Entry";
+        let words = [ty,":",":","Entry",":",":","{","z",":","true",",","a",",","..","}",";"];
+        let mut sites = list<PatternSite>();
+        let tree = pattern_tree(words,0,1,|label| none(),|label| (false,false),|site| {
+            push(sites,site);
+            ok((0,""))
+        });
+        test.equal(sites,[PatternSite::Owner(0,"rv_"+ty,true),PatternSite::Field(7,tag,"z"),
+            PatternSite::Field(11,tag,"a"),PatternSite::Local(11,"a",false),
+            PatternSite::Named(0,tag,[("a",11),("z",7)],true)]);
+        test.equal(tree,ok((15,MatchTree([MatchPart::Truth(true),MatchPart::Local("a"),
+            MatchPart::Named(tag,[("a",1),("z",0)],true)],2))));
+        let mut emitted = list<MatchPart>();
+        let bare = pattern_record(["yes",",","..","}"],0,0,1,tag,
+            |label| some(Constant::Flag(false)),|label| (false,false),|site| ok((0,"")),
+            |part| { push(emitted,part); list_len(emitted)-1 });
+        test.equal(bare,ok((4,1)));
+        test.equal(emitted,[MatchPart::Truth(false),MatchPart::Named(tag,[("yes",0)],true)]);
+        let payload = pattern_constructor([ty,":",":","Entry","(","_",",",")"],0,1,
+            |label| none(),|label| (false,false),|site| ok((0,"")),|part| 5);
+        test.equal(payload,ok((8,5)));
+        test.equal(pattern_tree([ty,":",":","{","a",",","a",":","}"],0,1,
+            |label| none(),|label| (false,false),|site| ok((0,""))),err((7,"duplicate field a")));
+        ok(())
+    })
+}
+
+fn test_pattern_tree_bounds() -> result<unit> {
+    trials(|n| {
+        let magnitude = n%128;
+        let first = if magnitude==0 { "0" } else { "-"+int_text(magnitude) };
+        test.equal(pattern_decimal(128-magnitude,128),first);
+        let ok((next,range)) = pattern_range(["-","FIRST","..=","127i8"],0,|word| {
+            if word=="FIRST" { some(Constant::Integer("i8",magnitude)) } else { none() }
+        }) else { return err("signed pattern"); };
+        test.equal((next,range),(4,MatchPart::Range(first,"127","i8")));
+        for (tokens,expect) in [
+            (["-","9223372036854775808i64","..=","9223372036854775807i64"],
+                MatchPart::Range("-9223372036854775808","9223372036854775807","i64")),
+            (["0","..=","18446744073709551615"],MatchPart::Range("0","18446744073709551615","u64")),
+            (["limit"],MatchPart::Range(int_text(n),int_text(n),"u64"))] {
+            let built = pattern_tree(tokens,0,0,|word| {
+                if word=="limit" { some(Constant::Integer("int",n)) } else { none() }
+            },|label| (false,false),|site| ok((0,"")));
+            test.equal(built,ok((list_len(tokens),MatchTree([expect],0))));
+        }
+        let prefix = [";";n%7];
+        let at = list_len(prefix);
+        test.equal(pattern_node([..prefix,"ok","(","_"],at,0,
+            |name| none(),|name| (false,false),|site| ok((0,"")),|part| 0),
+            err((at+3,"unexpected end of file")));
+        test.equal(pattern_atom([..prefix,"_"],at,97,
+            |name| none(),|name| (false,false),|site| ok((0,"")),|part| 0),
+            err((at+1,"pattern nesting exceeds 96 levels")));
+        ok(())
+    })
+}
+
+fn test_pattern_tree_resolution() -> result<unit> {
+    trials(|n| {
+        let name = "Item"+int_text(n);
+        let path = ["io",".",name,":",":","Stop","if"];
+        for native in [false,true] {
+            let text = if native { "host::Stop" } else { "rv_"+name+"::v_Stop" };
+            let found = pattern_tree(path,0,1,|word| none(),|word| (native,true),|site| {
+                match site {
+                    PatternSite::Qualified(at,word) { ok((at+3,"rv_"+name)) }
+                    PatternSite::Imported(at,word) { ok((at+6,text)) }
+                    _ { ok((0,"")) }
+                }
+            });
+            test.equal(found,ok((6,MatchTree([MatchPart::Tag(text)],0))));
+        }
+        test.equal(pattern_tree(["x","as","x","as","later"],0,1,
+            |word| none(),|word| (false,false),|site| {
+                if let PatternSite::Local(at,key,true) = site {
+                    return err((at+1,"duplicate binding "+key));
+                }
+                ok((0,""))
+            }),err((3,"duplicate binding x")));
+        test.equal(pattern_tree(["PI"],0,0,|word| some(Constant::Single(3.0)),
+            |word| (false,false),|site| ok((0,""))),
+            err((1,"floating-point constants cannot be patterns")));
+        ok(())
+    })
+}
+
+fn test_pattern_guard_keys() -> result<unit> {
+    trials(|n| {
+        let literal = "\"item"+int_text(n)+"\"";
+        let first = MatchTree([MatchPart::Quoted(literal),MatchPart::Truth(true),
+            MatchPart::Named("rv_Row",[("a",1),("z",0)],false)],2);
+        let other = MatchTree([MatchPart::Truth(true),MatchPart::Quoted(literal),
+            MatchPart::Named("rv_Row",[("a",0),("z",1)],false)],2);
+        test.equal(pattern_key(first),pattern_key(other));
+        let nodes = [MatchPart::Quoted(literal),MatchPart::Any,
+                     MatchPart::Slice([0],some("rest"),[1]),
+                     MatchPart::Slice([1],some("rest"),[0])];
+        test.equal(pattern_key(MatchTree(nodes,2)),"["+literal+",..rest,_]");
+        test.expect(pattern_key(MatchTree(nodes,2))!=pattern_key(MatchTree(nodes,3)),
+                    "guarded alternatives retain list order");
+        ok(())
+    })
+}

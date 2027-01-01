@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Decompose a RustV list through its borrowed slice. Only published bindings
 //! become owned RustV values. A skipped middle never needs a new buffer.
-#[cfg(not(rv_scanner))]
 use super::{Arm, Coverage, UNREACHABLE};
 use super::{Case, Parser, Result};
-#[cfg(not(rv_scanner))]
 use super::bind;
 use std::collections::BTreeSet;
 
@@ -17,18 +15,6 @@ pub(super) struct List {
 }
 
 impl Parser {
-    #[cfg(rv_scanner)]
-    pub(super) fn list_pattern(
-        &mut self,
-        names: &mut BTreeSet<String>,
-        depth: usize,
-    ) -> Result<Case> {
-        let (mut before, items) = self.pattern_items(names, depth, super::syntax::rv_PatternLayout::v_List)?;
-        let after = before.split_off(items.p_before as usize);
-        Ok(Case::List(List { before, rest: items.p_rest, after }))
-    }
-
-    #[cfg(not(rv_scanner))]
     pub(super) fn list_pattern(
         &mut self,
         names: &mut BTreeSet<String>,
@@ -71,7 +57,6 @@ impl Parser {
     }
 }
 
-#[cfg(not(rv_scanner))]
 impl List {
     pub(super) fn any_length(&self) -> bool {
         self.rest.is_some() && self.min_len() == 0
@@ -121,7 +106,6 @@ impl List {
     }
 }
 
-#[cfg(not(rv_scanner))]
 impl super::VariantCoverage {
     fn covers_payload(&self) -> bool {
         self.patterns.iter().any(|case| match case {
@@ -133,7 +117,6 @@ impl super::VariantCoverage {
     }
 }
 
-#[cfg(not(rv_scanner))]
 impl Coverage {
     // The backend cannot see through projected slices. A single payload
     // already has recursive coverage checks, including list lengths. For
@@ -190,14 +173,12 @@ impl Coverage {
     }
 }
 
-#[cfg(not(rv_scanner))]
 pub(super) fn tuple(names: &BTreeSet<String>) -> String {
     let fields: String = names.iter().map(|name| format!("p_{name},")).collect();
     format!("({fields})")
 }
 
 impl Case {
-    #[cfg(not(rv_scanner))]
     pub(super) fn needs_extraction(&self) -> bool {
         match self {
             Self::List(_) | Self::Capture(..) => true,
@@ -210,7 +191,6 @@ impl Case {
     // Match lists against slices and borrow aliased records or variants so
     // the whole and individual fields can coexist. Materialize the tuple
     // only after every length, literal and variant check has succeeded.
-    #[cfg(not(rv_scanner))]
     pub(super) fn extract(&self, names: &BTreeSet<String>, subject: &str) -> String {
         let mut todo = Vec::new();
         let mut rest = BTreeSet::new();
@@ -278,7 +258,6 @@ impl Case {
 
 // An alternative with a false guard must retry the next pattern. Matching
 // one field at a time also keeps the user's guard and body single-copy.
-#[cfg(not(rv_scanner))]
 pub(super) fn lower_match(value: String, arms: Vec<Arm>) -> String {
     let mut code = format!("{{ let pattern_subject = &({value}); ");
     for arm in arms {

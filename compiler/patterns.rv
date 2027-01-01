@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The RustV parser consumes the head, payload opener and suffix of each
-// pattern. The driver owns the declaration table, scope and coverage checks.
+// Classify the opener before reading the children in pattern_items. The driver
+// resolves imports and records bindings and declaration sites.
 // Positions use the same absolute cursors as statements and expressions.
 enum PatternHead {
     Any,

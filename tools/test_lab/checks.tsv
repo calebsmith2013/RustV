@@ -3070,3 +3070,8 @@ Integrity	compiler.editor_completions	test_editor_member_path	compiler.editor_me
 Integrity	compiler.editor_declarations	test_editor_text_span	compiler.editor_text_span	Preserve literal spelling, token gaps and the last available token when drawing signatures
 Integrity	compiler.editor_declarations	test_editor_notes	compiler.editor_notes	Stop documentation at a gap, declaration or license and retain adjacent Unicode lines in source order
 Integrity	compiler.editor_declarations	test_editor_presentation	compiler.editor_presentation	Show explicit parameters and retain local field definitions behind private constructors
+Integrity	compiler.pattern_tree	test_pattern_tree_lists	compiler.pattern_tree compiler.pattern_sequence compiler.pattern_standalone	Preserve group roots, capture scopes, list partitions and local registration order
+Integrity	compiler.pattern_tree	test_pattern_tree_fields	compiler.pattern_tree compiler.pattern_constructor compiler.pattern_record	Visit members in source order and place named projections in key order
+Limits	compiler.pattern_tree	test_pattern_tree_bounds	compiler.pattern_range compiler.pattern_decimal compiler.pattern_node compiler.pattern_atom compiler.pattern_tree	Check full integer domains, missing operands and the nesting limit
+Integrity	compiler.pattern_tree	test_pattern_tree_resolution	compiler.pattern_tree	Resolve imports and retain the first binding error before a second capture
+Integrity	compiler.pattern_tree	test_pattern_guard_keys	compiler.pattern_key	Compare guarded fields independently of child indices and retain literal and slice order

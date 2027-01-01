@@ -19,7 +19,7 @@ pub(crate) struct Product {
 
 #[cfg(rv_scanner)]
 fn correlated(case: &Case) -> bool {
-    syntax::rv_coverage_correlated(case.match_tree())
+    syntax::rv_coverage_correlated(case.clone())
 }
 
 #[cfg(not(rv_scanner))]
@@ -60,7 +60,7 @@ pub(super) fn queue(
 impl Product {
     pub(crate) fn check(self, declarations: &Declarations) -> Result<()> {
         use syntax::{rv_ProductFields as Shape, rv_ProductTag, RvList};
-        let rows = RvList::new(self.rows.iter().map(Case::match_tree).collect());
+        let rows = RvList::new(self.rows);
         let answer = syntax::rv_product_check(rows, 100_000, |owner| {
             let tags = declarations.pattern_tags(&owner)?;
             Some(RvList::new(tags.into_iter().map(|(name, fields)| {

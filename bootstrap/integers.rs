@@ -50,6 +50,7 @@ impl Integer {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     pub fn bounds(self) -> (i128, i128) {
         let magnitude = 1i128 << (self.bits - u32::from(self.signed));
         (if self.signed { -magnitude } else { 0 }, magnitude - 1)

@@ -2412,18 +2412,6 @@ mod scanner {
         RvList(words)
     }
 
-    pub fn pattern_head(words: Arc<Vec<String>>, pos: usize, depth: usize,
-                        constant: bool, imported: bool, library: bool) -> (rv_PatternHead, usize) {
-        let parsed = rv_parse_pattern_head(RvList(words), pos as u64, depth as u64,
-                                                    constant, imported, library);
-        (parsed.p_form, parsed.p_next as usize)
-    }
-
-    pub fn pattern_path(words: Arc<Vec<String>>, pos: usize) -> (rv_PatternPath, usize) {
-        let parsed = rv_parse_pattern_path(RvList(words), pos as u64);
-        (parsed.p_form, parsed.p_next as usize)
-    }
-
     pub fn comparison(words: Arc<Vec<String>>, start: usize, end: usize, bound: impl Fn(usize) -> bool) -> bool {
         rv_read_comparison(RvList(words), start as u64, end as u64, |index| bound(index as usize))
     }

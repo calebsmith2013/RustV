@@ -116,6 +116,11 @@ def check(stage, work):
         ('match some(some(2)) { some(some(_)) {} none() {} }', "match requires"),
         ('match some(2) { some(_) {} some(2) {} none() {} }', "duplicate or unreachable"),
         ('match some(2) { some(2..=3) {} some(0x3) {} _ {} }', "duplicate or unreachable"),
+        # Guarded alternatives compare named fields independently of source
+        # order, without losing the positions of nested list literals.
+        ('match Pair::{x: 0, y: ["q"]} { Pair::{x: _, y: ["q", ..]} | Pair::{y: ["q", ..], x: _} if true {} _ {} }',
+         "duplicate or unreachable"),
+        ('match [1] { [.., 0x1] | [.., 1] if true {} _ {} }', "duplicate or unreachable"),
         ('match 2 { 0..3 {} 0..=2 {} _ {} }', "duplicate or unreachable"),
         ('match 2 { 0..5 {} 5..=9 {} 1..8 {} _ {} }', "duplicate or unreachable"),
         ('match 2 { 4..=9 | 0..4 | 2..=7 {} _ {} }', "duplicate or unreachable"),

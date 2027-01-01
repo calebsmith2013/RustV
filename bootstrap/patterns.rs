@@ -5,9 +5,17 @@ use super::syntax;
 #[cfg(not(rv_scanner))]
 use super::integer_value;
 use super::{Binding, Declarations, Fields, FlowOp, Parser, Result, Scope};
-use super::super::{constants::Value, inference::Id, integers::Integer as Width};
-use std::collections::{BTreeMap, BTreeSet};
+use super::super::inference::Id;
+use std::collections::BTreeSet;
+#[cfg(not(rv_scanner))]
+use super::super::{constants::Value, integers::Integer as Width};
+#[cfg(not(rv_scanner))]
+use std::collections::BTreeMap;
 
+#[cfg(rv_scanner)]
+type Case = syntax::rv_MatchTree;
+
+#[cfg(not(rv_scanner))]
 #[path = "list_patterns.rs"]
 mod lists;
 #[path = "pattern_types.rs"]
@@ -15,6 +23,7 @@ mod typing;
 #[path = "pattern_matrix.rs"]
 pub(super) mod matrix;
 
+#[cfg(not(rv_scanner))]
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Case {
     Any,
@@ -35,6 +44,7 @@ enum Case {
     Named(String, BTreeMap<String, Case>, bool),
 }
 
+#[cfg(not(rv_scanner))]
 impl Case {
     // An alias preserves the entire matched value without changing which
     // inputs a pattern accepts. Coverage and guard precedence see the shape.
@@ -213,7 +223,7 @@ struct Coverage {
 impl Coverage {
     fn observe(&mut self, case: &Case, guarded: bool) -> Result<()> {
         let levels = self.levels.take().unwrap_or_else(|| syntax::RvList::new(Vec::new()));
-        let tree = case.match_tree();
+        let tree = case.clone();
         self.projected = self.projected || syntax::rv_binding_projected(tree.clone());
         let levels = syntax::rv_history_observe(levels, tree, guarded)?;
         let root = &levels.as_slice()[0];
@@ -461,6 +471,7 @@ impl Coverage {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn bind(names: &mut BTreeSet<String>, name: String) -> Result<Case> {
     if name == "_" {
         return Ok(Case::Any);
@@ -517,55 +528,9 @@ struct Arm {
     body: String,
 }
 
-// Type inference, coverage and rendering consume the same projection.
-// Keep child positions and the normalized host spelling of each literal.
-#[cfg(rv_scanner)]
-impl Case {
-    fn push_part(&self, parts: &mut Vec<syntax::rv_MatchPart>) -> u64 {
-        use syntax::rv_MatchPart::*;
-        let part = match self {
-            Self::Any => v_Any,
-            Self::Binding(name) => v_Local(name.clone()),
-            Self::Capture(name, inner) => v_Capture(name.clone(), inner.push_part(parts)),
-            Self::Text(value) => v_Quoted(value.clone()),
-            Self::Bool(bit) => v_Truth(*bit),
-            Self::Integer { width, start, end } => {
-                v_Range(start.to_string(), end.to_string(), width.host().into())
-            }
-            Self::Unit(tag) => v_Tag(tag.clone()),
-            Self::List(list) => v_Slice(
-                Self::push_items(&list.before, parts),
-                list.rest.clone(),
-                Self::push_items(&list.after, parts),
-            ),
-            Self::Tuple(items) => v_Tuple(Self::push_items(items, parts)),
-            Self::Positional(tag, items) => v_Payload(tag.clone(), Self::push_items(items, parts)),
-            Self::Named(tag, fields, rest) => {
-                let items = fields.iter()
-                    .map(|(name, item)| (name.clone(), item.push_part(parts)))
-                    .collect();
-                v_Named(tag.clone(), syntax::RvList::new(items), *rest)
-            }
-        };
-        let index = parts.len() as u64;
-        parts.push(part);
-        index
-    }
-
-    fn push_items(items: &[Self], parts: &mut Vec<syntax::rv_MatchPart>) -> syntax::RvList<u64> {
-        syntax::RvList::new(items.iter().map(|part| part.push_part(parts)).collect())
-    }
-
-    fn match_tree(&self) -> syntax::rv_MatchTree {
-        let mut nodes = Vec::new();
-        let root = self.push_part(&mut nodes);
-        syntax::rv_MatchTree { p_nodes: syntax::RvList::new(nodes), p_root: root }
-    }
-}
-
 #[cfg(rv_scanner)]
 fn match_choices(choices: &[Case]) -> syntax::RvList<syntax::rv_MatchTree> {
-    syntax::RvList::new(choices.iter().map(Case::match_tree).collect())
+    syntax::RvList::new(choices.to_vec())
 }
 
 #[cfg(rv_scanner)]
@@ -647,27 +612,69 @@ fn lower_match(value: String, arms: Vec<Arm>, projected: bool) -> String {
 }
 
 impl Parser {
-    // Share offsets from the subject minimum with the coverage pass.
-    // Widen only at the boundary with the seed's pattern representation.
     #[cfg(rv_scanner)]
-    fn integer_pattern(&mut self, _token: String) -> Result<Case> {
-        use syntax::rv_PatternNumber::*;
-        let result = syntax::rv_pattern_integer(
-            syntax::shared_tokens(self.words.all.clone()),
-            (self.words.pos - 1) as u64,
-            |name| match self.declarations.constants.get(&name) {
-                None => v_Literal,
-                Some(value) => syntax::rv_constant_pattern(value.clone()),
+    fn pattern(&mut self, names: &mut BTreeSet<String>, depth: usize) -> Result<Case> {
+        self.read_pattern(self.words.pos, names, depth)
+    }
+
+    #[cfg(rv_scanner)]
+    fn read_pattern(&mut self, start: usize, names: &mut BTreeSet<String>, depth: usize) -> Result<Case> {
+        use syntax::rv_PatternSite::*;
+        // Name lookup and site registration are separate, synchronous calls.
+        // An import can advance the parser before the next lookup.
+        let tokens = syntax::shared_tokens(self.words.all.clone());
+        let reader = std::cell::RefCell::new(&mut *self);
+        let result = syntax::rv_pattern_tree(
+            tokens, start as u64, depth as u64,
+            |word| reader.borrow().declarations.constants.get(&word).cloned(),
+            |word| {
+                let p = reader.borrow();
+                let native = syntax::rv_native_variant(p.synchronous, true, true,
+                    || p.aliases.get(&word).cloned().unwrap_or_else(|| word.clone()),
+                    |name| p.standard.contains(&name));
+                (native, p.library_module(&word))
+            },
+            |site| {
+                let mut p = reader.borrow_mut();
+                match site {
+                    v_Imported(pos, ref name) | v_Qualified(pos, ref name) => {
+                        p.words.pos = pos as usize + 1;
+                        let found = match site {
+                            v_Imported(..) => p.imported_variant(name),
+                            _ => p.qualified(name.clone()),
+                        };
+                        let next = p.words.pos as u64;
+                        return found.map(|tag| (next, tag)).map_err(|issue| (next, issue));
+                    }
+                    v_Local(at, name, capture) => {
+                        if capture { p.check_binding(&name).map_err(|e| (at + 1, e))?; }
+                        p.declarations.typing.graph.local(at as usize, 0);
+                        if name != "_" && !names.insert(name.clone()) {
+                            return Err((at + 1, format!("duplicate binding {name}")));
+                        }
+                    }
+                    v_Owner(pos, tag, variant) => {
+                        if p.declarations.complete_types {
+                            p.declarations.typing.constructor_owner(pos as usize, &tag, variant);
+                        }
+                    }
+                    v_Field(at, tag, name) => {
+                        p.declarations.typing.pattern_field(at as usize, &tag, &name);
+                    }
+                    v_Unit(pos, tag) => p.declarations.shape(pos as usize, &tag, Fields::Unit, false),
+                    v_Positional(pos, tag, n) => {
+                        p.declarations.shape(pos as usize, &tag, Fields::Positional(n as usize), false);
+                    }
+                    v_Named(pos, tag, fields, rest) => {
+                        let positions = fields.into_vec().into_iter()
+                            .map(|(key, at)| (key, at as usize)).collect();
+                        p.declarations.shape(pos as usize, &tag, Fields::Named(positions), rest);
+                    }
+                }
+                Ok((0, String::new()))
             },
         );
-        let (kind, low, high) = self.pattern_result(result)?;
-        let width = Width::named(&kind).expect("integer type from the RustV pattern parser");
-        let minimum = width.bounds().0;
-        Ok(Case::Integer {
-            width,
-            start: minimum + i128::from(low),
-            end: minimum + i128::from(high),
-        })
+        self.pattern_result(result)
     }
 
     #[cfg(not(rv_scanner))]
@@ -711,11 +718,13 @@ impl Parser {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     fn pattern(&mut self, names: &mut BTreeSet<String>, depth: usize) -> Result<Case> {
         let token = self.take()?;
         self.pattern_from(token, names, depth)
     }
 
+    #[cfg(not(rv_scanner))]
     fn pattern_from(
         &mut self,
         token: String,
@@ -742,23 +751,6 @@ impl Parser {
         }
     }
 
-    #[cfg(rv_scanner)]
-    fn pattern_capture(&mut self, pattern: Case, names: &mut BTreeSet<String>) -> Result<Case> {
-        let result = syntax::rv_pattern_capture(
-            syntax::shared_tokens(self.words.all.clone()),
-            self.words.pos as u64,
-            |at, name| {
-                self.check_binding(&name)?;
-                self.declarations.typing.graph.local(at as usize, 0);
-                bind(names, name).map(drop)
-            },
-        );
-        match self.pattern_result(result)? {
-            Some(name) => Ok(Case::Capture(name, Box::new(pattern))),
-            None => Ok(pattern),
-        }
-    }
-
     #[cfg(not(rv_scanner))]
     fn pattern_capture(&mut self, pattern: Case, names: &mut BTreeSet<String>) -> Result<Case> {
         if !self.at("as") { return Ok(pattern); }
@@ -774,42 +766,7 @@ impl Parser {
         Ok(Case::Capture(name, Box::new(pattern)))
     }
 
-    // The RustV parser consumes delimiters and the list rest. Keep the
-    // checked children and symbol locations in the current type graph.
-    #[cfg(rv_scanner)]
-    fn pattern_items(
-        &mut self,
-        names: &mut BTreeSet<String>,
-        depth: usize,
-        layout: syntax::rv_PatternLayout,
-    ) -> Result<(Vec<Case>, syntax::rv_PatternItems)> {
-        use syntax::rv_PatternMember::*;
-        let mut cases = Vec::new();
-        let result = syntax::rv_pattern_items(
-            syntax::shared_tokens(self.words.all.clone()),
-            self.words.pos as u64,
-            layout,
-            |member| {
-                match member {
-                    v_Item(at) => {
-                        self.words.pos = at as usize;
-                        let case = self.pattern(names, depth + 1)
-                            .map_err(|error| (self.words.pos as u64, error))?;
-                        cases.push(case);
-                    }
-                    v_Rest(at, name) => {
-                        self.words.pos = at as usize + 1;
-                        self.declarations.typing.graph.local(at as usize, 0);
-                        bind(names, name).map_err(|error| (self.words.pos as u64, error))?;
-                    }
-                }
-                Ok(self.words.pos as u64)
-            },
-        );
-        let items = self.pattern_result(result.map(|items| (items.p_next, items)))?;
-        Ok((cases, items))
-    }
-
+    #[cfg(not(rv_scanner))]
     fn pattern_atom(
         &mut self,
         token: String,
@@ -830,21 +787,7 @@ impl Parser {
         match form {
             v_Any => Ok(Case::Any),
             v_List => self.list_pattern(names, depth),
-            #[cfg(rv_scanner)]
-            v_Tuple => {
-                let (mut cases, items) = self.pattern_items(names, depth, syntax::rv_PatternLayout::v_Group)?;
-                if items.p_grouped { Ok(cases.pop().unwrap()) } else { Ok(Case::Tuple(cases)) }
-            }
-            #[cfg(not(rv_scanner))]
             v_Tuple => self.parenthesized(|p| p.pattern(names, depth + 1), Case::Tuple),
-            #[cfg(rv_scanner)]
-            v_Constant => match self.declarations.constants.get(&token) {
-                Some(Value::v_Flag(flag)) => Ok(Case::Bool(*flag)),
-                Some(Value::v_Quoted(text)) => Ok(Case::Text(text.clone())),
-                Some(Value::v_Integer(..)) => self.integer_pattern(token),
-                _ => Err("floating-point constants cannot be patterns".into()),
-            },
-            #[cfg(not(rv_scanner))]
             v_Constant => match self.declarations.constants.get(&token) {
                 Some(Value::Bool(flag)) => Ok(Case::Bool(*flag)),
                 Some(Value::Text(text)) => Ok(Case::Text(text.to_string())),
@@ -861,15 +804,6 @@ impl Parser {
             }
             v_Named => self.named_pattern(token, names, depth, pos),
             v_Empty => Ok(Case::Unit("Option::None".into())),
-            #[cfg(rv_scanner)]
-            v_Wrapped(word) => {
-                let item = self.pattern(names, depth + 1)?;
-                let result = syntax::rv_pattern_wrapper(
-                    syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64, word,
-                );
-                Ok(Case::Positional(self.pattern_result(result)?, vec![item]))
-            }
-            #[cfg(not(rv_scanner))]
             v_Wrapped(word) => {
                 let tag = match word.as_str() {
                     "ok" => "Result::Ok",
@@ -885,6 +819,7 @@ impl Parser {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     fn named_pattern(
         &mut self,
         token: String,
@@ -910,9 +845,6 @@ impl Parser {
             }
             v_Tuple(name) => {
                 tag.push_str(&format!("::v_{name}"));
-                #[cfg(rv_scanner)]
-                let (fields, _) = self.pattern_items(names, depth, syntax::rv_PatternLayout::v_Variant)?;
-                #[cfg(not(rv_scanner))]
                 let fields = {
                     let mut fields = Vec::new();
                     while !self.at(")") {
@@ -931,27 +863,6 @@ impl Parser {
         }
         let mut fields = BTreeMap::new();
         let mut positions = BTreeMap::new();
-        #[cfg(rv_scanner)]
-        let rest = {
-            let result = syntax::rv_pattern_fields(
-                syntax::shared_tokens(self.words.all.clone()),
-                self.words.pos as u64,
-                |start, name, next, explicit| {
-                    let start = start as usize;
-                    self.words.pos = next as usize;
-                    self.declarations.typing.pattern_field(start, &tag, &name);
-                    if positions.insert(name.clone(), start).is_some() {
-                        return Ok(None);
-                    }
-                    let case = self.field_case(start, &name, explicit, names, depth)
-                        .map_err(|error| (self.words.pos as u64, error))?;
-                    fields.insert(name, case);
-                    Ok(Some(self.words.pos as u64))
-                },
-            );
-            self.pattern_result(result)?
-        };
-        #[cfg(not(rv_scanner))]
         let rest = {
             let mut rest = false;
             while !self.at("}") {
@@ -983,6 +894,7 @@ impl Parser {
     }
 
     // A short field may name a constant instead of introducing a local.
+    #[cfg(not(rv_scanner))]
     fn field_case(
         &mut self,
         start: usize,
@@ -1019,7 +931,7 @@ impl Parser {
                 syntax::shared_tokens(self.words.all.clone()),
                 self.words.pos as u64,
                 binding,
-                matches!(choices[0].shape(), Case::Any),
+                syntax::rv_pattern_standalone(choices[0].clone(), false),
                 |at| {
                     self.words.pos = at as usize;
                     let mut bindings = BTreeSet::new();
@@ -1029,7 +941,7 @@ impl Parser {
                     let choice = syntax::rv_PatternChoice {
                         p_next: self.words.pos as u64,
                         p_same: same,
-                        p_wildcard: matches!(case.shape(), Case::Any),
+                        p_wildcard: syntax::rv_pattern_standalone(case.clone(), false),
                         p_coverage: if binding && same { coverage.observe(&case, false) } else { Ok(()) },
                     };
                     choices.push(case);
@@ -1123,7 +1035,7 @@ impl Parser {
         #[cfg(rv_scanner)]
         let pattern = {
             let (parameter, prefix) = syntax::rv_binding_parameter(
-                case.match_tree(), syntax::RvList::new(names.iter().cloned().collect()),
+                case.clone(), syntax::RvList::new(names.iter().cloned().collect()),
                 format!("callback_arg_{index}"), true, false,
             )?;
             setup.push_str(&prefix);
@@ -1163,7 +1075,7 @@ impl Parser {
         #[cfg(rv_scanner)]
         let binding = {
             let (parameter, setup) = syntax::rv_binding_parameter(
-                case.match_tree(), syntax::RvList::new(names.iter().cloned().collect()),
+                case.clone(), syntax::RvList::new(names.iter().cloned().collect()),
                 slot.into(), false, filter,
             )?;
             prefix.push_str(&setup);
@@ -1214,6 +1126,9 @@ impl Parser {
         let case = self.pattern(&mut names, 0)?;
         let choices = self.pattern_alternatives(case, &names, true)?;
         let end = self.words.pos;
+        #[cfg(rv_scanner)]
+        let whole = choices.len() == 1 && syntax::rv_pattern_standalone(choices[0].clone(), true);
+        #[cfg(not(rv_scanner))]
         let whole = choices.len() == 1 && matches!(choices[0].shape(), Case::Any | Case::Bool(_));
         let (value, input) = self.pattern_subject(current, if whole { 0 } else { minimum })?;
         let test = format!("let {}", Self::binding_test(&choices, &names, value));
@@ -1295,6 +1210,12 @@ impl Parser {
     ) -> Result<()> {
         let mut names = BTreeSet::new();
         let pos = self.words.pos - 1;
+        #[cfg(rv_scanner)]
+        let case = {
+            debug_assert_eq!(self.words.all[pos], local);
+            self.read_pattern(pos, &mut names, 0)?
+        };
+        #[cfg(not(rv_scanner))]
         let case = self.pattern_from(local, &mut names, 0)?;
         let choices = self.pattern_alternatives(case, &names, true)?;
         let end = self.words.pos;
@@ -1366,8 +1287,12 @@ impl Parser {
             let guarded = self.at("if");
             let mut distinct = BTreeSet::new();
             for case in &choices {
-                if guarded && !distinct.insert(case) {
-                    return Err(UNREACHABLE.into());
+                if guarded && choices.len() > 1 {
+                    #[cfg(rv_scanner)]
+                    let key = syntax::rv_pattern_key(case.clone());
+                    #[cfg(not(rv_scanner))]
+                    let key = case;
+                    if !distinct.insert(key) { return Err(UNREACHABLE.into()); }
                 }
                 coverage.observe(case, guarded)?;
             }

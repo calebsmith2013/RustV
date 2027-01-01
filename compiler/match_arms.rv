@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A checked pattern is a tree of child indices. The driver supplies the
-// normalized integer bounds and visits named fields in declaration-table
-// order. The RustV compiler decides how to borrow, test and bind the input.
-enum MatchPart {
+// The pattern parser shares one arena of normalized parts with inference,
+// coverage and rendering. Every child precedes its parent. Named members
+// follow declaration-table order, independent of the order at the call.
+eq enum MatchPart {
     Any,
     Local(text),
     Capture(text,int),
@@ -21,7 +21,7 @@ enum MatchProjection {
     Quoted(text),
     Slice(list<int>,option<text>,list<int>),
 }
-struct MatchTree(list<MatchPart> nodes, int root);
+eq struct MatchTree(list<MatchPart> nodes, int root);
 struct MatchArm(list<MatchTree> choices, list<text> names, option<text> guard, text body);
 
 // Render into one buffer in field order. Only a top-level string in a

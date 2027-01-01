@@ -9,7 +9,7 @@ impl Case {
         use super::syntax::{rv_binding_types, rv_BindingSlots as Slots, rv_BindingType as Step, RvList};
         let types = &mut parser.declarations.typing;
         let empty = Slots(0, RvList::new(Vec::new()), RvList::new(Vec::new()));
-        rv_binding_types(self.match_tree(), input, |step| {
+        rv_binding_types(self.clone(), input, |step| {
             let output = match step {
                 Step::v_Fresh => types.graph.fresh(),
                 Step::v_Atom(name) => types.graph.atom(&name),
