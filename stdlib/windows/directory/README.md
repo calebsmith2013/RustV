@@ -85,6 +85,22 @@ the operation. Do not pass its session between threads.
   and `replace` still require valid account status. All GUID lookups reject
   a reply with a continuation cookie or more rows than requested before any
   optional policy lookup.
+* To retry a missing status field during review, call
+  `directory.set_status_recheck_limit(64)` before the first review. The
+  default is zero. Each call sets a new budget of up to 256 extra searches
+  shared across subsequent reviews. After all initial identities pass
+  validation, each candidate gets at most one base-object search with the
+  same session, group filter, GUID and projection. The entire new row must
+  verify on its own and agree with the original identity, any known status
+  and update sequence number. Recovered entries may follow other results.
+  Match by GUID. A malformed status field disqualifies the row from a
+  retry, even when the other status field is missing. Call
+  `directory.status_recheck(id)` immediately after a successful review for
+  the optional `StatusCheck` of that GUID. `Verified` is the only successful
+  recovery. `Missing`, `Invalid`, `Denied`, `Unavailable`, `Changed` and
+  `Ineligible` leave the initial issue in `unverified`. A transport error,
+  unexpected identity or incomplete reply fails the review. A missing field
+  alone cannot establish that access was denied.
 * `Guid::parse` accepts a nonzero GUID in dashed form. Formatting the
   result returns the same identifier in lowercase. The library translates
   between this form and AD binary byte order.

@@ -242,17 +242,32 @@ impl Session {
         unsafe { (*cookie.0).copy(16384) }
     }
 
-    // AD may return memberOf;range=... instead of a full memberOf attribute.
-    // Do not confuse that response with an empty group list. Reject ranges
-    // rather than presenting them as a complete snapshot.
-    fn complete_groups(&self, Raw item) -> result<(), Error> {
+    // A null WinLDAP result can mean either normal end of enumeration or
+    // a provider failure. Inspect the session error before another LDAP call.
+    fn end_of_values(&self) -> result<(), Error> {
+        let mut code = u32::MAX;
+        // SAFETY: LDAP_OPT_ERROR_NUMBER writes one ULONG for this live session.
+        if unsafe { ldap_get_optionW(self.0, 0x31, (&mut code as *mut u32).cast()) } != 0
+            || code != 0 { return err(Error::Read); }
+        ok(())
+    }
+
+    // Read the attributes actually returned, in response order. Use their
+    // wire spelling for extraction, preserving the caller's canonical keys.
+    // Reject repeated and partial descriptions before projecting the row.
+    fn returned_fields(&self, Raw item, &[&'static str] fields)
+        -> result<Vec<(&'static str, Vec<u16>)>, Error> {
         let mut cursor = Attributes(null_mut());
+        let mut keys = Vec::new();
         // SAFETY: item borrows a live reply. Each allocated name is released
         // before the next step. The cursor never outlives the response.
         let mut name = Attribute(unsafe { ldap_first_attributeW(self.0, item, &mut cursor.0) });
-        if name.0.is_null() || cursor.0.is_null() { return err(Error::Read); }
         for _ in 0..128 {
-            if name.0.is_null() { return ok(()); }
+            if name.0.is_null() {
+                self.end_of_values()?;
+                return ok(keys);
+            }
+            if cursor.0.is_null() { return err(Error::Read); }
             let mut chars = Vec::new();
             for i in 0..256 {
                 // SAFETY: Windows returns a NUL-terminated UTF-16 name.
@@ -262,7 +277,15 @@ impl Session {
             }
             if chars.len() >= 256 { return err(Error::Limit); }
             let label = String::from_utf16(&chars).map_err(|_| Error::Read)?;
-            if label.to_ascii_lowercase().starts_with("memberof;") { return err(Error::Range); }
+            let base = label.split(';').next().unwrap_or_default();
+            if let Some(&key) = fields.iter().find(|f| f.eq_ignore_ascii_case(base)) {
+                if base != label {
+                    return err(if key == "memberOf" { Error::Range } else { Error::Read });
+                }
+                if keys.iter().any(|(field, _)| *field == key) { return err(Error::Incomplete); }
+                chars.push(0);
+                keys.push((key, chars));
+            }
             drop(name);
             name = Attribute(unsafe { ldap_next_attributeW(self.0, item, cursor.0) });
         }
@@ -270,14 +293,16 @@ impl Session {
     }
 
     // Copy only selected attributes and reject partial or oversized value lists.
-    fn entry(&self, Raw item, &[&'static str] fields, &[Vec<u16>] names) -> result<Entry, Error> {
-        if fields.contains(&"memberOf") { self.complete_groups(item)?; }
+    fn entry(&self, Raw item, &[&'static str] fields) -> result<Entry, Error> {
         let mut row = Values::new();
-        for (&field, key) in fields.iter().zip(names) {
+        for (field, key) in self.returned_fields(item, fields)? {
             // SAFETY: item belongs to the live search response. The key is
             // NUL-terminated and the returned array is released as one unit.
             let array = Array(unsafe { ldap_get_values_lenW(self.0, item, key.as_ptr()) });
-            if array.0.is_null() { continue; }
+            if array.0.is_null() {
+                self.end_of_values()?;
+                continue;
+            }
             // SAFETY: the non-null array stays owned until after copying.
             let count = unsafe { ldap_count_values_len(array.0) } as usize;
             if field == "memberOf" {
@@ -340,7 +365,7 @@ impl Transport for Session {
         let mut item = unsafe { ldap_first_entry(self.0, reply.0) };
         for _ in 0..count {
             if item.is_null() { return err(Error::Incomplete); }
-            entries.push(self.entry(item, fields, &names)?);
+            entries.push(self.entry(item, fields)?);
             item = unsafe { ldap_next_entry(self.0, item) };
         }
         if !item.is_null() { return err(Error::Incomplete); }

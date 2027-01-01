@@ -213,7 +213,17 @@ eligibility issues in a separate list only after validating the complete
 response. `Entry::checked_user` checks GUIDs and case-insensitive names on
 every review row, including filtered accounts. Keep the identity sets for
 the whole scan or lookup, and validate a batch before reading policy
-evidence. Keep ordinary reads and `replace` strict. `make check-winldap-host` substitutes
+evidence. Keep ordinary reads and `replace` strict. The opt-in
+`Directory::set_status_recheck_limit` budgets one base-object read per
+account with missing status per review. Check any supplied expiration
+before deferring a missing control. A malformed or repeated expiration
+must not consume the next account's retry. `read_again` uses the same session, group,
+GUID and projection, accepts only a complete matching record and reports
+outcomes through `status_recheck`. The tests in `checks.rv` enforce
+cancellation, scope and the shared budget. `Session::returned_fields`
+matches returned labels case-insensitively and rejects partial or duplicate
+attributes. `end_of_values` checks the native session error before treating
+a null result as absence. `make check-winldap-host` substitutes
 an in-memory session. `make check-winldap` links a read-only example and
 runs the target tests in Wine. `tools/contract_winldap.py` instruments
 the kit separately. `make check-winldap-coverage` runs both sets of
