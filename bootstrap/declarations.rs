@@ -54,6 +54,7 @@ struct Signature {
     body: Option<(usize, usize)>,
     direct: bool,
     scalar: bool,
+    leaf_method: bool,
 }
 
 #[derive(Default)]
@@ -327,6 +328,9 @@ impl Declarations {
                         self.signatures.insert(target, Signature {
                             callback_start: callback.then_some((file, end)), callback_body: false,
                             layout: shape, body: body.then_some((file, end)), direct: false, scalar: false,
+                            leaf_method: !imported && owner != 0 && super::scanner::rv_leaf_method(
+                                RvList::from_shared(words.clone()), symbol.p_owner, symbol.p_first, symbol.p_end,
+                            ),
                         });
                     }
                     Step::v_Trait(stop) => {
@@ -480,6 +484,9 @@ impl Declarations {
                     self.signatures.insert(target, Signature {
                         callback_start: callback_body.then_some((file, symbol.end)), callback_body: false,
                         layout: shape, body, direct: false, scalar: false,
+                        leaf_method: !imported && super::calls::leaf_method(
+                            &words, symbol.owner, symbol.first, symbol.end,
+                        ),
                     });
                 }
                 "trait" => {
@@ -557,6 +564,8 @@ impl Declarations {
             let (name, entry) = &items[i as usize];
             let site = entry.body.map(|(file, at)| (file as u64, at as u64));
             ((*name).clone(), site, self.typing.scalar_signature(name))
+        }, |index, constructor| {
+            items[index as usize].1.leaf_method && self.typing.constructor_fields(&constructor).is_some()
         });
         for (file, tokens) in files.iter_mut().zip(words.into_vec()) {
             file.words = tokens.into_vec();
@@ -594,7 +603,8 @@ impl Declarations {
         let names = items.iter().enumerate().map(|(index, (name, _))| (name.as_str(), index as u64))
             .collect();
         let bodies = items.iter().map(|(name, item)| {
-            super::calls::body(&words, item.body, &names, self.typing.scalar_signature(name))
+            super::calls::body(&words, item.body, &names, self.typing.scalar_signature(name),
+                |index, constructor| items[index].1.leaf_method && self.typing.constructor_fields(constructor).is_some())
         }).collect();
         for (file, tokens) in files.iter_mut().zip(words) {
             file.words = Arc::unwrap_or_clone(tokens);
@@ -603,6 +613,10 @@ impl Declarations {
             item.direct = cost != 0;
             item.scalar = scalar;
         }
+    }
+
+    pub(super) fn leaf_method(&self, target: &str) -> bool {
+        self.signatures.get(target).is_some_and(|signature| signature.leaf_method)
     }
 
     pub(super) fn scalar_call(&self, target: &str) -> bool {

@@ -110,7 +110,7 @@ the native bridge.
 
 ## Async I/O buffers
 
-`core/runtime/macro_tokens.rv` reads record and projection inputs with an explicit group stack. Async entry attributes share its path rules and token handles. Keep `name` literals intact, including raw delimiters. `_macro_select_pattern` returns indices into the original group so nested attributes and macro arguments keep their spans. Keep `stdlib/runtime/macro_input.rv` limited
+`core/runtime/macro_tokens.rv` reads record and projection inputs with an explicit group stack. `_macro_drop` checks the receiver token by token before emitting a fixed signature. Keep `mut` separate from `Self` so `mutSelf` cannot be reinterpreted. `tests/contracts/projection_expansion.rv` checks both signatures with the real compiler. Async entry attributes share its path rules and token handles. Keep `name` literals intact, including raw delimiters. `_macro_select_pattern` returns indices into the original group so nested attributes and macro arguments keep their spans. Keep `stdlib/runtime/macro_input.rv` limited
 to compiler token handles, rendering and Unicode character predicates.
 Read attributes before stringifying types or bodies so a delimiter or an
 escaped quote in a literal cannot become a field separator. Run
@@ -193,6 +193,10 @@ or indented output. An indent of zero stays compact. Otherwise it counts
 the next child's depth, including an optional variant wrapper. The Serde
 host's `write_pretty_message` preserves declaration order, raw JSON tokens
 and the original numeric precision without collecting an intermediate tree.
+`_page_walk` streams a dynamic `json.Value` from borrowed iterators, including
+keys and strings that cross the 8 KiB writer boundary. Only one cursor per
+open container stays on the stack. Check deep writes on a 256 KiB thread in
+`tests/contracts/record_fixture.rv` with `python3 tools/contracts.py stdlib.json_direct stdlib.state_files --stage 2`.
 
 Keep the Serde visitor and direct record reader on the same
 `core/json/json_groups.rv` token cursor. `_bind_close` must read through
@@ -1528,7 +1532,7 @@ observation to `tests/programs/runtime/portable_consumer.rv` without either Chro
 
 ### Request retries
 
-`core/http/http_client.rv` prepares complete HTTP/1 requests, follows anonymous redirects and runs retries on both native clients. `core/http/http_cursor.rv` controls each response read while the adapter owns the cursor lock. Preserve pending bytes on cancellation, compact at most once per whole-body read and wake readers before acquiring the close lock. Run `python3 tools/contracts.py stdlib.http_cursor stdlib.http --stage 2`. `core/http/http_response.rv` stops at the final headers before reading the body. A retry may discard an error page regardless of its size. Socket ownership, cancellation and OS trust stay in the native adapter.
+`core/http/http_client.rv` prepares complete HTTP/1 requests, follows anonymous redirects and runs retries on both native clients. `core/http/http_cursor.rv` controls each response read while the adapter owns the cursor lock. `_pull_body` checks a saved error before EOF and the deadline. Its callback returns the cancellation, timer and decoder results in that order. Pin the decoder once in `stdlib/modules/http/http_client.rv` and finish the cursor update without suspending again. Preserve pending bytes on cancellation, compact at most once per whole-body read and wake readers before acquiring the close lock. Run `python3 tools/contracts.py stdlib.http_cursor stdlib.http --stage 2`. `core/http/http_response.rv` stops at the final headers before reading the body. A retry may discard an error page regardless of its size. Socket ownership, cancellation and OS trust stay in the native adapter.
 Borrow the header callback across `_initial_response`. Keep the completed
 decoder in one box in `stdlib/modules/http/http_connection.rv` so the
 exchange, deadline and result each move a pointer. Body reads update the
@@ -1847,7 +1851,7 @@ Run `python3 tools/contracts.py compiler.benchmark_reports --stage 2`
 and `python3 tests/stages/benchmark.py` for cross-stage report exchange.
 
 `compiler/bundle_plans.rv` reads `bundle` switches by original argument index. Keep `-o` and `--executable` on `_launch_take` so the next token is consumed verbatim. Repeated library and notice options reject switches and empty operands. Only host library names need UTF-8 conversion during planning. The seed in `bootstrap/bundle.rs` retains its own parser. RustV uses the driver JSON writer to encode the
-dependency and publication plans. Preserve sorted host maps, user list
+dependency and publication plans. `bundle_project` sorts by dependency key and original slot before assigning labels. `bundle_notices` prefers the installed license tree to the registry fallback. Registry notice prefixes accept suffixes without a separator, unlike `library_notice`. Preserve sorted host maps, user list
 order and all control escapes. Decode both `bundled` and `host` before
 publishing either output. The RustV plan checks supplied names and
 loader presence, selects the launcher, executable and library locations

@@ -72,6 +72,30 @@ def selection(driver, root, *sources, serial=False, parallel=False):
     assert expected in code, (driver, sources, code[:200])
 
 
+def frontend_workers(driver, root, *sources):
+    """Count frontend workers separately for each application cache slot."""
+    cache = root / (driver.name + "-cache")
+    args = (*sources, "-o", root / "threads")
+    usual = probe(driver, root, "build", *args)
+    if usual is None:
+        return
+
+    def workers(flags):
+        choices = [int(s.split("=")[1]) for s in flags if s.startswith("-Zthreads=")]
+        assert len(choices) <= 1
+        return choices[0] if choices else 1
+
+    full = workers(usual[1])
+    assert 1 <= full <= 8
+    for extra in [(), ("-O",)]:
+        for expected in [min(4, full), 1]:
+            _, flags = probe(driver, root, "build", *extra, "--incremental-dir", cache, *args)
+            assert workers(flags) == expected, flags
+            assert "-Ccodegen-units=" + ("16" if extra else "128") in flags
+            assert any(s.startswith("incremental=") for s in flags)
+    assert not list(cache.rglob("rustv-module.rs"))
+
+
 def run(app, *args):
     result = subprocess.run([app, *args], capture_output=True, cwd=app.parent, timeout=20)
     return result.returncode, result.stdout, result.stderr
@@ -97,6 +121,7 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         # the files so the main function cannot reset whole-program state.
         main.write_text('fn main() { print("only main"); }', encoding="utf-8")
         other.write_text(CHILD, encoding="utf-8")
+        frontend_workers(driver, root, main, other)
         selection(driver, root, main, other, parallel=True)
         selection(driver, root, other, main, parallel=True)
         for module in ("db", "env", "syntax", "url", "unicode", "parallel", "encoding",

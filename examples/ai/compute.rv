@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build with the optional compute SDK. Pass vulkan to require a Vulkan device.
+use sdk compute;
+use std tensor;
+
+fn main() -> result<unit> {
+    let backend = if list_len(args()) == 0 { "cpu" } else { path_text(args()[0])? };
+    let session = compute.open(backend)?;
+    let device = compute.info(session);
+    print(f"{device.backend} on {device.name} (setup {device.setup_us} us)");
+    if device.reason != "" { print(device.reason); }
+
+    let input = tensor.create([2, 3], [1f64, 2f64, 3f64, 4f64, 5f64, 6f64])?;
+    let weights = tensor.create([3, 2], [1f64, 2f64, 3f64, 4f64, 5f64, 6f64])?;
+    for i in 0..2 {
+        let product = await_rust(compute.matmul_f32(session, input, weights))?;
+        let values = tensor.data(product.value);
+        print(f"product {values[0]} {values[1]} {values[2]} {values[3]}");
+        print(f"{product.elapsed_us} us, uploaded {product.uploaded_bytes} bytes, reused {product.reused_weights}");
+    }
+
+    let edge = tensor.create([1, 3], [1f64, 0f64, -1f64])?;
+    let filtered = await_rust(compute.filter_f32(session, input, edge))?;
+    let pixels = tensor.data(filtered.value);
+    print(f"first filtered row {pixels[0]} {pixels[1]} {pixels[2]}");
+    ok(())
+}

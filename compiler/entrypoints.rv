@@ -162,7 +162,7 @@ fn native_archives(bool modules, bool audio, bool parquet, bool lantern,
 }
 
 struct BackendMode(bool optimize, bool native, bool host, bool external,
-                   bool msvc, bool portable, bool partition);
+                   bool msvc, bool portable, bool partition, bool incremental);
 
 // Read the SDK flags once, only when a host or a partitioned application
 // can use them. Keep checked arithmetic independent of optimization.
@@ -171,7 +171,10 @@ fn backend_flags(BackendMode mode, mut fn() -> int parallelism, mut fn() -> text
     let mut workers = 1;
     if mode.partition && !mode.external {
         let available = parallelism();
-        workers = if available > 8 { 8 } else { available };
+        // Building a fresh dependency graph takes extra memory. Existing
+        // application slots already use the backend's default worker count.
+        let cap = if mode.incremental { 4 } else { 8 };
+        workers = if available > cap { cap } else { available };
     }
     let data = mode.portable && mode.host;
     let mut options = list<text>();

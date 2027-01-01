@@ -13,6 +13,7 @@ Read the files relevant to your change and keep them current as part of that cha
 | [Kernel development](kernels.md) | ELF, PE, the x64 UEFI linker, firmware handoff and emulator tests |
 | [Board development](bare-metal.md) | RustV source tools, AVR firmware, memory images and emulator checks |
 | [Application libraries](application-libraries.md) | Tensors, dense models, game navigation, panels and sensor protocols |
+| [Tensor compute](compute.md) | Precompiled CPU, Vulkan and OpenCL kernels, device tests and measurement limits |
 | [Lantern](lantern.md) | Engine and SDL submodule pins, native game hosts, shared game helpers and replay tests |
 | [Projects and CLI](projects.md) | Source selection, manifests, CLI names and project tests |
 | [Editor tools](editor.md) | Playground traces, language server, offline API catalog, VS Code packaging and tests |

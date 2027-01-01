@@ -1995,6 +1995,22 @@ fn link(
             backend.arg("-C").arg(option);
         }
     }
+    // An existing project slot is only a scheduling hint. Always let rustc
+    // check its graph, including after a failed build or an interrupted edit.
+    #[cfg(not(target_arch = "wasm32"))]
+    let (application_dir, host_cache) = {
+        #[cfg(portable_sdk)]
+        let incremental = incremental.filter(|_| portable.rust_host.is_none()).map(|p| p.join(target));
+        let mode = driver_incremental(native, libraries.external, incremental.is_some(), host);
+        match (mode, incremental.as_deref()) {
+            (DriverIncremental::v_Application, Some(root)) =>
+                (Some(incremental::application_dir(root, plan, output)?), None),
+            (DriverIncremental::v_Host, Some(root)) => (None, Some(incremental::argument(root)?)),
+            _ => (None, None),
+        }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let partition = partition && !application_dir.as_deref().is_some_and(Path::is_dir);
     #[cfg(rv_scanner)]
     {
         #[cfg(portable_sdk)]
@@ -2004,6 +2020,7 @@ fn link(
         let mode = scanner::rv_BackendMode {
             p_optimize: optimize, p_native: native, p_host: host, p_external: libraries.external,
             p_msvc: msvc, p_portable: cfg!(portable_sdk), p_partition: partition,
+            p_incremental: plan.incremental.is_some(),
         };
         let flags = scanner::rv_backend_flags(
             mode,
@@ -2040,7 +2057,8 @@ fn link(
         // Multi-file applications have independent modules for rustc to check.
         // The SDK records support for parallel frontend queries when it is built.
         if partition && !libraries.external {
-            let workers = std::thread::available_parallelism().map_or(1, usize::from).min(8);
+            let cap = if plan.incremental.is_some() { 4 } else { 8 };
+            let workers = std::thread::available_parallelism().map_or(1, usize::from).min(cap);
             if workers > 1 && fs::read_to_string(lib.join("sdk.version"))
                 .is_ok_and(|version| version.lines().any(|line| line == "parallel-frontend"))
             {
@@ -2138,28 +2156,18 @@ fn link(
         arg.push(file);
         backend.arg("--extern").arg(arg);
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    let mut generated = None;
     if checking {
         backend.arg("--emit=metadata");
     }
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let mode = driver_incremental(native, libraries.external, incremental.is_some(), host);
-        if let Some(directory) = incremental {
-            #[cfg(portable_sdk)]
-            let directory = &directory.join(target);
-            match mode {
-                DriverIncremental::v_Application => {
-                    generated = incremental::application(&mut backend, directory, plan, output)?;
-                }
-                DriverIncremental::v_Host => {
-                    backend.arg("-C").arg(incremental::argument(directory)?);
-                }
-                DriverIncremental::v_Disabled => {}
-            }
+    let generated = if let Some(dir) = application_dir {
+        incremental::application(&mut backend, &dir, plan)?
+    } else {
+        if let Some(option) = host_cache {
+            backend.arg("-C").arg(option);
         }
-    }
+        None
+    };
     backend
         .arg("-L")
         .arg(lib)

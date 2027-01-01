@@ -34,6 +34,7 @@ pub async fn rv_project_fields() -> result<(),text> {
         view_probe("reject_manual","E0119");
         view_probe("reject_drop","E0119");
         view_probe("reject_replace","replacement cannot bypass pinned drop");
+        view_probe("reject_joined","expected impl PinnedDrop with fn drop(this: Pin<&mut Self>)");
     });
     ok(())
 }

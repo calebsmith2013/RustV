@@ -62,6 +62,8 @@ record	color.Iteration	int index	f64 temperature	f64 mean	f64 minimum	int first	
 record	color.Named	text name	color.Value value
 record	color.Palette	list<color.Value> colors	f64 minimum	list<color.Iteration> history
 record	color.Value
+record	compute.Device	text backend	text name	text reason	int setup_us
+record	compute.Output	tensor.Tensor value	bool reused_weights	int uploaded_bytes	int downloaded_bytes	int elapsed_us
 record	crc.Model
 record	crc.Params	int width	int poly	int init	bool reflect_in	bool reflect_out	int xorout
 record	cron.Schedule

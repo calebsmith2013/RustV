@@ -59,6 +59,10 @@ fn test_macro_options() -> result<unit> {
         test.equal(_macro_value("rename_all",macro_string("\"camelCase\""),|c,first| true)?,"camelCase");
         test.equal(_macro_serde(attr,|i| opts,|c,first| macro_letter(c,first))?,tags);
         test.equal(_macro_tokens(false,|i| groups[i],|i| "",|c,first| macro_letter(c,first))?,tags);
+        let last = [[macro_punct("#"),macro_group("[",1)],attr,[macro_name("skip")]];
+        test.equal(_macro_tokens(false,|i| last[i],|i| "",|c,first| true)?,["@","skip","true"]);
+        let incomplete = [last[0],[macro_name("serde")]];
+        test.equal(_macro_tokens(false,|i| incomplete[i],|i| "",|c,first| true),err("expected serde options"));
         test.equal(list_len(_macro_serde([macro_name("doc")],|i| opts,|c,first| true)?),0);
         for bad in [[macro_name("serde")],[macro_name("serde"),eq],
                     [macro_name("serde"),macro_group("{",1)],[macro_name("serde"),macro_group("(",1),comma]] {
@@ -86,6 +90,9 @@ fn test_macro_pin() -> result<unit> {
                       [macro_name("docsrs"),macro_punct(","),macro_name("doc"),opts],
                       [macro_name("doc")]];
         test.equal(_macro_tokens(true,|i| groups[i],|i| "",|c,first| true)?,["@pin"]);
+        let invalid = [attr,[macro_name("unknown")]];
+        test.equal(_macro_tokens(true,|i| invalid[i],|i| "",|c,first| true),
+                   err("unsupported pin projection attribute unknown"));
         test.equal(_macro_pin(3,|i| groups[i],|i| "")?,["@fixed"]);
         for index in [5,7,9] {
             test.equal(_macro_pin(index,|i| groups[i],|i| int_text(i))?,["@note","#"+int_text(index)]);
@@ -115,6 +122,16 @@ fn test_macro_drop() -> result<unit> {
         test.equal(_macro_drop(tail,words,|i| groups[i],|i| "{}")?,["@drop","this","{}"]);
         test.equal(_macro_tokens(true,|i| groups[i],|i| "{}",|c,first| true)?,
                    ["struct",owner,"@drop","this","{}"]);
+        let visible = [[macro_name("pub"),macro_name("struct"),macro_name(owner),macro_name("impl"),
+                        tail[0],tail[1],tail[2],tail[3]],body,params];
+        test.equal(_macro_tokens(true,|i| visible[i],|i| "{}",|c,first| true)?,
+                   ["@vis","pub","struct",owner,"@drop","this","{}"]);
+        let joined = [params[0],params[1],params[2],params[3],params[4],macro_name("mutSelf"),params[7]];
+        for bad in [joined,[params[0],params[1],params[2],params[3],params[4],params[5],macro_name("Other"),params[7]]] {
+            let broken = [visible[0],body,bad];
+            test.equal(_macro_tokens(true,|i| broken[i],|i| "{}",|c,first| true),
+                       err("expected impl PinnedDrop with fn drop(this: Pin<&mut Self>)"));
+        }
         test.expect(is_err(_macro_drop(tail,["enum","Other"],|i| groups[i],|i| "")),"wrong owner");
         test.expect(is_err(_macro_drop(tail,["invalid"],|i| groups[i],|i| "")),"missing owner");
         test.expect(is_err(_macro_drop(tail,words,|i| params,|i| "")),"bad body");

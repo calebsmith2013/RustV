@@ -4970,10 +4970,15 @@ impl Parser {
                 return Ok(format!("{signature} {entry} -> {result};\n"));
             }
         }
+        let leaf = !self.synchronous && matches!(kind, FunctionKind::Method(_))
+            && self.declarations.leaf_method(&target);
         if defaults.is_empty() {
             let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
             let scalar = self.declarations.scalar_call(&target);
-            let body = self.framed(declaration, &result, body, scalar);
+            let body = self.framed(declaration, &result, body, scalar || leaf);
+            if leaf {
+                return Ok(Self::leaf_definition(name, entry, result, params, body));
+            }
             #[cfg(rv_scanner)]
             if scalar {
                 let (label, code) = syntax::rv_scalar_definition(
@@ -5004,7 +5009,7 @@ impl Parser {
         #[cfg(rv_scanner)]
         let (required, params, prefix, forward, helper) = {
             let plan = syntax::rv_default_relay(
-                name, owner.is_some(), receiver.into(), self.synchronous,
+                name.clone(), owner.is_some(), receiver.into(), self.synchronous,
                 !self.synchronous && self.declarations.callback_body(&target),
                 generics, types.clone(), prefix, syntax::RvList::new(params),
                 syntax::RvList::new(names.to_vec()),
@@ -5043,9 +5048,20 @@ impl Parser {
         };
         // A default expression may have started a task in this scope.
         let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
-        let body = self.framed(declaration, &result, body, false);
+        let body = self.framed(declaration, &result, body, leaf);
         let full = self.callback_definition(&target, signature, &entry, &result, forward, &types, &required)?;
-        let omitted = self.callback_definition(&target, signature, &helper, &result, body, &types, &params)?;
+        let omitted = if leaf {
+            Self::leaf_definition(name, helper, result, params, body)
+        } else {
+            self.callback_definition(&target, signature, &helper, &result, body, &types, &params)?
+        };
         Ok(format!("{full}\n{omitted}"))
+    }
+
+    fn leaf_definition(name: String, entry: String, result: String, params: Vec<String>, body: String) -> String {
+        #[cfg(rv_scanner)]
+        { syntax::rv_leaf_definition(name, entry, result, syntax::RvList::new(params), body) }
+        #[cfg(not(rv_scanner))]
+        { super::calls::leaf_definition(&name, &entry, &result, &params, &body) }
     }
 }

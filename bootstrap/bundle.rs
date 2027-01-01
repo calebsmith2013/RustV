@@ -289,50 +289,108 @@ impl Stage {
             include_bytes!("../core/time/LICENSE.zones.txt"),
             false,
         )?;
-        for (source, dest) in [
-            ("licenses", "dependencies"),
-            ("backend/licenses", "backend"),
-            ("toolchain/rust/share/doc/rust/licenses", "rust"),
-            ("runtime-notices", "runtime"),
-            ("components/lantern/licenses", "lantern"),
-            ("components/http/licenses", "http"),
-        ] {
-            self.notices(&kit.join(source), &Path::new("notices/sdk").join(dest))?;
-        }
-        let library_notice = kit.join("toolchain/rust/share/doc/rust/COPYRIGHT-library.html");
-        if library_notice.is_file() {
-            self.copy(
-                &library_notice,
-                Path::new("notices/sdk/rust/COPYRIGHT-library.html"),
-                false,
-            )?;
-        }
-        // Source builds have an unpacked Cargo mirror instead of a release
-        // notice directory. Include the notices shipped by those packages.
-        if !kit.join("licenses").is_dir() && kit.join("registry").is_dir() {
-            for package in fs::read_dir(kit.join("registry")).map_err(error)? {
-                let package = package.map_err(error)?;
-                if !package.file_type().map_err(error)?.is_dir() {
-                    continue;
-                }
-                let target = Path::new("notices/sdk/dependencies").join(package.file_name());
-                for file in fs::read_dir(package.path()).map_err(error)? {
-                    let file = file.map_err(error)?;
-                    let name = file.file_name();
-                    let upper = name.to_string_lossy().to_ascii_uppercase();
-                    if ["LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"]
-                        .iter()
-                        .any(|p| upper.starts_with(p))
-                        && file.file_type().map_err(error)?.is_file()
-                    {
-                        self.copy(&file.path(), &target.join(name), false)?;
+        #[cfg(rv_scanner)]
+        {
+            use super::scanner::{rv_bundle_notices, rv_BundleNotice as Notice};
+            rv_bundle_notices(
+                |name| kit.join(name).is_dir(),
+                |name| kit.join(name).is_file(),
+                |kind, source, target| {
+                    let from = kit.join(source);
+                    let to = Path::new("notices/sdk").join(target);
+                    match kind {
+                        Notice::v_Directory => self.notices(&from, &to),
+                        Notice::v_File => self.copy(&from, &to, false).map(|_| ()),
+                        Notice::v_Registry => self.registry_notices(&from, &to),
                     }
+                },
+            )
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            for (source, dest) in [
+                ("licenses", "dependencies"),
+                ("backend/licenses", "backend"),
+                ("toolchain/rust/share/doc/rust/licenses", "rust"),
+                ("runtime-notices", "runtime"),
+                ("components/lantern/licenses", "lantern"),
+                ("components/http/licenses", "http"),
+            ] {
+                self.notices(&kit.join(source), &Path::new("notices/sdk").join(dest))?;
+            }
+            let library_notice = kit.join("toolchain/rust/share/doc/rust/COPYRIGHT-library.html");
+            if library_notice.is_file() {
+                self.copy(
+                    &library_notice,
+                    Path::new("notices/sdk/rust/COPYRIGHT-library.html"),
+                    false,
+                )?;
+            }
+            // Source builds have an unpacked Cargo mirror instead of a release
+            // notice directory. Include the notices shipped by those packages.
+            if !kit.join("licenses").is_dir() && kit.join("registry").is_dir() {
+                self.registry_notices(&kit.join("registry"), Path::new("notices/sdk/dependencies"))?;
+            }
+            Ok(())
+        }
+    }
+
+    fn registry_notices(&mut self, registry: &Path, relative: &Path) -> Result<()> {
+        for package in fs::read_dir(registry).map_err(error)? {
+            let package = package.map_err(error)?;
+            if !package.file_type().map_err(error)?.is_dir() {
+                continue;
+            }
+            let target = relative.join(package.file_name());
+            for file in fs::read_dir(package.path()).map_err(error)? {
+                let file = file.map_err(error)?;
+                let name = file.file_name();
+                #[cfg(rv_scanner)]
+                let notice = super::scanner::rv_bundle_registry_name(name.to_string_lossy().into_owned());
+                #[cfg(not(rv_scanner))]
+                let notice = {
+                    let upper = name.to_string_lossy().to_ascii_uppercase();
+                    ["LICENSE", "LICENCE", "COPYING", "NOTICE", "COPYRIGHT"]
+                        .iter().any(|p| upper.starts_with(p))
+                };
+                if notice && file.file_type().map_err(error)?.is_file() {
+                    self.copy(&file.path(), &target.join(name), false)?;
                 }
             }
         }
         Ok(())
     }
 
+    #[cfg(rv_scanner)]
+    fn project(&mut self, project: &Project) -> Result<(Vec<String>, Vec<String>)> {
+        let root = project.root.canonicalize().map_err(error)?;
+        let units = project.units.iter().collect::<Vec<_>>();
+        let (assets, packages) = super::scanner::rv_bundle_project(
+            units.len() as u64,
+            |i| {
+                let (id, unit) = units[i as usize];
+                (*id == root, project.packages.owner(&unit.files[0]).to_owned())
+            },
+            |i| {
+                let unit = units[i as usize].1;
+                (unit.name.clone(), unit.resources.version.clone())
+            },
+            |i, prefix, directory| {
+                let unit = units[i as usize].1;
+                let mut assets = vec![];
+                for asset in &unit.resources.assets {
+                    assets.push(self.copy(&unit.resource(asset)?, &Path::new(&prefix).join(asset), false)?);
+                }
+                for notice in library::notices(unit)? {
+                    self.copy(&unit.resource(&notice)?, &Path::new(&directory).join(notice), false)?;
+                }
+                Ok(super::scanner::RvList::new(assets))
+            },
+        )?;
+        Ok((assets.into_vec(), packages.into_vec()))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn project(&mut self, project: &Project) -> Result<(Vec<String>, Vec<String>)> {
         let root = project.root.canonicalize().map_err(error)?;
         let mut units = project.units.iter().collect::<Vec<_>>();

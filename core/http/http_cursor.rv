@@ -19,6 +19,21 @@ fn read_chunk(int maximum, mut fn(_ChunkStep) -> result<int> available) -> resul
     ok(some((length, true)))
 }
 
+// A missing deadline means that the response is complete. A previous
+// failure takes precedence even after its socket has been released.
+// Start the decoder only for a live response with time left to read.
+fn _pull_body<T>(option<text> failure, option<bool> expired,
+                 mut fn() -> option<result<result<option<T>>,unit>> receive) -> result<option<T>> {
+    if let some(reason) = failure { return err(reason); }
+    let some(late) = expired else { return ok(none()); };
+    if late { return err("HTTP request timed out"); }
+    match receive() {
+        none() { err("HTTP response closed") }
+        some(err(_)) { err("HTTP request timed out") }
+        some(ok(frame)) { frame }
+    }
+}
+
 // Compact the consumed prefix exactly once. Every later frame is appended
 // under the same lock. A cancelled read leaves those frames in the cursor.
 fn _whole_body<T>(mut fn(bool) -> result<option<T>> receive) -> result<T> {

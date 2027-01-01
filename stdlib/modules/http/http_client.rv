@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Reusable outbound requests and a shared, bounded response cursor.
 use super::{byte, policy::rustv as policy};
-use crate::task_channels::{rv_cancel, rv_cancellation, until, Cancellation};
+use crate::task_channels::{rv_cancel, rv_cancellation, Cancellation, Until};
 use rustv_std::{prelude::TaskFuture, RvList};
 use std::{sync::Arc, time::Duration};
 use crate::task_gate::{Mutex, MutexGuard, Permit, Semaphore};
@@ -268,37 +268,28 @@ impl Cursor {
 
     // Retrieve another body segment unless the stream failed or was cancelled.
     async fn pull(&mut self, &Cancellation stop) -> result<bool, text> {
-        if let some(reason) = &self.failure {
-            return err(reason.clone());
-        }
-        let some(job) = self.live.as_mut() else {
-            return ok(false);
-        };
-        if now() >= job.deadline {
-            return err(self.fail(TIMEOUT.into()));
-        }
-        // The timer and cancellation race must not each carry a full copy
-        // of the decoder future. End the borrow before changing the cursor.
+        let expired = self.live.as_ref().map(|job| now() >= job.deadline);
         let frame = {
-            let chunk = std::pin::pin!(job.response.chunk(job.remaining));
-            await_rust(until(stop, timeout_at(job.deadline, chunk)))
-        };
-        let (bytes, remaining) = match frame {
-            none() => return err(self.fail(CLOSED.into())),
-            some(err(_)) => return err(self.fail(TIMEOUT.into())),
-            some(ok(err(e))) => return err(self.fail(e)),
-            some(ok(ok(none()))) => {
-                self.live = none();
-                return ok(false);
-            }
-            some(ok(ok(some(chunk)))) => chunk,
+            // Until borrows one pinned operation. Creating the future does
+            // not start the decoder or borrow a missing response.
+            let timed = async {
+                let job = self.live.as_mut().expect("live response");
+                let chunk = std::pin::pin!(job.response.chunk(job.remaining));
+                await_rust(timeout_at(job.deadline, chunk))
+            };
+            let wait = std::pin::pin!(timed);
+            await_rust(requests::rv__pull_body(self.failure.clone(), expired, Until(stop, wait)))
+        }.map_err(|reason| self.fail(reason))?;
+        let some((bytes, remaining)) = frame else {
+            self.live = none();
+            return ok(false);
         };
         if is_err(self.buffered.try_reserve(len(bytes))) {
             return err(self.fail("response too large for memory".into()));
         }
         self.buffered.extend_from_slice(&bytes);
         match remaining {
-            some(left) => job.remaining = left,
+            some(left) => self.live.as_mut().expect("live response").remaining = left,
             none() => self.live = none(),
         }
         ok(true)

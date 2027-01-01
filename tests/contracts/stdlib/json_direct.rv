@@ -5,10 +5,12 @@ use std text;
 host fn direct_record(bool stamp, text source, text expected, int width, int capacity) -> result<unit>;
 host fn direct_rejected(text source, int width) -> bool;
 host fn direct_model(int n) -> result<text>;
+host fn direct_stream() -> result<unit>;
 
 // Vary the read size and the write boundary independently. A short
 // destination can end between the bytes of a single Unicode character.
 fn test_json_direct_records() -> result<unit> {
+    direct_stream()?;
     trials(|n| {
         let width = 1+n%17;
         let decimal = int_text(n);
@@ -39,6 +41,8 @@ fn test_json_direct_records() -> result<unit> {
         let total = text.byte_len(sorted);
         direct_record(false,nested,sorted,width,total)?;
         direct_record(false,nested,sorted,width,n%total)?;
+        let keyed = prefix+"{\"a\":"+children+",\"b\":{\"\":true},\"z\":\"雪\"},null,1.5]";
+        direct_record(false,keyed,keyed,width,n%text.byte_len(keyed))?;
         test.equal(direct_model(n)?,"null Array [Number("+decimal+")] {\"x\":"+decimal+"}");
         ok(())
     })

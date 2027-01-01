@@ -527,6 +527,11 @@ args	compression.unzstd	data	limit
 args	compression.xz	data
 args	compression.zstd	data	level
 args	compression.zstd_frame_size	data
+args	compute.filter_f32	session	input	kernel
+args	compute.info	session
+args	compute.installed
+args	compute.matmul_f32	session	input	weights
+args	compute.open	requested
 args	crc.Params	width	poly	init	reflect_in	reflect_out	xorout
 args	crc.append	m	data
 args	crc.check	m

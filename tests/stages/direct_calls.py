@@ -34,6 +34,18 @@ fn main() -> result<unit> {
         return err("constructor calls");
     }
     if large(1) != 1 || wide(2) != 64 { return err("size"); }
+    if read_meter(5) != 5 || scale_meter(4) != 13 || indirect_meter(6) != 6 ||
+       Meter(5).value_now() != 5 || Meter(4).adjust(3) != 13 ||
+       Meter(6).adjust(2, 4) != 16 || Meter(7).adjust(by: 2, scale: 3) != 23 {
+        return err("immediate method");
+    }
+    if meter(mark(5)).adjust(by: mark(9), scale: mark(2)) != 19 ||
+       Meter(6).delayed() != 8 || Meter(2).wait_for_me() != 2 ||
+       Meter(4).apply(twice) != 8 || through_trait(Meter(8)) != 8 {
+        return err("method dispatch");
+    }
+    let read = |x| x.value_now();
+    if read(Meter(9)) != 9 { return err("pending receiver"); }
     print("ok");
     ok(())
 }
@@ -56,6 +68,21 @@ fn large(int n) -> int { LARGE n }
 """
 
 HELPERS = """
+struct Meter(int n);
+impl Meter {
+    fn value_now(self) -> int { self.n }
+    fn adjust(self, int scale, int by = 1) -> int { self.n * scale + by }
+    fn delayed(self, int by = pause(2)) -> int { self.n + by }
+    fn wait_for_me(self) -> int { pause(self.n) }
+    fn apply(self, fn(int) -> int callback) -> int { callback(self.n) }
+}
+trait Reading { fn read_back(self) -> int; }
+impl Reading for Meter { fn read_back(self) -> int { self.n } }
+fn through_trait<T: Reading>(T item) -> int { item.read_back() }
+fn meter(int n) -> Meter { Meter(n) }
+fn read_meter(int n) -> int { return Meter(n).value_now(); }
+fn scale_meter(int n) -> int { Meter(n).adjust(3) }
+fn indirect_meter(int n) -> int { Meter(pause(n)).value_now() }
 fn depth3(int n) -> int { total(n) }
 fn maybe(int x) -> option<int> { if x == 0 { none() } else { some(x) } }
 fn checked(int x) -> result<int> { if x == 0 { err("empty") } else { ok(x) } }
@@ -138,6 +165,17 @@ with tempfile.TemporaryDirectory(prefix="direct calls ") as folder:
             assert "pub async fn rv_branch(p_n:" in code
             assert "pub async fn rv_branch(mut p_n:" not in code
             assert expected.setdefault(sources, code) == code, stage
+            assert "pub async fn rv_value_now(self," in code
+            assert "pub fn __scalar_rv_read_meter(" in code
+            assert "pub fn __scalar_rv_scale_meter(" in code
+            assert "pub fn __scalar_rv_indirect_meter(" not in code
+            assert "pub async fn __defaults_rv_adjust(" in code
+            assert ".__scalar_rv_adjust(__arg_0,None)" in code
+            assert ".__scalar_rv_adjust(2u64,Some(4u64))" in code
+            assert "(__receiver).__scalar_rv_adjust(" in code
+            assert ".__scalar_rv_value_now()" in code and ".rv_value_now()" in code
+            for name in ("delayed", "wait_for_me", "apply", "read_back"):
+                assert f"__scalar_rv_{name}(" not in code, name
             for name in ("twice", "total", "depth3", "depth4", "branch", "ratio", "tagged"):
                 assert f"pub fn __scalar_rv_{name}(" in code and f"pub async fn rv_{name}(" in code
             # Direct arithmetic skips construction and polling of a future.
@@ -159,5 +197,5 @@ with tempfile.TemporaryDirectory(prefix="direct calls ") as folder:
                 prefix = "" if name.startswith("_") else "rv_"
                 assert f"Box::pin({prefix}{name}(" in code, (stage, name)
         subprocess.run([stage, "build", "-O", first, second, "-o", app], check=True)
-        assert subprocess.check_output([app], timeout=10).splitlines() == [b"4", b"2", b"ok"], stage
+        assert subprocess.check_output([app], timeout=10).splitlines() == [b"4", b"2", b"5", b"9", b"2", b"ok"], stage
 print("Direct scalar trees, async entry points, indirect calls and recursive futures passed")

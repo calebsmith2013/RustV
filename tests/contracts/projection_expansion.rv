@@ -137,3 +137,9 @@ pin_project! {
     struct Locked { #[pin] data: PhantomPinned }
     impl PinnedDrop for Locked { fn drop(this: Pin<&mut Self>) {} }
 }
+
+#[cfg(reject_joined)]
+pin_project! {
+    pub struct Joined { #[pin] data: u64 }
+    impl PinnedDrop for Joined { fn drop(this: Pin<&mutSelf>) { let _ = this; } }
+}

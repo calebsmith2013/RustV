@@ -227,9 +227,22 @@ $(STANDALONE)/standalone.modules: mk/standalone.mk stdlib/modules/shared_modules
 
 $(STANDALONE)/sdk.version: $(STANDALONE_LIBS) $(COMMAND_PACKAGES) $(STANDALONE)/standalone.modules build/toolchain.id tools/command-packages.txt
 	@set -eu; out=$$(mktemp "$(@D)/.version.XXXXXXXX"); trap 'rm -f "$$out"' EXIT; \
-	    (cat build/toolchain.id; sha256sum $(STANDALONE_LIBS) $(COMMAND_PACKAGES) $(STANDALONE)/standalone.modules) > "$$out"; \
+	    (cat build/toolchain.id; \
+	     if rustc -Zthreads=2 --print cfg >/dev/null 2>&1; then echo parallel-frontend; fi; \
+	     sha256sum $(STANDALONE_LIBS) $(COMMAND_PACKAGES) $(STANDALONE)/standalone.modules) > "$$out"; \
 	    chmod 644 "$$out"; mv -f "$$out" "$@"
 
 $(STANDALONE)/rustv: build/rustv1 $(STANDALONE)/sdk.version
 	@set -eu; out=$$(mktemp "$(@D)/.driver.XXXXXXXX"); trap 'rm -f "$$out"' EXIT; \
 	    install -m755 "$<" "$$out"; mv -f "$$out" "$@"
+
+# Compute is an optional overlay. Ordinary commands never build device
+# bindings, run shader tools or install the extra package.
+COMPUTE_BACKENDS ?=
+COMPUTE_DEVICES ?=
+.PHONY: compute-sdk check-compute
+compute-sdk: standalone-sdk build/rustv-import
+	python3 tools/build_compute_sdk.py --base "$(STANDALONE)" $(COMPUTE_BACKENDS)
+
+check-compute: compute-sdk
+	python3 tests/sdk/compute.py --base "$(STANDALONE)" $(COMPUTE_DEVICES)

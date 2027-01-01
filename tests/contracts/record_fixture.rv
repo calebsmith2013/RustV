@@ -110,6 +110,29 @@ mod host {
         page.is_err() && flat.is_err()
     }
 
+    // Hold each level separately so dropping the test tree does not use
+    // the tiny stack that measures the writer.
+    pub async fn rv_direct_stream() -> result<(), text> {
+        let key = "k".repeat(8191)+"😀\n";
+        let leaf = "x".repeat(8190)+"雪\t\"";
+        let mut levels = vec![json::Value::from(leaf)];
+        for index in 0..2048 {
+            let name = if index==0 { key.clone() } else { "v".to_owned() };
+            let item = levels.last().unwrap().clone();
+            levels.push(json::Value::from(std::collections::BTreeMap::from([(name,item)])));
+        }
+        let top = levels.last().unwrap().clone();
+        let encoded = std::thread::Builder::new().stack_size(256*1024).spawn(move || {
+            let mut target = Vec::new();
+            record::write_message(&mut target,&top).map(|_| target)
+        }).unwrap().join().unwrap();
+        while levels.pop().is_some() {}
+        let expected = "{\"v\":".repeat(2047)+"{\""+&"k".repeat(8191)+"😀\\n\":\""+
+            &"x".repeat(8190)+"雪\\t\\\"\""+&"}".repeat(2048);
+        if encoded? != expected.as_bytes() { return err("dynamic JSON page boundaries".into()); }
+        ok(())
+    }
+
     pub async fn rv_direct_model(int n) -> result<text, text> {
         let null = json::Value::default();
         let list = await_rust(json::rv_parse(format!("[{n}]")))?;

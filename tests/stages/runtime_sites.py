@@ -160,6 +160,11 @@ pub fn deep(int remaining) {
     }
     deep(remaining-1);
 }
+struct Gauge(int value);
+impl Gauge {
+    fn divided(self, int divisor = 0) -> int { self.value / divisor }
+}
+pub fn via_record(int n) -> int { Gauge(n).divided() }
 """)
     for driver in STAGES:
         snapshot_display(driver, work / "recorded tasks.json")
@@ -172,6 +177,8 @@ pub fn deep(int remaining) {
             crash("metrics.rv:11:15", "metrics.count", "overflow", "called from main.rv:3:")
             build(driver, "    print(int_text(metrics.divide(0)));", *options)
             crash("metrics.rv:18:8", "metrics.divide", "zero", "called from main.rv:3:")
+            build(driver, "    print(int_text(metrics.via_record(7)));", *options)
+            crash("Gauge.divided", "zero", "metrics.via_record", "called from main.rv:3:")
             build(driver, "    spawn metrics.fail();", *options)
             crash("metrics.rv:15:", "metrics.fail", "child panic", "spawned at main.rv:3:5")
             crash("child panic", raw=True)

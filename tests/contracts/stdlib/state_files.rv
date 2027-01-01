@@ -349,6 +349,66 @@ fn test_json_page_indent() -> result<unit> {
     })
 }
 
+fn test_json_page_walk() -> result<unit> {
+    // One child per level exercises deep trees without a recursive test
+    // oracle. A scalar closes every enclosing group on the way out.
+    let mut bytes = 0;
+    _page_walk(8192,|depth| {
+        if depth==0 { return _PageNode::Atom(_PageAtom::Null); }
+        _PageNode::Group(false,depth)
+    },|cursor| {
+        if cursor==0 { return none(); }
+        some((0,none::<text>(),cursor-1))
+    },|part| {
+        let _PageOutput::Raw(chunk) = part else { return err("unexpected key"); };
+        bytes+=text.byte_len(chunk);
+        ok(())
+    })?;
+    test.equal(bytes,16388);
+    trials(|n| {
+        let (word,quoted) = state_word(n);
+        let shape = |at| {
+            if at==0 { return _PageNode::Group(true,1); }
+            if at==1 { return _PageNode::Group(false,3); }
+            if at==2 { return _PageNode::String(word); }
+            if at==3 { return _PageNode::Atom(_PageAtom::Unsigned(n)); }
+            _PageNode::Group(true,5)
+        };
+        let advance = |cursor| {
+            if cursor==1 { return some((2,some(word),1)); }
+            if cursor==2 { return some((5,some("end"),4)); }
+            if cursor==3 { return some((4,none(),2)); }
+            if cursor==4 { return some((5,none(),3)); }
+            none()
+        };
+        let pieces = ["{",quoted,":","[",quoted,",",int_text(n),"]",",","\"end\"",":","{","}","}"];
+        let limit = n%list_len(pieces);
+        for cut in [limit,list_len(pieces)] {
+            let mut writes = 0;
+            let result = _page_walk(0,shape,advance,|part| {
+                if writes==cut { return err("short destination"); }
+                let chunk = match part {
+                    _PageOutput::Raw(token) { token }
+                    _PageOutput::Quoted(value) { _json_string(value) }
+                };
+                test.equal(chunk,pieces[writes]);
+                writes+=1;
+                ok(())
+            });
+            test.equal(writes,cut);
+            if cut==limit { test.equal(result,err("short destination")); }
+            else { result?; }
+        }
+        for object in [true,false] {
+            let wrong = if object { none() } else { some(word) };
+            let failure = _page_walk(0,|i| _PageNode::Group(object,0),
+                |cursor| some((1,wrong,0)),|piece| ok(()));
+            test.equal(failure,err("missing map key or value"));
+        }
+        ok(())
+    })
+}
+
 fn test_json_page_writer() -> result<unit> {
     trials(|n| {
         let (value,quoted) = state_word(n);

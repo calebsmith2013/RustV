@@ -1105,6 +1105,72 @@ The [test clock](#control-time-in-tests) covers sleeps, retries, group waits
 and channel deadlines. Record and replay with the same kit. Time spent
 waiting for real devices, files and services can vary between runs.
 
+### Build a Linux compute SDK
+
+Use `use sdk compute;` for explicit single-precision tensor work. Start with
+the [example](../examples/ai/compute.rv) and a CPU-only kit. This command
+builds the precompiled package beside the standalone SDK. Leave the base
+SDK in place for applications that do not need compute.
+
+```sh
+make check-compute
+kit=build/compute-sdk/rustv
+"$kit" build --sdk-only examples/ai/compute.rv -o build/product
+build/product cpu
+```
+
+Select the providers when assembling the kit. Vulkan uses the pinned
+RustV-SDL engine bindings, CMake, Ninja and either `glslc` or
+`libshaderc.so.1`. OpenCL uses `clang-18` and `llvm-spirv-18`. Override
+`CLANG` and `LLVM_SPIRV` together for another matching pair. Both paths
+embed their own SPIR-V in the library. You can build the SDK and your
+application without a GPU. Application builds use the matching Rust
+toolchain and precompiled libraries. Only SDK assembly needs shader tools.
+
+```sh
+make compute-sdk COMPUTE_BACKENDS="vulkan opencl"
+build/compute-sdk/rustv build --sdk-only examples/ai/compute.rv -o build/product
+SDL_VIDEO_DRIVER=offscreen build/product vulkan
+build/product opencl
+```
+
+`compute.installed()` lists the providers in the kit. Call
+`compute.open(name)?` once on the main thread. `"cpu"` and `"auto"` choose
+the CPU. Automatic selection stays on CPU while device timings are being
+evaluated. `"vulkan"` requires a working Vulkan driver and an SDL video
+backend. `"opencl"` requests a GPU and `"opencl-cpu"` requests a CPU device.
+Both require the OpenCL loader and a little-endian 64-bit device advertising
+SPIR-V 1.2 with `clCreateProgramWithIL` support. Explicit choices return an
+error if unavailable. Inspect `compute.info(session)` for the backend, device
+name, selection reason and setup time in microseconds.
+
+- `await_rust(compute.matmul_f32(session, input, weights))?` multiplies
+  `[..., M, K]` by `[K, N]`, sharing the right matrix across batches.
+- `await_rust(compute.filter_f32(session, input, weights))?` applies a
+  rank-two kernel to each plane in `[..., height, width]`. It preserves
+  shape, uses zero padding and keeps the kernel in its original orientation.
+  Each kernel dimension must be odd and at most 31.
+
+Read the returned `.value` as a [tensor](api/tensor.md). Both operations
+narrow inputs to `f32`, accumulate in `f32` and widen the results to `f64`.
+Nonfinite conversions and results are errors. Rounding can vary by device.
+Keep using `std tensor` for double precision. Session handles share buffers
+and serialize submissions. Passing the same immutable weights again saves
+a conversion and a device upload. The result reports `reused_weights`,
+`uploaded_bytes`, `downloaded_bytes` and `elapsed_us` including conversion,
+queueing and readback.
+
+Run the [workload comparison](../examples/ai/compute_bench.rv) on the
+deployment machine. Compare setup and first call separately from the
+median and 95th percentile of repeated calls. Small images can cost more
+to transfer than to filter on the CPU.
+
+```sh
+build/compute-sdk/rustv build -O --sdk-only examples/ai/compute_bench.rv examples/ai/loupe_samples.rv -o build/compute-bench
+build/compute-bench cpu 31
+SDL_VIDEO_DRIVER=offscreen build/compute-bench vulkan 31
+```
+
 ### Build a Linux service SDK
 
 Use the service kit to build database clients, HTTPS services and encrypted
@@ -1741,7 +1807,7 @@ and retain function symbols for backtraces. Use the default build for
 debugging. The precompiled SDK stays unchanged. A packaged compiler
 tracks the selected mode in the executable's build receipt.
 
-Pass all source paths in one invocation. Each file declares its own imports. Functions and records share an application namespace. The compiler emits each input file as a Rust module with explicit exports so the backend can partition code generation at file boundaries. Filenames determine module order, with the supplied path breaking ties. Reordering the same inputs preserves the module numbers that enter the executable. When the matched Rust backend supports parallel frontend queries, multi-file builds use up to eight available workers. Single-file builds retain the backend default. A direct Rust import selects Cargo for the whole application and the driver locates the manifest from the first source path on the command line.
+Pass all source paths in one invocation. Each file declares its own imports. Functions and records share an application namespace. The compiler emits each input file as a Rust module with explicit exports so the backend can partition code generation at file boundaries. Filenames determine module order, with the supplied path breaking ties. Reordering the same inputs preserves the module numbers that enter the executable. When the matched Rust backend supports parallel frontend queries, multi-file builds use up to eight available workers. A fresh incremental build requests at most four to leave room for the dependency graph. An existing incremental application or check directory uses the backend default, as do single-file builds. The backend still validates its cached work on every invocation. A direct Rust import selects Cargo for the whole application and the driver locates the manifest from the first source path on the command line.
 
 ```sh
 build/rustv1 build main.rv helpers.rv -o build/app

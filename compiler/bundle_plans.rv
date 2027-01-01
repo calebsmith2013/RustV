@@ -147,3 +147,66 @@ fn bundle_layout(DriverValue report, text entry, bool linux, bool windows,
     }
     ok(BundleLayout(launcher,program,libraries,bundle_names(report,"host")?))
 }
+
+// Use at least four digits without truncating large dependency graphs.
+fn bundle_label(bool root, int position) -> text {
+    if root { return "application"; }
+    let mut number = int_text(position);
+    while utf8.byte_len(number)<4 { number = "0"+number; }
+    "dep-"+number
+}
+
+// Package identities are dependency keys, independent of machine paths.
+// The original unit index breaks ties in the same order as the seed.
+fn bundle_project(int count, fn(int) -> (bool,text) identity,
+                  fn(int) -> (text,option<text>) metadata,
+                  mut fn(int,text,text) -> result<list<text>> stage)
+    -> result<(list<text>,list<text>)> {
+    let mut order = list<(bool,text,int)>();
+    for i in 0..count {
+        let (root,owner) = identity(i);
+        push(order,(!root,owner,i));
+    }
+    list_sort(order);
+    let mut assets = list<text>();
+    let mut packages = list<text>();
+    for position in 0..count {
+        let (dependency,_,i) = order[position];
+        let label = bundle_label(!dependency,position);
+        let (name,version) = metadata(i);
+        let suffix = if let some(v) = version { "@"+v } else { "" };
+        push(packages,label+" "+name+suffix);
+        let prefix = if dependency { "dependencies/"+label } else { "" };
+        for path in stage(i,prefix,"notices/"+label)? { push(assets,path); }
+    }
+    ok((assets,packages))
+}
+
+eq enum BundleNotice { Directory, File, Registry }
+
+// The installed license directory takes priority over a local Cargo
+// mirror. Source directories can be absent in smaller installations.
+fn bundle_notices(fn(text) -> bool directory, fn(text) -> bool file,
+                  mut fn(BundleNotice,text,text) -> result<unit> copy) -> result<unit> {
+    for (source,target) in [("licenses","dependencies"),("backend/licenses","backend"),
+            ("toolchain/rust/share/doc/rust/licenses","rust"),("runtime-notices","runtime"),
+            ("components/lantern/licenses","lantern"),("components/http/licenses","http")] {
+        if directory(source) { copy(BundleNotice::Directory,source,target)?; }
+    }
+    let library = "toolchain/rust/share/doc/rust/COPYRIGHT-library.html";
+    if file(library) { copy(BundleNotice::File,library,"rust/COPYRIGHT-library.html")?; }
+    if !directory("licenses") && directory("registry") {
+        copy(BundleNotice::Registry,"registry","dependencies")?;
+    }
+    ok(())
+}
+
+// Vendored packages may append a license identifier without a separator.
+// Project notices have a different rule in library_notice.
+fn bundle_registry_name(text name) -> bool {
+    let key = utf8.ascii_lower(name);
+    for stem in ["license","licence","copying","notice","copyright"] {
+        if utf8.starts_with(key,stem) { return true; }
+    }
+    false
+}
