@@ -582,7 +582,7 @@
 
 ### Fixed
 
-- PNG chunks and other IEEE CRC-32 users process one byte per step with two 16-entry arrays. The RGB PNG encoder checks the first byte of a candidate match before reading both words.
+- PNG chunks and other IEEE CRC-32 users process one byte per step with two 16-entry arrays. The RGB PNG encoder rejects adjacent runs before checking candidate matches, using byte checks before reading words.
 - RGB PNG encoding samples pixel residuals for encoder selection, accounts for filter literals when building codes, and falls back to the shared match finder for repeated non-run patterns. A bounded sample of eight-byte sequences catches more distant motifs. RGB Paeth filtering reuses the previous pixel in both rows. This avoids wasted work on noise and oversized output for repeating colors or narrow images.
 - Methods that share a parameter list and return type keep their arguments when the compiler reuses the signature. This also fixes rename verification for unrelated methods with matching signatures.
 - Checks, builds and watches diagnose an incremental cache path that the native compiler cannot read as UTF-8. This prevents a backend panic on Unix. Choose a UTF-8 path for the cache.
