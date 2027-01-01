@@ -99,9 +99,14 @@ with text event tracing. Omit `--pocl-trace` for another OpenCL provider
 and use `opencl` for a GPU. To select one Vulkan ICD, set `VK_DRIVER_FILES`
 to its JSON file. The test covers compiler-only checks, a missing package,
 strict device choice, ordinary executable identity and offline builds.
+With `--trace`, a temporary `rustc` wrapper counts launches on `PATH`.
+Require one per successful application build and none for a fast check
+or a missing package. Counting raw `execve` lines can include failed
+lookups and rustup forwarding the same invocation to the toolchain.
 `tests/programs/compute/tensors.rv` covers reuse, concurrent submissions,
 overflow recovery and dispatches beyond 65,535 groups. The PoCL trace
-checks the actual reads, writes and dispatch count for a mixed chain.
+checks the order and size of host transfers and the dispatch count for
+a mixed chain and all four predictions in the trained Loupe example.
 `tests/programs/compute/chains.rv` checks 160 reproducible sequences
 against standard `f64` tensor operations, then repeats each submission.
 The [template classifier](../examples/ai/compute_marks.rv) uses the binary
@@ -130,10 +135,11 @@ instrumented coverage run because exact bytes can depend on the driver.
 readback. It checks first and last results for square matrices and one
 output channel of the first Loupe layer on batches of 8×8 masks.
 `examples/ai/compute_chain_bench.rv` compares two fused layers submitted
-separately with the same layers submitted together. Full Loupe inference,
-gradients, native CUDA and Metal remain separate work. Keep automatic
-selection on CPU pending consistent device wins on representative
-inputs. NVIDIA hardware still needs testing.
+separately with the same layers submitted together. It measures only
+one Loupe channel through the second filter. Use `compute_loupe.rv`
+for the complete model. Gradients, native CUDA and Metal remain separate
+work. Keep automatic selection on CPU pending consistent device wins on
+representative inputs. NVIDIA hardware still needs testing.
 
 ## OpenCL GPU checks
 

@@ -31,31 +31,53 @@ def verify_trace(path, name):
                          r'libshaderc|\.spv"|/icd.d/|absent.json)|'
                          r'execve\("([^"]*/)?(cargo|glslc|nvcc|glslangValidator|llvm-spirv[^"]*|clang-\d+)"',
                          observed, re.IGNORECASE), name
-    if name in ("application", "loupe"):
+    if name in ("application", "marks", "loupe"):
         assert "libcompute.rlib" in observed
     if name in ("plain", "editor"):
         assert "libcompute.rlib" not in observed and "libsdl3_sys.rlib" not in observed
 
 
-def verify_pocl_trace(path):
-    """Check actual driver traffic for the three-pass fixture, independent of Output."""
+def pocl_events(path):
+    """Read actual host transfers and dispatches, independent of compute.Output."""
     assert path.is_file(), "PoCL did not write an event trace"
-    calls, writes, passes = [], [], 0
+    events = []
     for line in path.read_text().splitlines():
         if " | queued | " not in line:
             continue
         if " | ndrange_kernel | " in line:
-            passes += 1
-        elif " | write_buffer | " in line:
-            writes.append(int(re.search(r"\bsize=(\d+)", line)[1]))
-        elif " | read_buffer | " in line:
-            calls.append((writes, passes, int(re.search(r"\bsize=(\d+)", line)[1])))
-            writes, passes = [], 0
+            events.append(("dispatch", 0))
+        elif " | write_buffer | " in line or " | read_buffer | " in line:
+            direction = "write" if " | write_buffer | " in line else "read"
+            events.append((direction, int(re.search(r"\bsize=(\d+)", line)[1])))
+    return events
+
+
+def three_pass(writes, read):
+    return [("write", size) for size in writes] + [("dispatch", 0)] * 3 + [("read", read)]
+
+
+def verify_pocl_trace(path):
     # See chain() in tensors.rv. Only the input and a status word go up
     # on a warm call. Replacing 37 biases adds exactly one 148-byte write.
-    expected = [([124, 1520], 3, 100), ([124], 3, 100), ([124, 148], 3, 100)]
-    assert any(calls[i:i + 3] == expected for i in range(len(calls))), calls
+    events = pocl_events(path)
+    expected = three_pass([124, 1520], 100) + three_pass([124], 100) + three_pass([124, 148], 100)
+    assert any(events[i:i + len(expected)] == expected for i in range(len(events))), events
     print("Verified cold, warm and changed-bias transfers in the PoCL event trace")
+
+
+def verify_loupe_trace(path):
+    # Three matrices and two biases go up once. Shape changes must
+    # neither resend them nor download either intermediate matrix.
+    parameters = 29 * 108 + 108 + 108 * 12 + 12 + 12 * 4
+    expected = []
+    for pixels in (1, 5, 5, 128 * 8 * 8):
+        writes = [4 * (pixels * 29 + 1)]
+        if not expected:
+            writes.append(4 * parameters)
+        expected.extend(three_pass(writes, 4 * (pixels * 4 + 1)))
+    events = pocl_events(path)
+    assert events == expected, events
+    print("Verified one Loupe weight upload and one readback per prediction in the PoCL event trace")
 
 
 def check(base, devices, trace, work, sdk, pocl_trace=False):
@@ -93,6 +115,16 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
     empty.mkdir()
     offline = dict(env, VK_DRIVER_FILES=str(missing), VK_ICD_FILENAMES=str(missing),
                    OCL_ICD_VENDORS=str(empty), OCL_ICD_FILENAMES=str(missing))
+    if trace:
+        # Count launches at the PATH boundary. Failed PATH searches and
+        # rustup's handoff to the toolchain also appear in strace.
+        probe = work / "bin" / "rustc"
+        probe.parent.mkdir()
+        probe.write_text('#!/bin/sh\necho rustc >> "$TEST_RUSTC_LOG"\nexec "$TEST_RUSTC" "$@"\n')
+        probe.chmod(0o755)
+        launches = work / "rustc.log"
+        compiler_env = dict(offline, TEST_RUSTC=shutil.which("rustc"), TEST_RUSTC_LOG=str(launches),
+                            PATH=str(probe.parent) + os.pathsep + env["PATH"])
 
     def run(*command, enabled=False, fail=False, log=None, events=None):
         args = list(command)
@@ -100,12 +132,20 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
             path = work / (log + ".log")
             args = ["strace", "-f", "-qq", "-s", "2048", "-e", "trace=openat,execve", "-o", path, *args]
         environment = env if enabled else offline
+        count_rustc = trace and len(command) > 1 and command[1] in ("build", "check")
+        if count_rustc:
+            environment = compiler_env
+            launches.write_text("")
         if events:
             environment = dict(environment, POCL_TRACING="text", POCL_TRACING_OPT=str(events))
         process = subprocess.run(args, cwd=work, env=environment, text=True,
                                  capture_output=True, timeout=180)
         passed = process.returncode > 0 if fail else process.returncode == 0
         assert passed, (command, process.returncode, process.stdout, process.stderr)
+        if count_rustc:
+            expected = 1 if command[1] == "build" and not fail else 0
+            count = len(launches.read_text().splitlines())
+            assert count == expected, (command, f"expected {expected} rustc launches, saw {count}")
         if trace and log:
             verify_trace(path, log)
         return process.stderr if fail else process.stdout
@@ -156,7 +196,7 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
         output = run(executable, backend, enabled=backend in devices)
         assert output.startswith("passed 160 chains on "), output
         print(output.strip())
-    run(driver, "build", "--sdk-only", "-O", MARKS, INK, "-o", executable)
+    run(driver, "build", "--sdk-only", "-O", MARKS, INK, "-o", executable, log="marks")
     for backend in ["cpu", *devices]:
         output = run(executable, backend, enabled=backend in devices)
         assert output.splitlines()[1:] == [
@@ -166,7 +206,10 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
         print(output.strip())
     run(driver, "build", "--sdk-only", "-O", *LOUPE, "-o", executable, log="loupe")
     for backend in ["cpu", *devices]:
-        output = run(executable, backend, enabled=backend in devices)
+        events = work / "pocl-loupe.log" if pocl_trace and backend == "opencl-cpu" else None
+        output = run(executable, backend, enabled=backend in devices, events=events)
+        if events:
+            verify_loupe_trace(events)
         lines = output.splitlines()
         assert len(lines) == 5 and lines[0].startswith(backend + " on "), output
         assert lines[1] == "32768 subpixels in 3 passes, reused true", output
@@ -176,6 +219,8 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
         up, down = (0, 0) if backend == "cpu" else (4 * (cells * 29 + 1), 4 * (cells * 4 + 1))
         assert lines[-1] == f"uploaded {up} bytes, downloaded {down} bytes", output
         print(output.strip())
+    if trace:
+        print("Verified one rustc launch per successful build and none for fast checks or a missing package")
     print("Verified compiler-only checks, offline links, strict selection and identical ordinary binaries")
 
 
@@ -183,7 +228,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, default=ROOT / "build/standalone-sdk")
     parser.add_argument("--sdk", type=Path, default=SDK)
-    parser.add_argument("--trace", action="store_true", help="check build and CPU dependencies with strace")
+    parser.add_argument("--trace", action="store_true", help="count rustc launches and check build and CPU dependencies with strace")
     parser.add_argument("--pocl-trace", action="store_true", help="verify host transfers on a PoCL CPU device")
     parser.add_argument("devices", nargs="*", metavar="vulkan|opencl|opencl-cpu")
     args = parser.parse_args()

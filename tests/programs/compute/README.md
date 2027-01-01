@@ -24,12 +24,18 @@ all twelve feature channels through a three-pass chain. It compares thin
 inputs and a batch of 128 masks with the original graph, including the
 mean squared error after reducing the prediction to the source size.
 The SDK test checks the warm byte counts and the offline application build.
+With `--pocl-trace` it also checks all four predictions in the driver log.
+The three matrices and two biases require one 18,384-byte write in total.
+Each prediction has one input write, three dispatches and one final read.
 
 Run `make check-compute` from the repository root for CPU coverage.
 [The SDK test](../../sdk/compute.py) also runs explicit backends in
 a [Linux compute kit](../../../docs/toolchain.md#build-a-linux-compute-sdk).
 See the [trace commands](../../../PROJECT-CONTEXT/compute.md#reproduce)
-to check the installed kit with local devices.
+to check the installed kit with local devices. The `--trace` option needs
+`strace` and a host `rustc` on `PATH`. It checks for one Rust compiler
+invocation per successful application build and none during fast checks
+or when the base SDK rejects the missing compute package.
 
 Run the storage checks alone with
 `build/rustv1 test stdlib/compute/geometry.rv tests/programs/compute/buffers.rv`.
