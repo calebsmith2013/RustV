@@ -3794,6 +3794,7 @@ call	temp_space.directory	FP---	package
 call	temp_space.directory_path	FP---	package
 call	temp_space.file	FP---	package
 call	temp_space.file_path	FP---	package
+call	tensor.AffineI8	FPSWB	-
 call	tensor.Conv2d	FPSWB	-
 call	tensor.Embedding	FPSWB	-
 call	tensor.Entry	FPSWB	-
@@ -3821,6 +3822,7 @@ call	tensor.create	FPSWB	-
 call	tensor.data	FPSWB	-
 call	tensor.depthwise2d	FPSWB	-
 call	tensor.dequantize	FPSWB	-
+call	tensor.dequantize_i8_f32	FPSWB	-
 call	tensor.divide	FPSWB	-
 call	tensor.embedding	FPSWB	-
 call	tensor.embeddings	FPSWB	-
@@ -3843,9 +3845,11 @@ call	tensor.map_values	FPSWB	-
 call	tensor.materialize	FPSWB	-
 call	tensor.matmul	FPSWB	-
 call	tensor.matmul_views	FPSWB	-
+call	tensor.matvec_i8_f32	FPSWB	-
 call	tensor.max_pool2d	FPSWB	-
 call	tensor.maximum	FPSWB	-
 call	tensor.mean	FPSWB	-
+call	tensor.mul_add_i8_f32	FPSWB	-
 call	tensor.multiply	FPSWB	-
 call	tensor.nearest	FPSWB	-
 call	tensor.nonzeros	FPSWB	-
@@ -3854,6 +3858,7 @@ call	tensor.permute	FPSWB	-
 call	tensor.pixel_shuffle	FPSWB	-
 call	tensor.pixel_unshuffle	FPSWB	-
 call	tensor.quantize	FPSWB	-
+call	tensor.quantize_i8_f32	FPSWB	-
 call	tensor.quantized_bits	FPSWB	-
 call	tensor.quantized_codes	FPSWB	-
 call	tensor.quantized_group	FPSWB	-

@@ -1029,3 +1029,51 @@ Multiply the input by the transpose of the weight matrix, decoding one weight at
 ### `tensor.dequantize`
 
 Expand the whole matrix into a dense tensor using each signed level times its scale. Quantization generally loses precision. Retain the original weights if you need them for training.
+
+## Store F32 weights as signed bytes
+
+Use one scale and one zero point when a layer stores a flat array of signed bytes. Keep the original dimensions alongside the packed data. This layout accepts every byte value, including the code for −128. A group of [symmetric weights](#store-weights-in-four-or-eight-bits) has different limits and storage rules.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let w = t.quantize_i8_f32([0.0, 1.0, 2.0, 127.5])?;
+    let saved: t.AffineI8 = t.AffineI8(hex"8082847f", 0.5, -128i8);
+    let output = t.matvec_i8_f32(w, [2.0, -1.0])?;
+    let squared = t.mul_add_i8_f32(w, saved, [])?;
+    let values = t.dequantize_i8_f32(saved)?;
+    print(f"same weights {w == saved}");
+    print(f"two rows {output == [-1.0, -123.5]}");
+    print(f"third square {squared[2] == values[2] * values[2]}");
+    ok(())
+}
+```
+
+```text
+same weights true
+two rows true
+third square true
+```
+
+### `tensor.AffineI8`
+
+Pair the original `bytes codes` with a positive finite `f32 scale` and an `i8 zero_point`. Each byte represents a signed two's-complement integer. The constructor records these fields. Operations check the scale and enforce the 16,777,216 element limit.
+
+### `tensor.quantize_i8_f32`
+
+Find the minimum and maximum of the entire list, including zero. Divide their difference by 255 to obtain the scale. The zero point is −128 minus the minimum divided by the scale. Round this offset to the nearest signed byte and clamp to −128 through 127. Divide each weight by the scale, add the rounded zero point and round and clamp again. Calculations use F32 and halfway cases round away from zero.
+
+Empty and all-zero inputs use a scale of one and a zero point of zero. Nonfinite values, an overflowing range and a scale that rounds to zero are errors. Quantization can lose precision. Keep full-precision weights for training.
+
+### `tensor.dequantize_i8_f32`
+
+Return an F32 list in the original order. For each signed code, subtract the zero point and multiply by the scale. A nonfinite result returns an error.
+
+### `tensor.matvec_i8_f32`
+
+Read the codes as a row-major matrix. The length of the input vector determines the row width. Both operands must be nonempty and the codes must fill complete rows. Decode each weight and accumulate one F32 dot product per row in column order. A nonfinite input or output returns an error.
+
+### `tensor.mul_add_i8_f32`
+
+Multiply two equally long arrays element by element. Subtract each operand's own zero point first. Multiply the centered codes, apply the product of the two scales and then add the corresponding F32 bias. Pass an empty bias list to omit the addition. The combined scale must remain finite and positive. The result must be finite.

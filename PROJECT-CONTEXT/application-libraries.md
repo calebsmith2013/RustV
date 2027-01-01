@@ -170,6 +170,14 @@ Run `python3 tests/sdk/docs.py` after `make compiler-lantern docs` to compare th
 
 `core/transformer/transformer.rv` has two paths. The graph scores selected positions for prediction and backpropagation. A cache computes only the new query, appending immutable key and value tensors along the time axis. Appending copies prior rows. Keep attention scaling, normalization epsilon and head ordering identical. `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 256` compares prefixes, derivatives, chunked sampling and archive validation.
 
+The affine path in `core/tensor/tensor_quantized.rv` uses one F32 scale
+and one signed zero point for an entire list. Preserve all 256 codes
+and round halfway cases away from zero. `test_tensor_affine_i8_rounding`
+compares the bit calculation with `math.round` on both sides of ties.
+For matrix products, bind the byte to a local before indexing the
+256-entry lookup table. This avoids copying the array in the inner loop.
+The stage-two command below covers both weight layouts.
+
 `core/tensor/tensor_quantized.rv` stores signed levels in row order with
 symmetric limits, F32 scales and low nibbles first. Start each row at
 a new byte even for odd widths. The compact path in `core/transformer/transformer.rv`

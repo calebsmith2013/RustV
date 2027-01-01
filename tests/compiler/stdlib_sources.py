@@ -349,6 +349,8 @@ def main():
             "raster.thumbnail", "raster.encode_jpeg"} <= set(functions["raster"]["rustv"])
     assert len(functions["raster"]["rustv"]) == 17 and not functions["raster"]["other"]
     assert {"compression.xz", "compression.unxz"} <= set(functions["compression"]["rustv"])
+    assert {"tensor.quantize_i8_f32", "tensor.dequantize_i8_f32", "tensor.matvec_i8_f32",
+            "tensor.mul_add_i8_f32"} <= set(functions["tensor"]["rustv"])
     assert {"tensor.kernel3x3_f32", "tensor.image3x3_f32", "tensor.conv3x3_rows_f32",
             "tensor.valid_image3x3_f32",
             "tensor.conv3x3_backward_f32", "tensor.channel_mean_f32", "tensor.leaky_relu_f32",

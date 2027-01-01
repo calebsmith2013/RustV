@@ -663,6 +663,7 @@ task	Signals	-
 task	Slot	T
 temp_space	Directory	-
 temp_space	File	-
+tensor	AffineI8	-	eq
 tensor	Conv2d	-	eq
 tensor	Embedding	-	eq
 tensor	Entry	-	eq

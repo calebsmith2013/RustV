@@ -317,3 +317,81 @@ fn test_tensor_packed_shape_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_tensor_affine_i8() -> result<unit> {
+    let x: t.AffineI8 = t.quantize_i8_f32([-128.0, 127.0, -1.5, -0.5, 0.0, 0.5, 1.5])?;
+    if x != t.AffineI8(hex"807ffeff000102", 1.0, 0i8) ||
+       t.dequantize_i8_f32(x)? != [-128.0, 127.0, -2.0, -1.0, 0.0, 1.0, 2.0] {
+        return err("signed extremes and halfway rounding");
+    }
+    let a = t.quantize_i8_f32([0.0, 1.0, 2.0, 127.5])?;
+    let b = t.quantize_i8_f32([-510.0, -4.0, -2.0, 0.0])?;
+    if a != t.AffineI8(hex"8082847f", 0.5, -128i8) ||
+       b != t.AffineI8(hex"807d7e7f", 2.0, 127i8) ||
+       t.matvec_i8_f32(a, [2.0, -1.0])? != [-1.0, -123.5] ||
+       t.mul_add_i8_f32(a, b, [])? != [0.0, -4.0, -4.0, 0.0] ||
+       t.mul_add_i8_f32(a, b, [4.0, 1.0, -1.0, -3.0])? != [4.0, -3.0, -5.0, -3.0] {
+        return err("signed byte offset, scales or row order");
+    }
+    let mut codes = buf.zeroed(256);
+    for i in 0..256 { codes[i] = i; }
+    let all = t.AffineI8(codes, 0.25, -37i8);
+    let values = t.dequantize_i8_f32(all)?;
+    if t.quantize_i8_f32(values)? != all { return err("signed code round trip"); }
+    for i in 0..256 {
+        let level = if i < 128 { math.from_int(i) } else { -math.from_int(256 - i) };
+        if values[i] != (level + 37.0) * 0.25 { return err("offset reconstruction"); }
+    }
+    let empty = t.quantize_i8_f32([])?;
+    if empty != t.AffineI8(b"", 1.0, 0i8) || t.dequantize_i8_f32(empty)? != [] ||
+       t.quantize_i8_f32([0.0, -0.0])? != t.AffineI8(hex"0000", 1.0, 0i8) {
+        return err("empty or all-zero calibration");
+    }
+    ok(())
+}
+
+fn test_tensor_affine_i8_errors() -> result<unit> {
+    let bad = math.from_bits(0x7fc00000);
+    let huge = math.from_bits(0x7f7fffff);
+    let a = t.AffineI8(hex"0102", 1.0, 0i8);
+    let overflow = t.AffineI8(hex"0102", huge, 0i8);
+    if !is_err(t.quantize_i8_f32([bad])) || !is_err(t.quantize_i8_f32([huge, -huge])) ||
+       !is_err(t.quantize_i8_f32([math.from_bits(1)])) ||
+       !is_err(t.dequantize_i8_f32(t.AffineI8(b"x", -1.0, 0i8))) ||
+       !is_err(t.dequantize_i8_f32(overflow)) || !is_err(t.matvec_i8_f32(a, [])) ||
+       !is_err(t.matvec_i8_f32(a, [1.0, 2.0, 3.0])) || !is_err(t.matvec_i8_f32(a, [bad])) ||
+       !is_err(t.matvec_i8_f32(a, [huge])) || !is_err(t.mul_add_i8_f32(a, a, [0.0])) ||
+       !is_err(t.mul_add_i8_f32(overflow, overflow, [])) ||
+       !is_err(t.mul_add_i8_f32(a, t.quantize_i8_f32([])?, [])) ||
+       !is_err(t.mul_add_i8_f32(a, a, [0.0, bad])) {
+        return err("invalid signed byte operand accepted");
+    }
+    ok(())
+}
+
+fn test_tensor_affine_i8_rounding() -> result<unit> {
+    trials(|n| {
+        // Hold the endpoints fixed to vary both signs around each tie
+        // without moving the scale or zero point under test.
+        let mut values = [-128.0,127.0];
+        for i in 0..32 {
+            let level = math.from_int(draw(n,i)%255) - 128.0;
+            push(values,level+0.5);
+            push(values,level+0.4999847412109375);
+            push(values,level+0.5000152587890625);
+        }
+        let packed = t.quantize_i8_f32(values)?;
+        let dense = t.dequantize_i8_f32(packed)?;
+        for i,x in values {
+            if dense[i] != math.round(x) { return err("affine rounding near halfway"); }
+        }
+        let mut reference = list<f32>();
+        for row in 0..(list_len(values)/2) {
+            push(reference, dense[2*row]*2.0 - dense[2*row+1]);
+        }
+        if t.matvec_i8_f32(packed,[2.0,-1.0])? != reference {
+            return err("affine matrix and expanded weights differ");
+        }
+        ok(())
+    })
+}

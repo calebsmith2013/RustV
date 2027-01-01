@@ -195,3 +195,141 @@ fn quantized_linear(Tensor input, Quantized weights) -> result<Tensor> {
     }
     _checked(dims, values)
 }
+
+// One signed, two's-complement byte per value. The caller retains the
+// shape. This layout uses all 256 codes and a shared, signed zero point.
+eq struct AffineI8(bytes codes, f32 scale, i8 zero_point);
+
+fn _i8_scale(f32 scale) -> bool {
+    scale > 0.0 && math.finite(scale)
+}
+
+fn _i8_origin(i8 point) -> f32 {
+    math.from_i64(option_unwrap_or(to_i64(point), 0i64))
+}
+
+// Calibrate over the complete list, including zero in the interval.
+// Use F32 arithmetic for both the scale and the rounding decision.
+fn quantize_i8_f32(list<f32> values) -> result<AffineI8> {
+    let n = list_len(values);
+    if n > 16777216 { return err("too many signed byte weights"); }
+    let mut lo = 0.0;
+    let mut hi = 0.0;
+    for k in 0..n {
+        let x = values[k];
+        if (bit_cast::<u32>(x) & 0x7f800000u32) == 0x7f800000u32 { return err("nonfinite signed byte weight"); }
+        if x < lo { lo = x; }
+        if x > hi { hi = x; }
+    }
+    let mut codes = buf.zeroed(n);
+    if lo == hi { return ok(AffineI8(codes, 1.0, 0i8)); }
+    let scale = (hi - lo) / 255.0;
+    if !_i8_scale(scale) { return err("weight scale outside the positive F32 range"); }
+    // Evaluate the zero point first, then apply the same rounding to
+    // each code. At magnitudes in [0.5,128) there are 17..24 fractional
+    // bits. Adding half a unit before shifting sends ties away from zero.
+    let mut point = 0i8;
+    let mut origin = 0.0;
+    for i in 0..(n + 1) {
+        let value = if i == 0 { -128.0 - lo / scale } else { values[i-1] / scale + origin };
+        let some(word) = to_int(bit_cast::<u32>(value)) else { return err("invalid F32 word"); };
+        let exponent = (word >> 23) & 255;
+        let magnitude = if exponent < 126 { 0 }
+            else if exponent >= 134 { 128 }
+            else {
+                let shift = 150 - exponent;
+                let fraction = (word & 0x7fffff) | 0x800000;
+                (fraction + (1 << (shift - 1))) >> shift
+            };
+        let code = if word >= 0x80000000 { (256 - magnitude) & 255 }
+            else if magnitude == 128 { 127 } else { magnitude };
+        if i == 0 {
+            point = bit_cast::<i8>(option_unwrap_or(to_u8(code), 0u8));
+            origin = _i8_origin(point);
+        } else {
+            codes[i-1] = code;
+        }
+    }
+    ok(AffineI8(codes, scale, point))
+}
+
+// All 256 signed levels fit exactly in F32. Reconstruct each one
+// once, in byte order, so a row needs only a lookup per code.
+fn _i8_table(f32 scale, i8 zero_point) -> array<f32,256> {
+    let mut table = array[0.0;256];
+    let mut level = -128.0 - _i8_origin(zero_point);
+    for i in 0..256 {
+        table[i ^ 128] = level * scale;
+        level += 1.0;
+    }
+    table
+}
+
+// Reconstruct the flat list in its original order.
+fn dequantize_i8_f32(AffineI8 weights) -> result<list<f32>> {
+    let n = buf.len(weights.codes);
+    if n > 16777216 || !_i8_scale(weights.scale) { return err("invalid signed byte weights"); }
+    let table = _i8_table(weights.scale, weights.zero_point);
+    if !math.finite(weights.scale * 255.0) {
+        for i in 0..n {
+            let code = weights.codes[i];
+            if !math.finite(table[code]) { return err("nonfinite reconstructed weight"); }
+        }
+    }
+    ok([for i in 0..n {
+        let code = weights.codes[i];
+        table[code]
+    }])
+}
+
+// Each row has one code per input value. Decode in the dot product
+// instead of allocating a dense temporary matrix.
+fn matvec_i8_f32(AffineI8 weights, list<f32> input) -> result<list<f32>> {
+    let n = buf.len(weights.codes);
+    let width = list_len(input);
+    if width == 0 || n == 0 || n > 16777216 || n % width != 0 || !_i8_scale(weights.scale) {
+        return err("invalid signed byte matrix or vector width");
+    }
+    for x in input {
+        if (bit_cast::<u32>(x) & 0x7f800000u32) == 0x7f800000u32 { return err("nonfinite vector element"); }
+    }
+    let table = _i8_table(weights.scale, weights.zero_point);
+    let mut out = list<f32>();
+    for row in 0..(n / width) {
+        let base = row * width;
+        let mut sum = 0.0;
+        for j in 0..width {
+            let code = weights.codes[base+j];
+            let weight = table[code];
+            sum += weight * input[j];
+        }
+        if !math.finite(sum) { return err("nonfinite signed byte dot product"); }
+        push(out, sum);
+    }
+    ok(out)
+}
+
+// Elementwise product with a shared scale product and optional F32 bias.
+fn mul_add_i8_f32(AffineI8 left, AffineI8 right, list<f32> bias) -> result<list<f32>> {
+    let n = buf.len(left.codes);
+    let add = list_len(bias) != 0;
+    if n > 16777216 || buf.len(right.codes) != n || (add && list_len(bias) != n) {
+        return err("inconsistent signed byte shapes");
+    }
+    let scale = left.scale * right.scale;
+    if !_i8_scale(left.scale) || !_i8_scale(right.scale) || !_i8_scale(scale) {
+        return err("invalid signed byte scale product");
+    }
+    let a = _i8_table(1.0, left.zero_point);
+    let b = _i8_table(1.0, right.zero_point);
+    let mut out = list<f32>();
+    for i in 0..n {
+        let ca = left.codes[i];
+        let cb = right.codes[i];
+        let product = a[ca] * b[cb];
+        let x = product * scale + (if add { bias[i] } else { 0.0 });
+        if (bit_cast::<u32>(x) & 0x7f800000u32) == 0x7f800000u32 { return err("nonfinite signed byte product"); }
+        push(out, x);
+    }
+    ok(out)
+}

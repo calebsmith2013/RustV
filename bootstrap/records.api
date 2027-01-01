@@ -576,6 +576,7 @@ record	task.Channel	task.Sender<T> sender	task.Receiver<T> receiver
 record	task.Choice	option<T> left	option<U> right	bool cancelled	bool timed_out	bool closed
 record	task.ReadSlot	int revision	option<T> value
 record	task.Selected	int index	T value
+record	tensor.AffineI8	bytes codes	f32 scale	i8 zero_point
 record	tensor.Conv2d	int stride_y	int stride_x	int dilation_y	int dilation_x	int top	int bottom	int left	int right	int groups
 record	tensor.Embedding	tensor.VectorKey key	tensor.Tensor vector
 record	tensor.Entry	int row	int column	f64 value
