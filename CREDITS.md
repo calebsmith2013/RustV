@@ -41,6 +41,9 @@ of another. Check the lockfile and notices for the build you distribute.
   behavior against [PCRE2](https://www.pcre.org/current/doc/html/pcre2pattern.html)
   and the built-in driver patterns in the pinned libgit2 sources.
   The unmodified archive retains the PCRE2 sources and notices.
+  The bundled client also uses RustV for wildcard matching. We checked
+  our matcher against libgit2's version of Git wildmatch by Rich Salz
+  and Wayne Davison. The archive retains the original notices.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

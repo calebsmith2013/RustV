@@ -69,3 +69,28 @@ mod patterns {
         }).map(|found| found as u32).unwrap_or(2)
     }
 }
+
+// The pinned client only distinguishes a match from a miss. Its
+// private recursion codes never cross the matcher boundary.
+#[cfg(not(rustv_system_git))]
+mod wildcards {
+    use std::ffi::{c_char, c_int, CStr};
+    use std::sync::Arc;
+
+    #[allow(unused, nonstandard_style)]
+    #[forbid(unsafe_code)]
+    mod matcher {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_wildmatch.rs"));
+    }
+
+    // Both arguments are borrowed, terminated byte strings. Ref names,
+    // attributes and ignore rules are not necessarily UTF-8.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_wildmatch(*const c_char pattern, *const c_char input,
+                                                 u32 flags) -> c_int {
+        if pattern.is_null() || input.is_null() { return 1; }
+        let mask = Arc::from(unsafe { CStr::from_ptr(pattern) }.to_bytes());
+        let value = Arc::from(unsafe { CStr::from_ptr(input) }.to_bytes());
+        c_int::from(!matcher::rv__wild_pattern(mask, value, flags & 1 != 0, flags & 2 != 0))
+    }
+}

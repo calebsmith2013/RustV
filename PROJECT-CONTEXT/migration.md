@@ -190,6 +190,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+Compile the pinned client with `wildmatch=rustv_git_wildmatch` and
+omit `src/util/wildmatch.c`. Emit `core/git/git_wildmatch.rv` separately
+for the driver so it can link without the modules crate. Only bit 0
+(case folding) and bit 1 (pathname rules) affect comparison. Return zero
+for a match and one for a miss. The old negative codes controlled
+recursive backtracking. Run `python3 tests/library/git_http.py` to check
+the private ABI and the linked pathspec API.
+
 The [regex patch](../tools/patches/libgit2-rustv-regex.patch) also
 keeps `GIT_REGEX_BUILTIN`. Omit `deps/pcre2` from both compiler inputs
 and includes. The full SDK imports `rustv_git::regex_engine` in

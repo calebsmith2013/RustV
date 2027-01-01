@@ -20,6 +20,11 @@ SDK omits that parser and its C wrapper from the build. On Unix, run
 `python3 tests/library/git_http.py` after building the full SDK to test
 the bundled engine directly against a local Git server.
 
+The pinned Git client uses the same [RustV wildcard matcher](../../core/git/git_wildmatch.rv)
+as the repository reader. Pathspecs can match across slashes. Directory
+rules keep a single star within a component and use a double star to
+match complete directories. Both accept non-UTF-8 names.
+
 The [regex adapter](rustv_git_regex.h) gives the bundled client a
 compiled RustV [byte pattern](../../core/regex/regex_api.rv). The full
 SDK shares a single copy with the standard library. The driver passes

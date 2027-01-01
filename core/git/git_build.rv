@@ -3,7 +3,7 @@
 // Keep all feature selection here, including cross builds from another OS.
 
 // Select platform files explicitly. The Git client calls the RustV
-// decoder directly, so skip its unused HTTP transport parser wrapper.
+// HTTP decoder and wildcard matcher through private symbols.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
@@ -17,7 +17,7 @@ fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> 
     let mut selected = list<text>();
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
-            if file!="httpparser.c" {
+            if file!="httpparser.c" && file!="wildmatch.c" {
                 push(selected,directory+"/"+file);
             }
         }
@@ -74,7 +74,8 @@ fn _git_build_features(text system, bool wide) -> list<text> {
 
 // The private builtin backend calls RustV on every bundled SDK.
 fn _git_build_defines(text system, bool msvc) -> list<text> {
-    let mut flags = ["GIT_REGEX_BUILTIN=1","SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\"",
+    let mut flags = ["GIT_REGEX_BUILTIN=1","wildmatch=rustv_git_wildmatch",
+        "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\"",
         "SHA1DC_CUSTOM_INCLUDE_UBC_CHECK_C=\"common.h\""];
     if system=="windows" {
         push(flags,"STRSAFE_NO_DEPRECATE");

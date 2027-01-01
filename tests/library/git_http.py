@@ -28,6 +28,45 @@ extern "C" {
     fn git_regexp_dispose(p: *mut *mut c_void);
     fn git_regexp_search(p: *const *mut c_void, input: *const c_char, n: usize, out: *mut Span) -> c_int;
     fn git_regexp_match(p: *const *mut c_void, input: *const c_char) -> c_int;
+    fn rustv_git_wildmatch(pattern: *const c_char, text: *const c_char, flags: u32) -> c_int;
+    fn git_pathspec_new(out: *mut *mut c_void, patterns: *const git_strarray) -> c_int;
+    fn git_pathspec_matches_path(spec: *const c_void, flags: u32, path: *const c_char) -> c_int;
+    fn git_pathspec_free(spec: *mut c_void);
+}
+
+unsafe fn check_wildcards() {
+    // The pathspec interface passes case folding only. Attributes also
+    // request component-aware matching. Exercise all four combinations.
+    let run = |mask: &[u8], name: &[u8], flags| {
+        let p = CString::new(mask).unwrap();
+        let n = CString::new(name).unwrap();
+        rustv_git_wildmatch(p.as_ptr(), n.as_ptr(), flags)
+    };
+    for flags in 0..4 {
+        let fold = flags & 1 != 0;
+        let path = flags & 2 != 0;
+        assert_eq!(run(b"src/*.rv", b"src/a/b.rv", flags), path as i32);
+        assert_eq!(run(b"src/**/x", b"src/a/b/x", flags), 0);
+        assert_eq!(run(b"src/**/x", b"src/x", flags), (!path) as i32);
+        assert_eq!(run(b"**/SRC/[A-Z]\xff", b"dir/src/B\xff", flags), (!fold) as i32);
+        assert_eq!(run(b"[![:digit:]]", b"/", flags), path as i32);
+        assert_eq!(run(b"*.rv", b"note.rv.md", flags), 1);
+        assert_eq!(run(b"[[:invalid:]]", b"a", flags), 1);
+        assert_eq!(run(b"a\\*\\?", b"a*?", flags), 0);
+        assert_eq!(run(b"", b"", flags), 0);
+    }
+    let mut mask = b"src/*.[ch]\0".as_ptr() as *mut c_char;
+    let input = git_strarray { strings: &mut mask, count: 1 };
+    let mut spec = null_mut();
+    assert_eq!(git_pathspec_new(&mut spec, &input), 0);
+    for (name, flags, hit) in [
+        ("src/lib/name.c", 0, 1), ("SRC/Main.H", 1, 1),
+        ("SRC/Main.H", 2, 0), ("src/readme.md", 0, 0),
+    ] {
+        let path = CString::new(name).unwrap();
+        assert_eq!(git_pathspec_matches_path(spec, flags, path.as_ptr()), hit);
+    }
+    git_pathspec_free(spec);
 }
 
 // Invoke the actual libgit2 interface to check its return codes, ownership
@@ -73,6 +112,7 @@ fn main() {
     unsafe {
         assert!(git_libgit2_init() > 0);
         check_patterns();
+        check_wildcards();
         let code = git_clone(&mut repo, args[0].as_ptr(), args[1].as_ptr(), std::ptr::null());
         if code < 0 {
             let error = git_error_last();
@@ -169,4 +209,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
