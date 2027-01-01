@@ -124,3 +124,73 @@ fn test_macro_drop() -> result<unit> {
         ok(())
     })
 }
+
+// Reject invalid option syntax before asking for a scheduler.
+fn test_macro_entry_options() -> result<unit> {
+    trials(|n| {
+        let check = |words| _macro_entry_options(words,|c,first| macro_letter(c,first));
+        let equals = macro_punct("=");
+        let comma = macro_punct(",");
+        let key = macro_name("crate");
+        let path = "::r#async::β"+int_text(n);
+        let tag = "r##\"a\"#b\"##";
+        let value = macro_string("r#\""+path+"\"#");
+        test.equal(check([key,equals,value,comma,macro_name("name"),equals,macro_string(tag),comma,
+            macro_name("start_paused"),equals,macro_name("true"),comma,
+            macro_name("worker_threads"),equals,macro_string("2_0"),comma]),
+            ok((["crate","name","start_paused","worker_threads"],[path,tag,"true","2_0"])));
+        test.equal(check([]),ok((list<text>(),list<text>())));
+        test.equal(check([key,equals,macro_string("\"app::rt\"")]),ok((["crate"],["app::rt"])));
+        test.equal(check([comma]),err("expected a runtime option"));
+        test.equal(check([key]),err("missing runtime option value"));
+        test.equal(check([key,equals]),err("missing runtime option value"));
+        test.equal(check([key,comma,value]),err("expected '=' after runtime option"));
+        test.equal(check([key,equals,value,equals]),err("expected comma after runtime option"));
+        test.equal(check([key,equals,macro_group("(",1)]),err("expected a runtime option literal"));
+        test.equal(check([key,equals,macro_string("\"rt::call()\"")]),err("expected a crate path"));
+        for raw in ["123","r#\"bad\"","r##","b\"x\"","r\"x\"#","x"] {
+            test.equal(check([key,equals,macro_string(raw)]),err("expected a string literal"));
+        }
+        test.equal(_macro_string_body("r\"\""),some(""));
+        ok(())
+    })
+}
+
+// The async modifier and parameter group retain their original positions.
+fn test_macro_entry_function() -> result<unit> {
+    trials(|n| {
+        let head = [macro_group("[",1),macro_name("pub"),macro_name("async"),macro_name("fn")];
+        let params = macro_group("(",6);
+        let body = macro_group("{",7);
+        let signature = |items,testing,empty| _macro_entry_function(items,testing,|i| i==6 && empty);
+        let mut main = head;
+        list_extend(main,[macro_name("main"),params,body]);
+        let mut helper = head;
+        list_extend(helper,[macro_name("check"+int_text(n)),params,body]);
+        test.equal(signature(main,false,true),ok(2));
+        test.equal(signature(helper,true,true),ok(2));
+        test.equal(signature(helper,false,false),ok(2));
+        test.equal(signature(main,false,false),err("runtime entry cannot take arguments"));
+        test.equal(signature(helper,true,false),err("runtime entry cannot take arguments"));
+        test.equal(signature([],false,false),err("expected an async function"));
+        test.equal(signature([macro_name("fn")],false,false),err("expected an async function"));
+        test.equal(signature([params],false,false),err("expected an async function body"));
+        test.equal(signature([body],false,false),err("expected a function declaration"));
+        test.equal(signature([macro_name("fn"),body],false,false),err("runtime entry must be async"));
+        test.equal(signature([macro_name("async"),macro_name("fn"),body],true,false),err("missing parameter list"));
+        ok(())
+    })
+}
+
+// Keep the arguments of nested macros and attributes verbatim.
+fn test_macro_select_pattern() -> result<unit> {
+    trials(|n| {
+        let group = macro_group("(",n%4096+1);
+        let input = [macro_name("ref"),macro_name("mut"),macro_name("x"),group,
+                     macro_punct("!"),group,group,macro_punct("#"),macro_group("[",2),
+                     macro_string("\"ref\""),macro_name("r#mut")];
+        test.equal(_macro_select_pattern(input),[(2,false),(3,true),(4,false),(5,false),(6,true),
+                                                  (7,false),(8,false),(9,false),(10,false)]);
+        ok(())
+    })
+}

@@ -6,8 +6,35 @@ use proc_macro::{Delimiter,Group,TokenStream,TokenTree};
 use std::cell::RefCell;
 
 #[allow(unused, nonstandard_style)]
-mod tokens {
+pub(super) mod tokens {
     include!(concat!(env!("RUSTV_CORE_DIR"),"/macro_tokens.rs"));
+}
+
+// Preserve a group by its one-based handle. Never stringify its contents.
+pub(super) fn token(&TokenTree token, int handle) -> tokens::rv__MacroToken {
+    let (kind, spelling, child) = match token {
+        TokenTree::Group(group) => {
+            let kind = match group.delimiter() {
+                Delimiter::Brace => "{",
+                Delimiter::Bracket => "[",
+                Delimiter::Parenthesis => "(",
+                Delimiter::None => "group",
+            };
+            (kind,String::new(),handle)
+        }
+        TokenTree::Ident(id) => ("name",id.to_string(),0),
+        TokenTree::Literal(lit) => ("literal",lit.to_string(),0),
+        TokenTree::Punct(p) => {
+            let kind = if p.spacing()==proc_macro::Spacing::Joint { "joint" } else { "punct" };
+            (kind,p.to_string(),0)
+        }
+    };
+    tokens::rv__MacroToken(kind.into(),spelling,child)
+}
+
+// Match the host compiler's Unicode rules for the current toolchain.
+pub(super) fn letter(text value, bool first) -> bool {
+    value.chars().next().is_some_and(|c| if first { c.is_alphabetic() } else { c.is_alphanumeric() })
 }
 
 // Group zero is the outer stream. IDs remain valid until expansion ends.
@@ -17,29 +44,10 @@ pub(super) fn collect_words(TokenStream input, bool pinned) -> result<Vec<text>,
         let mut groups = groups.borrow_mut();
         let source = if id==0 { input.clone() } else { groups[id as usize-1].stream() };
         let mut words = Vec::new();
-        for token in source {
-            let (kind, spelling, child) = match token {
-                TokenTree::Group(group) => {
-                    let kind = match group.delimiter() {
-                        Delimiter::Brace => "{",
-                        Delimiter::Bracket => "[",
-                        Delimiter::Parenthesis => "(",
-                        Delimiter::None => "group",
-                    };
-                    groups.push(group);
-                    (kind,String::new(),len(groups) as int)
-                }
-                TokenTree::Ident(id) => ("name",id.to_string(),0),
-                TokenTree::Literal(lit) => ("literal",lit.to_string(),0),
-                TokenTree::Punct(p) => {
-                    let kind = if p.spacing()==proc_macro::Spacing::Joint { "joint" } else { "punct" };
-                    (kind,p.to_string(),0)
-                }
-            };
-            words.push(tokens::rv__MacroToken(kind.into(),spelling,child));
+        for item in source {
+            words.push(token(&item,len(groups) as int+1));
+            if let TokenTree::Group(group) = item { groups.push(group); }
         }
         tokens::RvList::from_vec(words)
-    }, |id| groups.borrow()[id as usize-1].to_string(), |value, first| {
-        value.chars().next().is_some_and(|c| if first { c.is_alphabetic() } else { c.is_alphanumeric() })
-    }).map(|words| words.into_vec())
+    }, |id| groups.borrow()[id as usize-1].to_string(), letter).map(|words| words.into_vec())
 }

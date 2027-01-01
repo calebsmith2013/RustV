@@ -232,6 +232,7 @@ for suite_name, required in {
                           "core/unicode/unicode_identifiers.bin"},
     "stdlib.async_macros": {"tests/contracts/async_macros_fixture.rv", "tests/contracts/async_macros_device.rv",
                            "stdlib/async_macros/lib.rv", "core/runtime/async_entry.rv",
+                           "core/runtime/macro_tokens.rv", "stdlib/runtime/macro_input.rv",
                             "tests/contracts/async_expansion.rv"},
     "stdlib.async_bytes": {"tests/contracts/async_bytes_fixture.rv", "tests/contracts/async_bytes_device.rv",
                            "stdlib/async_bytes/lib.rv", "core/bytes/buffer_window.rv"},

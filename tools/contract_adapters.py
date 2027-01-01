@@ -458,7 +458,7 @@ def files(name):
             paths.add("core/system/aws_lc_errors.rv")
         if name == BYTE_INPUT:
             paths.add("core/bytes/input_cursor.rv")
-        if name in (SHARED, RECORD_MACROS, PIN_PROJECTIONS, JSON_HOST):
+        if name in (SHARED, ASYNC_MACROS, RECORD_MACROS, PIN_PROJECTIONS, JSON_HOST):
             paths.update(MACRO_BRIDGE)
         if name == SHARED:
             paths.update(f"core/{stem}.rv" for stem in SHARED_KERNELS)
@@ -734,12 +734,12 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / "core/bytes/buffer_window.rv", "-o", "buffer_window.rs")
     build_records = name in (JSON_SERDE, JSON_HOST) and not dependency(sdk, "serde_json")
-    if name in (SHARED, RECORD_MACROS, PIN_PROJECTIONS) or build_records:
+    if name in (SHARED, ASYNC_MACROS, RECORD_MACROS, PIN_PROJECTIONS) or build_records:
         child["RUSTV_CORE_DIR"] = str(work)
         run(driver, "emit-sync", "--inline", root / MACRO_BRIDGE[0], "-o", "macro_tokens.rs")
         bridge = MACRO_BRIDGE[1]
         code = lower(bridge)
-        if measured and name in (PIN_PROJECTIONS, RECORD_MACROS):
+        if measured and name in (ASYNC_MACROS, PIN_PROJECTIONS, RECORD_MACROS):
             keys = {key: bridge + "/" + key for key in contract_coverage.definitions(root / bridge)}
             code = contract_coverage.instrument_native(code, keys, macro_probe)
         (work / "runtime_macro_input.rs").write_text(code, encoding="utf-8")

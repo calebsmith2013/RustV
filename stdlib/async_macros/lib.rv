@@ -14,85 +14,32 @@ fn diagnostic(&str message) -> TokenStream {
     format!("compile_error!({message:?});").parse().unwrap()
 }
 
-// Remove the delimiters from an ordinary or raw literal. Configuration
-// keywords and crate paths are checked independently of the spelling.
-fn string_token(&str literal) -> option<&str> {
-    if let some(raw) = literal.strip_prefix('r') {
-        let start = raw.find("\"")?;
-        let hashes = &raw[..start];
-        if hashes.bytes().any(|byte| byte!=b'#') { return none(); }
-        return raw[start+1..].strip_suffix(hashes)?.strip_suffix("\"");
-    }
-    literal.strip_prefix("\"")?.strip_suffix("\"")
+#[allow(dead_code)]
+mod bridge {
+    include!(concat!(env!("RUSTV_CORE_DIR"),"/runtime_macro_input.rs"));
+}
+use bridge::tokens;
+
+// Stash each group at its original token position. Other tokens carry
+// their exact spelling, including raw string delimiters.
+fn describe(&[TokenTree] input) -> tokens::RvList<tokens::rv__MacroToken> {
+    tokens::RvList::from_vec(input.iter().enumerate()
+        .map(|(i, item)| bridge::token(item,i as int+1)).collect())
 }
 
-// Accept absolute and relative module paths but never interpolate arbitrary
-// tokens from a string attribute into the generated builder expression.
-fn crate_path(&str value) -> bool {
-    value.strip_prefix("::").unwrap_or(value).split("::").all(|part| {
-        let id = part.strip_prefix("r#").unwrap_or(part);
-        let mut chars = id.chars();
-        chars.next().is_some_and(|c| c=='_' || c.is_alphabetic()) &&
-            chars.all(|c| c=='_' || c.is_alphanumeric())
-    })
-}
-
-// Retain the literal token for a runtime name. The other string arguments
-// identify finite choices or a path checked before expansion.
-fn literal(&str key, TokenTree token) -> result<text,text> {
-    let value = token.to_string();
-    if key=="start_paused" && matches!(token,TokenTree::Ident(_)) { return ok(value); }
-    if !matches!(token,TokenTree::Literal(_)) { return err("expected a runtime option literal".into()); }
-    if key=="worker_threads" { return ok(value); }
-    let body = string_token(&value).ok_or("expected a string literal")?;
-    if key=="crate" && !crate_path(body) { return err("expected a crate path".into()); }
-    if key=="name" { return ok(value); }
-    ok(body.to_owned())
-}
-
-// Read flat key/value pairs. Groups are not literals and a final comma
-// is optional. Leave defaults and conflicts to the RustV policy.
-fn builder(TokenStream args, bool testing, bool threaded) -> result<text,text> {
-    let mut pairs = args.into_iter();
-    let mut keys = Vec::new();
-    let mut values = Vec::new();
-    while let some(next) = pairs.next() {
-        let TokenTree::Ident(key) = next else { return err("expected a runtime option".into()); };
-        let key = key.to_string();
-        let equals = pairs.next().ok_or("missing runtime option value")?;
-        if !matches!(equals,TokenTree::Punct(ref p) if p.as_char()=='=') {
-            return err("expected '=' after runtime option".into());
-        }
-        values.push(literal(&key,pairs.next().ok_or("missing runtime option value")?)?);
-        keys.push(key);
-        if let some(sep) = pairs.next() {
-            if !matches!(sep,TokenTree::Punct(ref p) if p.as_char()==',') {
-                return err("expected comma after runtime option".into());
-            }
-        }
-    }
-    entry::rv__entry_builder(testing,threaded,entry::RvList::from_vec(keys),entry::RvList::from_vec(values))
-}
-
-// Keep the function signature, attributes, return type and original body
-// tokens. Parsing only newly generated text preserves nested macro hygiene.
+// Keep the signature and body tokens. Only parse newly generated text
+// so nested macros keep their original source spans and hygiene.
 fn expand(TokenStream args, TokenStream item, bool testing, bool threaded) -> result<TokenStream,text> {
-    let code = builder(args,testing,threaded)?;
+    let options = args.into_iter().collect::<Vec<_>>();
+    let (keys, values) = tokens::rv__macro_entry_options(describe(&options),bridge::letter)?;
+    let code = entry::rv__entry_builder(testing,threaded,entry::RvList::from_vec(keys.into_vec()),
+        entry::RvList::from_vec(values.into_vec()))?;
     let mut tokens: Vec<TokenTree> = item.into_iter().collect();
+    let index = tokens::rv__macro_entry_function(describe(&tokens),testing,|id| {
+        matches!(&tokens[id as usize-1],TokenTree::Group(group) if group.stream().is_empty())
+    })?;
     let some(TokenTree::Group(body)) = tokens.pop() else { return err("expected an async function".into()); };
-    if body.delimiter()!=Delimiter::Brace { return err("expected an async function body".into()); }
-    let keyword = tokens.iter().position(|t| matches!(t,TokenTree::Ident(i) if i.to_string()=="fn"))
-        .ok_or("expected a function declaration")?;
-    let index = tokens[..keyword].iter().position(|t| matches!(t,TokenTree::Ident(i) if i.to_string()=="async"))
-        .ok_or("runtime entry must be async")?;
-    if testing || tokens.get(keyword+1).is_some_and(|n| n.to_string()=="main") {
-        let params = tokens[keyword+1..].iter().find_map(|t| match t {
-            TokenTree::Group(g) if g.delimiter()==Delimiter::Parenthesis => some(g),
-            _ => none(),
-        }).ok_or("missing parameter list")?;
-        if !params.stream().is_empty() { return err("runtime entry cannot take arguments".into()); }
-    }
-    tokens.remove(index);
+    tokens.remove(index as usize);
     let mut output = if testing {
         TokenStream::from_str("#[::core::prelude::v1::test]").unwrap()
     } else { TokenStream::new() };
@@ -159,23 +106,18 @@ pub fn select_priv_declare_output_enum(TokenStream input) -> TokenStream {
 // Tokens inside a pattern macro or an attribute belong to that macro.
 #[proc_macro]
 pub fn select_priv_clean_pattern(TokenStream input) -> TokenStream {
+    let tokens = input.into_iter().collect::<Vec<_>>();
     let mut result = TokenStream::new();
-    let mut opaque = false;
-    for token in input {
-        match token {
-            TokenTree::Ident(ref ident) if matches!(ident.to_string().as_str(),"ref" | "mut") => {}
-            TokenTree::Group(group) if !opaque => {
-                let mut out = Group::new(group.delimiter(),select_priv_clean_pattern(group.stream()));
-                out.set_span(group.span());
-                result.extend([TokenTree::Group(out)]);
-            }
-            other => {
-                opaque = matches!(&other,TokenTree::Punct(p) if p.as_char()=='!' || p.as_char()=='#');
-                result.extend([other]);
-                continue;
-            }
+    for (i, nested) in tokens::rv__macro_select_pattern(describe(&tokens)).into_vec() {
+        let token = tokens[i as usize].clone();
+        if nested {
+            let TokenTree::Group(group) = token else { unreachable!() };
+            let mut out = Group::new(group.delimiter(),select_priv_clean_pattern(group.stream()));
+            out.set_span(group.span());
+            result.extend([TokenTree::Group(out)]);
+        } else {
+            result.extend([token]);
         }
-        opaque = false;
     }
     result
 }

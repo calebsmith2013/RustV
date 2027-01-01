@@ -24,6 +24,9 @@ async fn service<T>(T value) -> T { value }
 #[attr::main_rt(flavor=r#"current_thread"#)]
 async fn current() -> u32 { 9 }
 
+#[attr::main_rt(flavor=r##"current_thread"##, crate=r#"::tokio"#, name=r##"a"#b"##,)]
+async fn raw_settings() -> u32 { 18 }
+
 #[attr::test]
 async fn check() { assert_eq!(current(),9); }
 
@@ -68,3 +71,19 @@ async fn wrong_runtime() {}
 #[cfg(rejected)]
 #[attr::main]
 fn synchronous() {}
+
+#[cfg(rejected)]
+#[attr::test]
+async fn with_argument(u32 value) {}
+
+#[cfg(rejected)]
+#[attr::main(name=123)]
+async fn numeric_name() {}
+
+#[cfg(rejected)]
+#[attr::main(worker_threads=(2))]
+async fn grouped_count() {}
+
+#[cfg(rejected)]
+#[attr::main(flavor="local" name="task")]
+async fn missing_comma() {}

@@ -11,7 +11,7 @@ fn _thread_count(text raw) -> result<text> {
 }
 
 // Derive a builder expression from checked literal values. The token
-// adapter validates crate paths and preserves the quoted name literal.
+// reader validates crate paths and preserves the quoted name literal.
 fn _entry_builder(bool testing, bool threaded, list<text> keys, list<text> values) -> result<text> {
     if list_len(keys)!=list_len(values) { return err("missing runtime option value"); }
     let mut flavor = if testing { "current_thread" } else { "multi_thread" };

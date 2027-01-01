@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Attribute and type token policy shared by the pin and record macros.
+// Attribute and type token policy shared by the pin, record and async macros.
 // Groups have one-based handles. A zero handle denotes a leaf token.
 struct _MacroToken(text kind, text word, int child);
 
@@ -23,6 +23,107 @@ fn _macro_path(text value, fn(text,bool) -> bool letter) -> bool {
         if first { return false; }
     }
     true
+}
+
+// Preserve quoted names as compiler literals. Scheduler options and
+// crate paths need the inner spelling of a regular or raw string.
+fn _macro_string_body(text raw) -> option<text> {
+    let mut end = 0;
+    while text_byte_at(raw,end)!=256 { end+=1; }
+    let mut start = 0;
+    if text_byte_at(raw,0)==114 {
+        start=1;
+        while text_byte_at(raw,start)==35 {
+            if end<=start || text_byte_at(raw,end-1)!=35 { return none(); }
+            start+=1;
+            end-=1;
+        }
+    }
+    if end<start+2 || text_byte_at(raw,start)!=34 || text_byte_at(raw,end-1)!=34 {
+        return none();
+    }
+    some(raw[start+1..end-1])
+}
+
+// A boolean is an identifier token. Counts go to the scheduler's
+// integer parser. Crate paths use the same check as record attributes.
+fn _macro_entry_value(text key, _MacroToken token, fn(text,bool) -> bool letter) -> result<text> {
+    if key=="start_paused" && token.kind=="name" { return ok(token.word); }
+    if token.kind!="literal" { return err("expected a runtime option literal"); }
+    if key=="worker_threads" { return ok(token.word); }
+    let some(value) = _macro_string_body(token.word) else { return err("expected a string literal"); };
+    if key=="crate" && !_macro_path(value,letter) { return err("expected a crate path"); }
+    if key=="name" { return ok(token.word); }
+    ok(value)
+}
+
+// Parse all key/value pairs before checking scheduler-specific conflicts.
+// A final comma is optional. Never treat a delimited group as a literal.
+fn _macro_entry_options(list<_MacroToken> tokens, fn(text,bool) -> bool letter)
+        -> result<(list<text>,list<text>)> {
+    let mut keys = list<text>();
+    let mut values = list<text>();
+    let mut at = 0;
+    let end = list_len(tokens);
+    while at<end {
+        let item = tokens[at];
+        if item.kind!="name" { return err("expected a runtime option"); }
+        if end-at<2 { return err("missing runtime option value"); }
+        if tokens[at+1].word!="=" { return err("expected '=' after runtime option"); }
+        if end-at<3 { return err("missing runtime option value"); }
+        push(values,_macro_entry_value(item.word,tokens[at+2],letter)?);
+        push(keys,item.word);
+        at+=3;
+        if at<end {
+            if tokens[at].word!="," { return err("expected comma after runtime option"); }
+            at+=1;
+        }
+    }
+    ok((keys,values))
+}
+
+// Return only the position of the async keyword. Inspect a parameter
+// group for the test or program entry. Keep helper arguments intact.
+fn _macro_entry_function(list<_MacroToken> tokens, bool testing, fn(int) -> bool empty)
+        -> result<int> {
+    let end = list_len(tokens);
+    if end==0 || tokens[end-1].child==0 { return err("expected an async function"); }
+    if tokens[end-1].kind!="{" { return err("expected an async function body"); }
+    let mut index = end;
+    let mut keyword = end;
+    for i in 0..end-1 {
+        let token = tokens[i];
+        if token.kind!="name" { continue; }
+        if token.word=="fn" { keyword=i; break; }
+        if token.word=="async" && index==end { index=i; }
+    }
+    if keyword==end { return err("expected a function declaration"); }
+    if index==end { return err("runtime entry must be async"); }
+    if testing || tokens[keyword+1].word=="main" {
+        for i in keyword+1..end-1 {
+            if tokens[i].kind!="(" { continue; }
+            if !empty(tokens[i].child) { return err("runtime entry cannot take arguments"); }
+            return ok(index);
+        }
+        return err("missing parameter list");
+    }
+    ok(index)
+}
+
+// Select borrows the result before running the winning arm. Strip just
+// the binding modifiers for that check. Leave macro and attribute groups
+// opaque so their internal grammars are never rewritten as patterns.
+fn _macro_select_pattern(list<_MacroToken> tokens) -> list<(int,bool)> {
+    let mut parts = list<(int,bool)>();
+    let mut opaque = false;
+    for i in 0..list_len(tokens) {
+        let token = tokens[i];
+        if token.kind!="name" || (token.word!="ref" && token.word!="mut") {
+            push(parts,(i,token.child!=0 && !opaque));
+        }
+        opaque=token.word=="!" || token.word=="#";
+    }
+    parts
 }
 
 // Wire names are emitted as Rust literals so raw strings and escapes

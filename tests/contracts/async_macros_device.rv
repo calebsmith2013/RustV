@@ -15,7 +15,9 @@ fn expand(bool rejected) {
     assert_ne!(result.status.success(),rejected);
     if rejected {
         for part in ["main attribute requires","test attribute requires","expected a crate path",
-                     "duplicate runtime option","multi_thread requires","runtime entry must be async"] {
+                     "duplicate runtime option","multi_thread requires","runtime entry must be async",
+                     "runtime entry cannot take arguments","expected a string literal",
+                     "expected a runtime option literal","expected comma after runtime option"] {
             assert!(log.contains(part),"missing diagnostic {part}");
         }
     }
