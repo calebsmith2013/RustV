@@ -1134,6 +1134,21 @@ SDL_VIDEO_DRIVER=offscreen build/product vulkan
 build/product opencl
 ```
 
+To use compute with [host service clients](../stdlib/service_clients/README.md)
+such as bcrypt or HS256, start with the clients SDK. The following builds
+a CPU kit. Append `vulkan`, `opencl` or both to the builder command to
+include device support.
+
+```sh
+make sdk-service-clients
+python3 tools/build_compute_sdk.py --base build/clients-sdk
+python3 tests/sdk/compute.py --base build/clients-sdk
+```
+
+Use `build/compute-sdk/rustv` for the combined application. Rebuilding
+replaces this output kit. The input `build/clients-sdk` keeps the same
+files and capabilities.
+
 `compute.installed()` lists the providers in the kit. Call
 `compute.open(name)?` once on the main thread. `"cpu"` and `"auto"` choose
 the CPU. Automatic selection stays on CPU while device timings are being

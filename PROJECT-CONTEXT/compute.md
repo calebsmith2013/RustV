@@ -9,6 +9,15 @@ the builder and the compiler. `tools/docs_api.py` feeds the signatures to
 the editor and checker alongside other optional SDK exports.
 `tools/target_matrix.py` advertises this as a host package only.
 
+Pass `--base build/clients-sdk` after `make sdk-service-clients` to use
+the full host profile. `tools/compute_clients.rv` copies the client driver,
+known host tools and indexed dependencies into the private stage. Keep
+`standalone.modules` out of this kit because its restriction to command
+modules would disable host capabilities. The builder records only selected
+provider archives in the new `sdk-deps.list`. Run
+`python3 tests/sdk/compute.py --base build/clients-sdk` to check the
+inventory, offline linking and a combined executable.
+
 ## Boundaries
 
 The [package guide](../stdlib/compute/README.md) links the adapters and

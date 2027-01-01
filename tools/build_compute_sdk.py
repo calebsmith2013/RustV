@@ -150,16 +150,19 @@ def package(base, folder, providers, *, transform=None):
     subprocess.run([*args, folder / "lib.rs", "-o", library], check=True,
                    env={**os.environ, "RUSTV_COMPUTE_DIR": str(folder)})
     stage = folder / "sdk"
-    # Include only the command kit. A development directory can also
-    # contain other drivers, temporary objects and unrelated build logs.
     stage.mkdir()
-    for name in ("rustv", "standalone.modules", "sdk.version"):
-        shutil.copy2(base / name, stage / name)
-    for archive in base.glob("librustv_*.rlib"):
-        shutil.copy2(archive, stage / archive.name)
-    for directory in ("packages", "stdlib-deps", "licenses"):
-        if (base / directory).is_dir():
-            shutil.copytree(base / directory, stage / directory, ignore=shutil.ignore_patterns(".*"))
+    if (base / "standalone.modules").is_file():
+        for name in ("rustv", "standalone.modules", "sdk.version"):
+            shutil.copy2(base / name, stage / name)
+        for archive in base.glob("librustv_*.rlib"):
+            shutil.copy2(archive, stage / archive.name)
+        for directory in ("packages", "stdlib-deps", "licenses"):
+            if (base / directory).is_dir():
+                shutil.copytree(base / directory, stage / directory, ignore=shutil.ignore_patterns(".*"))
+    else:
+        # A full clients SDK uses a host dependency index and a different driver.
+        subprocess.run([DRIVER, "run", "--sdk-only", ROOT / "tools/compute_clients.rv", "--",
+                        base, stage, "yes" if "vulkan" in providers else "no"], cwd=ROOT, check=True)
     (stage / "packages").mkdir(exist_ok=True)
     copy_project_notices(stage)
     artifacts = [Path("packages/libcompute.rlib")]
@@ -191,10 +194,11 @@ def main():
     if sys.platform != "linux":
         parser.error("the compute SDK currently targets Linux hosts")
     base = args.base.resolve()
-    required = ("rustv", "standalone.modules", "sdk.version", "librustv_std.rlib", "librustv_modules.rlib")
+    profile = "standalone.modules" if (base / "standalone.modules").is_file() else "sdk-deps.list"
+    required = ("rustv", profile, "sdk.version", "librustv_std.rlib", "librustv_modules.rlib")
     if (SDK.is_relative_to(base) or base.is_relative_to(SDK) or (base / "compute.json").exists() or
             any(not (base / name).is_file() for name in required) or not (base / "stdlib-deps").is_dir()):
-        parser.error("build a clean host command SDK first")
+        parser.error("build a clean command or service clients SDK first")
     if SDK.is_symlink() or (SDK.exists() and not (SDK / "compute.json").is_file()):
         parser.error(f"refusing to replace a directory not owned by this builder ({SDK})")
     # Publish a complete kit. Switching profiles must never leave an old

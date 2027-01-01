@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Add compute to an assembled Linux service clients kit. Keep the regular
+// host driver and the dependency index that selects the optional clients.
+use std fs;
+use std text;
+
+// The only inputs outside the two dependency directories are fixed below.
+// Do not copy a Cargo target, an undeclared package or a previous provider.
+fn client_files(text index) -> result<list<text>> {
+    let mut files = list<text>();
+    for entry in text.lines(index) {
+        let parts = text_split(entry,"/");
+        if list_len(parts)!=2 || !list_contains(["packages","stdlib-deps"],parts[0]) {
+            return err("unexpected service client dependency path");
+        }
+        let name = parts[1];
+        let library = text.starts_with(name,"lib") && text.ends_with(name,".rlib");
+        if (!library && entry!="packages/gitbox_storage.sha256" && entry!="packages/host-libraries.txt")
+            || text_contains(name,"\\") || text_contains(name,"\r") || entry=="packages/libcompute.rlib"
+            || entry=="stdlib-deps/libsdl3_sys.rlib" || list_contains(files,entry) {
+            return err("invalid or repeated service client dependency");
+        }
+        push(files,entry);
+    }
+    for client in ["directory_auth","jwt_hs256","mail_smtp","password_bcrypt","saml_sp"] {
+        if !list_contains(files,"packages/lib"+client+".rlib") {
+            return err("build a complete host kit with make sdk-service-clients");
+        }
+    }
+    ok(files)
+}
+
+// Include just the selected providers in the new manifest. The caller
+// installs their archives and appends their digests before publication.
+fn compute_index(mut list<text> files, bool vulkan) -> text {
+    push(files,"packages/libcompute.rlib");
+    if vulkan { push(files,"stdlib-deps/libsdl3_sys.rlib"); }
+    list_sort(files);
+    text_join(files,"\n")+"\n"
+}
+
+// Copy the manifest-selected archives with their original driver. The
+// ordinary service kit's rustv is a link to the rustv1 executable.
+fn stage_clients(path base, path stage, bool vulkan) -> result<unit> {
+    let index = fs.join(base,"sdk-deps.list");
+    if fs.link_kind(index)?!="file" { return err("expected a regular host SDK index"); }
+    let files = client_files(fs.read_text_bounded(index,65536)?)?;
+    for directory in ["packages","stdlib-deps"] {
+        if fs.link_kind(fs.join(base,directory))?!="directory" {
+            return err("expected a host library directory");
+        }
+        fs.create_dirs(fs.join(stage,directory))?;
+    }
+    for file in files {
+        fs.copy_file(fs.join(base,file),fs.join(stage,file),536870912)?;
+    }
+    for name in ["rustv1","rustv-import","rustv-native","cargo_build.py","native_pack.py",
+                 "native_pack.rv","native_libraries.py","native_test.rv","sdk.version",
+                 "librustv_std.rlib","librustv_modules.rlib","librustv_audio.rlib",
+                 "librustv_parquet.rlib","librustv_lantern.rlib","librustv_visual_check.rlib"] {
+        fs.copy_file(fs.join(base,name),fs.join(stage,name),536870912)?;
+    }
+    fs.copy_file(fs.join(stage,"rustv1"),fs.join(stage,"rustv"),536870912)?;
+    if !fs.create_text(fs.join(stage,"sdk-deps.list"),compute_index(files,vulkan))? {
+        return err("expected an empty host SDK staging directory");
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let options = args();
+    if list_len(options)!=3 { return err("expected clients SDK, staging directory and Vulkan selection"); }
+    let choice = path_text(options[2])?;
+    if choice!="yes" && choice!="no" { return err("expected yes or no for Vulkan"); }
+    stage_clients(options[0],options[1],choice=="yes")
+}

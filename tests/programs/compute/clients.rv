@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise one executable with a compute session and both host clients.
+// The short work factor is for this offline link check.
+use sdk compute;
+use sdk jwt_hs256;
+use sdk password_bcrypt;
+use std tensor;
+
+fn main() -> result<unit> {
+    let session = compute.open("cpu")?;
+    let x = tensor.create([1,1],[3f64])?;
+    let square = await_rust(compute.matmul_f32(session,x,x))?;
+    if tensor.data(square.value)!=[9f64] { return err("unexpected product"); }
+    let digest = password_bcrypt.hash("example",4)?;
+    if !password_bcrypt.verify("example",digest)? { return err("password check failed"); }
+    let key = "test-only-0123456789abcdef0123456789abcdef";
+    let payload = "{\"exp\":4102444800}";
+    if jwt_hs256.verify(jwt_hs256.sign(payload,key)?,key)?!=payload {
+        return err("unexpected token claims");
+    }
+    print("passed compute and service clients");
+    ok(())
+}
