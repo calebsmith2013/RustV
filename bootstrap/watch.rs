@@ -2,10 +2,10 @@
 //! Portable project watching. Re-resolve the graph only when a source,
 //! manifest, embedded file or set of sibling filenames changes.
 #[cfg(not(rv_scanner))]
-use super::assets;
+use super::{assets, launch::option};
 #[cfg(rv_scanner)]
 use super::scanner::{self, RvList};
-use super::{driver_path, launch::option, tokens, workspace, Result};
+use super::{driver_path, tokens, workspace, Result};
 use std::collections::{hash_map::DefaultHasher, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
@@ -182,12 +182,8 @@ impl Watch {
     }
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn interval(args: &mut Vec<OsString>) -> Result<Duration> {
-    #[cfg(rv_scanner)]
-    let ms = scanner::rv_watch_interval(
-        option(args, "--interval")?.map(|arg| arg.to_string_lossy().into_owned()),
-    )?;
-    #[cfg(not(rv_scanner))]
     let ms = if let Some(value) = option(args, "--interval")? {
         value
             .to_str()

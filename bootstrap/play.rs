@@ -2,11 +2,15 @@
 //! Serve one compiled page on loopback. No route maps URLs to user files.
 use super::{
     driver_path,
-    launch::{self, option, Work},
+    launch::{self, Work},
     sdk,
-    watch::{self, Watch},
+    watch::Watch,
     workspace, Result,
 };
+#[cfg(not(rv_scanner))]
+use super::{launch::option, watch};
+#[cfg(rv_scanner)]
+use super::scanner;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Read, Write};
@@ -36,23 +40,40 @@ struct Game {
 impl Game {
     fn build(&self, output: &Path) -> Result<()> {
         let mut cmd = Command::new(driver_path()?);
-        if self.native {
-            cmd.args(["build", "-O"]);
-        } else {
-            cmd.arg("web");
-            if !self.compiled {
-                cmd.arg("--playground");
-            }
-            if let Some(replay) = &self.replay {
-                cmd.arg("--replay").arg(replay);
-            }
-            if let Some(controls) = &self.controls {
-                cmd.arg("--controls").arg(controls);
-            }
+        #[cfg(rv_scanner)]
+        for part in scanner::rv_preview_command(
+            self.native, self.compiled, self.replay.is_some(), self.controls.is_some(), !self.args.is_empty(),
+        ).into_vec() {
+            use scanner::rv_PreviewPart as Part;
+            match part {
+                Part::v_Flag(flag) => cmd.arg(flag),
+                Part::v_Inputs => cmd.args(&self.inputs),
+                Part::v_Replay => cmd.arg(self.replay.as_ref().unwrap()),
+                Part::v_Controls => cmd.arg(self.controls.as_ref().unwrap()),
+                Part::v_Output => cmd.arg(output),
+                Part::v_Arguments => cmd.args(&self.args),
+            };
         }
-        cmd.args(&self.inputs).arg("-o").arg(output);
-        if !self.args.is_empty() {
-            cmd.arg("--").args(&self.args);
+        #[cfg(not(rv_scanner))]
+        {
+            if self.native {
+                cmd.args(["build", "-O"]);
+            } else {
+                cmd.arg("web");
+                if !self.compiled {
+                    cmd.arg("--playground");
+                }
+                if let Some(replay) = &self.replay {
+                    cmd.arg("--replay").arg(replay);
+                }
+                if let Some(controls) = &self.controls {
+                    cmd.arg("--controls").arg(controls);
+                }
+            }
+            cmd.args(&self.inputs).arg("-o").arg(output);
+            if !self.args.is_empty() {
+                cmd.arg("--").args(&self.args);
+            }
         }
         let result = cmd
             .output()
@@ -101,6 +122,38 @@ impl Game {
     }
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn run(args: Vec<OsString>, package: bool) -> Result<()> {
+    let usage = if package { PACKAGE } else { PLAY };
+    let words = args.iter().map(|s| s.to_string_lossy().into_owned()).collect();
+    let Some(plan) = scanner::rv_preview_plan(scanner::RvList::new(words), package, usage.into())? else {
+        println!("{usage}");
+        return Ok(());
+    };
+    let original = |i: u64| args[i as usize].clone();
+    let inputs: Vec<_> = plan.p_inputs.elements().map(original).collect();
+    let trailing = &args[plan.p_tail as usize..];
+    if !package && plan.p_native {
+        let mut run = vec!["run".into()];
+        run.extend(inputs);
+        run.push("--".into());
+        run.extend_from_slice(trailing);
+        return launch::run(run);
+    }
+    let game = Game {
+        inputs,
+        tests: plan.p_tests,
+        native: plan.p_native,
+        compiled: plan.p_compiled,
+        replay: plan.p_replay.map(|i| PathBuf::from(original(i))),
+        controls: plan.p_controls.map(original),
+        args: trailing.to_vec(),
+    };
+    start(game, package, plan.p_once, plan.p_no_open, plan.p_output.map(original),
+          plan.p_port as u16, Duration::from_millis(plan.p_interval))
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn run(mut args: Vec<OsString>, package: bool) -> Result<()> {
     let usage = if package { PACKAGE } else { PLAY };
     let trailing = if let Some(i) = args.iter().position(|s| s == "--") {
@@ -171,18 +224,23 @@ pub(super) fn run(mut args: Vec<OsString>, package: bool) -> Result<()> {
         controls,
         args: trailing,
     };
+    start(game, package, once, no_open, output, port, interval)
+}
+
+fn start(game: Game, package: bool, once: bool, no_open: bool, output: Option<OsString>,
+         port: u16, interval: Duration) -> Result<()> {
     if once {
         let output = game.destination(package, output)?;
-        if !native && output.extension() != Some(OsStr::new("html")) {
+        if !game.native && output.extension() != Some(OsStr::new("html")) {
             return Err("choose an .html output".into());
         }
         if output.symlink_metadata().is_ok_and(|info| !info.is_file()) {
             return Err(format!("expected a regular file: {}", output.display()));
         }
         game.build(&output)?;
-        let kind = if native {
+        let kind = if game.native {
             "native program"
-        } else if compiled {
+        } else if game.compiled {
             "compiled HTML"
         } else {
             "offline HTML with RustV source and embedded assets"

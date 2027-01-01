@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the original OS strings in the host, including paths, controls and
+// everything after --. Only the switch names and numbers need decoding.
+use std text as utf8;
+
+struct PreviewPlan(list<int> inputs, int tail, bool native, bool compiled, bool tests,
+                   bool once, bool no_open, option<int> output, int port, int interval,
+                   option<int> replay, option<int> controls);
+
+// Each switch consumes its first occurrence. Repeated flags are still
+// available to value options and otherwise fail as unexpected switches.
+fn preview_plan(list<text> words, bool package, text usage) -> result<option<PreviewPlan>> {
+    let count = list_len(words);
+    let mut tail = count;
+    let mut native = false;
+    let mut compiled = false;
+    let mut browser = false;
+    let mut tests = false;
+    let mut rest = list<int>();
+    let mut requested_once = false;
+    for i in 0..count {
+        let word = words[i];
+        if word=="--" { tail=i+1; break; }
+        if word=="--help" || word=="-h" { return ok(none()); }
+        if word=="--native" && !native { native=true; }
+        else if word=="--compiled" && !compiled { compiled=true; }
+        else if word=="--web" && !browser { browser=true; }
+        else if word=="--tests" && !tests { tests=true; }
+        else {
+            if word=="--once" { requested_once=true; }
+            push(rest,i);
+        }
+    }
+    if tests && (package || native || compiled || requested_once) {
+        return err("use rustv play --tests with a live playground preview");
+    }
+    if (native && (compiled || browser)) || (compiled && browser) { return err(usage); }
+    if native && !package {
+        for i in rest {
+            match words[i] {
+                "--no-open" | "--port" | "--once" | "--interval" | "-o" | "--controls" { return err(usage); }
+                _ { }
+            }
+        }
+        // Native play forwards run options such as --replay and --record.
+        return ok(some(PreviewPlan(rest,tail,true,false,false,false,false,none(),0,0,none(),none())));
+    }
+    let mut once = package;
+    let mut no_open = package;
+    let mut options = list<int>();
+    for i in rest {
+        if words[i]=="--once" && !once { once=true; }
+        else if words[i]=="--no-open" && !no_open { no_open=true; }
+        else { push(options,i); }
+    }
+    let mut output = none::<int>();
+    let mut port = 0;
+    let mut interval = 0;
+    if once {
+        let (remaining,path)=_launch_take(words,options,"-o")?;
+        output=path;
+        options=remaining;
+    } else {
+        let (values,address)=_launch_take(words,options,"--port")?;
+        if let some(i)=address {
+            let error="expected a port from 0 to 65535";
+            let some(value)=utf8.parse_u64(words[i]) else { return err(error); };
+            if value>65535 { return err(error); }
+            port=value;
+        }
+        let (remaining,delay)=_launch_take(words,values,"--interval")?;
+        interval=watch_interval(if let some(i)=delay { some(words[i]) } else { none() })?;
+        options=remaining;
+    }
+    let (values,replay)=_launch_take(words,options,"--replay")?;
+    let (inputs,controls)=_launch_take(words,values,"--controls")?;
+    if native && (is_some(replay) || is_some(controls) || tail<count) { return err(usage); }
+    for i in inputs {
+        if words[i]!="--locked" && text_byte_at(words[i],0)==45 { return err(usage); }
+    }
+    ok(some(PreviewPlan(inputs,tail,native,compiled,tests,once,no_open,output,port,interval,replay,controls)))
+}
+
+// Assemble the command without turning paths into flag strings. The
+// executable, project arguments and requested output stay host-owned.
+eq enum PreviewPart { Flag(text), Inputs, Replay, Controls, Output, Arguments }
+
+fn preview_command(bool native, bool compiled, bool replay, bool controls, bool arguments)
+        -> list<PreviewPart> {
+    let mut parts=list<PreviewPart>();
+    if native {
+        push(parts,PreviewPart::Flag("build"));
+        push(parts,PreviewPart::Flag("-O"));
+    } else {
+        push(parts,PreviewPart::Flag("web"));
+        if !compiled { push(parts,PreviewPart::Flag("--playground")); }
+        if replay {
+            push(parts,PreviewPart::Flag("--replay"));
+            push(parts,PreviewPart::Replay);
+        }
+        if controls {
+            push(parts,PreviewPart::Flag("--controls"));
+            push(parts,PreviewPart::Controls);
+        }
+    }
+    push(parts,PreviewPart::Inputs);
+    push(parts,PreviewPart::Flag("-o"));
+    push(parts,PreviewPart::Output);
+    if arguments {
+        push(parts,PreviewPart::Flag("--"));
+        push(parts,PreviewPart::Arguments);
+    }
+    parts
+}

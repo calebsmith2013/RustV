@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_play_selection() -> result<unit> {
+    trials(|n| {
+        let interval = 50 + n%59951;
+        let port = n%65536;
+        let words = ["--tests","--interval",int_text(interval),"pond","--no-open","--locked",
+                     "--port","+0"+int_text(port),"--replay","-r","--controls","jump","--","--help","--native"];
+        let some(plan) = preview_plan(words,false,"usage")? else { return err("live preview"); };
+        test.equal(plan.inputs,[3,5]);
+        test.equal((plan.tail,plan.port,plan.interval),(13,port,interval));
+        test.equal((plan.native,plan.compiled,plan.tests,plan.once,plan.no_open),(false,false,true,false,true));
+        test.equal((plan.output,plan.replay,plan.controls),(none::<int>(),some(9),some(11)));
+        let direct = ["--native","pond","--replay","a","--record","b","--","--port"];
+        let some(run) = preview_plan(direct,false,"usage")? else { return err("native play"); };
+        test.equal((run.native,run.inputs,run.tail,run.replay),(true,[1,2,3,4,5],7,none::<int>()));
+        let some(defaults) = preview_plan([],false,"usage")? else { return err("default preview"); };
+        test.equal((defaults.port,defaults.interval,defaults.no_open),(0,300,false));
+        let some(binary) = preview_plan(["--native","-o","-o","fish","--"],true,"usage")?
+            else { return err("native package"); };
+        test.equal((binary.inputs,binary.output,binary.native,binary.once,binary.no_open),([3],some(2),true,true,true));
+        for package in [true,false] {
+            let mut options=["--compiled","-o","fish.html","pond"];
+            if !package { push(options,"--once"); }
+            let some(offline) = preview_plan(options,package,"usage")? else { return err("once"); };
+            test.equal((offline.inputs,offline.output,offline.once,offline.no_open,offline.compiled),
+                       ([3],some(2),true,package,true));
+        }
+        ok(())
+    })
+}
+
+fn test_play_failures() -> result<unit> {
+    trials(|n| {
+        let mode=if n%2==0 { "--native" } else { "--compiled" };
+        for package in [true,false] {
+            test.expect(is_none(preview_plan([mode,"--web","-h"],package,"usage")?),"help");
+            for bad in [[mode,"--web"],["--native","--compiled"],["--web","--web"],["--unknown"],
+                        ["--tests",mode],["--tests","--once"],["--controls"],
+                        ["--replay","a","--replay","b"],["--once","--once"]] {
+                test.expect(is_err(preview_plan(bad,package,"usage")),"invalid options");
+            }
+        }
+        for bad in [["--tests"],["--native","--","q"],["--native","--controls","q"],
+                    ["--native","--replay","q"],["--no-open"],["--once"],["--port","40"],["-o"]] {
+            test.expect(is_err(preview_plan(bad,true,"usage")),"unexpected package options");
+        }
+        for bad in ["-1","",int_text(65536+n%1000),"18446744073709551616","0x1"," 1"] {
+            let err(message) = preview_plan(["--port",bad,"--interval","49"],false,"usage")
+                else { return err("invalid port"); };
+            test.equal(message,"expected a port from 0 to 65535");
+        }
+        for name in ["--no-open","--port","--once","--interval","-o","--controls"] {
+            test.expect(is_err(preview_plan(["--native",name],false,"usage")),"unexpected native option");
+        }
+        test.expect(is_err(preview_plan(["--interval","49"],false,"usage")),"short delay");
+        test.expect(is_err(preview_plan(["--port","1","--port","2"],false,"usage")),"duplicate port");
+        test.expect(is_err(preview_plan(["-o","a"],false,"usage")),"output needs --once");
+        ok(())
+    })
+}
+
+fn test_play_build() -> result<unit> {
+    trials(|n| {
+        let compiled=n&1!=0;
+        let replay=n&2!=0;
+        let controls=n&4!=0;
+        let tail=n&8!=0;
+        let mut web=[PreviewPart::Flag("web")];
+        if !compiled { push(web,PreviewPart::Flag("--playground")); }
+        if replay { list_extend(web,[PreviewPart::Flag("--replay"),PreviewPart::Replay]); }
+        if controls { list_extend(web,[PreviewPart::Flag("--controls"),PreviewPart::Controls]); }
+        let output=[PreviewPart::Inputs,PreviewPart::Flag("-o"),PreviewPart::Output];
+        list_extend(web,output);
+        if tail { list_extend(web,[PreviewPart::Flag("--"),PreviewPart::Arguments]); }
+        test.equal(preview_command(false,compiled,replay,controls,tail),web);
+        let mut native=[PreviewPart::Flag("build"),PreviewPart::Flag("-O")];
+        list_extend(native,output);
+        test.equal(preview_command(true,false,false,false,false),native);
+        ok(())
+    })
+}
