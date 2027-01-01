@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std compression;
+use std encoding;
+use std hdf5 as h;
+use std math;
+use std test;
+
+// h5py 3.14 with libver="earliest". The group uses a variable-length
+// UTF-8 name, and the signal has a fixed-length ASCII unit. Gzip keeps
+// the many empty pages of the independent file out of the source.
+fn measurements() -> result<bytes> {
+    compression.gunzip(encoding.decode64(text_join([
+        "H4sIAAAAAAAC/+2ZO08CQRDHZ+84uSDG85HwsPBMLCgtSCzBCEphxKghlhAgQgJHwiOx0xI7Cz+ApR/D0spYWvJN",
+        "kLudXe9OHpHYEObXDLM7O3s3978lDI+5zMlaKB4CG12HABjgZojsm15fzBfRMrR9tK+KGFeduSiOG5i/H+T+BY5f",
+        "X2azdvTQh9hnoHGrA7GM5LJHjlRu0Bd6ele8ce2e5dhyq2d1q22py/Sc+07SbyLo1f8s/Rox0i/p97d++5o3rlO/",
+        "tUoNgEq10S25ztV59Xt1ns8wUOSpXtuZHi/0aarecz2Hfk1bzue3gRX01yGMT4aBBtuj6lmlZtX2Y4w5KwxZQ91T",
+        "z6Cr2MyV3//9GYYDmT88WlBuVZz8xmhtgD8pT97DP97X6XH+jAFeqP/67HOt2umaH88y/mud3mWCIAiCIAiCIAiC",
+        "WDQYrPDf/Ez4CW4VPiDaq5OsClHev9jblf2IiA6Re5zXQHfmFYUn1LHzpTJsXPj+bwiL/Z2VOvSsetf2txjfU/Qn",
+        "mgWxIvev9fD3y27i0+NlPzdKWvLqSvPpiheIMTZdR2YKa5qG5Cokh+osHRljdfTTSVuMejAZJ+phOJ/tu3L3+SbX",
+        "wcQ6BHw7P5EYCYIYS+oF4M0+bYsAD3L0M8XtIHVXSG5+AwdQl3wkIAAA"
+    ],""))?,8228)
+}
+
+fn replaced(bytes file, int at, bytes replacement) -> bytes {
+    bytes.join([file[..at],replacement,file[at+bytes.len(replacement)..]],b"")
+}
+
+fn test_hdf5_numeric() -> result<unit> {
+    let data = measurements()?;
+    let file = h.parse(data)?;
+    let entries = h.entries(file);
+    test.equal([for e in entries { e.name }],["/counter","/run/delta","/run/signal"]);
+    let counter = option_ok_or(h.stat(file,"/counter"),"missing count")?;
+    test.equal((counter.dtype,counter.shape,counter.little_endian),("U32",[1],true));
+    test.equal(h.raw(file,counter.name)?,hex"78563412");
+    test.equal(h.stat(file,"/run"),none());
+    test.equal(h.stat(file,"counter"),none());
+    let signal = entries[2];
+    test.equal((signal.dtype,signal.shape,signal.little_endian),("F32",[2,2],false));
+    test.equal((signal.offset,signal.size),(8192,16));
+    test.equal(h.raw(file,signal.name)?,hex"3fa00000c00000004060000080000000");
+    let words = h.read_f32(file,signal.name)?;
+    test.equal(words,[1.25,-2.0,3.5,0.0]);
+    test.equal(math.bits(words[3]),0x80000000);
+    test.equal(h.read_f64(file,"/run/delta")?,[0.25f64,0.5f64]);
+    test.expect(is_err(h.read_f32(file,"/counter")),"wrong storage type");
+    test.expect(is_err(h.read_f64(file,signal.name)),"wrong precision");
+    test.expect(is_err(h.raw(file,"/missing")),"missing data");
+    trials(|n| {
+        let pattern = n%0x7f800000;
+        let big = encoding.uint_be(pattern,4)?;
+        let copy = h.parse(replaced(data,signal.offset,big))?;
+        test.equal(math.bits(h.read_f32(copy,signal.name)?[0]),pattern);
+        test.equal(math.bits(h.read_f32(file,signal.name)?[0]),0x3fa00000);
+        ok(())
+    })
+}
+
+fn test_hdf5_attributes() -> result<unit> {
+    let data = measurements()?;
+    let file = h.parse(data)?;
+    test.equal(h.string_attribute(file,"/run","name")?,some("Test Δ"));
+    test.equal(h.string_attribute(file,"/run/signal","unit")?,some("mV"));
+    // Change the fixed unit to a six-byte UTF-8 string. The three
+    // legal padding modes share the same high character-set nibble.
+    for (flags,value) in [(16,hex"cebc56007879"),(17,hex"cebc56000000"),(18,hex"cebc56202020")] {
+        let kind = replaced(data,6313,hex"11000006000000");
+        let field = replaced(replaced(kind,6313,encoding.uint_le(flags,1)?),6328,value);
+        test.equal(h.string_attribute(h.parse(field)?,"/run/signal","unit")?,some("μV"));
+    }
+    for flags in [3,19,32,255] {
+        let invalid = replaced(data,6313,encoding.uint_le(flags,1)?);
+        test.expect(is_err(h.string_attribute(h.parse(invalid)?,"/run/signal","unit")),"invalid fixed string");
+    }
+    test.equal(h.string_attribute(file,"/run","absent")?,none());
+    test.expect(is_err(h.string_attribute(file,"/absent","name")),"missing object");
+    test.expect(is_err(h.string_attribute(file,"/","code")),"numeric attribute");
+    // Addresses, collection sizes and object lengths are checked before
+    // use. An unread attribute need not be materialized to open a file.
+    for offset in [1912,1916,1924,2048,2063,2064,2072,2080] {
+        let damaged = h.parse(replaced(data,offset,hex"ff"))?;
+        test.expect(is_err(h.string_attribute(damaged,"/run","name")),f"corrupt string data at {offset}");
+    }
+    ok(())
+}
+
+fn test_hdf5_bounds() -> result<unit> {
+    let data = measurements()?;
+    for cut in [0,8,95,96,135,712,6144,8208,8227] {
+        test.expect(is_err(h.parse(data[..cut])),"truncated file");
+    }
+    for pos in [0,8,13,14,24,40,64,72,96,98,100,104,114,120,128,136,141,142,168,680,695,711,
+                1504,1508,1510,1512,1520,1528,1552,1560,6144,6168,6169,6170,6176,6216,6220,6230,6264,6265,6274] {
+        test.expect(is_err(h.parse(replaced(data,pos,hex"ff"))),f"malformed header at {pos}");
+    }
+    // Root cycle, shared storage, external file list and chunked layout.
+    test.expect(is_err(h.parse(replaced(data,1560,encoding.u64_le(96)))),"root cycle");
+    test.expect(is_err(h.parse(replaced(data,6266,encoding.u64_le(8208)))),"overlap");
+    test.expect(is_err(h.parse(replaced(data,6240,hex"0700"))),"external file");
+    test.expect(is_err(h.parse(replaced(data,6265,hex"02"))),"chunked dataset");
+    trials(|n| {
+        let at = [64,120,128,168,688,704,1512,1520,1552,1560,6176,6266,6274][n%13];
+        let changed = replaced(data,at,encoding.u64_le(n | 0x8000000000000000));
+        test.expect(is_err(h.parse(changed)),"oversized address or length");
+        ok(())
+    })
+}

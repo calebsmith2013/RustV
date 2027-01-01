@@ -48,7 +48,7 @@ def generate(api, worker):
     sync = (ROOT / "bootstrap/synchronous.rs").read_text()
     known = set(modules())
 
-    def standard(source, start, end, pattern=r'"([a-z_]+)"'):
+    def standard(source, start, end, pattern=r'"([a-z_][a-z0-9_]*)"'):
         names = set(re.findall(pattern, source.split(start, 1)[1].split(end, 1)[0]))
         if not names or not names <= known:
             raise ValueError(f"check the SDK module list at {start}")
@@ -60,7 +60,7 @@ def generate(api, worker):
     embedded = standard(sync, "fn supports(name:", "\n        }")
     # Bare entries request generated type aliases. Entries with an
     # explicit adapter use the same synchronous import route.
-    embedded |= standard(sync, "embedded_modules! {", "\n}", r'(?m)^[ \t]*"([a-z_]+)"(?=[ \t]*(?:,|=>|$))')
+    embedded |= standard(sync, "embedded_modules! {", "\n}", r'(?m)^[ \t]*"([a-z_][a-z0-9_]*)"(?=[ \t]*(?:,|=>|$))')
     available = set(worker["calls"])
     available.update(i["name"] for i in api if i["module"] == "core" and i["name"] not in worker["nativeCore"])
     browser = {call.split(".")[0] for call in available if "." in call}

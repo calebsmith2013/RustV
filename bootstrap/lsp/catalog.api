@@ -1323,6 +1323,13 @@ args	hash.pool	threads
 args	hash.read	state	stream
 args	hash.update	state	bytes
 args	hash_code	value
+args	hdf5.entries	file
+args	hdf5.parse	data
+args	hdf5.raw	file	name
+args	hdf5.read_f32	file	name
+args	hdf5.read_f64	file	name
+args	hdf5.stat	file	name
+args	hdf5.string_attribute	file	owner	key
 args	history.Timeline	past	current	future	limit
 args	history.can_redo	line
 args	history.can_undo	line

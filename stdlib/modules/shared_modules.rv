@@ -47,6 +47,7 @@ shared_module!(fuzzy);
 shared_module!(geo);
 shared_module!(graph);
 shared_module!(grid);
+shared_module!(hdf5);
 shared_module!(history);
 shared_module!(html);
 shared_module!(http_stream);

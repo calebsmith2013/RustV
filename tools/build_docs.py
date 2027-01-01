@@ -512,6 +512,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "transformer": [core_source(part).read_text() for part in ("transformer", "transformer_lora", "transformer_batch")],
                  "grid": [(ROOT / "core/grid/grid.rv").read_text()],
                  "collections": [collections],
+                 "hdf5": [(ROOT / "core/hdf5/hdf5.rv").read_text()],
                  "history": [(ROOT / "core/history/history.rv").read_text()],
                  "music": [(ROOT / "core/music/music.rv").read_text(), (ROOT / "core/music/notes.rv").read_text()],
                  "option": [(ROOT / "core/option/option.rv").read_text()],

@@ -175,6 +175,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("graph", StandardLibrary::Modules),
     ("grid", StandardLibrary::Modules),
     ("hash", StandardLibrary::Modules),
+    ("hdf5", StandardLibrary::Modules),
     ("history", StandardLibrary::Modules),
     ("html", StandardLibrary::Modules),
     ("http", StandardLibrary::Modules),

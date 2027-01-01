@@ -1323,6 +1323,13 @@ call	hash.pool	FP---	-
 call	hash.read	FP---	-
 call	hash.update	FP-WB	-
 call	hash_code	FPSW-	-
+call	hdf5.entries	FPSWB	-
+call	hdf5.parse	FPSWB	-
+call	hdf5.raw	FPSWB	-
+call	hdf5.read_f32	FPSWB	-
+call	hdf5.read_f64	FPSWB	-
+call	hdf5.stat	FPSWB	-
+call	hdf5.string_attribute	FPSWB	-
 call	history.Timeline	FPSWB	-
 call	history.can_redo	FPSWB	-
 call	history.can_undo	FPSWB	-
@@ -4557,6 +4564,7 @@ std	glob	FP---	-
 std	graph	FPSW-	-
 std	grid	FPSWB	-
 std	hash	FP-WB	-
+std	hdf5	FPSWB	-
 std	history	FPSWB	-
 std	html	FPSWB	-
 std	http	FP---	http

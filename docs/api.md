@@ -149,6 +149,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`fuzzy` · Measure text similarity and rank fuzzy matches](api/fuzzy.md)
 - [`gzip` · Compress and expand gzip data](api/gzip.md)
 - [`hash` · Compute BLAKE3 hashes and file checksums](api/hash.md)
+- [`hdf5` · Read numeric HDF5 datasets](api/hdf5.md)
 - [`html` · Compose HTML pages and forms](api/html.md)
 - [`humanize` · Format sizes, durations and counts for people](api/humanize.md)
 - [`ids` · Work with sortable and short identifiers](api/ids.md)

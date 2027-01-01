@@ -9,6 +9,12 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api`, `bootstrap/library_types.api` and `bootstrap/lsp/catalog.api` with the source. All four use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI calls. Public SDK package signatures live alongside the standard signatures under `sdk/`. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all four tables and `python3 tests/compiler/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/browser/docs_api.cjs` and `python3 tests/sdk/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Classic HDF5
+
+[The numeric HDF5 reader](../core/hdf5/hdf5.rv) is a shared RustV module. The file directory uses version 1 object messages, group B-trees and local name heaps. Keep addresses local to one byte buffer and enforce the per-file metadata budget before processing a chunk. Dataset views use validated offsets. Scalar text attributes can also refer to a global heap collection, so validate those references on lookup. No native HDF5 library or plug-ins are needed.
+
+The [contracts](../tests/contracts/stdlib/hdf5.rv) use an independent h5py file with both float widths, both byte orders, a fixed string, a variable UTF-8 string and an integer. Run `python3 tools/contracts.py stdlib.hdf5 --stage 2 --cases 256 --sdk-coverage`. Keep digits after the first character in the module-name patterns used for standard signatures, documentation and the target matrix.
+
 ## Portable modules added for 0.1.0
 
 The 16 modules from PR #63 live in `core/<name>/<name>.rv` and share

@@ -61,6 +61,7 @@ Find a module by task. Each guide contains examples and a reference for its publ
 | [`fuzzy`](fuzzy.md) | Measure text similarity and rank fuzzy matches | [core/fuzzy](../../core/fuzzy/README.md) |
 | [`gzip`](gzip.md) | Compress and expand gzip data | [stdlib/packages/gzip](../../stdlib/packages/gzip/README.md) |
 | [`hash`](hash.md) | Compute BLAKE3 hashes and file checksums | [core/hash](../../core/hash/README.md) |
+| [`hdf5`](hdf5.md) | Read numeric HDF5 datasets | [core/hdf5](../../core/hdf5/README.md) |
 | [`html`](html.md) | Compose HTML pages and forms | [core/html](../../core/html/README.md) |
 | [`humanize`](humanize.md) | Format sizes, durations and counts for people | [core/humanize](../../core/humanize/README.md) |
 | [`ids`](ids.md) | Work with sortable and short identifiers | [core/ids](../../core/ids/README.md) |

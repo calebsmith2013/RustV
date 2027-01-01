@@ -225,6 +225,8 @@ grid	Grid	T	eq
 grid	Routes	-	eq
 hash	Blake3	-
 hash	Pool	-
+hdf5	Archive	-	eq
+hdf5	Entry	-	eq
 history	Timeline	T	eq
 host_metrics	Load	-
 host_metrics	Memory	-
