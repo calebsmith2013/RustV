@@ -94,7 +94,11 @@ the operation. Do not pass its session between threads.
   verify on its own and agree with the original identity, any known status
   and update sequence number. Recovered entries may follow other results.
   Match by GUID. A malformed status field disqualifies the row from a
-  retry, even when the other status field is missing. Call
+  retry, even when the other status field is missing. A principal that
+  cannot be decoded as a single text value prevents a retry. If it is
+  unreadable only on the second reply, the account stays unverified with
+  `StatusCheck::Invalid`. An absent optional principal can match an absent
+  principal. Call
   `directory.status_recheck(id)` immediately after a successful review for
   the optional `StatusCheck` of that GUID. `Verified` is the only successful
   recovery. `Missing`, `Invalid`, `Denied`, `Unavailable`, `Changed` and
