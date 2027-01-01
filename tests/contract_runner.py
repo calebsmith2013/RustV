@@ -2575,6 +2575,10 @@ fn test_fixed() -> bool { "trials(" != "" }
     assert kernels["native.png_encode"] and kernels["native.photo_decode"]
     assert not kernels["native.deflate"] and not kernels["native.inflate"]
     assert contract_kernels.origins(frozen)["kernel.native.deflate"] == "core/compression/deflate.rv/deflate"
+    assert kernels["deflate"] and kernels["inflate"]
+    origins = contract_kernels.origins(frozen)
+    for name in ("deflate", "inflate", "_symbol", "_stored"):
+        assert origins["kernel." + name] == origins["kernel.native." + name]
     assert contract_coverage.lantern_functions(frozen) == contract_coverage.lantern_functions(ROOT)
     # Detect new files outside the build lists. A shared definition has
     # two independent entry probes but contributes just one source body.
@@ -2981,10 +2985,11 @@ impl<T: Writer> Writer for Buffer<T> {
         archive_helpers | board_helpers | recipe | git_helpers | lc_helpers | cursor_helpers | pki_helpers | integer_helpers |
         match_helpers | buffer_helpers | entry_helpers | identifier_helpers | macro_helpers | pin_helpers | record_helpers | traits | shared | material | certs | wire | flow)
     actual = set().union(*(row["hits"] for row in adapters["suites"][0]["results"].values()))
-    # The standalone decoder shares two helpers with the SDK. The
+    # The standalone UTF-8 codec shares three helpers with the SDK. The
     # target-only measurement lacks native probes for these helpers.
     standalone = set(adapters["library"]["source_only"])
-    shared = {"core/bytes/utf8_decode.rv/_utf8_read", "core/bytes/utf8_text.rv/_utf8_text"}
+    shared = {"core/bytes/utf8_decode.rv/_utf8_read", "core/bytes/utf8_text.rv/_utf8_text",
+              "core/bytes/utf8_text.rv/_utf8_fill"}
     assert actual == standalone | shared
     assert adapters["sources"]["executed"] == len(standalone)
     direct.origins.update({name: name for name in shared})
@@ -3100,8 +3105,17 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
     paths = kernel["coverage"]
     assert paths["lines"] >= paths["hit"] == paths["trial_lines"] > 0
     assert paths["branches"] >= paths["taken"] == paths["trial_taken"]
-    assert len(paths["functions"]) == kernel["public"] + kernel["helpers"]
-    assert set(paths["missed"]) == set(kernel["missing"] + kernel["untouched"])
+    # The two entry probes for each shared DEFLATE helper refer to
+    # one body. Only contains_range ran, so every alias is unvisited.
+    origins = contract_kernels.origins(frozen)
+    assert len(origins) == kernel["public"] + kernel["helpers"]
+    aliases = {key for key, body in origins.items() if key.startswith("kernel.native.")
+               and origins.get(key.replace("native.", "", 1)) == body}
+    assert {"kernel.native.deflate", "kernel.native.inflate"} <= aliases
+    assert len(paths["functions"]) == len(set(origins.values())) == len(origins) - len(aliases)
+    keys = {key for key in origins if key in aliases or "kernel.native." + key[7:] in aliases}
+    merged = {origins[key] if key in keys else key for key in kernel["missing"] + kernel["untouched"]}
+    assert set(paths["missed"]) == merged
     reached, = [item for item in paths["functions"] if item["hit"]]
     assert reached["name"] == "kernel.native.contains_range" and reached["source"].startswith("core/")
     assert any(item["source"].startswith("stdlib/sdl/src/") for item in paths["functions"])

@@ -35,7 +35,7 @@ def sources(root):
     codecs = (name for group in contract_coverage.CODEC_MODULES.values() for name in group)
     extra = ("mesh", "ink", "stamp", "sound", "notes", "light_pass", "checksum", *codecs)
     return [*sorted((root / "stdlib/sdl/src").glob("*.rv")),
-            *(core_source(name, root) for name in extra)]
+            *(core_source(name, root) for name in dict.fromkeys(extra))]
 
 
 def native_sources(root):
@@ -54,10 +54,13 @@ def source_prefixes(root):
 
 def origins(root):
     paths = {}
-    for path, prefix in source_prefixes(root).items():
-        relative = path.relative_to(root).as_posix()
-        for name in contract_coverage.definitions(path):
-            paths[prefix + name] = f"{relative}/{name}"
+    # The stream codec and the native image helpers both compile
+    # DEFLATE. Attribute both spellings to the same source body.
+    for group, prefix in ((sources(root), "kernel."), (native_sources(root), "kernel.native.")):
+        for path in group:
+            relative = path.relative_to(root).as_posix()
+            for name in contract_coverage.definitions(path):
+                paths[prefix + name] = f"{relative}/{name}"
     return paths
 
 

@@ -129,8 +129,9 @@ fn _dynamic(native.View src, mut int pos, native.Buffer sizes,
     while index < n + m {
         if pos >= end { return err(1); }
         let pair = _symbol(native.view(literal), _peek(src, pos));
-        if pair == 0 { return err(4); }
+        if pair == 0 { return err(if end - pos < 7 { 1 } else { 4 }); }
         pos += pair & 15;
+        if pos > end { return err(1); }
         let symbol = pair >> 4;
         let mut count = 1;
         if symbol <= 15 {
@@ -208,8 +209,26 @@ fn _inflate_failure(int status, int reason) -> _InflateStep {
     _InflateStep(status, 0, 0, reason)
 }
 
+// A block reader and a streaming reader interpret the same extra bits.
+// Return the decoded value and the number of bits used after the symbol.
+fn _read_length(int symbol, int bits) -> (int,int) {
+    if symbol == 285 { return (258, 0); }
+    if symbol < 265 { return (symbol - 254, 0); }
+    let width = (symbol - 261) >> 2;
+    let base = (4 + ((symbol - 257) & 3)) << width;
+    return (3 + base + (bits & ((1 << width) - 1)), width);
+}
+
+// The first four distance codes have no extra bits.
+fn _read_distance(int code, int bits) -> (int,int) {
+    if code < 4 { return (code + 1, 0); }
+    let width = (code >> 1) - 1;
+    let base = (2 + (code & 1)) << width;
+    return (1 + base + (bits & ((1 << width) - 1)), width);
+}
+
 // Decode literals, length and distance pairs and the end marker of a Huffman-coded block.
-fn _coded(native.View src, mut int pos, int origin, mut int written, int limit, int window,
+fn _inflate_codes(native.View src, mut int pos, int origin, mut int written, int limit, int window,
           native.Buffer output, native.View literal, native.View distance, bool prefix) -> _InflateStep {
     let end = 8 * native.length(src);
     let capacity = native.capacity(output);
@@ -229,28 +248,18 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit, 
         if symbol == 256 { return _InflateStep(0, pos, written, 0); }
         if symbol > 285 { return _inflate_failure(1,12); }
 
-        let mut length = symbol - 254;
-        if symbol == 285 {
-            length = 258;
-        } else if symbol >= 265 {
-            let width = (symbol - 261) >> 2;
-            let base = (4 + ((symbol - 257) & 3)) << width;
-            length = 3 + base + (_peek(src, pos) & ((1 << width) - 1));
-            pos += width;
-        }
+        let run = _read_length(symbol, _peek(src, pos));
+        let length = run.0;
+        pos += run.1;
         if pos >= end { return _inflate_failure(5,1); }
         let back = _symbol(distance, _peek(src, pos));
         if back == 0 { return _inflate_failure(1,if end-pos<15 { 1 } else { 4 }); }
         pos += back & 15;
         let code = back >> 4;
         if code > 29 { return _inflate_failure(1,if pos>end { 1 } else { 10 }); }
-        let mut age = code + 1;
-        if code >= 4 {
-            let width = (code >> 1) - 1;
-            let base = (2 + (code & 1)) << width;
-            age = 1 + base + (_peek(src, pos) & ((1 << width) - 1));
-            pos += width;
-        }
+        let offset = _read_distance(code, _peek(src, pos));
+        let age = offset.0;
+        pos += offset.1;
         if pos > end { return _inflate_failure(5,1); }
         if age > window || age > written - origin { return _inflate_failure(1,11); }
         if prefix && length>=limit-written {
@@ -355,7 +364,7 @@ fn _inflate_blocks(native.View src, int start, int origin, int limit, int window
                 _fixed_trees(sizes, literal, distance);
                 fixed = true;
             }
-            let decoded = _coded(src, pos, origin, written, limit, window, output,
+            let decoded = _inflate_codes(src, pos, origin, written, limit, window, output,
                                  native.view(literal), native.view(distance), prefix);
             if decoded.status != 0 || (prefix && decoded.written==limit) { return decoded; }
             pos = decoded.end;

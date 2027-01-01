@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// A short prefix may stop mid-match. The full reader also checks the
+// end offset, so an adjacent Git object must remain untouched.
+export fn test_kernel_git_zlib_blocks(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = native.length(data);
+    let level = n % 10;
+    let split = _draw(n, 11) % (size + 1);
+    let first = native.slice(data, 0, split);
+    let tail = native.slice(data, split, size - split);
+    if crc32_append(crc32(first), tail) != crc32(data) ||
+       adler32_append(adler32(first), tail) != adler32(data) {
+        return violation(report, b"split checksums");
+    }
+    let bound = deflate_bound(size);
+    let table = native.region(arena, 0, deflate_workspace(size, level));
+    let packed = native.region(arena, 4096, bound + 2);
+    native.copy(packed, 0, hex"7801", 0, 2);
+    let length = deflate(data, level, native.region(packed, 2, bound), table);
+    if length == 0 || length > bound { return violation(report, b"deflate bound"); }
+    let state = native.region(arena, 8192, inflate_workspace());
+    let view = native.view(packed);
+    let plain = native.region(arena, 16384, size);
+    let raw = inflate(view, 2, 0, size, plain, state);
+    if raw.status != 0 || raw.written != size || raw.end != length + 2 ||
+       !native.equal(native.view(plain), data) { return violation(report, b"raw block"); }
+    let part = native.region(plain, 0, split);
+    if inflate_prefix(view, 2, part, state) != split ||
+       !native.equal(native.view(part), first) { return violation(report, b"bounded prefix"); }
+    let framed = inflate_zlib_payload(view, size, plain, state);
+    if framed.status != 0 || framed.end != length + 2 || framed.written != size {
+        return violation(report, b"framed payload");
+    }
+    return 0;
+}
+
+// Make each successful partial flush visible to a decoder that has no
+// knowledge of future input. The final packet must end exactly once.
+export fn test_kernel_git_zlib_packets(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let enc = native.region(arena, 0, zlib_write_workspace());
+    let dec = native.region(arena, 200000, zlib_read_workspace());
+    native.fill_u8(enc, 0, native.capacity(enc), 0);
+    native.fill_u8(dec, 0, native.capacity(dec), 0);
+    let blank = native.region(work, 0, 0);
+    let size = native.length(data);
+    let level = n % 10;
+    if zlib_write(data, work, blank, level, 2).status != 2 ||
+       zlib_read(data, work, blank).status != 2 ||
+       zlib_write(data, blank, enc, level, 0).used != 0 {
+        return violation(report, b"stream capacity");
+    }
+    for flush in 1..3 {
+        let room = 1 + _draw(n, 13) % 31;
+        let mut used = 0;
+        let mut end = 0;
+        loop {
+            let step = zlib_write(native.slice(data, used, size - used),
+                                  native.region(work, end, room), enc, level, flush);
+            if step.status == 2 || step.written > room || step.used > size - used {
+                return violation(report, b"encode step");
+            }
+            used += step.used;
+            end += step.written;
+            if step.status == 1 || step.written < room {
+                if used != size || step.status != flush - 1 { return violation(report, b"flush"); }
+                break;
+            }
+            if end > 1024 { return violation(report, b"packet bound"); }
+        }
+        let mut at = 0;
+        let mut written = 0;
+        let plain = native.region(arena, 240000, size);
+        loop {
+            let input = native.slice(native.view(work), at, end - at);
+            let step = zlib_read(input, native.region(plain, written, size - written), dec);
+            at += step.used;
+            written += step.written;
+            if at == end && written == size && step.status == flush - 1 { break; }
+            if step.status != 0 || step.used + step.written == 0 || at > end || written > size {
+                return violation(report, b"packet boundary");
+            }
+        }
+        if !native.equal(data, native.view(plain)) { return violation(report, b"packet content"); }
+    }
+    return 0;
+}
+
+// Generated once with an independent encoder from 1,234 copies of abcde.
+// Vary both refill sizes so a match may span many history ring updates.
+export fn test_kernel_git_zlib_dynamic(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let wire = hex"789cedc4470100000804a0ace7e85fc120c28354cf469224499224499224fde800f9075296aabb";
+    let dec = native.region(arena, 0, zlib_read_workspace());
+    let plain = native.region(arena, 40000, 6170);
+    let step = 1 + n % 41;
+    let room = 16 + _draw(n, 33) % 317;
+    let mut at = 0;
+    let mut out = 0;
+    native.fill_u8(dec, 0, native.capacity(dec), 0);
+    loop {
+        let take = if step > 39 - at { 39 - at } else { step };
+        let cap = if room > 6170 - out { 6170 - out } else { room };
+        let r = zlib_read(native.slice(wire, at, take), native.region(plain, out, cap), dec);
+        if r.used > take || r.written > cap || r.status == 2 || r.used + r.written == 0 {
+            return violation(report, b"split tree or match");
+        }
+        at += r.used;
+        out += r.written;
+        if r.status == 1 { break; }
+    }
+    if at != 37 || out != 6170 || native.u8(native.view(arena), 39999) != 0xa5 ||
+       native.u8(native.view(arena), 46170) != 0xa5 {
+        return violation(report, b"trailing stream");
+    }
+    for i in 0..6170 {
+        if native.u8(native.view(plain), i) != 97 + i % 5 { return violation(report, b"overlap"); }
+    }
+    native.fill_u8(dec, 0, native.capacity(dec), 0);
+    native.copy(work, 0, wire, 0, 37);
+    let bad = if (n & 1) == 0 { 1 } else { 36 };
+    native.put_u8(work, bad, native.u8(wire, bad) ^ 1);
+    if zlib_read(native.slice(native.view(work), 0, 37), plain, dec).status != 2 ||
+       zlib_read(wire, plain, dec).status != 2 { return violation(report, b"damaged zlib"); }
+    return 0;
+}

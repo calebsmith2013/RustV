@@ -76,7 +76,7 @@ fn _reverse_code(mut int code, int width) -> int {
 }
 
 // Emit the fixed Huffman code for a literal byte.
-fn _literal(native.Buffer output, int pos, int value) -> int {
+fn _fixed_literal(native.Buffer output, int pos, int value) -> int {
     if value < 144 { return _bits(output, pos, _reverse_code(value + 48, 8), 8); }
     return _bits(output, pos, _reverse_code(value + 256, 9), 9);
 }
@@ -163,13 +163,14 @@ fn _longest(native.View data, int at, native.View table, int buckets,
 }
 
 // Encode a fixed-tree block, abandoning the attempt at the stored representation's size bound.
-fn _fixed(native.View data, native.Buffer output, native.Buffer table, int level, int bound) -> int {
+fn _fixed(native.View data, native.Buffer output, native.Buffer table, int level, int bound,
+          bool last) -> int {
     let size = native.length(data);
     let buckets = _buckets(size);
     let attempts = 1 << (level - 1);
     native.fill_u8(table, 0, native.capacity(table), 0);
     let mut at = 0;
-    let mut pos = _bits(output, 0, 3, 3);
+    let mut pos = _bits(output, 0, if last { 3 } else { 2 }, 3);
     while at < size {
         if pos / 8 >= bound { return bound; }
         if size - at >= 3 {
@@ -191,10 +192,17 @@ fn _fixed(native.View data, native.Buffer output, native.Buffer table, int level
                 }
             }
         }
-        pos = _literal(output, pos, native.u8(data, at));
+        pos = _fixed_literal(output, pos, native.u8(data, at));
         at += 1;
     }
-    return (_bits(output, pos, 0, 7) + 7) / 8;
+    pos = _bits(output, pos, 0, 7);
+    if last { return (pos + 7) / 8; }
+    // Terminate a non-final group with an empty stored block. This
+    // leaves both the receiver and the next encoder on a byte boundary.
+    let tail = (_bits(output, pos, 0, 3) + 7) / 8;
+    _little16(output, tail, 0);
+    _little16(output, tail + 2, 65535);
+    return tail + 4;
 }
 
 // Validate level and buffer capacities, then choose fixed coding only when it beats stored
@@ -205,7 +213,7 @@ export fn deflate(native.View data, int level, native.Buffer output, native.Buff
     if level > 9 || native.capacity(output) < bound ||
        native.capacity(table) < deflate_workspace(size, level) { return 0; }
     if level != 0 {
-        let written = _fixed(data, output, table, level, bound);
+        let written = _fixed(data, output, table, level, bound, true);
         if written < bound { return written; }
     }
     return _stored(data, output);

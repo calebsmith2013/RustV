@@ -152,6 +152,19 @@ Do not reserve or move the allocation between initializing the spare
 bytes and committing that prefix. Test both Tokio's `ReadBuf` and the
 `combine` reader when changing the interface.
 
+## Streaming zlib
+
+`core/compression/zlib_read.rv` and `zlib_write.rv` use the same RFC 1951
+tables and block writers as gzip, ZIP and the image readers. Generate
+`build/git_zlib.rs` with the slice ABI. Supply a separate zeroed workspace
+per direction and retain it until reset. A read reports bytes consumed
+through the Adler-32 trailer so the next pack entry stays in the caller.
+Writes accept 0 for more input, 1 for a packet boundary and 2 for the
+final block. Drain the pending bytes before reusing the state.
+Run `python3 tools/contracts.py kernel.git_zlib --stage 2 --cases 128`.
+The kernel harness attributes both the native image helpers and the
+direct DEFLATE calls to the same source bodies.
+
 ## Byte allocation and validation
 
 `bytes.zeroed` uses the same checked storage allocation as `bytes.join`.

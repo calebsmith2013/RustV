@@ -213,6 +213,8 @@ def generate_native(work, translate, profile, prepare_importer):
     translate("rustv_git", [ROOT / "stdlib/git_driver/lib.rv"], "project", "lower")
     translate("rustv_git_build", [ROOT / "tools/git_build.rv"], "project", "lower")
     translate("git_build", [core_source("native_tools"), core_source("git_build")], "emit-sync", "--inline")
+    translate("git_zlib", [core_source(name) for name in
+                            ("checksum", "deflate", "inflate", "zlib_read", "zlib_write")], "emit-sync", "--slices")
     translate("audio", [core_source("audio"), core_source("audio_device")], "emit-sync")
     for package in ("audio", "audio_device"):
         translate("rustv_" + package, [ROOT / "stdlib" / package / "lib.rv"], "project", "lower")

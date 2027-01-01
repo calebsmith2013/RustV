@@ -167,6 +167,7 @@ fn main() {
         case if case.starts_with("test_kernel_pages_") => 1 << 20, // private EFI tables
         case if case.starts_with("test_kernel_zstd_") => 9 * 131072, // codec buffers with gaps
         "test_kernel_snappy_long_literals" => 3 * (65538 + 32),
+        case if case.starts_with("test_kernel_git_zlib_") => 262144, // stream state, plain and encoded spans
         case if case.starts_with("test_kernel_snappy_") => 131072, // table, output and input
         _ => 4096,
     };

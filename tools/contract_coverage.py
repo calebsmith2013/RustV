@@ -39,6 +39,7 @@ MARK = "RustV measured "
 # The standalone codec crates have no rustv_std dependency. Emit their
 # normal sources in the SDK and measure the same files in the slice tests.
 CODEC_MODULES = {
+    "git_zlib.rs": ("checksum", "deflate", "inflate", "zlib_read", "zlib_write"),
     "zstandard.rs": ("zstd_tables", "zstd_write", "zstd_bits", "zstd_literals",
                      "zstd_read", "zstd_checksum", "zstd_frame", "zstd_pages"),
     "snappy.rs": ("snappy",),

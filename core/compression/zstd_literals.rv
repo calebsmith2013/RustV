@@ -133,7 +133,7 @@ copy struct _Literals(int end, int count);
 fn _literals(native.View data, native.Buffer space, int limit) -> _Literals {
     let bad = _Literals(0, 0);
     if native.length(data) == 0 { return bad; }
-    let header = _peek(data, 0);
+    let header = _zstd_peek(data, 0);
     let kind = header & 3;
     let format = (header >> 2) & 3;
     if kind < 2 {

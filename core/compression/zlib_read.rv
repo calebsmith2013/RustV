@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// RFC 1950 streams with replaceable input and output slices. The caller
+// supplies zeroed storage on first use and keeps it intact between calls.
+use native;
+
+// Status 0 needs more input or output, 1 ends a stream and 2 rejects it.
+// Bytes after the checksum belong to the next object in a Git pack.
+copy struct ZlibStep(int status, int used, int written);
+
+const _Z_HEADER = 0;
+const _Z_BLOCK = 1;
+const _Z_STORED = 2;
+const _Z_BYTES = 3;
+const _Z_TREES = 4;
+const _Z_CODES = 5;
+const _Z_COPY = 6;
+const _Z_TRAILER = 7;
+const _Z_END = 8;
+const _Z_BAD = 9;
+
+// 64 bytes of counters, one history window, a partial dynamic header,
+// then the same two decoding tables used for complete input slices.
+export fn zlib_read_workspace() -> int {
+    return 64 + 32768 + 320 + inflate_workspace();
+}
+
+// Width zero means that a prefix is incomplete. Width 64 signals a
+// malformed code. A valid literal or match takes at most 48 bits.
+copy struct _ZToken(int width, int value, int distance);
+
+// Decode without committing any lookahead past the last complete token.
+fn _z_token(native.View literal, native.View distance, int pool, int have) -> _ZToken {
+    let pair = _symbol(literal, pool);
+    if pair == 0 { return _ZToken(if have < 15 { 0 } else { 64 }, 0, 0); }
+    let mut width = pair & 15;
+    if width > have { return _ZToken(0, 0, 0); }
+    let symbol = pair >> 4;
+    if symbol <= 256 { return _ZToken(width, symbol, 0); }
+    if symbol > 285 { return _ZToken(64, 0, 0); }
+    let run = _read_length(symbol, pool >> width);
+    width += run.1;
+    if width >= have { return _ZToken(0, 0, 0); }
+    let back = _symbol(distance, pool >> width);
+    if back == 0 { return _ZToken(if have - width < 15 { 0 } else { 64 }, 0, 0); }
+    width += back & 15;
+    if width > have { return _ZToken(0, 0, 0); }
+    if (back >> 4) > 29 { return _ZToken(64, 0, 0); }
+    let age = _read_distance(back >> 4, pool >> width);
+    width += age.1;
+    if width > have { return _ZToken(0, 0, 0); }
+    return _ZToken(width, run.0, age.0);
+}
+
+// The saved history is a ring. Copy at most two spans from it, then
+// finish any overlapping repetition directly from this call's output.
+fn _z_repeat(native.View ring, int head, int age, native.Buffer output, int at, int count) {
+    let mut old = 0;
+    if age > at {
+        old = if age - at < count { age - at } else { count };
+        let start = (32768 + head + at - age) & 32767;
+        let top = if old > 32768 - start { 32768 - start } else { old };
+        native.copy(output, at, ring, start, top);
+        if top < old { native.copy(output, at + top, ring, 0, old - top); }
+    }
+    if old < count { _expand(output, at + old, age, count - old); }
+}
+
+// Only the most recent 32 KiB can be addressed by a later match.
+fn _z_save(native.Buffer ring, int head, native.View data, int size) {
+    if size >= 32768 {
+        native.copy(ring, 0, data, size - 32768, 32768);
+    } else {
+        let top = if size > 32768 - head { 32768 - head } else { size };
+        native.copy(ring, head, data, 0, top);
+        if top < size { native.copy(ring, 0, data, top, size - top); }
+    }
+}
+
+// Keep a bounded prefix only if the current input ends inside a tree.
+// A header uses at most 14 + 19*3 + 316*7 bits. Symbols 16 through 18
+// consume some extra bits but describe at least three lengths apiece.
+fn _z_trees(native.Buffer header, int pending, int skip, native.View src,
+            native.Buffer sizes, native.Buffer literal, native.Buffer distance) -> (int,int) {
+    let room = 320 - pending;
+    let add = if room < native.length(src) { room } else { native.length(src) };
+    native.copy(header, pending, src, 0, add);
+    let data = native.slice(native.view(header), 0, pending + add);
+    if native.length(data) * 8 >= skip + 14 && ((_peek(data, skip) >> 5) & 31) >= 30 {
+        return (2, 0);
+    }
+    return match _dynamic(data, skip, sizes, literal, distance) {
+        ok(pos) { (1, pos) }
+        err(reason) { if reason == 1 && add < room { (0, add) } else { (2, 0) } }
+    };
+}
+
+// Use a separate phase for split fields, stored bytes and partial matches.
+// A zero-length destination can still accept the end marker and checksum.
+export fn zlib_read(native.View src, native.Buffer output, native.Buffer state) -> ZlibStep {
+    if native.capacity(state) < zlib_read_workspace() { return ZlibStep(2, 0, 0); }
+    let data = native.view(state);
+    let ring = native.region(state, 64, 32768);
+    let header = native.region(state, 32832, 320);
+    let sizes = native.region(state, 33152, 320);
+    let literal = native.region(state, 33472, 2048);
+    let distance = native.region(state, 35520, 2048);
+    let mut phase = native.u8(data, 0);
+    let mut last = native.u8(data, 1);
+    let mut have = native.u8(data, 2);
+    let mut fixed = native.u8(data, 3);
+    let mut window = native.u32(data, 4);
+    let mut pool = native.u64(data, 8);
+    let mut count = native.u32(data, 16);
+    let mut age = native.u32(data, 20);
+    let head = native.u32(data, 24);
+    let saved = native.u32(data, 28);
+    let mut adler = if phase == _Z_HEADER { 1 } else { native.u32(data, 32) };
+    let mut at = 0;
+    let mut written = 0;
+    let size = native.length(src);
+    let cap = native.capacity(output);
+    while phase < _Z_END {
+        if phase == _Z_CODES {
+            // Peek at the entire length/distance pair, but only debit
+            // the bytes required for the chosen code. A failed read
+            // freezes the incomplete prefix for the next input slice.
+            let mut bits = pool;
+            let mut available = have;
+            let mut pos = at;
+            while available < 48 && pos < size {
+                bits |= native.u8(src, pos) << available;
+                available += 8;
+                pos += 1;
+            }
+            let token = _z_token(native.view(literal), native.view(distance), bits, available);
+            if token.width == 0 {
+                pool = bits;
+                have = available;
+                at = pos;
+                break;
+            }
+            if token.width == 64 { phase = _Z_BAD; break; }
+            if written == cap && token.value < 256 && token.distance == 0 { break; }
+            let take = (token.width + 7 - have) >> 3;
+            at += take;
+            have = have + 8 * take - token.width;
+            pool = (bits >> token.width) & ((1 << have) - 1);
+            if token.distance != 0 {
+                age = token.distance;
+                if age > window || age > saved + written { phase = _Z_BAD; break; }
+                count = token.value;
+                phase = _Z_COPY;
+            } else if token.value == 256 {
+                if last != 0 {
+                    phase = _Z_TRAILER;
+                    have = 0;
+                    pool = 0;
+                } else { phase = _Z_BLOCK; }
+            } else {
+                native.put_u8(output, written, token.value);
+                written += 1;
+            }
+            continue;
+        }
+        if phase == _Z_COPY || phase == _Z_BYTES {
+            let mut n = if count < cap - written { count } else { cap - written };
+            if phase == _Z_COPY {
+                _z_repeat(native.view(ring), head, age, output, written, n);
+            } else {
+                if n > size - at { n = size - at; }
+                native.copy(output, written, src, at, n);
+                at += n;
+            }
+            written += n;
+            count -= n;
+            if count != 0 { break; }
+            if phase == _Z_COPY { phase = _Z_CODES; }
+            else { phase = if last == 0 { _Z_BLOCK } else { _Z_TRAILER }; }
+            continue;
+        }
+        if phase == _Z_TREES {
+            let part = _z_trees(header, count, have, native.slice(src, at, size - at),
+                                sizes, literal, distance);
+            if part.0 == 2 { phase = _Z_BAD; break; }
+            if part.0 == 0 {
+                count += part.1;
+                at += part.1;
+                break;
+            }
+            let bytes = (part.1 + 7) >> 3;
+            at += bytes - count;
+            have = bytes * 8 - part.1;
+            pool = native.u8(native.view(header), bytes - 1) >> (8 - have);
+            phase = _Z_CODES;
+            continue;
+        }
+        let need = if phase == _Z_BLOCK { 3 } else { if phase == _Z_HEADER { 16 } else { 32 } };
+        while have < need && at < size {
+            pool |= native.u8(src, at) << have;
+            have += 8;
+            at += 1;
+        }
+        if have < need { break; }
+        let value = pool & ((1 << need) - 1);
+        have -= need;
+        pool >>= need;
+        if phase == _Z_HEADER {
+            let cmf = value & 255;
+            let flags = value >> 8;
+            if (cmf & 15) != 8 || cmf > 120 || (flags & 32) != 0 || (cmf * 256 + flags) % 31 != 0 {
+                phase = _Z_BAD;
+                break;
+            }
+            window = 256 << (cmf >> 4);
+            phase = _Z_BLOCK;
+        } else if phase == _Z_BLOCK {
+            last = value & 1;
+            let kind = value >> 1;
+            if kind == 0 {
+                have = 0;
+                pool = 0;
+                phase = _Z_STORED;
+            } else if kind == 1 {
+                if fixed == 0 { _fixed_trees(sizes, literal, distance); }
+                fixed = 1;
+                phase = _Z_CODES;
+            } else if kind == 2 {
+                fixed = 0;
+                count = 0;
+                if have != 0 {
+                    have = 8 - have;
+                    native.put_u8(header, 0, pool << have);
+                    count = 1;
+                }
+                pool = 0;
+                phase = _Z_TREES;
+            } else { phase = _Z_BAD; }
+        } else if phase == _Z_STORED {
+            count = value & 65535;
+            phase = if (count ^ (value >> 16)) == 65535 { _Z_BYTES } else { _Z_BAD };
+        } else {
+            let expected = ((value & 255) << 24) | ((value & 65280) << 8) |
+                           ((value >> 8) & 65280) | (value >> 24);
+            let actual = native.adler32_append(adler, native.slice(native.view(output), 0, written));
+            phase = if expected == actual { _Z_END } else { _Z_BAD };
+        }
+    }
+    native.put_u8(state, 0, phase);
+    if phase == _Z_END { return ZlibStep(1, at, written); }
+    if phase == _Z_BAD { return ZlibStep(2, at, written); }
+    native.put_u8(state, 1, last);
+    native.put_u8(state, 2, have);
+    native.put_u8(state, 3, fixed);
+    native.put_u32(state, 4, window);
+    native.put_u64(state, 8, pool);
+    native.put_u32(state, 16, count);
+    native.put_u32(state, 20, age);
+    if written != 0 {
+        let span = native.slice(native.view(output), 0, written);
+        _z_save(ring, head, span, written);
+        native.put_u32(state, 24, if written >= 32768 { 0 } else { (head + written) & 32767 });
+        native.put_u32(state, 28, if saved + written >= 32768 { 32768 } else { saved + written });
+        adler = native.adler32_append(adler, span);
+    }
+    native.put_u32(state, 32, adler);
+    return ZlibStep(0, at, written);
+}

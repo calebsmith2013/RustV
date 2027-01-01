@@ -5,7 +5,7 @@ use native;
 
 // At most 31 bits are requested. A short final word is padded above its
 // highest byte. Consumers check the exact bit count before advancing.
-fn _peek(native.View data, int pos) -> int {
+fn _zstd_peek(native.View data, int pos) -> int {
     let byte = pos >> 3;
     let mut word = 0;
     if byte + 8 <= native.length(data) {
@@ -31,8 +31,8 @@ fn _marker(native.View data) -> int {
 fn _back(native.View data, int pos, int bits) -> int {
     if bits == 0 { return 0; }
     let mask = (1 << bits) - 1;
-    if pos < bits { return (_peek(data, 0) << (bits - pos)) & mask; }
-    _peek(data, pos - bits) & mask
+    if pos < bits { return (_zstd_peek(data, 0) << (bits - pos)) & mask; }
+    _zstd_peek(data, pos - bits) & mask
 }
 
 // A normalized probability takes either floor(log2(left+1)) bits or
@@ -53,7 +53,7 @@ fn _distribution(native.View data, native.Buffer table, native.Buffer counts, in
         let width = _log(left + 1);
         let half = 1 << width;
         let short = 2 * half - left - 2;
-        let raw = _peek(data, pos) & (2 * half - 1);
+        let raw = _zstd_peek(data, pos) & (2 * half - 1);
         let low = raw & (half - 1);
         let mut code = low;
         pos += width;
@@ -66,7 +66,7 @@ fn _distribution(native.View data, native.Buffer table, native.Buffer counts, in
             let mut more = 3;
             while more == 3 {
                 if pos + 2 > 8 * native.length(data) { return 0; }
-                more = _peek(data, pos) & 3;
+                more = _zstd_peek(data, pos) & 3;
                 pos += 2;
                 symbol += more;
                 if symbol >= alphabet { return 0; }

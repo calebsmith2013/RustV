@@ -2103,6 +2103,9 @@ Limits	kernel.wave	test_kernel_wave_chunk_bounds	kernel.sdl_wave_begin kernel.sd
 Limits	kernel.wave	test_kernel_wave_block_lengths	kernel.sdl_wave_begin kernel.sdl_wave_decode kernel.sdl_wave_plan	Compare partial ADPCM lengths with explicit and inferred block sizes
 Input	kernel.wave	test_kernel_wave_format_errors	kernel.sdl_wave_begin kernel.sdl_wave_decode kernel.sdl_wave_plan	Check format error precedence and unchanged output after rejection
 Limits	kernel.wave	test_kernel_wave_clip_bounds	kernel.sdl_wave_clip kernel.sdl_wave_encode kernel.sdl_wave_stereo	Bound stereo output and compare channel order across short and repeated input
+Limits	kernel.git_zlib	test_kernel_git_zlib_blocks	kernel.adler32 kernel.adler32_append kernel.crc32 kernel.crc32_append kernel.deflate kernel.deflate_bound kernel.deflate_workspace kernel.inflate kernel.inflate_prefix kernel.inflate_workspace kernel.inflate_zlib_payload	Check bounded raw blocks, prefix decoding and incremental checksums
+Integrity	kernel.git_zlib	test_kernel_git_zlib_packets	kernel.zlib_read kernel.zlib_read_workspace kernel.zlib_write kernel.zlib_write_workspace	Split packets at byte boundaries and verify a continuous stream through the last checksum
+Input	kernel.git_zlib	test_kernel_git_zlib_dynamic	kernel.zlib_read kernel.zlib_read_workspace	Split a dynamic tree and overlapping copies, preserve trailing bytes and reject damaged frames
 Limits	kernel.snappy	test_kernel_snappy_sizes	kernel.snappy_bound kernel.snappy_size kernel.snappy_space kernel.snappy_unpack	Check allocation bounds and embedded sizes and reject truncated variable-length prefixes
 Input	kernel.snappy	test_kernel_snappy_copies	kernel.snappy_unpack	Check overlapping copies and reject a partial copy tag
 Limits	kernel.snappy	test_kernel_snappy_roundtrip	kernel.snappy_pack kernel.snappy_size kernel.snappy_unpack	Compare decompressed bytes with the original and refuse short writer storage

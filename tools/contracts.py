@@ -1823,6 +1823,7 @@ def source_coverage(root, suites, measurement):
     """Count each RustV body once, even if several targets compile it."""
     declared = set()
     origins = measurement.origins.copy()
+    origins.update(contract_kernels.origins(root))
     prefix = contract_kernels.source_prefixes(root)
     prefix.update(dict.fromkeys(docs_api.lantern_sources(root), "lantern."))
     prefix.update(dict.fromkeys(compiler_sources(root), "compiler."))

@@ -5151,6 +5151,11 @@ The Zstandard tests measure the compression code separately.
 
 ## Check compression kernels
 
+The [zlib trials](../tests/contracts/kernel/git_zlib.rv) split Huffman
+tables and overlapping copies across calls, check partial flushes and
+leave the next Git object unread. They also compare prefix reads with
+the corresponding bytes from a complete DEFLATE block.
+
 Run `make check-codecs` to build the native RustV [Snappy](../tests/programs/formats/snappy.rv)
 and [Zstandard](../tests/programs/formats/zstandard.rv) tests. When a `zstd`
 command is installed, the test exchanges frames in both directions. The
@@ -5160,7 +5165,7 @@ unwritten byte after each Snappy output and the prefix left by a failed
 Zstandard page. Run `python3 tools/contracts.py stdlib.codec_streams --stage 2 --cases 128`.
 
 ```sh
-python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage
+python3 tools/contracts.py kernel.git_zlib kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage
 python3 tools/contracts.py kernel.snappy --replay 1
 ```
 
