@@ -23,40 +23,69 @@ struct Modification { operation: u32, name: Wide, values: *const Wide }
 // strings here are UTF-16. Only the length-delimited values use wire bytes.
 #[link(name = "wldap32")]
 unsafe extern "system" {
+    // Allocate a secure session for a single controller without binding yet.
     fn ldap_sslinitW(Wide server, u32 port, i32 ssl) -> Raw;
+    // Apply one session option before the connection is opened.
     fn ldap_set_optionW(Raw session, i32 option, *const c_void value) -> u32;
+    // Read an effective option or the negotiated connection information.
     fn ldap_get_optionW(Raw session, i32 option, *mut c_void value) -> u32;
+    // Complete the secure connection within the supplied timeout.
     fn ldap_connect(Raw session, *const Timeout timeout) -> u32;
+    // Bind the current Windows identity using the selected authentication method.
     fn ldap_bind_sW(Raw session, Wide dn, Wide credential, u32 method) -> u32;
+    // End the session and release its handle.
     fn ldap_unbind(Raw session) -> u32;
+    // Search the selected base with explicit limits, fields and controls.
     fn ldap_search_ext_sW(Raw session, Wide base, u32 scope, Wide filter, *const Wide attrs,
         u32 names_only, *const *const Control server, *const *const Control client,
         *const Timeout timeout, u32 limit, *mut Raw result) -> u32;
+    // Count returned entries before allocating the page.
     fn ldap_count_entries(Raw session, Raw message) -> u32;
+    // Detect referral records even when the search itself succeeded.
     fn ldap_count_references(Raw session, Raw message) -> u32;
+    // Borrow the first entry from the live search result.
     fn ldap_first_entry(Raw session, Raw message) -> Raw;
+    // Advance within the same message chain.
     fn ldap_next_entry(Raw session, Raw entry) -> Raw;
+    // Start enumerating attribute names and allocate the position cursor.
     fn ldap_first_attributeW(Raw session, Raw entry, *mut Raw cursor) -> *mut u16;
+    // Read the next attribute name using the same cursor.
     fn ldap_next_attributeW(Raw session, Raw entry, Raw cursor) -> *mut u16;
+    // Release the allocated UTF-16 attribute name.
     fn ldap_memfreeW(*mut u16 buffer);
+    // Free the enumeration cursor while retaining the parent message buffer.
     fn ber_free(Raw cursor, i32 free_buffer);
+    // Borrow length-delimited values through an allocated result array.
     fn ldap_get_values_lenW(Raw session, Raw entry, Wide key) -> *mut *mut Ber;
+    // Count binary attribute values without the null sentinel.
     fn ldap_count_values_len(*mut *mut Ber values) -> u32;
+    // Return both the binary values and their pointer array to WinLDAP.
     fn ldap_value_free_len(*mut *mut Ber values) -> u32;
+    // Release the search or modification result chain.
     fn ldap_msgfree(Raw message) -> u32;
+    // Encode the critical paging request with the previous opaque cookie.
     fn ldap_create_page_controlW(Raw session, u32 size, *const Ber cookie, u8 critical,
         *mut *mut Control control) -> u32;
+    // Read the result code and response controls without releasing the message.
     fn ldap_parse_resultW(Raw session, Raw message, *mut u32 status, Raw dn, Raw diagnostic,
         Raw referrals, *mut *mut *mut Control controls, u8 release) -> u32;
+    // Extract the continuation cookie independently of the server's size estimate.
     fn ldap_parse_page_controlW(Raw session, *mut *mut Control controls, *mut u32 size,
         *mut *mut Ber cookie) -> u32;
+    // Release a single client-created control.
     fn ldap_control_freeW(*mut Control control) -> u32;
+    // Release the complete server control array.
     fn ldap_controls_freeW(*mut *mut Control controls) -> u32;
+    // Release one length-delimited paging cookie.
     fn ber_bvfree(*mut Ber value);
+    // Send all edits together and obtain the request identifier.
     fn ldap_modify_extW(Raw session, Wide object, *const *const Modification changes,
         *const *const Control server, *const *const Control client, *mut u32 id) -> u32;
+    // Wait for the result of the outstanding modification.
     fn ldap_result(Raw session, u32 id, u32 all, *const Timeout timeout, *mut Raw response) -> u32;
+    // Read the final server status while retaining ownership of the message.
     fn ldap_result2error(Raw session, Raw message, u32 release) -> u32;
+    // Stop waiting for a request without assuming the server discarded it.
     fn ldap_abandon(Raw session, u32 id) -> u32;
 }
 
@@ -70,6 +99,7 @@ struct Attributes(Raw);
 struct Attribute(*mut u16);
 
 impl Drop for Attributes {
+    // Free only the cursor. Its parent still owns the attribute data.
     fn drop(&mut self) {
         // SAFETY: the response still owns the data, only free the cursor.
         if !self.0.is_null() { unsafe { ber_free(self.0, 0); } }
@@ -77,6 +107,7 @@ impl Drop for Attributes {
 }
 
 impl Drop for Attribute {
+    // Return each allocated attribute name before advancing the cursor.
     fn drop(&mut self) {
         if !self.0.is_null() { unsafe { ldap_memfreeW(self.0); } }
     }
@@ -88,28 +119,36 @@ struct Cookie(*mut Ber);
 // SAFETY: each private wrapper is the sole owner of its allocation. Entries
 // borrowed from a message are never wrapped as separately owned messages.
 impl Drop for Session {
+    // Unbind once when the directory session leaves scope.
     fn drop(&mut self) { unsafe { ldap_unbind(self.0); } }
 }
 impl Drop for Message {
+    // Release the owned reply after all borrowed entries have been copied.
     fn drop(&mut self) { if !self.0.is_null() { unsafe { ldap_msgfree(self.0); } } }
 }
 impl Drop for Array {
+    // Release a binary value array even when validation stops early.
     fn drop(&mut self) { if !self.0.is_null() { unsafe { ldap_value_free_len(self.0); } } }
 }
 impl Drop for RequestControl {
+    // Dispose of the client control after the search finishes.
     fn drop(&mut self) { if !self.0.is_null() { unsafe { ldap_control_freeW(self.0); } } }
 }
 impl Drop for ReplyControls {
+    // Dispose of the server controls after extracting the cookie.
     fn drop(&mut self) { if !self.0.is_null() { unsafe { ldap_controls_freeW(self.0); } } }
 }
 impl Drop for Cookie {
+    // Return the original cookie to the BER allocator after copying its bytes.
     fn drop(&mut self) { if !self.0.is_null() { unsafe { ber_bvfree(self.0); } } }
 }
 
+// Add a single terminal NUL to a checked Windows string.
 fn wide(&str value) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()
 }
 
+// Terminate a borrowed pointer array with a null entry.
 fn strings(&[Vec<u16>] values) -> Vec<Wide> {
     values.iter().map(|v| v.as_ptr()).chain([null()]).collect()
 }
@@ -125,6 +164,7 @@ impl Ber {
 }
 
 impl Session {
+    // Configure the exact host and verify that automatic reconnect and referrals are off.
     fn configure(&str server) -> result<Self, Error> {
         let host = wide(server);
         // SAFETY: server is one checked DNS host in a NUL-terminated buffer.
@@ -149,12 +189,13 @@ impl Session {
         ok(session)
     }
 
+    // Verify the negotiated protocol before selecting the caller's sign-in identity.
     pub(super) fn connect(&str server) -> result<Self, Error> {
         let session = Self::configure(server)?;
         let raw = session.0;
         // SAFETY: the SSL session and timeout remain valid during connect.
         if unsafe { ldap_connect(raw, &TIMEOUT) } != 0 { return err(Error::Connect); }
-        // LDAP_OPT_SSL describes an established connection. Query the TLS
+        // LDAP_OPT_SSL_INFO describes an established connection. Query the TLS
         // protocol after the handshake, before providing a Windows identity.
         let mut info = [0u32; 7];
         // SAFETY: SecPkgContext_ConnectionInfo consists of seven DWORDs,
@@ -168,6 +209,7 @@ impl Session {
         ok(session)
     }
 
+    // Build a bounded paging request and keep its allocation alive for the search.
     fn paging(&self, &[u8] cookie) -> result<RequestControl, Error> {
         if cookie.len() > 16384 { return err(Error::Incomplete); }
         let data = Ber { size: cookie.len() as u32, bytes: cookie.as_ptr() };
@@ -181,6 +223,7 @@ impl Session {
         ok(control)
     }
 
+    // Require a successful response control and copy the opaque next cookie.
     fn continuation(&self, &Message reply) -> result<Vec<u8>, Error> {
         let mut controls = ReplyControls(null_mut());
         let mut code = 0;
@@ -226,6 +269,7 @@ impl Session {
         err(Error::Limit)
     }
 
+    // Copy only selected attributes and reject partial or oversized value lists.
     fn entry(&self, Raw item, &[&'static str] fields, &[Vec<u16>] names) -> result<Entry, Error> {
         if fields.contains(&"memberOf") { self.complete_groups(item)?; }
         let mut row = Values::new();
@@ -254,6 +298,7 @@ impl Session {
 }
 
 impl Transport for Session {
+    // Validate the entire result chain before exposing a page to the directory client.
     fn query(&mut self, &str base, &str predicate, &[&'static str] fields,
         bool subtree, option<&[u8]> cookie, usize limit) -> result<Page, Error> {
         let base = wide(base);
@@ -302,6 +347,7 @@ impl Transport for Session {
         ok(Page { entries, next })
     }
 
+    // Remove specific old values and add the reviewed replacements in one operation.
     fn modify(&mut self, Guid id, &[Replacement] changes) -> result<(), Error> {
         // A single LDAP Modify removes each specific old value (if present)
         // and adds the new one. Do not replace a value that was not read.
@@ -340,6 +386,7 @@ impl Transport for Session {
     }
 }
 
+// Distinguish a stale snapshot and denied access from an uncertain write.
 fn modify_error(u32 code) -> Error {
     match code {
         16 | 20 | 32 => Error::Changed,
@@ -352,6 +399,7 @@ fn modify_error(u32 code) -> Error {
 mod tests {
     use super::*;
 
+    // Verify native field layouts and preserve uncertainty for timeouts.
     #[test]
     fn win64_layout_and_reply_codes() {
         assert_eq!(size_of::<Timeout>(), 8);
@@ -364,6 +412,7 @@ mod tests {
         assert_eq!(wide("ä"), [228, 0]);
     }
 
+    // Check native WinLDAP option handling without opening a directory connection.
     #[test]
     #[ignore = "requires native Windows session options. No connection is opened"]
     fn native_session_options() {

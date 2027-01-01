@@ -42,6 +42,7 @@ const EXTENSIONS: [(&str, &str); 10] = [
     ("shortcuts", "c418dd9d-0d14-4efb-8fbf-cfe535c8fac7"),
 ];
 
+// Skip escaped commas when walking to the next ancestor in a distinguished name.
 fn parent(&str dn) -> option<&str> {
     let mut escaped = false;
     for (i, byte) in dn.bytes().enumerate() {
@@ -51,6 +52,7 @@ fn parent(&str dn) -> option<&str> {
     none()
 }
 
+// Parse bounded policy links only inside the domain's Policies container.
 fn links(&str raw, &str domain) -> result<Vec<(Guid, u8)>, Error> {
     let mut input = raw.trim();
     let mut out = Vec::new();
@@ -71,6 +73,7 @@ fn links(&str raw, &str domain) -> result<Vec<(Guid, u8)>, Error> {
     ok(out)
 }
 
+// Recognize the client-side extension in each group and ignore management tool IDs.
 fn types(&str names) -> Vec<text> {
     let mut result = BTreeSet::new();
     for group in names.split('[').skip(1) {
@@ -91,6 +94,7 @@ pub(super) struct Lookup {
 }
 
 impl Lookup {
+    // Cache exact one-entry responses and failures only for this batch of users.
     fn get(&mut self, &mut dyn Transport session, &str dn, &'static str predicate,
         &[&'static str] fields) -> result<&Entry, Error> {
         let key = (dn.to_owned(), predicate);
@@ -105,6 +109,7 @@ impl Lookup {
         self.cache.get(&key).and_then(|v| v.as_ref()).ok_or(Error::Read)
     }
 
+    // Normalize whitespace and bound the visible description for one direct group.
     fn description(&mut self, &mut dyn Transport session, &str dn) -> result<text, Error> {
         let row = self.get(session, dn, "(objectClass=group)", &["distinguishedName", "description"])?;
         let value = row.scalar("description")?.unwrap_or_default();
@@ -114,6 +119,7 @@ impl Lookup {
         ok(note)
     }
 
+    // Walk from the user to the domain and apply link, inheritance and user flags.
     fn collect(&mut self, &mut dyn Transport session, &str domain, &str dn, &mut bool incomplete)
         -> result<Vec<PolicyLink>, Error> {
         let mut owner = parent(dn).ok_or(Error::Scope)?;
@@ -171,6 +177,7 @@ impl Lookup {
         err(Error::Limit)
     }
 
+    // Collect link and group context independently and flag partial directory evidence.
     pub(super) fn read(&mut self, &mut dyn Transport session, &str domain,
         &Affiliation data, option<&[u8]> sid) -> PolicyEvidence {
         let mut evidence = PolicyEvidence::default();
@@ -200,6 +207,7 @@ impl Lookup {
     }
 }
 
+// Check the SID revision and exact size before copying into aligned native storage.
 #[cfg(any(windows, test))]
 fn valid_sid(&[u8] sid) -> bool {
     // Self-relative SID revision 1, header and 1..15 complete subauthorities.
@@ -231,17 +239,21 @@ mod local {
 
     #[link(name = "userenv")]
     unsafe extern "system" {
+        // Ask Userenv for this user's local history for one client-side extension.
         fn GetAppliedGPOListW(u32 flags, *const u16 machine, *const u32 sid,
             *const u32 extension, *mut *mut Object list) -> u32;
+        // Return the entire applied policy list to Userenv in one operation.
         fn FreeGPOListW(*mut Object list) -> i32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        // Read the local computer name into a bounded UTF-16 buffer.
         fn GetComputerNameW(*mut u16 buffer, *mut u32 count) -> i32;
     }
 
     struct List(*mut Object);
     impl Drop for List {
+        // Release the original list head after walking its borrowed nodes.
         fn drop(&mut self) {
             // SAFETY: the owner holds the original list head returned
             // successfully by Userenv. No node escapes the read.
@@ -249,6 +261,7 @@ mod local {
         }
     }
 
+    // Match well-formed policy GUIDs in a bounded list returned by Windows.
     fn ids(&[u32; 17] sid, Guid extension) -> option<BTreeSet<Guid>> {
         let raw = extension.0;
         let aligned = [0, 4, 8, 12].map(|i| u32::from_le_bytes(raw[i..i+4].try_into().unwrap()));
@@ -277,6 +290,7 @@ mod local {
         none()
     }
 
+    // Attach local evidence only to matching active links for the selected user.
     pub(super) fn record(&mut PolicyEvidence data, &[u8] raw) {
         let mut sid = [0u32; 17];
         for (word, bytes) in sid.iter_mut().zip(raw.chunks_exact(4)) {
@@ -305,6 +319,7 @@ mod local {
         }
     }
 
+    // Verify offsets used to read the fixed policy name and the linked list on Win64.
     #[cfg(test)]
     #[test]
     fn policy_object_win64_layout() {
@@ -318,6 +333,7 @@ mod local {
 mod tests {
     use super::*;
 
+    // Reject truncated SIDs and foreign policy paths and honor escaped parent names.
     #[test]
     fn validate_binary_and_path_boundaries() {
         let mut sid = [0u8; 12];

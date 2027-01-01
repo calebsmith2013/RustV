@@ -4,6 +4,7 @@ use rust native;
 //! names or contact values appear on the command line or in the output.
 use rustv_winldap::Directory;
 
+// Count eligible accounts in the selected container without printing personal details.
 fn main() -> result<(), text> {
     let inputs: Vec<_> = std::env::args().skip(1).collect();
     let [host, base] = inputs.as_slice() else {

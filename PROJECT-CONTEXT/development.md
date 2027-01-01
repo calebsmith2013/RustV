@@ -116,6 +116,11 @@ dependencies. LDAP shares the SDK TLS transport and SAML uses the SDK's
 certificate parser and AWS-LC signing handles. The [TLS session](../stdlib/tls_sessions/README.md) migration brings
 `stdlib/Cargo.lock` to zero external Rust packages. The SDK still uses
 host adapters and the AWS-LC, SQLite and Git engines.
+Goal 23 also covers the [Win64 directory library](../stdlib/windows/directory/README.md)
+from PR #66. This separate source target still uses native RustV syntax
+and WinLDAP. Run `make check-winldap-host` to check the scripted transport,
+including input rejection before opening a connection. A live directory
+is unnecessary for these tests.
 Keep the remaining native code and separately locked tools visible when
 reporting progress. Goal 24 moves the
 compiler to RustV while retaining the Rust bootstrap.

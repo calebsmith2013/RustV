@@ -27,6 +27,7 @@ pub enum Error {
 pub enum Field { Telephone, Mobile, Fax, Pager, IpPhone, Mail, WebPage }
 
 impl Field {
+    /// Map each public field to its literal directory attribute name.
     pub fn attribute(self) -> &'static str {
         match self {
             Self::Telephone => "telephoneNumber",
@@ -38,6 +39,7 @@ impl Field {
             Self::WebPage => "wWWHomePage",
         }
     }
+    // Bound a contact value in UTF-16 code units before passing it to Windows.
     fn capacity(self) -> usize {
         match self {
             Self::Mail => 256,
@@ -52,6 +54,7 @@ impl Field {
 pub struct Guid([u8; 16]);
 
 impl Guid {
+    /// Accept a nonzero GUID in canonical 8-4-4-4-12 form, without braces.
     pub fn parse(&str value) -> result<Self, Error> {
         if value.len() != 36 { return err(Error::Invalid); }
         let mut bytes = [0u8; 16];
@@ -68,6 +71,7 @@ impl Guid {
         Self::from_directory(&Self::swapped(bytes))
     }
 
+    // Reverse the three little-endian fields when crossing the text boundary.
     fn swapped([u8; 16] input) -> [u8; 16] {
         let mut bytes = input;
         bytes[..4].reverse();
@@ -76,12 +80,14 @@ impl Guid {
         bytes
     }
 
+    // Validate the size and reject the null identifier in directory responses.
     fn from_directory(&[u8] value) -> result<Self, Error> {
         let bytes: [u8; 16] = value.try_into().map_err(|_| Error::Invalid)?;
         if bytes == [0; 16] { return err(Error::Invalid); }
         ok(Self(bytes))
     }
 
+    // Escape every binary octet so that the filter compares the exact GUID.
     fn predicate(self) -> text {
         let bytes: text = self.0.iter().map(|x| format!("\\{x:02x}")).collect();
         format!("(objectGUID={bytes})")
@@ -89,6 +95,7 @@ impl Guid {
 }
 
 impl std::fmt::Display for Guid {
+    // Display the conventional GUID spelling used by the directory's object path.
     fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
         write!(out, "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
             u32::from_le_bytes(self.0[..4].try_into().unwrap()),
@@ -149,8 +156,11 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Return the identity and account status seen with this snapshot.
     pub fn user(&self) -> &User { &self.user }
+    /// Return the controller-local update number used for the next comparison.
     pub fn version(&self) -> u64 { self.version }
+    /// Borrow a selected value. A missing or unrequested attribute has no value.
     pub fn value(&self, Field key) -> option<&str> {
         self.fields.get(&key).and_then(|v| v.as_deref())
     }
@@ -163,6 +173,7 @@ struct Scope {
     group: option<text>,
 }
 
+// Check the Windows string length and reject control characters, including NUL.
 fn clean(&str value, usize limit) -> bool {
     !value.is_empty() && value.encode_utf16().count() <= limit
         && !value.chars().any(char::is_control)
@@ -178,6 +189,7 @@ fn inside(&str dn, &str base) -> bool {
                 .count().is_multiple_of(2))
 }
 
+// Accept a fully qualified DNS host without a port, address literal or path.
 fn valid_host(&str name) -> bool {
     name.contains('.') && name.len() <= 253 && name.parse::<std::net::IpAddr>().is_err()
         && name.split('.').all(|s| (1..=63).contains(&s.len())
@@ -197,6 +209,7 @@ fn escaped(&str value) -> text {
 }
 
 impl Scope {
+    // Apply the same account class, enabled status and optional group to every lookup.
     fn predicate(&self, &str selector) -> text {
         let group = self.group.as_ref()
             .map(|dn| format!("(memberOf={})", escaped(dn))).unwrap_or_default();
@@ -218,6 +231,7 @@ type Values = BTreeMap<&'static str, Vec<Vec<u8>>>;
 struct Entry(Values);
 
 impl Entry {
+    // Distinguish an absent attribute from an ambiguous multivalued response.
     fn scalar(&self, &str key) -> result<option<&[u8]>, Error> {
         match self.0.get(key).map(|v| v.as_slice()) {
             None | Some([]) => ok(none()),
@@ -225,20 +239,24 @@ impl Entry {
             _ => err(Error::Read),
         }
     }
+    // Decode one UTF-8 value and enforce the limit on readable text fields.
     fn string(&self, &str key) -> result<text, Error> {
         let raw = self.scalar(key)?.unwrap_or_default();
         let s = std::str::from_utf8(raw).map_err(|_| Error::Read)?;
         if !s.is_empty() && !clean(s, 4096) { return err(Error::Read); }
         ok(s.to_owned())
     }
+    // Parse decimal account metadata without a sign or surrounding whitespace.
     fn number(&self, &str key) -> result<u64, Error> {
         let s = self.string(key)?;
         if !s.bytes().all(|c| c.is_ascii_digit()) { return err(Error::Read); }
         s.parse::<u64>().map_err(|_| Error::Read)
     }
+    // Test a capability by comparing complete attribute values.
     fn has(&self, &str key, &str value) -> bool {
         self.0.get(key).is_some_and(|values| values.iter().any(|v| v == value.as_bytes()))
     }
+    // Discard disabled, non-user and expired accounts after checking the naming context.
     fn user(&self, &Scope scope) -> result<option<User>, Error> {
         let dn = self.string("distinguishedName")?;
         if dn.len() <= scope.base.len() || !inside(&dn, &scope.base) { return err(Error::Scope); }
@@ -260,6 +278,7 @@ impl Entry {
         ok(some(User { id, account, principal: self.string("userPrincipalName")?, dn,
             account_control: flags, expires }))
     }
+    // Keep organization data separate from fields that the caller can edit.
     fn affiliation(&self, User user) -> result<Affiliation, Error> {
         let version = self.number("uSNChanged")?;
         if version == 0 { return err(Error::Read); }
@@ -278,6 +297,7 @@ impl Entry {
             city: self.string("l")?, region: self.string("st")?, country: self.string("co")?,
             employee_type: self.string("employeeType")?, manager: self.string("manager")? })
     }
+    // Bind the selected field values and update number to this exact user and scope.
     fn profile(&self, &Scope scope, User user, &[Field] selected) -> result<Profile, Error> {
         let version = self.number("uSNChanged")?;
         if version == 0 { return err(Error::Read); }
@@ -306,8 +326,10 @@ struct Page {
 // The transport owns the connection, page controls, buffers and message chain.
 // A missing paging response, partial result or referral is an error.
 trait Transport {
+    // Search one base or subtree and return the complete page with its continuation.
     fn query(&mut self, &str base, &str predicate, &[&'static str] fields,
         bool subtree, option<&[u8]> cookie, usize limit) -> result<Page, Error>;
+    // Submit all reviewed changes for one object as a single request.
     fn modify(&mut self, Guid id, &[Replacement] changes) -> result<(), Error>;
 }
 
@@ -327,18 +349,19 @@ pub struct Directory {
 }
 
 impl Directory {
+    /// Open one trusted controller with the current Windows identity.
     #[cfg(windows)]
     pub fn open(&str controller, &str base, option<&str> group) -> result<Self, Error> {
-        if !valid_host(controller) { return err(Error::Invalid); }
-        let session = winldap::Session::connect(controller)?;
-        Self::start(Box::new(session), controller, base, group)
+        Self::start(|| ok(Box::new(winldap::Session::connect(controller)?)), controller, base, group)
     }
 
-    fn start(Box<dyn Transport> transport, &str controller, &str base, option<&str> group)
+    // Check the controller identity, domain and exact search base before any user read.
+    fn start(impl FnOnce() -> result<Box<dyn Transport>, Error> connect,
+        &str controller, &str base, option<&str> group)
         -> result<Self, Error> {
-        let mut session = transport;
         if !valid_host(controller) || (!base.is_empty() && !clean(base, 2048))
             || group.is_some_and(|g| !clean(g, 2048)) { return err(Error::Invalid); }
+        let mut session = connect()?;
         let root = session.query("", "(objectClass=*)", &["dnsHostName", "isSynchronized",
             "supportedCapabilities", "defaultNamingContext"], false, none(), 1)?;
         let [entry] = root.entries.as_slice() else { return err(Error::Controller); };
@@ -363,8 +386,11 @@ impl Directory {
             base: base.to_owned(), group: group.map(str::to_owned) } })
     }
 
+    /// Return the normalized controller name checked against the server's root entry.
     pub fn controller(&self) -> &str { &self.scope.server }
+    /// Return the verified distinguished name that bounds user searches.
     pub fn base(&self) -> &str { &self.scope.base }
+    /// Report whether the controller permits writes. Directory permissions still apply.
     pub fn writable(&self) -> bool { self.writable }
 
     // Some servers reject a critical paging control. For a small scope only,
@@ -426,6 +452,7 @@ impl Directory {
         self.read_affiliations(ids, true)
     }
 
+    // Resolve only requested GUIDs and collect optional policy evidence per batch.
     fn read_affiliations(&mut self, &[Guid] ids, bool include_policy) -> result<Vec<Affiliation>, Error> {
         let mut wanted: BTreeSet<_> = ids.iter().copied().collect();
         if !(1..=LOOKUP).contains(&ids.len()) || wanted.len() != ids.len() {

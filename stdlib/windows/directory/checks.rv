@@ -10,10 +10,12 @@ const BASE: &str = "OU=Research,DC=example,DC=org";
 const GROUP: &str = "CN=Lab (1)*,DC=example,DC=org";
 const FIRST: &str = "00112233-4455-6677-8899-aabbccddeeff";
 
+// Store a single UTF-8 directory value in a synthetic entry.
 fn add(&mut Entry entry, &'static str key, &str value) {
     entry.0.insert(key, vec![value.as_bytes().to_vec()]);
 }
 
+// Build the root response for a synchronized controller with optional read-only status.
 fn root(bool read_only) -> Entry {
     let mut row = Entry(Values::new());
     add(&mut row, "dnsHostName", HOST);
@@ -26,6 +28,7 @@ fn root(bool read_only) -> Entry {
     row
 }
 
+// Construct an eligible user with deterministic identity, version and phone fields.
 fn user(u8 index, u64 version, &str phone) -> Entry {
     let mut row = Entry(Values::new());
     let mut id = Guid::parse(FIRST).unwrap();
@@ -43,6 +46,7 @@ fn user(u8 index, u64 version, &str phone) -> Entry {
     row
 }
 
+// Pair synthetic entries with the next opaque paging cookie.
 fn page(Vec<Entry> entries, &[u8] next) -> Page { Page { entries, next: next.to_vec() } }
 
 struct Fake {
@@ -53,6 +57,7 @@ struct Fake {
 }
 
 impl Transport for Fake {
+    // Validate every requested base, field projection and filter before serving a page.
     fn query(&mut self, &str base, &str predicate, &[&'static str] names,
         bool subtree, option<&[u8]> cookie, usize limit) -> result<Page, Error> {
         match self.calls {
@@ -101,6 +106,7 @@ impl Transport for Fake {
         self.replies.pop_front().expect("unexpected read")
     }
 
+    // Check that the client sends exactly one reviewed old-value and new-value pair.
     fn modify(&mut self, Guid id, &[Replacement] edits) -> result<(), Error> {
         assert_eq!(id.to_string(), FIRST);
         assert_eq!(edits.len(), 1);
@@ -112,6 +118,7 @@ impl Transport for Fake {
     }
 }
 
+// Prepend the required controller and scope checks to a scripted response sequence.
 fn fake(Entry root, Vec<result<Page, Error>> pages, bool denied) -> Fake {
     let mut container = Entry(Values::new());
     add(&mut container, "distinguishedName", BASE);
@@ -120,10 +127,12 @@ fn fake(Entry root, Vec<result<Page, Error>> pages, bool denied) -> Fake {
     Fake { replies, denied, writes: Rc::new(Cell::new(0)), calls: 0 }
 }
 
+// Use the common research scope and a group whose name needs filter escaping.
 fn open(Fake source) -> result<Directory, Error> {
-    Directory::start(Box::new(source), HOST, BASE, some(GROUP))
+    Directory::start(|| ok(Box::new(source)), HOST, BASE, some(GROUP))
 }
 
+// Keep only distinct descendant containers and reject names outside the selected base.
 #[test]
 fn selectable_containers_keep_the_exact_suffix() {
     let row = |dn: &str| {
@@ -145,6 +154,7 @@ fn selectable_containers_keep_the_exact_suffix() {
     assert!(matches!(client.containers(|| true), Err(Error::Cancelled)));
 }
 
+// Check that group data is loaded only through a bounded read-only projection.
 #[test]
 fn affiliations_are_separate_and_bounded() {
     let id = Guid::parse(FIRST).unwrap();
@@ -165,6 +175,7 @@ fn affiliations_are_separate_and_bounded() {
     assert!(matches!(client.affiliations(&[id]), Err(Error::Range)));
 }
 
+// Accept a complete smaller search only when the initial page request was rejected.
 #[test]
 fn limited_server_requires_a_complete_separate_result() {
     let mut client = open(fake(root(false), vec![
@@ -181,11 +192,19 @@ fn limited_server_requires_a_complete_separate_result() {
     assert!(matches!(client.users(|| false), Err(Error::Paging)));
 }
 
+// Reject invalid controllers and bases and check that group names remain literal.
 #[test]
 fn host_scope_and_filter() {
     for host in ["", "dc", "dc1.example.org:636", "a.b c.d", "127.0.0.1",
         "x.example.org\0", "ldaps://dc.example.org", ".a.b", "a..b", "a-.b"] {
         assert!(!valid_host(host));
+    }
+    for (host, base, group) in [
+        ("dc", BASE, none()), (HOST, "DC=bad\0", none()),
+        (HOST, BASE, some("")), (HOST, BASE, some("CN=bad\n")),
+    ] {
+        let value = Directory::start(|| panic!("invalid scope opened a connection"), host, base, group);
+        assert!(matches!(value, Err(Error::Invalid)));
     }
     assert!(inside(BASE, DOMAIN));
     assert!(!inside(r"CN=test\,DC=example,DC=org", DOMAIN));
@@ -195,11 +214,12 @@ fn host_scope_and_filter() {
     let mut foreign = root(false);
     add(&mut foreign, "dnsHostName", "dc2.example.org");
     assert!(matches!(open(fake(foreign, vec![], false)), Err(Error::Controller)));
-    let outside = Directory::start(Box::new(fake(root(false), vec![], false)), HOST,
+    let outside = Directory::start(|| ok(Box::new(fake(root(false), vec![], false))), HOST,
         "DC=other,DC=org", none());
     assert!(matches!(outside, Err(Error::Scope)));
 }
 
+// Check both the canonical GUID spelling and the binary filter byte order.
 #[test]
 fn guid_directory_order_and_validation() {
     let id = Guid::parse(FIRST).unwrap();
@@ -211,6 +231,7 @@ fn guid_directory_order_and_validation() {
     }
 }
 
+// Keep eligible users across page boundaries and skip disabled or expired accounts.
 #[test]
 fn complete_pages_exclude_ineligible_users() {
     let mut rows = vec![user(1, 1, "")];
@@ -229,6 +250,7 @@ fn complete_pages_exclude_ineligible_users() {
     assert!(client.writable());
 }
 
+// Reject duplicates, cancellation and missing continuations without returning a partial page.
 #[test]
 fn never_return_an_incomplete_roster() {
     for response in [Ok(page(vec![user(1, 1, "")], &[])), Err(Error::Incomplete),
@@ -242,15 +264,18 @@ fn never_return_an_incomplete_roster() {
     assert!(matches!(client.users(|| true), Err(Error::Cancelled)));
 }
 
+// Read the one phone field used by the modification scenarios.
 fn read(&mut Directory client) -> result<Profile, Error> {
     let id = Guid::parse(FIRST)?;
     client.profiles(&[id], &[Field::Telephone])?.pop().ok_or(Error::Read)
 }
 
+// Return one version of the same person to model changes between reads.
 fn person(u64 version, &str phone) -> result<Page, Error> {
     ok(page(vec![user(0x33, version, phone)], &[]))
 }
 
+// Reject inconsistent identity, scope and cardinality before displaying a profile.
 #[test]
 fn reject_ambiguous_unexpected_and_out_of_scope_values() {
     let mut duplicate = user(0x33, 1, "100");
@@ -263,6 +288,7 @@ fn reject_ambiguous_unexpected_and_out_of_scope_values() {
     }
 }
 
+// Require a selected field and a current profile before submitting any change.
 #[test]
 fn require_requested_fields_a_writable_controller_and_unchanged_snapshot() {
     let edits = [(Field::Telephone, "200".to_owned())];
@@ -285,6 +311,7 @@ fn require_requested_fields_a_writable_controller_and_unchanged_snapshot() {
     }
 }
 
+// Check read-back after one update and retain uncertainty after losing the response.
 #[test]
 fn verify_one_modification_and_never_retry_a_lost_reply() {
     for (denied, after, expected) in [
@@ -305,6 +332,7 @@ fn verify_one_modification_and_never_retry_a_lost_reply() {
     }
 }
 
+// Exercise policy inheritance and group descriptions independently of writable fields.
 #[test]
 fn user_policy_links_preserve_blocks_exclusions_and_direct_group_descriptions() {
     let id = Guid::parse(FIRST).unwrap();
@@ -347,6 +375,7 @@ fn user_policy_links_preserve_blocks_exclusions_and_direct_group_descriptions() 
     assert!(context.links.iter().all(|x| x.applied.is_empty() && x.extensions == ["drives"]));
 }
 
+// Limit optional policy reads to the selected identity and its own domain.
 #[test]
 fn no_cross_domain_follow_or_fallback_to_another_user() {
     let id = Guid::parse(FIRST).unwrap();
