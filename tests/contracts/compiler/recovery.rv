@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_recovery_hints() -> result<unit> {
+    trials(|n| {
+        let name = "count"+int_text(n);
+        let words = ["let",name,"=",";","return",name];
+        test.expect(statement_start(words[4]) && !statement_start(name),"only a statement can follow the repair");
+        let syntax = "expected ;, got return";
+        test.equal(recovery_hint(syntax,4,|i| words[i]),(true,syntax+"\n  = insert `;` before `return`"));
+        test.equal(recovery_hint(syntax,5,|i| words[i]),(false,syntax));
+        let bad = "expected an expression before ;";
+        test.equal(recovery_hint(bad,3,|i| words[i]),(false,bad+"\n  = provide a value after `=`"));
+        test.equal(recovery_hint(bad,0,|i| words[i]),(false,bad));
+        let immutable = "cannot modify immutable binding "+name;
+        test.equal(recovery_hint(immutable,5,|i| words[i]),
+            (false,immutable+"\n  = declare `let mut "+name+"` if this binding should change"));
+        test.equal(recovery_hint(immutable,1,|i| words[i]),(false,immutable));
+        test.equal(recovery_hint(immutable+"x",5,|i| words[i]),(false,immutable+"x"));
+        ok(())
+    })
+}
+
+fn test_recovery_edits() -> result<unit> {
+    trials(|n| {
+        let file = ["fn","a","(",")","{","}","fn","f","(",")","{","let","x","=",";","return","x",";","}"];
+        let (heads,bodies) = function_sites(file);
+        test.equal(list_len(heads),2);
+        test.equal(list_len(bodies),2);
+        test.equal((heads[1].first,bodies[1].opening,bodies[1].closing),(6,10,18));
+        let Recovery::Body = recovery_plan(file,10,18,14,false) else { return err("later read"); };
+        let origin = draw(n,15)%2048;
+        let mark = |i| origin + 3*i;
+        let absent = none::<(int,int,option<(text,int)>)>();
+        // A later read depends on x. Suppress this entire body and
+        // preserve the opening byte offset for the elision marker.
+        test.equal(recovery_edit(file,19,mark,mark(14),false),some((11,18,some(("@elided",mark(10))))));
+        test.equal(recovery_edit(file,19,mark,mark(4),false),absent);
+        test.equal(recovery_edit(file,19,mark,mark(11)+1,false),absent);
+        test.equal(recovery_edit(file,18,mark,mark(14),false),absent);
+        let unique = ["fn","main","(",")","{","let","a","=",";","return",";","}"];
+        let ends = |i| if i==8 { mark(9) } else { mark(i) };
+        test.equal(recovery_edit(unique,12,ends,mark(9),true),some((9,9,some((";",mark(9))))));
+        test.equal(recovery_edit(unique,12,mark,mark(8),false),some((5,9,none::<(text,int)>())));
+        let old = ["fn","a","(",")","{","@elided","}"];
+        test.equal(recovery_edit(old,7,mark,mark(5),false),absent);
+        let open = ["fn","a","(",")","{","let","x","=",";"];
+        test.equal(recovery_edit(open,9,mark,mark(8),false),absent);
+        ok(())
+    })
+}
+
+fn test_recovery_retries() -> result<unit> {
+    trials(|n| {
+        let total = n%13;
+        let mut calls = 0;
+        let messages = recovery_messages("first",|| {
+            calls += 1;
+            if calls <= total { some("error "+int_text(calls)) } else { none() }
+        });
+        let mut expected = "first";
+        let printed = if total > 7 { 7 } else { total };
+        for i in 0..printed { expected += "\nerror "+int_text(i+1); }
+        test.equal(messages,expected);
+        test.equal(calls,if total >= 7 { 7 } else { total+1 });
+        ok(())
+    })
+}

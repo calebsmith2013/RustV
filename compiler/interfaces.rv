@@ -40,7 +40,9 @@ fn edit_interface(list<text> structure, list<(text,text)> headers) -> EditInterf
     EditInterface(structure,headers,slots)
 }
 
-fn edit_snapshot(list<text> words) -> (EditIndex,list<FunctionBody>) {
+// A declaration points at a body only if its header ends at an opening
+// brace. Recovery and incremental checks must agree on all boundaries.
+fn function_sites(list<text> words) -> (list<SourceSymbol>,list<FunctionBody>) {
     let mut symbols=list<SourceSymbol>();
     let mut openings=list<int>();
     for item in source_symbols(words) {
@@ -49,7 +51,11 @@ fn edit_snapshot(list<text> words) -> (EditIndex,list<FunctionBody>) {
             push(openings,item.end);
         }
     }
-    let bodies=function_bodies(words,openings);
+    (symbols,function_bodies(words,openings))
+}
+
+fn edit_snapshot(list<text> words) -> (EditIndex,list<FunctionBody>) {
+    let (symbols,bodies)=function_sites(words);
     let mut headers=list<(text,text)>();
     let mut spans=list<(int,int)>();
     let mut users=list<(text,list<int>)>();

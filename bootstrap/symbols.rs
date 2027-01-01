@@ -10,6 +10,7 @@ pub(super) struct Variant {
 pub(super) struct Symbol {
     pub(super) first: usize,
     pub(super) owner: usize,
+    #[cfg(not(rv_scanner))]
     pub(super) end: usize,
     pub(super) variants: Vec<Variant>,
 }

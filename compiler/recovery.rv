@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // Select a recovery point inside an already balanced function body.
 // Never invent a value for a broken initializer. A later read of that
 // name would produce a misleading second error.
@@ -54,4 +56,64 @@ fn recovery_plan(list<text> words, int open, int close, int at, bool missing_end
         return Recovery::Remove(start, pos + 1);
     }
     Recovery::Body
+}
+
+// Use exactly the token at the diagnostic and earlier declarations. The
+// driver supplies a borrowed view of the words only on a failed parse.
+fn recovery_hint(mut text message, int at, fn(int) -> text word) -> (bool,text) {
+    if utf8.starts_with(message,"expected ;, got ") && statement_start(word(at)) {
+        message += "\n  = insert `;` before `"+word(at)+"`";
+        return (true,message);
+    }
+    if message == "expected an expression before ;" && at > 0 && word(at-1) == "=" {
+        message += "\n  = provide a value after `=`";
+    } else if let some(name) = utf8.strip_prefix(message,"cannot modify immutable binding ") {
+        for i in 1..at {
+            if word(i-1) == "let" && word(i) == name {
+                message += "\n  = declare `let mut "+name+"` if this binding should change";
+                break;
+            }
+        }
+    }
+    (false,message)
+}
+
+// Return a half-open token range and an optional insertion with its
+// original byte offset. A previous semicolon repair can share an offset
+// with the next token. Prefer that last occurrence on a second failure.
+fn recovery_edit(list<text> words, int count, fn(int) -> int start, int offset, bool missing)
+        -> option<(int,int,option<(text,int)>)> {
+    if count != list_len(words) { return none(); }
+    let mut at = count;
+    while at > 0 {
+        at -= 1;
+        if start(at) == offset { break; }
+    }
+    if at == 0 { return none(); }
+    let (headers,bodies) = function_sites(words);
+    for body in bodies {
+        let open = body.opening;
+        let close = body.closing;
+        if at <= open || at > close { continue; }
+        match recovery_plan(words,open,close,at,missing) {
+            Recovery::Semicolon { return some((at,at,some((";",offset)))); }
+            Recovery::Remove(first,next) { return some((first,next,none::<(text,int)>())); }
+            Recovery::Body {
+                if words[open+1] == "@elided" { return none(); }
+                return some((open+1,close,some(("@elided",start(open)))));
+            }
+        }
+    }
+    none()
+}
+
+// Each callback performs one fresh parse. A successful retry still
+// leaves the initial diagnostic intact and provides no executable code.
+fn recovery_messages(mut text first, mut fn() -> option<text> retry) -> text {
+    for i in 1..8 {
+        let some(message) = retry() else { break; };
+        first += "\n";
+        first += message;
+    }
+    first
 }

@@ -2378,28 +2378,11 @@ mod scanner {
         Ok((end as usize, types.into_vec()))
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn recovery_plan(words: &mut Vec<String>, open: usize, close: usize, at: usize, missing: bool) -> rv_Recovery {
-        with_words(words, |source| rv_recovery_plan(source, open as u64, close as u64, at as u64, missing))
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn function_bodies(words: &mut Vec<String>, openings: Vec<usize>) -> Vec<super::frontend::Body> {
-        let positions = RvList::new(openings.into_iter().map(|i| i as u64).collect());
-        let bodies = with_words(words, |source| rv_function_bodies(source, positions));
-        bodies.0.iter().map(|body| super::frontend::Body {
-            open: body.p_opening as usize,
-            close: body.p_closing as usize,
-            external: body.p_external_input,
-        }).collect()
-    }
-
     pub(super) fn source_symbols(words: &mut Vec<String>) -> Vec<super::symbols::Symbol> {
         let symbols = with_words(words, rv_source_symbols);
         symbols.0.iter().map(|s| super::symbols::Symbol {
             first: s.p_first as usize,
             owner: s.p_owner as usize,
-            end: s.p_end as usize,
             variants: s.p_variants.0.iter().map(|v| super::symbols::Variant {
                 name: v.p_name as usize,
                 close: v.p_close as usize,

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Retry source analysis only after a parse failure. Each retry uses new
 //! scopes, type variables and imports. Repaired input is diagnostic-only.
-use super::{function_bodies, options, tokenize_file, Path, Report, Source};
+#[cfg(not(rv_scanner))]
+use super::function_bodies;
+use super::{options, tokenize_file, Path, Report, Source};
 use std::path::PathBuf;
 
 pub(crate) struct Failure {
@@ -10,15 +12,23 @@ pub(crate) struct Failure {
     pub missing_end: bool,
 }
 
-// The diagnostic and both fix clients use the same set of statement starts.
+// Seed diagnostics and fixes share the statement starters.
+#[cfg(not(rv_scanner))]
 pub(crate) fn statement_start(word: &str) -> bool {
-    #[cfg(rv_scanner)]
-    { super::super::scanner::rv_statement_start(word.to_owned()) }
-    #[cfg(not(rv_scanner))]
-    { matches!(word, "let" | "return" | "if" | "while" | "for" | "match" | "loop"
-        | "break" | "continue" | "defer" | "spawn") }
+    matches!(word, "let" | "return" | "if" | "while" | "for" | "match" | "loop"
+        | "break" | "continue" | "defer" | "spawn")
 }
 
+#[cfg(rv_scanner)]
+pub(crate) fn add_hint(words: &[String], at: usize, message: &mut String) -> bool {
+    let (missing, hint) = super::super::scanner::rv_recovery_hint(
+        std::mem::take(message), at as u64, |i| words[i as usize].clone(),
+    );
+    *message = hint;
+    missing
+}
+
+#[cfg(not(rv_scanner))]
 pub(crate) fn add_hint(words: &[String], at: usize, message: &mut String) -> bool {
     let word = words[at].as_str();
     let missing_end = message.starts_with("expected ;, got ") && statement_start(word);
@@ -34,9 +44,6 @@ pub(crate) fn add_hint(words: &[String], at: usize, message: &mut String) -> boo
     }
     missing_end
 }
-
-#[cfg(rv_scanner)]
-use super::super::scanner::{recovery_plan, rv_Recovery as Plan};
 
 #[cfg(not(rv_scanner))]
 #[allow(non_camel_case_types)]
@@ -102,6 +109,7 @@ fn recovery_plan(
     Plan::v_Body
 }
 
+#[cfg(not(rv_scanner))]
 impl Failure {
     fn isolate(&self, file: &mut Source) -> bool {
         let Some(at) = file.starts.iter().rposition(|&start| start == self.offset) else {
@@ -146,43 +154,65 @@ impl Failure {
     }
 }
 
+// A retry can only edit the diagnostic copy of a file. Apply exactly
+// the same splice to its token storage and original position map.
+#[cfg(rv_scanner)]
+impl Failure {
+    fn isolate(&self, file: &mut Source) -> bool {
+        use super::super::scanner::{rv_recovery_edit, with_words};
+        let Source { words, starts } = file;
+        let edit = with_words(words, |tokens| {
+            rv_recovery_edit(tokens, starts.len() as u64, |i| starts[i as usize] as u64,
+                self.offset as u64, self.missing_end)
+        });
+        let Some((first, end, insert)) = edit else { return false };
+        let range = first as usize..end as usize;
+        starts.splice(range.clone(), insert.as_ref().map(|(_, offset)| *offset as usize));
+        words.splice(range, insert.map(|(word, _)| word));
+        true
+    }
+}
+
 pub(crate) fn collect<S: AsRef<str>>(
     message: String,
-    mut failure: Failure,
+    failure: Failure,
     sources: &[(&Path, S)],
     report: Option<&Report>,
     project: &super::Libraries,
 ) -> String {
-    let mut errors = vec![message];
     let Ok(mut files) = sources
         .iter()
         .map(|(path, text)| tokenize_file(path, text.as_ref(), None))
         .collect::<super::Result<Vec<_>>>()
     else {
-        return errors.remove(0);
+        return message;
     };
-    // Limit failed reparses as well as emitted diagnostics. An unbalanced
-    // edit or an error in the header never triggers speculative recovery.
-    for _ in 1..8 {
-        let Some(i) = sources.iter().position(|&(path, _)| path == failure.path) else {
-            break;
-        };
-        if !failure.isolate(&mut files[i]) {
-            break;
-        }
-        // Reparse with fresh declarations, retaining the same package
-        // identities and target rules even when names overlap.
+    let mut pending = Some(failure);
+    let retry = || {
+        let failure = pending.take()?;
+        let i = sources.iter().position(|&(path, _)| path == failure.path)?;
+        if !failure.isolate(&mut files[i]) { return None; }
+        // Keep the original package identities even when names overlap.
         let mut check = options(project.host_declarations);
         check.ownership = project.ownership.clone();
         check.target = project.target;
         check.synchronous = project.synchronous;
-        let Err(more) = super::super::compile_pass(sources, &mut check, files.clone(), report)
-        else {
-            break;
-        };
-        errors.push(more);
-        let Some(next) = check.failure else { break };
-        failure = next;
+        let more = super::super::compile_pass(sources, &mut check, files.clone(), report).err()?;
+        pending = check.failure;
+        Some(more)
+    };
+    #[cfg(rv_scanner)]
+    {
+        super::super::scanner::rv_recovery_messages(message, retry)
     }
-    errors.join("\n")
+    #[cfg(not(rv_scanner))]
+    {
+        let mut retry = retry;
+        let mut errors = vec![message];
+        for _ in 1..8 {
+            let Some(more) = retry() else { break };
+            errors.push(more);
+        }
+        errors.join("\n")
+    }
 }

@@ -103,9 +103,6 @@ pub(super) struct Body {
     pub external: bool,
 }
 
-#[cfg(rv_scanner)]
-use super::scanner::function_bodies;
-
 #[cfg(not(rv_scanner))]
 fn function_bodies(words: &mut Vec<String>, openings: Vec<usize>) -> Vec<Body> {
     let mut result = vec![];
