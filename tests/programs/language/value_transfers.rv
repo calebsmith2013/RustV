@@ -169,6 +169,41 @@ fn list_sizes(list<int> shared) -> list<int> {
     sizes
 }
 
+fn unwrap_queue(option<list<int>> available) -> list<int> {
+    let some(ready) = available else { return []; };
+    ready
+}
+
+fn unwrap_success(result<list<int>> response) -> list<int> {
+    let ok(items) = response else { return []; };
+    items
+}
+
+fn unwrap_error(result<int> rejected) -> text {
+    let err(message) = rejected else { return ""; };
+    message
+}
+
+fn check_queue(option<list<int>> original_queue) -> option<list<int>> {
+    let some(ready) = original_queue else { return none(); };
+    if list_len(ready)>1 { return original_queue; }
+    none()
+}
+
+fn fallback_queue(option<list<int>> fallback) -> option<list<int>> {
+    let some(ready) = fallback else { return fallback; };
+    some(ready)
+}
+
+fn repeat_queue(option<list<int>> repeated) -> int {
+    let mut size=0;
+    for i in 0..3 {
+        let some(ready) = repeated else { return 0; };
+        size+=list_len(ready);
+    }
+    size
+}
+
 fn main() -> result<unit> {
     enum_updates()?;
     let mut b = list<bytes>();
@@ -243,6 +278,10 @@ fn main() -> result<unit> {
        duplicate_queue([4])!=[4] || list_sizes([2])!=[2,2,2] {
         return err("tuple call snapshots");
     }
+    if unwrap_queue(some([3]))!=[3] || unwrap_queue(none())!=[] ||
+       unwrap_success(ok([2]))!=[2] || unwrap_error(err("lost"))!="lost" ||
+       check_queue(some([4,5]))!=some([4,5]) || fallback_queue(none())!=none() ||
+       repeat_queue(some([4,5]))!=6 { return err("let-else snapshots"); }
     print("transfers ok");
     ok(())
 }

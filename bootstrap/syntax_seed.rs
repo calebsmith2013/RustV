@@ -588,6 +588,19 @@ fn final_scope(words: &[String], input: usize, pos: usize, mut depth: usize) -> 
     None
 }
 
+fn final_unwrap(words: &[String], tag: usize) -> Option<usize> {
+    let [kind, open, binding, close, eq, subject, fallback, start, ..] = words.get(tag..)? else {
+        return None;
+    };
+    let name = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+    if !matches!(kind.as_str(), "some" | "ok" | "err") || open != "(" || !name(binding)
+        || close != ")" || eq != "=" || !name(subject) || fallback != "else" || start != "{"
+    {
+        return None;
+    }
+    final_scope(words, tag + 5, tag + 8, 1)
+}
+
 pub(super) fn final_match(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
     if first >= words.len() { return None; }
     let token = |i: usize| words.get(i).map(String::as_str);
@@ -596,6 +609,9 @@ pub(super) fn final_match(words: Arc<Vec<String>>, first: usize) -> Option<usize
     let mut tuple = false;
     if token(pos)? == "let" {
         pos += 1;
+        if matches!(token(pos)?, "some" | "ok" | "err") {
+            return final_unwrap(&words, pos);
+        }
         if token(pos)? == "mut" { pos += 1; }
         if token(pos)? == "(" {
             pos += 1;
@@ -1385,6 +1401,7 @@ fn transfer_bounds() {
         assert_eq!(return_end(empty.clone(), start, false, |_| true), 0);
         assert_eq!(final_match(empty.clone(), start), None);
         assert_eq!(final_tuple_input(&empty, start), None);
+        assert_eq!(final_unwrap(&empty, start), None);
         assert!(!index_receiver(empty.clone(), start));
         assert!(!field_binding(empty.clone(), start, start));
         assert_eq!(final_input(empty.clone(), start, 0), None);

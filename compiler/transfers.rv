@@ -339,7 +339,22 @@ fn _final_scope(list<text> tokens, int input, mut int pos, mut int depth) -> int
     0
 }
 
-// Consume a complete match subject or the first argument of a tuple call.
+// A let-else initializer is still available on the failure path. Check
+// that path and all remaining statements before consuming the subject.
+fn final_unwrap(list<text> tokens, int tag) -> int {
+    let size = list_len(tokens);
+    if tag>=size || size-tag<8 { return 0; }
+    let kind = tokens[tag];
+    if kind!="some" && kind!="ok" && kind!="err" { return 0; }
+    let input = tag+5;
+    if tokens[tag+1]!="(" || !letter(text_byte_at(tokens[tag+2],0)) ||
+       tokens[tag+3]!=")" || tokens[tag+4]!="=" ||
+       !letter(text_byte_at(tokens[input],0)) ||
+       tokens[input+1]!="else" || tokens[input+2]!="{" { return 0; }
+    _final_scope(tokens,input,input+3,1)
+}
+
+// Consume a match or let-else subject or the first argument of a tuple call.
 // Only consider statement heads and direct initializers. Walk balanced
 // arms and the remaining block, including guards and fallback paths.
 // The caller checks ownership and the resolved declaration's block.
@@ -352,6 +367,9 @@ fn final_match(list<text> tokens, int first) -> int {
         // Peek only inside the token range. An incomplete binding cannot
         // prove a move, even when a prefix is valid tuple syntax.
         pos += 1;
+        if pos<count && (tokens[pos]=="some" || tokens[pos]=="ok" || tokens[pos]=="err") {
+            return final_unwrap(tokens,pos);
+        }
         if pos < count && tokens[pos] == "mut" { pos += 1; }
         if pos >= count { return 0; }
         if tokens[pos] == "(" {

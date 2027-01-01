@@ -474,3 +474,46 @@ fn test_compiler_tuple_input() -> result<unit> {
         ok(())
     })
 }
+
+// Check both paths of a let-else, including nested failure blocks, and
+// reject expressions or other bindings with a similar spelling.
+fn test_compiler_unwrap_input() -> result<unit> {
+    trials(|n| {
+        let input = "saved"+int_text(n);
+        let pad = [";";n%9];
+        let start = list_len(pad);
+        let body = ["if","flag","{","return","1",";","}","return","0",";","}",";","use_it","(","found",")",";","}"];
+        for tag in ["some","ok","err"] {
+            let front = [..pad,"let",tag,"(","found",")","="];
+            let at = list_len(front);
+            let head = [..front,input,"else","{"];
+            let words = [..head,..body];
+            test.equal(final_match(words,start),at);
+            test.equal(final_unwrap(words,start+1),at);
+            for end in start..list_len(words) {
+                test.equal(final_match(words[..end],start),0);
+            }
+            for i in at+1..list_len(words) {
+                test.equal(final_match([..words[..i],input,..words[i..]],start),0);
+            }
+            for tail in [[input,".","field"],["call","(",input,")"],["9"],["(",input,")"]] {
+                test.equal(final_match([..front,..tail,"else","{",..body],start),0);
+            }
+            for token in ["spawn","@{","fn","|"] {
+                test.equal(final_match([..head,token,..body],start),0);
+            }
+            for i in start+2..at {
+                let mut broken = words;
+                broken[i]="?";
+                test.equal(final_match(broken,start),0);
+            }
+            let plan = |position| statement_transfer(words,start,start+1,none(),|_| false,|_| true,|_| position);
+            test.equal(plan(some(start+1)),(start+1,0,some(at)));
+            test.equal(plan(some(start)),(start+1,0,none::<int>()));
+            test.equal(plan(none::<int>()),(start+1,0,none::<int>()));
+        }
+        test.equal(final_unwrap(["other","(","a",")","=",input,"else","{",..body],0),0);
+        test.equal(final_unwrap([],MAX_INT),0);
+        ok(())
+    })
+}

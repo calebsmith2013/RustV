@@ -2715,6 +2715,7 @@ Integrity	compiler.interpolation	test_field_text	compiler.field_text	Keep one or
 Input	compiler.interpolation	test_field_tokens	compiler.field_text compiler.field_tokens	Restore quoted expressions and nested positions while validating escaped braces, format suffixes and expression errors
 Limits	compiler.interpolation	test_text_tokens	compiler.text_tokens	Expand only adjacent f prefixes and stop at the nesting limit before consuming the quote
 Integrity	compiler.interpolation	test_compiler_interpolated_text	compiler.format_parts compiler.interpolated_text	Preserve Unicode alignment, evaluation order and type locations and stop at the first failed interpolation read.
+Integrity	compiler.transfers	test_compiler_unwrap_input	compiler.final_unwrap	Move a local option or result only when neither path of let-else reads it again
 Integrity	compiler.transfers	test_compiler_tuple_input	compiler.final_tuple_input compiler._final_scope	Transfer a direct tuple initializer only for the last read of a local input in the current block
 Integrity	compiler.transfers	test_compiler_statement_transfer	compiler.statement_transfer	Keep inherited moves, respect declaration boundaries and allow only final inputs to mutations and local initializers.
 Integrity	compiler.conditionals	test_compiler_conditional_chain	compiler.conditional_chain	Preserve branch coverage, final fallback blocks, missing else errors and counter guards across conditional chains.

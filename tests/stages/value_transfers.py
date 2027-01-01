@@ -42,6 +42,10 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
                      "rv_paired(Clone::clone(&p_original),Clone::clone(&p_original))",
                      "rv_consume_queue(Clone::clone(&p_shared),p_i)"):
             assert call in code, (mode, call)
+        for name in ("available", "response", "rejected"):
+            assert f"= (p_{name}) else" in code, (mode, name)
+        for name in ("original_queue", "fallback", "repeated"):
+            assert f"= (Clone::clone(&p_{name})) else" in code, (mode, name)
         assert code.count("rv_checked(p_computed,") == 2, mode
         assert "rv_suffix(Clone::clone(&p_prefix)," in code, mode
         # Independent variant fields allow a move. Repeated arguments
