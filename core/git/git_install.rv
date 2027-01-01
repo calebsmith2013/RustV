@@ -685,6 +685,54 @@ fn _install_rights(int mode, option<(int,int,int)> previous)
     (mode & 0o777,none())
 }
 
+// Capture the identity and ownership visible to a Unix checkout guard.
+// A rename changes ctime. Compare timestamps across each individual read,
+// but keep checking the original owner and mode across the move.
+eq struct _InstallStamp(int device, int inode, int seconds, int nanos, int size,
+                        int mode, int user, int group, int links);
+
+// Decide whether the tracked entry can be safely moved to the backup.
+fn _install_eligible(_InstallStamp file, int mode, int owner, int device) -> bool {
+    if file.user!=owner || file.device!=device || file.links!=1 || (file.mode & 0o7000)!=0 {
+        return false;
+    }
+    let kind=file.mode & 0o170000;
+    if mode==0o120000 { return kind==0o120000; }
+    if mode!=0o100644 && mode!=0o100755 { return false; }
+    kind==0o100000 && (file.mode & 0o200)!=0 && ((file.mode ^ mode) & 0o100)==0
+}
+
+// On a failed write the guard owns only an unchanged prefix. Publication
+// and all checks of saved originals require the entire expected payload.
+// Never request another block after a mismatched or incomplete read.
+fn _install_contents(bytes expected, int size, bool complete,
+                     mut fn(int,int) -> option<bytes> read) -> bool {
+    if size>buf.len(expected) || complete && size!=buf.len(expected) { return false; }
+    let mut at=0;
+    while at<size {
+        let width=if size-at>32768 { 32768 } else { size-at };
+        let some(block)=read(at,width) else { return false; };
+        if block!=expected[at..at+width] { return false; }
+        at+=width;
+    }
+    true
+}
+
+// The open descriptor pins the inode. Read the directory entry without
+// following links after checking the payload to catch a concurrent swap.
+fn _install_matches(_InstallStamp start, bytes expected, bool complete,
+                    mut fn(int,int) -> option<bytes> read, fn() -> option<bytes> target,
+                    fn() -> option<_InstallStamp> current) -> bool {
+    if start.links!=1 { return false; }
+    let kind=start.mode & 0o170000;
+    if kind==0o120000 {
+        if start.size!=buf.len(expected) || target()!=some(expected) { return false; }
+    } else if kind!=0o100000 || !_install_contents(expected,start.size,complete,|at,size| read(at,size)) {
+        return false;
+    }
+    current()==some(start)
+}
+
 // Keep an open directory for each updated gitlink. New submodule paths
 // are pinned separately by the guard that creates their directories.
 fn _install_pins(list<_InstallFile> added, list<bytes> created) -> list<bytes> {

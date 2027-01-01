@@ -53,6 +53,12 @@ fn matrices(compute.Session session) -> result<unit> {
     let b = tensor.create([17, 47], samples(17 * 47))?;
     let tiles = await_rust(compute.matmul_f32(session, a, b))?;
     close(tiles.value, tensor.matmul(a, b)?)?;
+    // Three chunks on a host with at least three workers. The first
+    // plane boundary falls inside a chunk and the last chunk is short.
+    let batch = tensor.create([2, 67, 65], samples(2 * 67 * 65))?;
+    let weights = tensor.create([65, 73], samples(65 * 73))?;
+    let parallel = await_rust(compute.matmul_f32(session, batch, weights))?;
+    close(parallel.value, tensor.matmul(batch, weights)?)?;
     ok(())
 }
 
@@ -68,6 +74,12 @@ fn filters(compute.Session session) -> result<unit> {
     let line = tensor.create([1, 5], [1f64, 2f64, 3f64, 4f64, 5f64])?;
     let edge = await_rust(compute.filter_f32(session, small, line))?;
     close(edge.value, tensor.create([1, 2], [18f64, 13f64])?)?;
+    // Only the central tap belongs to each plane, including the middle
+    // plane where both neighbors are valid addresses in the input.
+    let planes = tensor.create([3, 1, 1], [1f64, -2f64, 4f64])?;
+    let mask = tensor.with_value(tensor.filled([5, 3], 9f64)?, [2, 1], 3f64)?;
+    let centers = await_rust(compute.filter_f32(session, planes, mask))?;
+    close(centers.value, tensor.create([3, 1, 1], [3f64, -6f64, 12f64])?)?;
     // The last workgroup wraps to the second dispatch row. Mark its
     // last element so missing, duplicated and truncated stores show up.
     let width = 65535 * 8 + 3;

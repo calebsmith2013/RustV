@@ -254,6 +254,10 @@ It links as a separate crate. Send requests via the shared
 `http_listener::write_request` adapter, which always flushes after the
 body. The lower-level `net` write modes are private to the base crate.
 Keep the separate client build independent of the full server.
+The client aliases `task` as `task_channels`. Keep the `Until` action
+and its constructor visible through this alias so both builds can borrow
+a single pinned read. It remains hidden from the RustV API. `python3 tests/stages/http_client.py`
+also compiles the client as a separate crate to catch visibility errors.
 
 Use `python3 tools/build_http_component.py build/kit HOST --output build/dist`
 after the native portable release build. Run `python3 tests/sdk/http_component.py

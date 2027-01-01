@@ -4,6 +4,7 @@
 // two dimensions explicit so filters can never cross a plane boundary.
 struct Geometry(list<int> dims, int planes, int rows, int cols, int inner, int height, int width);
 
+// Flatten batch axes and validate filters and output extents before dispatch.
 fn geometry(bool filter, list<int> left, list<int> right) -> result<Geometry> {
     let rank = list_len(left);
     if rank < 2 || list_len(right) != 2 {
@@ -32,4 +33,15 @@ fn geometry(bool filter, list<int> left, list<int> right) -> result<Geometry> {
     let mut dims = left;
     dims[rank - 1] = right[1];
     ok(Geometry(dims, planes, rows, right[1], inner, 0, 0))
+}
+
+// Each 8x8 workgroup produces a 32x32 tile for matrix products or
+// an 8x8 tile for filters. Spread the flattened groups across two
+// axes within the guaranteed Vulkan limit of 65535 groups per axis.
+fn dispatch_grid(Geometry shape) -> (int,int,int) {
+    let rows = shape.planes * shape.rows;
+    let tile = if shape.inner == 0 { 8 } else { 32 };
+    let groups = ((rows + tile - 1) / tile) * ((shape.cols + tile - 1) / tile);
+    let x = if groups > 65535 { 65535 } else { groups };
+    (rows, x, (groups + x - 1) / x)
 }

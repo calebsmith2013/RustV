@@ -725,6 +725,7 @@ fn studio_main() -> result<unit> {
     let console = new_project(driver,"Console",fs.join(tmp.path,"Console app"))?;
     s = load_studio(s,console)?;
     s=palette_checks(s)?;
+    s=theme_checks(s)?;
     s=settings_checks(s)?;
     s=terminal_checks(s)?;
     s=console_checks(s)?;
@@ -5202,6 +5203,13 @@ fn terminal_checks(mut Studio s) -> result<Studio> {
         if !text_contains(content,if index==0 { "terminal one" } else { "terminal two" }) {
             return err("Terminal selection lost its scrollback.");
         }
+        if index==1 {
+            display_theme("daylight")?;
+            if terminal_selection(pty_id(current.id))!=content {
+                return err("Switching to a light theme cleared the terminal selection.");
+            }
+            display_theme(workspace_theme(s.view.saved))?;
+        }
     }
     s=pump(s,100)?;
     let normal=height("stage");
@@ -5673,6 +5681,83 @@ fn parallel_watcher_checks(mut Studio s) -> result<Studio> {
     s=clear_active_chat(s,false);
     print("ok  independent watchers, frozen file snapshots and aligned edit proposals");
     pump(s,100)
+}
+
+fn theme_checks(mut Studio s) -> result<Studio> {
+    let dir=fs.temporary()?;
+    let previous=s.view;
+    s.view.dir=some(dir.path);
+    let file="doc:"+s.editor.file;
+    let original=value(file);
+    let caret=cursor(file).2;
+    replace_range(file,0,0,"// theme preview\n");
+    s=pump(s,80)?;
+    select_range(file,3,8);
+    let before=value(file);
+    let revision=source_revision(file);
+    let selected=selection(file);
+    s=dispatch(s,"commands","")?;
+    set_value("palette-query","color theme");
+    s=pump(dispatch(s,"palette-query","")?,100)?;
+    let panel=unbox(option_ok_or(s.settings,"Missing theme command.")?);
+    if panel.spot!="theme" || active_theme()!="graphite" || !visible("settings-theme:graphite") || visible("settings-review") {
+        return err("The color theme command should open Workspace on Graphite.");
+    }
+    s=dispatch(s,"settings-theme:unknown","")?;
+    if visible("settings-review") || visible("settings-error") { return err("Accepted an unknown theme."); }
+    for (name,_) in theme_choices() {
+        s=dispatch(s,"settings-theme:"+name,"")?;
+        if active_theme()!=name || visible("settings-error") || workspace_theme(s.view.saved)!="graphite" ||
+            fs.entry_exists(fs.join(dir.path,"studio.json"))? || value(file)!=before || !modified(file) ||
+            selection(file)!=selected || source_revision(file)!=revision {
+            return err("Previewing "+name+" failed, saved early or disturbed the editor.");
+        }
+    }
+    s=dispatch(s,"settings-restore:theme","")?;
+    if active_theme()!="graphite" || visible("settings-review") { return err("Inline theme Undo failed."); }
+    s=dispatch(s,"settings-theme:grove","")?;
+    s=dispatch(s,"settings-review","")?;
+    if value("settings-delta:theme-detail")!="Graphite   →   Grove" { return err("Missing theme in pending changes."); }
+    s=dispatch(s,"settings-undo:theme","")?;
+    if active_theme()!="graphite" { return err("Undo in the summary left a theme preview."); }
+    s=dispatch(s,"settings-theme:midnight","")?;
+    s=dispatch(s,"settings-close","")?;
+    s=dispatch(s,"settings-discard","")?;
+    if active_theme()!="graphite" || reviewing(s) { return err("Discard left a theme preview."); }
+    s=dispatch(s,"preferences","")?;
+    s=dispatch(s,"settings-theme:paper","")?;
+    let blocked=fs.join(dir.path,"regular-file");
+    fs.replace_text(blocked,"occupied")?;
+    s.view.dir=some(blocked);
+    s=dispatch(s,"settings-apply","")?;
+    if !reviewing(s) || !visible("settings-error") || workspace_theme(s.view.saved)!="graphite" || active_theme()!="paper" {
+        return err("A failed save should leave the draft open for retry.");
+    }
+    s.view.dir=some(dir.path);
+    s=dispatch(s,"settings-apply","")?;
+    if active_theme()!="paper" || workspace_theme(read_preferences(dir.path)?)!="paper" {
+        return err("Apply did not keep the selected theme.");
+    }
+    display_theme("graphite")?;
+    s=startup_view(s,some(dir.path));
+    if active_theme()!="paper" { return err("Startup did not restore the selected theme."); }
+    s=dispatch(s,"preferences","")?;
+    s=dispatch(s,"settings-defaults","")?;
+    s=dispatch(s,"settings-revert","")?;
+    if active_theme()!="paper" { return err("Revert did not restore the saved theme."); }
+    s=dispatch(s,"settings-defaults","")?;
+    s=dispatch(s,"settings-apply","")?;
+    if active_theme()!="graphite" || workspace_theme(read_preferences(dir.path)?)!="graphite" ||
+        source_revision(file)!=revision || selection(file)!=selected {
+        return err("Resetting the theme lost the active editor or the original palette.");
+    }
+    let _=tab_history(file,"undo");
+    if value(file)!=original { return err("Changing the theme lost the editor's undo history."); }
+    select_range(file,caret,caret);
+    s.view=previous;
+    render_recent(s.view.saved);
+    print("ok  live themes, editor state, Undo, Discard, Apply, startup and workspace defaults");
+    pump(s,90)
 }
 
 fn settings_checks(mut Studio s) -> result<Studio> {

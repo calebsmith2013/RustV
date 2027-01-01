@@ -314,7 +314,9 @@ impl<T, F: Future<Output = T> + Unpin> rustv_std::RvAction<(Timer,), Option<T>> 
     }
 }
 
-pub(super) struct Until<'a, F>(pub(super) &'a Cancellation, pub(super) F);
+// The optional HTTP crate borrows this same action via the task re-export.
+#[doc(hidden)]
+pub struct Until<'a, F>(pub &'a Cancellation, pub F);
 
 impl<T, F: Future<Output = T> + Unpin> rustv_std::RvAction<(), Option<T>> for Until<'_, F> {
     // Borrow the caller’s pinned operation for the cancellation race.

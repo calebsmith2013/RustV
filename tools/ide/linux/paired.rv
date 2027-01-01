@@ -3,7 +3,7 @@ use rust native;
 //! Aligned, read-only GtkSourceViews. The gutter and selection copier use
 //! the real file coordinates, never placeholder text from the display.
 use crate::gtk::*;
-use crate::widgets::{connect,event_id,lookup,send,widget};
+use crate::widgets::{connect,event_id,lookup,send,theme_color,widget};
 use rustv_std::RvList;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -98,15 +98,21 @@ unsafe extern "C" fn copy_visible(Obj view, Obj data) {
     }
 }
 
+fn gutter_ink(&str role) -> String {
+    let [r,g,b,_]=theme_color(role).map(|v|(v*255.0).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
 unsafe extern "C" fn number_cell(Obj renderer, *const Iter start, *const Iter _end, u32 _state, Obj data) {
     let row=unsafe { gtk_text_iter_get_line(start) as usize };
     let label=COLUMNS.with_borrow(|columns| {
         let Some(column)=columns.get(unsafe { event_id(data) }) else { return String::new(); };
         let Some(cell)=column.cells.get(row) else { return String::new(); };
-        if cell.folded { return "<span foreground=\"#92a8c5\">⋯</span>".to_owned(); }
+        if cell.folded { return format!("<span foreground=\"{}\">⋯</span>",gutter_ink("dim")); }
         if cell.number==0 { return String::new(); }
-        let (ink,sign)=if cell.group==0 { ("#8695b0"," ") }
-            else if column.right { ("#70dcbf","+") } else { ("#fc9ca9","−") };
+        let (role,sign)=if cell.group==0 { ("gutter"," ") }
+            else if column.right { ("insert_ink","+") } else { ("remove_ink","−") };
+        let ink=gutter_ink(role);
         let pointer=if cell.group!=0 && cell.group==column.current { "›" } else { " " };
         // Only numbers and fixed glyphs enter Pango markup.
         format!("<span foreground=\"{ink}\">{pointer} {} {sign}</span>",cell.number)
@@ -139,15 +145,15 @@ unsafe fn prepare(Obj view, &str id, usize count, bool right) {
         gtk_source_gutter_renderer_set_size(renderer,if count>999 { 84 } else { 64 });
         connect(renderer,c"query-data",number_cell as *const (),id);
         gtk_source_gutter_insert(gutter,renderer,-40);
-        let fold=gtk_text_buffer_create_tag(buffer,c"fold".as_ptr(),c"paragraph-background".as_ptr(),
-            c"#202d40".as_ptr(),c"foreground".as_ptr(),c"#a8bad2".as_ptr(),NIL);
+        let fold=gtk_text_buffer_create_tag(buffer,c"fold".as_ptr(),c"paragraph-background-rgba".as_ptr(),
+            theme_color("blue_low").as_ptr(),c"foreground-rgba".as_ptr(),theme_color("blue").as_ptr(),NIL);
         connect(fold,c"event",expand_unchanged as *const (),id);
-        let shade=if right { c"#12362e" } else { c"#39232f" };
-        let accent=if right { c"#1a594b" } else { c"#703746" };
-        gtk_text_buffer_create_tag(buffer,c"line".as_ptr(),c"paragraph-background".as_ptr(),shade.as_ptr(),NIL);
-        gtk_text_buffer_create_tag(buffer,c"gap".as_ptr(),c"paragraph-background".as_ptr(),c"#1b2230".as_ptr(),NIL);
-        gtk_text_buffer_create_tag(buffer,c"word".as_ptr(),c"background".as_ptr(),accent.as_ptr(),
-            c"foreground".as_ptr(),c"#f5fbff".as_ptr(),NIL);
+        let shade=theme_color(if right { "insert_bg" } else { "remove_bg" });
+        let accent=theme_color(if right { "insert_word" } else { "remove_word" });
+        gtk_text_buffer_create_tag(buffer,c"line".as_ptr(),c"paragraph-background-rgba".as_ptr(),shade.as_ptr(),NIL);
+        gtk_text_buffer_create_tag(buffer,c"gap".as_ptr(),c"paragraph-background-rgba".as_ptr(),theme_color("well").as_ptr(),NIL);
+        gtk_text_buffer_create_tag(buffer,c"word".as_ptr(),c"background-rgba".as_ptr(),accent.as_ptr(),
+            c"foreground-rgba".as_ptr(),theme_color("bright").as_ptr(),NIL);
     }
 }
 

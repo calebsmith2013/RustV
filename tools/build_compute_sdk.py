@@ -135,8 +135,8 @@ def package(base, folder, providers):
     if "vulkan" in providers:
         binding, notice = build_sdl(version)
         args.extend(["--extern", f"sdl3_sys={binding}"])
-    subprocess.run([DRIVER, "emit-sync", SOURCE / "geometry.rv", "-o",
-                    folder / "geometry.rs"], check=True)
+    subprocess.run([DRIVER, "emit-sync", SOURCE / "geometry.rv", SOURCE / "cpu_rows.rv",
+                    "-o", folder / "geometry.rs"], check=True)
     for provider in sorted(providers - {"cpu"}):
         args.extend(["--cfg", "compute_" + provider])
     for name in ["lib", *sorted(providers)]:

@@ -181,11 +181,67 @@ fn borrowed(u8 value) {
     assert_eq!(space,[value,value,value^1,value,value]);
 }
 
+// Model a reader and writer with different contiguous chunk sizes.
+struct Split { [u8;37] data, usize at, usize width }
+impl Buf for Split {
+    // The complete stream outlives every short chunk.
+    fn remaining(&self) -> usize { self.data.len()-self.at }
+    // Return at most one segment, including a short final segment.
+    fn chunk(&self) -> &[u8] {
+        &self.data[self.at..(self.at+self.width).min(self.data.len())]
+    }
+    // A transfer must stay within the borrowed segment.
+    fn advance(&mut self, usize n) {
+        assert!(n>0 && n<=self.chunk().len());
+        self.at+=n;
+    }
+}
+
+// SAFETY: All exposed bytes belong to an exclusive, initialized array.
+unsafe impl BufMut for Split {
+    // Only the suffix may be written.
+    fn remaining_mut(&self) -> usize { self.remaining() }
+    // Allow a single segment to be initialized at a time.
+    fn chunk_mut(&mut self) -> &mut UninitSlice {
+        let end = (self.at+self.width).min(self.data.len());
+        UninitSlice::new(&mut self.data[self.at..end])
+    }
+    // SAFETY: All positions in the underlying array are initialized.
+    unsafe fn advance_mut(&mut self, usize n) { self.advance(n); }
+}
+
+// Exercise a segmented source and destination in the same copy.
+fn fragmented(int seed) {
+    let values = std::array::from_fn(|i| (i as u8)^(seed as u8));
+    let mut src = Split { data:values, at:0, width:1+seed as usize%9 };
+    let mut dst = Split { data:[0;37], at:0, width:1+(seed as usize>>8)%11 };
+    let mut prefix = [0u8;17];
+    src.copy_to_slice(&mut prefix);
+    assert_eq!(prefix,values[..17]);
+    dst.put_slice(&prefix);
+    dst.put(&mut src);
+    assert_eq!(src.remaining(),0);
+    assert_eq!(dst.remaining_mut(),0);
+    assert_eq!(dst.data,values);
+    dst.at = 0;
+    dst.put_bytes(0xab,37);
+    assert_eq!(dst.data,[0xab;37]);
+    dst.put_slice(&[]);
+    dst.put_bytes(0,0);
+    src.copy_to_slice(&mut []);
+    let mut clip = Bytes::copy_from_slice(&values);
+    clip.advance(5);
+    let nested = clip.slice(1..=29).slice(2..);
+    assert_eq!(nested.as_ref(),&values[8..35]);
+    assert_eq!(clip.chunk(),&values[5..]);
+}
+
 // Exercise immutable views and independent cursor lifetimes.
 pub async fn rv_buffer_trial(int seed, int size) -> result<(),text> {
     numbers(seed);
     queue(seed,size);
     borrowed(seed as u8);
+    fragmented(seed);
     assert!(Bytes::new().is_empty() && Bytes::default().is_empty());
     let mut empty = BytesMut::new();
     empty.put(Bytes::from("abc"));

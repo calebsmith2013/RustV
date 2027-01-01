@@ -141,8 +141,23 @@ def peer(*, check_reuse=False):
             thread.join()
 
 
+def check_component(work):
+    """Check the HTTP source against the public surface of a separate SDK crate."""
+    base = ROOT / "build"
+    deps = base / "stdlib-deps"
+    subprocess.run([
+        "rustc", "--edition=2021", "--crate-type=rlib", "--crate-name=rustv_http",
+        "--cfg", "rustv_http_component", "--emit=metadata", "-L", base, "-L", deps,
+        "--extern", f"rustv_modules={base / 'librustv_modules.rlib'}",
+        "--extern", f"rustv_std={base / 'librustv_std.rlib'}",
+        "--extern", f"rustv_tls={deps / 'librustv_tls.rlib'}",
+        base / "http_component.rs", "--out-dir", work,
+    ], env=dict(os.environ, RUSTV_CORE_DIR=str(base)), check=True, timeout=180)
+
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
+    check_component(work)
     app = work / ("client" + SUFFIX)
     for driver in STAGES:
         subprocess.run([driver, "build", ROOT / "tests/programs/network/http_client.rv", "-o", app],

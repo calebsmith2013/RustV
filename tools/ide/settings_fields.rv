@@ -43,6 +43,7 @@ fn setting_fields(Preferences p) -> list<Setting> {
     let chat=chat_options(p);
     let providers=[("","Last used"),("Codex","Codex"),("Claude","Claude"),("Ollama","Ollama"),("Custom","Custom")];
     [
+        setting_menu("workspace","Appearance","theme","Color theme","",theme_choices(),workspace_theme(p)),
         setting_toggle("workspace","Appearance","compact","Compact workspace",
             "Reduce the space around tools, tabs and files. Editor text keeps its size.",compact_workspace(p)),
         setting_toggle("workspace","Opening a project","explorer","Show Explorer",
@@ -137,7 +138,8 @@ fn setting_destination(Settings panel) -> (text,text) {
     let key=panel.spot;
     for field in panel.fields {
         if field.key!=key { continue; }
-        let control=if field.kind!="size" { "settings-value:"+key }
+        let control=if key=="theme" { "settings-theme:"+field.current }
+            else if field.kind!="size" { "settings-value:"+key }
             else if field.current=="26" { "settings-less:"+key } else { "settings-more:"+key };
         return ("settings-row:"+key,control);
     }
@@ -283,6 +285,7 @@ fn merge_settings(mut Preferences p, Settings panel) -> Preferences {
         let on=field.current=="1";
         let number=if let ok(n)=parse_int(field.current) { n } else { 0 };
         let key=field.key;
+        if key=="theme" { p.theme=some(field.current); }
         if key=="font" { p.font=number; }
         if key=="wrap" { p.wrap=on; }
         if key=="remember" { p.remember=on; }

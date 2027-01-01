@@ -20,6 +20,10 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([stage, "check", formatted], check=True)
     invalid = work / "invalid.rv"
     for expr, error in [
+        ("map<int>[]", "expected ,, got >"),
+        ("array<int>()", "expected [, got ("),
+        ("set<int>(0)", "expected ), got 0"),
+        ("map<text, list<int>>[for i in 0..3 { i }, 1]", "expected ] after a map comprehension"),
         ('map["x", 1]', "expected => between a map key and its value"),
         ('map["x" =>]', "expected an expression before ]"),
         ("set[..]", "expected a set expression after .."),
@@ -46,4 +50,4 @@ with tempfile.TemporaryDirectory() as directory:
                 assert result.returncode == 1 and error in result.stderr, (expr, stage, flags, result.stderr)
                 diagnostics.append(result.stderr)
             assert len(set(diagnostics)) == 1, diagnostics
-print("Collection literals, comprehensions, spread order, formatting and 17 native and fast diagnostics passed")
+print("Collection literals, comprehensions, spread order, formatting and 21 native and fast diagnostics passed")

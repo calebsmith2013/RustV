@@ -1,51 +1,30 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-use super::rustv::rv_Geometry as Geometry;
+use super::rustv::{self, rv_Geometry as Geometry};
 
-// Each worker owns complete rows. The innermost matrix loop streams
-// contiguous weights and outputs and preserves each dot product's order.
+// Lend each worker's disjoint output slice to the RustV matrix and filter loops.
 fn rows(&Geometry shape, &[f32] input, &[f32] weights, usize first, &mut [f32] output) {
-    let cols = shape.p_cols as usize;
-    let inner = shape.p_inner as usize;
-    let height = shape.p_height as usize;
-    let width = shape.p_width as usize;
-    let rows = shape.p_rows as usize;
-    for (offset, row) in output.chunks_exact_mut(cols).enumerate() {
-        let i = first + offset;
-        if inner != 0 {
-            for (value, right) in input[i*inner..(i+1)*inner].iter().zip(weights.chunks_exact(cols)) {
-                for (dest, factor) in row.iter_mut().zip(right) {
-                    *dest += *value * *factor;
-                }
-            }
-        } else {
-            let y = i % rows;
-            for (ky, kernel) in weights.chunks_exact(width).enumerate() {
-                if y + ky < height/2 || y + ky >= rows + height/2 { continue; }
-                let start = (i + ky - height/2) * cols;
-                let source = &input[start..start+cols];
-                for (kx, factor) in kernel.iter().enumerate() {
-                    let left = (width/2).saturating_sub(kx).min(cols);
-                    let right = kx.saturating_sub(width/2).min(cols);
-                    for (dest, value) in row[left..].iter_mut().zip(&source[right..]) {
-                        *dest += *value * *factor;
-                    }
-                }
-            }
-        }
-    }
+    let count = output.len() / shape.p_cols as usize;
+    let source = if shape.p_inner != 0 { weights } else { input };
+    rustv::rv_cpu_rows(shape.clone(), first as u64, count as u64,
+        |i| input[i as usize], |i| weights[i as usize],
+        |to, from, size, value| {
+            let samples = &source[from as usize..][..size as usize];
+            let dest = &mut output[to as usize..][..size as usize];
+            rustv::rv_cpu_accumulate(size, value,
+                |i| samples[i as usize], |i, product| dest[i as usize] += product);
+        });
 }
 
+// Assign complete rows according to the RustV partition.
 pub(super) fn run(&Geometry shape, &[f32] input, &[f32] weights, &mut [f32] output) -> result<(), text> {
-    let work = output.len() as u64 * (shape.p_inner + shape.p_height * shape.p_width);
-    let limit = std::thread::available_parallelism().map_or(1, usize::from).min(8);
-    let workers = limit.min(work.div_ceil(262144) as usize);
+    let available = std::thread::available_parallelism().map_or(1, usize::from);
+    let stride = rustv::rv_cpu_stride(shape.clone(), available as u64) as usize;
     let cols = shape.p_cols as usize;
-    if workers <= 1 || output.len() == cols {
+    if output.len() <= stride * cols {
         rows(shape, input, weights, 0, output);
         return ok(());
     }
-    let stride = (output.len() / cols).div_ceil(workers);
     std::thread::scope(|scope| {
         for (index, chunk) in output.chunks_mut(stride*cols).enumerate() {
             std::thread::Builder::new().spawn_scoped(scope, move || {

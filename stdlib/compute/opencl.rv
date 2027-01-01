@@ -14,7 +14,9 @@ type BuildNotice = Option<unsafe extern "C" fn(Obj, Obj)>;
 
 #[link(name = "dl")]
 unsafe extern "C" {
+    // Map the ICD loader for the lifetime of the process.
     fn dlopen(file: *const c_char, mode: i32) -> Obj;
+    // Resolve an entry point in the loaded ICD library.
     fn dlsym(handle: Obj, symbol: *const c_char) -> Obj;
 }
 
@@ -25,6 +27,7 @@ macro_rules! functions {
         struct Api {
             $($field: unsafe extern "C" fn($($arg),*) -> $out,)+
         }
+        // Bind the required operations before selecting a device.
         fn load() -> Result<Api, String> {
             unsafe {
                 let library = dlopen(c"libOpenCL.so.1".as_ptr(), 2);
@@ -74,17 +77,20 @@ const CL_DEVICE_NAME: u32 = 0x102b;
 const CL_DEVICE_IL_VERSION: u32 = 0x105b;
 const CL_CONTEXT_PLATFORM: isize = 0x1084;
 
+// Preserve the operation name and driver status when reporting a failure.
 fn check(i32 status, &str operation) -> result<(), text> {
     if status != 0 { return err(format!("OpenCL {operation} failed (status {status})")); }
     ok(())
 }
 
+// Reject a null handle even when the driver reports success.
 fn created(Obj handle, i32 status, &str operation) -> result<Obj, text> {
     check(status, operation)?;
     if handle.is_null() { return err(format!("OpenCL {operation} returned a null handle")); }
     ok(handle)
 }
 
+// Read the count first to bound platform and device enumeration.
 fn enumerate(impl Fn(u32, *mut Obj, *mut u32) -> i32 read, &str label) -> result<list<Obj>, text> {
     let mut count = 0;
     let status = read(0, null_mut(), &mut count);
@@ -97,6 +103,7 @@ fn enumerate(impl Fn(u32, *mut Obj, *mut u32) -> i32 read, &str label) -> result
 }
 
 impl Api {
+    // Read a 32-bit device capability.
     fn number(&self, Obj id, u32 key) -> result<u32, text> {
         let mut value = 0u32;
         let ptr = std::ptr::addr_of_mut!(value);
@@ -104,6 +111,7 @@ impl Api {
         ok(value)
     }
 
+    // Check the reported string length before reading the description.
     fn description(&self, Obj id, u32 key) -> result<text, text> {
         let mut size = 0;
         check(unsafe { (self.info)(id, key, 0, null_mut(), &mut size) }, "device property")?;
@@ -113,6 +121,7 @@ impl Api {
         ok(String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_owned())
     }
 
+    // Find a little-endian device with 64-bit addresses and compatible SPIR-V.
     fn select(&self, bool cpu) -> result<(Obj, Obj, text), text> {
         let kind = if cpu { CL_DEVICE_TYPE_CPU } else { CL_DEVICE_TYPE_GPU };
         let platforms = enumerate(|n, ids, count| unsafe { (self.platforms)(n, ids, count) }, "platforms")?;
@@ -141,8 +150,10 @@ struct Buffer {
 }
 
 impl Buffer {
+    // Start with no owned device allocation.
     fn empty() -> Self { Self { handle: null_mut(), bytes: 0 } }
 
+    // Allocate replacement storage before releasing the old buffer.
     fn reserve(&mut self, &Api api, Obj context, usize bytes, u64 flags) -> result<(), text> {
         if bytes <= self.bytes { return ok(()); }
         let mut status = 0;
@@ -174,6 +185,7 @@ pub(super) struct Device {
 unsafe impl Send for Device {}
 
 impl Device {
+    // Create the queue and load the program in the selected platform context.
     pub(super) fn open(bool cpu) -> result<Self, text> {
         let api = API.get_or_init(load).as_ref().map_err(Clone::clone)?;
         let (platform, id, name) = api.select(cpu)?;
@@ -198,6 +210,7 @@ impl Device {
         }
     }
 
+    // Upload inputs and changed weights and report the bytes transferred.
     pub(super) fn run(&mut self, &Geometry shape, &[f32] input, &[f32] weights, bool reused,
                       &mut [f32] output) -> result<(int, int), text> {
         if self.failed { return err("OpenCL session failed, open a new session".into()); }
@@ -238,6 +251,7 @@ impl Device {
 }
 
 impl Drop for Device {
+    // Release buffers, kernel, program and queue before the context.
     fn drop(&mut self) {
         unsafe {
             for buf in [&self.input, &self.weights, &self.output] {

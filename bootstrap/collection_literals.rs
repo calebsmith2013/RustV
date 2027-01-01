@@ -34,6 +34,7 @@ impl Parser {
         Ok(code)
     }
 
+    #[cfg(not(rv_scanner))]
     fn array_items(&mut self, scope: &Scope, start: usize, elem: Id,
                    ty: String, explicit: bool) -> Result<String> {
         let mut wanted = None;
@@ -46,7 +47,11 @@ impl Parser {
             self.expect(">")?;
         }
         self.expect("[")?;
-        let empty = self.at("]");
+        self.fixed_array(scope, start, elem, ty, wanted, self.at("]"))
+    }
+
+    fn fixed_array(&mut self, scope: &Scope, start: usize, elem: Id,
+                   ty: String, wanted: Option<String>, empty: bool) -> Result<String> {
         let (code, len) = self.array_values(scope, elem, ty, wanted)?;
         let graph = &mut self.declarations.typing.graph;
         let array = graph.term("array", [elem, len]);
@@ -124,6 +129,91 @@ impl Parser {
         Ok((code, ty))
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn collection(
+        &mut self, scope: &Scope, name: &str, start: usize, site: ExpressionSite<'_>,
+    ) -> Result<String> {
+        use syntax::rv_CollectionBody::*;
+        // At most two explicit arguments, even for a nested map type.
+        let mut ids = [UNKNOWN; 2];
+        let mut count = 0;
+        let head = syntax::rv_collection_head(
+            syntax::RvList::from_shared(self.words.all.clone()), self.words.pos as u64,
+            name.to_owned(), |pos| {
+                self.words.pos = pos as usize;
+                let ty = self.collection_argument(true);
+                let next = self.words.pos as u64;
+                ty.map(|(label, id)| { ids[count] = id; count += 1; (next, label) })
+                    .map_err(|message| (next, message))
+            },
+        );
+        let head = head.map_err(|(pos, message)| {
+            self.words.pos = pos as usize;
+            message
+        })?;
+        self.words.pos = head.p_next as usize;
+        #[cfg(browser_frontend)]
+        if !matches!(head.p_body, v_Empty(_)) { self.words.literals.push(start); }
+
+        let kind = head.p_kind;
+        let graph = &mut self.declarations.typing.graph;
+        let arity = if kind == Collection::v_Map { 2 } else { 1 };
+        if count == 0 {
+            for id in &mut ids[..arity] { *id = graph.fresh(); }
+        }
+        let [key, value] = ids;
+        match head.p_body {
+            v_Fixed(wanted) => {
+                return self.fixed_array(scope, start, key, head.p_key, wanted, head.p_incomplete);
+            }
+            v_Typed => return Ok(syntax::rv_typed_list(head.p_key, self.list_items(scope, start, key)?)),
+            _ => {}
+        }
+        let container = match kind {
+            Collection::v_List => "list",
+            Collection::v_Set => "set",
+            Collection::v_Map => "map",
+        };
+        let whole = self.declarations.typing.collection_type(start, container, &ids[..arity]);
+        if head.p_incomplete {
+            self.declarations.typing.graph.incomplete_value(start, whole);
+        }
+        let code = match head.p_body {
+            v_Empty(mut init) => {
+                if let ExpressionSite::MutableInitializer { name, binding } = site {
+                    if let Some(finish) = syntax::collection_storage(
+                        kind, self.words.all.clone(), name, self.words.pos, scope.in_callback,
+                        !self.external.is_empty(), |key| scope.bindings.contains_key(key),
+                        |key| self.declarations.constructor_fields(key).is_some(),
+                    ) {
+                        *binding = Binding::v_LocalList(finish as u64);
+                        init = format!("Vec::<{}>::new()", head.p_key);
+                    }
+                }
+                init
+            }
+            v_Loop(mut code) => {
+                let element = if kind == Collection::v_Map {
+                    self.declarations.typing.graph.map_pair(key, value)
+                } else { key };
+                self.for_loop(scope, &mut code, Some((kind, element)))?;
+                code.push_str(&syntax::rv_comprehension_end(kind, self.at("]"))?);
+                self.expect("]")?;
+                code
+            }
+            v_Values(mut code) => {
+                code.push_str(&self.ordered_values(scope, kind, whole, key, value)?);
+                self.expect("]")?;
+                code.push_str("__items }");
+                code
+            }
+            v_Fixed(_) | v_Typed => unreachable!(),
+        };
+        self.declarations.typing.graph.remember(start, self.words.pos, whole);
+        Ok(code)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn collection(
         &mut self, scope: &Scope, name: &str, start: usize, site: ExpressionSite<'_>,
     ) -> Result<String> {

@@ -27,3 +27,48 @@ fn _buffer_transfer(int pending, int contiguous) -> option<int> {
     if contiguous==0 { return none(); }
     if pending<contiguous { some(pending) } else { some(contiguous) }
 }
+
+// Check the entire request before borrowing a chunk. Each callback
+// initializes or consumes one contiguous piece and reports its length.
+// Do not visit the source at all for an empty transfer.
+fn _buffer_chunks(int count, int available, mut fn(int,int) -> int transfer) -> result<unit> {
+    if count>available { return err("buffer advance out of bounds"); }
+    let mut at = 0;
+    while at<count {
+        let pending = count-at;
+        let size = transfer(at,pending);
+        if size==0 { return err("empty chunk in a nonempty buffer"); }
+        if size>pending { return err("buffer advance out of bounds"); }
+        at+=size;
+    }
+    ok(())
+}
+
+// Translate offsets relative to a shared window to absolute bounds.
+// An excluded start or included end consumes one extra byte. Check that
+// byte separately so a maximum offset never wraps to zero.
+fn _buffer_range(int start, int stop, option<(int,bool)> lower,
+                 fn() -> option<(int,bool)> upper) -> result<(int,int)> {
+    let bounds = || "buffer advance out of bounds";
+    if start>stop { return err(bounds()); }
+    let mut first = start;
+    if let some((offset,included)) = lower {
+        let some(pos) = _buffer_end(start,offset,stop) else { return err(bounds()); };
+        first = pos;
+        if !included {
+            if first==stop { return err(bounds()); }
+            first+=1;
+        }
+    }
+    let mut last = stop;
+    if let some((offset,included)) = upper() {
+        let some(pos) = _buffer_end(start,offset,stop) else { return err(bounds()); };
+        last = pos;
+        if included {
+            if last==stop { return err(bounds()); }
+            last+=1;
+        }
+    }
+    if first>last { return err("invalid slice range"); }
+    ok((first,last))
+}

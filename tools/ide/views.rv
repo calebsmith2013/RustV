@@ -600,14 +600,22 @@ fn status_bar() {
         ("prefs:field:words","Language settings…","")],"","");
 }
 
+fn display_theme(text id) -> result<unit> {
+    if active_theme()==id { return ok(()); }
+    set_theme(id,light_theme(id),theme_css(id))
+}
+
 fn setup(path assets) -> result<unit> {
     fs.replace_text(fs.join(assets,"rustv.lang"),embed_text("rustv.lang"))?;
     fs.replace_text(fs.join(assets,"form.lang"),embed_text("form.lang"))?;
-    fs.replace_text(fs.join(assets,"studio.xml"),embed_text("studio.xml"))?;
+    for (id,_) in theme_choices() {
+        fs.replace_text(fs.join(assets,"rustv-"+id+".xml"),theme_scheme(id))?;
+    }
     // Symbols share the lifetime of the temporary source styles. Keep the
     // system fallback available even if the icon directory is unavailable.
     let _=install_symbols(assets);
-    window("RustV Studio",embed_text("studio.css"),path_text(assets)?,1440,900)?;
+    window("RustV Studio",path_text(assets)?,1440,900)?;
+    display_theme(workspace_theme(default_preferences()))?;
     column("window","app",0,"studio",true);
     toolbar();
     row("app","workspace",0,"",true);

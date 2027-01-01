@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the task count bounded by both available CPUs and useful work.
+// Every worker owns whole rows, even at the last short partition.
+fn cpu_stride(Geometry shape, int available) -> int {
+    let rows = shape.planes * shape.rows;
+    let products = rows * shape.cols * (shape.inner + shape.height * shape.width);
+    let batches = (products + 262143) / 262144;
+    let limit = if available < 8 { available } else { 8 };
+    let workers = if batches < limit { batches } else { limit };
+    if workers < 2 { return rows; }
+    (rows + workers - 1) / workers
+}
+
+// Both views cover the same contiguous span. Use local offsets so
+// bounds can be checked once before the vectorized loop.
+fn cpu_accumulate(int size, f32 value, fn(int) -> f32 sample,
+                  mut fn(int,f32) -> unit add) -> unit {
+    for i in 0..size {
+        add(i, value * sample(i));
+    }
+}
+
+// The input and weight indices are absolute. Output offsets refer to
+// the current worker's zeroed slice. Visit each dot product in order.
+fn cpu_rows(Geometry shape, int first, int count, fn(int) -> f32 input,
+            fn(int) -> f32 weight, mut fn(int,int,int,f32) -> unit span) -> unit {
+    let cols = shape.cols;
+    for offset in 0..count {
+        let row = first + offset;
+        let base = offset * cols;
+        if shape.inner > 0 {
+            for k in 0..shape.inner {
+                let value = input(row * shape.inner + k);
+                span(base, k * cols, cols, value);
+            }
+        } else {
+            // Crop at the plane boundary before converting to a flat
+            // offset. A filter may be wider or taller than the plane.
+            let y = row % shape.rows;
+            let cy = shape.height / 2;
+            let cx = shape.width / 2;
+            let top = if y < cy { cy - y } else { 0 };
+            let end = shape.rows - y + cy;
+            let bottom = if end < shape.height { end } else { shape.height };
+            let half = if cx < cols { cx } else { cols - 1 };
+            for ky in top..bottom {
+                let start = (row + ky - cy) * cols;
+                let center = ky * shape.width + cx;
+                // Left taps shift the output, right taps shift the input.
+                // Visit both halves in ascending kernel order.
+                for i in 0..half {
+                    let shift = half - i;
+                    span(base + shift, start, cols - shift, weight(center - shift));
+                }
+                for shift in 0..half + 1 {
+                    span(base, start + shift, cols - shift, weight(center + shift));
+                }
+            }
+        }
+    }
+}

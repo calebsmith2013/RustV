@@ -148,7 +148,10 @@ unsafe extern "C" {
     pub fn gtk_accelerator_get_default_mod_mask() -> u32;
     pub fn gtk_css_provider_new() -> Obj;
     pub fn gtk_css_provider_load_from_data(provider: Obj, css: Str, size: isize, error: Obj) -> i32;
+    pub fn gtk_style_context_add_provider(context: Obj, provider: Obj, priority: u32);
     pub fn gtk_style_context_add_provider_for_screen(screen: Obj, provider: Obj, priority: u32);
+    pub fn gtk_style_context_remove_provider_for_screen(screen: Obj, provider: Obj);
+    pub fn gtk_style_context_lookup_color(context: Obj, name: Str, color: *mut f64) -> i32;
     pub fn gtk_widget_get_style_context(widget: Obj) -> Obj;
     pub fn gtk_style_context_add_class(ctx: Obj, name: Str);
     pub fn gtk_style_context_remove_class(ctx: Obj, name: Str);
@@ -377,7 +380,7 @@ unsafe extern "C" {
     pub fn gtk_source_language_manager_get_search_path(manager: Obj) -> *const Str;
     pub fn gtk_source_language_manager_set_search_path(manager: Obj, paths: *const Str);
     pub fn gtk_source_style_scheme_manager_get_default() -> Obj;
-    pub fn gtk_source_style_scheme_manager_append_search_path(manager: Obj, path: Str);
+    pub fn gtk_source_style_scheme_manager_prepend_search_path(manager: Obj, path: Str);
     pub fn gtk_source_style_scheme_manager_get_scheme(manager: Obj, name: Str) -> Obj;
     pub fn gtk_source_buffer_new(table: Obj) -> Obj;
     pub fn gtk_source_buffer_set_highlight_matching_brackets(buffer: Obj, enabled: i32);

@@ -34,7 +34,7 @@ unoptimized test entry point and nested scenarios can exhaust an
 when necessary. Keep `G_DEBUG=fatal-criticals make check-ide-desktop`
 in the local verification pass to catch GTK type errors.
 
-The development build with the graphite theme opened Sky Parade with
+The development build with the Graphite theme opened Sky Parade with
 `rustv ide --assistant "Sky Parade"` from the directory containing the
 project. The window appeared and took focus. Startup coverage leaves
 tab transitions, the starter grid, larger review images, Settings and
@@ -58,7 +58,7 @@ both the editor and terminal on a desktop keyboard.
   `linux/widgets.rv` asks GTK for `rustv-*-symbolic` icons with a system
   fallback. GTK recolors fills, so the strokes form a mask. Check
   `test_studio_symbols` and inspect both scales with `GDK_SCALE=1` and
-  `GDK_SCALE=2`. Avoid forcing a theme or writing to the user icon cache.
+  `GDK_SCALE=2`. Avoid forcing an icon theme or writing to the user icon cache.
 - `layout.rv` shares `toolbar_actions` between project setup and resize.
   Start compact before GTK measures the window. A full toolbar can force
   the window wider than the monitor before the first resize event. Check
@@ -335,10 +335,23 @@ both the editor and terminal on a desktop keyboard.
   Address individual controls by the field key in Commands and the
   pending summary. Keep recent rows mounted until Apply so a reviewer
   can restore a single path. The rail and summary use `settings_count`.
-  Keep inline Undo in a fixed slot so changing a
-  value never moves the controls sideways. Test the catalog, links and
+  Keep inline Undo in a fixed slot so changing a value never moves
+  nearby controls. Test the catalog, links and
   concurrent writes in
   `tests/programs/ide/settings.rv` and the UI in `settings_checks`.
+- `themes.rv` supplies the Workspace samples, named colors for `studio.css`
+  and a `studio.xml` scheme per built-in theme. Only `theme_choices` IDs
+  enter asset names. Missing or unknown preferences use Graphite.
+  `settings.rv` previews the draft in this window and restores the saved
+  theme on close. Only Apply commits the field. In `linux/widgets.rv`,
+  replace the GTK provider and recolor existing source buffers, text
+  tags and terminals in place to preserve undo history and shell state.
+  GTK 3 reads `placeholder_text_color` for entry hints. Give trial fields
+  their own provider so they stay legible on the form’s fixed white
+  background. Keep app content independent. Exercise new text and
+  surface pairs in `test_studio_theme_contrast` in `tests/programs/ide/settings.rv`
+  (4.5:1 minimum). Run `make check-ide-desktop` for this test, `theme_checks`
+  and `terminal_checks`.
 - `terminal.rv` manages independent project shells in the bottom panel.
   `linux/terminal.rv` loads VTE 2.91 (GTK 3, 0.70+) only on request.
   Check dynamic function signatures against the GTK 3 VTE headers or

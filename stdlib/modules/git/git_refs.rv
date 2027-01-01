@@ -608,6 +608,36 @@ struct CheckoutAddition {
     option<std::fs::Metadata> stamp,
 }
 
+// Preserve all stat fields needed to compare an open file with its name.
+#[cfg(unix)]
+fn checkout_stamp(&std::fs::Metadata info) -> rustv::rv__InstallStamp {
+    use std::os::unix::fs::MetadataExt;
+    rustv::rv__InstallStamp(
+        info.dev(), info.ino(), info.ctime() as int, info.ctime_nsec() as int, info.len(),
+        info.mode() as int, info.uid() as int, info.gid() as int, info.nlink(),
+    )
+}
+
+// Never seek a shared descriptor. Pass a bounded range, a raw link
+// destination or a fresh, no-follow metadata snapshot to the guard.
+#[cfg(unix)]
+fn checkout_matches(
+    &std::fs::File file, &Path name, Arc<[u8]> data, rustv::rv__InstallStamp start, bool complete,
+) -> bool {
+    use std::os::unix::fs::FileExt;
+    use std::os::unix::ffi::OsStrExt;
+    rustv::rv__install_matches(
+        start, data, complete,
+        |at, size| {
+            let mut block = vec![0u8; size as usize];
+            file.read_exact_at(&mut block, at).ok()?;
+            some(block.into())
+        },
+        || name.read_link().ok().map(|path| Arc::from(path.as_os_str().as_bytes())),
+        || name.symlink_metadata().ok().map(|entry| checkout_stamp(&entry)),
+    )
+}
+
 // Read only the name stored in the link. The caller compares the
 // pinned inode with the directory entry after this read.
 #[cfg(target_os = "linux")]
@@ -644,28 +674,13 @@ impl CheckoutAddition {
     // Check the open descriptor as well as the directory entry. A file
     // replaced or edited by another writer must survive a failed update.
     fn matches(&self, bool complete) -> bool {
-        use std::os::unix::fs::{FileExt, MetadataExt};
         #[cfg(target_os = "linux")]
         if complete && self.parent.as_ref().is_some_and(|p| !p.unchanged()) { return false; }
         let ok(open) = self.file.metadata() else { return false; };
         let some(stamp) = self.stamp.as_ref() else { return false; };
-        if open.ctime() != stamp.ctime() || open.ctime_nsec() != stamp.ctime_nsec()
-            || open.len() != stamp.len() || open.len() > self.data.len() as int
-            || complete && open.len() != self.data.len() as int {
-            return false;
-        }
-        if open.is_file() {
-            let mut body = vec![0u8; open.len() as usize];
-            if self.file.read_exact_at(&mut body, 0).is_err() || !self.data.starts_with(&body) { return false; }
-        } else {
-            #[cfg(target_os = "linux")]
-            if !open.is_symlink() || open.nlink() != 1 || !checkout_link_matches(&self.name, &self.data) { return false; }
-            #[cfg(not(target_os = "linux"))]
-            return false;
-        }
-        let ok(current) = self.name.symlink_metadata() else { return false; };
-        current.dev() == open.dev() && current.ino() == open.ino() && current.len() == open.len()
-            && current.ctime() == open.ctime() && current.ctime_nsec() == open.ctime_nsec()
+        let start = checkout_stamp(&open);
+        if start != checkout_stamp(stamp) { return false; }
+        checkout_matches(&self.file, &self.name, self.data.clone(), start, complete)
     }
 }
 
@@ -732,7 +747,7 @@ impl CheckoutOriginal {
         let (parent, held) = CheckoutParent::pin(root, relative.parent()?).ok()?;
         let name = held.join(relative.file_name()?);
         let info = name.symlink_metadata().ok()?;
-        if info.uid() != owner || info.nlink() != 1 || info.dev() != device || info.mode() & 0o7000 != 0 {
+        if !rustv::rv__install_eligible(checkout_stamp(&info), item.p_mode, owner as int, device) {
             return none();
         }
         // Never strip ACLs or other extended attributes. Query links
@@ -744,15 +759,12 @@ impl CheckoutOriginal {
             fn llistxattr(*const c_char path, *mut c_char names, usize size) -> isize;
         }
         let file = if item.p_mode == 0o120000 {
-            if !info.is_symlink() { return none(); }
             let file = rustv_temp::pin_entry(&name).ok()?;
             let path = path_string(&name).ok()?;
             if unsafe { llistxattr(path.as_ptr(), std::ptr::null_mut(), 0) } != 0 { return none(); }
             file
         } else {
             use std::os::fd::AsRawFd;
-            if !info.is_file() || info.mode() & 0o200 == 0
-                || (info.mode() & 0o100 != 0) != (item.p_mode == 0o100755) { return none(); }
             let file = rustv_std::unix::open_sample(&name).ok()?;
             if unsafe { flistxattr(file.as_raw_fd(), std::ptr::null_mut(), 0) } != 0 { return none(); }
             file
@@ -767,24 +779,13 @@ impl CheckoutOriginal {
     // A rename changes ctime. Compare the live stamp before and after
     // reading instead of comparing against the time before the move.
     fn matches(&self, &Path name) -> bool {
-        use std::os::unix::fs::{FileExt, MetadataExt};
+        use std::os::unix::fs::MetadataExt;
         if !self.parent.unchanged() { return false; }
         let ok(start) = self.file.metadata() else { return false; };
-        if start.len() != self.data.len() as int || start.mode() != self.mode || start.nlink() != 1
-            || start.uid() != self.uid || start.gid() != self.gid {
+        if start.mode() != self.mode || start.uid() != self.uid || start.gid() != self.gid {
             return false;
         }
-        if start.is_symlink() {
-            if !checkout_link_matches(name, &self.data) { return false; }
-        } else {
-            let mut contents = vec![0u8; self.data.len()];
-            if self.file.read_exact_at(&mut contents, 0).is_err() || contents.as_slice() != self.data.as_ref() {
-                return false;
-            }
-        }
-        let ok(end) = name.symlink_metadata() else { return false; };
-        start.dev() == end.dev() && start.ino() == end.ino()
-            && start.ctime() == end.ctime() && start.ctime_nsec() == end.ctime_nsec()
+        checkout_matches(&self.file, name, self.data.clone(), checkout_stamp(&start), true)
     }
 }
 

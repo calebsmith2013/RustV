@@ -29,3 +29,55 @@ fn test_buffer_window() -> result<unit> {
         ok(())
     })
 }
+
+fn test_buffer_chunks() -> result<unit> {
+    trials(|n| {
+        let size = n%521;
+        let width = 1+draw(n,0)%21;
+        let mut consumed = 0;
+        _buffer_chunks(size,size,|at,left| {
+            test.equal(at,consumed);
+            test.equal(left,size-at);
+            let count = option_unwrap_or(_buffer_transfer(left,width),0);
+            consumed+=count;
+            count
+        })?;
+        test.equal(consumed,size);
+        let skip = |a,b| { test.expect(false,"unexpected chunk"); 0 };
+        test.equal(_buffer_chunks(0,0,skip),ok(()));
+        test.equal(_buffer_chunks(size+1,size,skip),err("buffer advance out of bounds"));
+        test.equal(_buffer_chunks(3,9,|at,left| if at==0 { 1 } else { 0 }),
+                   err("empty chunk in a nonempty buffer"));
+        test.equal(_buffer_chunks(3,9,|at,left| 4),err("buffer advance out of bounds"));
+        test.equal(_buffer_chunks(~0,~0,|at,left| if at==0 { left-1 } else { 1 }),ok(()));
+        ok(())
+    })
+}
+
+fn test_buffer_range() -> result<unit> {
+    trials(|n| {
+        let width = n%64;
+        let start = ~0-width;
+        let bad = "buffer advance out of bounds";
+        let skip = || { test.expect(false,"unexpected upper bound"); none() };
+        test.equal(_buffer_range(start,~0,none(),|| none()),ok((start,~0)));
+        test.equal(_buffer_range(~0,1,none(),skip),err(bad));
+        test.equal(_buffer_range(start,~0,some((width,false)),skip),err(bad));
+        test.equal(_buffer_range(start,~0,some((~0,true)),skip),err(bad));
+        test.equal(_buffer_range(start,~0,none(),|| some((width,true))),err(bad));
+        test.equal(_buffer_range(start,~0,none(),|| some((~0,false))),err(bad));
+        let a = draw(n,1)%65;
+        let b = draw(n,2)%65;
+        for lower in [true,false] {
+            for upper in [true,false] {
+                let left = if lower { a } else { a+1 };
+                let right = if upper { b+1 } else { b };
+                let seen = _buffer_range(start,~0,some((a,lower)),|| some((b,upper)));
+                if left>width || right>width { test.equal(seen,err(bad)); }
+                else if left>right { test.equal(seen,err("invalid slice range")); }
+                else { test.equal(seen,ok((start+left,start+right))); }
+            }
+        }
+        ok(())
+    })
+}

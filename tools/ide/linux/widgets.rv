@@ -15,6 +15,15 @@ pub struct Node {
     pub Obj widget,
     pub Obj slot,
     bool draggable,
+    option<(usize,usize)> highlight,
+}
+
+// GTK owns the installed provider and the scheme manager owns the scheme.
+struct Theme {
+    text id,
+    Obj provider,
+    Obj scheme,
+    bool light,
 }
 
 thread_local! {
@@ -24,6 +33,9 @@ thread_local! {
     static REVEAL: RefCell<HashMap<String,String>> = RefCell::default();
     static TIMER: std::cell::Cell<(u32,u32)> = const { std::cell::Cell::new((0,0)) };
     static KEYS: RefCell<HashMap<(u32,u32),String>> = RefCell::default();
+    static THEME: RefCell<Theme> = const { RefCell::new(Theme {
+        id:String::new(),provider:NIL,scheme:NIL,light:false,
+    }) };
 }
 
 pub fn lookup(&str id) -> option<Node> {
@@ -408,17 +420,58 @@ pub async fn rv_shortcut(text chord, text id) {
     KEYS.with_borrow_mut(|table| { table.insert((key,mask),id); });
 }
 
-pub async fn rv_window(text title, text css, text assets, int width, int height) -> result<(),text> {
+pub async fn rv_active_theme() -> text { THEME.with_borrow(|theme|theme.id.clone()) }
+pub fn source_scheme() -> Obj { THEME.with_borrow(|theme|theme.scheme) }
+pub fn light_palette() -> bool { THEME.with_borrow(|theme|theme.light) }
+
+pub fn theme_color(&str role) -> [f64;4] {
+    let mut color=[0.0;4];
+    // GdkRGBA contains four doubles. Named colors come from the same
+    // provider as the workspace, including during a settings preview.
     unsafe {
-        if gtk_init_check(NIL,NIL)==0 { return err("RustV Studio needs a desktop display.".into()); }
-        g_object_set(gtk_settings_get_default(),c"gtk-application-prefer-dark-theme".as_ptr(),1i32,NIL);
+        let window=NODES.with_borrow(|nodes|nodes["window"].widget);
+        let context=gtk_widget_get_style_context(window);
+        assert_ne!(gtk_style_context_lookup_color(context,c(role).as_ptr(),color.as_mut_ptr()),0,
+            "Missing Studio color {role}");
+    }
+    color
+}
+
+pub async fn rv_set_theme(text id, bool light, text css) -> result<(),text> {
+    unsafe {
+        // Validate both resources before replacing the current appearance.
+        let scheme=gtk_source_style_scheme_manager_get_scheme(gtk_source_style_scheme_manager_get_default(),
+            c(&format!("rustv-{id}")).as_ptr());
+        if scheme.is_null() { return err("Could not load the Studio editor colors.".into()); }
         let provider = gtk_css_provider_new();
         if gtk_css_provider_load_from_data(provider,c(&css).as_ptr(),-1,NIL)==0 {
             g_object_unref(provider);
             return err("Could not load the Studio theme.".into());
         }
-        gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),provider,700);
+        let screen=gdk_screen_get_default();
+        let previous=THEME.replace(Theme {id,provider,scheme,light});
+        if previous.provider.is_null() || previous.light!=light {
+            g_object_set(gtk_settings_get_default(),c"gtk-application-prefer-dark-theme".as_ptr(),(!light) as i32,NIL);
+        }
+        gtk_style_context_add_provider_for_screen(screen,provider,700);
         g_object_unref(provider);
+        if !previous.provider.is_null() { gtk_style_context_remove_provider_for_screen(screen,previous.provider); }
+        // Keep buffers, undo managers and PTYs alive. Snapshot the handles
+        // first so synchronous GTK callbacks can still look up their nodes.
+        let views=NODES.with_borrow(|nodes|nodes.values().filter(|n|n.highlight.is_some() ||
+            matches!(n.kind.as_str(),"source"|"output"|"pty")).cloned().collect::<Vec<_>>());
+        for node in views {
+            if let Some(range)=node.highlight { accent_ranges(node.widget,&[range]); }
+            else if node.kind=="pty" { crate::terminal::recolor(node.widget); }
+            else { crate::editor::recolor(node.widget,&node.kind); }
+        }
+        ok(())
+    }
+}
+
+pub async fn rv_window(text title, text assets, int width, int height) -> result<(),text> {
+    unsafe {
+        if gtk_init_check(NIL,NIL)==0 { return err("RustV Studio needs a desktop display.".into()); }
         gtk_icon_theme_prepend_search_path(gtk_icon_theme_get_default(),c(&assets).as_ptr());
         gtk_window_set_default_icon_name(c"rustv-studio".as_ptr());
         crate::editor::configure(&assets);
@@ -437,7 +490,7 @@ pub async fn rv_window(text title, text css, text assets, int width, int height)
         connect(window,c"delete-event",close as *const (),"");
         connect(window,c"key-press-event",key as *const (),"");
         NODES.with_borrow_mut(|all| all.insert("window".into(),Node {
-            parent: String::new(),kind: "window".into(),widget: window,slot: window,draggable:false,
+            parent: String::new(),kind: "window".into(),widget: window,slot: window,draggable:false,highlight:None,
         }));
         ok(())
     }
@@ -529,7 +582,7 @@ pub async fn rv_sheet(text id, text title, int width, int height, text dismiss) 
         connect(w,c"delete-event",dismiss_sheet as *const (),&dismiss);
         connect(w,c"key-press-event",sheet_key as *const (),&dismiss);
         NODES.with_borrow_mut(|all| all.insert(id,Node {
-            parent:"window".into(),kind:"window".into(),widget:w,slot:w,draggable:false,
+            parent:"window".into(),kind:"window".into(),widget:w,slot:w,draggable:false,highlight:None,
         }));
     }
 }
@@ -673,7 +726,7 @@ unsafe fn memo_overlay(&str id, Obj field, Obj area, Str placeholder) -> Obj {
         let key=format!("{id}#hint");
         connect(gtk_text_view_get_buffer(field),c"changed",update_hint as *const (),&key);
         NODES.with_borrow_mut(|all| all.insert(key,Node {
-            parent:id.to_owned(),kind:"label".into(),widget:label,slot:label,draggable:false,
+            parent:id.to_owned(),kind:"label".into(),widget:label,slot:label,draggable:false,highlight:None,
         }));
         overlay
     }
@@ -809,6 +862,14 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                     else if matches!(id.as_str(),"stdin"|"web-route"|"web-query"|"device-width"|"device-height") || id.starts_with("prop:option-key:") { 4 } else { 9 };
                 gtk_entry_set_width_chars(entry,columns);
                 gtk_entry_set_placeholder_text(entry,title.as_ptr());
+                if style=="trial-control" && !caption.is_empty() {
+                    // Trial forms have white fields even in a dark workspace.
+                    // GTK 3 reads a named color here, outside selector rules.
+                    let provider=gtk_css_provider_new();
+                    gtk_css_provider_load_from_data(provider,c"@define-color placeholder_text_color @trial_hint;".as_ptr(),-1,NIL);
+                    gtk_style_context_add_provider(gtk_widget_get_style_context(entry),provider,701);
+                    g_object_unref(provider);
+                }
                 connect(entry,c"activate",action as *const (),&id);
                 if kind=="date" {
                     gtk_entry_set_icon_from_icon_name(entry,1,symbol(&id,"x-office-calendar-symbolic").as_ptr());
@@ -898,7 +959,7 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
             attach(&container,slot,&id,expand);
             gtk_widget_show_all(slot);
         }
-        NODES.with_borrow_mut(|all| all.insert(id,Node {parent,kind,widget:w,slot,draggable:false}));
+        NODES.with_borrow_mut(|all| all.insert(id,Node {parent,kind,widget:w,slot,draggable:false,highlight:None}));
     }
 }
 
@@ -1023,9 +1084,12 @@ pub async fn rv_height(text id) -> int {
 pub unsafe fn accent_ranges(Obj label, &[(usize,usize)] ranges) {
     unsafe {
         let attrs=pango_attr_list_new();
+        let channel=|x:f64|(x*65535.0).round() as u16;
+        let fg=theme_color("highlight").map(channel);
+        let bg=theme_color("highlight_bg").map(channel);
         for &(from,to) in ranges {
-            for attr in [pango_attr_foreground_new(0xffff,0xcccc,0xa7a7),
-                         pango_attr_background_new(0x4949,0x3232,0x2b2b)] {
+            for attr in [pango_attr_foreground_new(fg[0],fg[1],fg[2]),
+                         pango_attr_background_new(bg[0],bg[1],bg[2])] {
                 (*attr).start=from as u32;
                 (*attr).end=to as u32;
                 pango_attr_list_insert(attrs,attr);
@@ -1039,7 +1103,9 @@ pub unsafe fn accent_ranges(Obj label, &[(usize,usize)] ranges) {
 pub async fn rv_highlight_label(text id, int from, int to) {
     let node=lookup(&id).expect("missing label");
     assert!(matches!(node.kind.as_str(),"label"|"heading"|"paragraph"));
-    unsafe { accent_ranges(node.widget,&[(from as usize,to as usize)]); }
+    let range=(from<to).then_some((from as usize,to as usize));
+    NODES.with_borrow_mut(|all|all.get_mut(&id).unwrap().highlight=range);
+    unsafe { accent_ranges(node.widget,range.as_slice()); }
 }
 
 pub async fn rv_expand_child(text id, bool grow) {

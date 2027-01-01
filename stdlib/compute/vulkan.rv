@@ -8,11 +8,13 @@ use std::ptr::{copy_nonoverlapping, null, null_mut};
 
 const CODE: &[u8] = include_bytes!(concat!(env!("RUSTV_COMPUTE_DIR"), "/vulkan.spv"));
 
+// Capture the SDL error before another call can replace it.
 fn failure(&str operation) -> text {
     let reason = unsafe { CStr::from_ptr(SDL_GetError()) }.to_string_lossy();
     format!("Vulkan {operation} failed: {reason}")
 }
 
+// Report the failed SDL operation when a handle is null.
 fn require<T>(*mut T pointer, &str operation) -> result<*mut T, text> {
     if pointer.is_null() { return err(failure(operation)); }
     ok(pointer)
@@ -20,11 +22,13 @@ fn require<T>(*mut T pointer, &str operation) -> result<*mut T, text> {
 
 struct Video;
 
+// Balance SDL video initialization on the main thread.
 unsafe extern "C" fn release_video(*mut c_void _data) {
     unsafe { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
 }
 
 impl Video {
+    // Acquire the video subsystem from the main thread.
     fn acquire() -> result<Self, text> {
         unsafe {
             // Before SDL records a main thread its query returns true on
@@ -40,6 +44,7 @@ impl Video {
 }
 
 impl Drop for Video {
+    // Arrange for video shutdown even when the session closes on a worker.
     fn drop(&mut self) {
         // A cancelled worker can own the last handle. SDL must run this
         // release on its main thread. Never shut down other SDL subsystems.
@@ -53,10 +58,12 @@ struct Slot<T> {
 }
 
 impl<T> Slot<T> {
+    // Represent an unallocated device buffer.
     fn empty() -> Self { Self { ptr: null_mut(), bytes: 0 } }
 }
 
 impl Slot<SDL_GPUBuffer> {
+    // Grow device storage and keep the previous buffer on failure.
     fn reserve(&mut self, *mut SDL_GPUDevice device, u32 size, SDL_GPUBufferUsageFlags usage)
             -> result<(), text> {
         if self.bytes >= size { return ok(()); }
@@ -71,7 +78,8 @@ impl Slot<SDL_GPUBuffer> {
 }
 
 impl Slot<SDL_GPUTransferBuffer> {
-    fn reserve(&mut self, *mut SDL_GPUDevice device, u32 size, SDL_GPUTransferBufferUsage usage)
+    // Grow transfer storage before releasing the previous buffer.
+    fn reserve_transfer(&mut self, *mut SDL_GPUDevice device, u32 size, SDL_GPUTransferBufferUsage usage)
             -> result<(), text> {
         if self.bytes >= size { return ok(()); }
         unsafe {
@@ -89,6 +97,7 @@ impl Slot<SDL_GPUTransferBuffer> {
 struct Command(*mut SDL_GPUCommandBuffer);
 
 impl Drop for Command {
+    // Cancel a command buffer abandoned before submission.
     fn drop(&mut self) {
         if !self.0.is_null() { unsafe { SDL_CancelGPUCommandBuffer(self.0); } }
     }
@@ -112,6 +121,7 @@ pub(super) struct Gpu {
 unsafe impl Send for Gpu {}
 
 impl Gpu {
+    // Create a Vulkan device and a pipeline from the embedded SPIR-V.
     pub(super) fn open() -> result<Self, text> {
         let video = Video::acquire()?;
         unsafe {
@@ -143,6 +153,7 @@ impl Gpu {
         }
     }
 
+    // Stage inputs and wait for the fence before reading the output.
     pub(super) fn run(&mut self, &Geometry shape, &[f32] input, &[f32] weights, bool reused,
                       &mut [f32] output) -> result<(int, int), text> {
         if self.failed { return err("Vulkan session failed, open a new session".into()); }
@@ -156,8 +167,8 @@ impl Gpu {
         self.input.reserve(device, a, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ)?;
         self.weights.reserve(device, b, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ)?;
         self.output.reserve(device, n, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE)?;
-        self.up.reserve(device, upload, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD)?;
-        self.down.reserve(device, n, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD)?;
+        self.up.reserve_transfer(device, upload, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD)?;
+        self.down.reserve_transfer(device, n, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD)?;
         let (args, x, y) = super::grid(shape);
         unsafe {
             let mapped = require(SDL_MapGPUTransferBuffer(device, self.up.ptr, false), "upload mapping")?;
@@ -205,6 +216,7 @@ impl Gpu {
 }
 
 impl Drop for Gpu {
+    // Release transfer and storage buffers before the device.
     fn drop(&mut self) {
         unsafe {
             for slot in [&self.up, &self.down] {
