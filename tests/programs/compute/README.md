@@ -37,6 +37,11 @@ to check the installed kit with local devices. The `--trace` option needs
 invocation per successful application build and none during fast checks
 or when the base SDK rejects the missing compute package.
 
+With `--base build/clients-sdk` the SDK test checks the
+[host dependency index](client_index.rv) and links a
+[single executable](clients.rv) with bcrypt, HS256 and a CPU tensor product.
+It compares every inherited dependency with the unmodified input kit.
+
 Run the storage checks alone with
 `build/rustv1 test stdlib/compute/geometry.rv tests/programs/compute/buffers.rv`.
 They exercise both alternating allocations through 64 passes without

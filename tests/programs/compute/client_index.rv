@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_client_files() -> result<unit> {
+    let clients = ["packages/libdirectory_auth.rlib","packages/libjwt_hs256.rlib",
+                   "packages/libmail_smtp.rlib","packages/libpassword_bcrypt.rlib",
+                   "packages/libsaml_sp.rlib","packages/host-libraries.txt",
+                   "packages/gitbox_storage.sha256","stdlib-deps/liburl-hash.rlib"];
+    let index = text_join(clients,"\n")+"\n";
+    test.equal(client_files(index)?,clients);
+    for i in 0..6 {
+        let incomplete = [for j in 0..list_len(clients) if i!=j { clients[j] }];
+        test.expect(is_err(client_files(text_join(incomplete,"\n"))),"missing service client or host library manifest");
+    }
+    for entry in ["packages/../liboutside.rlib","packages/libx/../a.rlib",
+                  "packages/libx\\foo.rlib","other/libx.rlib","packages/host-libraries.txt",
+                  "stdlib-deps/libcompute.rlib","packages/libsdl3_sys.rlib",
+                  "packages/libcompute.rlib","stdlib-deps/libsdl3_sys.rlib","packages/notes.txt"] {
+        test.expect(is_err(client_files(index+entry+"\n")),"invalid or conflicting archive");
+    }
+    for vulkan in [false,true] {
+        let mut expected = clients;
+        push(expected,"packages/libcompute.rlib");
+        if vulkan { push(expected,"stdlib-deps/libsdl3_sys.rlib"); }
+        list_sort(expected);
+        test.equal(compute_index(clients,vulkan),text_join(expected,"\n")+"\n");
+    }
+    ok(())
+}

@@ -152,6 +152,16 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
 
     run(base / "rustv", "test", ROOT / "stdlib/compute/geometry.rv",
         ROOT / "tests/programs/compute/buffers.rv")
+    if (base / "sdk-deps.list").is_file():
+        assert not (sdk / "standalone.modules").exists()
+        index = (base / "sdk-deps.list").read_text().splitlines()
+        assert (sdk / "sdk-deps.list").read_text().splitlines() == sorted([*index, *manifest["archives"]])
+        for name in index:
+            assert digest(sdk / name) == digest(base / name), name
+        run(base / "rustv", "test", ROOT / "tools/compute_clients.rv", ROOT / "tests/programs/compute/client_index.rv")
+        run(driver, "build", "--sdk-only", ROOT / "tests/programs/compute/clients.rv", "-o", executable)
+        assert run(executable).strip() == "passed compute and service clients"
+        print("Verified the host dependency index and linked compute with bcrypt and HS256")
     run(isolated / "rustv", "check", "--fast", EXAMPLE, log="editor")
     for compiler, present in ((base / "rustv", False), (driver, True)):
         report = json.loads(run(compiler, "capabilities", "--json", "compute.run_f32"))
@@ -161,7 +171,10 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
     diagnostic = run(isolated / "rustv", "check", "--fast", bad_steps, fail=True)
     assert "E0308" in diagnostic and "compute.Step" in diagnostic, diagnostic
     issue = run(base / "rustv", "build", "--sdk-only", EXAMPLE, "-o", executable, fail=True)
-    assert "compute" in issue and ("not installed" in issue or "unavailable" in issue), issue
+    if (base / "sdk-deps.list").is_file():
+        assert "package compute is missing from the installed SDK" in issue, issue
+    else:
+        assert "compute" in issue and ("not installed" in issue or "unavailable" in issue), issue
     run(base / "rustv", "build", "--sdk-only", cpu, "-o", executable)
     control = digest(executable)
     executable.unlink()
