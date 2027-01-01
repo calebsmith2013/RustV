@@ -55,3 +55,47 @@ fn test_unavailable_field() -> result<unit> {
         ok(())
     })
 }
+
+fn test_record_field() -> result<unit> {
+    trials(|n| {
+        let owner = "Signal"+int_text(n);
+        let local_slot = |i: int| RecordRead::Local(owner,i);
+        test.equal(field_read(FieldAccess::Index(n),"value",local_slot),RecordRead::Local(owner,n));
+        test.equal(field_read(FieldAccess::Missing(["read","reed"]),"reod",local_slot),
+                   RecordRead::Missing("unknown field reod"));
+        let local = register_type(type_catalog(),owner,
+                                  TypeEntry::Record("make",["0","p_count","p_secret","p_p_x"]));
+        let skipped = |name: text| {
+            test.expect(false,"unexpected SDK lookup");
+            none::<list<(text,TypeShape)>>()
+        };
+        let hidden = |name: text| name=="secret";
+        test.equal(record_field(local,owner,none(),"p_count",skipped,hidden),RecordRead::Local("make",1));
+        test.equal(record_field(local,owner,none(),"p_p_x",skipped,hidden),RecordRead::Local("make",3));
+        test.equal(record_field(local,owner,some("T"),"p_count",skipped,hidden),
+                   RecordRead::Missing("type parameter T has no field count"));
+        test.equal(record_field(local,owner,none(),"p_secret",skipped,hidden),
+                   RecordRead::Private("field secret of "+owner+" is private"));
+        test.equal(record_field(local,owner,none(),"p_sercet",skipped,hidden),
+                   RecordRead::Missing("unknown field sercet"));
+        let shape = TypeShape::Parameter(n%5);
+        let sdk = [("first",TypeShape::Scalar("int")),("secret",shape),("secret",TypeShape::Infer)];
+        test.expect(catalog_has_field(sdk,"secret"),"public SDK field");
+        test.expect(!catalog_has_field(sdk,"p_secret"),"unprefixed catalog");
+        let library = |name: text| {
+            if name=="Token" { return some(sdk); }
+            if name=="Sealed" { return some(list<(text,TypeShape)>()); }
+            none()
+        };
+        test.equal(record_field(local,"Token",none(),"p_secret",library,hidden),RecordRead::Library(shape));
+        test.equal(record_field(local,"Token",none(),"p_frist",library,hidden),
+                   RecordRead::Missing("unknown field frist\n  = did you mean `first`?"));
+        test.equal(record_field(local,"Sealed",none(),"p_label",library,hidden),
+                   RecordRead::Missing("unknown field label"));
+        test.equal(record_field(local,"Host",none(),"p_a",library,hidden),RecordRead::Open);
+        let variants = register_type(local,"Either",TypeEntry::Enumeration);
+        test.equal(record_field(variants,"Either",none(),"p_x",library,hidden),
+                   RecordRead::Missing("type Either has no field x\n  = match a variant first"));
+        ok(())
+    })
+}

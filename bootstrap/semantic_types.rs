@@ -528,55 +528,32 @@ impl Model {
 
     #[cfg(rv_scanner)]
     fn record_field(&self, graph: &mut Graph, pos: usize, id: Id, field: &str) -> Id {
-        use super::scanner::{rv_field_access, rv_field_label, rv_unavailable_field, rv_FieldAccess as Access};
+        use super::scanner::{rv_record_field, rv_RecordRead as Read};
         let Some((name, parameters)) = graph.parts(id) else { return UNKNOWN };
-        let parameter = graph.parameter_name(id);
-        let record = self.catalog().p_records.as_map().get(name).filter(|_| parameter.is_none());
-        let standard = if record.is_none() && parameter.is_none() { standard::fields(name) } else { None };
-        let access = if let Some((_, labels)) = record {
-            let labels = labels.as_slice();
-            rv_field_access(
-                name.into(), field.into(), true, labels.len() as u64,
-                |i| labels[i as usize] == field, |i| labels[i as usize].clone(),
-                |label| self.fields.hidden(name, &label),
-            )
-        } else if let Some(fields) = standard {
-            let short = rv_field_label(field.into());
-            rv_field_access(
-                name.into(), field.into(), false, fields.len() as u64,
-                |i| fields[i as usize].0 == short, |i| fields[i as usize].0.to_owned(),
-                |_| false,
-            )
-        } else {
-            if let Some(message) = rv_unavailable_field(
-                parameter.unwrap_or(name).into(), field.into(), parameter.is_some(), self.catalog().p_enums.as_set().contains(name),
-            ) {
-                graph.note(pos, "E0609", message);
+        let field = rv_record_field(
+            self.catalog().clone(), name.into(), graph.parameter_name(id).map(str::to_owned), field.into(),
+            |owner| standard::fields(&owner).cloned(),
+            |label| self.fields.hidden(name, &label),
+        );
+        let shape = match &field {
+            Read::v_Local(target, i) => {
+                let Some(shape) = self.functions.get(target).and_then(|header| header.params.get(*i as usize))
+                    else { return UNKNOWN };
+                shape
             }
-            return UNKNOWN;
+            Read::v_Library(shape) => shape,
+            Read::v_Missing(message) => {
+                graph.note(pos, "E0609", message.clone());
+                return UNKNOWN;
+            }
+            Read::v_Private(message) => {
+                graph.note(pos, "E0616", message.clone());
+                return UNKNOWN;
+            }
+            Read::v_Open => return UNKNOWN,
         };
-        match access {
-            Access::v_Index(i) => {
-                let shape = if let Some((target, _)) = record {
-                    self.functions.get(target).and_then(|header| header.params.get(i as usize))
-                } else {
-                    standard.and_then(|fields| fields.get(i as usize)).map(|(_, shape)| shape)
-                };
-                let Some(shape) = shape else { return UNKNOWN };
-                let parameters = parameters.to_vec();
-                shape.instance(graph, self, &parameters)
-            }
-            Access::v_Private(message) => {
-                graph.note(pos, "E0616", message);
-                UNKNOWN
-            }
-            Access::v_Missing(choices) => {
-                let label = rv_field_label(field.into());
-                let message = super::spelling::unknown("field", &label, choices.as_slice().iter().map(String::as_str));
-                graph.note(pos, "E0609", message);
-                UNKNOWN
-            }
-        }
+        let parameters = parameters.to_vec();
+        shape.instance(graph, self, &parameters)
     }
 
     #[cfg(not(rv_scanner))]
@@ -1141,7 +1118,12 @@ impl Types {
     pub fn has_standard_field(&self, receiver: Id, label: &str) -> bool {
         self.graph.parts(receiver)
             .and_then(|(name, _)| standard::fields(name))
-            .is_some_and(|fields| fields.iter().any(|(field, _)| *field == label))
+            .is_some_and(|fields| {
+                #[cfg(rv_scanner)]
+                return super::scanner::rv_catalog_has_field(fields.clone(), label.into());
+                #[cfg(not(rv_scanner))]
+                fields.iter().any(|(field, _)| *field == label)
+            })
     }
 
     // All local headers are available before parsing bodies. Keep this

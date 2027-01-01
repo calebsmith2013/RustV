@@ -2721,6 +2721,7 @@ Integrity	compiler.expression_types	test_pending_operand	compiler.pending_operan
 Integrity	compiler.expression_types	test_expression_type	compiler.expression_type	Reuse only exact expression spans and classify local names, literals, units and negated tokens.
 Integrity	compiler.field_access	test_field_routes	compiler.field_route compiler.field_label	Route tuple and pending field reads and remove one internal prefix.
 Integrity	compiler.field_access	test_field_access	compiler.field_access	Select the first matching field and keep private or positional labels out of suggestions.
+Integrity	compiler.field_access	test_record_field	compiler.record_field compiler.field_read compiler.catalog_has_field	Resolve local and SDK shapes in order and keep private labels out of spelling suggestions.
 Integrity	compiler.field_access	test_unavailable_field	compiler.unavailable_field	Report missing fields on parameters and built-in values while leaving host types open.
 Integrity	compiler.method_index	test_method_headers	compiler.method_index compiler.method_record compiler.method_register compiler.indexed_type compiler.method_known compiler.indexed_receiver compiler.method_owners compiler.method_spellings	Index field types, aliases and visible methods while preserving local shadows and call form.
 Integrity	compiler.method_index	test_method_iteration	compiler.deferred_method compiler.iteration_method	Keep built-in iterators separate from user methods and preserve parameter bounds for saved closures

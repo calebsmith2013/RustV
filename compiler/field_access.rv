@@ -60,3 +60,48 @@ fn unavailable_field(text owner, text field, bool parameter, bool variant) -> op
         _ { none() }
     }
 }
+
+// Local shapes live on the constructor. SDK shapes are cached alongside
+// public labels. An opaque type can be supplied by a native component.
+eq enum RecordRead { Local(text,int), Library(TypeShape), Missing(text), Private(text), Open }
+
+fn catalog_has_field(list<(text,TypeShape)> fields, text label) -> bool {
+    for (name,_) in fields {
+        if name==label { return true; }
+    }
+    false
+}
+
+fn field_read(FieldAccess access, text field, fn(int) -> RecordRead select) -> RecordRead {
+    match access {
+        FieldAccess::Index(i) { select(i) }
+        FieldAccess::Private(message) { RecordRead::Private(message) }
+        FieldAccess::Missing(choices) {
+            RecordRead::Missing(spelling_unknown("field",field,choices))
+        }
+    }
+}
+
+// A parameter may shadow a known type. Only consult the SDK after
+// checking local headers, including records with no public fields.
+fn record_field(TypeCatalog catalog, text owner, option<text> parameter, text field,
+                fn(text) -> option<list<(text,TypeShape)>> library,
+                fn(text) -> bool hidden) -> RecordRead {
+    if is_none(parameter) {
+        if let some((target,labels)) = map_get(catalog.records,owner) {
+            let access = field_access(owner,field,true,list_len(labels),
+                                      |i| labels[i]==field,|i| labels[i],hidden);
+            return field_read(access,field_label(field),|i| RecordRead::Local(target,i));
+        }
+        if let some(fields) = library(owner) {
+            let short = field_label(field);
+            let access = field_access(owner,field,false,list_len(fields),
+                                      |i| fields[i].0==short,|i| fields[i].0,|name| false);
+            return field_read(access,short,|i| RecordRead::Library(fields[i].1));
+        }
+    }
+    let issue = unavailable_field(option_unwrap_or(parameter,owner),field,is_some(parameter),
+                                  set_contains(catalog.enums,owner));
+    if let some(message) = issue { return RecordRead::Missing(message); }
+    RecordRead::Open
+}

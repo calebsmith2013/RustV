@@ -16,9 +16,14 @@ static LABELS: Index<Vec<String>> = Index::new(include_str!("lsp/catalog.api"));
 static RECORDS: Index<Record> = Index::new(include_str!("records.api"));
 static TYPES: Index<LibraryType> = Index::new(include_str!("library_types.api"));
 
+#[cfg(rv_scanner)]
+type Fields = scanner::RvList<(String, Shape)>;
+#[cfg(not(rv_scanner))]
+type Fields = Vec<(&'static str, Shape)>;
+
 struct Record {
     fields: &'static str,
-    parsed: OnceLock<Vec<(&'static str, Shape)>>,
+    parsed: OnceLock<Fields>,
 }
 
 // Avoid parsing every SDK field at startup. Recursive fields such as the
@@ -174,14 +179,14 @@ pub(crate) fn editor_types() -> impl Iterator<Item = (String, String)> {
     })
 }
 
-pub(super) fn fields(name: &str) -> Option<&'static [(&'static str, Shape)]> {
+pub(super) fn fields(name: &str) -> Option<&'static Fields> {
     let record = record(name)?;
     // A known record without public fields must reject any projection.
     #[cfg(rv_scanner)]
     return Some(record.parsed.get_or_init(|| {
         let mut fields = Vec::new();
-        read_types(record.fields, true, |label, shape, _| fields.push((label, shape)));
-        fields
+        read_types(record.fields, true, |label, shape, _| fields.push((label.to_owned(), shape)));
+        Fields::new(fields)
     }));
     #[cfg(not(rv_scanner))]
     Some(record.parsed.get_or_init(|| {
