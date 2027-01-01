@@ -72,3 +72,18 @@ fn uncovered_variant(text owner, int count, mut fn(int) -> option<text> missing)
     }
     return "";
 }
+
+// Only misspellings need suggestions. Missing fields stay anchored at
+// the constructor, extra fields at the first unexpected label in source.
+fn named_diagnostic(FieldIssue issue, int anchor, fn() -> text owner,
+                    fn(int) -> text supplied, fn(int) -> text required,
+                    fn(text) -> option<text> suggest) -> option<(int,text)> {
+    match issue {
+        FieldIssue::Valid { none() }
+        FieldIssue::Extra(i,at) {
+            let name = supplied(i);
+            some((at,field_issue(owner(),name,false,suggest(name))))
+        }
+        FieldIssue::Missing(i) { some((anchor,field_issue(owner(),required(i),true,none()))) }
+    }
+}

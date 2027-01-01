@@ -107,22 +107,42 @@ fn spelling_width(text name) -> int {
     size
 }
 
+// The parser lends candidates one by one. A handle can be a borrowed
+// name or ordinary RustV text. Stop asking for names on an exact match,
+// and only let a distinct best candidate break a tie.
+fn spelling_search<T: eq>(int width, mut fn() -> option<T> next,
+                          fn(T,SpellingScore,bool) -> option<(SpellingScore,bool)> rate) -> option<T> {
+    let mut score = spelling_start(width)?;
+    let mut best = none::<T>();
+    loop {
+        let some(candidate) = next() else { break; };
+        let repeated = if let some(found) = best { found==candidate } else { false };
+        let (updated,take) = rate(candidate,score,repeated)?;
+        if take { best=some(candidate); }
+        score=updated;
+    }
+    if score.tied { return none(); }
+    best
+}
+
 // Return a unique spelling suggestion for either an identifier or an
 // offline catalog entry. Callers control quoting of the supplied word.
 fn spelling_choice(text name, list<text> candidates) -> option<text> {
-    let some(initial) = spelling_start(spelling_width(name)) else { return none(); };
-    let mut score = initial;
-    let mut best = "";
-    for candidate in candidates {
-        let some((next,take)) = spelling_step(score,spelling_width(candidate),candidate==best,
-            |i,j| text_byte_at(name,i)==text_byte_at(candidate,j)) else { return none(); };
-        if take { best = candidate; }
-        score = next;
-    }
-    if best=="" || score.tied { return none(); }
-    some(best)
+    let mut at = 0;
+    spelling_search(spelling_width(name),|| {
+        if at==list_len(candidates) { return none(); }
+        at+=1;
+        some(candidates[at-1])
+    },|candidate,score,repeated| {
+        spelling_step(score,spelling_width(candidate),repeated,
+            |i,j| text_byte_at(name,i)==text_byte_at(candidate,j))
+    })
+}
+
+fn spelling_message(text kind, text name, option<text> hint) -> text {
+    spelling_hint("unknown " + kind + " " + name,hint)
 }
 
 fn spelling_unknown(text kind, text name, list<text> candidates) -> text {
-    spelling_hint("unknown " + kind + " " + name,spelling_choice(name,candidates))
+    spelling_message(kind,name,spelling_choice(name,candidates))
 }

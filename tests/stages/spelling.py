@@ -39,6 +39,15 @@ fn check(a: &str, b: &str) {
     }
 }
 
+fn stream<'a>(word: &str, items: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut items = items;
+    rustv::rv_spelling_search(word.len() as u64, || items.next(), |candidate, score, repeated| {
+        rustv::rv_spelling_step(score, candidate.len() as u64, repeated, |i,j| {
+            word.as_bytes()[i as usize] == candidate.as_bytes()[j as usize]
+        })
+    })
+}
+
 fn main() {
     let mut names = vec![String::new()];
     for i in 0..121 {
@@ -46,6 +55,20 @@ fn main() {
     }
     for a in &names {
         for b in &names { check(a, b); }
+    }
+    // Borrow local names, including a match that must skip the end of the stream.
+    for a in names.iter().filter(|a| a.len() >= 2) {
+        let mut visited = 0;
+        let entries = ["xx", a.as_str(), "late"];
+        assert!(stream(a, entries.into_iter().inspect(|_| visited += 1)).is_none());
+        assert_eq!(visited, 2);
+        for group in names.chunks(7) {
+            let mut close = group.iter().map(String::as_str)
+                .filter(|s| s.len() >= 2 && expected(a.as_bytes(),s.as_bytes()) <= 1);
+            let first = close.next();
+            let best = if group.contains(a) || close.next().is_some() { None } else { first };
+            assert_eq!(stream(a, group.iter().map(String::as_str)), best);
+        }
     }
     for n in 0..=59 {
         let prefix = "x".repeat(n);

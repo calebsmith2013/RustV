@@ -72,3 +72,40 @@ fn test_compiler_closest_spelling() -> result<unit> {
         ok(())
     })
 }
+
+fn test_diagnostic_selection() -> result<unit> {
+    trials(|n| {
+        let source = ["green","green","greet","gree","gree","tail"];
+        let mut at = 0;
+        let chosen = spelling_search(4,|| {
+            test.expect(at<5,"continued after exact match");
+            at+=1;
+            some(source[at-1])
+        },|candidate,score,repeated| {
+            spelling_step(score,spelling_width(candidate),repeated,
+                |i,j| text_byte_at("gree",i)==text_byte_at(candidate,j))
+        });
+        test.equal(chosen,none::<text>());
+        test.equal(at,4);
+        test.equal(spelling_choice("gret",["grey","grey"]),some("grey"));
+        test.equal(spelling_choice("gret",["grey","greet"]),none::<text>());
+        test.equal(spelling_choice("greeti",["green","greed","greet"]),some("greet"));
+        test.equal(spelling_message("type","Fiel",some("File")),
+                   "unknown type Fiel\n  = did you mean `File`?");
+        test.equal(spelling_message("type","Fiel",none()),"unknown type Fiel");
+        let unused = |i: int| { test.expect(false,"unexpected label lookup"); "" };
+        let skip = |name: text| { test.expect(false,"unexpected suggestions"); none::<text>() };
+        let owner = || "Message::Body";
+        let label = |i: int| "row"+int_text(i);
+        let field = label(n);
+        test.equal(named_diagnostic(FieldIssue::Valid,n,|| {
+            test.expect(false,"unexpected owner lookup"); ""
+        },unused,unused,skip),none::<(int,text)>());
+        test.equal(named_diagnostic(FieldIssue::Missing(n),4,owner,unused,label,skip),
+                   some((4,"missing field "+field+" in Message::Body")));
+        test.equal(named_diagnostic(FieldIssue::Extra(n,8),4,owner,label,unused,|name| {
+            test.equal(name,field); some("row")
+        }),some((8,"unknown field "+field+" in Message::Body\n  = did you mean `row`?")));
+        ok(())
+    })
+}

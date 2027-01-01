@@ -75,18 +75,14 @@ pub(super) fn unknown<'a>(
 
 #[cfg(rv_scanner)]
 pub(crate) fn closest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    use super::scanner::{rv_spelling_start, rv_spelling_step};
+    use super::scanner::{rv_spelling_search, rv_spelling_step};
     let width = |name: &str| if name.is_ascii() { name.len() as u64 } else { 0 };
-    let mut score = rv_spelling_start(width(word))?;
-    let mut found = None;
-    for name in names {
-        let (next, take) = rv_spelling_step(score, width(name), found == Some(name), |i, j| {
+    let mut names = names.into_iter();
+    rv_spelling_search(width(word), || names.next(), |name, score, repeated| {
+        rv_spelling_step(score, width(name), repeated, |i, j| {
             word.as_bytes()[i as usize] == name.as_bytes()[j as usize]
-        })?;
-        if take { found = Some(name); }
-        score = next;
-    }
-    found.filter(|_| !score.p_tied)
+        })
+    })
 }
 
 #[cfg(rv_scanner)]
@@ -96,5 +92,5 @@ pub(super) fn unknown<'a>(
     names: impl IntoIterator<Item = &'a str>,
 ) -> String {
     let hint = closest(word, names).map(str::to_owned);
-    super::scanner::rv_spelling_hint(format!("unknown {kind} {word}"), hint)
+    super::scanner::rv_spelling_message(kind.into(), word.into(), hint)
 }

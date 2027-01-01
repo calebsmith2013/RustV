@@ -44,25 +44,18 @@ fn named(
         },
         |_| !actual.contains_key(required.next().unwrap()),
     );
-    match issue {
-        rv_FieldIssue::v_Valid => Ok(()),
-        rv_FieldIssue::v_Extra(i, site) => {
-            *at = site as usize;
-            let name = actual.keys().nth(i as usize).unwrap();
+    let diagnostic = rv_named_diagnostic(
+        issue, *at as u64, || label.to_owned(),
+        |i| actual.keys().nth(i as usize).unwrap().clone(),
+        |i| expected.iter().nth(i as usize).unwrap().clone(),
+        |name| {
             let choices = expected.iter().filter(|key| !actual.contains_key(*key));
-            let hint = spelling::closest(name, choices.map(String::as_str));
-            Err(rv_field_issue(
-                label.to_owned(),
-                name.clone(),
-                false,
-                hint.map(str::to_owned),
-            ))
-        }
-        rv_FieldIssue::v_Missing(i) => {
-            let name = expected.iter().nth(i as usize).unwrap();
-            Err(rv_field_issue(label.to_owned(), name.clone(), true, None))
-        }
-    }
+            spelling::closest(&name, choices.map(String::as_str)).map(str::to_owned)
+        },
+    );
+    let Some((site, message)) = diagnostic else { return Ok(()) };
+    *at = site as usize;
+    Err(message)
 }
 
 fn exhaustive(

@@ -607,6 +607,7 @@ Integrity	compiler.shape_inputs	test_shape_import_positions	compiler.declaration
 Limits	compiler.constructor_inputs	test_constructor_field_visits	compiler.check_fields	Bound lookups by the supplied and declared field counts and skip missing-field checks after an extra field
 Input	compiler.constructor_inputs	test_constructor_diagnostic_bounds	compiler.argument_issue compiler.argument_label compiler.field_issue compiler.payload_issue compiler.uncovered_variant	Check the exact argument and variant errors and avoid evaluating a display name for matching counts
 Integrity	compiler.constructor_inputs	test_spelling_scope_order	compiler.spelling_start compiler.spelling_step	Compare every prefix with the best candidates and prefer an exact match over tied suggestions
+Integrity	compiler.constructors	test_diagnostic_selection	compiler.spelling_search compiler.spelling_message compiler.named_diagnostic	Stop at exact names and keep source offsets and spelling hints on the appropriate constructor field.
 Limits	compiler.constructors	test_compiler_closest_spelling	compiler.spelling_hint compiler.spelling_start compiler.spelling_step	Enforce spelling length bounds and distinguish duplicate candidates from equally close alternatives
 Integrity	compiler.module_binding	test_module_headers	compiler.module_header compiler.module_standard	Match module aliases, namespace, body offset and omitted tokens to the parsed header
 Input	compiler.module_binding	test_module_header_errors	compiler.module_bind	Check the file, token and diagnostic when a module header fails to bind
