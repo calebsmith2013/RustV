@@ -80,9 +80,11 @@ the operation. Do not pass its session between threads.
   Resolve the reported field or its read permissions and repeat the review.
   No missing date is treated as a never-expiring account. Cancellation,
   duplicate identities, unexpected GUIDs, invalid scope and incomplete
-  pages fail the entire review. Ordinary reads and `replace` still require
-  valid account status. All GUID lookups reject a reply with a continuation
-  cookie or more rows than requested before any optional policy lookup.
+  pages fail the entire review. Identity checks include disabled and expired
+  accounts even though they appear in neither result list. Ordinary reads
+  and `replace` still require valid account status. All GUID lookups reject
+  a reply with a continuation cookie or more rows than requested before any
+  optional policy lookup.
 * `Guid::parse` accepts a nonzero GUID in dashed form. Formatting the
   result returns the same identifier in lowercase. The library translates
   between this form and AD binary byte order.
