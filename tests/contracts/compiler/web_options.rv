@@ -4,6 +4,16 @@ use std test;
 fn test_web_settings() -> result<unit> {
     trials(|n| {
         let raw=(n&1)!=0;
+        let words=["first.rv","-O","--console","","last.rv"];
+        test.equal(web_sources(words,raw,false,false,false),ok((true,false,true,[0,3,4])));
+        test.equal(web_sources(["--console","main.rv"],raw,false,false,false),ok((true,false,false,[1])));
+        test.equal(web_sources(["--playground","--console","src"],false,false,false,true),ok((true,true,false,[2])));
+        test.equal(web_sources(["--other","src"],raw,false,false,false),ok((false,false,false,[0,1])));
+        test.equal(web_sources(["-O","--console","-O"],raw,false,false,false),err("duplicate -O"));
+        test.equal(web_sources(["--console","-O","--console"],raw,false,false,false),err("duplicate --console"));
+        for invalid in [["-O","src"],["--playground","--console","-O"]] {
+            test.equal(web_sources(invalid,false,false,false,false),err("-O needs a compiled --console program"));
+        }
         test.equal(web_switches(1,0,raw,false,false,false),ok((true,false)));
         test.equal(web_switches(1,1,false,false,false,true),ok((true,true)));
         test.equal(web_switches(0,1,false,true,true,true),ok((false,true)));
@@ -164,7 +174,7 @@ fn test_web_compiled_command() -> result<unit> {
     trials(|n| {
         let plain = n%3==0;
         let console = plain || n%3==1;
-        let args = web_backend(plain,console);
+        let args = web_backend(plain,console,false)?;
         let target = if plain { 4 } else if console { 2 } else { 0 };
         test.equal(list_len(args),target+12);
         test.equal(list_contains(args,"rustv_text_web"),plain);
@@ -173,6 +183,16 @@ fn test_web_compiled_command() -> result<unit> {
         test.equal(args[target+9],"-Coverflow-checks=yes");
         test.equal(args[target+10],"-Clink-arg=--max-memory=268435456");
         test.equal(args[target+11],"-Clink-arg=-zstack-size=4194304");
+        test.expect(!list_contains(args,"-Clto=fat"),"default compilation must keep normal link times");
+        if plain {
+            let release = web_backend(plain,console,true)?;
+            test.equal(release[..target+12],args);
+            test.equal(release[target+12..],["-Clto=fat","-Ccodegen-units=1"]);
+        } else {
+            let err(message) = web_backend(plain,console,true) else { return err("unsupported optimization"); };
+            test.expect(text_contains(message,"sdk add console"),"missing console component guidance");
+        }
+        test.expect(is_err(web_backend(true,false,true)),"optimization requires a text program");
         let input = "// entry "+int_text(n);
         let body = "fn f"+int_text(n)+"() {}";
         let code = web_application(input,body);

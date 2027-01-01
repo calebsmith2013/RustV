@@ -3075,7 +3075,7 @@ Integrity	compiler.preview_files	test_preview_page	compiler.preview_page	Verify 
 Integrity	compiler.preview_files	test_preview_reply	compiler.web_payload compiler.preview_error compiler.preview_reply	Keep binary data out of the HTML template and serialize sample, error and live test replies in wire order
 Integrity	compiler.web_options	test_web_compiled_target	compiler.web_target compiler.web_presentation	Choose a text or graphical target from resolved imports and installed components
 Limits	compiler.web_options	test_web_compiled_command	compiler.web_backend compiler.web_application	Check compiled browser entry isolation, target options and memory bounds
-Integrity	compiler.web_options	test_web_settings	compiler.web_switches compiler.web_presentation compiler.web_fields	Check console and replay compatibility, raw output and editor field order
+Integrity	compiler.web_options	test_web_settings	compiler.web_sources compiler.web_switches compiler.web_presentation compiler.web_fields	Check console and replay compatibility, raw output and editor field order
 Limits	compiler.web_options	test_web_values	compiler.web_arguments compiler.web_controls compiler.web_replay	Bound argument text, joining spaces, controls and replay bytes before encoding
 Limits	compiler.web_options	test_web_attachments	compiler.web_source_size compiler.web_file_key compiler.web_attachments	Bound the player inputs and reject aliased names and file or directory collisions before encoding
 Integrity	compiler.web_options	test_web_page	compiler.web_compiler compiler.web_page	Validate standalone player slots and the embedded compiler alphabet before filling the page

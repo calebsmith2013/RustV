@@ -10,6 +10,7 @@
 
 ### Added
 
+- [Compiled console exports](docs/cli.md#export-a-console-program) accept `-O` with the standalone console component. It trades extra link time for a potentially smaller, faster WebAssembly module or HTML export.
 - Supply a [text file](docs/cli.md#read-a-text-file-in-a-compiled-console) to a compiled console WebAssembly module with `stdin: {file: contents}`. It accepts up to 8 MiB of UTF-8. String input and the HTML runner retain their 32 KiB limit.
 - The [portable driver](compiler/portable_runtime.rv) now uses RustV to select a native project's target runtime and encode its linker arguments. Detached targets retain their own standard library, and caller-supplied Cargo linker overrides still take precedence. The self-hosted `targets --export` now opens one directory at a time, so deep pack trees can be copied under a low file descriptor limit.
 - [`bytes.zeroed`](docs/api/bytes.md#byteszeroed) creates a zero-filled buffer. [`bytes.utf8_prefix`](docs/api/bytes.md#bytesutf8_prefix) locates the start of the first invalid or incomplete UTF-8 sequence. [`bytes.utf8_range`](docs/api/bytes.md#bytesutf8_range) decodes a selected byte range and reports errors relative to its start. WAV, archive, CSV, QR, XML and test fixtures now use shared RustV byte operations. The test runner checks both absolute and range-relative offsets and compares byte coverage against the current API.
