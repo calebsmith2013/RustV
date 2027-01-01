@@ -5,9 +5,8 @@
 use super::{
     driver_path,
     json,
-    launch::{option, Work},
+    launch::Work,
     library, run_args,
-    watch::take,
     workspace::{self, Project},
     Result,
 };
@@ -61,6 +60,7 @@ fn list(values: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     format!("[{}]", data.join(","))
 }
 
+#[cfg(not(rv_scanner))]
 fn many(args: &mut Vec<OsString>, option: &str) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     while let Some(i) = args.iter().position(|arg| arg == option) {
@@ -480,37 +480,64 @@ fn absent(output: &Path) -> Result<()> {
 }
 
 pub(super) fn run(options: &[OsString]) -> Result<()> {
-    if options.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("{USAGE}");
-        return Ok(());
-    }
-    let mut args = options.to_vec();
-    let output = PathBuf::from(option(&mut args, "-o")?.ok_or(USAGE)?);
-    absent(&output)?;
+    #[cfg(rv_scanner)]
+    let (output, existing, libraries, notices, host, locked, optimize, args) = {
+        use super::scanner::{rv_bundle_arguments, RvList};
+        let Some(plan) = rv_bundle_arguments(
+            super::launch::option_words(options), USAGE.into(), cfg!(windows),
+            |i| options[i as usize].is_empty(),
+            |i| absent(Path::new(&options[i as usize])),
+            |i| {
+                let name = text(&options[i as usize])?;
+                component(name)?;
+                Ok(name.to_owned())
+            },
+        )? else {
+            println!("{USAGE}");
+            return Ok(());
+        };
+        let path = |i: u64| PathBuf::from(&options[i as usize]);
+        let paths = |indices: RvList<u64>| indices.into_vec().into_iter().map(path).collect::<Vec<_>>();
+        let args = plan.p_project.into_vec().into_iter().map(|i| options[i as usize].clone()).collect::<Vec<_>>();
+        (path(plan.p_output), plan.p_executable.map(path), paths(plan.p_libraries), paths(plan.p_notices),
+         plan.p_hosts.into_vec(), plan.p_locked, plan.p_optimize, args)
+    };
+    #[cfg(not(rv_scanner))]
+    let (output, existing, libraries, notices, host, locked, optimize, args) = {
+        use super::{launch::option, watch::take};
+        if options.iter().any(|arg| arg == "--help" || arg == "-h") {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        let mut args = options.to_vec();
+        let output = PathBuf::from(option(&mut args, "-o")?.ok_or(USAGE)?);
+        absent(&output)?;
+        let existing = option(&mut args, "--executable")?.map(PathBuf::from);
+        let libraries = many(&mut args, "--library")?;
+        let notices = many(&mut args, "--notice")?;
+        let mut host = Vec::new();
+        for file in many(&mut args, "--host-library")? {
+            let name = text(file.as_os_str())?;
+            component(name)?;
+            host.push(if cfg!(windows) {
+                name.to_ascii_lowercase()
+            } else {
+                name.to_owned()
+            });
+        }
+        let locked = take(&mut args, "--locked");
+        let optimize = take(&mut args, "-O");
+        if args.len() > 1
+            || args.iter().any(|s| s.to_string_lossy().starts_with('-'))
+            || (existing.is_some() && optimize)
+        {
+            return Err(USAGE.into());
+        }
+        (output, existing, libraries, notices, host, locked, optimize, args)
+    };
     let archive = output
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("zip"));
-    let existing = option(&mut args, "--executable")?.map(PathBuf::from);
-    let libraries = many(&mut args, "--library")?;
-    let notices = many(&mut args, "--notice")?;
-    let mut host = Vec::new();
-    for file in many(&mut args, "--host-library")? {
-        let name = text(file.as_os_str())?;
-        component(name)?;
-        host.push(if cfg!(windows) {
-            name.to_ascii_lowercase()
-        } else {
-            name.to_owned()
-        });
-    }
-    let locked = take(&mut args, "--locked");
-    let optimize = take(&mut args, "-O");
-    if args.len() > 1
-        || args.iter().any(|s| s.to_string_lossy().starts_with('-'))
-        || (existing.is_some() && optimize)
-    {
-        return Err(USAGE.into());
-    }
     let project = if existing.is_some() && args.is_empty() {
         None
     } else {

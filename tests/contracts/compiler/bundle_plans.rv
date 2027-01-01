@@ -90,3 +90,68 @@ fn test_bundle_layout() -> result<unit> {
         ok(())
     })
 }
+
+fn test_bundle_many() -> result<unit> {
+    trials(|n| {
+        let count = n%12;
+        let mut words = ["--skip",""];
+        let mut rest = [1];
+        let mut paths = list<int>();
+        for i in 0..count {
+            push(words,"--library");
+            push(paths,list_len(words));
+            push(words,"");
+            push(rest,list_len(words));
+            push(words,"--notice");
+        }
+        let positions = [for i in 1..list_len(words) { i }];
+        test.equal(bundle_many(words,positions,"--library",|i| false),ok((rest,paths)));
+        if count>0 {
+            let invalid = paths[draw(n,1)%count];
+            test.equal(bundle_many(words,positions,"--library",|i| i==invalid),
+                       err("expected a value after --library"));
+        }
+        for bad in [["--notice"],["--notice","--library"],["--notice","-"]] {
+            let indices = [for i in 0..list_len(bad) { i }];
+            test.equal(bundle_many(bad,indices,"--notice",|i| false),
+                       err("expected a value after --notice"));
+        }
+        ok(())
+    })
+}
+
+fn test_bundle_arguments() -> result<unit> {
+    trials(|n| {
+        let windows = n%2==0;
+        let first = "LibΩ"+int_text(n);
+        let label = if windows { "libΩ"+int_text(n) } else { first };
+        let words = ["--notice","","--library","","--locked","--host-library","","","-o","",
+                     "--host-library","","--library","","--notice","","-O"];
+        let plan = bundle_arguments(words,"usage",windows,|i| false,
+            |i| { test.equal(i,9); ok(()) },|i| if i==6 { ok(first) } else { ok("b") })?;
+        test.equal(plan,some(BundleOptions(9,none(),[3,13],[1,15],[label,"b"],true,true,[7])));
+        // A single-value option consumes its operand even if it looks like another flag.
+        let folded = bundle_arguments(["--executable","--locked","-o","-O"],"usage",windows,
+            |i| false,|i| ok(()),|i| err("unused"))?;
+        test.equal(folded,some(BundleOptions(3,some(1),[],[],[],false,false,[])));
+        for help in ["--help","-h"] {
+            let info = bundle_arguments(["-o",help,"--library"],"usage",windows,
+                |i| true,|i| err("destination"),|i| err("invalid"));
+            test.equal(info,ok(none::<BundleOptions>()));
+        }
+        let clash = bundle_arguments(["-o","","--notice","--executable"],"usage",windows,
+            |i| false,|i| err("already exists"),|i| err("invalid"));
+        test.equal(clash,err("already exists"));
+        for (args,reason) in [([""],"usage"),(["-o"],"expected a value after -o"),
+            (["-o","","-o",""],"duplicate -o"),(["-o","","--executable"],"expected a value after --executable"),
+            (["-o","","--executable","","--executable",""],"duplicate --executable"),
+            (["-o","","-O","--executable",""],"usage"),(["-o","","-O","-O"],"usage"),
+            (["-o","","--locked","--locked"],"usage"),(["-o","","",""],"usage"),
+            (["-o","","--library","--notice"],"expected a value after --library"),
+            (["-o","","--host-library",""],"invalid"),(["-o","","--unknown"],"usage")] {
+            test.equal(bundle_arguments(args,"usage",windows,|i| false,
+                       |i| ok(()),|i| err("invalid")),err(reason));
+        }
+        ok(())
+    })
+}

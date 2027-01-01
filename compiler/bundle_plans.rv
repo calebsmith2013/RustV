@@ -1,4 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+eq struct BundleOptions(int output, option<int> executable, list<int> libraries, list<int> notices,
+                        list<text> hosts, bool locked, bool optimize, list<int> project);
+
+// Repeated file options reject empty operands and switches. Return the
+// surviving positions for the next pass so native paths stay opaque.
+fn bundle_many(list<text> words, list<int> indices, text key, fn(int) -> bool empty)
+    -> result<(list<int>,list<int>)> {
+    let mut rest = list<int>();
+    let mut paths = list<int>();
+    let mut at = 0;
+    while at < list_len(indices) {
+        let i = indices[at];
+        at+=1;
+        if words[i]!=key { push(rest,i); continue; }
+        if at==list_len(indices) || empty(indices[at]) || text_byte_at(words[indices[at]],0)==45 {
+            return err("expected a value after "+key);
+        }
+        push(paths,indices[at]);
+        at+=1;
+    }
+    ok((rest,paths))
+}
+
+// Help takes precedence over all other arguments. Check the destination
+// before reading any other options, even for a prebuilt executable.
+fn bundle_arguments(list<text> words, text usage, bool windows, fn(int) -> bool empty,
+                    fn(int) -> result<unit> destination, fn(int) -> result<text> host)
+        -> result<option<BundleOptions>> {
+    if list_contains(words,"--help") || list_contains(words,"-h") { return ok(none()); }
+    let all = [for i in 0..list_len(words) { i }];
+    let (after_output,target) = _launch_take(words,all,"-o")?;
+    let some(output) = target else { return err(usage); };
+    destination(output)?;
+    let (inputs,executable) = _launch_take(words,after_output,"--executable")?;
+    let (resources,libraries) = bundle_many(words,inputs,"--library",empty)?;
+    let (remaining,notices) = bundle_many(words,resources,"--notice",empty)?;
+    let (flags,names) = bundle_many(words,remaining,"--host-library",empty)?;
+    let mut hosts = list<text>();
+    for i in names {
+        let name = host(i)?;
+        push(hosts,if windows { utf8.ascii_lower(name) } else { name });
+    }
+    let mut project = list<int>();
+    let mut locked = false;
+    let mut optimize = false;
+    for i in flags {
+        if words[i]=="--locked" && !locked { locked=true; continue; }
+        if words[i]=="-O" && !optimize { optimize=true; continue; }
+        if text_byte_at(words[i],0)==45 || list_len(project)>0 { return err(usage); }
+        push(project,i);
+    }
+    if is_some(executable) && optimize { return err(usage); }
+    ok(some(BundleOptions(output,executable,libraries,notices,hosts,locked,optimize,project)))
+}
+
 // The host gathers platform names in sorted order and validates UTF-8.
 // Preserve the field and list order of the seed's two helper requests.
 struct BundleRequest(text platform, text architecture, text entry, text program,

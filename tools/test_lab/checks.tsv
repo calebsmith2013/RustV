@@ -3017,6 +3017,8 @@ Integrity	compiler.web_options	test_web_page	compiler.web_compiler compiler.web_
 Integrity	compiler.bundle_paths	test_bundle_names	compiler.bundle_device compiler.bundle_component compiler.bundle_path	Keep downloaded names portable across separators, controls, multibyte path limits and device aliases
 Integrity	compiler.bundle_paths	test_bundle_budget	compiler.bundle_capacity	Reserve the checksum entry and reject overflowing byte counts before adding
 Integrity	compiler.bundle_paths	test_bundle_runtime	compiler.bundle_automatic compiler.bundle_launcher	Select only runtime libraries and preserve Linux launcher argument forwarding
+Integrity	compiler.bundle_plans	test_bundle_many	compiler.bundle_many	Keep repeated native file operands in order and reject empty or missing paths.
+Integrity	compiler.bundle_plans	test_bundle_arguments	compiler.bundle_arguments	Validate bundle destinations, executable options, host names and flags in order.
 Integrity	compiler.bundle_plans	test_bundle_request	compiler.bundle_quote compiler.bundle_candidates compiler.bundle_request	Escape paths and preserve the order of named dependency requests
 Integrity	compiler.bundle_plans	test_bundle_contents	compiler.bundle_array compiler.bundle_contents	Keep file order independent of executable flags
 Integrity	compiler.bundle_plans	test_bundle_layout	compiler.bundle_names compiler.bundle_layout	Validate the full helper report and choose the executable and library paths before publishing an application

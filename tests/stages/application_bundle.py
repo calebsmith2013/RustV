@@ -132,6 +132,16 @@ fn main() -> result<int> {
 }''')
     call("lock", project)
     archive = work / "application.zip"
+    assert "usage: rustv bundle" in call("bundle", "-o", archive, "--library", "--help")
+    for args, message in [
+        (("--host-library", ""), "expected a value after --host-library"),
+        (("--library", "-O"), "expected a value after --library"),
+        (("--notice",), "expected a value after --notice"),
+        (("--executable", project, "-O"), "usage: rustv bundle"),
+        (("-o", archive), "duplicate -o"),
+    ]:
+        call("bundle", "-o", archive, *args, error=message)
+        assert not archive.exists()
     for device in ("cOm¹.log", "COM²", "com³.bin", "lPt¹", "lpt² .cfg", "LPT³.txt"):
         call("bundle", project, "--host-library", device, "-o", archive, error="invalid application file name")
         assert not archive.exists()
