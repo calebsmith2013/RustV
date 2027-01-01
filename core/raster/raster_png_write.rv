@@ -50,6 +50,19 @@ fn _write_rgb_png(image source) -> result<bytes> {
 // around zero. Code the literals and runs with one dynamic DEFLATE block.
 // Leave small or noisy inputs to the general-purpose match finder.
 
+// In smooth areas an eight-byte window of zeroes and unit changes
+// can recur by chance. Require eight more matching bytes for those
+// windows. Larger changes still count as evidence at the first match.
+fn _repeated_window(native.View data, int at, int before, int key) -> bool {
+    if before==0 || before==at || native.u64(data,before)!=key { return false; }
+    for j in 0..8 {
+        let value = native.u8(data,at+j);
+        if value>1 && value<255 { return true; }
+    }
+    let size = native.length(data);
+    size-at>=16 && size-before>=16 && native.u64(data,at+8)==native.u64(data,before+8)
+}
+
 // Neighboring pixels often share a single component after enlargement.
 // Confirm a repeating pattern with eight-byte windows before selecting
 // the match finder. Ignore single-byte runs, which both encoders support.
@@ -65,11 +78,11 @@ fn _repeating_pixels(native.View data, int stride, int pixels) -> bool {
         if key == (key&255)*0x0101010101010101 { continue; }
         let folded = (key>>32) ^ (key&0xffffffff);
         let slot = ((folded*2654435761)>>25)&127;
-        if recent[slot] == key {
+        if _repeated_window(data,at,recent[slot],key) {
             hits += 1;
             if hits >= 32 { return true; }
         }
-        recent[slot] = key;
+        recent[slot] = at;
     }
     false
 }
