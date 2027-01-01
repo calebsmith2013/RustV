@@ -169,3 +169,60 @@ fn web_page(text player, bool console, bool playground, text options,
     let built=text_replace(player,"@@PROGRAM@@",program()?);
     ok(text_replace(built,"@@OPTIONS@@",options))
 }
+
+// Keep the target entry outside the application sandbox. The text
+// runtime has no Lantern library, even for a program with no imports.
+fn web_application(mut text entry, text body) -> text {
+    entry += "\nmod application {\n#![forbid(unsafe_code)]\n";
+    entry += "use rustv_web as rustv_modules;\nuse rustv_web::prelude::*;\n";
+    entry += "#[cfg(not(rustv_text_web))]\nuse rustv_web::lantern;\n";
+    entry += body;
+    entry += "\n}\n";
+    entry
+}
+
+// Resolve the imports of all input files before choosing a target.
+// A console program can still depend on graphics. Probe the text
+// component only for plain programs and fall back to Lantern Web.
+fn web_target(bool external, list<text> imports, list<text> supported,
+              bool console, bool lantern, bool game, bool canvas, bool replay,
+              mut fn(bool) -> bool installed) -> result<bool> {
+    let mut unsupported = external;
+    let mut graphics = lantern;
+    for name in imports {
+        if !list_contains(supported,name) { unsupported = true; }
+        if name == "color" || name == "raster" || name == "sdl" { graphics = true; }
+    }
+    if unsupported {
+        return err("web builds support use lantern and these standard modules: "+text_join(supported,", "));
+    }
+    web_presentation(console,lantern,game,canvas,replay)?;
+    let plain = console && !graphics;
+    if plain && installed(true) { return ok(true); }
+    if installed(false) { return ok(false); }
+    if plain {
+        return err("compiled text programs require the console or Lantern Web target. Run rustv sdk add console in a matching portable kit, or use --playground with the offline manual");
+    }
+    err("graphical web builds require the Lantern Web SDK. Run rustv sdk add lantern in a portable release kit, make compiler-lantern-web in a checkout or use --playground with the offline manual")
+}
+
+// Preserve option order and the fixed browser memory and stack bounds.
+// The driver appends native paths without converting them to UTF-8.
+fn web_backend(bool standalone, bool console) -> list<text> {
+    let mut args = list<text>();
+    if standalone {
+        push(args,"--cfg");
+        push(args,"rustv_text_web");
+    }
+    if console {
+        push(args,"--cfg");
+        push(args,"rustv_console");
+    }
+    for arg in ["--target=wasm32-unknown-unknown","--edition=2021","--crate-name=rustv_game",
+                 "--crate-type=cdylib","-Aunused","-Anonstandard_style","-Copt-level=s",
+                 "-Cpanic=abort","-Cstrip=symbols","-Coverflow-checks=yes",
+                 "-Clink-arg=--max-memory=268435456","-Clink-arg=-zstack-size=4194304"] {
+        push(args,arg);
+    }
+    args
+}

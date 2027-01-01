@@ -213,48 +213,72 @@ fn compile(
         target: Some(super::capabilities::Target::named("web")?),
         ..Default::default()
     };
-    let mut code = String::from(ENTRY);
-    code.push_str("\nmod application {\n#![forbid(unsafe_code)]\nuse rustv_web as rustv_modules;\nuse rustv_web::prelude::*;\n#[cfg(not(rustv_text_web))]\nuse rustv_web::lantern;\n");
     let inputs = sources.iter().map(|file| {
         let input = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
         Ok((file.as_path(), input))
     }).collect::<Result<Vec<_>>>()?;
-    code.push_str(&compile_sources(&inputs, &mut libraries)?);
+    let mut items = compile_sources(&inputs, &mut libraries)?;
     libraries.assets.check_output(out)?;
-    libraries.assets.append(&mut code, false);
-    code.push_str("\n}\n");
-    if libraries.external
-        || !libraries.packages.is_empty()
-        || libraries
-            .standard
-            .iter()
-            .any(|module| !MODULES.contains(&module.as_str()))
-    {
-        return Err(format!(
-            "web builds support use lantern and these standard modules: {}",
-            MODULES.join(", ")
-        ));
-    }
-    options.check(&libraries)?;
-    // Inspect resolved imports across all files. Even a text program can
-    // depend on a drawing helper that belongs to the Lantern Web target.
-    let console = kit.join("components/console");
-    let graphics = libraries.lantern
-        || ["color", "raster", "sdl"].iter().any(|m| libraries.standard.contains(*m));
-    let plain = options.console && !graphics;
-    let standalone = plain && console.join("lib/librustv_web.rlib").is_file();
-    let target = if standalone {
-        console
-    } else {
-        super::lantern_target(kit, "lantern-web")
+    libraries.assets.append(&mut items, false);
+    #[cfg(rv_scanner)]
+    let (code, target, standalone) = {
+        use scanner::{rv_web_application, rv_web_target, RvList};
+        let console = kit.join("components/console");
+        let lantern = super::lantern_target(kit, "lantern-web");
+        let standalone = rv_web_target(
+            libraries.external || !libraries.packages.is_empty(),
+            RvList::new(libraries.standard.iter().cloned().collect()),
+            RvList::new(MODULES.iter().map(|s| (*s).to_owned()).collect()),
+            options.console, libraries.lantern, libraries.game_loop, libraries.canvas,
+            options.replay.is_some(),
+            |plain| {
+                let root = if plain { &console } else { &lantern };
+                root.join("lib/librustv_web.rlib").is_file()
+            },
+        )?;
+        let target = if standalone { console } else { lantern };
+        (rv_web_application(ENTRY.into(), items), target, standalone)
     };
-    if !target.join("lib/librustv_web.rlib").is_file() {
-        return Err(if plain {
-            "compiled text programs require the console or Lantern Web target. Run rustv sdk add console in a matching portable kit, or use --playground with the offline manual"
+    #[cfg(not(rv_scanner))]
+    let (code, target, standalone) = {
+        let mut code = String::from(ENTRY);
+        code.push_str("\nmod application {\n#![forbid(unsafe_code)]\nuse rustv_web as rustv_modules;\nuse rustv_web::prelude::*;\n#[cfg(not(rustv_text_web))]\nuse rustv_web::lantern;\n");
+        code.push_str(&items);
+        code.push_str("\n}\n");
+        if libraries.external
+            || !libraries.packages.is_empty()
+            || libraries
+                .standard
+                .iter()
+                .any(|module| !MODULES.contains(&module.as_str()))
+        {
+            return Err(format!(
+                "web builds support use lantern and these standard modules: {}",
+                MODULES.join(", ")
+            ));
+        }
+        options.check(&libraries)?;
+        // Inspect resolved imports across all files. Even a text program can
+        // depend on a drawing helper that belongs to the Lantern Web target.
+        let console = kit.join("components/console");
+        let graphics = libraries.lantern
+            || ["color", "raster", "sdl"].iter().any(|m| libraries.standard.contains(*m));
+        let plain = options.console && !graphics;
+        let standalone = plain && console.join("lib/librustv_web.rlib").is_file();
+        let target = if standalone {
+            console
         } else {
-            "graphical web builds require the Lantern Web SDK. Run rustv sdk add lantern in a portable release kit, make compiler-lantern-web in a checkout or use --playground with the offline manual"
-        }.into());
-    }
+            super::lantern_target(kit, "lantern-web")
+        };
+        if !target.join("lib/librustv_web.rlib").is_file() {
+            return Err(if plain {
+                "compiled text programs require the console or Lantern Web target. Run rustv sdk add console in a matching portable kit, or use --playground with the offline manual"
+            } else {
+                "graphical web builds require the Lantern Web SDK. Run rustv sdk add lantern in a portable release kit, make compiler-lantern-web in a checkout or use --playground with the offline manual"
+            }.into());
+        }
+        (code, target, standalone)
+    };
     if let [(_, source)] = inputs.as_slice() {
         options.use_starter_hint(source);
     }
@@ -287,30 +311,36 @@ fn compile(
         Command::new("rustc")
     };
     libraries.assets.stage(&work.0, &mut command)?;
-    if standalone {
-        command.args(["--cfg", "rustv_text_web"]);
-    }
-    if options.console {
-        command.args(["--cfg", "rustv_console"]);
+    #[cfg(rv_scanner)]
+    command.args(scanner::rv_web_backend(standalone, options.console).as_slice());
+    #[cfg(not(rv_scanner))]
+    {
+        if standalone {
+            command.args(["--cfg", "rustv_text_web"]);
+        }
+        if options.console {
+            command.args(["--cfg", "rustv_console"]);
+        }
+        command
+            .args([
+                "--target=wasm32-unknown-unknown",
+                "--edition=2021",
+                "--crate-name=rustv_game",
+                "--crate-type=cdylib",
+                "-Aunused",
+                "-Anonstandard_style",
+                "-Copt-level=s",
+                "-Cpanic=abort",
+                "-Cstrip=symbols",
+                "-Coverflow-checks=yes",
+                "-Clink-arg=--max-memory=268435456",
+                "-Clink-arg=-zstack-size=4194304",
+            ]);
     }
     let sdk = target.join("lib");
     let mut map = work.0.as_os_str().to_owned();
     map.push("=rustv");
     command
-        .args([
-            "--target=wasm32-unknown-unknown",
-            "--edition=2021",
-            "--crate-name=rustv_game",
-            "--crate-type=cdylib",
-            "-Aunused",
-            "-Anonstandard_style",
-            "-Copt-level=s",
-            "-Cpanic=abort",
-            "-Cstrip=symbols",
-            "-Coverflow-checks=yes",
-            "-Clink-arg=--max-memory=268435456",
-            "-Clink-arg=-zstack-size=4194304",
-        ])
         .arg("--sysroot")
         .arg(target.join("sysroot"))
         .arg("-L")

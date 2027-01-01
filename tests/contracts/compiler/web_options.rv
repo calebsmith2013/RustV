@@ -118,3 +118,67 @@ fn test_web_page() -> result<unit> {
         ok(())
     })
 }
+
+fn test_web_compiled_target() -> result<unit> {
+    trials(|n| {
+        let supported = ["text","math","color","sdl","raster"];
+        let display = ["color","sdl","raster"][n%3];
+        let installed = n%2==0;
+        let mut probes = list<bool>();
+        let plain = web_target(false,["text","math"],supported,true,false,false,false,false,
+            |small| { push(probes,small); !small || installed });
+        test.equal(plain,ok(installed));
+        test.equal(probes,if installed { [true] } else { [true,false] });
+        probes = list<bool>();
+        let graphics = web_target(false,["text",display],supported,true,false,false,false,false,
+            |small| { push(probes,small); true });
+        test.equal(graphics,ok(false));
+        test.equal(probes,[false]);
+        probes = list<bool>();
+        let game = n%3!=0;
+        test.equal(web_target(false,[],supported,false,true,game,!game,game,
+            |small| { push(probes,small); true }),ok(false));
+        test.equal(probes,[false]);
+        probes = list<bool>();
+        let external = n%2!=0;
+        let imports = if external { ["text"] } else { ["text","fs"] };
+        let invalid = web_target(external,imports,supported,false,false,false,false,false,
+            |small| { push(probes,small); true });
+        test.equal(invalid,err("web builds support use lantern and these standard modules: text, math, color, sdl, raster"));
+        let denied = web_presentation(true,true,true,false,false);
+        let err(detail) = denied else { return err("expected a presentation error"); };
+        test.equal(web_target(false,[],supported,true,true,true,false,false,
+            |small| { push(probes,small); true }),err(detail));
+        test.equal(list_len(probes),0);
+        let err(missing) = web_target(false,[],supported,true,false,false,false,false,|small| false)
+            else { return err("missing console component"); };
+        test.expect(text_contains(missing,"sdk add console"),"text install guidance");
+        let err(visual) = web_target(false,[display],supported,true,false,false,false,false,|small| small)
+            else { return err("graphics through console"); };
+        test.expect(text_contains(visual,"sdk add lantern"),"graphics install guidance");
+        ok(())
+    })
+}
+
+fn test_web_compiled_command() -> result<unit> {
+    trials(|n| {
+        let plain = n%3==0;
+        let console = plain || n%3==1;
+        let args = web_backend(plain,console);
+        let target = if plain { 4 } else if console { 2 } else { 0 };
+        test.equal(list_len(args),target+12);
+        test.equal(list_contains(args,"rustv_text_web"),plain);
+        test.equal(list_contains(args,"rustv_console"),console);
+        test.equal(args[target],"--target=wasm32-unknown-unknown");
+        test.equal(args[target+9],"-Coverflow-checks=yes");
+        test.equal(args[target+10],"-Clink-arg=--max-memory=268435456");
+        test.equal(args[target+11],"-Clink-arg=-zstack-size=4194304");
+        let input = "// entry "+int_text(n);
+        let body = "fn f"+int_text(n)+"() {}";
+        let code = web_application(input,body);
+        test.equal(code,input+"\nmod application {\n#![forbid(unsafe_code)]\n"+
+            "use rustv_web as rustv_modules;\nuse rustv_web::prelude::*;\n"+
+            "#[cfg(not(rustv_text_web))]\nuse rustv_web::lantern;\n"+body+"\n}\n");
+        ok(())
+    })
+}
