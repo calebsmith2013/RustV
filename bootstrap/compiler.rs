@@ -702,36 +702,60 @@ fn compile_units<S: AsRef<str>>(
         let source = source.as_ref();
         source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
     })?;
-    // Signatures include array sizes. Resolve their constants before
-    // indexing the declarations so every use sees the canonical length.
-    if fixed_types {
-        declarations.constants = constants::fold_arrays(&mut files).map_err(|(index, token, message)| {
-            let (input, source) = &sources[index];
-            let source = source.as_ref();
-            source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
-        })?;
-    }
-    let methods = files.iter().any(|f| f.words.iter().any(|t| t == "impl" || t == "trait"));
-    for (index, (file, namespace)) in files.iter_mut().zip(&namespaces).enumerate() {
-        declarations.typing.begin_file(&file.words);
-        declarations.discover_calls(&mut file.words, namespace, methods, index, &file.starts, index >= application_files);
-    }
-    if !libraries.synchronous && !libraries.frontend_only {
-        declarations.plan_calls(&mut files);
-    }
-    let parents = &mut declarations.contracts.parents;
-    if let Some((site, message)) = parents.link() {
-        let (input, source) = &sources[site.file];
-        return Err(source_error(report, input, source.as_ref(), site.offset, message));
-    }
-    declarations.typing.rules.parents = parents.clone();
-    declarations.methods.link_defaults(&declarations.contracts);
-    if !fixed_types {
-        declarations.constants = constants::fold(&mut files).map_err(|(index, token, message)| {
-            let (input, source) = &sources[index];
-            let source = source.as_ref();
-            source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
-        })?;
+    // The seed and RustV schedules operate on the same source tables.
+    #[cfg(rv_scanner)]
+    use scanner::rv_UnitPass as Pass;
+    #[cfg(not(rv_scanner))]
+    #[allow(non_camel_case_types)]
+    enum Pass { v_Fold(bool), v_Methods, v_Discover(u64, bool), v_Calls, v_Parents }
+    let mut methods = false;
+    let apply = |pass: Pass| -> Result<()> {
+        match pass {
+            Pass::v_Fold(arrays) => {
+                let fold = if arrays { constants::fold_arrays } else { constants::fold };
+                declarations.constants = fold(&mut files).map_err(|(index, token, message)| {
+                    let (input, source) = &sources[index];
+                    let source = source.as_ref();
+                    source_error(report, input, source, files[index].starts.get(token).copied().unwrap_or(source.len()), message)
+                })?;
+            }
+            Pass::v_Methods => {
+                #[cfg(rv_scanner)]
+                { methods = files.iter_mut().any(|file| scanner::with_words(&mut file.words, scanner::rv_unit_methods)); }
+                #[cfg(not(rv_scanner))]
+                { methods = files.iter().any(|f| f.words.iter().any(|t| t == "impl" || t == "trait")); }
+            }
+            Pass::v_Discover(index, interface) => {
+                let index = index as usize;
+                let file = &mut files[index];
+                declarations.typing.begin_file(&file.words);
+                declarations.discover_calls(&mut file.words, &namespaces[index], methods, index, &file.starts, interface);
+            }
+            Pass::v_Calls => declarations.plan_calls(&mut files),
+            Pass::v_Parents => {
+                let parents = &mut declarations.contracts.parents;
+                if let Some((site, message)) = parents.link() {
+                    let (input, source) = &sources[site.file];
+                    return Err(source_error(report, input, source.as_ref(), site.offset, message));
+                }
+                declarations.typing.rules.parents = parents.clone();
+                declarations.methods.link_defaults(&declarations.contracts);
+            }
+        }
+        Ok(())
+    };
+    #[cfg(rv_scanner)]
+    scanner::rv_unit_declarations(sources.len() as u64, application_files as u64, fixed_types,
+        libraries.synchronous, libraries.frontend_only, apply)?;
+    #[cfg(not(rv_scanner))]
+    {
+        let mut apply = apply;
+        if fixed_types { apply(Pass::v_Fold(true))?; }
+        apply(Pass::v_Methods)?;
+        for i in 0..sources.len() { apply(Pass::v_Discover(i as u64, i >= application_files))?; }
+        if !libraries.synchronous && !libraries.frontend_only { apply(Pass::v_Calls)?; }
+        apply(Pass::v_Parents)?;
+        if !fixed_types { apply(Pass::v_Fold(false))?; }
     }
     #[cfg(not(target_arch = "wasm32"))]
     let mut used = std::collections::BTreeSet::new();
@@ -750,48 +774,58 @@ fn compile_units<S: AsRef<str>>(
         checks.push(pending);
         conflicts.push(issues);
     }
-    // The browser opens one source location at a time. CLI and LSP users
-    // can fix independent type references across files in one pass.
-    let limit = if cfg!(browser_frontend) || !libraries.complete_types { 1 } else { 20 };
     let native = libraries.playground.as_ref().map(|calls| &calls.native_core);
-    let mut errors = Vec::new();
-    for ((input, source), pending) in sources.iter().zip(checks) {
-        declarations.validate(pending, native, libraries.target, |offset, message| {
+    let layout = || declarations.typing.layout_problem().map(|(index, offset, message)| {
+        let (file, text) = &sources[index];
+        source_error(report, file, text.as_ref(), offset, message)
+    });
+    let mut checks = checks.into_iter();
+    let mut validate = |index: usize, budget: usize| {
+        let (input, source) = &sources[index];
+        let mut errors = Vec::new();
+        declarations.validate(checks.next().unwrap(), native, libraries.target, |offset, message| {
             errors.push(source_error(report, input, source.as_ref(), offset, message));
-            errors.len() < limit
+            errors.len() < budget
         });
-        if errors.len() >= limit { break; }
-    }
-    if !errors.is_empty() { return Err(errors.join("\n")); }
-    // Names, generic arities and fields are now valid across the project.
-    if !libraries.for_cargo {
-        if let Some((index, offset, message)) = declarations.typing.layout_problem() {
-            let (file, text) = &sources[index];
-            return Err(source_error(report, file, text.as_ref(), offset, message));
+        errors
+    };
+    let mut conflicts = conflicts.into_iter();
+    let mut review = |index: usize, explain: bool, budget: usize| {
+        let (input, source) = &sources[index];
+        let mut issues = conflicts.next().unwrap();
+        if !explain {
+            #[cfg(rv_scanner)]
+            { issues = scanner::rv_privacy_problems(scanner::RvList::new(issues)).into_vec(); }
+            #[cfg(not(rv_scanner))]
+            issues.retain(|i| matches!(i.code, "E0451" | "E0616"));
         }
-    }
-    // Preserve the raw backend stream when explicitly requested. Declaration
-    // errors have priority over type conflicts that might depend on them.
+        if let Some(report) = report {
+            for issue in issues.iter().take(budget) {
+                report.conflict(input, source.as_ref(), issue, sources);
+            }
+        }
+        diagnostics::conflicts(budget, input, source.as_ref(), issues, sources)
+    };
+    #[cfg(rv_scanner)]
+    scanner::rv_unit_diagnostics(application_files as u64, cfg!(browser_frontend), libraries.complete_types,
+        libraries.for_cargo, libraries.frontend_only, libraries.origins.is_some(),
+        |i, budget| scanner::RvList::new(validate(i as usize, budget as usize)), layout,
+        |i, explain, budget| review(i as usize, explain, budget as usize))?;
+    #[cfg(not(rv_scanner))]
     {
+        let limit = if cfg!(browser_frontend) || !libraries.complete_types { 1 } else { 20 };
+        let mut errors = Vec::new();
+        for index in 0..application_files {
+            errors.extend(validate(index, limit - errors.len()));
+            if errors.len() >= limit { break; }
+        }
+        if !errors.is_empty() { return Err(errors.join("\n")); }
+        if !libraries.for_cargo {
+            if let Some(message) = layout() { return Err(message); }
+        }
         let explain = !libraries.for_cargo && (libraries.frontend_only || !libraries.complete_types || libraries.origins.is_some());
-        for ((input, source), mut issues) in sources.iter().zip(conflicts) {
-            if !explain {
-                // Generated Rust units share an implementation namespace.
-                // Only RustV can check module privacy, even in raw mode.
-                #[cfg(rv_scanner)]
-                {
-                    issues = scanner::rv_privacy_problems(scanner::RvList::new(issues)).into_vec();
-                }
-                #[cfg(not(rv_scanner))]
-                issues.retain(|i| matches!(i.code, "E0451" | "E0616"));
-                if issues.is_empty() { continue; }
-            }
-            if let Some(report) = report {
-                for issue in issues.iter().take(64 - errors.len()) {
-                    report.conflict(input, source.as_ref(), issue, sources);
-                }
-            }
-            diagnostics::conflicts(&mut errors, input, source.as_ref(), issues, sources);
+        for index in 0..application_files {
+            errors.extend(review(index, explain, 64 - errors.len()));
             if errors.len() >= 64 { break; }
         }
         if !errors.is_empty() { return Err(errors.join("\n")); }

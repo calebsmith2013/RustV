@@ -42,3 +42,76 @@ fn test_unit_features() -> result<unit> {
         ok(())
     })
 }
+
+// Compare the full pass order, including an error at every possible cut.
+fn test_unit_declarations() -> result<unit> {
+    trials(|n| {
+        let count = n%9;
+        let programs = draw(n,0)%(count+1);
+        let fixed = (n&1)!=0;
+        let immediate = (n&2)!=0;
+        let front = (n&4)!=0;
+        let mut words = ["field";count];
+        test.expect(!unit_methods(words),"plain words");
+        push(words,if fixed { "trait" } else { "impl" });
+        test.expect(unit_methods(words),"trailing method declaration");
+        let mut plan = list<UnitPass>();
+        if fixed { push(plan,UnitPass::Fold(true)); }
+        push(plan,UnitPass::Methods);
+        for i in 0..programs { push(plan,UnitPass::Discover(i,false)); }
+        for i in programs..count { push(plan,UnitPass::Discover(i,true)); }
+        if !(immediate || front) { push(plan,UnitPass::Calls); }
+        push(plan,UnitPass::Parents);
+        if !fixed { push(plan,UnitPass::Fold(false)); }
+        for stop in 0..list_len(plan)+1 {
+            let mut seen = list<UnitPass>();
+            let recorded = unit_declarations(count,programs,fixed,immediate,front,|pass| {
+                if list_len(seen)==stop { return err("stop"); }
+                push(seen,pass);
+                ok(())
+            });
+            test.equal(seen,plan[..stop]);
+            test.equal(is_ok(recorded),stop==list_len(plan));
+        }
+        ok(())
+    })
+}
+
+// Each input contributes to the same limit. Never ask for an inference
+// report if a declaration or layout check already failed.
+fn test_unit_diagnostics() -> result<unit> {
+    trials(|n| {
+        let browser = (n&1)!=0;
+        let complete = (n&2)!=0;
+        let cargo = (n&4)!=0;
+        let front = (n&8)!=0;
+        let origins = (n&16)!=0;
+        let limit = if complete && !browser { 20 } else { 1 };
+        let mut seen = list<int>();
+        let issue = unit_diagnostics(30,browser,complete,cargo,front,origins,|i,left| {
+            test.equal(i+left,limit);
+            push(seen,i);
+            ["name"]
+        },|| some("unexpected layout"),|_,_,_| { test.expect(false,"unexpected inference"); [] });
+        test.equal(list_len(seen),limit);
+        test.equal(issue,err(text_join(["name";limit],"\n")));
+        let mut remaining=64;
+        let layout = unit_diagnostics(1,false,true,cargo,true,false,|_,_| [],
+            || some("layout"),|_,_,_| ["inference"]);
+        test.equal(layout,err(if cargo { "inference" } else { "layout" }));
+        let extra = unit_diagnostics(70,browser,complete,cargo,front,origins,|_,_| [],
+            || none(),|i,explain,left| {
+                test.equal(left,remaining);
+                test.equal(explain,!cargo && (front || !complete || origins));
+                test.equal(i+left,64);
+                remaining-=1;
+                ["type"]
+            });
+        test.equal(remaining,0);
+        test.equal(extra,err(text_join(["type";64],"\n")));
+        let clean = unit_diagnostics(2,browser,complete,cargo,front,origins,
+            |_,_| [],|| none(),|_,_,_| []);
+        test.equal(clean,ok(()));
+        ok(())
+    })
+}

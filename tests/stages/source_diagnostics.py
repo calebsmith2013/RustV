@@ -170,6 +170,18 @@ struct Boxed(int n);
         assert "missing.rv" in missing["message"]
         main.write_text("fn main() {\n" + "".join(f"let n{i}: text = {i};\n" for i in range(70)) + "}\n")
         assert len(run(main)) == 64
+        # The per-program limit carries over between files. A declaration
+        # error in the second file also takes priority over type conflicts.
+        main.write_text("fn main() {\n" + "".join(f"let a{i}: text = {i};\n" for i in range(40)) + "}\n")
+        lib.write_text("fn other() {\n" + "".join(f"let b{i}: text = {i};\n" for i in range(40)) + "}\n")
+        rows = run(main, lib)
+        assert len(rows) == 64, rows
+        counts = sorted(sum(Path(r["location"]["path"]).name == f.name for r in rows) for f in (main, lib))
+        assert counts == [24, 40], counts
+        lib.write_text("fn other(MissingUnit invalid) {}\n")
+        missing_type, = run(main, lib)
+        assert token(missing_type) == "MissingUnit", missing_type
+        lib.write_text("fn choose(int a, int b) -> int { a + b }\n")
         assert not (work / "no-tmp").exists()
 
     for name in ("left", "right"):

@@ -622,36 +622,36 @@ pub(super) fn suggest(output: &mut String, issue: &super::inference::Issue) {
 
 #[cfg(rv_scanner)]
 pub(super) fn conflicts<S: AsRef<str>>(
-    errors: &mut Vec<String>, path: &Path, source: &str, issues: Vec<super::inference::Issue>,
+    budget: usize, path: &Path, source: &str, issues: Vec<super::inference::Issue>,
     sources: &[(&Path, S)],
-) {
-    if issues.is_empty() || errors.len() >= 64 { return; }
+) -> RvList<String> {
+    if issues.is_empty() || budget == 0 { return RvList::new(Vec::new()); }
     let context = Excerpts::default();
     let mut definitions = std::collections::BTreeMap::<usize, Excerpts>::new();
-    let messages = super::scanner::rv_problem_messages(
+    super::scanner::rv_problem_messages(
         RvList::new(issues),
-        (64 - errors.len()) as u64, REMOVE_SEMICOLON.into(),
+        budget as u64, REMOVE_SEMICOLON.into(),
         |pos| context.at(path, source, pos as usize),
         |i, pos| {
             let (file, text) = &sources[i as usize];
             definitions.entry(i as usize).or_default()
                 .at(file, text.as_ref(), pos as usize).map(|p| p.0)
         },
-    );
-    errors.extend(messages.into_vec());
+    )
 }
 
 #[cfg(not(rv_scanner))]
 pub(super) fn conflicts<S: AsRef<str>>(
-    errors: &mut Vec<String>, path: &Path, source: &str, issues: Vec<super::inference::Issue>,
+    budget: usize, path: &Path, source: &str, issues: Vec<super::inference::Issue>,
     sources: &[(&Path, S)],
-) {
+) -> Vec<String> {
+    let mut errors = Vec::new();
     let context = Excerpts::default();
     let excerpt = |offset| context.at(path, source, offset);
     let mut definitions = std::collections::BTreeMap::<usize, Excerpts>::new();
     let mut issues = issues.into_iter().peekable();
     while let Some(issue) = issues.next() {
-        if errors.len() >= 64 { return; }
+        if errors.len() >= budget { break; }
         let call = issue.call;
         let mut output = if let Some((pos, definition)) = call.filter(|_| issues.peek().is_some_and(|other| other.call == call)) {
             let Some((at, line)) = excerpt(pos) else { continue };
@@ -684,6 +684,7 @@ pub(super) fn conflicts<S: AsRef<str>>(
         }
         errors.push(output);
     }
+    errors
 }
 
 // Only files with a diagnostic acquire position checkpoints. Parallel

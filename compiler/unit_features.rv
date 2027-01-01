@@ -25,3 +25,58 @@ fn unit_features(list<text> words, bool interface, mut fn(text) -> unit export) 
     }
     (fixed,predicates)
 }
+
+// A trait or implementation in an interface affects every input. Check
+// the bound words, after any array-length expansion.
+fn unit_methods(list<text> words) -> bool {
+    for i in 0..list_len(words) {
+        if words[i]=="impl" || words[i]=="trait" { return true; }
+    }
+    false
+}
+
+copy enum UnitPass { Fold(bool), Methods, Discover(int,bool), Calls, Parents }
+
+// Signatures need canonical array lengths. Otherwise an invalid declaration
+// must be reported before an error in an ordinary constant expression.
+fn unit_declarations(int count, int programs, bool fixed, bool synchronous, bool frontend,
+                     mut fn(UnitPass) -> result<unit> apply) -> result<unit> {
+    if fixed { apply(UnitPass::Fold(true))?; }
+    apply(UnitPass::Methods)?;
+    for i in 0..count {
+        apply(UnitPass::Discover(i,i>=programs))?;
+    }
+    if !synchronous && !frontend { apply(UnitPass::Calls)?; }
+    apply(UnitPass::Parents)?;
+    if !fixed { apply(UnitPass::Fold(false))?; }
+    ok(())
+}
+
+// Declarations have priority because layout and inference rely on their
+// validity. Budget messages across the whole program, in file order.
+// Raw emission still checks private fields in the shared backend namespace.
+fn unit_diagnostics(int count, bool browser, bool complete, bool cargo, bool frontend, bool origins,
+                    mut fn(int,int) -> list<text> validate, fn() -> option<text> layout,
+                    mut fn(int,bool,int) -> list<text> conflicts) -> result<unit> {
+    let limit = if browser || !complete { 1 } else { 20 };
+    let mut errors = list<text>();
+    for i in 0..count {
+        let budget = limit-list_len(errors);
+        let batch = validate(i,budget);
+        if list_len(batch)>0 { list_extend(errors,batch); }
+        if list_len(errors)>=limit { break; }
+    }
+    if list_len(errors)>0 { return err(text_join(errors,"\n")); }
+    if !cargo {
+        if let some(issue) = layout() { return err(issue); }
+    }
+    let explain = !cargo && (frontend || !complete || origins);
+    for i in 0..count {
+        let budget = 64-list_len(errors);
+        let batch = conflicts(i,explain,budget);
+        if list_len(batch)>0 { list_extend(errors,batch); }
+        if list_len(errors)>=64 { break; }
+    }
+    if list_len(errors)>0 { return err(text_join(errors,"\n")); }
+    ok(())
+}

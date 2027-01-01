@@ -1710,7 +1710,12 @@ delimiter. Validate diagnostics with `python3 tests/stages/where_clauses.py`.
 `compiler/unit_features.rv` reads the unqualified module name, selects
 the fixed-length and predicate passes and visits exported traits. Use
 `scanner::with_words` to share and restore the token vector. Keep the
-three-token lookahead independent of the trailing `where` check. Run
+three-token lookahead independent of the trailing `where` check. After
+binding imports, `unit_declarations` schedules lengths, discovery, trait
+linking and ordinary constants. `unit_diagnostics` limits errors across
+files and checks layout before inference. Keep the seed in `compile_units`
+in `bootstrap/compiler.rs` and compare multi-file messages with
+`python3 tests/stages/source_diagnostics.py`. Run
 `python3 tests/stages/const_lengths.py` and `python3 tests/stages/traits.py`.
 
 `compiler/adapter_values.rv` adapts the built-in value templates and groups
