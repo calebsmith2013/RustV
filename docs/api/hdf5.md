@@ -48,7 +48,7 @@ First sample 0.25
 
 Parse one file of up to 256 MiB into an [Archive](../api-types.md#hdf5archive). Use a version 0 superblock at byte zero, eight-byte offsets and lengths, version 1 object headers and group symbol tables. This is the classic layout emitted by h5py with `libver="earliest"` for ordinary fixed-size datasets. The reader accepts version 1 dataspaces containing scalar or nonempty arrays and version 3 compact or contiguous data layouts.
 
-Each dataset must contain whole-width signed or unsigned integers of 8, 16, 32 or 64 bits or IEEE binary32 or binary64 values. Chunked and filtered storage, external data, symbolic links, multiple links to the same object, shared messages and newer group layouts return errors. The reader limits metadata to 32 MiB, objects to 16,384, nesting and rank to 32 and paths to 4,096 UTF-8 bytes. It checks dimensions and data extents before returning a directory.
+Each dataset must contain whole-width signed or unsigned integers of 8, 16, 32 or 64 bits or floating-point values in IEEE binary16, binary32, binary64 or bfloat16 format. Chunked and filtered storage, external data, symbolic links, multiple links to the same object, shared messages and newer group layouts return errors. The reader limits metadata to 32 MiB, objects to 16,384, nesting and rank to 32 and paths to 4,096 UTF-8 bytes. It checks dimensions and data extents before returning a directory.
 
 ### `hdf5.entries`
 
@@ -64,7 +64,7 @@ Copy the dataset bytes in the order stored in the file. For an integer array, us
 
 ### `hdf5.read_f32`
 
-Read up to 16,777,216 binary32 values as a flat list in row-major order. The type must be `F32`. Both byte orders are accepted. The decoder preserves signed zeros and nonfinite values. For uses such as model weights, validate that every value is finite before computing with it.
+Read up to 16,777,216 `F32`, `F16` or `BF16` values as a flat list in row-major order. The two 16-bit types widen exactly to `f32`. Both byte orders are accepted. The decoder preserves signed zeros and nonfinite values. For uses such as model weights, validate that every value is finite before computing with it.
 
 ### `hdf5.read_f64`
 

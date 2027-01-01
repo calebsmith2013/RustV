@@ -57,6 +57,30 @@ fn test_hdf5_numeric() -> result<unit> {
     })
 }
 
+// h5py 3.14, earliest layout. /a and /b use IEEE binary16. /c and
+// /d use H5T_FLOAT with eight exponent bits and a seven-bit fraction.
+fn test_hdf5_half() -> result<unit> {
+    let raw = compression.gunzip(encoding.decode64(text_join([
+        "H4sIAAAAAAAC/+v0cHHj5ZLiYgABDg4GFgYBBmTwHwoEBFH5MPkEKM0IpTug9AommDgjWE4CKi4INR9dXUiQqytI",
+        "9X80ALPHgAVCKzCMgpEIPFwdA0B0BJSvAaVPMKGqS4TSSVA6GUqnoKVTAyLtZWRghehhhPEhKZmRESLABlUHo5mB",
+        "8iAZQUV+BojTBBi4WBm4+KHyrAwcYHkmJiawARxQ85gZgUww4EFzQcegiodgP38XRmApAXUsgwIzfvWw0qSCFb86",
+        "WPnQwYZfnQK6wUMUkJ2uFEhNVzxDIl0xAn1KaT5j52BgrycYHhJYw0MImqJBijtULbKBKXZElKu2DAeAnm5gqP5f",
+        "A+YA/d/wv5qhxn4BRLy+vr5hgT1EHMisH62JRsEoGAWjYBSMgqEPyG53KZDa7lIZEu0uAJdJrewQEQAA"
+    ],""))?,4368)?;
+    let file = h.parse(raw)?;
+    let items = h.entries(file);
+    test.equal([for e in items { e.dtype }],["F16","F16","BF16","BF16"]);
+    test.equal([for e in items { e.little_endian }],[false,true,false,true]);
+    for entry in items {
+        let words = [for v in h.read_f32(file,entry.name)? { math.bits(v) }];
+        let (tiny,large) = if entry.dtype=="F16" { (0x33800000,0x477fe000) }
+                          else { (0x00010000,0x7f7f0000) };
+        test.equal(words,[0x3fa00000,0xc0000000,tiny,0x80000000,large,0x7f800000]);
+    }
+    test.expect(is_err(h.parse(replaced(raw,872,hex"10"))),"unexpected float bias");
+    ok(())
+}
+
 fn test_hdf5_attributes() -> result<unit> {
     let data = measurements()?;
     let file = h.parse(data)?;

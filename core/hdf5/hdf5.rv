@@ -157,7 +157,7 @@ fn _children(bytes data, _Message symbols, _Object parent, int room, int budget)
 }
 
 // Accept whole-width, two's-complement or unsigned integers and IEEE
-// binary32/64. Compare the actual field layout, not just the byte width.
+// binary16/32/64 or bfloat16. Check the exponent, fraction and bias.
 fn _type(bytes data, _Message message) -> result<(text,int,bool)> {
     let at = message.at;
     if message.size<16 { return err("short HDF5 datatype"); }
@@ -170,6 +170,8 @@ fn _type(bytes data, _Message message) -> result<(text,int,bool)> {
     }
     if data[at]==17 && (data[at+1]&0xfe)==32 && message.size>=20 {
         let layout = data[at+2..at+20];
+        if layout==hex"0f0002000000000010000a05000a0f000000" { return ok(("F16",2,little)); }
+        if layout==hex"0f000200000000001000070800077f000000" { return ok(("BF16",2,little)); }
         if layout==hex"1f000400000000002000170800177f000000" { return ok(("F32",4,little)); }
         if layout==hex"3f000800000000004000340b0034ff030000" { return ok(("F64",8,little)); }
     }
@@ -295,11 +297,22 @@ fn raw(Archive file, text name) -> result<bytes> {
     ok(file.storage[entry.offset..entry.offset+entry.size])
 }
 
-// Decode a flat sequence of IEEE binary32 words, preserving their bits.
+// Read F32 values or widen binary16 or bfloat16 without rounding.
 fn read_f32(Archive file, text name) -> result<list<f32>> {
     let entry = option_ok_or(stat(file,name),"unknown HDF5 dataset")?;
-    if entry.dtype!="F32" || entry.size/4>16_777_216 { return err("expected a bounded HDF5 F32 dataset"); }
     let data = file.storage;
+    if entry.dtype=="F16" || entry.dtype=="BF16" {
+        if entry.size/2>16_777_216 { return err("too many HDF5 values"); }
+        let half = entry.dtype=="F16";
+        let lo = if entry.little_endian { 0 } else { 1 };
+        let hi = 1-lo;
+        return ok([for i in 0..(entry.size/2) {
+            let p = entry.offset+2*i;
+            let word = data[p+lo] | (data[p+hi]<<8);
+            if half { math.from_half_bits(word) } else { math.from_bfloat_bits(word) }
+        }]);
+    }
+    if entry.dtype!="F32" || entry.size/4>16_777_216 { return err("expected a bounded HDF5 floating-point dataset"); }
     ok([for i in 0..(entry.size/4) {
         let p = entry.offset+4*i;
         let word = if entry.little_endian {
