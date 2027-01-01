@@ -2491,6 +2491,10 @@ args	neural.fit_scaler	inputs
 args	neural.forward	net	inputs
 args	neural.from_parameters	widths	hidden	parameters
 args	neural.gradients	net	inputs	targets	method
+args	neural.grouped_gradients	net	inputs	lengths	targets
+args	neural.grouped_loss	net	inputs	lengths	targets
+args	neural.grouped_probabilities	net	inputs	lengths
+args	neural.grouped_step	training	inputs	lengths	targets	rate	clip
 args	neural.initialize	widths	hidden	seed
 args	neural.loss	net	inputs	targets	method
 args	neural.model	training

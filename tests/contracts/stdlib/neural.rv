@@ -776,3 +776,111 @@ fn test_neural_finite_outputs() -> result<unit> {
         ok(())
     })
 }
+
+fn test_neural_grouped_derivatives() -> result<unit> {
+    let widths = [2, 3, 1];
+    let kind = n.Activation::Tanh;
+    let x = t.from_rows([[0.2f64, 0.5f64], [-0.4f64, 0.8f64], [0.5f64, -0.3f64],
+        [0.7f64, 0.6f64], [0.3f64, 0.1f64], [-0.1f64, -0.6f64]])?;
+    let lengths = [1, 3, 2];
+    let targets = [0, 2, 0];
+    let net = n.initialize(widths, kind, 407)?;
+    let g = n.grouped_gradients(net, x, lengths, targets)?;
+    test.close64(g.loss, n.grouped_loss(net, x, lengths, targets)?, 1e-12f64);
+    let h = 1e-5f64;
+    let weights = n.parameters(net);
+    for i, w in weights {
+        let mut changed = weights;
+        changed[i] = w + h;
+        let a = n.grouped_loss(n.from_parameters(widths, kind, changed)?, x, lengths, targets)?;
+        changed[i] = w - h;
+        let b = n.grouped_loss(n.from_parameters(widths, kind, changed)?, x, lengths, targets)?;
+        test.close64(g.parameters[i], (a - b) / (2f64 * h), 2e-7f64);
+    }
+    for i, v in t.data(x) {
+        let index = [i / 2, i % 2];
+        let a = n.grouped_loss(net, t.with_value(x, index, v + h)?, lengths, targets)?;
+        let b = n.grouped_loss(net, t.with_value(x, index, v - h)?, lengths, targets)?;
+        test.close64(t.data(g.inputs)[i], (a - b) / (2f64 * h), 2e-7f64);
+    }
+    trials(|seed| {
+        // A row-wise softmax on each separate group is an independent oracle.
+        let lens = [1 + seed % 4, 1, 2 + draw(seed, 0) % 6];
+        let picks = [for i, len in lens {
+            draw(seed, i + 1) % len
+        }];
+        let size = lens[0] + lens[1] + lens[2];
+        let raw = [for i in 0..size {
+            math.real(draw(seed, 5 + i) % 12) - 6f64
+        }];
+        let inputs = t.create([size, 1], raw)?;
+        let identity = n.from_parameters([1, 1], n.Activation::Linear, [1f64, 0f64])?;
+        let got = n.grouped_probabilities(identity, inputs, lens)?;
+        let deriv = n.grouped_gradients(identity, inputs, lens, picks)?;
+        test.equal(t.shape(got), [size, 1]);
+        let mut start = 0;
+        let mut expected = 0f64;
+        for i, count in lens {
+            let row = t.create([1, count], raw[start..start + count])?;
+            let p = t.data(t.softmax(row, 1)?);
+            expected -= math.ln64(p[picks[i]]) / 3f64;
+            for j, value in p {
+                let y = if j == picks[i] {
+                    1f64
+                } else {
+                    0f64
+                };
+                test.close64(t.data(got)[start + j], value, 1e-12f64);
+                test.close64(t.data(deriv.inputs)[start + j], (value - y) / 3f64, 1e-12f64);
+            }
+            start += count;
+        }
+        test.close64(deriv.loss, expected, 1e-12f64);
+        ok(())
+    })
+}
+
+fn test_neural_grouped_training() -> result<unit> {
+    let net = n.from_parameters([1, 1], n.Activation::Linear, [0f64, 0f64])?;
+    let x = t.create([5, 1], [1f64, 3f64, 4f64, 2f64, 0f64])?;
+    let lengths = [2, 3];
+    let targets = [1, 0];
+    let mut fit = n.adam(net);
+    for _ in 0..40 {
+        fit = n.grouped_step(fit, x, lengths, targets, 0.1f64, 0.5f64)?;
+    }
+    test.equal(n.updates(fit), 40);
+    let trained = n.decode(n.encode(n.model(fit)))?;
+    test.expect(n.grouped_loss(trained, x, lengths, targets)? < 0.02f64, "fit both groups");
+    let p = t.data(n.grouped_probabilities(trained, x, lengths)?);
+    test.expect(p[1] > 0.98f64 && p[2] > 0.98f64, "local winners");
+    let copy = n.resume(n.checkpoint(fit))?;
+    test.equal(n.grouped_step(copy, x, lengths, targets, 0.01f64, 0f64)?,
+        n.grouped_step(fit, x, lengths, targets, 0.01f64, 0f64)?);
+    trials(|seed| {
+        let id = n.from_parameters([1, 1], n.Activation::Linear, [1f64, 0f64])?;
+        let high = 1000f64 + math.real(seed % 100);
+        let inputs = t.create([3, 1], [high, -high, -high])?;
+        test.equal(t.data(n.grouped_probabilities(id, inputs, [2, 1])?), [1f64, 0f64, 1f64]);
+        test.equal(n.grouped_loss(id, inputs, [2, 1], [1, 0])?, high);
+        let before = n.adam(id);
+        let empty = list<int>();
+        for bad in [empty, [2], [0, 3], [1, ~0], [3, 1]] {
+            test.expect(is_err(n.grouped_probabilities(id, inputs, bad)), "invalid lengths");
+        }
+        for bad in [empty, [1], [2, 0], [0, ~0], [0, 0, 0]] {
+            test.expect(is_err(n.grouped_gradients(id, inputs, [2, 1], bad)), "invalid targets");
+        }
+        let wide = n.initialize([1, 2], n.Activation::Linear, seed)?;
+        test.expect(is_err(n.grouped_loss(wide, inputs, [3], [1])), "output width");
+        test.expect(is_err(n.grouped_step(before, inputs, [3], [1], 0f64, 0f64)), "invalid rate");
+        test.expect(is_err(n.grouped_step(before, inputs, [3], [3], 0.1f64, 0f64)), "bad step");
+        test.equal(n.updates(before), 0);
+        let large = math.from_bits64(0x7fefffffffffffff);
+        let extremes = t.create([2, 1], [large, -large])?;
+        neural_failure(n.grouped_loss(id, extremes, [2], [1]), "nonfinite network loss")?;
+        let bounded = t.create([3, 1], [large, -large, 0f64])?;
+        test.equal(n.grouped_loss(id, bounded, [2, 1], [1, 0])?, large);
+        ok(())
+    })
+}

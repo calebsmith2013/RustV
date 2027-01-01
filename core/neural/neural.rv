@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A dense network stores each input-by-output weight matrix followed by
-// its bias vector. The final layer returns raw scores for both objectives.
+// its bias vector. The final layer returns raw scores for each objective.
 use std tensor;
 use std math;
 use std random;
@@ -312,6 +312,111 @@ fn _objective(tensor.Tensor outputs, tensor.Tensor targets, Loss method) -> resu
     ok((total, tensor.create([rows, columns], delta)?))
 }
 
+// Rank variable-size sets of alternatives with a single score per row.
+// Each target is relative to its own group. Check the remaining row count
+// before adding a length so even an untrusted ~0 cannot wrap the offset.
+fn _groups(Network net, tensor.Tensor inputs, list<int> lengths,
+    list<int> targets, bool training) -> result<unit> {
+    let (rows, _) = _batch(inputs)?;
+    if net.widths[list_len(net.widths) - 1] != 1 {
+        return err("grouped scores require one output column");
+    }
+    if training && list_len(targets) != list_len(lengths) {
+        return err("expected one target per group");
+    }
+    let mut left = rows;
+    for i, count in lengths {
+        if count == 0 || count > left {
+            return err("invalid group length");
+        }
+        if training && targets[i] >= count {
+            return err("target outside group");
+        }
+        left -= count;
+    }
+    if left != 0 {
+        return err("groups must cover all input rows");
+    }
+    ok(())
+}
+
+// Keep each normalizer local. For training compute log-sum-exp before
+// rounding a small target probability to zero. Each group has equal weight.
+fn _grouped(tensor.Tensor scores, list<int> lengths, list<int> targets,
+    bool training) -> result<(f64, tensor.Tensor)> {
+    let raw = tensor.data(scores);
+    let groups = math.real(list_len(lengths));
+    let mut values = list<f64>();
+    let mut loss = 0f64;
+    let mut start = 0;
+    for i, count in lengths {
+        let end = start + count;
+        let mut high = raw[start];
+        for j in start + 1..end {
+            high = math.max64(high, raw[j]);
+        }
+        let mut mass = 0f64;
+        for j in start..end {
+            let weight = math.exp64(raw[j] - high);
+            mass += weight;
+            push(values, weight);
+        }
+        if training {
+            let target = start + targets[i];
+            // Opposite finite extremes can overflow before the mean.
+            // Divide first only in that case to preserve small gaps.
+            let gap = high - raw[target];
+            let scaled = if math.finite64(gap) {
+                gap / groups
+            } else {
+                high / groups - raw[target] / groups
+            };
+            loss += scaled + math.ln64(mass) / groups;
+            for j in start..end {
+                let wanted = if j == target {
+                    1f64
+                } else {
+                    0f64
+                };
+                values[j] = (values[j] / mass - wanted) / groups;
+            }
+        } else {
+            for j in start..end {
+                values[j] = values[j] / mass;
+            }
+        }
+        start = end;
+    }
+    if !math.finite64(loss) {
+        return err("nonfinite network loss");
+    }
+    ok((loss, tensor.create(tensor.shape(scores), values)?))
+}
+
+// Normalize consecutive rows within each group of alternatives.
+fn grouped_probabilities(Network net, tensor.Tensor inputs, list<int> lengths) -> result<tensor.Tensor> {
+    let empty = list<int>();
+    _groups(net, inputs, lengths, empty, false)?;
+    let (_, probabilities) = _grouped(forward(net, inputs)?, lengths, empty, false)?;
+    ok(probabilities)
+}
+
+// Calculate mean cross entropy over groups with one local target index each.
+fn grouped_loss(Network net, tensor.Tensor inputs, list<int> lengths, list<int> targets) -> result<f64> {
+    _groups(net, inputs, lengths, targets, true)?;
+    let (loss, _) = _grouped(forward(net, inputs)?, lengths, targets, true)?;
+    ok(loss)
+}
+
+// Backpropagate grouped cross entropy through every input row.
+fn grouped_gradients(Network net, tensor.Tensor inputs, list<int> lengths,
+    list<int> targets) -> result<Gradient> {
+    _groups(net, inputs, lengths, targets, true)?;
+    let tape = _forward(net, inputs, true)?;
+    let (value, derivative) = _grouped(tape[list_len(tape) - 1], lengths, targets, true)?;
+    _backpropagate(net, tape, value, derivative)
+}
+
 // Calculate mean squared error across all elements or mean cross entropy across rows.
 fn loss(Network net, tensor.Tensor inputs, tensor.Tensor targets, Loss method) -> result<f64> {
     let (value, _) = _objective(forward(net, inputs)?, targets, method)?;
@@ -322,6 +427,12 @@ fn loss(Network net, tensor.Tensor inputs, tensor.Tensor targets, Loss method) -
 fn gradients(Network net, tensor.Tensor inputs, tensor.Tensor targets, Loss method) -> result<Gradient> {
     let tape = _forward(net, inputs, true)?;
     let (value, derivative) = _objective(tape[list_len(tape) - 1], targets, method)?;
+    _backpropagate(net, tape, value, derivative)
+}
+
+// Propagate the output derivative through the saved activations in reverse layer order.
+fn _backpropagate(Network net, list<tensor.Tensor> tape, f64 value,
+    tensor.Tensor derivative) -> result<Gradient> {
     let mut delta = derivative;
     let mut end = list_len(net.weights);
     let mut changes = [for _ in 0..end {
@@ -369,17 +480,36 @@ fn updates(Trainer training) -> int {
     training.updates
 }
 
-// Adam with bias correction. Clipping uses one global L2 norm, evaluated
-// relative to its largest component to avoid overflow before rescaling.
-fn step(mut Trainer training, tensor.Tensor inputs, tensor.Tensor targets, Loss method,
+// Update the network from one batch of independent samples.
+fn step(Trainer training, tensor.Tensor inputs, tensor.Tensor targets, Loss method,
     f64 rate, f64 clip) -> result<Trainer> {
+    _check_step(training, rate, clip)?;
+    let gradient = gradients(training.net, inputs, targets, method)?;
+    _apply(training, gradient, rate, clip)
+}
+
+// Take one Adam step on a batch of complete groups.
+fn grouped_step(Trainer training, tensor.Tensor inputs, list<int> lengths, list<int> targets,
+    f64 rate, f64 clip) -> result<Trainer> {
+    _check_step(training, rate, clip)?;
+    let gradient = grouped_gradients(training.net, inputs, lengths, targets)?;
+    _apply(training, gradient, rate, clip)
+}
+
+// Reject invalid optimizer inputs before either objective builds a gradient tape.
+fn _check_step(Trainer training, f64 rate, f64 clip) -> result<unit> {
     if !math.finite64(rate) || rate <= 0f64 || !math.finite64(clip) || clip < 0f64 {
         return err("expected positive learning rate and nonnegative gradient limit");
     }
     if training.updates == ~0 {
         return err("optimizer step counter exhausted");
     }
-    let gradient = gradients(training.net, inputs, targets, method)?;
+    ok(())
+}
+
+// Adam with bias correction. Clipping uses one global L2 norm, evaluated
+// relative to its largest component to avoid overflow before rescaling.
+fn _apply(mut Trainer training, Gradient gradient, f64 rate, f64 clip) -> result<Trainer> {
     let mut scale = 1f64;
     if clip > 0f64 {
         let mut high = 0f64;

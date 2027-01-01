@@ -120,7 +120,9 @@ Goal 23 also covers the [Win64 directory library](../stdlib/windows/directory/RE
 from PR #66. This separate source target still uses native RustV syntax
 and WinLDAP. Run `make check-winldap-host` to check the scripted transport,
 including input rejection before opening a connection. A live directory
-is unnecessary for these tests.
+is unnecessary for these tests. The four grouped ranking calls from PR
+#67 use the existing `std neural` RustV implementation. Test them with
+`python3 tools/contracts.py --stage 2 stdlib.neural stdlib.tensor`.
 Keep the remaining native code and separately locked tools visible when
 reporting progress. Goal 24 moves the
 compiler to RustV while retaining the Rust bootstrap.

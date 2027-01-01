@@ -8,6 +8,8 @@ Keep public implementations and tests in RustV. The [library guide](library.md#a
 
 `core/neural/neural.rv` uses the same matrix products for prediction and derivatives. A hidden layer applies its activation after bias. Leave the last layer linear so cross entropy can use log-softmax directly. The parameter order is input by output followed by biases, in layer order. `RVN1` and `RVA1` use distinct headers so an inference-only save cannot silently reset Adam. See the [wire format](../docs/api/neural.md#resume-a-shuffled-epoch) before changing either. The scaler and data order belong to the application.
 
+Grouped ranking uses one score per candidate and a local target index per group. Check group lengths against the remaining rows before accumulation. Only the output derivative changes. Reuse the ordinary backpropagation, clipping and Adam state so models and checkpoints stay interchangeable. Keep the uneven-group, numerical derivative and singleton cases in `tests/contracts/stdlib/neural.rv`.
+
 Run `make compiler build/rustv2`, `python3 tools/contracts.py stdlib.tensor stdlib.neural` and `build/rustv1 run examples/shape_classifier.rv -- build/marks.rvn`. The contracts include numerical derivatives, a resumed short batch, truncated files, index extremes and an independent batched product. The classifier uses held-out noise on the same set of stroke positions. Use `python3 tests/stages/module_targets.py` and `make docs && node tests/browser/docs_api.cjs` for embedded and playground coverage.
 
 ### Tensor views and sparse aggregation
