@@ -27,7 +27,9 @@ fn main() -> result<unit> {
 
 ### `raster.encode`
 
-PNG output stores 8-bit RGBA channels. Compression and row filtering can change the encoded bytes without changing any pixels. Compare decoded pixels when checking a round trip.
+Use `raster.encode(tile, "png")` to store 8-bit RGBA channels. For an opaque image, `raster.encode(tile, "png-rgb")` stores three 8-bit channels per pixel. This option returns an error if any alpha byte is below 255. Both produce a standard PNG file. Decode either with `raster.decode` or `raster.decode_as(data, "png")`.
+
+Compression and row filtering can change the encoded bytes without changing any pixels. Compare decoded pixels when checking a round trip.
 
 QOI stores the RGBA channels losslessly. Decoding accepts RGB or RGBA input, checks each run against the image dimensions and requires a complete end marker.
 
@@ -88,6 +90,8 @@ Copy a rectangle starting at the zero-based upper-left pixel `x`, `y`. Width and
 ### `raster.resize`
 
 Produce exact dimensions using `nearest`, `triangle`, `catmull-rom`, `gaussian` or `lanczos3` filtering. Filtering treats all four channels independently, including RGB values in transparent pixels. An unsupported filter or invalid target size returns an error.
+
+To enlarge an opaque photo in approximate linear light, choose `"bilinear-srgb-fast"`. This mode requires both dimensions to grow by the same integer factor from 1 to 64. Any nonopaque pixel causes an error. The operation combines the [fast sRGB transfer, bilinear enlargement and inverse transfer](vision.md#enlarge-f32-image-bands) without storing the intermediate RGB images. It uses the same half-pixel centers and edge clamping as `vision.upsample_rgb_rows_f32`. Even at factor 1, the approximate transfer pair can change a channel by one or more levels. Use `"nearest"` for exact replication.
 
 `nearest` maps each output pixel’s center to the source image. If the center falls exactly on an edge, it selects the pixel to the right or below. For example, resizing a row of 26 pixels to 11 copies source pixel 13 into output pixel 5, counting from zero.
 

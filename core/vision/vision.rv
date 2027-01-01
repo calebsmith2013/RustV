@@ -824,13 +824,9 @@ fn rgb_f32(bytes rgba, text transfer) -> result<list<f32>> {
     if n==0 || n%4!=0 || n/4>16_777_216/3 {
         return err("expected complete RGBA pixels within the RGB sample limit");
     }
-    let mut values = list<f32>();
-    let mut lut = array[0.0;256];
-    for i in 0..256 { lut[i] = _rgb_decode(math.from_int(i)/255.0,mode); }
-    for i in 0..(n/4) {
-        for c in 0..3 { push(values,lut[rgba[4*i+c]]); }
-    }
-    ok(values)
+    let lut = [for i in 0..256 { _rgb_decode(math.from_int(i)/255.0,mode) }];
+    // The fourth byte is alpha. Collect directly into the result list.
+    ok([for i in 0..(n/4*3) { lut[rgba[i+i/3]] }])
 }
 
 // Clamp RGB triples to [0,1], apply the transfer and round to opaque RGBA8.
@@ -838,12 +834,12 @@ fn rgba_f32(list<f32> samples, text transfer) -> result<bytes> {
     let mode = _rgb_transfer(transfer)?;
     let n = list_len(samples);
     if n==0 || n%3!=0 || n>16_777_216 { return err("invalid RGB sample count"); }
-    // Prefill alpha and write directly into the final RGBA buffer. Avoid
-    // boxing an async conversion or building an integer list per block.
+    // Share opaque alpha across all paths. Inspect the binary32 exponent
+    // directly (0x7f800000) before clamping, including NaN and both infinities.
     let mut pixels = buffer.fill(n/3*4,255)?;
     for i in 0..n {
         let sample = samples[i];
-        if !math.finite(sample) { return err("nonfinite RGB sample"); }
+        if (bit_cast::<u32>(sample) & 0x7f800000u32)==0x7f800000u32 { return err("nonfinite RGB sample"); }
         let x = if sample<0.0 { 0.0 } else if sample>1.0 { 1.0 } else { sample };
         let value = if mode==0 { x }
             else if mode==1 {
@@ -853,8 +849,12 @@ fn rgba_f32(list<f32> samples, text transfer) -> result<bytes> {
                 let root = sqrt(x);
                 -0.074312538+0.852548197*root+0.284336309*sqrt(root)-0.063628643*x
             };
-        let byte = math.saturating_int(value*255.0+0.5);
-        pixels[i+i/3] = if byte>255 { 255 } else { byte };
+        // After clipping, a positive byte has an unbiased exponent in
+        // [0,7]. Shift its binary32 significand to discard the fraction.
+        let scaled = value*255.0+0.5;
+        let bits = option_unwrap_or(to_int(bit_cast::<u32>(scaled)),0);
+        pixels[i+i/3] = if scaled<1.0 { 0 } else if scaled>=255.0 { 255 }
+                        else { (0x800000 | (bits & 0x7fffff)) >> (150-(bits>>23)) };
     }
     ok(pixels)
 }

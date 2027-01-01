@@ -4,6 +4,7 @@ use std bytes;
 use std encoding;
 use std math;
 use std test;
+use std vision;
 
 fn test_raster_colors() -> result<unit> {
     let pixel = image_from_pixels(1,1,[0x01020304])?;
@@ -88,6 +89,18 @@ fn test_raster_resampling() -> result<unit> {
     test.expect(is_err(raster.resize(source,1,1,"other")), "filter");
     test.expect(is_err(raster.resize(source,0,1,"nearest")), "size");
     test.expect(is_err(raster.thumbnail(source,MAX_INT,1)), "thumbnail size");
+    let mode = "bilinear-srgb-fast";
+    test.expect(is_err(raster.resize(source,4,2,mode)), "RGB enlargement requires opaque input");
+    let strip = image_from_pixels(2,1,[0x010203ff,0xfefdfcff])?;
+    for (tw,th) in [(1,1),(3,2),(6,2),(130,65)] {
+        test.expect(is_err(raster.resize(strip,tw,th,mode)), "expected one integer factor");
+    }
+    let samples = vision.rgb_f32(image_bytes(strip),"srgb-fast")?;
+    for factor in 1..65 {
+        let zoomed = raster.resize(strip,2*factor,factor,mode)?;
+        let band = vision.upsample_rgb_rows_f32(samples,2,1,factor,0,1,[])?;
+        test.equal(image_bytes(zoomed),vision.rgba_f32(band,"srgb-fast")?);
+    }
     trials(|n| {
         let w = 1 + n % 11;
         let h = 1 + draw(n,1) % 9;
@@ -95,6 +108,15 @@ fn test_raster_resampling() -> result<unit> {
         let th = 1 + draw(n,3) % 13;
         let color = draw(n,4) & 0xffffffff;
         let original = image_from_pixels(w,h,[color;w*h])?;
+        // The fused path must preserve all rounding decisions, including
+        // odd and even phases at one-pixel edges.
+        let factor = 1 + n%8;
+        let pixels = [for i in 0..(w*h) { (draw(n,5+i) & 0xffffff00) | 255 }];
+        let pic = image_from_pixels(w,h,pixels)?;
+        let input = vision.rgb_f32(image_bytes(pic),"srgb-fast")?;
+        let band = vision.upsample_rgb_rows_f32(input,w,h,factor,0,h,[])?;
+        let expected = vision.rgba_f32(band,"srgb-fast")?;
+        test.equal(image_bytes(raster.resize(pic,w*factor,h*factor,mode)?),expected);
         let filters = ["nearest","triangle","catmull-rom","gaussian","lanczos3"];
         let scaled = raster.resize(original,tw,th,filters[n%5])?;
         test.equal(image_bytes(scaled),image_bytes(image_from_pixels(tw,th,[color;tw*th])?));
@@ -158,11 +180,21 @@ fn test_raster_qoi() -> result<unit> {
 fn test_raster_png() -> result<unit> {
     let signature = hex"89504e470d0a1a0a";
     test.expect(is_err(raster.decode(signature)), "PNG without header");
+    let clear = image_rgba(2,1,hex"112233ff445566fe")?;
+    test.expect(is_err(raster.encode(clear,"png-rgb")), "RGB PNG never drops transparency");
+    let retained = raster.encode(clear,"png")?;
+    test.equal(retained[25],6);
+    test.equal(image_bytes(raster.decode(retained)?),image_bytes(clear));
     trials(|n| {
         let w = 1 + n % 13;
         let h = 1 + draw(n,1) % 11;
         let data = sample_bytes(n,w*h*4);
         let image = image_rgba(w,h,data)?;
+        let mut opaque = data;
+        for i in 0..(w*h) { opaque[i*4+3] = 255; }
+        let rgb = raster.encode(image_rgba(w,h,opaque)?,"PNG-RGB")?;
+        test.equal(rgb[25],2);
+        test.equal(image_bytes(raster.decode(rgb)?),opaque);
         let encoded = raster.encode(image,"apng")?;
         test.equal(encoded[..8],signature);
         test.equal(image_bytes(raster.decode_as(encoded,"PNG")?),data);

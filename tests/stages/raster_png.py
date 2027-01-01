@@ -82,7 +82,8 @@ def fixture(kind, depth, interlaced, w=9, h=7):
     return png + chunk(b"IDAT", compressed) + chunk(b"IEND", b""), expected
 
 
-def read_rgba(png, w, h):
+def read_pixels(png, w, h, channels):
+    kind = {3: 2, 4: 6}[channels]
     assert png.startswith(SIGNATURE)
     data = bytearray()
     pos = len(SIGNATURE)
@@ -95,19 +96,19 @@ def read_rgba(png, w, h):
         pos += 12 + n
         tags.append(tag)
         if tag == b"IHDR":
-            assert body == struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+            assert body == struct.pack(">IIBBBBB", w, h, 8, kind, 0, 0, 0)
         if tag == b"IDAT":
             data.extend(body)
     assert tags[0] == b"IHDR" and tags[-1] == b"IEND"
     raw = zlib.decompress(data)
-    stride = 1 + w * 4
+    stride = 1 + w * channels
     assert len(raw) == h * stride
     output = bytearray()
     previous = None
     for at in range(0, len(raw), stride):
         row = bytearray()
         for i, v in enumerate(raw[at+1:at+stride]):
-            row.append((v + predict(raw[at], row, previous, i, 4)) % 256)
+            row.append((v + predict(raw[at], row, previous, i, channels)) % 256)
         output.extend(row)
         previous = row
     return bytes(output)
@@ -135,12 +136,21 @@ def check_png(work):
         lines.append(f'    if is_ok(raster.decode(hex"{data.hex()}")) {{ return err("bad PNG {i}"); }}')
     rgba = bytes(range(256)) * 3
     lines.append(f'    print(encoding.hex(raster.encode(image_rgba(16,12,hex"{rgba.hex()}")?,"png")?));')
+    # Cover unaligned RGB rows, repeated values and every possible byte.
+    rgb = bytes(range(256)) * 3 + bytes((17, 17, 17))
+    opaque = b"".join(rgb[i:i+3] + b"\xff" for i in range(0, len(rgb), 3))
+    sizes = [(1, 257), (257, 1), (17, 15)]
+    for width, height in sizes:
+        pixels = opaque[:4 * width * height]
+        lines.append(f'    print(encoding.hex(raster.encode(image_rgba({width},{height},hex"{pixels.hex()}")?,"png-rgb")?));')
     lines.extend(["    ok(())", "}"])
     source = work / "png.rv"
     source.write_text("\n".join(lines), encoding="utf-8")
     actual = run(work, source).splitlines()
-    assert len(actual) == len(cases) + 1
+    assert len(actual) == len(cases) + 1 + len(sizes)
     for i, (_, expected) in enumerate(cases):
         assert bytes.fromhex(actual[i]) == expected, i
-    assert read_rgba(bytes.fromhex(actual[-1]), 16, 12) == rgba
-    print(f"PNG passed {len(cases)} decoded images, {len(bad)} malformed inputs and independent zlib readback")
+    assert read_pixels(bytes.fromhex(actual[len(cases)]), 16, 12, 4) == rgba
+    for (w, h), line in zip(sizes, actual[len(cases)+1:]):
+        assert read_pixels(bytes.fromhex(line), w, h, 3) == rgb[:3 * w * h]
+    print(f"PNG passed {len(cases)} decoded images, {len(bad)} malformed inputs and independent RGB and RGBA zlib readback")
