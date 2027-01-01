@@ -22,14 +22,37 @@ fn highlight_match(text id, text caption, text query) {
     }
 }
 
-fn file_button(FileRow item, bool active, bool folded, text query) {
+// Keep the hit visible even when GTK has to shorten both sides. The
+// action and its tooltip always carry the complete relative path.
+fn file_label(text parent, text id, text caption, text query, text style="") {
+    let face="ellipsize-middle "+style;
+    if query!="" {
+        if let some(at)=text.find(text.ascii_lower(caption),query) {
+            let end=at+text.byte_len(query);
+            row(parent,id,0,"",true);
+            if at>0 { widget(id,id+"#before","label",caption[0..at],face,false); }
+            // Let short matches claim their natural width first. A
+            // pasted path must still fit the narrowest Explorer.
+            let kind=if text.byte_len(query)<=10 { "heading" } else { "label" };
+            widget(id,id+"#match",kind,caption[at..end],style,false);
+            highlight_label(id+"#match",0,text.byte_len(query));
+            if end<text.byte_len(caption) { widget(id,id+"#after","label",caption[end..text.byte_len(caption)],face,false); }
+            return;
+        }
+    }
+    label(parent,id,caption,face,true);
+}
+
+fn file_button(FileRow item, bool active, bool folded, text query, bool folders) {
     let directory = item.directory;
     let id=tree_id(item);
     let filtered=query!="";
     let line = id+"#line";
     let style = if directory { "folder" } else { language(item.name) };
     action_row("files",id,"item "+style,item.name,false,6);
-    indent(id,item.depth*12);
+    // Indent the contents so the whole row stays clickable. Line up
+    // file icons with folder icons after the 16 px arrow and its gap.
+    indent(line,item.depth*12+if folders && !directory { 22 } else { 0 });
     if directory {
         folder_actions(id,item.name);
         glyph(line,id+"#arrow",if folded { "pan-end" } else { "pan-down" },"muted");
@@ -37,17 +60,14 @@ fn file_button(FileRow item, bool active, bool folded, text query) {
     let face = if directory { if folded { "folder" } else { "folder-open" } } else { glyph_for(item.name) };
     glyph(line,id+"#type",face,style);
     if filtered && item.folder!="" {
+        class(id,"file-hit",true);
         column(line,id+"#path",1,"",true);
-        label(id+"#path",id+"#base",item.base,"",true);
-        label(id+"#path",id+"#dir",item.folder,"caption",true);
+        file_label(id+"#path",id+"#base",item.base,query);
+        file_label(id+"#path",id+"#dir",item.folder,query,"caption");
     } else {
-        label(line,id+"#base",item.base,"",true);
+        file_label(line,id+"#base",item.base,query);
     }
     if !directory {
-        if filtered {
-            highlight_match(id+"#base",item.base,query);
-            if item.folder!="" { highlight_match(id+"#dir",item.folder,query); }
-        }
         file_actions(id,item.name,false);
         label(line,id+"#dot","●","dirty-dot");
         show(id+"#dot",false);
@@ -86,7 +106,8 @@ fn render_files(Workspace w) {
         tip("tree-root",folder+"\nReturn to project root");
         folder_actions("tree-root",folder);
     }
-    show("fold-all",query=="" && count>0 && items[0].directory);
+    let folders=query=="" && count>0 && items[0].directory;
+    show("fold-all",folders);
     show("tree-restore",is_some(tree.restore));
     if let some(last)=tree.restore {
         let previous=if last.query!="" { "Filter   ·   "+last.query } else { last.folder };
@@ -104,7 +125,7 @@ fn render_files(Workspace w) {
     for i in first..count {
         if i>=first+TREE_PAGE { break; }
         let item=items[i];
-        file_button(item,item.name==w.file,set_contains(w.nav.folded,item.name),query);
+        file_button(item,item.name==w.file,set_contains(w.nav.folded,item.name),query,folders);
     }
     if count>0 && query!="" { class(tree_id(items[tree.index]),"picked",true); }
     for doc in w.docs { show("file:"+doc.name+"#dot",modified("doc:"+doc.name)); }
@@ -296,6 +317,7 @@ fn file_trail(Workspace w) {
     let ancestor=nested && parent!="" && room>=if single { 924 } else { 814 };
     show("inline-tabs",single);
     show("path-strip",!single || nested);
+    expand_child("path-strip",!single);
     show("trail-file",nested && !single);
     show("trail-folder",nested);
     show("trail-parent",ancestor);

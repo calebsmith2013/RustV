@@ -823,24 +823,24 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
             }
             "label" | "paragraph" | "heading" => {
                 let label = gtk_label_new(title.as_ptr());
-                let centered=style.split_whitespace().any(|name|name=="centered");
-                gtk_label_set_xalign(label,if centered { 0.5 } else { 0.0 });
+                let has=|class:&str|style.split_whitespace().any(|name|name==class);
+                gtk_label_set_xalign(label,if has("centered") { 0.5 } else if has("align-end") { 1.0 } else { 0.0 });
                 if kind=="paragraph" {
                     gtk_label_set_line_wrap(label,1);
                     gtk_label_set_line_wrap_mode(label,2);
                     gtk_label_set_max_width_chars(label,32);
                     // Labels inside a button must pass clicks through to
                     // that action. Standalone paragraphs remain selectable.
-                    let clickable=style.split_whitespace().any(|name|name=="in-button");
+                    let clickable=has("in-button");
                     gtk_label_set_selectable(label,(!clickable).into());
                 } else if kind=="label" {
-                    gtk_label_set_ellipsize(label,3);
+                    gtk_label_set_ellipsize(label,if has("ellipsize-middle") { 2 } else { 3 });
                     // Popovers request the natural width of their widest
                     // row. Keep unusually long paths and prompts bounded.
-                    if style.split_whitespace().any(|name|name=="menu-title") {
+                    if has("menu-title") {
                         gtk_label_set_max_width_chars(label,34);
                     }
-                    if style.split_whitespace().any(|name|name=="menu-detail") {
+                    if has("menu-detail") {
                         gtk_label_set_max_width_chars(label,46);
                         gtk_label_set_line_wrap(label,1);
                         gtk_label_set_line_wrap_mode(label,2);

@@ -26,6 +26,7 @@
 @define-color selected #303744;
 @define-color active_chip #323642;
 @define-color danger #ff98a6;
+@define-color danger_low #43232b;
 
 window, dialog, popover, menu {
   background: @base; color: @fg; font: 13px Inter, Cantarell, "DejaVu Sans", sans-serif;
@@ -120,6 +121,8 @@ paned > separator:hover { background-color: @mint; }
 .topbar button.top-action { padding-left: 8px; padding-right: 8px; color: #c4c9d5; }
 .topbar button.top-action:disabled { color: @quiet_ink; }
 .topbar button.top-action:hover { color: @bright; }
+.topbar button.top-action.warm-text image { color: @orange; }
+.topbar button.top-action.accent image { color: @mint; }
 .topbar button.logo { background: transparent; min-width: 28px; padding: 0; border-radius: 8px; }
 .topbar button.logo image { margin: 0; }
 .topbar button.logo:hover image { -gtk-icon-effect: highlight; }
@@ -185,16 +188,19 @@ button.rail-item.current.running, button.rail-item.current.busy { background: @m
 button.tree-title { min-height: 20px; padding: 0 2px; }
 button.tree-restore { font-weight: 400; margin: 0 10px; padding: 1px 4px; color: @mint; }
 .sidebar button.item { min-height: 25px; border-radius: 7px; padding-left: 7px; }
+.sidebar button.file-hit { padding-top: 4px; padding-bottom: 4px; }
 .sidebar button.item.active { background: @selected; color: @bright; font-weight: 500; }
+.sidebar button.item.active:not(.picked) { box-shadow: inset 2px 0 @orange; }
 button.item.picked { background: #242f38; box-shadow: inset 2px 0 @mint; color: @bright; }
 button.item.picked.active { background: @selected; }
 button.item:focus { border-color: @mint_edge; }
+.sidebar button.item:focus { outline: none; border-color: @mint; }
 .trail { margin: 0 3px; }
 .trail image { color: @quiet_ink; }
 button.crumb { min-height: 22px; padding: 1px 3px; font-weight: 400; color: @dim; }
 button.crumb:hover { color: @bright; }
 .files-footer { padding: 8px; border-top: 1px solid @rule; }
-.files-footer label.caption { font-size: 11px; }
+.files-footer label.caption { font-size: 11px; padding-right: 6px; }
 .narrow-stage button.section { padding-left: 6px; padding-right: 6px; font-size: 12px; }
 
 button.item image.error { color: @danger; }
@@ -250,11 +256,14 @@ button.close-tab.dirty, .dirty-dot, .warm-text { color: @orange; }
 .status button.service { color: @dim; }
 .status button.service:hover { color: @bright; }
 .status button.accent { color: @mint; }
-.status button.server-state { font-weight: 500; }
+.status button.server-state { font-weight: 500; padding: 1px 7px; }
 .status button.service.warm-text { color: @orange; }
 .status button.service.error { color: @danger; }
 .status button.service image { margin-right: 2px; }
-.status button.server-state.healthy { background: @mint_low; border-radius: 7px; padding: 1px 7px; }
+.status button.server-state.healthy { background: @mint_low; }
+.status button.server-state.warm-text { background: @copper_low; }
+.status button.server-state.error { background: @danger_low; }
+.status button.server-state:hover { border-color: currentColor; }
 .code, .terminal, .mono { font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; }
 .code { font-size: 14px; }
 .terminal, .terminal text { background: @field; color: #cdd3df; font-size: 13px; }
@@ -268,7 +277,7 @@ button.close-tab.dirty, .dirty-dot, .warm-text { color: @orange; }
   border-radius: 6px; padding: 3px 6px;
 }
 .preview-head .live-tag.idle { color: @dim; background: @hover; }
-.preview-head .live-tag.failed { color: @danger; background: #43232b; }
+.preview-head .live-tag.failed { color: @danger; background: @danger_low; }
 .preview-head .live-tag.preparing { color: @blue; background: #24334a; }
 .preview-head button.warm { padding-left: 8px; padding-right: 8px; }
 .waiting { padding: 16px 10px; }
@@ -314,16 +323,17 @@ button.agent-mode.writes { color: #ffcfb0; background: #55362a; }
 .assistant-head { padding: 4px 9px; background: @shelf; border-bottom: 1px solid @rule; }
 .assistant-head image, .assistant .compose image { margin: 0; }
 .assistant .intro-panel { padding: 22px 17px; }
-.assistant .intro-panel .title { font-size: 17px; }
-.assistant .intro-symbol { color: @mint; background: @mint_low; border-radius: 9px; padding: 7px; }
-.assistant .intro-symbol.writes { color: @orange; background: @copper_low; }
+.intro-panel .title, .empty-review .title { font-size: 17px; }
+.intro-symbol { color: @mint; background: @mint_low; border-radius: 9px; padding: 7px; }
+.intro-symbol.writes, .empty-review .intro-symbol { color: @orange; background: @copper_low; }
 .assistant .intro-panel .muted { font-size: 13px; margin-bottom: 8px; }
-.assistant button.start-action {
+button.start-action {
   background: @shelf; border-color: @rule; border-radius: 8px; padding: 6px 10px;
   font-size: 13px; font-weight: 500;
 }
-.assistant button.start-action:hover { background: @raised; border-color: @edge_hover; }
-.assistant button.start-action image { margin: 0; color: @blue; }
+button.start-action:hover { background: @raised; border-color: @edge_hover; }
+button.start-action image { margin: 0; }
+.assistant button.start-action image { color: @blue; }
 .assistant button.guide-edit image.prompt-symbol { color: @orange; }
 .assistant button.guide-review image.prompt-symbol, .assistant button.guide-test image.prompt-symbol { color: @mint; }
 .assistant button.start-action image.prompt-arrow { color: @quiet_ink; }
@@ -334,11 +344,12 @@ button.agent-mode.writes { color: #ffcfb0; background: #55362a; }
 .assistant.short-intro button.start-action { padding-top: 3px; padding-bottom: 3px; }
 .chat-sections { padding: 0 7px; border-top: none; border-bottom: 1px solid @rule; background: @shelf; }
 .assistant .chat-sections button.section { padding: 4px 6px; }
-.chat-sections .section-count {
+.section-count {
   background: @active_chip; color: @fg; font-size: 11px;
   border-radius: 8px; padding: 0 5px; margin: 4px 0;
 }
-.chat-sections .active .section-count { background: @copper_low; color: #ffc3a7; }
+.chat-sections .active .section-count, .drawerbar .section-count { background: @copper_low; color: #ffc3a7; }
+.drawerbar .section-count.error { background: @danger_low; color: @danger; }
 .assistant.tight .chat-sections { padding: 0 4px; }
 .assistant.tight .chat-sections button.section { padding-left: 4px; padding-right: 4px; }
 .assistant.tight .configure-agent { padding-left: 8px; padding-right: 8px; }
@@ -513,7 +524,7 @@ button.constrained { color: @orange; border-color: #86543d; }
 .review-actions { padding: 10px; background: @shelf; }
 .review-actions button.primary { padding-left: 8px; padding-right: 8px; }
 textview.over-limit, textview.over-limit text { background: #30222d; }
-.empty-review { padding: 24px 7px; }
+.empty-review { padding: 14px 7px; }
 .empty-review button { margin-top: 9px; }
 
 .start { padding: 16px 0 30px; }
@@ -533,10 +544,13 @@ button.resume-action:hover { border-color: @edge; background: @raised; }
 button.resume-action:focus, button.resume-file:focus { border-color: @mint; }
 button.resume-action image { margin: 0; }
 button.resume-action image.home-icon { padding: 8px; color: @blue; background: #253042; border-radius: 9px; }
-button.home-preview image.home-icon, button.home-design image.home-icon, button.home-problems.clear image.home-icon {
+button.home-preview image.home-icon, button.home-design image.home-icon, button.home-problems.healthy image.home-icon {
   background: @mint_low; color: @mint;
 }
-button.home-reviews image.home-icon { background: @copper_low; color: @orange; }
+button.home-reviews image.home-icon, button.home-problems.warm-text image.home-icon { background: @copper_low; color: @orange; }
+button.home-problems.error image.home-icon { background: @danger_low; color: @danger; }
+button.home-problems.warm-text .caption { color: @orange; }
+button.home-problems.error .caption { color: @danger; }
 button.home-chats image.home-icon { background: #342d47; color: #ceb8ff; }
 .short-window button.resume-action { padding: 5px 8px; }
 .short-window button.resume-file { padding: 2px 5px; }
@@ -555,12 +569,13 @@ button.create-option.active image { color: @mint; }
 button.recent-item { padding: 5px 4px; }
 button.recent-item image { color: @blue; }
 .starter-head { min-height: 44px; }
+.starter-head image { margin: 0; }
 button.starter {
   padding: 14px; border: 1px solid @rule; border-radius: 12px; background: @shelf;
   box-shadow: inset 0 1px alpha(white,0.025);
 }
 button.starter:hover { background: @raised; border-color: @edge_hover; }
-button.starter:focus { border-color: @mint; }
+button.starter:focus { border-color: @mint; outline: none; }
 button.starter .tile-title { font-size: 14px; color: @bright; font-weight: 600; }
 button.starter .tile-icon { margin: 0; padding: 8px; border-radius: 9px; background: #253042; color: #b5d5ff; }
 button.starter.form-starter .tile-icon { background: @mint_low; color: @mint; }
@@ -970,6 +985,7 @@ button.settings-jump:hover image, button.settings-jump:focus image { color: @min
 .dense .sidebar .filter-bar { padding: 7px 8px 2px; }
 .dense .folder-bar { padding: 4px 8px 1px 11px; }
 .dense .sidebar button.item { min-height: 20px; border-radius: 5px; }
+.dense .sidebar button.file-hit { padding-top: 2px; padding-bottom: 2px; }
 .dense .files-footer { padding: 4px; }
 .dense .drawerbar button.section { min-height: 23px; }
 .dense .status { padding-top: 1px; padding-bottom: 1px; }

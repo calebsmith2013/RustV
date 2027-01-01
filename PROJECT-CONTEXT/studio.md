@@ -59,6 +59,12 @@ both the editor and terminal on a desktop keyboard.
   fallback. GTK recolors fills, so the strokes form a mask. Check
   `test_studio_symbols` and inspect both scales with `GDK_SCALE=1` and
   `GDK_SCALE=2`. Avoid forcing a theme or writing to the user icon cache.
+- `layout.rv` shares `toolbar_actions` between project setup and resize.
+  Start compact before GTK measures the window. A full toolbar can force
+  the window wider than the monitor before the first resize event. Check
+  `panel_checks` and leave room for Restart and Stop when showing the
+  Quick Open hint. Reproduce the small display with
+  `xvfb-run -a -s '-screen 0 900x680x24' build/lantern-developer/rustv ide examples/invoice.rv`.
 - Use `code_output` for each `code_preview` target, including New file.
   A plain output widget accepts a source buffer but cannot show source
   line numbers. `linux/widgets.rv` tracks presented sheets in order.
@@ -155,8 +161,10 @@ both the editor and terminal on a desktop keyboard.
   Fix. Resolve related locations through `editor_member`. Never forward a
   foreign URI. `problem_panel.rv` groups by file and position, renders
   32 rows at once and associates row actions with job, publication and
-  index. Selection follows the exact message, code and range. Let
-  `server.rv` coalesce redraws at the end of a message batch. See
+  index. `problem_status` updates Home, the status bar and the Problems
+  badge from the same unfiltered reports and server state. Never infer
+  readiness from the displayed text. Selection follows the exact message,
+  code and range. `server.rv` coalesces redraws for each message batch. See
   `tests/programs/ide/problems.rv`, `problem_panel_checks` and `edit_checks`.
 - `server.rv` starts `lsp --stdio --for installed` because Run builds
   with the selected SDK even for a loopback web app. This also checks
@@ -165,9 +173,12 @@ both the editor and terminal on a desktop keyboard.
   Run `make check-ide-desktop` with a command kit and a full kit to
   exercise the `bigdecimal.Rounding` lookup and proposed import.
 - `lint_runner.rv` schedules `rustv lint --json` independently of the LSP.
-  The CLI reads saved sources. Drop warnings as soon as inputs become
-  dirty, cancel the job on project switches and compare stamps in a worker
-  before publishing. Keep compiler errors first under the Problems cap.
+  The CLI reads saved sources. Drop warnings and any manual lint summary
+  as soon as inputs become dirty. Only replace an announced status while
+  it is still current. Keep the full failure in Output and show its first
+  line with a project-relative path in Problems and the status bar.
+  Cancel on project switches and compare stamps in a worker before publishing.
+  Keep compiler errors first under the Problems cap.
   `lint.rv` converts one-based scalar columns and checks project membership.
   An absolute compiler path can contain a directory symlink. Resolve it
   only on a miss and accept only canonical keys in the captured member
@@ -273,16 +284,21 @@ both the editor and terminal on a desktop keyboard.
   source buffer and undo state even before first display. Create a view only
   on activation. Grouped edits suppress redundant Studio change signals and
   explicitly sync the server, queued request, search and dirty badges.
-  `tabs.rv` reorders documents and recreates only the strip. `update_tabs`
-  mounts it in the mode header for one document and in a scroll area for
-  several. Only the inline title ellipsizes to fit its allocation. Pins form
+  `activate_file` updates the status path for tab cycling and paging as
+  well as direct opens. `tabs.rv` reorders documents and recreates only
+  the strip. `update_tabs` mounts it in the mode header for one document
+  and in a scroll area for several. Let GTK shorten the inline title once.
+  Use `tab_caption` only in the scrolling strip. Pins form
   the leading group. Store just path, Unicode caret, pin state and slot
   for up to 24 closes per project. Always reread on reopen, even after
   Discard. Exercise the buffer lifetime with `background_tab_checks`.
 - `explorer.rv` caches `navigation.rv` rows for the current filter and
   folder only. Keep full relative paths in actions and use the folder
-  only to scope the tree. Render one 180-row page around the selected
-  file. An explicit reveal may temporarily leave the scoped filter.
+  only to scope the tree. Indent the row contents so the whole row stays
+  clickable. GTK shortens long names in the middle to retain extensions.
+  `file_label` keeps the highlighted match separate so it stays visible.
+  Render one 180-row page around the selected file. An explicit reveal
+  may temporarily leave the scoped filter.
   Check `tests/programs/ide/navigation.rv` and `explorer_checks` in the
   desktop suite. Also drag tabs on both sides of a pin and to Assistant.
 - `panels.rv` keeps the requested split direction separate from the

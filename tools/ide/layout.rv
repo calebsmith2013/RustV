@@ -122,6 +122,33 @@ fn navigation_state(Workspace w) {
     enable("nav-forward",list_len(w.nav.forward)>0);
 }
 
+// Refreshing Explorer and returning from a screenshot both set up the
+// project again, often without a resize to correct the visible actions.
+fn toolbar_actions(bool project, int span) {
+    // Before the first allocation, keep the toolbar small enough for
+    // GTK to honor the window size requested for this monitor.
+    let compact=span<1240;
+    let narrow=span<1090;
+    class("app","compact-window",compact);
+    show("brand",!narrow || !project);
+    show("switch-key",!narrow || !project && span>=600);
+    // Leave the project name room when Run becomes Restart and Stop.
+    show("switch-hint",project && span>=1340);
+    show("tool-rule",!narrow);
+    for id in ["nav-back","nav-forward","rule","build","dock-toggle"] {
+        show(id,project && !narrow);
+    }
+    show("new",span>=780);
+    show("lint",project && span>=660);
+    show("test",project && span>=704);
+    show("target",project && span>=805);
+    for (id,title) in [("save","Save"),("check","Check"),("lint","Lint"),("test","Test"),("open","Open"),("new","New")] {
+        let small=narrow || compact && (id=="open" || id=="new");
+        set_value(id,if small { "" } else { title });
+        class(id,"icon",small);
+    }
+}
+
 fn responsive(mut Workspace w) -> Workspace {
     let span = width("window");
     let tall = height("window");
@@ -131,38 +158,17 @@ fn responsive(mut Workspace w) -> Workspace {
     let center = width("stage-panes");
     if span<=1 || center<=1 { return w; }
     if span!=w.layout.span || tall!=w.layout.height {
-        let project=w.project.target!="";
-        let compact = span<1240;
-        let narrow = span<1090;
         let initial=w.layout.height==0;
         w.layout.span = span;
         w.layout.height = tall;
         footer_space(w);
-        class("app","compact-window",compact);
+        toolbar_actions(w.project.target!="",span);
         class("app","short-window",tall<725);
         size("note-text",-1i32,if tall<640 { 108i32 } else if tall>=820 { 190i32 } else { 138i32 });
         if w.drawer!="" && (initial || w.layout.expanded || height("drawer")<94 || height("stage")<96) {
             fit_drawer(w.layout);
         }
         if w.page=="welcome" { resize_start(center,tall); }
-        show("brand",!narrow || !project);
-        show("switch-key",!narrow);
-        show("switch-hint",project && span>=1200);
-        show("nav-back",project && !narrow);
-        show("nav-forward",project && !narrow);
-        show("tool-rule",!narrow);
-        show("rule",project && !narrow);
-        show("new",span>=780);
-        show("build",project && !narrow);
-        show("lint",project && span>=660);
-        show("test",project && span>=704);
-        show("dock-toggle",project && !narrow);
-        show("target",project && span>=805);
-        for (id,title) in [("save","Save"),("check","Check"),("lint","Lint"),("test","Test"),("open","Open"),("new","New")] {
-            let small = narrow || compact && (id=="open" || id=="new");
-            set_value(id,if small { "" } else { title });
-            class(id,"icon",small);
-        }
         w=restore_parked(w);
         panel_visibility(w);
     }

@@ -30,7 +30,7 @@ fn render_recent(Preferences saved) {
         action_row(group,link,"recent-item",location,true,9);
         glyph(link+"#line",link+"#icon","folder-open","muted");
         column(link+"#line",link+"#text",2,"",true);
-        label(link+"#text",link+"#title",if name!="" { name } else { location },"file-name",true);
+        label(link+"#text",link+"#title",if name!="" { name } else { location },"file-name ellipsize-middle",true);
         label(link+"#text",link+"#dir",short_name(start_location(location),48),"caption",true);
         button(group,f"forget:{i}","","icon small-icon quiet","window-close","Remove from recent projects");
     }
@@ -77,7 +77,8 @@ fn resize_start(int center, int height) {
     let stacked=center<902;
     let compact=center<596;
     let margin=if center>1112 { (center-1056)/2 } else if center<932 { 16 } else { 28 };
-    let top=if visible("start-switch") { if height>780 { 18 } else { 5 } } else if height>792 && !stacked { (height-630)/3 } else if compact { 12 } else { 22 };
+    let top=if visible("start-switch") { if height>780 { 18 } else { 5 } }
+        else if !stacked && height>740 { (height-670)/2 } else if compact { 12 } else { 22 };
     insets("start",margin,top);
     vertical("spread",stacked);
     vertical("resume",center<674);
@@ -90,6 +91,7 @@ fn resize_start(int center, int height) {
     show("recent-entries",!stacked);
     show("recent-mini",stacked);
     show("welcome-lead",!stacked);
+    show("starter-key",!compact);
     class("start","tight",center<928 || height<720);
     vertical("open-bar",center<405);
     // Switch between the three-column grid and a single list without
@@ -163,7 +165,10 @@ fn welcome_view() {
     column("spread","starters",12,"",true);
     row("starters","starter-head",6,"starter-head");
     label("starter-head","starters-title","New project","title",true);
-    button("starter-head","browse-starters","Search","quiet compact","system-search","Find a project type   Ctrl+Shift+N");
+    action_row("starter-head","browse-starters","quiet compact","Find a project type   Ctrl+Shift+N");
+    glyph("browse-starters#line","starter-search","system-search");
+    label("browse-starters#line","starter-search-title","Search");
+    label("browse-starters#line","starter-key","Ctrl Shift N","kbd-hint centered");
     for i,entry in starter_list() {
         let row_id=f"starter-row:{i/3}";
         if i%3==0 { row("starters",row_id,12,"equal"); }

@@ -122,7 +122,7 @@ fn explorer() {
     column("file-list","files",0,"list");
     row("browse","files-footer",5,"files-footer");
     button("files-footer","open-file","Open file","quiet compact","document-open","Open a file from disk");
-    label("files-footer","file-count","","caption",true);
+    label("files-footer","file-count","","caption align-end",true);
     search_panel();
 }
 
@@ -222,7 +222,10 @@ fn drawer_view() {
     button("drawer-tabs","terminal-tab","Terminal","section","","Shell in project folder   Ctrl+grave");
     button("drawer-tabs","web-tools-tab","Web Tools","section","","Web Inspector for the running page   F12");
     show("web-tools-tab",false);
-    button("drawer-tabs","issues-tab","Problems","section");
+    action_row("drawer-tabs","issues-tab","section","Problems",false,5);
+    label("issues-tab#line","issues-title","Problems");
+    label("issues-tab#line","issues-total","","section-count centered");
+    show("issues-total",false);
     button("drawer-tabs","info-tab","Inspector","section");
     button("drawer-tabs","timeline-tab","Timeline","section","","Assistant activity   Ctrl+Shift+Y");
     show("timeline-tab",false);
@@ -266,8 +269,8 @@ fn workbench() {
     button("modes","turn-split","","icon quiet keep","object-rotate-right","Rotate split");
     row("modes","path-strip",1,"trail",true);
     for (key,separator) in [("trail-parent","trail-ancestor"),("trail-folder","trail-divider"),("trail-file","")] {
-        action_row("path-strip",key,"quiet crumb","",true);
-        label(key+"#line",key+"#name","","small",true);
+        action_row("path-strip",key,"quiet crumb","");
+        label(key+"#line",key+"#name","","small ellipsize-middle",true);
         if separator!="" { glyph("path-strip",separator,"pan-end","muted"); }
     }
     row("modes","inline-tabs",0,"inline-tabs",true);
@@ -277,7 +280,7 @@ fn workbench() {
         ("hover","Inspect symbol","Ctrl+K"),("inferred","Inferred types","Ctrl+Alt+I"),("quick-fix","Quick fix","Ctrl+."),("","",""),
         ("mcp","RustV MCP tools","Ctrl+M"),("prefs:field:words","Language settings…","")],"","");
     button("modes","outline","Outline","compact quiet","view-list","File symbols   Ctrl+Shift+O");
-    button("modes","format","Format","compact quiet","","Format the current file   Ctrl+Shift+I");
+    button("modes","format","Format","compact quiet","format-justify-left","Format the current file   Ctrl+Shift+I");
     button("modes","find-open","","icon quiet","edit-find","Find and replace   Ctrl+F");
     button("modes","show-drawer","","icon quiet","view-list","Toggle output   Ctrl+Shift+U");
     button("modes","focus-mode","","icon quiet keep","view-fullscreen","Focus on the work area   F11");

@@ -44,7 +44,7 @@ rustv ide --assistant parade
 
 ## Return to project work
 
-Click **Rv** or press **Alt+Home**. Home also appears when you close the last tab. Your running app, terminals and chats stay open. Choose **New & recent** to see project starters and recent folders, then **Project** to return.
+Click the **Studio logo** in the upper left or press **Alt+Home**. Home also appears when you close the last tab. Your running app, terminals and chats stay open. Choose **New & recent** to see project starters and recent folders, then **Project** to return.
 
 - **Open tabs** puts the current file and pins first. A dot marks unsaved work. Choose **All** to search the rest.
 - **Recently closed** reopens the file from disk with its previous cursor position and pin. Choose an older file without disturbing the order of the others. Expand the list to see up to 24 closed tabs in this project window.
@@ -132,7 +132,9 @@ The **LSP** indicator in the bottom bar shows the RustV language server’s stat
 
 ### Work through compiler problems
 
-Click the **LSP** indicator or choose **Problems**. The list groups up to 200 reports by file in source order. Use **Current file** to follow the active tab. Filter by words in the message, compiler code, file path or related locations. **Esc** clears the text filter.
+Click the **LSP** indicator or choose **Problems**. The list groups up to 200 reports by file in source order. The badge on **Problems** counts errors and warnings across the project. It stays visible while you filter the list and disappears when the reports clear.
+
+Use **Current file** to follow the active tab. Filter by words in the message, compiler code, file path or related locations. **Esc** clears the text filter.
 
 Studio runs `rustv lint --json` in the background when you open or save a RustV project. **Lint** or **Ctrl+F7** runs it on demand and opens Problems. If RustV files have unsaved changes, the manual command asks before saving all tabs. Automatic lint never saves edits. Turn it off in **Settings → Editor → Code quality**.
 

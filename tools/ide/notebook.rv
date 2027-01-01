@@ -215,15 +215,22 @@ fn empty_review(bool started, text filter, bool narrowed=false) {
         else if narrowed { "No matching notes" }
         else if filter=="open" { "All caught up" }
         else if filter=="done" { "No resolved notes" } else { "Capture a moment" };
-    let body=if !started { "Run the project, then press F8 in Preview to save a screenshot with your feedback." }
+    let body=if !started { "Run your project, then press F8 in Preview to pin a note to a screenshot." }
         else if narrowed { "Try fewer words or clear the filter to see the whole run." }
         else if filter=="open" { "Each note in this run has been resolved." }
         else if filter=="done" { "Resolve a note when you’ve verified the change." }
         else { "Press F8 in Preview. Pin one point or draw numbered boxes and arrows." };
-    label("review-empty","empty-title",title,"title");
+    let face=if narrowed { "system-search" } else if started && filter=="open" { "object-select" } else { "camera-photo" };
+    row("review-empty","empty-heading",9);
+    glyph("empty-heading","empty-symbol",face,"intro-symbol");
+    label("empty-heading","empty-title",title,"title",true);
     widget("review-empty","empty-body","paragraph",body,"muted",false);
-    if !started { button("review-empty","review-run","Run project    F5","primary","media-playback-start"); }
-    else if narrowed { button("review-empty","run-reset","Show all notes","outline compact","edit-clear","Clear the search and filter"); }
+    if !started {
+        action_row("review-empty","review-run","start-action","Run project   F5",false,9);
+        glyph("review-run#line","review-run#icon","media-playback-start","accent");
+        label("review-run#line","review-run#title","Run project","",true);
+        label("review-run#line","review-run#key","F5","kbd-hint centered");
+    } else if narrowed { button("review-empty","run-reset","Show all notes","outline compact","edit-clear","Clear the search and filter"); }
     else { button("review-empty","earlier-notes","Find earlier notes","outline compact","system-search","Search notes across runs   Ctrl+Shift+R"); }
 }
 

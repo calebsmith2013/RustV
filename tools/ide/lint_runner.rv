@@ -6,12 +6,12 @@ use std task;
 use std text;
 use std time;
 
-struct LintWork(bool manual, int started, int job, text output, text errors,
+struct LintWork(int started, int job, text output, text errors,
     option<task.Group<result<LintReport>>> worker);
-struct LintState(text phase, text detail, int due, option<box<LintWork>> work,
+struct LintState(text phase, text detail, bool announced, int due, option<box<LintWork>> work,
     list<(text,fs.FileStamp)> stamps, int cursor);
 
-fn empty_lint() -> LintState { LintState("","",0,none(),[],0) }
+fn empty_lint() -> LintState { LintState("","",false,0,none(),[],0) }
 
 fn lint_active(LintState lint) -> bool { lint.phase=="queued" || is_some(lint.work) }
 
@@ -36,10 +36,18 @@ fn lint_dirty(Workspace w) -> bool {
 }
 
 fn set_lint(mut Studio s, text phase, text detail, list<Diagnostic> warnings=[]) -> Studio {
+    // Retire a manual run's progress or result with its diagnostics.
+    // A newer message from another action takes precedence.
+    let showing=s.lint.announced && value("status")==s.lint.detail;
     stop_lint(s.lint);
     s.lint=empty_lint();
     s.lint.phase=phase;
     s.lint.detail=detail;
+    if showing {
+        s.lint.announced=phase=="ready" || phase=="failed";
+        if s.lint.announced { status(detail,phase=="failed"); }
+        else { status(if s.editor.file!="" { s.editor.file } else { s.editor.project.title }); }
+    }
     let mut issues=[for issue in s.server.diagnostics if is_none(issue.lint) { issue }];
     let clear=list_len(issues)!=list_len(s.server.diagnostics);
     for warning in warnings {
@@ -63,7 +71,7 @@ fn queue_lint(mut Studio s, bool manual=false) -> Studio {
     if !source { return set_lint(s,"off","Open a RustV project to lint"); }
     s=set_lint(s,"queued","Checking saved RustV sources…");
     s.lint.due=time.monotonic_ms()+if manual { 0 } else { 450 };
-    s.lint.work=some(box(LintWork(manual,0,0,"","",none())));
+    s.lint.work=some(box(LintWork(0,0,"","",none())));
     s
 }
 
@@ -80,8 +88,10 @@ fn run_lint(mut Studio s) -> Studio {
     s.server.problems.current=false;
     s.server.problems.warnings=false;
     set_value("problem-query","");
-    status("Checking saved sources with rustv lint…");
-    queue_lint(s,true)
+    s=queue_lint(s,true);
+    s.lint.announced=true;
+    status(s.lint.detail);
+    s
 }
 
 fn lint_after_action(mut Studio s, Workspace previous, text action, text data) -> Studio {
@@ -105,11 +115,17 @@ fn lint_after_action(mut Studio s, Workspace previous, text action, text data) -
     s
 }
 
-fn lint_failed(mut Studio s, text why, bool manual) -> Studio {
+fn lint_failed(Studio s, text why) -> Studio {
     let message=if text.trim(why)=="" { "Check the project for errors." } else { text.trim(why) };
     log_line("Lint   ·   "+message);
-    if manual { status("Lint failed   ·   "+brief(message,140),true); }
-    set_lint(s,"failed",message)
+    // Keep the full compiler output in the log. A long project root can
+    // otherwise push the error itself out of both single-line labels.
+    let first=text_split(message,"\n")[0];
+    let mut line=option_unwrap_or(text.strip_prefix(first,"rustv: "),first);
+    if let ok(root)=path_text(s.editor.project.root) {
+        line=option_unwrap_or(text.strip_prefix(line,root+"/"),line);
+    }
+    set_lint(s,"failed","Lint failed   ·   "+brief(line,140))
 }
 
 fn advance_lint(mut Studio s, mut LintWork work, int now) -> result<Studio> {
@@ -136,7 +152,6 @@ fn advance_lint(mut Studio s, mut LintWork work, int now) -> result<Studio> {
             if lint_dirty(s.editor) { return ok(set_lint(s,"dirty","Save RustV changes to refresh lint")); }
             let count=report.count;
             let summary=if count==0 { "No lint warnings" } else if count==1 { "1 lint warning" } else { f"{count} lint warnings" };
-            if work.manual { status(summary); }
             s=set_lint(s,"ready",summary,report.issues);
             s.lint.stamps=report.stamps;
             s.lint.due=now+1400;
@@ -173,7 +188,7 @@ fn lint_events(mut Studio s, int now) -> Studio {
         let work=unbox(slot);
         match advance_lint(s,work,now) {
             ok(next) { return next; }
-            err(why) { return lint_failed(s,why,work.manual); }
+            err(why) { return lint_failed(s,why); }
         }
     }
     // Bound the idle cost even for a project with many closed modules.

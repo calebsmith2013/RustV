@@ -48,12 +48,7 @@ fn snippet_language(text raw) -> text {
 
 fn block_language(text mode) -> text {
     let syntax=snippet_language(mode);
-    let mut name=if syntax=="" { "Code" } else { syntax };
-    for (kind,label) in [("rustv","RustV"),("html","HTML"),("js","JS"),("css","CSS"),("toml","TOML"),
-        ("json","JSON"),("xml","XML"),("markdown","Markdown"),("rust","Rust"),("form","Form")] {
-        if syntax==kind { name=label; break; }
-    }
-    name
+    if syntax=="" { "Code" } else { language_title(syntax) }
 }
 
 fn block_heading(text mode) -> text {

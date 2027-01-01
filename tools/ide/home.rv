@@ -176,12 +176,6 @@ fn home_status(Studio s) {
     let sessions=list_len(s.shells.tabs);
     let shells=if sessions==0 { "Open a shell in the project folder" } else { f"{active} of {sessions} running" };
     home_detail("home-shell",shells,active>0);
-    let server=value("server");
-    let clean=server=="Ready";
-    home_detail("home-problems",if clean { "No problems reported" } else { server },false,
-        list_len(s.server.diagnostics)>0 || s.server.job==0);
-    class("home-problems","clear",clean);
-    icon("home-problems#image",if clean { "object-select-symbolic" } else { "dialog-warning-symbolic" });
 }
 
 // Resolve contextual links through the same commands as the keyboard.

@@ -33,6 +33,23 @@ fn language(text name) -> text {
     ""
 }
 
+fn language_title(text syntax) -> text {
+    match syntax {
+        "rustv" { "RustV" }
+        "html" { "HTML" }
+        "js" { "JS" }
+        "css" { "CSS" }
+        "toml" { "TOML" }
+        "json" { "JSON" }
+        "xml" { "XML" }
+        "markdown" { "Markdown" }
+        "rust" { "Rust" }
+        "form" { "Form" }
+        "text" { "Text" }
+        _ { syntax }
+    }
+}
+
 fn web_asset(text name) -> bool {
     list_contains(["html","css","js","json","xml"],language(name))
 }

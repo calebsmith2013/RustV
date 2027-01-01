@@ -69,28 +69,40 @@ fn problem_status(Studio s) {
         enable(id,project && !busy);
         icon(id,if busy { "view-refresh-symbolic" } else { "tools-check-spelling-symbolic" });
     }
-    let notice=if failed { "Lint failed   ·   "+brief(s.lint.detail,180)+"   ·   See Output" } else { s.lint.detail };
+    let notice=if failed { s.lint.detail+"   ·   See Output" } else { s.lint.detail };
     set_value("lint-result",notice);
     tip("lint-result",lint_hint);
     show("lint-result",project && (failed || busy || s.lint.phase=="dirty" || s.lint.phase=="off"));
     class("lint-result","error",failed);
     class("lint-result","accent",busy);
     class("lint-result","muted",!failed && !busy);
-    set_value("issues-tab",if count!=0 { f"Problems  {count}" } else { "Problems" });
-    class("issues-tab","error",errors>0);
-    class("issues-tab","warm-text",warnings>0 && errors==0);
-    class("server","error",errors>0 || offline);
-    class("server","warm-text",!offline && errors==0 && warnings>0);
-    class("server","healthy",project && !offline && s.server.ready && count==0);
-    icon("server",if !project { "" } else if offline || count>0 { "dialog-warning-symbolic" }
-        else if s.server.ready { "object-select-symbolic" } else { "view-refresh-symbolic" });
-    set_value("server",if !project { "RustV  0.1.0-dev" } else if offline { "LSP offline" }
-        else if !s.server.ready { "LSP starting…" } else if count==0 { "LSP ready" } else { "LSP   ·   "+title });
+    set_value("issues-total",int_text(count));
+    show("issues-total",count!=0);
+    class("issues-total","error",errors>0);
+    // Home and the status bar share the same publication, even when the
+    // Problems list is filtered or the server is still starting.
+    let clean=project && !offline && s.server.ready && count==0;
+    let face=if offline || errors>0 { "dialog-error-symbolic" } else if warnings>0 { "dialog-warning-symbolic" }
+        else if clean { "object-select-symbolic" } else { "view-refresh-symbolic" };
+    let state=if !project { "RustV  0.1.0-dev" } else if offline { "LSP offline" }
+        else if !s.server.ready { "LSP starting…" } else if clean { "LSP ready" } else { "LSP   ·   "+title };
+    for id in ["server","home-problems"] {
+        class(id,"error",errors>0 || offline);
+        class(id,"warm-text",!offline && errors==0 && warnings>0);
+        class(id,"healthy",clean);
+    }
+    icon("server",if project { face } else { "" });
+    set_value("server",state);
+    if project {
+        icon("home-problems#image",face);
+        home_detail("home-problems",if clean { "No problems reported" } else if offline || !s.server.ready { state } else { title });
+    }
     let hint=if offline { "Language server offline. Restart from Problems." }
         else if !s.server.ready { "Starting the language server…" } else if count==0 { "No problems reported" }
         else { title+"   ·   F7 next   ·   Shift+F7 previous" };
     tip("server",if project { "RustV language server   ·   "+hint+"\nShow Problems   ·   Right-click for settings and restart" } else { "RustV Studio" });
-    tip("issues-tab",hint+"\n"+s.lint.detail);
+    tip("issues-tab","Problems\n"+hint+"\n"+s.lint.detail);
+    control_name("issues-tab",if count==0 { "Problems" } else { "Problems, "+title });
 }
 
 fn problem_header(text file, int total, int index) {
@@ -139,7 +151,7 @@ fn problem_row(Diagnostic issue, text key, bool selected) {
         ("problem-chats:"+key,"Attach to chats…",""),("problem-copy:"+key,"Copy diagnostic","")],"problem-add:"+key,"");
     drag_item(id);
     let warning=is_some(issue.lint);
-    glyph(line,id+"#icon","dialog-warning",if warning { "warm-text" } else { "error" });
+    glyph(line,id+"#icon",if warning { "dialog-warning" } else { "dialog-error" },if warning { "warm-text" } else { "error" });
     if warning { label(line,id+"#origin","Lint","small warm-text"); }
     if issue.code!="" { label(line,id+"#code",short_name(issue.code,20),if warning { "problem-code warm-text" } else { "problem-code" }); }
     let first=text_split(issue.name,"\n")[0];

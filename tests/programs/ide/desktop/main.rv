@@ -2981,6 +2981,9 @@ fn lint_checks(mut Studio s, path tmp) -> result<Studio> {
     if list_len(s.server.diagnostics)!=3 || !text_contains(value("server"),"3 warnings") {
         return err("Missing automatic warnings. "+value("server")+" "+s.lint.detail);
     }
+    if !visible("issues-total") || value("issues-total")!="3" || value("home-problems#detail")!="3 warnings" {
+        return err("Home or the Problems tab missed the lint warnings.");
+    }
     s=dispatch(s,"server","")?;
     s=dispatch(s,"problem-warnings","")?;
     let key=problem_key(s.server,0);
@@ -2995,7 +2998,7 @@ fn lint_checks(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"patch-apply","")?;
     s=pump(s,150)?;
     if value(id)!=text_replace(source,"use std text;\n","") || !modified(id) ||
-        fs.read_text_bounded(file,2048)?!=source || list_len(s.server.diagnostics)!=0 || s.lint.phase!="dirty" {
+        fs.read_text_bounded(file,2048)?!=source || list_len(s.server.diagnostics)!=0 || visible("issues-total") || s.lint.phase!="dirty" {
         return err("Expected only an unsaved lint change and no stale warnings. "+s.lint.phase);
     }
     s=wait_lint(dispatch(s,"save","")?)?;
@@ -3004,15 +3007,35 @@ fn lint_checks(mut Studio s, path tmp) -> result<Studio> {
     s=lint_events(s,time.monotonic_ms()+5);
     replace_range(id,0,0,"// edit in flight\n");
     s=pump(s,380)?;
-    if lint_active(s.lint) || s.lint.phase!="dirty" || list_len(s.server.diagnostics)!=0 {
+    if lint_active(s.lint) || s.lint.phase!="dirty" || list_len(s.server.diagnostics)!=0 || value("status")!="main.rv" {
         return err("A canceled lint published against new source.");
     }
     s=wait_lint(dispatch(s,"save","")?)?;
+    s=wait_lint(dispatch(s,"lint","")?)?;
+    if value("status")!="2 lint warnings" { return err("Missing manual lint summary."); }
+    replace_range(id,0,0,"// another edit\n");
+    s=pump(s,150)?;
+    if visible("issues-total") || value("status")!="main.rv" { return err("Editing left a stale manual lint summary."); }
+    s=wait_lint(dispatch(s,"save","")?)?;
+    s=dispatch(s,"lint","")?;
+    let reason="rustv: "+path_text(file)?+":3:5: unknown field\nCheck the field name.";
+    s=lint_failed(s,reason);
+    let failure="Lint failed   ·   main.rv:3:5: unknown field";
+    if value("status")!=failure || value("lint-result")!=failure+"   ·   See Output" || !text_contains(value("logs"),reason) {
+        return err("Lint should show a relative path and keep the complete failure in Output.");
+    }
+    s=queue_lint(s);
+    if value("status")!="main.rv" { return err("Refreshing lint left a stale failure."); }
+    s=dispatch(s,"lint","")?;
+    status("Settings saved");
+    s=lint_failed(s,reason);
+    if value("status")!="Settings saved" { return err("Lint failure replaced a newer status."); }
     let mut settings=language_options(s.view.saved);
     settings.lint=false;
     let previous=s.view.saved;
     s.view.saved.assistance=some(settings);
     s=queue_lint(s);
+    if value("status")!="Settings saved" { return err("Clearing warnings replaced a newer status."); }
     if s.lint.phase!="off" || list_len(s.server.diagnostics)!=0 { return err("Disabling lint retained old warnings."); }
     s=wait_lint(dispatch(s,"lint","")?)?;
     if list_len(s.server.diagnostics)!=2 { return err("Explicit lint was disabled."); }
@@ -3751,7 +3774,7 @@ fn home_checks(mut Studio s, path root) -> result<Studio> {
     s=dispatch(s,"create-close","")?;
     fs.replace_text(fs.join(dir,"main.rv"),"fn main() {}\n")?;
     for i in 0..8 { fs.replace_text(fs.join(dir,f"{i}.css"),"/* colors */")?; }
-    s=load_studio(s,project(dir)?)?;
+    s=wait_lint(load_studio(s,project(dir)?)?)?;
     s=dispatch(s,"file:1.css","")?;
     s=dispatch(s,"pin-tab","")?;
     select_range("doc:1.css",0,7);
@@ -3761,6 +3784,9 @@ fn home_checks(mut Studio s, path root) -> result<Studio> {
     if !visible("resume") || visible("spread") || !visible("home-file:main.rv#dirty") ||
         value("resume-title")!="Workspace home" || value("home-reviews#detail")=="" || visible("home-design") {
         return err("Home did not reflect current files and activity.");
+    }
+    if value("home-problems#detail")!="No problems reported" || visible("issues-total") {
+        return err("A ready language server with no reports should clear the Problems indicators.");
     }
     s=dispatch(s,"home-projects","")?;
     if visible("resume") || !visible("spread") { return err("Lost the project starters."); }
@@ -4172,6 +4198,10 @@ fn background_tab_checks(mut Studio s, path tmp) -> result<Studio> {
     }
     s=dispatch(s,"later-tabs","")?;
     if s.editor.file!=docs[TAB_WINDOW].name || !visible("earlier-tabs") { return err("Could not advance tab group."); }
+    show_cursor(s.editor);
+    if value("status")!=s.editor.file || value("language")!="CSS" {
+        return err("Tab paging did not update the file and language in the status bar.");
+    }
     s=dispatch(s,"earlier-tabs","")?;
     if s.editor.file!=docs[TAB_WINDOW-1].name { return err("Could not return to the previous tabs."); }
     s=dispatch(s,"toggle-wrap","")?;
@@ -4181,6 +4211,7 @@ fn background_tab_checks(mut Studio s, path tmp) -> result<Studio> {
     }
     s=dispatch(s,"next-tab","")?;
     if s.editor.file!="main.rv" || !visible("tab:main.rv") { return err("Tab cycle lost the active strip."); }
+    if value("status")!="main.rv" { return err("Tab cycle left the previous filename in the status bar."); }
     s=dispatch(s,"toggle-wrap","")?;
     s=dispatch(s,"save-all","")?;
     if modified(id) || visible(id) || fs.read_text_bounded(fs.join(dir,idle),4096)?!=updated {
@@ -4238,7 +4269,8 @@ fn explorer_checks(mut Studio s, path tmp) -> result<Studio> {
     let dir=fs.join(tmp,"Explorer");
     fs.create_dirs(fs.join(dir,"外/ui"))?;
     fs.replace_text(fs.join(dir,"main.rv"),"fn main() {}\n")?;
-    for name in ["外/ui/card.css","外/ui/card_test.css","z.css"] {
+    let long="外/ui/遠足_winter_conditions_TRAIL_marker_and_waypoints.css";
+    for name in ["外/ui/card.css","外/ui/card_test.css","z.css",long] {
         fs.replace_text(fs.join(dir,name),"h1 {}\n")?;
     }
     for i in 0..TREE_PAGE { fs.replace_text(fs.join(dir,f"c-{i}.css"),"")?; }
@@ -4257,6 +4289,13 @@ fn explorer_checks(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"tree-left","folder:外/")?;
     if visible("folder:外/ui/") { return err("Collapse a folder with Left."); }
     s=dispatch(s,"tree-in:外/ui","")?;
+    set_value("files-query","trail");
+    s=dispatch(s,"filter:files-query","")?;
+    let hit="file:"+long+"#base";
+    if tree_selection(s.editor.nav.tree)!=long || value(hit+"#match")!="TRAIL" ||
+        value(hit+"#before")+value(hit+"#match")+value(hit+"#after")!=basename(long) {
+        return err("Filtering a long name lost the matched text or changed the underlying file.");
+    }
     set_value("files-query","card");
     s=dispatch(s,"filter:files-query","")?;
     s=dispatch(s,"tree-down","files-query")?;
@@ -4350,10 +4389,26 @@ fn panel_checks(mut Studio s) -> result<Studio> {
         return err("Panel reset did not restore automatic layout.");
     }
     let mut narrow=s.editor;
+    toolbar_actions(true,0);
+    if visible("build") || visible("target") || value("save")!="" {
+        return err("Toolbar requested the full desktop width before the first measurement.");
+    }
     narrow.layout.span=900;
+    setup_project(narrow);
+    if !visible("lint") || value("lint")!="" || !visible("target") || visible("build") {
+        return err("Refreshing a narrow project lost the compact toolbar.");
+    }
     narrow=layout_action(narrow,"rail-files");
     if narrow.layout.parked!="review" || narrow.side!="" || !show_explorer(narrow) { return err("Narrow Explorer displaced the wrong panel."); }
+    toolbar_actions(true,1240);
+    if visible("switch-hint") || !visible("switch-key") {
+        return err("Quick Open crowded the project name at the full toolbar breakpoint.");
+    }
     narrow.layout.span=1400;
+    setup_project(narrow);
+    if value("lint")!="Lint" || !visible("build") || !visible("switch-hint") {
+        return err("Wide toolbar did not restore its captions and actions.");
+    }
     s.editor=restore_parked(narrow);
     if s.editor.side!="review" || s.editor.layout.parked!="" { return err("Growing the window lost the previous panel."); }
     print("ok  focused workspace, temporary side panel, explicit and automatic split layout");
@@ -4381,6 +4436,10 @@ fn problem_panel_checks(mut Studio s) -> result<Studio> {
     if !visible("problem-earlier") || visible("issue:"+key) { return err("Second diagnostic page."); }
     s=dispatch(s,"problem-current","")?;
     if list_len(s.server.problems.matches)!=1 || !visible("issue:"+key) { return err("Current-file diagnostics."); }
+    let total=list_len(reports);
+    if value("issues-total")!=int_text(total) || value("home-problems#detail")!=f"{total} errors" {
+        return err("A Problems filter changed the project totals.");
+    }
     let origin=cursor("doc:main.rv");
     s=dispatch(s,"problem-down","")?;
     if value("problem-message")!=main.name || cursor("doc:main.rv")!=origin || !visible("problem-link:0:"+key) {

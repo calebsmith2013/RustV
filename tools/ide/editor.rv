@@ -144,24 +144,20 @@ fn setup_project(Workspace w) {
     let p = w.project;
     let available = p.target != "";
     let design = list_contains(p.files,FORM_FILE);
-    for id in ["check","lint","build","run","test","target","add-file","refresh","files-query"] {
+    for id in ["check","build","run","test","target","add-file","refresh","files-query"] {
         enable(id,available);
     }
-    for id in ["save","check","test","run","edit-args","railbar"] {
+    for id in ["save","check","run","edit-args","railbar"] {
         show(id,available);
     }
-    if w.layout.span==0 {
-        for id in ["rule","build","target","dock-toggle","nav-back","nav-forward"] { show(id,available); }
-    }
-    show("lint",available && (w.layout.span==0 || w.layout.span>=1090));
-    show("test",available && (w.layout.span==0 || w.layout.span>=704));
+    toolbar_actions(available,if w.layout.span==0 { width("window") } else { w.layout.span });
     show("start-keys",!available);
     show("start-settings",!available);
     show("design-mode",design);
     show("file-count",available);
     navigation_state(w);
     set_value("project",if available { p.title } else { "Open a project" });
-    show("switch-hint",available && w.layout.span>=1200);
+    set_value("switch-key",if available { "Ctrl P" } else { "Ctrl O" });
     tip("switch-file",if available { p.title+"   ·   Quick Open   Ctrl+P\nRight-click for more ways to navigate" }
         else { "Open a project folder   Ctrl+O" });
     let mut shortcuts=[("commands","Commands","Ctrl+Shift+P")];
@@ -193,8 +189,7 @@ fn show_cursor(Workspace w) {
     let position=f"Ln {line+1}, Col {col+1}";
     set_value("position",if count==0 { position } else if w.layout.span<1000 { f"{count} selected" }
         else { position+f"    ·    {count} selected" });
-    let mode = language(w.file);
-    set_value("language",if mode=="rustv" { "RustV" } else { mode });
+    set_value("language",language_title(language(w.file)));
 }
 
 fn short_name(text name, int width) -> text {
@@ -244,7 +239,9 @@ fn update_tabs(mut Workspace w) -> Workspace {
         if !visible(tab) { tab_button(w,name); }
         class("tabline:"+name,"active",name==w.file);
         class(tab,"active",name==w.file);
-        set_value(tab+"#title",tab_caption(tab_title(names,name),basename(name)));
+        // GTK shortens the inline label to its actual allocation. Only
+        // bound captions in the scrolling strip, where tabs never shrink.
+        if !single { set_value(tab+"#title",tab_caption(tab_title(names,name),basename(name))); }
     }
     let remaining=if count>first+TAB_WINDOW { count-first-TAB_WINDOW } else { 0 };
     show("earlier-tabs",first>0);
@@ -280,6 +277,7 @@ fn activate_file(mut Workspace w, text name) -> Workspace {
         w=clear_notice(w);
     }
     w.file = name;
+    status(if name=="" { w.project.title } else { name });
     enable("save",name!="");
     if name!="" {
         if w.layout.tool=="browse" { w=expose_document(w); }
@@ -322,7 +320,7 @@ fn tab_button(Workspace w, text name) {
     glyph(tab+"#line",tab+"#icon",if pinned { "view-pin" } else { glyph_for(name) },if pinned { "pin" } else { kind });
     // The inline title can yield space. In the scrolling strip each
     // tab keeps its natural width, including disambiguating path text.
-    label(tab+"#line",tab+"#title",basename(name),"",list_len(w.docs)==1);
+    label(tab+"#line",tab+"#title",basename(name),"ellipsize-middle",list_len(w.docs)==1);
     button(group,"dismiss:"+name,"","icon close-tab","window-close","Close "+name);
     if modified("doc:"+name) { mark_tab(w,name); }
 }
@@ -333,7 +331,6 @@ fn open_document(mut Workspace w, text name) -> result<Workspace> {
         let file = read_document(w.project.root,name)?;
         w=mount_document(w,file);
     }
-    status(name);
     ok(activate_file(w,name))
 }
 
@@ -371,6 +368,7 @@ fn mark_tab(Workspace w, text name) {
         set_value(button,if dirty { "●" } else { "" });
         class(button,"dirty",dirty);
         icon(button,if dirty { "" } else { "window-close-symbolic" });
+        tip(button,"Close "+name+if dirty { "   ·   Unsaved changes" } else { "" });
     }
     show("file:"+name+"#dot",dirty);
     if w.page=="welcome" { show("home-file:"+name+"#dirty",dirty); }
