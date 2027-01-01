@@ -7943,6 +7943,65 @@ fn test_git_install_commit() -> result<unit> {
     })
 }
 
+fn test_git_checkout_contents() -> result<unit> {
+    let mut data=b"ab";
+    for i in 0..15 { data=bytes.concat(data,data); }
+    data=bytes.concat(data,hex"ff");
+    let mut spans=list<(int,int)>();
+    test.equal(_install_contents(data,65537,true,|at,size| {
+        push(spans,(at,size));
+        some(data[at..at+size])
+    }),true);
+    test.equal(spans,[(0,32768),(32768,32768),(65536,1)]);
+    let mut reads=0;
+    test.equal(_install_contents(data,65537,true,|at,size| {
+        reads+=1;
+        if at==32768 { return some(b""); }
+        some(data[at..at+size])
+    }),false);
+    test.equal(reads,2);
+    trials(|n| {
+        let expected=encoding.bytes("file-"+int_text(n));
+        let size=bytes.len(expected);
+        let read=|at,width| some(expected[at..at+width]);
+        test.equal(_install_contents(expected,size,true,read),true);
+        test.equal(_install_contents(expected,size-1,false,read),true);
+        test.equal(_install_contents(expected,size-1,true,read),false);
+        test.equal(_install_contents(expected,size+1,false,read),false);
+        test.equal(_install_contents(expected,size,false,|_,_| none()),false);
+        test.equal(_install_contents(expected,size,false,|_,_| some(bytes.concat(b"!",expected[1..]))),false);
+        test.equal(_install_contents(b"",0,true,|_,_| none()),true);
+        ok(())
+    })
+}
+
+fn test_git_checkout_identity() -> result<unit> {
+    trials(|n| {
+        let file=_InstallStamp(1,n,10,20,2,0o100640,3,4,1);
+        let link=_InstallStamp(1,n,10,20,2,0o120777,3,4,1);
+        let extra=_InstallStamp(1,n,10,20,2,0o100640,3,4,2);
+        test.equal(_install_eligible(file,0o100644,3,1),true);
+        test.equal(_install_eligible(file,0o100755,3,1),false);
+        test.equal(_install_eligible(file,0o100644,4,1),false);
+        test.equal(_install_eligible(file,0o100644,3,2),false);
+        test.equal(_install_eligible(link,0o120000,3,1),true);
+        test.equal(_install_eligible(link,0o100644,3,1),false);
+        test.equal(_install_eligible(extra,0o100644,3,1),false);
+        for mode in [0o100444,0o104600,0o040700,0o010600] {
+            test.equal(_install_eligible(_InstallStamp(1,n,10,20,2,mode,3,4,1),0o100644,3,1),false);
+        }
+        test.equal(_install_matches(file,b"ab",true,|_,_| some(b"ab"),|| none(),|| some(file)),true);
+        test.equal(_install_matches(link,b"ab",true,|_,_| none(),|| some(b"ab"),|| some(link)),true);
+        test.equal(_install_matches(link,b"ab",true,|_,_| none(),|| some(b"ac"),|| some(link)),false);
+        test.equal(_install_matches(extra,b"ab",false,|_,_| some(b"ab"),|| none(),|| some(extra)),false);
+        for changed in [none(),some(extra),some(_InstallStamp(1,n^1,10,20,2,0o100640,3,4,1)),
+                        some(_InstallStamp(1,n,10,21,2,0o100640,3,4,1))] {
+            test.equal(_install_matches(file,b"ab",true,|_,_| some(b"ab"),|| none(),|| changed),false);
+        }
+        ok(())
+    })
+}
+
 fn test_git_backup_order() -> result<unit> {
     trials(|n| {
         let kind = 0o160000;
