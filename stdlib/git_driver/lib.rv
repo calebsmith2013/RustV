@@ -430,6 +430,12 @@ mod similarity {
     }
 }
 
+// Keep the line cursor and git_buf transfers at the native boundary.
+#[cfg(not(rustv_system_git))]
+mod lines {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/git_lines.rs"));
+}
+
 // The full SDK links this engine once for Git and std regex. Other SDKs
 // include the same generated code directly from the regex module.
 #[doc(hidden)]

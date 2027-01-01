@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_lines.rv` handles the bundled client's patch and mail
+line boundaries, whitespace, literals, numeric tokens and message cleanup.
+`stdlib/git_driver/lines.rv` keeps the original `remain` pointer fixed
+as `line` moves and `remain_len` shrinks. Test the shared rules with
+`stdlib.git_build` and the linked cursor and reusable message buffer
+with `python3 tests/library/git_http.py`.
+
 `core/git/git_vector.rv` supplies the vector operations used by
 the bundled Git client, including the queue's backing store. Generate
 `stdlib/git_driver/vector.rv` separately as `git_vector.rs` for the

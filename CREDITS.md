@@ -55,7 +55,9 @@ of another. Check the lockfile and notices for the build you distribute.
   libgit2's delta implementation, which credits JGit and the original
   Git patch code by Nicolas Pitre. Rename scoring follows the run and
   whitespace rules of libgit2's similarity signatures. We compared vector
-  growth, search positions and callback order against its vector implementation.
+  growth, search positions and callback order against its vector implementation. The
+  counted line parser and commit message cleanup follow the behavior
+  of libgit2's parse.c and message.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

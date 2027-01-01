@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -67,6 +67,9 @@ fn test_git_build_options() -> result<unit> {
                      "git_zstream_deflatebuf=rustv_git_zstream_deflatebuf",
                      "git_zstream_inflatebuf=rustv_git_zstream_inflatebuf",
                      "git_zstream_get_output_chunk=rustv_git_zstream_get_output_chunk",
+                     "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
+                     "git_parse_advance_digit=rustv_git_parse_advance_digit",
+                     "git_message_prettify=rustv_git_message_prettify",
                      "git_vector_init=rustv_git_vector_init","git_vector_insert=rustv_git_vector_insert",
                      "git_vector_insert_sorted=rustv_git_vector_insert_sorted",
                      "git_vector_remove_range=rustv_git_vector_remove_range",
@@ -399,6 +402,50 @@ fn test_git_build_vectors() -> result<unit> {
             src%2==0
         });
         test.equal(keep,size/2);
+        ok(())
+    })
+}
+
+// Counted lines may contain NUL. Whitespace advances up to LF, whereas
+// a peek may skip it. Numeric failures consume no bytes.
+fn test_git_build_lines() -> result<unit> {
+    for c in 0..256 {
+        test.equal(_git_line_space(c),list_contains([9,10,11,12,13,32],c));
+    }
+    let line = [9,32,13,10,0,88];
+    test.equal(_git_line_end(0,6,|i| line[i]),4);
+    test.equal(_git_line_end(4,6,|i| line[i]),6);
+    test.equal(_git_line_skip(4,false,|i| line[i]),3);
+    test.equal(_git_line_skip(4,true,|i| line[i]),4);
+    test.equal(_git_line_expected(4,6,|i| line[i],|i| line[i]),false);
+    test.equal(_git_line_number(0,10,|i| 0),(0,0,0));
+    test.equal(_git_line_number(1,10,|i| 45),(0,0,0));
+    test.equal(_git_line_number(1,37,|i| 48),(0,0,1));
+    let hexed = [48,88,102,65,71];
+    test.equal(_git_line_number(5,0,|i| hexed[i]),(4,250,0));
+    test.equal(_git_line_number(2,16,|i| hexed[i]),(1,0,0));
+    test.equal(_git_line_number(63,2,|i| 49),(63,0x7fffffffffffffff,0));
+    test.equal(_git_line_number(64,2,|i| 49),(0,0,2));
+    let message = [10,35,65,10,66,9,10,32,10,35,10,10,32,35,13];
+    let mut rows = list<(int,int,bool)>();
+    test.expect(_git_message_lines(15,true,35,|i| message[i],|a,n,b| {
+        push(rows,(a,n,b));
+        true
+    }),"cleaned");
+    test.equal(rows,[(4,1,false),(12,2,true)]);
+    test.equal(_git_message_lines(15,false,35,|i| message[i],|a,n,b| false),false);
+    trials(|n| {
+        let size = n%256;
+        let at = (n/13)%(size+1);
+        let digit = n%8;
+        test.equal(_git_line_end(0,size,|i| if i==at { 10 } else { 0 }),
+                   if at==size { size } else { at+1 });
+        test.equal(_git_line_expected(size,size,|i| i,|i| if i==at { size } else { i }),at==size);
+        test.equal(_git_line_number(3,0,|i| if i==0 { 48 } else { 48+digit }),(3,9*digit,0));
+        let mut ranges = list<(int,int,bool)>();
+        test.expect(_git_message_lines(size+2,false,35,|i| if i==at { 65 } else { 10 },
+            |a,b,c| { push(ranges,(a,b,c)); true }),"one row");
+        test.equal(ranges,[(at,1,false)]);
         ok(())
     })
 }

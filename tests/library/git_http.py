@@ -209,6 +209,68 @@ extern "C" {
     fn rustv_git_vector_verify_sorted(v: *const Queue) -> c_int;
 }
 
+#[repr(C)]
+struct Cursor {
+    content: *const u8, content_len: usize, remain: *const u8, remain_len: usize,
+    line: *const u8, line_len: usize, number: usize,
+}
+extern "C" {
+    fn rustv_git_parse_ctx_init(ctx: *mut Cursor, data: *const u8, size: usize) -> c_int;
+    fn rustv_git_parse_ctx_clear(ctx: *mut Cursor);
+    fn rustv_git_parse_advance_line(ctx: *mut Cursor);
+    fn rustv_git_parse_advance_chars(ctx: *mut Cursor, n: usize);
+    fn rustv_git_parse_advance_expected(ctx: *mut Cursor, literal: *const u8, n: usize) -> c_int;
+    fn rustv_git_parse_advance_ws(ctx: *mut Cursor) -> c_int;
+    fn rustv_git_parse_advance_nl(ctx: *mut Cursor) -> c_int;
+    fn rustv_git_parse_advance_digit(out: *mut i64, ctx: *mut Cursor, base: c_int) -> c_int;
+    fn rustv_git_parse_advance_oid(out: *mut u8, ctx: *mut Cursor, kind: c_int) -> c_int;
+    fn rustv_git_parse_peek(out: *mut u8, ctx: *const Cursor, flags: c_int) -> c_int;
+    fn rustv_git_message_prettify(out: *mut StringBuf, data: *const c_char, strip: c_int, comment: c_char) -> c_int;
+    fn git_buf_dispose(out: *mut StringBuf);
+}
+
+unsafe fn check_lines() {
+    let input=b"From \t0x1F\r\n0123456789abcdef0123456789ABCDEF01234567\0\n9223372036854775808";
+    let mut c: Cursor=std::mem::zeroed();
+    assert_eq!(rustv_git_parse_ctx_init(&mut c,input.as_ptr(),input.len()),0);
+    assert_eq!((c.line_len,c.number),(12,1));
+    assert_eq!(rustv_git_parse_advance_expected(&mut c,b"Fromx".as_ptr(),5),-1);
+    assert_eq!(rustv_git_parse_advance_expected(&mut c,b"From".as_ptr(),4),0);
+    let mut ch=0;
+    assert_eq!(rustv_git_parse_peek(&mut ch,&c,1),0);
+    assert_eq!((ch,c.line_len),(b'0',8));
+    assert_eq!(rustv_git_parse_advance_ws(&mut c),0);
+    let mut number=-1;
+    assert_eq!(rustv_git_parse_advance_digit(&mut number,&mut c,0),0);
+    assert_eq!(number,31);
+    assert_eq!(rustv_git_parse_advance_nl(&mut c),-1);
+    assert_eq!(rustv_git_parse_advance_ws(&mut c),0);
+    assert_eq!(rustv_git_parse_advance_nl(&mut c),0);
+    assert_eq!((c.remain,c.remain_len,c.line_len,c.number),(input.as_ptr(),input.len()-12,42,2));
+    let mut oid=[0u8;20];
+    assert_eq!(rustv_git_parse_advance_oid(oid.as_mut_ptr(),&mut c,1),0);
+    assert_eq!(&oid[..8],&[1,35,69,103,137,171,205,239]);
+    assert_eq!(rustv_git_parse_peek(&mut ch,&c,0),0);
+    assert_eq!(ch,0);
+    rustv_git_parse_advance_chars(&mut c,1);
+    assert_eq!(rustv_git_parse_advance_nl(&mut c),0);
+    assert_eq!(rustv_git_parse_advance_digit(&mut number,&mut c,10),-1);
+    assert_eq!((number,c.line_len,c.number),(31,19,3));
+    rustv_git_parse_advance_line(&mut c);
+    assert_eq!((c.remain_len,c.line_len,c.number),(0,0,4));
+    rustv_git_parse_ctx_clear(&mut c);
+    assert!(c.line.is_null() && c.number==0);
+    let mut out: StringBuf=std::mem::zeroed();
+    let message=b"\n# x\none \t\n \r\n#m\n\n #two\xff\r\n\t\n\0ignored";
+    for strip in [1,0,1] {
+        assert_eq!(rustv_git_message_prettify(&mut out,message.as_ptr().cast(),strip,35),0);
+        let expected: &[u8]=if strip==1 { b"one\n\n #two\xff\n" } else { b"# x\none\n\n#m\n\n #two\xff\n" };
+        assert_eq!(std::slice::from_raw_parts(out.data,out.size),expected);
+        assert_eq!(*out.data.add(out.size),0);
+    }
+    git_buf_dispose(&mut out);
+}
+
 unsafe fn check_vectors() {
     unsafe extern "C" fn reject(_: *mut *mut c_void,_: *mut c_void) -> c_int { -12 }
     let mut v: Queue = std::mem::zeroed();
@@ -402,6 +464,7 @@ fn main() {
         check_sort();
         check_queues();
         check_vectors();
+        check_lines();
         check_zstream();
         check_delta();
         check_similarity(&args[1]);
@@ -501,4 +564,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

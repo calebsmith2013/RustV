@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Line parsing and message cleanup](../../core/git/git_lines.rv)
+share the same whitespace rules. Patch and mail cursors read counted
+bytes, including embedded NULs. The [adapter](lines.rv) measures each
+C string once when cleaning a commit message and returns the result in
+the client's buffer.
+
 [Vector operations](../../core/git/git_vector.rv) choose insertion
 slots, check range edits and compact repeated entries. The [native
 adapter](vector.rv) keeps the array in the client's allocator because
