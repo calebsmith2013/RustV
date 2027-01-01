@@ -5,7 +5,7 @@
 // Select platform files explicitly. The Git client calls the RustV
 // HTTP decoder, index codec, stable sort, vectors, priority queues, UTF-8 helpers,
 // wildcard matcher, compression windows, pack deltas, similarity scores,
-// line parsing, commit messages, working tree filters and object names.
+// line parsing, commit messages, filters, object names and public buffers.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
@@ -17,7 +17,7 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
-    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c"];
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
             if !list_contains(supplied,file) {
@@ -86,6 +86,16 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
         "git_pqueue_pop=rustv_git_pqueue_pop",
         "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\"",
         "SHA1DC_CUSTOM_INCLUDE_UBC_CHECK_C=\"common.h\""];
+    for name in ["sanitize","tostr","fromstr","dispose","grow","set",
+                 "is_binary","contains_nul","free"] {
+        push(flags,"git_buf_"+name+"=rustv_git_buf_"+name);
+    }
+    for name in ["copy","dispose","free"] {
+        push(flags,"git_strarray_"+name+"=rustv_git_strarray_"+name);
+    }
+    for name in ["copy","copy_with_null","contains_prefix","contains_key","free","free_with_null"] {
+        push(flags,"git_strlist_"+name+"=rustv_git_strlist_"+name);
+    }
     for name in ["_fromstrn","_fromstrp","_fromstr","fromstrn","fromstrp",
                  "fromstr","nfmt","fmt","pathfmt","global_init",
                  "tostr_s","allocfmt","tostr","_fromraw","fromraw",

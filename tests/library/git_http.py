@@ -226,7 +226,7 @@ extern "C" {
     fn rustv_git_parse_advance_oid(out: *mut u8, ctx: *mut Cursor, kind: c_int) -> c_int;
     fn rustv_git_parse_peek(out: *mut u8, ctx: *const Cursor, flags: c_int) -> c_int;
     fn rustv_git_message_prettify(out: *mut StringBuf, data: *const c_char, strip: c_int, comment: c_char) -> c_int;
-    fn git_buf_dispose(out: *mut StringBuf);
+    fn rustv_git_buf_dispose(out: *mut StringBuf);
 }
 
 extern "C" {
@@ -268,7 +268,7 @@ unsafe fn check_newlines(repo: *mut git_repository) {
             assert_eq!(git_filter_list_apply_to_buffer(&mut out,list,before.as_ptr(),before.len()),0);
             assert_eq!(std::slice::from_raw_parts(out.data,out.size),expected);
         }
-        git_buf_dispose(&mut out);
+        rustv_git_buf_dispose(&mut out);
         git_filter_list_free(list);
     }
 }
@@ -293,7 +293,7 @@ unsafe fn check_ident(repo: *mut git_repository) {
             let expected=if mode==1 { after } else { before };
             assert_eq!(std::slice::from_raw_parts(out.data,out.size),expected);
         }
-        git_buf_dispose(&mut out);
+        rustv_git_buf_dispose(&mut out);
         git_filter_list_free(list);
     }
 }
@@ -318,6 +318,53 @@ extern "C" {
     fn rustv_git_oidarray__from_array(out: *mut ObjectList, array: *const ObjectStorage);
     fn rustv_git_oidarray__reverse(out: *mut ObjectList);
     fn rustv_git_oidarray_dispose(out: *mut ObjectList);
+}
+
+#[repr(C)]
+struct StringArray { values: *mut *mut c_char, count: usize }
+extern "C" {
+    fn rustv_git_buf_set(out:*mut StringBuf, data:*const u8, n:usize) -> c_int;
+    fn rustv_git_buf_tostr(out:*mut StringBuf, input:*mut StringBuf) -> c_int;
+    fn rustv_git_buf_fromstr(out:*mut StringBuf, input:*mut StringBuf) -> c_int;
+    fn rustv_git_buf_is_binary(out:*const StringBuf) -> c_int;
+    fn rustv_git_buf_contains_nul(out:*const StringBuf) -> c_int;
+    fn rustv_git_strarray_copy(out:*mut StringArray, src:*const StringArray) -> c_int;
+    fn rustv_git_strarray_dispose(out:*mut StringArray);
+    fn rustv_git_strlist_contains_key(entries:*mut *mut c_char, count:usize, key:*const u8, delimiter:c_char) -> bool;
+    fn rustv_git_strlist_copy_with_null(out:*mut *mut *mut c_char, entries:*mut *mut c_char, count:usize) -> c_int;
+    fn rustv_git_strlist_free_with_null(entries:*mut *mut c_char);
+}
+unsafe fn check_buffers() {
+    let mut out:StringBuf=std::mem::zeroed();
+    let mut temp:StringBuf=std::mem::zeroed();
+    assert_eq!(rustv_git_buf_set(&mut out,b"x\0y".as_ptr(),3),0);
+    assert_eq!(rustv_git_buf_contains_nul(&out),1);
+    assert_eq!(rustv_git_buf_is_binary(&out),1);
+    let original=out.data;
+    assert_eq!(rustv_git_buf_tostr(&mut temp,&mut out),0);
+    assert_eq!(out.capacity,0);
+    assert_eq!((temp.data,temp.size,*temp.data),(original,0,0));
+    assert_eq!(rustv_git_buf_set(&mut temp,b"letters".as_ptr(),7),0);
+    assert_eq!(rustv_git_buf_fromstr(&mut out,&mut temp),0);
+    assert_eq!(rustv_git_buf_is_binary(&out),0);
+    assert_eq!(rustv_git_buf_set(&mut out,out.data.add(2),5),0);
+    assert_eq!(std::slice::from_raw_parts(out.data,6),b"tters\0");
+    rustv_git_buf_dispose(&mut out);
+    rustv_git_buf_dispose(&mut temp);
+    let mut items=[b"abc\0".as_ptr().cast_mut().cast(),null_mut(),b"file\0".as_ptr().cast_mut().cast()];
+    let input=StringArray { values:items.as_mut_ptr(),count:3 };
+    let mut copy:StringArray=std::mem::zeroed();
+    assert_eq!(rustv_git_strarray_copy(&mut copy,&input),0);
+    assert_eq!(copy.count,2);
+    assert_ne!(*copy.values,items[0]);
+    assert!(rustv_git_strlist_contains_key(copy.values,copy.count,b"file=1\0".as_ptr(),61));
+    let mut more=null_mut();
+    assert_eq!(rustv_git_strlist_copy_with_null(&mut more,copy.values,copy.count),0);
+    rustv_git_strarray_dispose(&mut copy);
+    assert_eq!((copy.values,copy.count),(null_mut(),0));
+    assert!((*more.add(2)).is_null());
+    assert_eq!(CStr::from_ptr(*more.add(1)).to_bytes(),b"file");
+    rustv_git_strlist_free_with_null(more);
 }
 
 unsafe fn check_objects() {
@@ -405,7 +452,7 @@ unsafe fn check_lines() {
         assert_eq!(std::slice::from_raw_parts(out.data,out.size),expected);
         assert_eq!(*out.data.add(out.size),0);
     }
-    git_buf_dispose(&mut out);
+    rustv_git_buf_dispose(&mut out);
 }
 
 unsafe fn check_vectors() {
@@ -603,6 +650,7 @@ fn main() {
         check_vectors();
         check_lines();
         check_objects();
+        check_buffers();
         check_zstream();
         check_delta();
         check_similarity(&args[1]);
@@ -704,4 +752,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

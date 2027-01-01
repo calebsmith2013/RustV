@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_buffers.rv` checks storage sizes, prefix matching and
+copy rollback. Public arrays skip null slots. Counted lists require a
+string at each index. Reuse the shared sentinel for an empty `git_buf`
+and preserve an allocated buffer on failed growth. Run `stdlib.git_build`
+and `python3 tests/library/git_http.py` to check RustV and the linked
+ownership transfers together.
+
 `core/git/git_oid.rv` implements object names for the bundled client's
 20-byte layout. An odd string prefix implicitly ends in a zero low
 nibble. Binary prefix comparison ignores that nibble. Shortening takes

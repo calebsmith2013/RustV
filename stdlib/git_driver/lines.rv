@@ -22,9 +22,9 @@ unsafe extern "C" {
     // Record the parser error on the calling thread.
     fn git_error_set_str(c_int class, *const c_char message) -> c_int;
     // Borrow a public git_buf's allocation and transfer it back on success.
-    fn git_buf_tostr(*mut Output out, *mut Output buffer) -> c_int;
+    fn rustv_git_buf_tostr(*mut Output out, *mut Output buffer) -> c_int;
     // Return the allocation to the caller's public buffer.
-    fn git_buf_fromstr(*mut Output buffer, *mut Output out) -> c_int;
+    fn rustv_git_buf_fromstr(*mut Output buffer, *mut Output out) -> c_int;
     // Append a counted segment of the current line.
     fn git_str_put(*mut Output out, *const u8 data, usize size) -> c_int;
     // Append one delimiter, growing the buffer as needed.
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn rustv_git_parse_peek(*mut u8 out, *const Cursor ctx, c_
 pub unsafe extern "C" fn rustv_git_message_prettify(*mut Output buffer, *const c_char message, c_int strip, c_char comment) -> c_int {
     if buffer.is_null() || message.is_null() { return -1; }
     let mut out=unsafe { std::mem::zeroed::<Output>() };
-    let mut status=unsafe { git_buf_tostr(&mut out,buffer) };
+    let mut status=unsafe { rustv_git_buf_tostr(&mut out,buffer) };
     if status==0 {
         let data=unsafe { CStr::from_ptr(message) }.to_bytes();
         let written=primitives::rv__git_message_lines(data.len() as u64,strip!=0,comment as u8 as u64,
@@ -177,7 +177,7 @@ pub unsafe extern "C" fn rustv_git_message_prettify(*mut Output buffer, *const c
                 git_str_put(&mut out,data.as_ptr().add(at as usize),n as usize)==0 &&
                 git_str_putc(&mut out,10)==0
             });
-        status=if written { unsafe { git_buf_fromstr(buffer,&mut out) } } else { -1 };
+        status=if written { unsafe { rustv_git_buf_fromstr(buffer,&mut out) } } else { -1 };
     }
     unsafe { git_str_dispose(&mut out); }
     status

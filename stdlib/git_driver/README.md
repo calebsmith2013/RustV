@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Public buffers and string lists](../../core/git/git_buffers.rv) share
+the identity filter's binary detection. The [adapter](buffers.rv) returns
+storage through the same allocator that supplied it. A failed string
+copy releases each completed entry before returning the error.
+
 [Object names](../../core/git/git_oid.rv) have twenty bytes in the
 bundled client. A parsed prefix clears its remaining digits. The
 shortener packs full names into a bounded trie and owns the stored bytes.

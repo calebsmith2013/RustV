@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,8 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_buf_tostr=rustv_git_buf_tostr","git_buf_set=rustv_git_buf_set",
+                     "git_strarray_copy=rustv_git_strarray_copy","git_strlist_contains_key=rustv_git_strlist_contains_key",
                      "git_oid__fromstrn=rustv_git_oid__fromstrn","git_oid_fmt=rustv_git_oid_fmt",
                      "git_oid_ncmp=rustv_git_oid_ncmp","git_oid_shorten_add=rustv_git_oid_shorten_add",
                      "git_oid__empty_tree_sha1=rustv_git_oid__empty_tree_sha1",
@@ -652,6 +654,62 @@ fn test_git_build_abbreviations() -> result<unit> {
         trie=_git_short_insert(trie.minimum,trie.cells,a);
         test.equal(trie.minimum,41);
         test.equal(_git_short_insert(trie.minimum,trie.cells,b).minimum,41);
+        ok(())
+    })
+}
+
+fn test_git_build_buffers() -> result<unit> {
+    test.equal(_git_buffer_slots(~0,true,1,~0),none::<int>());
+    test.equal(_git_buffer_slots(~0,false,1,~0),some(~0));
+    test.equal(_git_buffer_slots(0,false,0,~0),none::<int>());
+    trials(|n| {
+        let count = n%73;
+        let width = 1+(n/100)%16;
+        let limit = count*width+width-1;
+        test.equal(_git_buffer_slots(count,false,width,limit),some(count));
+        test.equal(_git_buffer_slots(count,true,width,limit),none::<int>());
+        test.equal(_git_buffer_slots(count,true,width,limit+1),some(count+1));
+        test.equal(_git_buffer_growth(count,count,false),_GitBufferGrowth::Keep);
+        test.equal(_git_buffer_growth(count,count+1,true),_GitBufferGrowth::Allocate);
+        test.equal(_git_buffer_growth(count,count+1,false),_GitBufferGrowth::Resize);
+        let at = (n/37)%(count+1);
+        let read = |i| if i==at { 0 } else { 42 };
+        test.equal(_git_buffer_nul(count,read),at<count);
+        test.equal(_git_ident_binary(_git_ident_feed(_git_ident_start(),count,count,read)),at<count);
+        ok(())
+    })
+}
+
+fn test_git_build_string_lists() -> result<unit> {
+    trials(|n| {
+        let count = n%87;
+        let stop = (n/100)%(count+1);
+        let sparse = n%2==0;
+        let present = |i| !sparse || i%3!=0;
+        let expected = [for i in 0..count if present(i) { i }];
+        let mut copied = list<int>();
+        let mut freed = list<int>();
+        let actual = _git_copy_strings(count,sparse,present,|i,j| {
+            test.equal(j,list_len(copied));
+            if j==stop { return false; }
+            push(copied,i);
+            true
+        },|j| { push(freed,j); });
+        if stop<list_len(expected) {
+            test.equal(actual,none::<int>());
+            test.equal(freed,[for i in 0..stop { i }]);
+            test.equal(copied,[for i in 0..stop { expected[i] }]);
+        } else {
+            test.equal(actual,some(list_len(expected)));
+            test.equal(copied,expected);
+            test.equal(list_len(freed),0);
+        }
+        let value = [120,121,122,0];
+        let read = |i,j| if i==0 { value[j] } else { 0 };
+        test.equal(_git_has_prefix(count,~0,|j| value[j],read),count>0);
+        test.equal(_git_has_key(count,122,|j| value[j],read),count>0);
+        test.expect(!_git_has_key(count,0,|j| value[j],read),"missing delimiter");
+        test.expect(!_git_has_key(count,100,|j| value[j],read),"absent key");
         ok(())
     })
 }

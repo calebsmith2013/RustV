@@ -39,7 +39,7 @@ mod buffers {
 
     // The client may replace the allocation whenever the buffer grows.
     #[repr(C)]
-    pub struct Output { *mut u8 data, usize capacity, usize size }
+    pub struct Output { pub *mut u8 data, pub usize capacity, pub usize size }
 
     unsafe extern "C" {
         // Reserve room relative to the current output length.
@@ -538,6 +538,10 @@ mod paths {
         fn git__reallocarray(*mut c_void old, usize count, usize width) -> *mut c_void;
         // Record the configured allocator's out-of-memory error.
         fn git_error_set_oom();
+    }
+
+    mod storage {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_buffers.rs"));
     }
 
     mod oid {

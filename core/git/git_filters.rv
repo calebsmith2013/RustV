@@ -46,12 +46,18 @@ fn _git_ident_feed(_GitIdent prior, int size, int count, fn(int) -> int read) ->
     _GitIdent(pos,state,start,end,printable,controls,prefix,suffix,binary)
 }
 
+// Ignore a UTF-8 marker before counting printable bytes. A UTF-16 or
+// UTF-32 marker, or any embedded NUL, already ended the scan.
+fn _git_ident_binary(_GitIdent scan) -> bool {
+    if scan.binary { return true; }
+    let printable = if scan.prefix==0xefbbbf { scan.printable-3 } else { scan.printable };
+    scan.controls>printable/128
+}
+
 // Return the interior byte range and the size after cleaning. A clean
 // working tree scan can skip rewriting an already contracted marker.
 fn _git_ident_edit(_GitIdent scan, int size, bool expand) -> (int,int,int) {
-    if scan.binary || scan.pos!=size { return (0,0,size); }
-    let printable = if scan.prefix==0xefbbbf { scan.printable-3 } else { scan.printable };
-    if scan.controls>printable/128 { return (0,0,size); }
+    if scan.pos!=size || _git_ident_binary(scan) { return (0,0,size); }
     if scan.state==4 && (expand || scan.end>scan.start) {
         return (scan.start-2,scan.end,size-(scan.end-scan.start));
     }
