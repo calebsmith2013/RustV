@@ -32,6 +32,12 @@ include!("../../bootstrap/slices.rs");
 include!("../../bootstrap/sorting.rs");
 include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_texture_adapter.rs"));
 
+// The shared JSON scanner imports the synchronous value types and
+// byte operations from the same generated module on every target.
+mod native_core {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/native_core.rs"));
+}
+
 include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 #[forbid(unsafe_code)]
 pub mod bytes {

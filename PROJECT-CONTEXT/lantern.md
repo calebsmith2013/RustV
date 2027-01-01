@@ -201,7 +201,12 @@ Keep the three RustV sources in the Linux kit and in [the embedded example](../d
 Both engine profiles include the bounded RustV JSON codec. `make check-lantern` builds `tests/programs/lantern/checkpoint.rv` with the installed engine and tests a reopen, integer precision and rejected saves. `FileStorage` assumes a trusted directory. The engine's separate `--emscripten --player` build needs an Emscripten SDK and the wasm RustV-SDL archive. It provides the localStorage callback as an addressable data segment. A custom WebAssembly section with the same name cannot supply the pointer used at runtime.
 
 The direct `web/sdk_build.rv` targets use the RustV comparison loop
-compiled into the runtime. Keep the console kit at one library and the
+compiled into the runtime. Both compiled workers include `native_core.rs`
+in `web/runtime/lib.rv` because `json_scan.rs` imports its runtime.
+The playground has a separate `playground_json.rs`. Building the playground
+alone cannot check the console. Run `python3 tests/stages/module_targets.py`
+and `python3 tools/build_console_component.py build/kit HOST` after the
+portable SDK build. Keep the console kit at one library and the
 game kit at three. `tools/build_web_frontend.py` checks the root dependency
 lists before and after building. `tools/docs_licenses.py` uses the direct
 game flag to retain the RustV-SDL declaration notice. Keep Cargo metadata

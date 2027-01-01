@@ -82,7 +82,8 @@ fn main() -> io::Result<()> {
     let backend = Path::new(&args[0]);
     let sysroot = Path::new(&args[1]).canonicalize()?;
     let generated = Path::new(&args[2]).canonicalize()?;
-    if (!editor && (!generated.join("binary.rs").is_file() || !generated.join("shared_modules.rs").is_file())) ||
+    if (!editor && (!generated.join("binary.rs").is_file() || !generated.join("shared_modules.rs").is_file() ||
+                    !generated.join("native_core.rs").is_file() || !generated.join("json_scan.rs").is_file())) ||
         (editor && (!generated.join("playground/wasm.rs").is_file() || !generated.join("scanner.rs").is_file())) ||
         !sysroot.join("lib/rustlib/wasm32-unknown-unknown/lib").is_dir() {
         return err(io::Error::other("missing worker sources or WebAssembly target"));
