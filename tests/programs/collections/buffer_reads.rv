@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text as strings;
 use std bytes as data;
+use std encoding as codec;
 
 struct Row(text label, int amount);
 struct Table(list<Row> entries);
@@ -69,7 +70,25 @@ fn measure_temporary() -> int {
     width + called*100
 }
 
+fn text_storage(Row row, list<text> names) -> result<unit> {
+    let field = codec.bytes(row.label);
+    let indexed = codec.bytes(names[0]);
+    let empty = codec.bytes("");
+    let mut calls = 0;
+    let mut raw = codec.bytes(prefix(|| { calls+=1; "🦀\0" }));
+    if field!=hex"e99baa" || indexed!=hex"61c3a9" || empty!=b"" ||
+        calls!=1 || raw!=hex"f09fa68000" { return err("UTF-8 copy"); }
+    raw[0]=0;
+    let mut copy = field;
+    copy[0]=1;
+    if row.label!="雪" || names[0]!="aé" || field!=hex"e99baa" || raw[0]!=0 {
+        return err("byte ownership");
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
+    text_storage(Row("雪",3),["aé"])?;
     if measure_temporary() != 107 { return err("temporary text length"); }
     if literal_cases(Row("ice", 3)) != 1 || edit_body("old") != "updated" ||
         edit_guard("old") != "new" { return err("text matches"); }

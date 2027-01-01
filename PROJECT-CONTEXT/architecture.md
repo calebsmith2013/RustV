@@ -458,7 +458,13 @@ Cloning a JSON value shares the list and map allocations. `read_json` in
 For `list_len` and option or result tests, use only a single resolved
 binding or field path. A local vector and an SDK list need different
 length calls. Keep subscripts and computed arguments on the usual path.
-Mirror these rules in `bootstrap/reads.rs`. For `error.here` and
+Mirror these rules in `bootstrap/reads.rs`. A checked, resolved
+`encoding.bytes` call can copy UTF-8 straight into shared byte storage.
+`read_value` borrows a literal or a stable place and evaluates a computed
+argument once. Preserve the fallback for first-class functions. Run
+`python3 tests/stages/buffer_reads.py` for all three stages and both
+async and synchronous output.
+For `error.here` and
 `error.trace`, register the position of the call or callback reference
 before `compiler/source_sites.rv` emits its body. A callback retains
 that slot on every invocation. Check `python3 tools/contracts.py

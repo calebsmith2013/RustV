@@ -214,6 +214,31 @@ fn test_compiler_list_transfer_bounds() -> result<unit> {
     })
 }
 
+fn test_compiler_utf8_storage() -> result<unit> {
+    let target = "rustv_modules::encoding::rv_bytes";
+    let labels = binding_tokens(["s",".","label",","]);
+    let op = read_operation(target,1);
+    test.equal(read_value(op,target,labels,"unused"),
+        some("std::sync::Arc::<[u8]>::from(str::as_bytes(String::as_str(&p_s.p_label)))"));
+    test.equal(read_value(op,target,binding_tokens(["\"雪\""]),"unused"),
+        some("std::sync::Arc::<[u8]>::from(str::as_bytes(\"雪\"))"));
+    test.equal(read_value(op,target,binding_tokens(["s","[","0","]"]),"unused"),
+        some("std::sync::Arc::<[u8]>::from(str::as_bytes(String::as_str(RvList::element_ref(&p_s,0u64))))"));
+    trials(|n| {
+        let expr = "transform_"+int_text(n)+"()";
+        let temp = binding_tokens(["s","(","i",")"]);
+        test.equal(read_value(op,target,temp,expr),
+            some("std::sync::Arc::<[u8]>::from(String::as_bytes(&("+expr+")))"));
+        test.equal(read_value(op,target,temp,""),none::<text>());
+        for count in [0,2+n%100,MAX_INT] {
+            test.equal(read_value(read_operation(target,count),target,labels,expr),none::<text>());
+        }
+        let local = "rv_bytes"+int_text(n);
+        test.equal(read_value(read_operation(local,1),local,labels,expr),none::<text>());
+        ok(())
+    })
+}
+
 fn test_compiler_read_targets() -> result<unit> {
     let ReadOp::Text = read_operation("rv_text_contains", 2) else {
         return err("text predicate");

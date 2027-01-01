@@ -8,6 +8,7 @@ fn read_operation(text target, int count) -> ReadOp {
         return match target {
             "rv_int_text" | "rv_i64_text" { ReadOp::Numeric }
             "rv_parse_int" | "rv_parse_i64" { ReadOp::Parse }
+            "rustv_modules::encoding::rv_bytes" |
             "rustv_modules::text::rv_byte_len" | "rustv_modules::text::rv_char_count" |
             "rustv_modules::text::rv_ascii_digits" | "rustv_modules::text::rv_ascii_hex" { ReadOp::Text }
             "rustv_modules::bytes::rv_len" { ReadOp::Bytes }
@@ -199,6 +200,16 @@ fn read_value(ReadOp op, text target, list<ReadToken> tokens, text argument) -> 
         }
         ReadOp::Join { read_join(tokens) }
         ReadOp::Text {
+            // Text already contains UTF-8. Borrow a stable place or a
+            // single evaluated temporary and copy directly to byte storage.
+            if target == "rustv_modules::encoding::rv_bytes" {
+                let stop = read_end(tokens,0,end);
+                if let some(input) = read_text(tokens,0,stop) {
+                    return some("std::sync::Arc::<[u8]>::from(str::as_bytes("+input+"))");
+                }
+                if argument=="" { return none(); }
+                return some("std::sync::Arc::<[u8]>::from(String::as_bytes(&("+argument+")))");
+            }
             if let some(read) = read_buffer(false, target, tokens) { return some(read); }
             // The argument has already been checked. Keep its evaluation
             // and any side effects exactly once for a temporary String.

@@ -578,6 +578,7 @@ Limits	compiler.reads	test_compiler_joins_and_comparisons	compiler.read_join com
 Limits	compiler.reads	test_compiler_value_transfers	compiler.local_list compiler.return_end compiler.final_input compiler.rebind_argument	Bound the end of a list or call after truncation and move a value only for a complete assignment
 Input	compiler.reads	test_compiler_transfer_limits	compiler.final_input compiler.rebind_argument	Reject incomplete reassignments and possible captures on either side of a proposed move
 Limits	compiler.reads	test_compiler_list_transfer_bounds	compiler.local_list	Check the last permitted local list transfer and the first size that must keep the original value
+Integrity	compiler.reads	test_compiler_utf8_storage	compiler.read_operation compiler.read_value	Copy UTF-8 once from literals, indexed fields and evaluated temporaries after resolving a single standard argument
 Input	compiler.reads	test_compiler_read_targets	compiler.read_buffer compiler.read_comparator compiler.read_json compiler.read_left_edge compiler.read_list compiler.read_literal compiler.read_right_edge compiler.read_text_loop	Reject unknown operations and incomplete indexes and distinguish comparison boundaries from lookalike identifiers
 Limits	compiler.control	test_compiler_call_bodies	compiler.call_body	Accept a body through the 128-token limit and return no plan for a longer body
 Limits	compiler.control	test_compiler_call_graphs	compiler.dependent_bodies compiler.direct_calls	Propagate caller dependencies through chains and cycles and limit expansion of repeated calls

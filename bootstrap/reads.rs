@@ -242,6 +242,18 @@ impl Reads<'_> {
                 return Some(format!("RvRead::{target}({text})"));
             }
             ("rv_text_join", 2) => return self.text_join(words),
+            ("rustv_modules::encoding::rv_bytes", 1) => {
+                let source = match words {
+                    [body @ .., comma] if comma == "," => body,
+                    _ => words,
+                };
+                if let Some(input) = self.text_piece(source) {
+                    return Some(format!("std::sync::Arc::<[u8]>::from(str::as_bytes({input}))"));
+                }
+                return (!args[0].is_empty()).then(|| {
+                    format!("std::sync::Arc::<[u8]>::from(String::as_bytes(&({})))",args[0])
+                });
+            }
             ("rustv_modules::text::rv_byte_len", 1) => {
                 return self.buffer_read(target, words)
                     .or_else(|| (!args[0].is_empty()).then(|| format!("(String::len(&({})) as u64)", args[0])));
