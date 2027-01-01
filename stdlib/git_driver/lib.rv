@@ -8,7 +8,7 @@ mod engine {
 }
 pub use engine::*;
 
-// Export only the three archive entry points consumed by zlib.h.
+// The private HTTP and zlib headers use just these archive entry points.
 mod stream {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/git_stream.rs"));
 }

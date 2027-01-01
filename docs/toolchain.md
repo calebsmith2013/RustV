@@ -872,11 +872,11 @@ Repeated builds can [reuse Cargo’s per-file checksums](../stdlib/vendor/README
 
 On Debian x86-64 with Bubblewrap, run `python3 tools/check_offline_build.py build/offline-check` to reproduce a clean build from HEAD. The test creates a new source tree, hides the user's home directory and disables the network. After packaging, it builds and executes SDK clients with an empty executable search path. Add `--docs` after preparing the WebAssembly target, or `--lantern-dir stdlib/lantern` to include the optional engine build after initializing both [game submodules](lantern.md#build-the-development-sdk). Use `--sdl-dir` to supply the matching SDL checkout elsewhere.
 
-The full SDK checks the pinned libgit2 and libssh2 source archives and applies RustV's two patches to a private copy of libgit2. RustV selects the target sources and flags, invokes the C compiler and embeds the archive in `rustv_git`. Git object streams, pack checksums and SSH compression use [RustV](../stdlib/git_driver/README.md). The SDK includes the original sources, private header, patches, licenses and checksums in `sources/git-engine/`. Checkout operations can use Git-style modes so the kernel applies the user's umask and default ACLs. Applications use the precompiled library.
+The full SDK checks the pinned libgit2 and libssh2 source archives and applies RustV's three patches to a private copy of libgit2. RustV selects the target sources and flags, invokes the C compiler and embeds the archive in `rustv_git`. Git object streams, pack checksums, HTTP response framing and SSH compression use [RustV](../stdlib/git_driver/README.md). The SDK includes the original sources, private headers, patches, licenses and checksums in `sources/git-engine/`. Checkout operations can use Git-style modes so the kernel applies the user's umask and default ACLs. Applications use the precompiled library.
 
 For custom Unix builds, set `OPENSSL_DIR` or supply `OPENSSL_INCLUDE_DIR` and `OPENSSL_LIB_DIR` separately. The builder also checks the target-qualified names and native pkg-config paths. The macOS builder looks for Homebrew OpenSSL 3. Windows uses platform cryptography and WinHTTP. Programs using `std git` need no changes. Native code using a private `libgit2_sys` dependency must supply its own crate and engine.
 
-[Checkout patch](../tools/patches/libgit2-worktree-mode.patch) · [SSH trust-file patch](../tools/patches/libgit2-known-hosts.patch)
+[Checkout patch](../tools/patches/libgit2-worktree-mode.patch) · [SSH trust-file patch](../tools/patches/libgit2-known-hosts.patch) · [Git HTTP patch](../tools/patches/libgit2-rustv-http.patch)
 
 ### Build the native TLS provider
 

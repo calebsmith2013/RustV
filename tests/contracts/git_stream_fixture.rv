@@ -37,3 +37,30 @@ pub fn packet(&[u8] data) -> result<(), text> {
     }
     ok(())
 }
+
+// Keep the exact C-facing arguments, offsets and final empty read under
+// the same measured fixture as the checksum and compression calls.
+pub fn response() -> result<(), text> {
+    use git_stream::rustv_git_http;
+    let mut state = [0u8; 8224];
+    let wire = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOKtail";
+    unsafe {
+        let p = wire.as_ptr();
+        let buf = state.as_mut_ptr();
+        let cap = state.len();
+        let line = rustv_git_http(p,wire.len(),buf,cap,0);
+        if line.p_event != 1 || line.p_name != 14 || line.p_size != 1 ||
+           state[line.p_start as usize] != b'2' { return err("Git header".into()); }
+        let at = line.p_used as usize;
+        let head = rustv_git_http(p.add(at),wire.len()-at,buf,cap,0);
+        if head.p_event != 2 || head.p_status != 200 || head.p_keep != 1 ||
+           head.p_used != 2 { return err("Git pause".into()); }
+        let at = at + 2;
+        let body = rustv_git_http(p.add(at),wire.len()-at,buf,cap,0);
+        if body.p_event != 3 || body.p_used != 2 || body.p_start != 0 ||
+           body.p_size != 2 { return err("Git body".into()); }
+        let end = rustv_git_http(std::ptr::null(),0,buf,cap,1);
+        if end.p_event != 4 || end.p_used != 0 { return err("Git completion".into()); }
+    }
+    ok(())
+}

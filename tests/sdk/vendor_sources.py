@@ -64,9 +64,12 @@ with tempfile.TemporaryDirectory() as td:
     assert set(prepare_libgit2.SOURCES) == {"libgit2.tar.xz", "libssh2.tar.xz"}
     assert not (git / "zlib").exists()
     assert (build / "git_zlib.h").read_bytes() == (ROOT / "stdlib/git_driver/zlib.h").read_bytes()
+    assert (build / "rustv_git_http.h").read_bytes() == (ROOT / "stdlib/git_driver/rustv_git_http.h").read_bytes()
+    assert b"#include <rustv_git_http.h>" in (git / "libgit2/src/libgit2/transports/httpclient.c").read_bytes()
     assert not list(git.rglob("*.rs"))
     assert {p.name for p in bundled} == {*prepare_libgit2.SOURCES, *prepare_libgit2.PATCHES,
-                                         "NOTICE.txt", "libgit2-COPYING", "libssh2-COPYING", "zlib.h", "SHA256SUMS"}
+                                         "NOTICE.txt", "libgit2-COPYING", "libssh2-COPYING", "zlib.h",
+                                         "rustv_git_http.h", "SHA256SUMS"}
     for line in (build / "sources/git-engine/SHA256SUMS").read_text().splitlines():
         expected, name = line.split("  ")
         assert vendor_sdk.sha256(build / "sources/git-engine" / name) == expected

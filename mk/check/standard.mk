@@ -311,6 +311,7 @@ endif
 	python3 tests/library/http_server.py
 	python3 tests/stages/http_client.py
 	python3 tests/library/git_updates.py
+	python3 tests/library/git_http.py
 	python3 tests/library/streams.py
 	python3 tests/library/file_streams.py
 	python3 tests/stages/io_scopes.py

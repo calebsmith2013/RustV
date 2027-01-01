@@ -15,8 +15,8 @@ SOURCES = {
     "libgit2.tar.xz": (1360908, "65476f4a622dbd5392792fc74d50eb1f6379801c31113c0a5c73d038bcf7d44b"),
     "libssh2.tar.xz": (377348, "ddf4f925110a37300950b16d21b0a480e2ddfbeadeb61055df0fc8a8293ad208"),
 }
-PATCHES = ("libgit2-worktree-mode.patch", "libgit2-known-hosts.patch")
-TREE = "5c32281f7a5851c96c9234046a1e33f8b3a09b2c887e4e3dd5b3a702f3bc7c9d"
+PATCHES = ("libgit2-worktree-mode.patch", "libgit2-known-hosts.patch", "libgit2-rustv-http.patch")
+TREE = "765cc2c9439ff65867b8e86020c64d829c19ccb772d57f3d84673ca0d27c3754"
 
 
 def digest(path):
@@ -43,7 +43,7 @@ def fingerprint(tree, label="Git engine"):
 
 def inputs(root):
     """Include both original sources and exact patches in the frozen build."""
-    for name in (*SOURCES, "NOTICE.txt", "zlib.h"):
+    for name in (*SOURCES, "NOTICE.txt", "zlib.h", "rustv_git_http.h"):
         yield root / "stdlib/git_driver" / name
     for name in PATCHES:
         yield root / "tools/patches" / name
@@ -107,6 +107,7 @@ def prepare(root, build, *, bundle=True):
         raise ValueError("modified Git engine build inputs")
     install(build / "git_engine.id", (key + "\n").encode("ascii"))
     install(build / "git_zlib.h", files["zlib.h"])
+    install(build / "rustv_git_http.h", files["rustv_git_http.h"])
     if not bundle:
         return stage, []
     destination = build / "sources/git-engine"

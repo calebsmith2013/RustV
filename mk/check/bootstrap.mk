@@ -35,7 +35,7 @@ build/test-snappy: build/snappy_tests.rs build/snappy.rs build/snap.rs build/sna
 	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O -C overflow-checks=yes --test $<)
 
 .PHONY: check-codecs
-check-codecs: build/test-snappy build/git_zlib.rs build/zstandard.rs build/block_io.rs $(CODEC_ADAPTERS)
+check-codecs: build/test-snappy build/git_zlib.rs build/git_http.rs build/zstandard.rs build/block_io.rs $(CODEC_ADAPTERS)
 	build/test-snappy
 	python3 tests/library/zstandard.py
 	python3 tests/library/git_zlib.py

@@ -114,6 +114,7 @@ fn main() -> io::Result<()> {
     fs::write(tools.out.join("git2_features.h"),header)?;
     // This header takes precedence over any zlib on the build host.
     fs::write(tools.out.join("zlib.h"),include_bytes!(concat!(std::env!("RUSTV_CORE_DIR"),"/git_zlib.h")))?;
+    fs::write(tools.out.join("rustv_git_http.h"),include_bytes!(concat!(std::env!("RUSTV_CORE_DIR"),"/rustv_git_http.h")))?;
     let mut files = Vec::new();
     let mut batches = Vec::new();
     for group in ["git","ssh"] {

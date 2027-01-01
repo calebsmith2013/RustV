@@ -1,0 +1,10 @@
+--- a/libgit2/src/libgit2/transports/httpclient.c
++++ b/libgit2/src/libgit2/transports/httpclient.c
+@@ -21,6 +21,6 @@
+ #include "streams/socket.h"
+ #include "streams/tls.h"
+ #include "auth.h"
+-#include "httpparser.h"
++#include <rustv_git_http.h>
+
+ static git_http_auth_scheme auth_schemes[] = {

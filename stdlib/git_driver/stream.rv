@@ -31,3 +31,17 @@ pub unsafe extern "C" fn rustv_git_zstep(u32 mode, *mut u8 storage, *const u8 in
     if mode == 0 { rustv::rv_zlib_read(src, dst, state) }
     else { rustv::rv_zlib_write(src, dst, state, (mode - 1) as int, flush as int) }
 }
+
+mod response {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/git_http.rs"));
+}
+
+// The Git client owns both buffers. Return offsets for a callback only
+// after the temporary borrows of the input and line storage expire.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_http(*const u8 input, usize size, *mut u8 storage,
+                                      usize cap, u32 eof) -> response::rustv::rv_GitHttpStep {
+    let src = if size == 0 { &[] } else { unsafe { std::slice::from_raw_parts(input, size) } };
+    let state = unsafe { std::slice::from_raw_parts_mut(storage, cap) };
+    response::rustv::rv_git_http_step(src, state, eof != 0)
+}

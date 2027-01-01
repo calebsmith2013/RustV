@@ -166,7 +166,7 @@ The kernel harness attributes both the native image helpers and the
 direct DEFLATE calls to the same source bodies.
 
 `tools/prepare_libgit2.py` stages the two upstream trees and the
-private header separately. `tools/git_build.rv` puts the header ahead
+private headers separately. `tools/git_build.rv` puts the headers ahead
 of system includes. Keep `stdlib/git_driver/zlib.h` limited to calls in
 those pins. Neither the system library nor a bundled upstream zlib is
 linked by this provider. `stdlib/git_driver/stream.rv` borrows buffers
@@ -183,6 +183,11 @@ and 32 KiB head and trailer limits follow `core/http_stream/http_stream.rv`.
 The pinned client accepts a single Content-Length or chunked transfer
 coding and reads only explicitly framed bodies. Close-delimited replies
 disable reuse. Keep trailers out of the body reader's callback context.
+The [include patch](../tools/patches/libgit2-rustv-http.patch) selects
+`stdlib/git_driver/rustv_git_http.h`. Omit both `deps/llhttp` and
+`transports/httpparser.c`. The original archives remain reproducible.
+Run `python3 tests/library/git_http.py` to drive the pinned transport
+on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets. Compare [HTTP/1.1 framing](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)
 and run `python3 tools/contracts.py kernel.git_http --stage 2 --cases 256`.
 

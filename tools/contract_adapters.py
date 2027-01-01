@@ -540,7 +540,7 @@ def files(name):
     if name == CODECS:
         kernels = {f"core/compression/{stem}.rv" for group in contract_coverage.CODEC_MODULES.values()
                    for stem in group}
-        return {HOST[name], *SOURCES[name].values(), *kernels, GIT_STREAM_TEST, "core/io/io_prefix.rv", "core/io/io_send.rv"}
+        return {HOST[name], *SOURCES[name].values(), *kernels, GIT_STREAM_TEST, "core/git/git_http.rv", "core/io/io_prefix.rv", "core/io/io_send.rv"}
     if name == BLOCKING:
         return {HOST[name], *SOURCES[name].values(), "core/runtime/blocking_jobs.rv"}
     return {HOST[name], *SOURCES[name].values()} | ({STREAM, MEDIA} if name == WEB else set())
@@ -919,7 +919,7 @@ def build(work, root, driver, suite, timeout, env, measured):
         # The standalone packages cannot depend on the SDK's test sink.
         # Reuse their real core inputs and instrument only the wrappers.
         output = work / "build"
-        standalone = [*contract_coverage.CODEC_MODULES, "block_io.rs"]
+        standalone = [*contract_coverage.CODEC_MODULES, "git_http.rs", "block_io.rs"]
         contract_coverage.emit_modules(work, [output / file for file in standalone])
         child["RUSTV_CORE_DIR"] = str(output)
     if name == METRICS:
@@ -965,9 +965,9 @@ def build(work, root, driver, suite, timeout, env, measured):
     for file, source in SOURCES[name].items():
         code = lower(source)
         if name == CODECS and file == "git_stream.rs":
-            # The SDK already exports the three C symbols. Keep the fixture's
+            # The SDK already exports the four C symbols. Keep the fixture's
             # copy private so its probes cannot replace the production driver.
-            if code.count("#[no_mangle]\n") != 3:
+            if code.count("#[no_mangle]\n") != 4:
                 raise ValueError("unexpected Git stream exports")
             code = code.replace("#[no_mangle]\n", "")
         if name == PKI and measured:

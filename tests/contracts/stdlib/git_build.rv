@@ -4,21 +4,21 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"pcre2_fuzzsupport.c"];
+        let files = |dir| [file,"pcre2_fuzzsupport.c","httpparser.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
                                       ("windows","win32","win32")] {
             let sources = _git_build_sources("git",os,files);
-            test.equal(list_len(sources),14);
+            test.equal(list_len(sources),13);
             test.equal(sources[0],"libgit2/src/libgit2/"+file);
-            test.equal(sources[7],"libgit2/src/util/"+folder+"/"+file);
-            test.equal(sources[10],"libgit2/src/util/hash/collisiondetect.c");
-            test.equal(sources[13],"libgit2/src/util/hash/"+provider+".c");
+            test.equal(sources[6],"libgit2/src/util/"+folder+"/"+file);
+            test.equal(sources[9],"libgit2/src/util/hash/collisiondetect.c");
+            test.equal(sources[12],"libgit2/src/util/hash/"+provider+".c");
         }
         test.equal(_git_build_includes("ssh"),["libssh2/include","libssh2/src"]);
         test.equal(list_contains(_git_build_includes("git"),"zlib"),false);
-        test.equal(list_contains(_git_build_includes("git"),"libgit2/deps/llhttp"),true);
+        test.equal(list_contains(_git_build_includes("git"),"libgit2/deps/llhttp"),false);
         ok(())
     })
 }

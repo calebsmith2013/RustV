@@ -27,7 +27,8 @@ assert any(Path(entry).name == "librustv_git.rlib" for entry in FILES)
 assert not any(Path(entry).name.startswith(("liblibgit2_sys", "liblibssh2_sys", "liblibz_sys", "libopenssl_sys"))
                for entry in FILES)
 for file in ("libgit2.tar.xz", "libssh2.tar.xz", "zlib.h", "libgit2-worktree-mode.patch",
-             "libgit2-known-hosts.patch", "libgit2-COPYING", "libssh2-COPYING", "NOTICE.txt", "SHA256SUMS"):
+             "rustv_git_http.h", "libgit2-rustv-http.patch", "libgit2-known-hosts.patch",
+             "libgit2-COPYING", "libssh2-COPYING", "NOTICE.txt", "SHA256SUMS"):
     assert (ROOT / "build/sources/git-engine" / file).is_file(), file
 assert any(Path(entry).name == "librustls_pki_types.rlib" for entry in FILES)
 assert not any("librustls_pki_types-" in entry for entry in FILES)

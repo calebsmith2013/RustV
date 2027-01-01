@@ -745,7 +745,8 @@ def compile_sdk(sdk, stage, root=ROOT):
     key = hashlib.sha256()
     key.update(bytes.fromhex(sqlite_source.SOURCE))
     key.update(bytes.fromhex(prepare_libgit2.TREE))
-    key.update(hashlib.sha256((root / "stdlib/git_driver/zlib.h").read_bytes()).digest())
+    for header in ("zlib.h", "rustv_git_http.h"):
+        key.update(hashlib.sha256((root / "stdlib/git_driver" / header).read_bytes()).digest())
     key.update(bytes.fromhex(prepare_aws_lc.TREE))
     key.update(hashlib.sha256((root / "stdlib/aws_lc_driver/configuration.txt").read_bytes()).digest())
     for file in sorted(sdk.glob("*.rs")):

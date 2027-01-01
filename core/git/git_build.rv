@@ -3,11 +3,12 @@
 // Keep all feature selection here, including cross builds from another OS.
 
 // Select platform files explicitly. The named directories contain only
-// library sources except for the PCRE2 fuzz harness filtered below.
+// library sources except for the PCRE2 fuzz harness and the unused
+// transport parser wrapper. The client calls the RustV decoder directly.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
-     "libgit2/src/libgit2/streams","libgit2/deps/llhttp","libgit2/deps/xdiff",
+     "libgit2/src/libgit2/streams","libgit2/deps/xdiff",
      "libgit2/deps/pcre2",if windows { "libgit2/src/util/win32" } else { "libgit2/src/util/unix" }]
 }
 
@@ -17,7 +18,9 @@ fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> 
     let mut selected = list<text>();
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
-            if file!="pcre2_fuzzsupport.c" { push(selected,directory+"/"+file); }
+            if file!="pcre2_fuzzsupport.c" && file!="httpparser.c" {
+                push(selected,directory+"/"+file);
+            }
         }
     }
     if group=="git" {
@@ -38,7 +41,7 @@ fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> 
 fn _git_build_includes(text group) -> list<text> {
     if group=="ssh" { return ["libssh2/include","libssh2/src"]; }
     ["libgit2/include","libgit2/src/libgit2","libgit2/src/util",
-     "libgit2/deps/llhttp","libgit2/deps/xdiff","libgit2/deps/pcre2","libssh2/include"]
+     "libgit2/deps/xdiff","libgit2/deps/pcre2","libssh2/include"]
 }
 
 // libgit2 tests these names in git2_features.h. Keep the standard

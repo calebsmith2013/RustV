@@ -34,6 +34,9 @@ of another. Check the lockfile and notices for the build you distribute.
   [SQLite](https://sqlite.org/), [libgit2](https://libgit2.org/) and
   [libssh2](https://libssh2.org/). The RustV stream codec uses
   [zlib](https://zlib.net/) through Python for interoperability tests.
+  The Git HTTP reader follows [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html)
+  and implements the response callbacks used by libgit2. Its archive
+  retains [llhttp](https://github.com/nodejs/llhttp) and its notices.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their
