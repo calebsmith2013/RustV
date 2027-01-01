@@ -190,6 +190,8 @@ The native compiler parses default expressions in the declaration scope. The Rus
 
 ## Methods
 
+`method_dispatch` in `compiler/dispatch.rv` checks callable fields before receiver lookup. A bound parameter overrides an inferred owner. Borrowing an argument layout defers visibility and never selects a scalar method. The parser supplies live type and bound queries and records `E0599` on a failed lookup. Run `python3 tests/stages/method_checks.py` and `python3 tools/contracts.py compiler.method_index --stage 2`.
+
 The symbol index identifies each method's enclosing type before code generation. `bootstrap/methods.rs` indexes method signatures separately from free functions. `bootstrap/implementations.rs` parses `impl` and evaluates the receiver before any named-argument temporaries. `self` is an owned RustV value and `mut self` changes the local copy. Keep generated method names, receiver types, module access checks and LSP keys in sync. Run `python3 tests/stages/methods.py` and `python3 tests/compiler/lsp.py` after rebuilding all stages.
 
 An unresolved method receiver can use a shared argument layout during parsing. `Types::finish_methods` in `bootstrap/semantic_types.rs` follows later constraints before checking visibility, bounds and the specialized signature. It projects inputs and output through a pending function type. A chain may need another pass after an earlier method supplies its result. Preserve each generic parameter's original bounds even after leaving its scope. Run `python3 tests/stages/receiver_types.py` and `python3 tests/stages/closure_types.py`.

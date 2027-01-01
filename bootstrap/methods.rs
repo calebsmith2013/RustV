@@ -36,6 +36,7 @@ pub(super) enum Lookup {
     Method,
     // Only borrow a shared argument layout. The actual receiver must
     // pass method lookup with its own visibility and trait bounds later.
+    #[cfg(not(rv_scanner))]
     Layout,
 }
 
@@ -160,7 +161,7 @@ impl Methods {
     ) -> Result<String> {
         scanner::rv_method_lookup(
             self.clone(), receiver.map(str::to_owned), name.into(), namespace.into(),
-            matches!(lookup, Lookup::Associated), matches!(lookup, Lookup::Layout),
+            matches!(lookup, Lookup::Associated), false,
             |left, right| equivalent(&left, &right),
         )
     }

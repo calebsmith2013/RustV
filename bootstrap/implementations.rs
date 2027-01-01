@@ -555,46 +555,81 @@ impl Parser {
         // concrete methods with the same name.
         let ty = self.declarations.typing.resolved(ty);
         let methods = &self.declarations.methods;
-        if self.at("(") && (self.declarations.typing.has_standard_field(ty, name)
-            || !methods.named(name) && self.declarations.has_field(name)) {
-            let field = self.declarations.typing.field(self.words.pos - 1, ty, &format!("p_{name}"));
-            self.declarations.typing.graph.remember(first, self.words.pos, field);
-            return self.invoke_value(first, &format!("({receiver}).p_{name}"), scope);
-        }
-        // Pattern bindings and callback arguments can have a precise type
-        // without a named local or a constructor in the expression.
-        let parameter = self.declarations.typing.graph.parameter_name(ty).filter(|&n| n != "Self");
-        let owner = parameter.map(str::to_owned).or_else(|| self.declarations.typing.graph.parts(ty)
-            .filter(|(name, _)| methods.declared(name))
-            .map(|(name, _)| name.to_owned()))
-            .or_else(|| methods.receiver(&self.words.all[first..before], &scope.receivers));
-        let resolved = owner.as_deref().map(|ty| self.declarations.contracts.receiver(ty, name))
-            .transpose().inspect_err(|_| self.failure_code = Some("E0599"))?;
-        if let Some(parameter) = parameter {
-            if resolved == Some(parameter) {
-                self.failure_code = Some("E0599");
-                return Err(format!("no bound on {parameter} provides method {name}"));
-            }
-        }
-        let pending = ty != 0 && !resolved.is_some_and(|name| methods.known(name));
-        let lookup = if pending { Lookup::Layout } else { Lookup::Method };
-        let target = match methods.resolve(resolved, name, &self.declarations.namespace, lookup,
-            |a, b| self.declarations.same_parameters(a, b)) {
-            Ok(key) => key,
-            Err(_) if !self.external.is_empty() && owner.is_none() => {
-                return self.call(&format!("({receiver}).{name}"), scope);
-            }
-            Err(message) => {
-                self.failure_code = Some("E0599");
-                return Err(message);
+        #[cfg(rv_scanner)]
+        let (target, pending, leaf) = {
+            use super::super::scanner::{rv_method_dispatch, rv_MethodDispatch as Dispatch, rv_MethodSite};
+            let graph = &self.declarations.typing.graph;
+            let site = rv_MethodSite {
+                p_name: name.into(), p_namespace: self.declarations.namespace.clone(),
+                p_direct: self.at("("), p_typed: ty != 0,
+                p_parameter: graph.parameter_name(ty).map(str::to_owned),
+                p_base: graph.parts(ty).map(|(base, _)| base.to_owned()),
+                p_external: !self.external.is_empty(), p_synchronous: self.synchronous,
+                p_stored: scope.stored_body,
+            };
+            let dispatch = rv_method_dispatch(
+                methods.clone(), site,
+                || self.declarations.typing.has_standard_field(ty, name),
+                || self.declarations.has_field(name),
+                || methods.receiver(&self.words.all[first..before], &scope.receivers),
+                |owner| self.declarations.contracts.receiver(&owner, name).map(str::to_owned),
+                |a, b| self.declarations.same_parameters(&a, &b),
+                |target| self.declarations.leaf_method(&target),
+            ).inspect_err(|_| self.failure_code = Some("E0599"))?;
+            match dispatch {
+                Dispatch::v_Field => {
+                    let field = self.declarations.typing.field(self.words.pos - 1, ty, &format!("p_{name}"));
+                    self.declarations.typing.graph.remember(first, self.words.pos, field);
+                    return self.invoke_value(first, &format!("({receiver}).p_{name}"), scope);
+                }
+                Dispatch::v_External => return self.call(&format!("({receiver}).{name}"), scope),
+                Dispatch::v_Call(key, pending, leaf) => (key, pending, leaf),
             }
         };
-        // Layout-only resolution can borrow another type's signature.
-        // Only a concrete, statically known receiver owns this hidden entry.
-        let leaf = !self.synchronous && !scope.stored_body && !pending && parameter.is_none()
-            && self.declarations.leaf_method(&target)
-            && self.declarations.typing.graph.parts(ty).is_some_and(|(base, _)|
-                resolved == Some(base) && super::super::methods::key(base, name) == target);
+        #[cfg(not(rv_scanner))]
+        let (target, pending, leaf) = {
+            if self.at("(") && (self.declarations.typing.has_standard_field(ty, name)
+                || !methods.named(name) && self.declarations.has_field(name)) {
+                let field = self.declarations.typing.field(self.words.pos - 1, ty, &format!("p_{name}"));
+                self.declarations.typing.graph.remember(first, self.words.pos, field);
+                return self.invoke_value(first, &format!("({receiver}).p_{name}"), scope);
+            }
+            // Pattern bindings and callback arguments can have a precise type
+            // without a named local or a constructor in the expression.
+            let parameter = self.declarations.typing.graph.parameter_name(ty).filter(|&n| n != "Self");
+            let owner = parameter.map(str::to_owned).or_else(|| self.declarations.typing.graph.parts(ty)
+                .filter(|(name, _)| methods.declared(name))
+                .map(|(name, _)| name.to_owned()))
+                .or_else(|| methods.receiver(&self.words.all[first..before], &scope.receivers));
+            let resolved = owner.as_deref().map(|ty| self.declarations.contracts.receiver(ty, name))
+                .transpose().inspect_err(|_| self.failure_code = Some("E0599"))?;
+            if let Some(parameter) = parameter {
+                if resolved == Some(parameter) {
+                    self.failure_code = Some("E0599");
+                    return Err(format!("no bound on {parameter} provides method {name}"));
+                }
+            }
+            let pending = ty != 0 && !resolved.is_some_and(|name| methods.known(name));
+            let lookup = if pending { Lookup::Layout } else { Lookup::Method };
+            let target = match methods.resolve(resolved, name, &self.declarations.namespace, lookup,
+                |a, b| self.declarations.same_parameters(a, b)) {
+                Ok(key) => key,
+                Err(_) if !self.external.is_empty() && owner.is_none() => {
+                    return self.call(&format!("({receiver}).{name}"), scope);
+                }
+                Err(message) => {
+                    self.failure_code = Some("E0599");
+                    return Err(message);
+                }
+            };
+            // Layout-only resolution can borrow another type's signature.
+            // Only a concrete, statically known receiver owns this hidden entry.
+            let leaf = !self.synchronous && !scope.stored_body && !pending && parameter.is_none()
+                && self.declarations.leaf_method(&target)
+                && self.declarations.typing.graph.parts(ty).is_some_and(|(base, _)|
+                    resolved == Some(base) && super::super::methods::key(base, name) == target);
+            (target, pending, leaf)
+        };
         let (types, slots) = self.method_arguments(&target)?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let stored = scope.stored_body && !self.synchronous;

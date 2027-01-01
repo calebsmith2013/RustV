@@ -218,3 +218,52 @@ fn method_lookup(MethodIndex index, option<text> ty, text name, text namespace,
         |a,b| equivalent(signatures[a],signatures[b]),|i| signatures[i],
         |kind| spelling_unknown(kind,name,method_spellings(index,receiver,associated)))
 }
+
+// Receiver metadata comes from the live type graph. A generic parameter
+// takes precedence over a coincidentally identical concrete method name.
+struct MethodSite(text name, text namespace, bool direct, bool typed, option<text> parameter,
+                  option<text> base, bool external, bool synchronous, bool stored);
+eq enum MethodDispatch { Field, External, Call(text,bool,bool) }
+
+// Only fall back to token-based receiver inference if the type graph has
+// no declared owner. Layout lookup borrows argument names for a deferred
+// call. It cannot establish visibility or select a hidden scalar entry.
+fn method_dispatch(MethodIndex index, MethodSite site,
+                   fn() -> bool standard, fn() -> bool field, fn() -> option<text> inferred,
+                   fn(text) -> result<text> constrain, fn(text,text) -> bool equivalent,
+                   fn(text) -> bool scalar) -> result<MethodDispatch> {
+    if site.direct && (standard() || (!map_contains(index.owners,site.name) && field())) {
+        return ok(MethodDispatch::Field);
+    }
+    let parameter=if site.parameter==some("Self") { none::<text>() } else { site.parameter };
+    let mut owner=parameter;
+    if is_none(owner) {
+        if let some(base)=site.base {
+            if map_contains(index.modules,base) { owner=some(base); }
+        }
+        if is_none(owner) { owner=inferred(); }
+    }
+    let mut resolved=none::<text>();
+    let mut pending=site.typed;
+    if let some(name)=owner {
+        let target=constrain(name)?;
+        if parameter==some(target) {
+            return err("no bound on "+target+" provides method "+site.name);
+        }
+        resolved=some(target);
+        pending=pending && !method_known(index,target);
+    }
+    let lookup=method_lookup(index,resolved,site.name,site.namespace,false,pending,equivalent);
+    let key=match lookup {
+        ok(key) { key }
+        err(problem) {
+            if site.external && is_none(owner) { return ok(MethodDispatch::External); }
+            return err(problem);
+        }
+    };
+    let mut leaf=false;
+    if !site.synchronous && !site.stored && !pending && is_none(parameter) && scalar(key) {
+        if let some(base)=site.base { leaf=resolved==some(base) && method_key(base,site.name)==key; }
+    }
+    ok(MethodDispatch::Call(key,pending,leaf))
+}

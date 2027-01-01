@@ -83,3 +83,50 @@ fn test_method_inheritance() -> result<unit> {
         ok(())
     })
 }
+
+// A deferred call may use a matching parameter layout. Only a known
+// concrete owner can use the hidden immediate entry of its own method.
+fn test_method_dispatch() -> result<unit> {
+    trials(|n| {
+        let owner="Record"+int_text(n);
+        let words=["struct",owner,";","impl",owner,"{","pub","fn","size","(","self",")","-",
+                   ">","int",";","}"];
+        let index=discover_source(method_index(),words,"home",true,false,[],|a,b,c| false,|item,step| {});
+        let key=method_key(owner,"size");
+        let mut site=MethodSite("size","home",true,true,none(),some(owner),false,false,false);
+        let check=|query: MethodSite, ordinary: bool, member: bool, hint: option<text>, bound: option<text>| {
+            method_dispatch(index,query,|| ordinary,|| member,|| hint,
+                |ty| ok(option_unwrap_or(bound,ty)),|a,b| false,|name| name==key)
+        };
+        let direct=MethodDispatch::Call(key,false,true);
+        let indirect=MethodDispatch::Call(key,false,false);
+        let pending=MethodDispatch::Call(key,true,false);
+        test.equal(check(site,false,true,some("wrong"),none()),ok(direct));
+        test.equal(check(site,true,false,none(),none()),ok(MethodDispatch::Field));
+        site.direct=false;
+        test.equal(check(site,true,true,none(),none()),ok(direct));
+        site.synchronous=true;
+        test.equal(check(site,false,false,none(),none()),ok(indirect));
+        site.synchronous=false;
+        site.stored=true;
+        test.equal(check(site,false,false,none(),none()),ok(indirect));
+        site.stored=false;
+        site.parameter=some("Self");
+        test.equal(check(site,false,false,none(),none()),ok(direct));
+        site.parameter=some("T");
+        test.equal(check(site,false,false,some(owner),none()),err("no bound on T provides method size"));
+        test.equal(check(site,false,false,none(),some(owner)),ok(indirect));
+        site.parameter=none();
+        site.base=none();
+        test.equal(check(site,false,false,none(),none()),ok(pending));
+        test.equal(check(site,false,false,some(owner),none()),ok(indirect));
+        site.direct=true;
+        site.name="invoke";
+        test.equal(check(site,false,true,none(),none()),ok(MethodDispatch::Field));
+        test.expect(is_err(check(site,false,false,none(),none())),"unknown method");
+        site.external=true;
+        test.equal(check(site,false,false,none(),none()),ok(MethodDispatch::External));
+        test.expect(is_err(check(site,false,false,some(owner),none())),"known owner with no method");
+        ok(())
+    })
+}
