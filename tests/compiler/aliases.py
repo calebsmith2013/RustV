@@ -88,6 +88,16 @@ fn paint(g.Frame frame, g.Input input) -> result<unit> { ok(()) }
         ):
             source.write_text(text)
             assert b"did you mean" not in run("emit-module", source, "-o", module, error="unknown value").stderr
+        # Consume an engine, an alias or a misplaced delimiter before
+        # reporting the conflict. EOF belongs just beyond the last token.
+        for body, position in [
+            ("use lantern engine;\nuse lantern engine;", "2:13: duplicate engine import"),
+            ("use std math as x;\nuse std text as x;", "2:17: duplicate or reserved module alias x"),
+            ("use std math as", "1:16: unexpected end of file"),
+            ("use std math\nfn f() {}", "2:1: expected ;, got fn"),
+        ]:
+            source.write_text(body)
+            run("emit-sync", source, "-o", module, error=f"aliases.rv:{position}")
         source.write_text("use lantern as g; fn f() { g.sketch(); }")
         run("emit-sync", source, "-o", module, error="lantern.sketch needs the async runtime")
 print("File-local imports, module callbacks, nested types and diagnostics matched all compiler stages")

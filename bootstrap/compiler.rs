@@ -905,65 +905,14 @@ fn compile_file(
         };
         coded_error(report, input, source, offset, parser.failure_code, message)
     };
+    #[cfg(rv_scanner)]
+    let imports_lantern = parser.file_imports(libraries).map_err(|e| parse_error(&parser, e))?;
+    #[cfg(not(rv_scanner))]
     let mut imports_lantern = false;
+    #[cfg(not(rv_scanner))]
     while parser.at("use") {
         parser.expect("use")?;
         let kind = parser.name().map_err(|e| parse_error(&parser, e))?;
-        #[cfg(rv_scanner)]
-        let imported = match scanner::rv_import_form(
-            kind.clone(), libraries.abi.is_some(), libraries.synchronous, libraries.host_declarations,
-            parser.at("math"), parser.at("engine"),
-            |group, item| libraries.target.and_then(|target| target.check(&group, &item)),
-        ).map_err(|e| parse_error(&parser, e))? {
-            Some(name) => {
-                if name == "engine" { parser.expect("engine")?; }
-                if scanner::rv_import_binding(name.clone(), parser.standard.contains(&name))
-                    .map_err(|e| parse_error(&parser, e))?
-                {
-                    parser.standard.insert(name.clone());
-                }
-                imports_lantern |= kind == "lantern";
-                name
-            }
-            None => {
-                let module = parser.name().map_err(|e| parse_error(&parser, e))?;
-                let mode = scanner::rv_ImportMode {
-                    p_synchronous: libraries.synchronous,
-                    p_frontend: libraries.frontend_only,
-                    p_sdk_only: libraries.sdk_only,
-                };
-                scanner::rv_import_module(
-                    kind.clone(), module.clone(), mode,
-                    libraries.target.and_then(|target| target.check(&kind, &module)),
-                    parser.standard.contains(&module) || parser.external.contains(&module),
-                    (kind == "sdk" && libraries.cargo_imports.contains(&module))
-                        || (kind == "rust" && libraries.packages.contains(&module)),
-                    || synchronous::supports(&module),
-                    || parser.declarations.typing.sdk_package(&module),
-                    || {
-                        if !is_standard_module(&module) {
-                            return Some(spelling::unknown("standard module", &module,
-                                STANDARD_MODULES.iter().map(|&(name, _)| name)));
-                        }
-                        parser.playground.as_ref().filter(|calls| !calls.modules.contains_key(&module))
-                            .map(|_| format!("use std {module} is unavailable in the playground"))
-                    },
-                ).map_err(|e| parse_error(&parser, e))?;
-                if kind == "std" {
-                    parser.standard.insert(module.clone());
-                } else {
-                    if kind == "sdk" {
-                        libraries.packages.insert(module.clone());
-                    } else {
-                        libraries.external = true;
-                        libraries.cargo_imports.insert(module.clone());
-                    }
-                    parser.external.insert(module.clone());
-                }
-                module
-            }
-        };
-        #[cfg(not(rv_scanner))]
         let imported = {
             if libraries.abi.is_some() && kind != "native"
                 && !(kind == "std" && parser.at("math"))

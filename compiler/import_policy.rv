@@ -74,3 +74,69 @@ fn import_module(text kind, text name, ImportMode mode, option<text> restriction
     if conflict { return err(name+" cannot use both SDK and Cargo resolution"); }
     ok(())
 }
+
+// A file can share SDK and Cargo identities with earlier files. Short
+// names, reserved names and duplicate checks are local to this file.
+// Package values distinguish SDK (true) from Cargo (false) resolution.
+struct FileImports(int next, bool lantern, set<text> standard,
+                   map<text,bool> packages, map<text,text> aliases);
+
+// Consume the leading use declarations. Errors carry the cursor just
+// after the same token as the seed, including an optional engine or as.
+// Only publish the new bindings once every declaration has a semicolon.
+fn file_imports(list<text> words, bool library, bool embedded, ImportMode mode,
+                fn(text,text) -> option<text> restriction,
+                fn(text,text) -> bool conflict, fn(text) -> bool supported,
+                fn(text) -> bool package, fn(text) -> option<text> catalog)
+        -> result<FileImports,(int,text)> {
+    let mut standard = set<text>();
+    let mut packages = map<text,bool>();
+    let mut aliases = map<text,text>();
+    let mut lantern = false;
+    let mut i = 0;
+    while type_token(words,i)=="use" {
+        let (next,kind) = pattern_identifier(words,i+1)?;
+        i = next;
+        let following = type_token(words,i);
+        let form = match import_form(kind,library,mode.synchronous,embedded,
+                                     following=="math",following=="engine",
+                                     |group,item| restriction(group,item)) {
+            ok(value) { value }
+            err(issue) { return err((i,issue)); }
+        };
+        let name = if let some(single) = form {
+            if single=="engine" { i += 1; }
+            match import_binding(single,set_contains(standard,single)) {
+                ok(add) { if add { set_insert(standard,single); } }
+                err(issue) { return err((i,issue)); }
+            }
+            if kind=="lantern" { lantern = true; }
+            single
+        } else {
+            let (end,canonical) = pattern_identifier(words,i)?;
+            i = end;
+            let taken = set_contains(standard,canonical) || map_contains(packages,canonical);
+            if let err(issue) = import_module(kind,canonical,mode,restriction(kind,canonical),
+                                              taken,conflict(kind,canonical),
+                                              || supported(canonical), || package(canonical),
+                                              || catalog(canonical)) {
+                return err((i,issue));
+            }
+            if kind=="std" { set_insert(standard,canonical); }
+            else { put(packages,canonical,kind=="sdk"); }
+            canonical
+        };
+        if let err(issue) = module_alias_conflict(name,false,map_contains(aliases,name)) {
+            return err((i,issue));
+        }
+        if type_token(words,i)=="as" {
+            let (end,alias) = pattern_identifier(words,i+1)?;
+            i = end;
+            let taken = map_contains(aliases,alias) || set_contains(standard,alias) || map_contains(packages,alias);
+            if let err(issue) = module_alias_conflict(alias,true,taken) { return err((i,issue)); }
+            put(aliases,alias,name);
+        }
+        i = pattern_close(words,i,";")?;
+    }
+    ok(FileImports(i,lantern,standard,packages,aliases))
+}

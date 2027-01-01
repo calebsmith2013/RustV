@@ -1691,9 +1691,13 @@ positions. `bootstrap/lengths.rs` is now seed-only. Run
 `python3 tests/stages/const_lengths.py` and `python3 tests/stages/arrays.py`.
 
 `compiler/import_policy.rv` checks import forms before reading another
-name, then validates named modules against the target and SDK. The
-scanner host in `bootstrap/compiler.rs` consumes `engine` before reporting
-a duplicate and records a package only after successful resolution.
+name, then validates named modules against the target and SDK.
+`file_imports` consumes `engine` before reporting a duplicate and checks
+canonical identities before aliases. `bootstrap/parser.rs` lends the
+token array, updates the cursor on failure and installs the bindings
+only after the entire import block succeeds. Keep the seed loop in
+`bootstrap/compiler.rs` independent. Check token positions and file
+boundaries with `python3 tests/compiler/aliases.py`.
 Allow `use host;` for asynchronous embedded sources wherever `host fn`
 is valid. `compiler/types.rv` and `compiler/module_access.rv` refer to
 the same sibling `host` as typed wrappers. Keep the `rustv_modules`

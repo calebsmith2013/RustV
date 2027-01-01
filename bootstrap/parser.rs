@@ -933,12 +933,51 @@ impl Parser {
             | "for" | "in" | "while" | "break" | "continue" | "true" | "false" | "unit")
     }
 
+    // Lend the file's tokens and consult the host catalogs on demand.
+    // Keep the cursor after the failing token for byte and JSON locations.
+    #[cfg(rv_scanner)]
+    pub(super) fn file_imports(&mut self, libraries: &mut super::Libraries) -> Result<bool> {
+        let mode = syntax::rv_ImportMode {
+            p_synchronous: libraries.synchronous,
+            p_frontend: libraries.frontend_only,
+            p_sdk_only: libraries.sdk_only,
+        };
+        let plan = syntax::rv_file_imports(
+            syntax::shared_tokens(self.words.all.clone()), libraries.abi.is_some(),
+            libraries.host_declarations, mode,
+            |group, name| libraries.target.and_then(|target| target.check(&group, &name)),
+            |kind, name| (kind == "sdk" && libraries.cargo_imports.contains(&name))
+                || (kind == "rust" && libraries.packages.contains(&name)),
+            |name| super::synchronous::supports(&name),
+            |name| self.declarations.typing.sdk_package(&name),
+            |name| {
+                if !super::is_standard_module(&name) {
+                    return Some(super::spelling::unknown("standard module", &name,
+                        super::STANDARD_MODULES.iter().map(|&(name, _)| name)));
+                }
+                self.playground.as_ref().filter(|calls| !calls.modules.contains_key(&name))
+                    .map(|_| format!("use std {name} is unavailable in the playground"))
+            },
+        ).map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+        self.words.pos = plan.p_next as usize;
+        self.standard.extend(plan.p_standard.as_set().iter().cloned());
+        self.aliases = plan.p_aliases.into_map();
+        for (name, sdk) in plan.p_packages.into_map() {
+            if sdk {
+                libraries.packages.insert(name.clone());
+            } else {
+                libraries.external = true;
+                libraries.cargo_imports.insert(name.clone());
+            }
+            self.external.insert(name);
+        }
+        Ok(plan.p_lantern)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn module_alias_conflict(&self, name: &str, alias: bool) -> Result<()> {
         let taken = self.aliases.contains_key(name)
             || (alias && (self.standard.contains(name) || self.external.contains(name)));
-        #[cfg(rv_scanner)]
-        return super::scanner::rv_module_alias_conflict(name.to_owned(), alias, taken);
-        #[cfg(not(rv_scanner))]
         if alias && (taken || Self::reserved_name(name)) {
             Err(format!("duplicate or reserved module alias {name}"))
         } else if taken {
@@ -950,6 +989,7 @@ impl Parser {
 
     // Keep canonical module identities for SDK selection, ABI checks and
     // callbacks. Only a name to the left of a module dot has a short form.
+    #[cfg(not(rv_scanner))]
     pub(super) fn import_name(&mut self, module: String) -> Result<()> {
         self.module_alias_conflict(&module, false)?;
         if self.at("as") {

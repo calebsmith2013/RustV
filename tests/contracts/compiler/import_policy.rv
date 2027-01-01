@@ -86,3 +86,47 @@ fn test_import_module() -> result<unit> {
         ok(())
     })
 }
+
+fn test_file_imports() -> result<unit> {
+    trials(|n| {
+        let native = ImportMode(false,false,false);
+        let sync = ImportMode(true,false,false);
+        let open = |group,item| { none::<text>() };
+        let shared = |kind,name| { kind=="sdk" && name=="previous" };
+        let yes = |name| { true };
+        let missing = |name| { if name=="math" { none() } else { some("unknown "+name) } };
+        let name = "alias"+int_text(n);
+        let ok(plan) = file_imports(["use","std","math","as",name,";",
+            "use","rust","dep",";","use","sdk","client","as","short",";",
+            "use","lantern",";","fn","main"],false,false,native,open,shared,yes,yes,missing)
+            else { return err("rejected mixed imports"); };
+        test.equal(plan.next,19);
+        test.expect(plan.lantern && set_contains(plan.standard,"math"),"missing import");
+        test.equal(set_len(plan.standard),1);
+        test.equal(map_get(plan.packages,"client"),some(true));
+        test.equal(map_get(plan.packages,"dep"),some(false));
+        test.equal(map_get(plan.aliases,"short"),some("client"));
+        test.equal(map_get(plan.aliases,name),some("math"));
+        let ok(second) = file_imports(["use","lantern","engine","as",name,";","use","host",";"],
+            false,false,sync,open,shared,yes,yes,missing) else { return err("nonlocal alias"); };
+        test.equal(map_get(second.aliases,name),some("engine"));
+        test.expect(set_contains(second.standard,"host") && second.lantern,"missing engine or host");
+        for (words,at,issue) in [
+            (["use","sdk","previous",";"],3,"previous cannot use both SDK and Cargo resolution"),
+            (["use","std","other","as"],3,"unknown other"),
+            (["use","std","math","as","math"],5,"duplicate or reserved module alias math"),
+            (["use","std","math","as",name,";","use","rust",name],9,
+                "module "+name+" conflicts with an earlier alias"),
+            (["use","std","math","as"],4,"unexpected end of file"),
+            (["use","std","math","fn"],4,"expected ;, got fn")
+        ] {
+            let err(failure) = file_imports(words,false,false,native,open,shared,yes,yes,missing)
+                else { return err("accepted invalid use"); };
+            test.equal(failure,(at,issue));
+        }
+        let err(engine) = file_imports(["use","lantern","engine",";","use","lantern","engine",";"],
+            false,false,sync,open,shared,yes,yes,missing) else { return err("accepted duplicate engine"); };
+        test.equal(engine,(7,"duplicate engine import"));
+        ok(())
+    })
+}
