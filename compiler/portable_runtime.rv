@@ -58,3 +58,40 @@ fn sdk_runtime_link(text target, fn() -> bool directory) -> result<RuntimeLink> 
     push(flags,"--allow-shlib-undefined");
     ok(RuntimeLink(true,false,flags,["Scrt1.o","libc_nonshared.a","libcompiler_rt.a"],"ld.lld"))
 }
+
+// Native project packs select their sysroot before checking the runtime.
+// Keep the directory as an opaque host value until an argument is encoded.
+fn sdk_project_runtime<T>(text manifest, mut fn(bool) -> result<T> locate,
+                          mut fn() -> result<unit> verify) -> result<T> {
+    let flags = sdk_runtime(manifest);
+    let root = locate(flags.local)?;
+    if !flags.exportable { return err("the exported project target needs a prebuilt runtime"); }
+    verify()?;
+    ok(root)
+}
+
+// Cargo forms the linker override key from the validated ASCII target.
+fn sdk_project_linker(text target) -> text {
+    let mut key = "CARGO_TARGET_";
+    for ch in utf8.codepoints(target) {
+        let c = if ch==45 { 95 } else if ch>=97 && ch<=122 { ch-32 } else { ch };
+        text_push_codepoint(key,c);
+    }
+    key+"_LINKER"
+}
+
+// One field for the optional linker path precedes the backend's arguments.
+// Check each field before reading the next one. A unit separator inside a
+// path would split a single argument in Cargo's encoded rustflags.
+fn sdk_project_arguments(int count, mut fn(int) -> option<text> field) -> result<text> {
+    let mut data = "";
+    for i in 0..count {
+        let some(arg) = field(i) else { return err("project target paths must be UTF-8"); };
+        if text_contains(arg,"\u{1f}") {
+            return err("project target path contains a Cargo argument separator");
+        }
+        data += arg;
+        data += "\0";
+    }
+    ok(data)
+}

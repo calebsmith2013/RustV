@@ -435,6 +435,14 @@ build script, flag precedence, relocation, warm reuse and stale inputs.
 It also prepares against the original kit and checks both directions of
 reuse between the installed and exported layouts.
 
+The `project --pack-target` interface writes one NUL-terminated field
+for the optional linker path, even when that field is empty. Each
+backend argument follows as a separate field. `compiler/portable_runtime.rv`
+chooses the sysroot, checks runtime eligibility, builds Cargo's linker
+variable name and rejects the first invalid argument. Preserve OS paths in
+`bootstrap/targets.rs` until serialization. Run `python3 tools/contracts.py compiler.portable_runtime --stage 2`
+and `python3 tests/sdk/target_export.py KIT` against a prebuilt pack.
+
 ### Native pack compatibility
 
 Rebuilding only the RustV libraries can change `sdk.version` and prevent

@@ -2494,6 +2494,8 @@ Integrity	compiler.sdk_doctor	test_doctor_components	compiler.doctor_components	
 Integrity	compiler.sdk_doctor	test_doctor_trial	compiler.doctor_quick compiler._doctor_mark compiler.doctor_trial	Check argument counts, diagnostics, cross linking and the exact sample output
 Integrity	compiler.sdk_doctor	test_doctor_review	compiler.doctor_review	Keep the first manifest, count missing files and avoid compilation during quick checks
 Input	compiler.portable_runtime	test_runtime_profiles	compiler.sdk_runtime	Recognize complete marker lines only and disallow host dependent runtime exports
+Integrity	compiler.portable_runtime	test_project_runtime_order	compiler.sdk_project_runtime	Select the installed or detached sysroot before checking prebuilt runtime inventory
+Limits	compiler.portable_runtime	test_project_link_fields	compiler.sdk_project_linker compiler.sdk_project_arguments	Keep linker overrides, empty paths and Unicode fields intact and reject the first malformed Cargo argument
 Integrity	compiler.portable_runtime	test_runtime_inventory_order	compiler.sdk_runtime_inventory	Verify files in manifest order, reject duplicates and stop on the first error
 Integrity	compiler.portable_runtime	test_runtime_arguments	compiler.sdk_runtime_link	Check exact platform arguments, startup objects and errors for missing or unsupported targets
 Limits	compiler.portable_runtime	test_runtime_manifest_limits	compiler.sdk_runtime compiler.sdk_export_manifest compiler.sdk_cache_pack compiler.sdk_runtime_link	Check agreement on final marker lines, target libraries and Darwin runtime directory handling after export

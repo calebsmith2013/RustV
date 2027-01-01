@@ -9,6 +9,15 @@ import tempfile
 from portable_sdk import SUFFIX, cache_environment, check_target
 
 
+def project_fields(driver, pack, target, env):
+    """A Cargo override leaves only the sysroot and an empty linker field."""
+    key = "CARGO_TARGET_" + target.replace("-", "_").upper() + "_LINKER"
+    output = subprocess.check_output(
+        [driver, "project", "--pack-target", pack, target],
+        env={**env, key: "caller linker"}, timeout=180)
+    assert output == b"\0--sysroot\0" + str(pack / "target-std").encode("utf-8") + b"\0", output
+
+
 def exercise(sdk, work):
     tools = sdk / "toolchain/rust"
     installed = sdk / "targets"
@@ -78,6 +87,7 @@ def exercise(sdk, work):
                 assert (output / notice).read_bytes() == (sdk / notice).read_bytes()
         assert run(driver, "targets", "--sdk-root", output).stdout.splitlines() == [target]
         pack = output / target
+        project_fields(driver, pack, target, env)
         assert not (pack / source.name).exists()
         lib = pack / "target-std/lib/rustlib" / target / "lib"
         std, = lib.glob("libstd-*.rlib")

@@ -134,3 +134,60 @@ fn test_runtime_inventory_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_project_runtime_order() -> result<unit> {
+    trials(|n| {
+        let local = n%2==1;
+        let ready = n%4>=2;
+        let host = n%8>=4;
+        let missing = n%16>=8;
+        let damaged = n%32>=16;
+        let mut manifest = "target: test\r\n";
+        if local { manifest += "target-std\r\n"; }
+        if ready { manifest += "prebuilt-runtime\n"; }
+        if host { manifest += "host-toolchain\n"; }
+        let mut locations = list<bool>();
+        let mut checks = 0;
+        let actual = sdk_project_runtime(manifest,|detached| {
+            push(locations,detached);
+            if missing { return err("sysroot"); }
+            ok(n)
+        },|| {
+            checks+=1;
+            if damaged { return err("inventory"); }
+            ok(())
+        });
+        let expected = if missing { err("sysroot") } else if !ready || host {
+            err("the exported project target needs a prebuilt runtime")
+        } else if damaged { err("inventory") } else { ok(n) };
+        test.equal(actual,expected);
+        test.equal(locations,[local]);
+        test.equal(checks,if !missing && ready && !host { 1 } else { 0 });
+        ok(())
+    })
+}
+
+fn test_project_link_fields() -> result<unit> {
+    trials(|n| {
+        let target = "aZ_"+int_text(n)+".v2-unknown-gnu";
+        test.equal(sdk_project_linker(target),"CARGO_TARGET_AZ_"+int_text(n)+".V2_UNKNOWN_GNU_LINKER");
+        let root = "/kit 雪/"+int_text(n);
+        let lld = if n%2==0 { "" } else { root+"/rust-lld" };
+        let args = [lld,"--sysroot",root,"-C","linker="+root+"/tools/bin",""];
+        test.equal(sdk_project_arguments(6,|i| some(args[i])),
+                   ok(lld+"\0--sysroot\0"+root+"\0-C\0linker="+root+"/tools/bin\0\0"));
+        let bad = n%6;
+        let mut reads = list<int>();
+        let actual = sdk_project_arguments(6,|i| {
+            push(reads,i);
+            if i==bad && (n/6)%2==1 { return none(); }
+            if i>=bad { return some(args[i]+"\u{1f}extra"); }
+            some(args[i])
+        });
+        let message = if (n/6)%2==1 { "project target paths must be UTF-8" }
+                      else { "project target path contains a Cargo argument separator" };
+        test.equal(actual,err(message));
+        test.equal(reads,[for i in 0..bad+1 { i }]);
+        ok(())
+    })
+}

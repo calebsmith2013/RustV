@@ -724,9 +724,10 @@ pub(super) fn project_target(root: &Path, name: &std::ffi::OsStr) -> Result<()> 
         .pop()
         .ok_or("missing project target")?;
     let manifest = read(&pack.lib.join("sdk.version"))?;
-    let sysroot = if let Some(root) = target_sysroot(&pack.lib, &manifest) {
-        root
-    } else {
+    let locate = |local: bool| -> Result<PathBuf> {
+        if local {
+            return Ok(pack.lib.join("target-std"));
+        }
         // Only our own installation can use the bundled standard library
         // without an export. A separate kit must supply its target-std.
         let driver = super::driver_path()?;
@@ -745,16 +746,28 @@ pub(super) fn project_target(root: &Path, name: &std::ffi::OsStr) -> Result<()> 
         }
         let root = kit.join("toolchain/rust");
         target_export::libraries(&root, name)?;
+        Ok(root)
+    };
+    let verify = || super::platform_runtime::verify(&pack.lib, &pack.target, &manifest);
+    #[cfg(rv_scanner)]
+    let sysroot = super::scanner::rv_sdk_project_runtime(manifest.clone(), locate, verify)?;
+    #[cfg(not(rv_scanner))]
+    let sysroot = {
+        let runtime = super::platform_runtime::profile(&manifest);
+        let root = locate(runtime.local)?;
+        if !runtime.exportable {
+            return Err("the exported project target needs a prebuilt runtime".into());
+        }
+        verify()?;
         root
     };
-    if !super::platform_runtime::profile(&manifest).exportable {
-        return Err("the exported project target needs a prebuilt runtime".into());
-    }
-    super::platform_runtime::verify(&pack.lib, &pack.target, &manifest)?;
     let mut backend = Command::new("rustc");
     backend.arg("--sysroot").arg(sysroot);
-    let triple = name.replace('-', "_").to_ascii_uppercase();
-    if env::var_os(format!("CARGO_TARGET_{triple}_LINKER")).is_none() {
+    #[cfg(rv_scanner)]
+    let linker = super::scanner::rv_sdk_project_linker(name.into());
+    #[cfg(not(rv_scanner))]
+    let linker = format!("CARGO_TARGET_{}_LINKER", name.replace('-', "_").to_ascii_uppercase());
+    if env::var_os(linker).is_none() {
         super::platform_runtime::configure(&mut backend, &pack.lib, name)?;
     }
     let lld = backend
@@ -767,15 +780,27 @@ pub(super) fn project_target(root: &Path, name: &std::ffi::OsStr) -> Result<()> 
             }
         })
         .unwrap_or_default();
-    let mut bytes = Vec::new();
-    for item in std::iter::once(lld).chain(backend.get_args()) {
-        let arg = item.to_str().ok_or("project target paths must be UTF-8")?;
-        if arg.contains('\x1f') {
-            return Err("project target path contains a Cargo argument separator".into());
+    let args = std::iter::once(lld).chain(backend.get_args());
+    #[cfg(rv_scanner)]
+    let bytes = {
+        let mut args = args;
+        super::scanner::rv_sdk_project_arguments(backend.get_args().len() as u64 + 1, |_| {
+            args.next()?.to_str().map(str::to_owned)
+        })?.into_bytes()
+    };
+    #[cfg(not(rv_scanner))]
+    let bytes = {
+        let mut bytes = Vec::new();
+        for item in args {
+            let arg = item.to_str().ok_or("project target paths must be UTF-8")?;
+            if arg.contains('\x1f') {
+                return Err("project target path contains a Cargo argument separator".into());
+            }
+            bytes.extend_from_slice(arg.as_bytes());
+            bytes.push(0);
         }
-        bytes.extend_from_slice(arg.as_bytes());
-        bytes.push(0);
-    }
+        bytes
+    };
     std::io::stdout()
         .lock()
         .write_all(&bytes)
