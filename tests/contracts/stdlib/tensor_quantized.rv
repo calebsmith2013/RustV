@@ -347,7 +347,21 @@ fn test_tensor_affine_i8() -> result<unit> {
        t.quantize_i8_f32([0.0, -0.0])? != t.AffineI8(hex"0000", 1.0, 0i8) {
         return err("empty or all-zero calibration");
     }
-    ok(())
+    trials(|n| {
+        // Binary powers keep all centered products and sums exact.
+        let point = bit_cast::<i8>(option_unwrap_or(to_u8(draw(n,0)%256),0u8));
+        let scale = math.from_bits((122 + draw(n,1)%10) << 23);
+        let packed = t.AffineI8(codes,scale,point);
+        let expanded = t.dequantize_i8_f32(packed)?;
+        if t.quantize_i8_f32(expanded)? != packed { return err("variable zero point"); }
+        let pairs = t.matvec_i8_f32(packed,[2.0,-1.0])?;
+        let products = t.mul_add_i8_f32(packed,all,expanded)?;
+        for i in 0..256 {
+            if products[i] != expanded[i]*values[i]+expanded[i] { return err("mixed offsets"); }
+            if i%2 == 0 && pairs[i/2] != expanded[i]*2.0-expanded[i+1] { return err("packed pair"); }
+        }
+        ok(())
+    })
 }
 
 fn test_tensor_affine_i8_errors() -> result<unit> {
@@ -366,7 +380,21 @@ fn test_tensor_affine_i8_errors() -> result<unit> {
        !is_err(t.mul_add_i8_f32(a, a, [0.0, bad])) {
         return err("invalid signed byte operand accepted");
     }
-    ok(())
+    trials(|n| {
+        let count = 1 + draw(n,0)%257;
+        let mut values = [1.0;count];
+        let index = draw(n,1)%count;
+        values[index] = math.from_bits(0x7f800000 | (draw(n,2)&0x7fffff));
+        let packed = t.AffineI8(buf.zeroed(count),0.5,0i8);
+        let invalid = t.AffineI8(packed.codes,values[index],0i8);
+        if !is_err(t.quantize_i8_f32(values)) || !is_err(t.dequantize_i8_f32(invalid)) ||
+           !is_err(t.matvec_i8_f32(packed,values)) || !is_err(t.mul_add_i8_f32(packed,packed,values)) {
+            return err("nonfinite operand accepted");
+        }
+        values[index] = 0.0;
+        if t.mul_add_i8_f32(packed,packed,values)? != values { return err("failure changed inputs"); }
+        ok(())
+    })
 }
 
 fn test_tensor_affine_i8_rounding() -> result<unit> {
