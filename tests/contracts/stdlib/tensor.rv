@@ -1046,6 +1046,63 @@ fn test_tensor_f32_rows() -> result<unit> {
     })
 }
 
+// A result can fill an output block exactly or leave part of the
+// next one. A split range can take a different path from a whole job.
+fn test_tensor_f32_row_boundaries() -> result<unit> {
+    let kernel = t.kernel3x3_f32([0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0],1,1,"HWIO")?;
+    for width in [1,15,16,17,63,64,65,127,128,129,256,257] {
+        let data = [for i in 0..(3*width) { math.from_int(i) }];
+        let src = t.image3x3_f32(data,3,width,1)?;
+        let mut joined = t.conv3x3_rows_f32([src],[kernel],[0.0],0,1)?;
+        list_extend(joined,t.conv3x3_rows_f32([src],[kernel],[0.0],1,3)?);
+        test.equal(joined,data);
+        test.equal(t.conv3x3_rows_f32([src],[kernel],[0.0],0,3)?,data);
+    }
+    // A valid three-column source has only one output column.
+    let column = t.valid_image3x3_f32([for i in 0..15 { math.from_int(i) }],5,3,1)?;
+    let taps = [for i in 0..81 { math.from_int((i/9)+1) }];
+    let filters = t.kernel3x3_f32(taps,1,9,"HWIO")?;
+    for row in 0..3 {
+        let result = t.conv3x3_rows_f32([column,column],[filters,filters],[1.0;9],row,row+1)?;
+        let mut expected = 1.0;
+        for j in 0..2 {
+            for k in 0..9 { expected += math.from_int(k+3*row)*math.from_int(k+1); }
+        }
+        test.equal(result,[expected;9]);
+    }
+    // Preserve each individual F32 multiply and add, even across two
+    // channel block boundaries and a partial final spline stripe.
+    for n in [1,3,127,128,129,255,256,257] {
+        let slopes = [for i in 0..(3*n) { (math.from_int(i%17)-8.0)/9.0 }];
+        let rows = if n<=3 { 129 } else { 5 };
+        let data = [for i in 0..(rows*n) { (math.from_int(i%23)-10.0)/4.0 }];
+        for count in [5,15,16,17] {
+            let signal = [for i in 0..(count*n) { data[i%(5*n)] }];
+            let mut mean = [0.0;n];
+            let scale = 1.0/math.from_int(count);
+            for i,v in signal { mean[i%n] += scale*v; }
+            let measured = t.channel_mean_f32(signal,n)?;
+            test.equal([for v in measured { math.bits(v) }],[for v in mean { math.bits(v) }]);
+        }
+        let mut separate = list<f32>();
+        for row in 0..rows {
+            list_extend(separate,t.channel_spline_f32(data[row*n..(row+1)*n],slopes,0.75)?);
+        }
+        let together = t.channel_spline_f32(data,slopes,0.75)?;
+        test.equal([for v in together { math.bits(v) }],[for v in separate { math.bits(v) }]);
+    }
+    let single = t.channel_mean_f32([-0.0,math.from_bits(1)],2)?;
+    test.equal(math.bits(single[0]),0);
+    test.equal(math.bits(single[1]),1);
+    let bad = math.from_bits(0x7f800000);
+    test.expect(is_err(t.channel_mean_f32([bad],1)),"single nonfinite channel");
+    let mut invalid = [1.0;16*129];
+    invalid[16*129-1] = bad;
+    test.expect(is_err(t.channel_mean_f32(invalid,129)),"nonfinite final channel");
+    test.expect(is_err(t.channel_spline_f32([1.0,0.0,0.0,bad],[0.25;3],2.0)),"nonfinite cached spline");
+    ok(())
+}
+
 // Dimensions are untrusted until validated. Never wrap a length or index
 // an empty bank, including on platforms with narrow list indices.
 fn test_tensor_f32_errors() -> result<unit> {
