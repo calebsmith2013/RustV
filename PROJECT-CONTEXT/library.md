@@ -1352,6 +1352,9 @@ of four. Each pair of nibble tables advances the previous pair by one
 zero byte with the reflected IEEE polynomial. Assemble bytes in file
 order. Borrow each Adler block once and use the length of that view as
 the loop bound. Keep the reduction interval at 5552 bytes.
+CRC table elements are u32. Keep the `rv_to_int` import in both the
+native kernel frame and the bootstrap emitter. A slice build of the
+checksum file alone does not cover the embedded compression module.
 Use `test_hash_checksums` for independent zlib vectors and split updates.
 
 The host in `stdlib/modules/compression/gzip_memory.rv` starts with at most 64 KiB for
