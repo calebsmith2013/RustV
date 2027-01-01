@@ -1346,6 +1346,14 @@ and distinguishes short input from overlong fields. The SVGZ path in
 as the original single-member decoder did. Check exact and oversized
 documents and bad trailers with `python3 tests/stages/raster_filters.py`.
 
+`core/native/native_checksum.rv` is shared across borrowed views,
+compression and `std hash`. At 32 bytes the CRC loop switches to groups
+of four. Each pair of nibble tables advances the previous pair by one
+zero byte with the reflected IEEE polynomial. Assemble bytes in file
+order. Borrow each Adler block once and use the length of that view as
+the loop bound. Keep the reduction interval at 5552 bytes.
+Use `test_hash_checksums` for independent zlib vectors and split updates.
+
 The host in `stdlib/modules/compression/gzip_memory.rv` starts with at most 64 KiB for
 decoding. If the buffer fills, the reader keeps counting, checks all
 block lengths against the inclusive limit and returns the exact size.

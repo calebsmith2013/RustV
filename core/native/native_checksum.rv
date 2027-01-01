@@ -11,12 +11,15 @@ fn adler32_append(int previous, native.View data) -> int {
     let mut i = 0;
     while i < size {
         // Bound both sums and move the division outside the hot loop.
-        let end = if size - i > 5552 { i + 5552 } else { size };
-        while i < end {
-            a += native.u8(data, i);
+        let count = if size - i > 5552 { 5552 } else { size - i };
+        // Borrow each block once. Using its own length keeps the
+        // byte reads in range without checking every offset again.
+        let block = if count == size { data } else { native.slice(data, i, count) };
+        for j in 0..native.length(block) {
+            a += native.u8(block, j);
             b += a;
-            i += 1;
         }
+        i += count;
         a = a % 65521;
         b = b % 65521;
     }
@@ -30,25 +33,81 @@ fn adler32(native.View data) -> int {
 
 // Continue from the low 32 bits of the previous CRC.
 fn crc32_append(int previous, native.View data) -> int {
-    // One reflected IEEE step for each byte. The low nibble contributes
-    // eight polynomial shifts, the high nibble four. Together two small
-    // arrays cover all 256 byte values without unaligned word reads.
+    if native.length(data) == 0 { return previous & 0xffffffff; }
+    // Reflected IEEE CRC-32, polynomial 0xedb88320. Each pair
+    // splits a 256-entry byte table into two 16-entry nibble tables.
     let lower = array[
-        0x00000000, 0x77073096, 0xee0e612c, 0x990951ba,
-        0x076dc419, 0x706af48f, 0xe963a535, 0x9e6495a3,
-        0x0edb8832, 0x79dcb8a4, 0xe0d5e91e, 0x97d2d988,
-        0x09b64c2b, 0x7eb17cbd, 0xe7b82d07, 0x90bf1d91
+        0x00000000u32, 0x77073096u32, 0xee0e612cu32, 0x990951bau32,
+        0x076dc419u32, 0x706af48fu32, 0xe963a535u32, 0x9e6495a3u32,
+        0x0edb8832u32, 0x79dcb8a4u32, 0xe0d5e91eu32, 0x97d2d988u32,
+        0x09b64c2bu32, 0x7eb17cbdu32, 0xe7b82d07u32, 0x90bf1d91u32
     ];
     let upper = array[
-        0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac,
-        0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
-        0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c,
-        0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c
+        0x00000000u32, 0x1db71064u32, 0x3b6e20c8u32, 0x26d930acu32,
+        0x76dc4190u32, 0x6b6b51f4u32, 0x4db26158u32, 0x5005713cu32,
+        0xedb88320u32, 0xf00f9344u32, 0xd6d6a3e8u32, 0xcb61b38cu32,
+        0x9b64c2b0u32, 0x86d3d2d4u32, 0xa00ae278u32, 0xbdbdf21cu32
     ];
     let mut crc = (previous & 0xffffffff) ^ 0xffffffff;
-    for i in 0..native.length(data) {
+    let size = native.length(data);
+    let mut start = 0;
+    // Keep short spans on the one-byte path. For larger spans, fold
+    // four bytes together, in file order on either host byte order.
+    if size >= 32 {
+        // Advancing each entry of a pair through one zero byte gives
+        // the next pair. The first input byte has three more bytes
+        // to cross before it reaches the end of the group.
+        let lower2 = array[
+            0x00000000u32, 0x191b3141u32, 0x32366282u32, 0x2b2d53c3u32,
+            0x646cc504u32, 0x7d77f445u32, 0x565aa786u32, 0x4f4196c7u32,
+            0xc8d98a08u32, 0xd1c2bb49u32, 0xfaefe88au32, 0xe3f4d9cbu32,
+            0xacb54f0cu32, 0xb5ae7e4du32, 0x9e832d8eu32, 0x87981ccfu32
+        ];
+        let upper2 = array[
+            0x00000000u32, 0x4ac21251u32, 0x958424a2u32, 0xdf4636f3u32,
+            0xf0794f05u32, 0xbabb5d54u32, 0x65fd6ba7u32, 0x2f3f79f6u32,
+            0x3b83984bu32, 0x71418a1au32, 0xae07bce9u32, 0xe4c5aeb8u32,
+            0xcbfad74eu32, 0x8138c51fu32, 0x5e7ef3ecu32, 0x14bce1bdu32
+        ];
+        let lower3 = array[
+            0x00000000u32, 0x01c26a37u32, 0x0384d46eu32, 0x0246be59u32,
+            0x0709a8dcu32, 0x06cbc2ebu32, 0x048d7cb2u32, 0x054f1685u32,
+            0x0e1351b8u32, 0x0fd13b8fu32, 0x0d9785d6u32, 0x0c55efe1u32,
+            0x091af964u32, 0x08d89353u32, 0x0a9e2d0au32, 0x0b5c473du32
+        ];
+        let upper3 = array[
+            0x00000000u32, 0x1c26a370u32, 0x384d46e0u32, 0x246be590u32,
+            0x709a8dc0u32, 0x6cbc2eb0u32, 0x48d7cb20u32, 0x54f16850u32,
+            0xe1351b80u32, 0xfd13b8f0u32, 0xd9785d60u32, 0xc55efe10u32,
+            0x91af9640u32, 0x8d893530u32, 0xa9e2d0a0u32, 0xb5c473d0u32
+        ];
+        let lower4 = array[
+            0x00000000u32, 0xb8bc6765u32, 0xaa09c88bu32, 0x12b5afeeu32,
+            0x8f629757u32, 0x37def032u32, 0x256b5fdcu32, 0x9dd738b9u32,
+            0xc5b428efu32, 0x7d084f8au32, 0x6fbde064u32, 0xd7018701u32,
+            0x4ad6bfb8u32, 0xf26ad8ddu32, 0xe0df7733u32, 0x58631056u32
+        ];
+        let upper4 = array[
+            0x00000000u32, 0x5019579fu32, 0xa032af3eu32, 0xf02bf8a1u32,
+            0x9b14583du32, 0xcb0d0fa2u32, 0x3b26f703u32, 0x6b3fa09cu32,
+            0xed59b63bu32, 0xbd40e1a4u32, 0x4d6b1905u32, 0x1d724e9au32,
+            0x764dee06u32, 0x2654b999u32, 0xd67f4138u32, 0x866616a7u32
+        ];
+        while size - start >= 4 {
+            let word = crc ^ native.u8(data, start) ^ (native.u8(data, start + 1) << 8) ^
+                (native.u8(data, start + 2) << 16) ^ (native.u8(data, start + 3) << 24);
+            let next = lower4[word & 15] ^ upper4[(word >> 4) & 15] ^
+                lower3[(word >> 8) & 15] ^ upper3[(word >> 12) & 15] ^
+                lower2[(word >> 16) & 15] ^ upper2[(word >> 20) & 15] ^
+                lower[(word >> 24) & 15] ^ upper[(word >> 28) & 15];
+            crc = option_unwrap_or(to_int(next), 0);
+            start += 4;
+        }
+    }
+    for i in start..size {
         let index = crc ^ native.u8(data, i);
-        crc = (crc >> 8) ^ lower[index & 15] ^ upper[(index >> 4) & 15];
+        let next = lower[index & 15] ^ upper[(index >> 4) & 15];
+        crc = (crc >> 8) ^ option_unwrap_or(to_int(next), 0);
     }
     return crc ^ 0xffffffff;
 }

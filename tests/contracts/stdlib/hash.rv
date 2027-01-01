@@ -111,6 +111,48 @@ fn test_hash_equal_buffers() -> result<unit> {
     })
 }
 
+// zlib.crc32 and zlib.adler32 over 0..250 repeated. Cross the
+// short-span boundary, every tail length and two Adler reductions.
+fn test_hash_checksums() -> result<unit> {
+    let data = hash_input(11105);
+    let vectors = [
+        (0,0x00000000,0x00000001),
+        (1,0xd202ef8d,0x00010001),
+        (2,0x36de2269,0x00030002),
+        (3,0x0854897f,0x00070004),
+        (4,0x8bb98613,0x000e0007),
+        (13,0xe6fe46b8,0x0179004f),
+        (31,0x4d786d77,0x137f01d2),
+        (32,0x91267e8a,0x157001f1),
+        (33,0xe4908305,0x17810211),
+        (34,0xeee59bdf,0x19b30232),
+        (35,0x11e084b7,0x1c070254),
+        (63,0xdbdea683,0xa2ff07a2),
+        (64,0x100ece8c,0xaae007e1),
+        (65,0x40c06fd8,0xb3010821),
+        (66,0x5b910402,0xbb630862),
+        (67,0xa4853f19,0xc40708a4),
+        (251,0x50b260d5,0x3a3f7a90),
+        (5551,0xae2001f4,0x049d8a77),
+        (5552,0x0b7a9550,0x8f318a94),
+        (5553,0x436df98f,0x19f28ab2),
+        (11104,0x409a25fa,0xbb1018ba),
+        (11105,0xa045122d,0xd40618f6)
+    ];
+    for (size,crc,adler) in vectors {
+        let body = data[..size];
+        test.equal(hash.crc32(body),crc);
+        test.equal(hash.adler32(body),adler);
+        for split in [0,size/3,size/2,size] {
+            let left = body[..split];
+            let right = body[split..];
+            test.equal(hash.crc32_append(hash.crc32(left),right),crc);
+            test.equal(hash.adler32_append(hash.adler32(left),right),adler);
+        }
+    }
+    ok(())
+}
+
 fn test_hash_snapshots() -> result<unit> {
     let data = hash_input(8193);
     trials(|n| {
