@@ -36,8 +36,7 @@ fn _zstd_output(int limit, mut fn(int) -> result<int> read) -> result<int> {
         let needed = count-1;
         if needed>limit { return err("Zstandard output exceeds the byte limit"); }
         if needed<=capacity { return ok(needed); }
-        let twice = if capacity>limit-capacity { limit } else { 2*capacity };
-        capacity = if needed>twice { needed } else { twice };
+        capacity = _codec_growth(capacity,needed,limit);
     }
 }
 
@@ -64,4 +63,49 @@ fn _snappy_output(int total, bool valid, int prefix, int size, int limit,
     if size>limit { return err("Snappy output exceeds the byte limit"); }
     if read(size)?!=size+1 { return err("invalid Snappy block"); }
     ok(size)
+}
+
+// A retry must cover the next decoded block and make geometric progress.
+// Both callers establish current < need <= limit before subtracting.
+fn _codec_growth(int current, int need, int limit) -> int {
+    let twice = if current>limit-current { limit } else { 2*current };
+    if need>twice { need } else { twice }
+}
+
+// The index reports the total plus one. It bounds scratch growth but
+// cannot authorize allocating the output until every block checks out.
+// A validation pass returns zero on error, one on success, or the next
+// required scratch length plus one. Only the last pass writes output.
+fn _xz_output(int indexed, int limit, mut fn(int,bool) -> result<int> read) -> result<int> {
+    if indexed==0 || indexed-1>limit {
+        return err("invalid XZ stream or output exceeds the byte limit");
+    }
+    let size = indexed-1;
+    let mut capacity = 0;
+    let invalid = "invalid or unsupported XZ block";
+    loop {
+        let count = read(capacity,false)?;
+        if count==0 { return err(invalid); }
+        if count==1 { break; }
+        let need = count-1;
+        if need<=capacity || need>size { return err(invalid); }
+        capacity = _codec_growth(capacity,need,size);
+    }
+    if read(size,true)?!=1 { return err(invalid); }
+    ok(size)
+}
+
+// Every encoder supports an empty input. A zero bound rejects the input
+// before reserving workspace. Never publish a partial or overlong result.
+fn _encoded_output(int bound, fn() -> text failure, mut fn(int) -> result<int> write) -> result<int> {
+    if bound==0 { return err(failure()); }
+    let count = write(bound)?;
+    if count==0 || count>bound { return err(failure()); }
+    ok(count)
+}
+
+// Validate the level before asking either encoder for its storage bound.
+fn _deflate_bound(int level, bool wrapped, fn() -> int gzip, fn() -> int plain) -> result<int> {
+    if level>9 { return err("gzip compression level must be in 0..=9"); }
+    ok(if wrapped { gzip() } else { plain() })
 }

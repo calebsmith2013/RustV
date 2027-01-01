@@ -29,12 +29,8 @@ mod host {
 
     // Reserve the literal fallback as well as space for the length prefix.
     fn write_raw(&[u8] data) -> result<list<u8>, text> {
-        let mut output = buffer(raw::rv_snappy_bound(len(data) as int))?;
-        let mut work = buffer(raw::rv_snappy_space())?;
-        let count = raw::rv_snappy_pack(data, &mut output, &mut work);
-        if count == 0 { return err("Snappy encoding failed".into()); }
-        output.truncate(count as usize);
-        ok(output)
+        gzip::encoded(raw::rv_snappy_bound(len(data) as int), raw::rv_snappy_space(),
+            "Snappy encoding failed", |out, work| ok(raw::rv_snappy_pack(data, out, work)))
     }
 
     // Size inspection has no side effects and does not visit payload bytes.
@@ -57,15 +53,13 @@ mod host {
 
     // Write a single frame with the original length and no dictionary.
     fn write_frame(&[u8] data, int level) -> result<list<u8>, text> {
-        let mut output = buffer(frame::rv_zstd_page_bound(len(data) as int))?;
-        let mut work = buffer(frame::rv_zstd_encode_space())?;
-        if !frame::rv_zstd_encode_init(&mut work) {
-            return err("invalid Zstandard workspace".into());
-        }
-        let count = frame::rv_zstd_pack_page(data, &mut output, &mut work, level);
-        if count == 0 { return err("Zstandard encoding failed".into()); }
-        output.truncate(count as usize);
-        ok(output)
+        gzip::encoded(frame::rv_zstd_page_bound(len(data) as int), frame::rv_zstd_encode_space(),
+            "Zstandard encoding failed", |out, work| {
+                if !frame::rv_zstd_encode_init(work) {
+                    return err("invalid Zstandard workspace".into());
+                }
+                ok(frame::rv_zstd_pack_page(data, out, work, level))
+            })
     }
 
     // A missing size and an explicit zero are distinct frame headers.
@@ -87,40 +81,27 @@ mod host {
         ok(output)
     }
 
-    // Validate every block with reusable scratch before allocating the
-    // indexed output. Grow geometrically only after a decoded prefix
-    // and the next LZMA2 chunk require more space, avoiding quadratic retries.
+    // Validate into block scratch. Reuse that allocation for the final decode.
     fn read_xz(&[u8] data, int limit) -> result<list<u8>, text> {
         let size = gzip::rustv::rv_xz_size(data, limit);
-        if size == 0 { return err("invalid XZ stream or output exceeds the byte limit".into()); }
-        let mut work = buffer(gzip::rustv::rv_xz_workspace())?;
-        let mut capacity = 0;
-        loop {
-            let mut block = buffer(capacity)?;
-            let count = gzip::rustv::rv_xz_validate_bounded(data, &mut block, &mut work, limit);
-            if count == 0 { return err("invalid or unsupported XZ block".into()); }
-            if count == 1 { break; }
-            let needed = count - 1;
-            if needed <= capacity || needed > size - 1 {
-                return err("invalid or unsupported XZ block".into());
+        let mut work = Vec::new();
+        let mut output = Vec::new();
+        gzip::plan::rv__xz_output(size, limit, |capacity, final_pass| {
+            if work.is_empty() { work = buffer(gzip::rustv::rv_xz_workspace())?; }
+            gzip::reset(&mut output, capacity)?;
+            if final_pass {
+                ok(u64::from(gzip::rustv::rv_xz_unpack(data, &mut output, &mut work)))
+            } else {
+                ok(gzip::rustv::rv_xz_validate_bounded(data, &mut output, &mut work, limit))
             }
-            capacity = needed.max(2 * capacity).min(size - 1);
-        }
-        let mut output = buffer(size - 1)?;
-        if !gzip::rustv::rv_xz_unpack(data, &mut output, &mut work) {
-            return err("invalid or unsupported XZ block".into());
-        }
+        })?;
         ok(output)
     }
 
     // Each chunk can fall back to storage when range coding would expand it.
     fn write_xz(&[u8] data) -> result<list<u8>, text> {
-        let mut output = buffer(gzip::rustv::rv_xz_bound(len(data) as int))?;
-        let mut work = buffer(gzip::rustv::rv_xz_encode_space())?;
-        let count = gzip::rustv::rv_xz_pack(data, &mut output, &mut work);
-        if count == 0 { return err("XZ encoding failed".into()); }
-        output.truncate(count as usize);
-        ok(output)
+        gzip::encoded(gzip::rustv::rv_xz_bound(len(data) as int), gzip::rustv::rv_xz_encode_space(),
+            "XZ encoding failed", |out, work| ok(gzip::rustv::rv_xz_pack(data, out, work)))
     }
 
     // Share the validated API's codec constants and freeze the finished bytes.

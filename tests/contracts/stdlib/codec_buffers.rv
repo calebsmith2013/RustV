@@ -89,3 +89,76 @@ fn test_snappy_buffers() -> result<unit> {
         ok(())
     })
 }
+
+fn test_xz_staging() -> result<unit> {
+    let invalid = "invalid or unsupported XZ block";
+    let limit = "invalid XZ stream or output exceeds the byte limit";
+    for (index,maximum) in [(0,0),(0,~0),(2,0),(~0,~0-2)] {
+        test.equal(_xz_output(index,maximum,|_,_| err("unexpected reservation")),err(limit));
+    }
+    // A forged large index with a malformed first block gets no space.
+    test.equal(_xz_output(67108865,67108864,|cap,final_pass| {
+        test.equal((cap,final_pass),(0,false));
+        ok(0)
+    }),err(invalid));
+    let mut huge = list<int>();
+    test.equal(_xz_output(~0,~0,|cap,final_pass| {
+        push(huge,cap);
+        if final_pass || cap==~0-1 { return ok(1); }
+        if cap==0 { return ok(1<<63); }
+        ok(cap+2)
+    }),ok(~0-1));
+    test.equal(huge,[0,(1<<63)-1,~0-1,~0-1]);
+    trials(|n| {
+        let size = draw(n,0)%65536;
+        let block = 1+draw(n,1)%(size+1);
+        let mut trace = list<(int,bool)>();
+        let result = _xz_output(size+1,size,|cap,final_pass| {
+            push(trace,(cap,final_pass));
+            if cap>=size || cap>=block { return ok(1); }
+            if cap==0 { return ok(2); }
+            ok(cap+2)
+        });
+        test.equal(result,ok(size));
+        test.equal(trace[0],(0,false));
+        test.equal(trace[list_len(trace)-1],(size,true));
+        test.expect(list_len(trace)<=19,"bounded geometric growth");
+        let mut prior = 0;
+        for i in 1..list_len(trace)-1 {
+            let (cap,final_pass) = trace[i];
+            let next = if prior==0 { 1 } else { 2*prior };
+            test.equal((cap,final_pass),(if next>size { size } else { next },false));
+            prior = cap;
+        }
+        test.equal(_xz_output(size+1,size,|_,_| ok(size+2)),err(invalid));
+        test.equal(_xz_output(size+1,size,|_,_| ok(2)),err(invalid));
+        test.equal(_xz_output(size+1,size,|_,_| err("scratch")),err("scratch"));
+        test.equal(_xz_output(size+1,size,|_,done| if done { err("allocation") } else { ok(1) }),
+                   err("allocation"));
+        for code in [0,2] {
+            test.equal(_xz_output(size+1,size,|_,done| ok(if done { code } else { 1 })),err(invalid));
+        }
+        ok(())
+    })
+}
+
+fn test_encoding_bounds() -> result<unit> {
+    test.equal(_encoded_output(0,|| "size",|_| err("unexpected write")),err("size"));
+    trials(|n| {
+        let bound = 1+draw(n,0)%65536;
+        let count = 1+draw(n,1)%bound;
+        test.equal(_encoded_output(bound,|| "size",|cap| {
+            test.equal(cap,bound);
+            ok(count)
+        }),ok(count));
+        test.equal(_encoded_output(bound,|| "size",|_| ok(0)),err("size"));
+        test.equal(_encoded_output(bound,|| "size",|cap| ok(cap+1)),err("size"));
+        test.equal(_encoded_output(bound,|| "size",|_| err("workspace")),err("workspace"));
+        let level = draw(n,2)%10;
+        test.equal(_deflate_bound(level,true,|| bound,|| 0),ok(bound));
+        test.equal(_deflate_bound(level,false,|| 0,|| bound),ok(bound));
+        test.equal(_deflate_bound(10+level,true,|| 1,|| 2),
+                   err("gzip compression level must be in 0..=9"));
+        ok(())
+    })
+}

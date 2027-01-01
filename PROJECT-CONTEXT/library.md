@@ -1360,12 +1360,13 @@ Also check the older kit as described in [architecture](architecture.md).
 after stored tag `0x02`; tag `0x01` requires a new state-and-properties reset.
 `core/compression/xz.rv` validates blocks at scratch offset zero before
 `stdlib/modules/compression/adapter.rv` reserves aggregate indexed output.
-Scratch grows geometrically only when the next chunk needs more room; completed
-prefix chunks have already decoded successfully. This prevents forged index
-sizes from driving reservations, at the cost of replaying validated prefixes
-and a final decode into the aggregate output.
+`core/compression/codec_buffers.rv` checks the scratch requests and
+increases the capacity geometrically, up to the indexed size. The worker
+clears and reuses this allocation for the final pass. A forged index alone
+cannot request a reservation. The same module checks the output bounds
+and returned lengths of all five encoders before releasing the bytes.
 
-Run `python3 tools/contracts.py stdlib.compression stdlib.lzma2_chunks`.
+Run `python3 tools/contracts.py stdlib.codec_buffers stdlib.compression stdlib.lzma2_chunks`.
 The independent fixtures cover reset transitions, CRC-correct unsupported
 capabilities and the 64 KiB stored fallback boundaries. JPEG default output
 is pinned separately in `tests/contracts/stdlib/raster_jpeg.rv`.
