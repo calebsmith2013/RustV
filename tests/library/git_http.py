@@ -355,6 +355,32 @@ extern "C" {
     fn rustv_git_message_trailers(out:*mut TrailerArray, msg:*const u8) -> c_int;
     fn rustv_git_message_trailer_array_free(out:*mut TrailerArray);
 }
+extern "C" {
+    fn rustv_git_date_offset_parse(out:*mut i64, offset:*mut c_int, date:*const u8) -> c_int;
+    fn rustv_git_date_parse(out:*mut i64, date:*const u8) -> c_int;
+    fn rustv_git_date_rfc2822_fmt(out:*mut StringBuf, stamp:i64, offset:c_int) -> c_int;
+}
+unsafe fn check_dates() {
+    let mut stamp=0;
+    let mut offset=-999;
+    assert_eq!(rustv_git_date_offset_parse(&mut stamp,&mut offset,b"@7 -0330\0".as_ptr()),0);
+    assert_eq!((stamp,offset),(7,-210));
+    assert_eq!(rustv_git_date_parse(&mut stamp,b"Thu, 1 Jan 1970 12:00 PM PST\0".as_ptr()),0);
+    assert_eq!(stamp,72000);
+    assert_eq!(rustv_git_date_parse(&mut stamp,b"unknown\0".as_ptr()),-1);
+    assert_eq!(rustv_git_date_offset_parse(&mut stamp,&mut offset,b"never\0".as_ptr()),0);
+    // Some CRTs cannot round-trip the epoch through a pre-1970 local date.
+    // Relative expressions leave the caller's existing offset untouched.
+    assert_eq!(offset,-210);
+    let mut out:StringBuf=std::mem::zeroed();
+    assert_eq!(rustv_git_str_init(&mut out,0),0);
+    assert_eq!(rustv_git_str_sets(&mut out,b"Date: \0".as_ptr()),0);
+    assert_eq!(rustv_git_date_rfc2822_fmt(&mut out,0,330),0);
+    assert_eq!(std::slice::from_raw_parts(out.data,out.size),b"Date: Thu, 1 Jan 1970 05:30:00 +0530");
+    assert_eq!(*out.data.add(out.size),0);
+    rustv_git_str_dispose(&mut out);
+}
+
 unsafe fn check_trailers() {
     let mut parsed:TrailerArray=std::mem::zeroed();
     let mut input=b"Subject\n\nTag: one\n continued\nTag \t:\ttwo\xff\n# note\n--- a\nTag: patch\n\0".to_vec();
@@ -729,6 +755,7 @@ fn main() {
         check_buffers();
         check_strings();
         check_trailers();
+        check_dates();
         check_zstream();
         check_delta();
         check_similarity(&args[1]);
@@ -830,4 +857,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

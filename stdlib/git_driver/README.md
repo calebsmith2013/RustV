@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Git dates](../../core/git/git_date_parse.rv) accept object headers,
+numeric and named dates, and relative calendar expressions. The reflog
+reader shares [duration and zone names](../../core/git/git_date_words.rv).
+The [clock adapter](calendar.rv) consults the local timezone and the CRT
+for daylight transitions. Mail dates use English names in every locale.
+
 [Commit trailers](../../core/git/git_trailers.rv) preserve byte offsets
 and order across repeated keys and continuations. The [adapter](buffers.rv)
 allocates the selected paragraph and a single array of key and value pointers.

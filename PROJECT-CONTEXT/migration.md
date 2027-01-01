@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_date_parse.rv` uses one time observation per query and
+shares `git_date_words.rv` and `civil_calendar.rv` with reflog selection.
+An approximate date leaves the caller's offset untouched. Only the clock
+and conversion through the platform timezone cross the calendar adapter
+in `stdlib/git_driver/calendar.rv`. Test `stdlib.git_build`, `stdlib.git`
+and `python3 tests/library/git_http.py` for calendar and linked behavior.
+
 `core/git/git_trailers.rv` selects the last eligible message paragraph
 before a patch or old conflicts list. Check generated sign-offs against
 the mixed paragraph threshold before parsing the values. The adapter

@@ -540,6 +540,10 @@ mod paths {
         fn git_error_set_oom();
     }
 
+    mod calendar {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_calendar.rs"));
+    }
+
     mod strings {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_strings.rs"));
     }

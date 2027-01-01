@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,9 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_date_parse=rustv_git_date_parse",
+                     "git_date_offset_parse=rustv_git_date_offset_parse",
+                     "git_date_rfc2822_fmt=rustv_git_date_rfc2822_fmt",
                      "git_message_trailers=rustv_git_message_trailers",
                      "git_message_trailer_array_free=rustv_git_message_trailer_array_free",
                      "git_str__initstr=rustv_git_str__initstr","git_str__oom=rustv_git_str__oom",
@@ -861,6 +864,79 @@ fn test_git_build_message_trailers() -> result<unit> {
         while text_byte_at(mixed,end)!=256 { end+=1; }
         let first=if lines==0 || (signed && lines<=3) { 7 } else { end };
         test.equal(_git_trailer_block(end,|i| text_byte_at(mixed,i)),(first,end));
+        ok(())
+    })
+}
+
+fn test_git_build_date_fields() -> result<unit> {
+    let epoch = _GitCivil(70i64,0i64,1i64,0i64,0i64,0i64,4i64,0i64);
+    let expand = |stamp,utc| some(epoch);
+    let local = |t| (_git_date_seconds(t,~0),t);
+    test.equal(_git_date_number(0,255,|i| text_byte_at("2567 ",i)),(4,255));
+    test.equal(_git_date_signed(0,~0,|i| text_byte_at(" -3:",i)),(3,-3i64));
+    test.equal(_git_date_int(0xffffffff),-1i64);
+    test.equal(_git_date_header(~0,|i| text_byte_at("@7 -0130\n",i)),some((7i64,-90i64)));
+    test.equal(_git_date_zone(0,4i64,~0,|i| text_byte_at("-01:60",i)),(6,4i64));
+    test.equal(_git_date_word(0,|i| text_byte_at("WednesDay ",i)),(9,"wednesday"));
+    test.equal(_git_date_name("wednes",true),3i64);
+    test.equal(_git_date_name("janu",false),0i64);
+    test.equal(_git_date_name("ma",false),-1i64);
+    test.equal(_git_date_abbreviation("cat"),some((true,36000)));
+    test.equal(_git_date_count("last"),some(1));
+    test.equal(_log_duration("weeks"),some(604800));
+    test.equal(_git_date_seconds(epoch,~0),0i64);
+    test.expect(is_none(_git_date_order(epoch,1970i64,1i64,12i64,0i64,some(epoch),~0)),"future cutoff");
+    test.expect(is_some(_git_date_fields(epoch,24,2,0i64,~0,|i| text_byte_at("24:59:60",i),expand)),"leap second");
+    let (clock,initial) = _git_date_single(epoch,-1i64,130,4);
+    test.equal(initial,90i64);
+    test.equal(_git_date_pad(4i64,2),"04");
+    test.equal(_git_date_mail(clock,-210i64),"Thu, 1 Jan 1970 00:00:00 -03-30");
+    let stamp = "Thu, 1 Jan 1970 12:00 PM PST\0";
+    test.equal(_git_date_absolute(0i64,~0,|i| text_byte_at(stamp,i),expand,local),some((72000i64,-480i64)));
+    trials(|n| {
+        let minute = draw(n,1)%60;
+        let hour = draw(n,2)%24;
+        let delta = bit_cast::<i64>(hour*60+minute);
+        let sign = if n%2==0 { "+" } else { "-" };
+        let zone = if n%2==0 { delta } else { -delta };
+        let spelling = sign+int_text(100+hour)[1..]+":"+int_text(100+minute)[1..];
+        let value = "1970-01-02T01:00:00"+spelling+"\0";
+        let offset = if zone==-1i64 { 0i64 } else { zone };
+        let expected = 90000i64-offset*60i64;
+        test.equal(_git_date_parse(0i64,~0,|i| text_byte_at(value,i),expand,local),some((expected,some(offset),true)));
+        ok(())
+    })
+}
+
+fn test_git_build_relative_dates() -> result<unit> {
+    let current = _GitCivil(120i64,0i64,11i64,14i64,0i64,0i64,6i64,0i64);
+    let now = _git_date_seconds(current,~0);
+    let local = |t| (_git_date_seconds(t,~0),t);
+    let expand = |stamp,utc| {
+        let mut date = current;
+        if stamp<now { date.day-=(now-stamp)/86400i64; }
+        some(date)
+    };
+    let (earlier,yesterday) = _git_date_adjust(current,current,86400i64,expand,local);
+    test.equal(yesterday,now-86400i64);
+    test.equal(earlier.day,10i64);
+    let (fallback,prior) = _git_date_adjust(current,current,86400i64,
+        |stamp,utc| none::<_GitCivil>(),|t| (now,earlier));
+    test.equal((fallback.day,prior),(10i64,now-86400i64));
+    let (last,number,matched) = _git_date_relative_word(current,current,"friday",1i64,~0,expand,local);
+    test.equal((last.day,number,matched),(10i64,0i64,true));
+    let (month,rest,seen) = _git_date_relative_word(current,current,"months",13i64,~0,expand,local);
+    test.equal((month.month,month.year,rest,seen),(11i64,118i64,0i64,true));
+    let mut missing = current;
+    missing.year=-1i64;
+    test.equal(_git_date_pending(missing,1998i64).year,98i64);
+    test.equal(_git_date_relative(now,~0,|i| text_byte_at("yesterday\0",i),expand,local),(now-86400i64,true));
+    test.equal(_git_date_relative(now,~0,|i| text_byte_at("???\0",i),expand,local),(now,false));
+    trials(|n| {
+        let days = draw(n,0)%10+1;
+        let input = int_text(days)+".days.ago\0";
+        let stamp = now-bit_cast::<i64>(days)*86400i64;
+        test.equal(_git_date_parse(now,~0,|i| text_byte_at(input,i),expand,local),some((stamp,none::<i64>(),true)));
         ok(())
     })
 }
