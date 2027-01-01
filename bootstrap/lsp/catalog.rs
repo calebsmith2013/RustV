@@ -84,6 +84,46 @@ fn warning<'a>(notes: &'a BTreeMap<String, String>, name: &str) -> Option<&'a St
     notes.get(name).or_else(|| notes.get(name.split_once('.')?.0))
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn builtins() -> Catalog {
+    use super::super::scanner::{rv_editor_catalog_row, rv_EditorCatalogRow as Row};
+    let signatures: BTreeMap<_, _> = super::super::semantic_types::editor_signatures().collect();
+    let mut api = Catalog {
+        types: super::super::semantic_types::editor_types().collect(),
+        ..Catalog::default()
+    };
+    for line in include_str!("catalog.api")
+        .lines()
+        .chain(include_str!("../records.api").lines())
+        .filter(|s| !s.starts_with('#'))
+    {
+        let item = rv_editor_catalog_row(line.to_owned(),
+            |name| signatures.get(&name).map(|s| (*s).to_owned()))
+            .expect("invalid generated editor catalog");
+        match item {
+            Row::v_Call(name, signature, params, output, needs_await) => {
+                api.entries.insert(name, Entry {
+                    signature, params: params.into_vec(), output, needs_await,
+                    summary: String::new(), checked_summary: Default::default(), browser: None,
+                });
+            }
+            Row::v_Trait(name, label, start, dot) => {
+                api.traits.push((&line[start as usize..dot as usize], &line[dot as usize + 1..]));
+                api.types.insert(name, label);
+            }
+            Row::v_Enum(name, spans) => {
+                api.enums.insert(name, spans.into_vec().into_iter()
+                    .map(|(i, j)| &line[i as usize..j as usize]).collect());
+            }
+            Row::v_Record(name, fields) => {
+                api.fields.insert(name, fields.into_vec().into_iter().collect());
+            }
+        }
+    }
+    api
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn builtins() -> Catalog {
     let types: BTreeMap<_, _> = super::super::semantic_types::editor_signatures().collect();
     let mut api = Catalog {

@@ -370,3 +370,35 @@ fn test_catalog_header_fields() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_catalog_row() -> result<unit> {
+    trials(|n| {
+        let name = "sdk.sample"+int_text(n);
+        let ty = if n%2==0 { "list<text>" } else { "result<option<int>>" };
+        let result_type = if n%3==0 { ty } else { "Future<"+ty+">" };
+        let lookup = |key| if key==name { some(result_type+"\tint\tfn(text) -> unit") } else { none::<text>() };
+        let params = ["int count","fn(text) -> unit log"];
+        let label = name+"(int count, fn(text) -> unit log)";
+        let detail = if n%3==0 { label } else { "await_rust("+label+")" };
+        let expected = some(EditorCatalogRow::Call(name,detail+" -> "+ty,params,ty,n%3!=0));
+        test.equal(editor_catalog_row("args\t"+name+"\tcount\tlog",lookup),expected);
+        test.equal(editor_catalog_row("call\t"+name+"\t"+result_type+"\t"+text_join(params,"\t"),lookup),expected);
+        test.equal(editor_catalog_row("call\tnoop\tunit",lookup),
+                   some(EditorCatalogRow::Call("noop","noop() -> unit",list<text>(),"unit",false)));
+        let record = "record\t"+name+"\tlist<int> keys\tfn(int) -> text show";
+        test.equal(editor_catalog_row(record,lookup),
+                   some(EditorCatalogRow::Record(name,[("keys","list<int>"),("show","fn(int) -> text")])));
+        let trait_name = "io.Reader";
+        test.equal(editor_catalog_row("trait\t"+trait_name,lookup),
+                   some(EditorCatalogRow::Trait(trait_name,"trait "+trait_name,6,8)));
+        let base = "enum\t"+name+"\t";
+        let start = utf8.byte_len(base);
+        test.equal(editor_catalog_row(base+"Été\t雨",lookup),
+                   some(EditorCatalogRow::Enum(name,[(start,start+5),(start+6,start+9)])));
+        for invalid in ["# header","unknown\t"+name,"args\tother","args\t"+name+"\tcount",
+                        "call\tx","enum\tx\t","trait\tReader","trait\tx.","record\ta\tmissing"] {
+            test.equal(editor_catalog_row(invalid,lookup),none::<EditorCatalogRow>());
+        }
+        ok(())
+    })
+}
