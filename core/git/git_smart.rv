@@ -282,30 +282,6 @@ fn _smart_authorize(text base, _SmartRequest request, list<text> challenges,
     some("Basic "+encoding.base64(encoding.bytes(username+":"+password)))
 }
 
-// The client opens a fresh, anonymous exchange for each request. A
-// challenge authorizes at most one retry on that request. Never hand
-// a redirect to a second transport when an HTTPS identity is present.
-eq enum _SmartAction { Challenge, Decline, Read }
-
-// Require a successful response before inspecting the service media type.
-fn _smart_status(int status, bool identity, bool tried) -> result<_SmartAction> {
-    if status==401 {
-        if identity && !tried { return ok(_SmartAction::Challenge); }
-        return err("remote authentication unavailable");
-    }
-    if status>=300 && status<400 {
-        if identity || tried { return err("unexpected Git HTTPS redirect"); }
-        return ok(_SmartAction::Decline);
-    }
-    if status!=200 { return err("unexpected HTTP status "+int_text(status)); }
-    ok(_SmartAction::Read)
-}
-
-// A dumb HTTP endpoint or an unrecognized service needs the provider.
-fn _smart_reply(_SmartRequest request, list<text> media) -> bool {
-    list_len(media)==1 && utf8.ascii_lower(media[0])==request.accept
-}
-
 // Select the advertised branch and prepare the files entirely from
 // verified objects. Resolve attributes against the same committed tree.
 fn _smart_checkout(_SmartRefs remote, map<bytes,(int,bytes)> objects, text address,

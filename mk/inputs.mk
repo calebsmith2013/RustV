@@ -209,7 +209,7 @@ IMPORT_INPUTS += $(LIBRARY_CODEC) bootstrap/values/host_sha256_stream.rs
 # Modules built by the shared emit-module rule in mk/library.mk.
 CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff bigdecimal binary buffer calendar case cbor cli collections crc cron \
     crypto csv_file cuid datagrid db decimal devices devicetree diff disk docopt dotenv dsp editing elf encoding \
-    env error_context fat firmware forms fs fs_stream fuzzy geo glob graph grid history html http http_client \
+    env error_context fat firmware forms fs fs_stream fuzzy geo git_exchange glob graph grid history html http http_client \
     http_stream humanize ids initrd io iter json json_records layout log math matrix modbus mqtt mssql multiboot \
     multipart music mysql navigation net neural numeric object_id option packed packet parallel parquet pcm pe \
     physics plot postgres psf random random_native ranges regex resample result safetensors semver sensors seq \

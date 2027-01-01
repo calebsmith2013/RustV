@@ -1955,6 +1955,16 @@ fn test_git_pinned_transfers() -> result<unit> {
 }
 
 fn git_absent_repository(http.Request request) -> result<http.Reply> {
+    if request.path=="/exchange" || request.path=="/denied" {
+        if request.method!="POST" || http.request_header(request,"content-type")!=some("application/x-git-upload-pack-request") ||
+           http.request_header(request,"accept")!=some("application/x-git-upload-pack-result") {
+            return http.plain(400,"missing header");
+        }
+        if request.path=="/denied" || http.request_header(request,"authorization")!=some("fixture") {
+            return http.with_header(http.plain(401,"challenge")?,"WWW-Authenticate","Basic realm=\"fixture\"");
+        }
+        return http.reply(200,"application/x-git-upload-pack-result",request.body);
+    }
     let discover = request.method=="GET" && request.path=="/backup/info/refs" &&
         request.query=="service=git-receive-pack";
     let backup = request.method=="POST" && request.path=="/backup/git-receive-pack";
@@ -1995,6 +2005,36 @@ fn git_absent_fixture(task.Group<result<unit>> jobs) -> result<text> {
     let reply = http.get(url,map<text,text>(),64)?;
     test.equal((reply.status,reply.body),(404,"no such repository"));
     ok(server.address)
+}
+
+fn test_git_http_exchange() -> result<unit> {
+    let jobs: task.Group<result<unit>> = task.group();
+    defer task.cancel_group(jobs);
+    let base = "http://"+git_absent_fixture(jobs)?;
+    let client = http.client(1,5000)?;
+    let accept = "application/x-git-upload-pack-result";
+    let content = "application/x-git-upload-pack-request";
+    let results = trials(|n| {
+        let body = encoding.bytes("packet-"+int_text(n));
+        let url = base+"/exchange";
+        // A single slot has to be returned on both 401 and 200. Only
+        // this local fixture accepts a synthetic challenge response.
+        let reply = _smart_exchange(client,"POST",url,accept,content,64,some(body),true,|values| {
+            if values==["Basic realm=\"fixture\""] { some("fixture") } else { none() }
+        })?;
+        test.equal(reply,some(body));
+        let refused = if n%2==0 { url } else { base+"/denied" };
+        test.equal(_smart_exchange(client,"POST",refused,accept,content,64,some(body),n%2!=0,
+            |_| some("fixture")),err("remote authentication unavailable"));
+        test.equal(_smart_exchange(client,"POST",url,accept,content,64,some(body),true,
+            |_| none()),err("remote authentication unavailable"));
+        test.equal(_smart_exchange(client,"POST",url,accept,content,1,some(body),true,
+            |_| none()),ok(none::<bytes>()));
+        ok(())
+    });
+    task.cancel_group(jobs);
+    let _ = task.gather(jobs)?;
+    results
 }
 
 fn test_git_local_transport() -> result<unit> {
@@ -9217,10 +9257,10 @@ fn test_git_http_clone_plan() -> result<unit> {
                     base+"/%2e",base+"\\file",base+"\n",base+" name"] {
             test.expect(is_none(_smart_requests(bad)),"unsuitable smart URL");
         }
-        test.expect(_smart_reply(first,["Application/X-Git-Upload-Pack-Advertisement"]),"media");
-        test.expect(_smart_reply(next,[next.accept]),"pack type");
-        test.expect(!_smart_reply(first,[next.accept]),"wrong service");
-        test.expect(!_smart_reply(first,[first.accept,first.accept]),"duplicate media");
+        test.expect(_smart_reply(first.accept,["Application/X-Git-Upload-Pack-Advertisement"]),"media");
+        test.expect(_smart_reply(next.accept,[next.accept]),"pack type");
+        test.expect(!_smart_reply(first.accept,[next.accept]),"wrong service");
+        test.expect(!_smart_reply(first.accept,[first.accept,first.accept]),"duplicate media");
         let redirect=300+n%100;
         test.equal(_smart_status(redirect,false,false),ok(_SmartAction::Decline));
         test.equal(_smart_status(401,true,false),ok(_SmartAction::Challenge));

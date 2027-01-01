@@ -229,7 +229,7 @@ pub async fn rv_https_credentials(
 enum TransportAuth {
     Agent,
     Anonymous,
-    Https(HttpsCredentials),
+    Https(Arc<HttpsCredentials>),
 }
 // Resolve the optional SSH identity selected for the current process.
 pub(crate) fn selected_ssh_identity() -> result<option<PathBuf>, text> {
@@ -265,7 +265,7 @@ pub fn rv_clone_https(
     PathBuf destination,
     HttpsCredentials credentials,
 ) -> TaskFuture<result<(), text>> {
-    clone_repository(address, destination, TransportAuth::Https(credentials), none())
+    clone_repository(address, destination, TransportAuth::Https(Arc::new(credentials)), none())
 }
 // Validate an anonymous HTTP remote before opening a connection.
 fn public_http(&str address) -> bool {
@@ -473,7 +473,7 @@ pub fn rv_fetch_update_https(
     if let err(issue) = result {
         return Box::pin(async move { err(issue) });
     }
-    fetch_update(repo, some(address), TransportAuth::Https(pair), none())
+    fetch_update(repo, some(address), TransportAuth::Https(Arc::new(pair)), none())
 }
 
 // Fetch on a worker and return a status with any proposed fast-forward.

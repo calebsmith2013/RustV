@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One smart Git request and its optional authentication challenge.
+use std http;
+use std text as utf8;
+
+// The client opens a fresh, anonymous exchange for each request. A
+// challenge authorizes at most one retry on that request. Never hand
+// a redirect to a second transport when an HTTPS identity is present.
+eq enum _SmartAction { Challenge, Decline, Read }
+
+// Require a successful response before inspecting the service media type.
+fn _smart_status(int status, bool identity, bool tried) -> result<_SmartAction> {
+    if status==401 {
+        if identity && !tried { return ok(_SmartAction::Challenge); }
+        return err("remote authentication unavailable");
+    }
+    if status>=300 && status<400 {
+        if identity || tried { return err("unexpected Git HTTPS redirect"); }
+        return ok(_SmartAction::Decline);
+    }
+    if status!=200 { return err("unexpected HTTP status "+int_text(status)); }
+    ok(_SmartAction::Read)
+}
+
+// A dumb HTTP endpoint or an unrecognized service needs the provider.
+fn _smart_reply(text accept, list<text> media) -> bool {
+    list_len(media)==1 && utf8.ascii_lower(media[0])==accept
+}
+
+// Keep the response inside one iteration. A challenge must release the
+// client's only stream slot before opening the authenticated request.
+fn _smart_exchange(http.Client client, text method, text address, text accept, text content,
+                   int limit, option<bytes> body, bool identity,
+                   fn(list<text>) -> option<text> authorize) -> result<option<bytes>> {
+    let mut call = http.set_header(http.request(method,address)?,"accept",accept)?;
+    if let some(data) = body {
+        call = http.set_header(http.bytes_body(call,data),"content-type",content)?;
+    }
+    let mut tried = false;
+    loop {
+        let stream = match http.open(client,call,limit) {
+            ok(reply) { reply }
+            err(reason) {
+                if reason=="response exceeds byte limit" && !tried { return ok(none()); }
+                return err(reason);
+            }
+        };
+        match _smart_status(stream.status,identity,tried)? {
+            _SmartAction::Read {
+                if !_smart_reply(accept,http.header_values(stream,"content-type")) { return ok(none()); }
+                return match http.read_bytes(stream) {
+                    ok(data) { ok(some(data)) }
+                    err(_) { ok(none()) }
+                };
+            }
+            _SmartAction::Decline { return ok(none()); }
+            _SmartAction::Challenge {
+                let some(header) = authorize(http.header_values(stream,"www-authenticate"))
+                    else { return err("remote authentication unavailable"); };
+                call = http.set_header(call,"authorization",header)?;
+                tried = true;
+            }
+        }
+    }
+}

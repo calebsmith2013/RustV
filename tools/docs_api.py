@@ -345,6 +345,7 @@ def rustv_sources():
     yield "lfs", ROOT / "core/lfs/lfs_checkout.rv"
     for name in (*sdk_packages.GIT_TREE, *sdk_packages.GIT_HISTORY):
         yield "git", sdk_packages.core_source(name, ROOT)
+    yield "git", sdk_packages.core_source("git_exchange", ROOT)
     yield "test", ROOT / "core/test/test_assertions.rv"
     yield "test", ROOT / "core/test/test_fixtures.rv"
     yield "test", ROOT / "core/test/test_schedule.rv"

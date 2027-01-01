@@ -404,48 +404,30 @@ pub(super) async fn smart_mirror(super::Repository handle, text address) -> resu
     ok(true)
 }
 
-// Use the SDK's asynchronous HTTP client. File I/O and pack decoding
-// run on workers, so no network wait occupies a blocking worker slot.
+#[cfg(target_os = "linux")]
+#[allow(nonstandard_style, unused_parens)]
+mod exchange {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/git_exchange.rs"));
+}
+
+// Keep the identity scoped to the original route. RustV opens the
+// request anonymously and invokes this callback only for a challenge.
 #[cfg(target_os = "linux")]
 async fn smart_exchange(crate::http::Client client, rustv::rv__SmartRequest request,
                         option<Arc<[u8]>> body, &str base, &TransportAuth auth)
         -> result<option<Arc<[u8]>>, text> {
-    use crate::http;
-    let mut call = await_rust(http::rv_request(request.p_method.clone(), request.p_url.clone()))?;
-    call = await_rust(http::rv_set_header(call, "accept".into(), request.p_accept.clone()))?;
-    if let some(data) = body {
-        call = await_rust(http::rv_bytes_body(call, data));
-        call = await_rust(http::rv_set_header(call, "content-type".into(), request.p_content.clone()))?;
-    }
-    // rv_open sends one request. Discard the challenge stream before
-    // borrowing the client's only slot again. Never follow a redirect
-    // with the authorized call or reuse its header for another target.
-    let credentials = match auth { TransportAuth::Https(pair) => some(pair), _ => none() };
-    let mut tried = false;
-    let stream = loop {
-        use rustv::rv__SmartAction as Action;
-        let stream = match await_rust(Box::pin(http::rv_open(client.clone(), call.clone(), request.p_limit))) {
-            ok(stream) => stream,
-            err(e) if e == "response exceeds byte limit" && !tried => return ok(none()),
-            err(e) => return err(e),
-        };
-        match rustv::rv__smart_status(stream.p_status, credentials.is_some(), tried)? {
-            Action::v_Read => break stream,
-            Action::v_Decline => return ok(none()),
-            Action::v_Challenge => {
-                let pair = credentials.ok_or("remote authentication unavailable")?;
-                let challenges = await_rust(http::rv_header_values(stream, "www-authenticate".into()));
-                let header = rustv::rv__smart_authorize(base.into(), request.clone(),
-                    rustv::RvList::new(challenges.into_vec()), pair.username.clone(), pair.password.clone(),
-                    |url| pair.permits(&url)).ok_or("remote authentication unavailable")?;
-                call = await_rust(http::rv_set_header(call, "authorization".into(), header))?;
-                tried = true;
-            }
-        }
-    };
-    let media = await_rust(http::rv_header_values(stream.clone(), "content-type".into()));
-    if !rustv::rv__smart_reply(request, rustv::RvList::new(media.into_vec())) { return ok(none()); }
-    ok(await_rust(http::rv_read_bytes(stream)).ok())
+    let base = base.to_owned();
+    let credentials = match auth { TransportAuth::Https(pair) => some(pair.clone()), _ => none() };
+    await_rust(exchange::rv__smart_exchange(client, request.p_method.clone(), request.p_url.clone(),
+        request.p_accept.clone(), request.p_content.clone(), request.p_limit, body,
+        credentials.is_some(), move |values: rustv_std::RvList<String>| {
+            std::future::ready(credentials.as_ref().and_then(|pair| {
+                rustv::rv__smart_authorize(base.clone(), request.clone(), rustv::RvList::new(values.into_vec()),
+                    pair.username.clone(), pair.password.clone(), |url| pair.permits(&url))
+            }))
+        }))
 }
 
 // Keep one inflater workspace per pack. RustV checks all boundaries,
