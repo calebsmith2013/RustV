@@ -257,7 +257,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/document.rs build/document-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(SERVICE_SOURCES) -o build/service-stage2.rs
 	cmp build/service.rs build/service-stage2.rs
-	build/rustv2 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES) -o build/json_scan-stage2.rs
+	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(JSON_SCAN_SOURCES) -o build/json_scan-stage2.rs
 	cmp build/json_scan.rs build/json_scan-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::error core/error/error.rv -o build/error-stage2.rs
 	cmp build/error.rs build/error-stage2.rs

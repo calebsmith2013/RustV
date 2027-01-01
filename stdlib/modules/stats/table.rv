@@ -82,11 +82,6 @@ mod host {
     pub(crate) use crate::task::worker_limit as rv_worker_limit;
     pub(crate) type Handle = Arc<Mutex<Data>>;
 
-    // Expose the UTF-8 bytes used to compare a text field.
-    pub(super) fn rv_text_data(text value) -> Arc<[u8]> {
-        value.into_bytes().into()
-    }
-
     // Reuse the synchronous series median on a retained column sample.
     pub(super) fn rv_sample_median(NativeList<f64> values) -> result<f64, text> {
         median(values.into_shared())

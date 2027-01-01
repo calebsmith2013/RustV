@@ -8,16 +8,6 @@ pub(super) fn rv_float_digits(int bits, bool single) -> text {
     crate::csv_format::codec::rv__json_float(bits, single)
 }
 
-// Transfer the input string's bytes to shared scanner storage.
-pub(super) fn rv_text_data(text input) -> Arc<[u8]> {
-    input.into_bytes().into()
-}
-
-// Return the byte length of the shared input snapshot.
-pub(super) fn rv_length(Arc<[u8]> data) -> int {
-    len(data) as int
-}
-
 // Copy a scanned token between two validated UTF-8 boundaries.
 pub(super) fn rv_fragment(Arc<[u8]> data, int start, int end) -> text {
     std::str::from_utf8(&data[start as usize..end as usize])

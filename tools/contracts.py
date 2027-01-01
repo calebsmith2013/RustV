@@ -414,7 +414,7 @@ FRAGMENTS = {
     # types with the storage tests. File handles stay in the SDK.
     "json_compact": (("use std text as utf8;", "host fn float_digits("), ("fn _number(", "enum _Compact "),
                      ("fn _indent_before(", "fn _json_text(")),
-    "json_scan": (("struct _Source(", None),),
+    "json_scan": (("use std bytes ", "host fn fragment("), ("struct _Source(", None)),
     "json_raw": (("fn _opening(", "fn raw_array("),),
     "json_typed": (("struct _Read(", "fn _typed_result("), ("fn _typed_open(", "fn _typed_tree("), ("fn _tree_key_number(", None)),
     "json_value": (("eq enum _Node ", "fn is_null("),),
@@ -433,7 +433,7 @@ FRAGMENTS = {
                                  ("copy struct _SvPixel(", "fn _sv_lut(")),
     "qr_data": (("fn _count_bits(", "fn _cost("),),
     "qr_decode": (("use std bytes as buf;", "fn _sample("), ("fn _read_bits(", "fn _decode(")),
-    "regex_api": (("use std bytes ", "host fn text_data("), ("struct Pattern(", None)),
+    "regex_api": (("use std bytes ", None),),
     "service": (("use std text as utf8;", "host fn directory("), ("fn _location(", None)),
     "system": (("use std text;", "host fn session("), ("fn _tools(", None)),
     "task": (("fn _worker_limit(", None),),
@@ -451,7 +451,7 @@ FRAGMENTS = {
                           ("fn _accept(", None)),
     "websocket_frame": (("use std bytes ", "fn inspect("), ("fn header(", "fn mask("),
                         ("struct Decoded(", None)),
-    "xml": (("use std bytes ", "host fn text_data("), ("struct Item(", "fn elements(")),
+    "xml": (("use std bytes ", "host fn literal("), ("struct Item(", "fn elements(")),
     "zip_reader": (("use std bytes ", "host fn expand_file("), ("struct _Directory(", None)),
     "zip_writer": (("use std bytes ", "host fn compress_file("), ("struct ZipFile(", None)),
 }

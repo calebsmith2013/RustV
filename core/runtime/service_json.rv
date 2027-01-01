@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A timer keeps native paths as UTF-8 strings in schedule.json. Preserve
 // the original field order and omit the optional login path when absent.
+use std bytes as buf;
+
 struct _Schedule(text executable, text cwd, list<text> args, int first, int interval, option<text> login);
 
 // Require a string token and decode its timer configuration value.
@@ -24,7 +26,7 @@ fn _timer_args(_Source src, int start) -> result<(int, list<text>)> {
 
 // Decode persisted timer settings into a job description.
 fn _timer_decode(bytes data) -> result<_Schedule> {
-    let src = _range_source(data, 0, length(data), false);
+    let src = _range_source(data, 0, buf.len(data), false);
     let mut at = _opening(src, 123)?;
     let mut executable = "";
     let mut cwd = "";

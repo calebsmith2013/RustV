@@ -2,6 +2,7 @@
 // Bind capture names once per replacement. Literals keep their original
 // bytes, including invalid UTF-8 in binary replacements.
 use std bytes as buf;
+use std encoding;
 
 enum _Part { Literal(bytes), Group(int) }
 struct _Template(list<_Part> pieces, bool captures);
@@ -78,8 +79,8 @@ fn _rewrite(_Program program, bytes input, _Template plan, int limit, int budget
 
 // Rewrite text under count and output budgets and decode the resulting bytes.
 fn _replace_text(Pattern pattern, text input, text replacement, int limit, bool literal, int budget) -> option<text> {
-    let plan = _template(pattern.engine, text_data(replacement), literal);
-    let data = _rewrite(pattern.engine, text_data(input), plan, limit, budget)?;
+    let plan = _template(pattern.engine, encoding.bytes(replacement), literal);
+    let data = _rewrite(pattern.engine, encoding.bytes(input), plan, limit, budget)?;
     some(buf.utf8_lossy(data))
 }
 

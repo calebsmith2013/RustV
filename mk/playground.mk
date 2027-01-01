@@ -61,7 +61,7 @@ build/playground_toml.rs: core/toml/toml.rv $(TOML_TREE_SOURCES) build/rustv0 $(
 
 PLAYGROUND_JSON := $(JSON_SCAN_SOURCES) playground/reply.rv playground/csv_input.rv
 build/playground_json.rs: $(PLAYGROUND_JSON) build/rustv0 $(GENERATOR_RULES) mk/playground.mk
-	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(PLAYGROUND_JSON))
+	$(call emit_source,build/rustv0 emit-sync $(PLAYGROUND_JSON))
 
 build/light_pass.rs: core/lantern/light_pass.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk
 	$(call emit_source,build/rustv0 emit-sync --slices $<)

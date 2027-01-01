@@ -13,10 +13,3 @@ pub use quoting::rv_escape;
 pub(crate) mod engine {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/regex_template.rs"));
 }
-
-mod host {
-    // Transfer a string's UTF-8 bytes into shared storage for matching.
-    pub(super) fn rv_text_data(text input) -> std::sync::Arc<[u8]> {
-        input.into_bytes().into()
-    }
-}

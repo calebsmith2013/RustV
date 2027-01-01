@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
 // Deliver only whole tokens to a record visitor. The last token in a
 // read may span many pages. Scan each byte of it once to find its end,
 // then let the usual typed scanner validate its spelling and UTF-8.
 fn _page_cut(bytes data, mut bool quoted, mut bool escape) -> (int, bool, bool) {
     let mut cut = 0;
-    for i in 0..length(data) {
+    for i in 0..buf.len(data) {
         let ch = byte_at(data, i);
         if quoted {
             if escape { escape = false; }
@@ -24,7 +26,7 @@ fn _page_cut(bytes data, mut bool quoted, mut bool escape) -> (int, bool, bool) 
 // text, byte range and JSONL entry points relative to their own origin.
 fn _page_source(_Source old, bytes data) -> _Source {
     let (line, column) = _location(old, old.end);
-    _Source(data, 0, length(data), false, line, column)
+    _Source(data, 0, buf.len(data), false, line, column)
 }
 
 // Deliver a complete token prefix, or give the scanner the unfinished
@@ -36,7 +38,7 @@ fn _page_tokens(_Source old, mut bool buffered, mut bool quoted, mut bool escape
                 mut fn() -> bytes take) -> result<(option<_Source>,bool,bool)> {
     loop {
         let block = read()?;
-        let size = length(block);
+        let size = buf.len(block);
         if size == 0 {
             if !buffered { return ok((none(),false,false)); }
             return ok((some(_page_source(old,take())),false,false));

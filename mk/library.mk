@@ -684,7 +684,7 @@ build/json_host_scan.rs: $(JSON_HOST_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(JSON_HOST_SOURCES))
 
 build/json_scan.rs: $(JSON_SCAN_SOURCES) build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(JSON_SCAN_SOURCES))
+	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(JSON_SCAN_SOURCES))
 
 REGEX_TEMPLATE_SOURCES := core/bytes/byte_search.rv core/bytes/utf8_decode.rv core/regex/regex_template.rv \
     core/regex/regex_unicode.rv core/regex/regex_ranges.rv core/regex/regex_escape.rv core/regex/regex_class.rv \

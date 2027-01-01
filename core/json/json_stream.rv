@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding;
+
 // Reads share a snapshot. Only feeding an unread suffix and a nonempty
 // chunk at the same time needs a new allocation.
 host fn joined(bytes data, int start, bytes chunk) -> result<bytes>;
@@ -13,7 +16,7 @@ fn stream_bytes(bytes data) -> Stream {
 
 // Start a finished stream of successive JSON values from text.
 fn stream(text text) -> Stream {
-    stream_bytes(text_data(text))
+    stream_bytes(encoding.bytes(text))
 }
 
 // Create an empty stream that accepts chunks.
@@ -25,13 +28,13 @@ fn buffer() -> Stream {
 // zero.
 fn offset(Stream stream) -> int { stream.base + stream.position }
 // Count bytes still held for reading, including any trailing whitespace.
-fn buffered(Stream stream) -> int { length(stream.data) - stream.position }
+fn buffered(Stream stream) -> int { buf.len(stream.data) - stream.position }
 
 // Append bytes to a stream that is still open.
 fn feed(Stream stream, bytes chunk) -> result<Stream> {
     if stream.sealed { return err("cannot feed a finished JSON stream"); }
-    if length(chunk) == 0 { return ok(stream); }
-    if length(chunk) > ~0 - stream.base - length(stream.data) {
+    if buf.len(chunk) == 0 { return ok(stream); }
+    if buf.len(chunk) > ~0 - stream.base - buf.len(stream.data) {
         return err("JSON stream offset overflow");
     }
     let data = if buffered(stream) == 0 { chunk }
@@ -75,7 +78,7 @@ fn _stream_boundary(_Source src, int start, int end) -> bool {
 
 // Locate the next complete value and return its start, end and updated stream cursor.
 fn _read_span(Stream cursor) -> result<option<(int, int, Stream)>> {
-    let size = length(cursor.data);
+    let size = buf.len(cursor.data);
     let src = _range_source(cursor.data, cursor.position, size, !cursor.sealed);
     let start = _skip(src, cursor.position);
     if start == size { return ok(none()); }

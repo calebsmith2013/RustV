@@ -3,9 +3,8 @@
 // Names are compared as bytes. References are reported without expansion.
 use host;
 use std bytes as buf;
+use std encoding;
 
-// Borrow the encoded bytes of a text input.
-host fn text_data(text input) -> bytes;
 // Convert XML bytes to text and report invalid encoding.
 host fn literal(bytes data) -> result<text>;
 
@@ -294,7 +293,7 @@ fn _eof() -> result<bytes> { ok(b"") }
 
 // Collect start and empty element names, skipping closing tags and text.
 fn elements(text input) -> result<list<text>> {
-    let mut reader = _reader(text_data(input), true);
+    let mut reader = _reader(encoding.bytes(input), true);
     let mut names = list<text>();
     loop {
         reader = _advance(reader, _eof, true);

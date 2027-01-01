@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The v1 plaintext is a JSON object of strings. Read it directly to
 // avoid a second tree of values or including a secret in a diagnostic.
+use std bytes as buf;
 use std text as utf8;
 
 // Decode a persisted vault store from its JSON byte range.
 fn _vault_decode(bytes data) -> result<map<text, text>> {
-    let src = _range_source(data, 0, length(data), false);
+    let src = _range_source(data, 0, buf.len(data), false);
     let mut at = _opening(src, 123)?;
     let mut store = map<text, text>();
     while _peek(src, at) != 125 {

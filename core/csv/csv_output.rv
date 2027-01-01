@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Validate once per stream. A custom record end takes precedence over CRLF.
 use std bytes as buf;
+use std encoding;
 
 copy enum _Style { Always, Necessary, Never, NonNumeric }
 
@@ -182,7 +183,7 @@ fn _append(mut _Encoder writer, list<bytes> row) -> result<(_Encoder, bytes)> {
 // Encode record field names as UTF-8 header cells.
 fn _labels(list<text> names) -> list<bytes> {
     let mut fields = list<bytes>();
-    for name in names { push(fields, text_data(name)); }
+    for name in names { push(fields, encoding.bytes(name)); }
     fields
 }
 

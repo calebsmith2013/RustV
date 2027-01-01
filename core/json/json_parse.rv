@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The open containers share two stacks of completed children and keys.
 // Each frame stores only the boundaries of its own unfinished rows.
+use std bytes as buf;
+
 struct _Level(int close, int first, int names);
 
 // Finish an array or object from the accumulated entries at one parse depth.
@@ -117,7 +119,7 @@ fn parse(text text) -> result<Value> { _parse_json(_source(text)) }
 // Parse JSON directly from a byte buffer. Invalid UTF-8 or malformed JSON returns an error
 // without an intermediate text conversion.
 fn parse_bytes(bytes bytes) -> result<Value> {
-    _parse_json(_range_source(bytes, 0, length(bytes), false))
+    _parse_json(_range_source(bytes, 0, buf.len(bytes), false))
 }
 
 // A complete span borrows the stream's bytes. Its line and column

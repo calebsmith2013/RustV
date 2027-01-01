@@ -3,11 +3,10 @@
 // arbitrary bytes. Retain byte extrema from the start in case a later
 // field changes the column's kind.
 use std bytes as buf;
+use std encoding;
 use std math;
 use std text as utf8;
 
-// Expose a text field as bytes for statistical processing.
-host fn text_data(text value) -> bytes;
 // Compute the median of the collected floating-point samples.
 host fn sample_median(list<f64> samples) -> result<f64>;
 
@@ -151,15 +150,15 @@ fn _column(_Cell cell, _Options spec) -> result<Column> {
         if cell.kind == _INTEGER {
             kind = "integer";
             if let some(extent) = cell.integers {
-                low = some(text_data(i64_text(extent.low)));
-                high = some(text_data(i64_text(extent.high)));
+                low = some(encoding.bytes(i64_text(extent.low)));
+                high = some(encoding.bytes(i64_text(extent.high)));
             }
             sum = some(_integer_text(cell.sum));
         } else {
             kind = "float";
             if let some(extent) = cell.reals {
-                low = some(text_data(utf8.decimal(extent.low)));
-                high = some(text_data(utf8.decimal(extent.high)));
+                low = some(encoding.bytes(utf8.decimal(extent.low)));
+                high = some(encoding.bytes(utf8.decimal(extent.high)));
             }
             if let some(value) = cell.sum.real { sum = some(utf8.decimal(value)); }
         }

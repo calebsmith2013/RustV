@@ -25,11 +25,6 @@ mod host {
         list![0; count as usize].into()
     }
 
-    // Preserve UTF-8 bytes for names and extended headers.
-    pub(super) fn rv_text_data(text value) -> Arc<[u8]> {
-        value.into_bytes().into()
-    }
-
     // Tell the path parser whether a backslash is a system separator.
     pub(super) fn rv_windows() -> bool {
         cfg!(windows)

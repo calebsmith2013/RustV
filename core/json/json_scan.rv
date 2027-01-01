@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Raw JSON keeps the spelling of numbers, strings and nested containers.
 // Only object keys requested by the caller need to become Unicode text.
-host fn text_data(text input) -> bytes;
-// Report the length of the scanner's input byte buffer.
-host fn length(bytes data) -> int;
+use std bytes as buf;
+use std encoding;
+
 // Extract the requested source fragment for the scanner.
 host fn fragment(bytes data, int start, int end) -> text;
 
@@ -16,8 +16,8 @@ fn _range_source(bytes data, int start, int end, bool open) -> _Source {
 
 // Create a complete scanner input from the text's UTF-8 representation.
 fn _source(text input) -> _Source {
-    let data = text_data(input);
-    _range_source(data, 0, length(data), false)
+    let data = encoding.bytes(input);
+    _range_source(data, 0, buf.len(data), false)
 }
 
 // Recognize the four whitespace bytes accepted by JSON.

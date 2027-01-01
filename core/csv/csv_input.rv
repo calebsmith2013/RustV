@@ -2,6 +2,7 @@
 // The same record machine consumes an in-memory buffer or successive
 // blocks of a stream. A partial field owns one slice per block.
 use std bytes as buf;
+use std encoding;
 
 copy enum _Phase { Empty, First, Plain, Quoted, Escaped, Closed }
 copy struct _Input(int delimiter, int quote, int escape, int end, bool crlf,
@@ -187,7 +188,7 @@ fn _as_bytes(list<bytes> row) -> list<bytes> { row }
 fn _parse(text input, int limit) -> result<list<list<text>>> {
     let mut spec = dialect();
     spec.headers = false;
-    _rows(text_data(input), spec, limit, _as_text)
+    _rows(encoding.bytes(input), spec, limit, _as_text)
 }
 
 // Decode records as byte fields under the chosen dialect and row limit.

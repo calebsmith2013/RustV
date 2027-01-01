@@ -152,6 +152,20 @@ Do not reserve or move the allocation between initializing the spare
 bytes and committing that prefix. Test both Tokio's `ReadBuf` and the
 `combine` reader when changing the interface.
 
+## Shared text input
+
+Archive names, CSV fields, JSON input, regular expressions, statistics
+and XML use `encoding.bytes` in the RustV sources. Use `bytes.len` for
+JSON byte counts, including the timer, vault, replay and worker readers
+in `mk/library.mk`'s `JSON_SCAN_SOURCES`. The scanner shares the byte and encoding
+modules in `native_core`. Keep its runtime path identical in the stage
+checks and the portable SDK. The playground builds the scanner with
+its own runtime because it only shares Unicode text operations.
+The host still joins streaming
+pages with checked allocation and converts scanned fragments to text.
+Run `python3 tools/contracts.py stdlib.state_files stdlib.service_host stdlib.regex_budget --stage 2`
+and `python3 tests/stages/json_stream.py` to check both scanner builds.
+
 ## Optional JSON host
 
 `core/runtime/record_derive.rv` reads record declarations and emits

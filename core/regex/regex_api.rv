@@ -2,9 +2,7 @@
 // Keep offsets in bytes through search, capture extraction and replacement.
 // Text patterns can consume only complete UTF-8 scalars.
 use std bytes as buf;
-
-// Expose the UTF-8 bytes of text for matching.
-host fn text_data(text input) -> bytes;
+use std encoding;
 
 struct Pattern(private _Program engine);
 struct BytePattern(private _Program engine);
@@ -37,7 +35,7 @@ fn compile_bytes(text pattern, bool ignore_case, bool multiline, bool dot_all) -
 
 // Test whether any part of the input matches a compiled pattern.
 fn is_match(Pattern pattern, text text) -> bool {
-    let data = text_data(text);
+    let data = encoding.bytes(text);
     is_some(_search(pattern.engine, data, buf.len(data), 0, false, true))
 }
 
@@ -48,14 +46,14 @@ fn matches_bytes(BytePattern pattern, bytes input) -> bool {
 
 // Return the first matching substring as optional text.
 fn find(Pattern pattern, text text) -> option<text> {
-    let data = text_data(text);
+    let data = encoding.bytes(text);
     let hit = _search(pattern.engine, data, buf.len(data), 0, false, false)?;
     some(buf.utf8_lossy(data[hit.start..hit.end]))
 }
 
 // Gather successive text matches up to the requested count.
 fn _collect(Pattern pattern, text text, int limit) -> list<Match> {
-    let data = text_data(text);
+    let data = encoding.bytes(text);
     let size = buf.len(data);
     let mut matches = list<Match>();
     let mut previous = ~0;
@@ -85,7 +83,7 @@ fn _capture(_Hit hit, int group) -> option<(int, int)> {
 
 // Return the first match as a list of optional groups, including the full match at index zero.
 fn captures(Pattern pattern, text text) -> option<list<option<text>>> {
-    let data = text_data(text);
+    let data = encoding.bytes(text);
     let hit = _search(pattern.engine, data, buf.len(data), 0, true, false)?;
     let mut out = list<option<text>>();
     for i in 0..pattern.engine.groups {

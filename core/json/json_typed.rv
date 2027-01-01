@@ -2,6 +2,8 @@
 // A typed read walks fields in source order. In particular a record can
 // reject the second occurrence of a key before its value is decoded.
 // The host maps each token to the visitor requested by a generated type.
+use std bytes as buf;
+
 
 struct _Read(int at, option<text> issue, bool located, list<(option<text>, int)> events);
 
@@ -26,7 +28,7 @@ fn decode(text input, mut fn(_Source, int) -> _Read bind) -> result<unit> {
 
 // Decode a typed value from the complete input byte span.
 fn decode_bytes(bytes data, mut fn(_Source, int) -> _Read bind) -> result<unit> {
-    _typed_range(data, 0, length(data), bind)
+    _typed_range(data, 0, buf.len(data), bind)
 }
 
 // A JSONL row and a stream record own a range in the original input.

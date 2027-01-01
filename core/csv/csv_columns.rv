@@ -3,6 +3,7 @@
 // and give the constructor its values in declaration order.
 use std text as utf8;
 use std bytes as buf;
+use std encoding;
 
 copy enum _Kind { Text, Boolean, Integer(int, bool), Decimal(bool) }
 struct _Field(text name, _Kind kind, bool optional, bool defaulted);
@@ -116,7 +117,7 @@ fn columns(int count, fn(int) -> text name) -> list<text> {
 
 // Decode text using the default dialect, schema and record constructor.
 fn decode<T>(text input, _Schema schema, fn(list<_Value>) -> result<T> record) -> result<list<T>> {
-    decode_with(text_data(input), dialect(), schema, record)
+    decode_with(encoding.bytes(input), dialect(), schema, record)
 }
 
 // Decode byte records with the supplied dialect, matching header fields before constructing

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Replay ticks count rendered inputs, not compressed rows. A hold still
 // has exactly one initial frame with its text and edge transitions.
+use std bytes as buf;
 use std text as utf8;
 use std math;
 
@@ -83,7 +84,7 @@ fn _input_check(_InputStep row, list<text> keys, list<text> buttons) -> result<u
 // A live browser sample arrives without a tape header or a tick budget.
 // Return only a complete, validated sample so rejected messages do not advance the game.
 fn _input_live(bytes data, list<text> keys, list<text> buttons) -> result<_InputStep> {
-    let src = _range_source(data,0,length(data),false);
+    let src = _range_source(data,0,buf.len(data),false);
     let (end,row) = _input_step(src,_skip(src,0),"$")?;
     _complete(src,end)?;
     _input_check(row,keys,buttons)?;
@@ -93,7 +94,7 @@ fn _input_live(bytes data, list<text> keys, list<text> buttons) -> result<_Input
 // Reject trailing input and check the total by subtraction to avoid overflow.
 fn _input_replay(bytes data, int width, int height, list<text> keys, list<text> buttons)
     -> result<(_InputTape,int)> {
-    let size = length(data);
+    let size = buf.len(data);
     if size > 2097152 { return err("replay exceeds 2 MiB"); }
     let src = _range_source(data,0,size,false);
     let prefix = "invalid Lantern replay. ";

@@ -1030,7 +1030,7 @@ def build(work, root, driver, suite, timeout, env, measured):
             code = disable_bindings(code, source, expected=2) + "\n" + lower(SHELL_CALLS)
         if name == SERVICE and file == "timer_json.rs":
             code = "".join(native_body(code, key) for key in
-                           ("rv_text_data", "rv_length", "rv_fragment", "rv_joined"))
+                           ("rv_fragment", "rv_joined"))
         if name == SERVICE and file == "timer_host.rs":
             # Resolve std explicitly in the nested host module as well.
             code = code.replace("mod host {", "mod host {\n    use super::std;", 1)

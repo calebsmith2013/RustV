@@ -131,9 +131,6 @@ fn encode_rows(list<list<bytes>> rows, Dialect dialect) -> result<bytes> {
     ok(_finish_lines(lines))
 }
 
-// Convert a CSV text input to its UTF-8 byte representation.
-host fn text_data(text input) -> bytes;
-
 // Parse CSV text into a list of text rows, retaining the first record as data.
 fn parse(text input) -> result<list<list<text>>> {
     _parse(input, ~0)

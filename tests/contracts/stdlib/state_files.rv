@@ -9,8 +9,6 @@ use std task;
 use std test;
 use std text;
 
-fn length(bytes data) -> int { bytes.len(data) }
-fn text_data(text input) -> bytes { encoding.bytes(input) }
 fn fragment(bytes data, int start, int end) -> text {
     test.expect(start<=end && end<=bytes.len(data),"invalid number range");
     let ok(value) = encoding.text(data[start..end]) else {
@@ -206,11 +204,11 @@ fn test_json_page_cuts() -> result<unit> {
         for (token,kind) in [(" \r\n{\t",1),(name,2),(":[",1),(int_text(n),0),(",\n",1),
                              (value,2),(",",1),("\"雪\\\"\\\\🚲\"",2),(", ",1),("true",0),
                              (",",1),("null",0),(",",1),("-1.25e+03",0),("]}\n",1)] {
-            let data = text_data(token);
+            let data = encoding.bytes(token);
             raw = bytes.concat(raw,data);
             let mut slashes = 0;
-            for i in 0..length(data) {
-                let quoted = kind==2 && i+1<length(data);
+            for i in 0..bytes.len(data) {
+                let quoted = kind==2 && i+1<bytes.len(data);
                 if data[i]==92 { slashes+=1; } else { slashes=0; }
                 push(ends,kind==1 || (kind==2 && !quoted));
                 push(inside,quoted);
@@ -225,9 +223,9 @@ fn test_json_page_cuts() -> result<unit> {
         // The first range is empty. Its surrounding bytes must not move
         // the absolute position of the next page.
         let mut source = _range_source(b"\nignored\n",4,4,true);
-        while at<length(raw) {
+        while at<bytes.len(raw) {
             let size = if n%8==0 { 1 } else { 1+draw(n,at)%17 };
-            let stop = if length(raw)-at<size { length(raw) } else { at+size };
+            let stop = if bytes.len(raw)-at<size { bytes.len(raw) } else { at+size };
             let block = raw[at..stop];
             test.equal(_page_cut(b"",quoted,escape),(0,quoted,escape));
             let (cut,q,e) = _page_cut(block,quoted,escape);
@@ -247,7 +245,7 @@ fn test_json_page_cuts() -> result<unit> {
             escape=e;
             at=stop;
         }
-        test.equal(_page_cut(raw,false,false),(length(raw),false,false));
+        test.equal(_page_cut(raw,false,false),(bytes.len(raw),false,false));
         test.equal(_page_cut(b"123\"unfinished",false,false),(3,true,false));
         test.equal(_page_cut(b"123e-",false,false),(0,false,false));
         ok(())
@@ -258,8 +256,8 @@ fn test_json_page_fragments() -> result<unit> {
     trials(|n| {
         // Framing accepts arbitrary byte slices. Feeding a second fragment
         // must preserve the same escape state as scanning the whole block.
-        let data = bytes.concat(sample_bytes(n,n%32),text_data(sample_text(n)));
-        let size = length(data);
+        let data = bytes.concat(sample_bytes(n,n%32),encoding.bytes(sample_text(n)));
+        let size = bytes.len(data);
         let middle = draw(n,0)%(size+1);
         let (end,quoted,escape) = _page_cut(data,false,false);
         let (left,q,e) = _page_cut(data[..middle],false,false);

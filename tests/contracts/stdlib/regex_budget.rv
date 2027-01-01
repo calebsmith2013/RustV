@@ -5,9 +5,6 @@ use std encoding;
 use std bytes;
 use std text;
 
-// Supply the sole host conversion needed by core/regex/regex_api.rv.
-fn text_data(text value) -> bytes { encoding.bytes(value) }
-
 fn test_regex_output_budget() -> result<unit> {
     let expressions = ["(?P<word>é)","(?P<word>[é])","(?P<word>é|Ø)"];
     let choices = ["","xx","水","$0","$$","<$word>","$2","$1-$1","🙂$1"];
@@ -69,9 +66,9 @@ fn test_regex_replacement_blocks() -> result<unit> {
         let expected = text.repeat("a-",count)+untouched;
         test.equal(regex.replace(native,input,"$1-",limit,false),expected);
         test.equal(_replace_text(text_rule,input,"$1-",limit,false,text.byte_len(expected)),some(expected));
-        let copy = regex.replace_bytes(byte_rule,text_data(input),hex"2431ff",limit,false);
+        let copy = regex.replace_bytes(byte_rule,encoding.bytes(input),hex"2431ff",limit,false);
         let parts = [for _ in 0..count { hex"61ff" }];
-        test.equal(copy,bytes.concat(bytes.join(parts,b""),text_data(untouched)));
+        test.equal(copy,bytes.concat(bytes.join(parts,b""),encoding.bytes(untouched)));
         test.equal(bytes.len(copy),text.byte_len(input)+count);
         ok(())
     })

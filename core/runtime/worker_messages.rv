@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Console programs and games share the same WebAssembly worker messages.
 // The canvas, audio buffer and downloaded file travel outside the JSON reply.
+use std bytes as buf;
+use std encoding;
 use std text as utf8;
 
 struct _WebOptions(list<text> args, text stdin, option<text> replay, bool record, option<text> saves);
@@ -21,7 +23,7 @@ fn _web_argument(_Source src, int at, text path) -> result<(int,text)> {
 // bytes. An empty argument still separates its two neighbours.
 fn _web_launch(bytes data, bool console) -> result<_WebOptions> {
     let limit = "use up to 256 arguments and 32 KiB of input";
-    let size = length(data);
+    let size = buf.len(data);
     let src = _range_source(data,0,size,false);
     let mut options = _web_options();
     let fields = ["args","stdin","replay","record","saves"];
@@ -78,14 +80,14 @@ struct _WebInput(bytes source, int next);
 
 // A fresh stdin cursor belongs to just one program launch.
 fn _web_reader(text input) -> _WebInput {
-    _WebInput(text_data(input),0)
+    _WebInput(encoding.bytes(input),0)
 }
 
 // Return the next line and cursor. Consume LF or CRLF, preserve an
 // isolated CR and do not invent another empty line after a final LF.
 fn _web_read(mut _WebInput input) -> option<(_WebInput,text)> {
     let start = input.next;
-    let size = length(input.source);
+    let size = buf.len(input.source);
     if start >= size { return none(); }
     let mut end = start;
     while end < size && byte_at(input.source,end) != 10 { end += 1; }
@@ -116,8 +118,8 @@ fn _web_output(int used, int size, bool newline) -> (int,bool,bool) {
 fn _web_download(text filename, int size) -> result<(text,int)> {
     if size > 8388608 { return err("Web game output files must fit in 8 MiB"); }
     let fallback = "rustv-output.bin";
-    let source = text_data(filename);
-    let end = length(source);
+    let source = encoding.bytes(filename);
+    let end = buf.len(source);
     let mut first = end;
     while first > 0 {
         let ch = byte_at(source,first-1);

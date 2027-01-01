@@ -425,7 +425,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("json_host_scan", [core_source(name) for name in host_scan if name not in ("storage", "storage_list")],
               "emit-sync", "--inline")
     translate("json_scan", [core_source(name) for name in scanner], "emit-sync", "--use-runtime",
-              "crate::unicode::shared::rustv")
+              "crate::native_core::rustv")
     csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal_parse", "decimal_shortest", "csv_float", "csv_input", "csv_output")
     regex = ["byte_search", "utf8_decode", "regex_template", "regex_unicode", "regex_ranges", "regex_escape",
              "regex_class", "regex_groups", "regex_parse", "regex_program", "regex_assert", "regex_search",

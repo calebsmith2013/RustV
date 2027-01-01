@@ -2,11 +2,10 @@
 // GNU tar records, long names and padding for a streaming tar.zst file.
 use host;
 use std bytes as buf;
+use std encoding;
 
 // Allocate a zero-initialized byte span for record headers and padding.
 host fn zeroes(int count) -> bytes;
-// Expose the UTF-8 bytes of an archive name or link target.
-host fn text_data(text value) -> bytes;
 // Report whether archive path handling should use Windows conventions.
 host fn windows() -> bool;
 
@@ -259,13 +258,13 @@ fn create_with_mode(path destination, int mode) -> result<Writer> {
 
 // Append a regular file containing the supplied bytes.
 fn file(Writer writer, text name, bytes data, int mode) -> result<unit> {
-    let parts = _records(text_data(name), none(), data, mode, windows());
+    let parts = _records(encoding.bytes(name), none(), data, mode, windows());
     append(writer.output, name, parts)
 }
 
 // Append a symbolic link whose target is stored as text in the archive.
 fn link(Writer writer, text name, text target) -> result<unit> {
-    let parts = _records(text_data(name), some(text_data(target)), b"", 0o777, windows());
+    let parts = _records(encoding.bytes(name), some(encoding.bytes(target)), b"", 0o777, windows());
     append(writer.output, name, parts)
 }
 
