@@ -565,6 +565,8 @@ NATIVE_ADAPTERS += build/command_modules.rs build/env_host.rs build/syntax_host.
 build/color_host.rs: stdlib/modules/color/adapter.rv
 build/compression_host.rs: stdlib/modules/compression/adapter.rv
 build/gzip_memory.rs: stdlib/modules/compression/gzip_memory.rv
+build/codec_buffers.rs: core/compression/codec_buffers.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $<)
 build/compression_api.rs: core/compression/compression.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-module $<)
 build/raster_host.rs: stdlib/modules/raster/adapter.rv
@@ -840,7 +842,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
     build/file_identity.rs build/tree_walk.rs build/directory_batch.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTERS)
+SDK_SUPPORT += build/codec_buffers.rs build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/sqlite_build.rs build/git_build.rs
 SDK_INPUTS += core/unicode/unicode_identifiers.bin
 SDK_SUPPORT += build/aws_lc_build.rs build/aws_lc_errors.rs build/input_cursor.rs

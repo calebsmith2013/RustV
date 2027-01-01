@@ -262,18 +262,63 @@ fn _clone_local_file(int user, int device, (int,int,int,int,int,int,int,int,int)
     ok(())
 }
 
+eq enum _CloneProbe { Mode, Case, Link, Unlink, Cleanup }
+
+// Only use the ordinary layout if this filesystem honors the expected
+// mode, case and link semantics. Always remove the original probe, even
+// when a previous operation failed. A cleanup failure forbids fallback.
+fn _clone_filesystem(mut fn(_CloneProbe) -> result<bool> probe) -> result<bool> {
+    let mut outcome = ok(true);
+    for step in [_CloneProbe::Mode,_CloneProbe::Case,_CloneProbe::Link,_CloneProbe::Unlink] {
+        outcome = probe(step);
+        if outcome!=ok(true) { break; }
+    }
+    probe(_CloneProbe::Cleanup)?;
+    outcome
+}
+
+// An absent entry result is an I/O failure. Only some(none()) is EOF.
+// A group may use at most the inventory slots left by previous groups.
+// The handle stays open until its directory is checked again at EOF.
+fn _clone_directory(int user, int owner, int room,
+                    mut fn() -> option<option<(text,int,int)>> next, fn() -> bool stable)
+        -> option<list<(text,bool)>> {
+    if user!=owner { return none(); }
+    let mut names = list<(text,bool)>();
+    while let some((name,uid,mode)) = next()? {
+        if uid!=user || list_len(names)>=room { return none(); }
+        let kind = mode&0o170000;
+        if kind!=0o100000 && kind!=0o040000 { return none(); }
+        push(names,(name,kind==0o040000));
+    }
+    if !stable() { return none(); }
+    some(names)
+}
+
+// Pin the source once per group. The initial layout already contains
+// info and pack. Only loose-object fanout directories need creation.
+fn _clone_groups<T>(list<(text,list<text>)> groups, mut fn(text,bool) -> result<T> pin,
+                    mut fn(T,text) -> result<unit> transfer, fn(T) -> bool stable) -> result<unit> {
+    for (dir,names) in groups {
+        let handle = pin(dir,dir!="info" && dir!="pack")?;
+        for name in names { transfer(handle,name)?; }
+        if !stable(handle) { return err("Git object directory changed during clone"); }
+    }
+    ok(())
+}
+
 // Only transfer known immutable object files or the standard pack
 // inventory. In particular, do not copy alternates, locks or temporary
 // files. Each nonempty group will be read from a pinned directory.
-fn _clone_objects(fn(text) -> option<list<(text,bool)>> entries) -> option<list<(text,list<text>)>> {
+fn _clone_objects(fn(text,int) -> option<list<(text,bool)>> entries) -> option<list<(text,list<text>)>> {
     let mut groups = list<(text,list<text>)>();
     let mut count = 0;
-    let roots = entries("")?;
+    let roots = entries("",258)?;
     if list_len(roots)>258 { return none(); }
     for (dir,folder) in roots {
         if !folder || (dir!="info" && dir!="pack" && !_clone_hex(dir,2)) { return none(); }
         let mut files = list<text>();
-        for (key,child) in entries(dir)? {
+        for (key,child) in entries(dir,131072-count)? {
             if child || count>=131072 { return none(); }
             if dir=="info" {
                 if key!="packs" && key!="commit-graph" { return none(); }

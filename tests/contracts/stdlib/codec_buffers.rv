@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_inflate_buffers() -> result<unit> {
+    let mut steps = list<int>();
+    test.equal(_inflate_output(~0,~0,"large",|cap| {
+        push(steps,cap);
+        ok((0,~0,~0))
+    }),ok(~0));
+    test.equal(steps,[65536,~0]);
+    test.equal(_inflate_output(0,0,"large",|cap| ok((0,0,cap))),ok(0));
+    trials(|n| {
+        let small = n%21846;
+        let count = 3*small+1;
+        for exact in [true,false] {
+            let mut visits = list<int>();
+            let got = _inflate_output(small,count,"large",|cap| {
+                push(visits,cap);
+                if cap==count && !exact { return ok((0,small,count-1)); }
+                ok((0,small,count))
+            });
+            test.equal(visits,[3*small,count]);
+            if exact { test.equal(got,ok(count)); }
+            else { test.equal(got,err("inconsistent DEFLATE length")); }
+        }
+        test.equal(_inflate_output(~0,small,"large",|cap| {
+            test.equal(cap,small);
+            err("allocation")
+        }),err("allocation"));
+        for (status,message) in [(1,"corrupt deflate stream"),(2,"budget"),
+            (3,"invalid gzip header"),(4,"corrupt gzip stream does not have a matching checksum"),
+            (5,"unexpected end of file"),(6,"gzip header field too long")] {
+            test.equal(_inflate_output(n,n,"budget",|cap| ok((status,n,0))),err(message));
+        }
+        test.equal(_inflate_output(n,n,"budget",|cap| ok((0,n^1,0))),err("trailing DEFLATE data"));
+        test.equal(_inflate_output(n,small,"budget",|cap| ok((0,n,small+1))),err("budget"));
+        ok(())
+    })
+}
+
+fn test_zstd_buffers() -> result<unit> {
+    let mut capacities = list<int>();
+    let size = _zstd_output(410000,|cap| {
+        push(capacities,cap);
+        if cap==65536 { return ok(65538); }
+        if cap==131072 { return ok(300001); }
+        ok(410001)
+    });
+    test.equal(capacities,[65536,131072,300000,410000]);
+    test.equal(size,ok(410000));
+    test.equal(_zstd_output(~0,|cap| {
+        if cap==65536 { return ok(~0-1); }
+        ok(~0)
+    }),ok(~0-1));
+    trials(|n| {
+        let limit = n%65537;
+        test.equal(_zstd_length(false,false,n),err("invalid Zstandard frame header"));
+        test.equal(_zstd_length(true,false,n),ok(none()));
+        test.equal(_zstd_length(true,true,n),ok(some(n)));
+        test.equal(_zstd_output(limit,|cap| {
+            test.equal(cap,limit);
+            ok(limit+1)
+        }),ok(limit));
+        test.equal(_zstd_output(limit,|cap| ok(limit+2)),err("Zstandard output exceeds the byte limit"));
+        test.equal(_zstd_output(limit,|cap| ok(0)),err("invalid Zstandard stream"));
+        test.equal(_zstd_output(limit,|cap| err("allocation")),err("allocation"));
+        ok(())
+    })
+}
+
+fn test_snappy_buffers() -> result<unit> {
+    trials(|n| {
+        let count = n&0xffffffff;
+        let prefix = n%5+1;
+        let size = prefix+(count+63)/64;
+        let skip = |cap| { test.expect(false,"unexpected allocation"); err("allocated") };
+        test.equal(_snappy_length(false,count),err("invalid Snappy length prefix"));
+        test.equal(_snappy_length(true,count),ok(count));
+        for (total,valid,length) in [(size,false,count),(prefix-1,true,0),(size-1,true,count),
+                                     (~0,true,~0)] {
+            test.equal(_snappy_output(total,valid,prefix,length,~0,skip),err("invalid Snappy block length"));
+        }
+        if count>0 {
+            test.equal(_snappy_output(size,true,prefix,count,count-1,skip),err("Snappy output exceeds the byte limit"));
+        }
+        test.equal(_snappy_output(size,true,prefix,count,count,|cap| ok(cap+1)),ok(count));
+        test.equal(_snappy_output(size,true,prefix,count,count,|cap| ok(0)),err("invalid Snappy block"));
+        test.equal(_snappy_output(size,true,prefix,count,count,|cap| err("allocation")),err("allocation"));
+        ok(())
+    })
+}

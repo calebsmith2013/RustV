@@ -121,7 +121,7 @@ def build_sdl(version):
     return binding, rustv_sdl.DIRECT / "bindings/License.sdl3-sys.md"
 
 
-def package(base, folder, providers):
+def package(base, folder, providers, *, transform=None):
     version = subprocess.check_output(["rustc", "-vV"], text=True)
     if not (base / "sdk.version").read_text().startswith(version.rstrip()):
         raise RuntimeError("rebuild the base SDK with the current rustc")
@@ -143,6 +143,8 @@ def package(base, folder, providers):
         with (folder / f"{name}.rs").open("wb") as output:
             subprocess.run([DRIVER, "project", "lower", SOURCE / f"{name}.rv"],
                            stdout=output, check=True)
+    if transform is not None:
+        transform(folder, providers)
     library = folder / "libcompute.rlib"
     subprocess.run([*args, folder / "lib.rs", "-o", library], check=True,
                    env={**os.environ, "RUSTV_COMPUTE_DIR": str(folder)})

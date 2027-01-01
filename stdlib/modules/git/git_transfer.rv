@@ -144,49 +144,46 @@ fn clone_entry(&Path root, text key, rustv::rv__CloneEntry entry) -> result<(), 
     }.map_err(|e| e.to_string())
 }
 
-// Git records filesystem capabilities in core.*. Use the provider's
-// setup on mounts that fold case, ignore mode changes or lack symlinks.
+// Probe only the operations selected by the RustV filesystem check.
 #[cfg(target_os = "linux")]
-fn clone_filesystem(&Path destination) -> std::io::Result<bool> {
+fn clone_filesystem(&Path destination) -> result<bool, text> {
+    use rustv::rv__CloneProbe as Probe;
     use std::os::unix::fs::{PermissionsExt,symlink};
     let probe = destination.join("probe");
     let link = destination.join("link");
-    let file = std::fs::File::create_new(&probe)?;
-    let tested = (|| {
-        let mut mode = file.metadata()?.permissions();
-        let flipped = mode.mode() ^ 0o100;
-        mode.set_mode(flipped);
-        if file.set_permissions(mode).is_err() || file.metadata()?.permissions().mode() != flipped {
-            return ok(false);
+    let file = std::fs::File::create_new(&probe).map_err(|e| e.to_string())?;
+    let perform = |step| -> std::io::Result<bool> {
+        match step {
+            Probe::v_Mode => {
+                let mut mode = file.metadata()?.permissions();
+                let flipped = mode.mode() ^ 0o100;
+                mode.set_mode(flipped);
+                ok(file.set_permissions(mode).is_ok() && file.metadata()?.permissions().mode() == flipped)
+            }
+            Probe::v_Case => ok(destination.join("PROBE").symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)),
+            Probe::v_Link => ok(symlink("probe", &link).is_ok()),
+            Probe::v_Unlink => std::fs::remove_file(&link).map(|_| true),
+            Probe::v_Cleanup => std::fs::remove_file(&probe).map(|_| true),
         }
-        if !destination.join("PROBE").symlink_metadata()
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) { return ok(false); }
-        if symlink("probe", &link).is_err() { return ok(false); }
-        std::fs::remove_file(link)?;
-        ok(true)
-    })();
-    std::fs::remove_file(probe)?;
-    tested
+    };
+    rustv::rv__clone_filesystem(|step| perform(step).map_err(|e| e.to_string()))
 }
 
-// Snapshot one checked object directory at a time. The pure reader
-// accepts a closed set of leaf names before any links are made.
+// Delay read_dir until the pinned owner's identity has been accepted.
 #[cfg(target_os = "linux")]
-fn clone_directory(&Path root, text key, u32 user) -> option<rustv::RvList<(text,bool)>> {
+fn clone_directory(&Path root, text key, u32 user, int room) -> option<rustv::RvList<(text,bool)>> {
     use std::os::unix::fs::MetadataExt;
     let (held, path) = CheckoutParent::pin(root, Path::new(&key)).ok()?;
-    if held.handle.metadata().ok()?.uid() != user { return none(); }
-    let mut names = Vec::new();
-    for item in path.read_dir().ok()? {
-        let item = item.ok()?;
+    let owner = held.handle.metadata().ok()?.uid();
+    let mut listing = none();
+    rustv::rv__clone_directory(user as int, owner as int, room, || {
+        let items = listing.get_or_insert_with(|| path.read_dir().ok()).as_mut()?;
+        let some(entry) = items.next() else { return some(none()); };
+        let item = entry.ok()?;
         let info = item.path().symlink_metadata().ok()?;
-        if info.uid() != user || !(info.is_dir() || info.is_file()) || names.len() >= 131072 {
-            return none();
-        }
-        names.push((item.file_name().into_string().ok()?, info.is_dir()));
-    }
-    if !held.unchanged() { return none(); }
-    some(rustv::RvList::new(names))
+        some(some((item.file_name().into_string().ok()?, info.uid() as int, info.mode() as int)))
+    }, || held.unchanged())
 }
 
 // Keep full timestamps for the source. The cached index representation
@@ -224,26 +221,22 @@ fn clone_objects(&Path root, &Path store, u32 user, rustv::RvList<(text,rustv::R
         -> result<(), text> {
     use std::os::unix::fs::MetadataExt;
     let device = store.metadata().map_err(|e| e.to_string())?.dev();
-    for (dir, names) in groups.into_vec() {
+    rustv::rv__clone_groups(groups, |dir, create| {
         let (held, source) = CheckoutParent::pin(root, Path::new(&dir))?;
         let folder = store.join(&dir);
-        if dir != "info" && dir != "pack" {
-            std::fs::create_dir(&folder).map_err(|e| e.to_string())?;
-        }
-        for leaf in names.into_vec() {
-            let from = source.join(&leaf);
-            let to = folder.join(&leaf);
-            let inspect = |path: &Path| path.symlink_metadata().map(|info| clone_stamp(&info))
-                .map_err(|e| e.to_string());
-            let prior = inspect(&from)?;
-            rustv::rv__clone_local_file(user as int, device, prior,
-                || std::fs::hard_link(&from, &to).is_ok(),
-                |size, mode| copy_clone_file(&from, &to, prior, size, mode).map_err(|e| e.to_string()),
-                |target| inspect(if target { &to } else { &from }))?;
-        }
-        if !held.unchanged() { return err("Git object directory changed during clone".into()); }
-    }
-    ok(())
+        if create { std::fs::create_dir(&folder).map_err(|e| e.to_string())?; }
+        ok(std::rc::Rc::new((held, source, folder)))
+    }, |group, leaf| {
+        let from = group.1.join(&leaf);
+        let to = group.2.join(&leaf);
+        let inspect = |path: &Path| path.symlink_metadata().map(|info| clone_stamp(&info))
+            .map_err(|e| e.to_string());
+        let prior = inspect(&from)?;
+        rustv::rv__clone_local_file(user as int, device, prior,
+            || std::fs::hard_link(&from, &to).is_ok(),
+            |size, mode| copy_clone_file(&from, &to, prior, size, mode).map_err(|e| e.to_string()),
+            |target| inspect(if target { &to } else { &from }))
+    }, |group| group.0.unchanged())
 }
 
 // The new working tree is private. RustV has rejected link ancestors
@@ -347,7 +340,7 @@ fn checkout_source(&Repository repo, Arc<[u8]> head, text url, text initial,
                    rustv::rv__GitSettings settings, bool transfer) -> option<CloneTree> {
     let user = repository_user().ok()?;
     let objects = repo.path().join("objects");
-    let groups = rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
+    let groups = rustv::rv__clone_objects(|key, room| clone_directory(&objects, key, user, room))?;
     let odb = repo.odb();
     let rows = repo.transfer_refs()?;
     let (epoch, local) = reflog_clock();
@@ -554,7 +547,7 @@ impl Repository {
         }, || self.packed_table().ok(), || {
             let ok(user) = repository_user() else { return false; };
             let objects = self.path().join("objects");
-            rustv::rv__clone_objects(|key| clone_directory(&objects, key, user)).is_some()
+            rustv::rv__clone_objects(|key, room| clone_directory(&objects, key, user, room)).is_some()
         })
     }
 }
@@ -643,7 +636,7 @@ impl CloneTree {
     // filesystems before installing any part of the repository.
     pub(super) fn publish_http(self, &str url, &Path root) -> result<bool, text> {
         std::fs::create_dir(root).map_err(|e| e.to_string())?;
-        if !clone_filesystem(root).map_err(|e| e.to_string())? {
+        if !clone_filesystem(root)? {
             std::fs::remove_dir(root).map_err(|e| e.to_string())?;
             return ok(false);
         }
@@ -766,7 +759,7 @@ impl Repository {
         let body = rustv::rv__push_body(plan, |tips| {
             let user = repository_user().ok()?;
             let objects = self.path().join("objects");
-            rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
+            rustv::rv__clone_objects(|key, room| clone_directory(&objects, key, user, room))?;
             some(transfer_pack(&self.odb(), none(), tips)?.p_pack)
         })?;
         some((names, body))
@@ -809,7 +802,7 @@ impl Repository {
             let user = repository_user().ok()?;
             for dir in [self.path(), backup.path()] {
                 let objects = dir.join("objects");
-                rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
+                rustv::rv__clone_objects(|key, room| clone_directory(&objects, key, user, room))?;
             }
             some(transfer_pack(&from, some(&into), tips)?)
         } else { none() };
@@ -851,7 +844,7 @@ impl Repository {
             let user = repository_user().ok()?;
             for dir in [source.path(), self.path()] {
                 let objects = dir.join("objects");
-                rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
+                rustv::rv__clone_objects(|key, room| clone_directory(&objects, key, user, room))?;
             }
             if !Path::new("/proc/self/fd").is_dir() { return none(); }
             some(transfer_pack(&from, some(&into), rustv::rv__pack_tips(advertised)?)?)
@@ -903,7 +896,7 @@ fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
     match clone_filesystem(destination) {
         ok(true) => (),
         ok(false) => return none(),
-        err(e) => return some(err(Error::new(e.to_string()))),
+        err(e) => return some(err(Error::new(e))),
     }
     let tree = populated.unwrap_or_else(|| CloneTree {
         source: CloneSource::Empty, plan: none(),

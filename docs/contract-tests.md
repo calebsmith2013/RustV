@@ -696,6 +696,24 @@ keys after decoding and the exact error for malformed input. The
 files the compiler requests when a lesson is missing or invalid, and when a
 spelling hint must be suppressed.
 
+### Measure the optional Linux compute kit
+
+Start with `make check-compute-coverage` to measure the CPU provider in
+a temporary copy of the [Linux compute kit](toolchain.md#build-a-linux-compute-sdk).
+The report lists the functions reached and the devices used. A CPU run
+leaves optional device code and the shared device grid unverified.
+
+On a host with Vulkan and an OpenCL CPU implementation, run
+
+```sh
+make check-compute-coverage COMPUTE_DEVICES="vulkan opencl-cpu"
+python3 tools/contracts.py stdlib.tensor --stage 2 --compute-report build/compute-coverage.json
+```
+
+Use `opencl` for an OpenCL GPU. The test always runs the CPU provider.
+Changing the compute sources, kernels or fixtures invalidates the report.
+The regular SDK and the installed compute package remain unchanged.
+
 ### Check the standalone Win64 client
 
 Windows and Android clients share a source kit. A full check

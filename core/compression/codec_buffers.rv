@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The worker owns the buffers. Keep every allocation decision and
+// diagnostic here, including failures reported by the counting pass.
+
+// Probe with at most 64 KiB. Above that, use a validated count instead
+// of trusting a size in the gzip trailer. The second pass must agree.
+fn _inflate_output(int size, int limit, text too_large,
+                   mut fn(int) -> result<(int,int,int)> read) -> result<int> {
+    let mut capacity = if size>21845 { 65536 } else { size*3 };
+    if capacity>limit { capacity = limit; }
+    let mut retry = false;
+    loop {
+        let (status,end,count) = read(capacity)?;
+        if status==2 { return err(too_large); }
+        if status==3 { return err("invalid gzip header"); }
+        if status==4 { return err("corrupt gzip stream does not have a matching checksum"); }
+        if status==5 { return err("unexpected end of file"); }
+        if status==6 { return err("gzip header field too long"); }
+        if status!=0 { return err("corrupt deflate stream"); }
+        if end!=size { return err("trailing DEFLATE data"); }
+        if count>limit { return err(too_large); }
+        if retry && count!=capacity { return err("inconsistent DEFLATE length"); }
+        if count<=capacity { return ok(count); }
+        capacity = count;
+        retry = true;
+    }
+}
+
+// A Zstandard pass may stop at a block boundary. Grow from actual
+// decoded blocks without allocating a frame's declared content size.
+fn _zstd_output(int limit, mut fn(int) -> result<int> read) -> result<int> {
+    let mut capacity = if limit>65536 { 65536 } else { limit };
+    loop {
+        let count = read(capacity)?;
+        if count==0 { return err("invalid Zstandard stream"); }
+        let needed = count-1;
+        if needed>limit { return err("Zstandard output exceeds the byte limit"); }
+        if needed<=capacity { return ok(needed); }
+        let twice = if capacity>limit-capacity { limit } else { 2*capacity };
+        capacity = if needed>twice { needed } else { twice };
+    }
+}
+
+// A missing size and an explicit zero are different frame headers.
+fn _zstd_length(bool valid, bool known, int size) -> result<option<int>> {
+    if !valid { return err("invalid Zstandard frame header"); }
+    if !known { return ok(none()); }
+    ok(some(size))
+}
+
+// A length query accepts a raw prefix on its own.
+fn _snappy_length(bool valid, int size) -> result<int> {
+    if !valid { return err("invalid Snappy length prefix"); }
+    ok(size)
+}
+
+// No Snappy tag produces more than 64 bytes. Reject impossible lengths
+// before reserving memory. A successful decoder reports size plus one.
+fn _snappy_output(int total, bool valid, int prefix, int size, int limit,
+                  mut fn(int) -> result<int> read) -> result<int> {
+    if !valid || prefix>total || size>0xffffffff || (size+63)/64>total-prefix {
+        return err("invalid Snappy block length");
+    }
+    if size>limit { return err("Snappy output exceeds the byte limit"); }
+    if read(size)?!=size+1 { return err("invalid Snappy block"); }
+    ok(size)
+}

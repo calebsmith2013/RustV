@@ -24,6 +24,7 @@ import contract_sites
 import contract_kernels
 import contract_adapters
 import contract_winhttp
+import contract_compute
 import contract_services
 import docs_api
 import lantern_package
@@ -343,6 +344,7 @@ COMPANIONS = {
     "stdlib.glb": ("glb_file", "glb_mesh", "glb_vertex"),
     "stdlib.ready_tasks": ("ready_tasks",),
     "stdlib.task_snapshot": ("task_snapshot",),
+    "stdlib.codec_buffers": ("codec_buffers",),
     "stdlib.timer_queue": ("timer_queue",),
     "stdlib.task_policy": ("task", "task_state", "task_schedule", "task_queue", "blocking_jobs", "child_jobs"),
     "stdlib.url_policy": (
@@ -534,6 +536,7 @@ def snapshot(destination, source=ROOT):
     support.extend(path for path in lantern_package.platform_http_inputs(source).values()
                    if path.suffix not in (".rv", ".bin"))
     support.extend(contract_services.inputs(source))
+    support.extend(contract_compute.inputs(source))
     for path in (*snapshot_files(source), *support):
         copy = destination / path.relative_to(source)
         copy.parent.mkdir(parents=True, exist_ok=True)
@@ -692,6 +695,7 @@ def suite_sources(root, name, calls, owners):
     if name == "stdlib.net_tls":
         paths.add("tests/contracts/tls_peer.rv")
     if name == "stdlib.compression":
+        paths.add("core/compression/codec_buffers.rv")
         paths.update(("stdlib/modules/compression/adapter.rv", "stdlib/modules/compression/gzip_memory.rv"))
     if name == "stdlib.cert_policy":
         paths.update(("core/net/distrusted_spki.bin", "tests/contracts/stdlib/certs/peer.der",
@@ -774,6 +778,7 @@ def catalog(root=ROOT):
     return dict(suites=suites, stdlib=len(std), sdk_exports=len(sdk), compiler=len(frontend), kernels=len(exports),
                 lantern_exports=len(lantern), winhttp=contract_winhttp.catalog(root),
                 service_clients=contract_services.catalog(root),
+                compute=contract_compute.catalog(root),
                 android_http=contract_winhttp.catalog(root, android=True), **source_manifest(root),
                 boundary_inputs=list(trial_sequence(0, 0, None)),
                 missing=sorted((std | sdk | set(frontend.values()) | set(exports.values()) | set(lantern.values())) - covered))
@@ -1850,9 +1855,9 @@ def source_coverage(root, suites, measurement):
     for path in source_files(root):
         file = path.relative_to(root).as_posix()
         # The offline SDK omits the standalone platform kits and the
-        # opt-in host clients. New unassigned files still block a full check.
+        # opt-in host packages. New unassigned files still block a full check.
         if (file in contract_winhttp.SOURCES or file in contract_winhttp.ANDROID_SOURCES
-                or file in contract_services.SOURCES):
+                or file in contract_services.SOURCES or file in contract_compute.SOURCES):
             continue
         for name in contract_coverage.definitions(path, include_browser=True):
             body = f"{file}/{name}"
@@ -2122,6 +2127,8 @@ def main():
                              "all SDK and compiler bodies, all measured compiler lines and branch outcomes, "
                              "and each named entry in a test that references it. Also check the Win64 source "
                              "kit (host simulation if necessary) and Android JNI on a Linux JVM")
+    parser.add_argument("--compute-report", type=Path, metavar="FILE",
+                        help="include the measured CPU and device functions from make check-compute-coverage")
     parser.add_argument("--service-report", type=Path, metavar="FILE",
                         help="include verified optional host clients from make check-service-clients")
     parser.add_argument("--winhttp-report", type=Path, metavar="FILE",
@@ -2190,6 +2197,10 @@ def main():
 
 def run(args, parser, root):
     report = catalog(root)
+    compute = report["compute"]
+    if args.compute_report:
+        proof = json.loads(args.compute_report.read_bytes())
+        compute["proof"] = contract_compute.validate(proof, compute)
     services = report["service_clients"]
     if args.service_report:
         proof = json.loads(args.service_report.read_bytes())
@@ -2214,11 +2225,15 @@ def run(args, parser, root):
     success = bool(suites) and not (args.strict and report["missing"])
     if not args.json and not args.progress_json:
         state = "verified" if "proof" in services else "check separately with make check-service-clients"
+        reached = compute.get("proof", {}).get("hits", [])
+        measured = f'{len(reached)}/{len(compute["bodies"])} functions reached' if reached else (
+            "check separately with make check-compute-coverage")
         print(f'{report["stdlib"]} std, {report["sdk_exports"]} SDK package, '
               f'{report["kernels"]} kernel, {report["lantern_exports"]} Lantern '
               f'and {report["compiler"]} compiler functions, '
               f'{len(report["missing"])} without direct calls in the full inventory. '
-              f'Optional host clients {len(services["bodies"])} bodies, {state}', flush=True)
+              f'Optional host clients {len(services["bodies"])} bodies, {state}. '
+              f'Optional compute {measured}', flush=True)
         if args.strict and report["missing"]:
             print("Missing:", ", ".join(report["missing"]))
     for label, kit, _ in platforms:

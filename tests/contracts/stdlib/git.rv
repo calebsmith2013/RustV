@@ -8538,7 +8538,7 @@ fn test_git_clone_references() -> result<unit> {
         test.equal(unborn.tip,none::<bytes>());
         test.expect(_clone_hex(oid,40) && !_clone_hex("2A",2) && !_clone_hex("xx",2),"object spelling");
         let pack = "pack-"+oid+".pack";
-        let some(objects) = _clone_objects(|dir| {
+        let some(objects) = _clone_objects(|dir,limit| {
             if dir=="" { return some([("01",true),("pack",true),("info",true)]); }
             if dir=="01" { return some([(oid[2..],false)]); }
             if dir=="pack" { return some([(pack,false)]); }
@@ -8547,7 +8547,7 @@ fn test_git_clone_references() -> result<unit> {
         test.equal(objects,[("01",[oid[2..]]),("pack",[pack]),("info",["packs"])]);
         for (dir,file) in [("pack","pack-../x.idx"),("pack","pack-"+oid+".other"),("01","bad"),
                            ("info","alternates"),("..","other"),("ff",oid)] {
-            test.expect(is_none(_clone_objects(|key| {
+            test.expect(is_none(_clone_objects(|key,limit| {
                 if key=="" { return some([(dir,true)]); }
                 some([(file,false)])
             })),"unexpected object path");
@@ -8577,7 +8577,7 @@ fn test_git_pack_transfer() -> result<unit> {
         let id = hex"f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f";
         let oid = encoding.hex(id);
         let mtimes = "pack-"+oid+".mtimes";
-        test.equal(_clone_objects(|dir| {
+        test.equal(_clone_objects(|dir,limit| {
             if dir=="" { some([("pack",true)]) } else { some([(mtimes,false)]) }
         }),some([("pack",[mtimes])]));
         let file = path("config");
@@ -9916,6 +9916,99 @@ fn test_git_install_emulated() -> result<unit> {
         let some(cfg) = _clone_settings([path("config")],true,|_| ok(some(b"[core]\nsymlinks=false\n")))
             else { return err("clone settings"); };
         test.equal(_install_policy(cfg),some(_InstallPolicy(false,false,false)));
+        ok(())
+    })
+}
+
+fn test_git_clone_filesystem() -> result<unit> {
+    trials(|n| {
+        let steps = [_CloneProbe::Mode,_CloneProbe::Case,_CloneProbe::Link,_CloneProbe::Unlink];
+        let stop = n%4;
+        for issue in [ok(false),err("failed")] {
+            let mut trace = list<_CloneProbe>();
+            let outcome = _clone_filesystem(|action| {
+                push(trace,action);
+                if action==steps[stop] { return issue; }
+                ok(true)
+            });
+            let mut expected = steps[..stop+1];
+            push(expected,_CloneProbe::Cleanup);
+            test.equal(trace,expected);
+            test.equal(outcome,issue);
+        }
+        let mut ordered = list<_CloneProbe>();
+        test.equal(_clone_filesystem(|action| { push(ordered,action); ok(true) }),ok(true));
+        let mut all = steps;
+        push(all,_CloneProbe::Cleanup);
+        test.equal(ordered,all);
+        test.equal(_clone_filesystem(|action| {
+            if action==_CloneProbe::Cleanup { return err("cleanup"); }
+            if action==steps[stop] { return err("earlier"); }
+            ok(true)
+        }),err("cleanup"));
+        ok(())
+    })
+}
+
+fn test_git_clone_directory() -> result<unit> {
+    trials(|n| {
+        let user = n&65535;
+        let count = n%13;
+        let mut seen = 0;
+        let other = user^1;
+        test.expect(is_none(_clone_directory(user,other,count,|| {
+            seen+=1; some(none())
+        },|| true)),"foreign directory");
+        test.equal(seen,0);
+        let some(entries) = _clone_directory(user,user,count,|| {
+            let i = seen;
+            seen+=1;
+            if i==count { return some(none()); }
+            let mode = if i%2==0 { 0o040755 } else { 0o100444 };
+            some(some((int_text(i),user,mode)))
+        },|| true) else { return err("directory at limit"); };
+        test.equal(seen,count+1);
+        test.equal(list_len(entries),count);
+        for i in 0..count { test.equal(entries[i],(int_text(i),i%2==0)); }
+        let mut reads = 0;
+        test.expect(is_none(_clone_directory(user,user,count,|| {
+            reads+=1;
+            if reads>count+1 { return none(); }
+            some(some(("file",user,0o100644)))
+        },|| true)),"over budget");
+        test.equal(reads,count+1);
+        for (uid,kind) in [(other,0o040755),(other,0o100644),(user,0o120777),(user,0o010600),(user,0)] {
+            test.expect(is_none(_clone_directory(user,user,1,|| some(some(("file",uid,kind))),|| true)),
+                        "unsafe entry");
+        }
+        test.expect(is_none(_clone_directory(user,user,0,|| none(),|| true)),"read failed");
+        test.expect(is_none(_clone_directory(user,user,0,|| some(none()),|| false)),"replaced directory");
+        let pack = "pack-"+text.repeat("a",40)+".idx";
+        let loose = text.repeat("e",38);
+        let some(groups) = _clone_objects(|name,room| {
+            if name=="" {
+                test.equal(room,258);
+                return some([("01",true),("pack",true),("info",true)]);
+            }
+            if name=="01" { test.equal(room,131072); return some([(loose,false)]); }
+            if name=="pack" { test.equal(room,131071); return some([(pack,false)]); }
+            test.equal(room,131070);
+            some([("packs",false)])
+        }) else { return err("missing inventory"); };
+        let mut pinned = list<(text,bool)>();
+        let mut copied = list<(text,text)>();
+        _clone_groups(groups,|name,create| { push(pinned,(name,create)); ok(name) },
+            |dir,file| { push(copied,(dir,file)); ok(()) },|dir| true)?;
+        test.equal(pinned,[("01",true),("pack",false),("info",false)]);
+        test.equal(copied,[("01",loose),("pack",pack),("info","packs")]);
+        let mut moves = 0;
+        test.equal(_clone_groups(groups,|name,create| ok(name),
+            |dir,file| { moves+=1; ok(()) },|dir| dir!="pack"),
+            err("Git object directory changed during clone"));
+        test.equal(moves,2);
+        test.equal(_clone_groups(groups,|name,create| ok(name),|dir,file| err("copy"),|dir| false),err("copy"));
+        test.equal(_clone_groups::<text>(groups,|name,create| err("pin"),
+                   |dir,file| err("copy"),|dir| false),err("pin"));
         ok(())
     })
 }
