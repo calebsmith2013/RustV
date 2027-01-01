@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the same input on each device. Include queueing, conversion, transfers,
+// execution, readback and creation of the result tensor in each timing.
+use sdk compute;
+use local loupe_samples as masks;
+use std math;
+use std safetensors as st;
+use std tensor as t;
+
+fn measure(compute.Session session, text kind, int size, t.Tensor x, t.Tensor w,
+           t.Tensor expected, int rounds) -> result<unit> {
+    let mut elapsed = list<int>();
+    let mut cold = 0;
+    let mut initial = 0;
+    let mut upload = 0;
+    let mut download = 0;
+    for i in 0..rounds + 1 {
+        let out = if kind == "matmul" {
+            await_rust(compute.matmul_f32(session, x, w))?
+        } else {
+            await_rust(compute.filter_f32(session, x, w))?
+        };
+        if i == 0 {
+            cold = out.elapsed_us;
+            initial = out.uploaded_bytes;
+            download = out.downloaded_bytes;
+        } else {
+            if !out.reused_weights { return err("lost the weight snapshot"); }
+            upload = out.uploaded_bytes;
+            push(elapsed, out.elapsed_us);
+        }
+        if i == 0 || i == rounds {
+            if t.shape(out.value) != t.shape(expected) { return err("wrong output shape"); }
+            let reference = t.data(expected);
+            for j, value in t.data(out.value) {
+                if math.abs64(value - reference[j]) > 0.00002f64 {
+                    return err(f"wrong result at {j}");
+                }
+            }
+        }
+    }
+    list_sort(elapsed);
+    let median = elapsed[(rounds - 1) / 2];
+    let p95 = elapsed[(95 * rounds + 99) / 100 - 1];
+    print(f"{kind} {size} {cold} {median} {p95} {initial} {upload} {download}");
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let backend = if list_len(args()) == 0 { "cpu" } else { path_text(args()[0])? };
+    let rounds = if list_len(args()) < 2 { 31 } else { parse_int(path_text(args()[1])?)? };
+    if rounds < 1 || rounds > 10000 { return err("choose 1 to 10000 warm calls"); }
+    let session = compute.open(backend)?;
+    let device = compute.info(session);
+    print(f"{device.backend} on {device.name}, setup {device.setup_us} us, {rounds} warm calls");
+    print("op size first_us p50_us p95_us first_upload_B warm_upload_B download_B");
+    for side in [32, 128, 256, 512] {
+        let x = t.filled([side, side], 0.25f64)?;
+        let w = t.filled([side, side], 2f64)?;
+        let expected = t.filled([side, side], math.real(side) * 0.5f64)?;
+        measure(session, "matmul", side, x, w, expected, rounds)?;
+    }
+    // Time the first output channel of the first Loupe layer. A new
+    // weight snapshot for each size makes the initial transfer visible.
+    let model = st.tensors(st.parse(embed_bytes("loupe.safetensors"))?)?;
+    let some(edge) = map_get(model, "edge") else { return err("missing Loupe edge weights"); };
+    for count in [1, 32, 128, 256] {
+        let images = t.avg_pool2d(masks.batch(71761, count)?, 2, 2)?;
+        let weights = t.slice(edge, 3, 0, 1)?;
+        let expected = t.conv2d(images, weights, 1, 1)?;
+        let dims = [count, 8, 8];
+        measure(session, "filter", count, t.reshape(images, dims)?, t.reshape(weights, [3, 3])?,
+                t.reshape(expected, dims)?, rounds)?;
+    }
+    ok(())
+}

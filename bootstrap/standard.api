@@ -2920,6 +2920,11 @@ safetensors	source	result<safetensors.Source>	text	tensor.Tensor	text
 safetensors	stat	option<safetensors.Entry>	safetensors.Archive	text
 safetensors	tensors	result<map<text, tensor.Tensor>>	safetensors.Archive
 sdk/clock_metrics	linux_discipline	option<clock_metrics.Discipline>
+sdk/compute	filter_f32	Future<result<compute.Output>>	compute.Session	tensor.Tensor	tensor.Tensor
+sdk/compute	info	compute.Device	compute.Session
+sdk/compute	installed	list<text>
+sdk/compute	matmul_f32	Future<result<compute.Output>>	compute.Session	tensor.Tensor	tensor.Tensor
+sdk/compute	open	result<compute.Session>	text
 sdk/directory_auth	bind	result<text>	text	text	text	text	text	text	text	text
 sdk/directory_auth	verify	result<bool>	text	text	text
 sdk/directory_reader	next	Future<result<directory_reader.Batch>>	directory_reader.Reader	int

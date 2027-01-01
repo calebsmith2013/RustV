@@ -188,6 +188,16 @@ fn test_layout_problem() -> result<unit> {
 }
 
 fn test_compiler_await_files() -> result<unit> {
+    let projected = ["{","Meter","(","n",")",".","value","(",")","}"];
+    test.equal(record_projection(projected,0,|owner,method| owner == "Meter" && method == "value"),10);
+    test.equal(record_projection(projected,0,|_,_| false),0);
+    test.equal(record_projection(projected,MAX_INT,|_,_| true),0);
+    let nested = ["{","Meter","(","delay","(",")",")",".","value","(",")","}"];
+    test.equal(record_projection(nested,0,|_,_| true),0);
+    let methods = plan_awaits([projected],2,|i| {
+        if i == 0 { ("rv_read",some((0,0)),true) } else { ("@Meter.value",none(),false) }
+    }, |i,owner| i == 1 && owner == "rv_Meter");
+    test.equal(methods,[(true,true),(false,false)]);
     trials(|n| {
         let a = n%2;
         let b = 1-a;
@@ -206,7 +216,7 @@ fn test_compiler_await_files() -> result<unit> {
             6 { ("rv_uses_external",some((a,13)),true) }
             7 { ("rv_missing",some((2+n%8,0)),true) }
             _ { ("rv_past",some((a,list_len(first))),true) }
-        });
+        },|_,_| false);
         test.equal(plan,[(true,true),(false,false),(true,false),(true,true),(false,false),
                          (true,true),(false,false),(false,false),(false,false)]);
         ok(())

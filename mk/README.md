@@ -7,7 +7,7 @@ Run Make from the repository root. The [Makefile](../Makefile) sets the default 
 | [inputs.mk](inputs.mk) | Compiler sources, runtime inputs, SDK libraries, portable guides and offline dependencies |
 | [compiler.mk](compiler.mk) | Cargo preparation, imports, checked writes and the three compiler stages |
 | [library.mk](library.mk) | Module translation order, embedded assets, library artifacts and SDK versioning |
-| [standalone.mk](standalone.mk) | Native command, Linux service and Linux developer kits with first-party packages |
+| [standalone.mk](standalone.mk) | Native command, Linux service, developer and [compute](../docs/toolchain.md#build-a-linux-compute-sdk) kits with first-party packages |
 | [ide.mk](ide.mk) | Build RustV Studio, stage it in a Linux SDK and run isolated desktop tests |
 | [embedded.mk](embedded.mk) | `compiler-os`, `check-os`, `compiler-arduino` and `check-arduino` |
 | [playground.mk](playground.mk) | WebAssembly, the graphics interface and generated Lantern helpers |

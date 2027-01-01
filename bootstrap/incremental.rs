@@ -78,12 +78,11 @@ impl Drop for ModuleFile {
 // Stdin has no persistent source identity. Changing even one literal can
 // therefore invalidate otherwise reusable work across the application.
 // Keep each program and target separate while sharing that stable name.
-pub(super) fn application(
-    backend: &mut std::process::Command,
+pub(super) fn application_dir(
     root: &Path,
     plan: &super::LinkPlan<'_>,
     output: &Path,
-) -> super::Result<Option<ModuleFile>> {
+) -> super::Result<PathBuf> {
     let mut hash = DefaultHasher::new();
     let identity = plan.libraries.incremental_project.as_deref();
     #[cfg(portable_sdk)]
@@ -104,8 +103,15 @@ pub(super) fn application(
     } else {
         "rustv-app"
     };
-    let dir = root.join(kind).join(format!("{:016x}", hash.finish()));
-    let option = argument(&dir)?;
+    Ok(root.join(kind).join(format!("{:016x}", hash.finish())))
+}
+
+pub(super) fn application(
+    backend: &mut std::process::Command,
+    dir: &Path,
+    plan: &super::LinkPlan<'_>,
+) -> super::Result<Option<ModuleFile>> {
+    let option = argument(dir)?;
     // Merging a whole project into a few units invalidates most objects
     // when a new source is inserted. Leave room for separate modules
     // during development, while bounding the cost of multi-target links.
@@ -118,7 +124,7 @@ pub(super) fn application(
         .arg("-C")
         .arg(option)
         .arg(format!("-Ccodegen-units={units}"));
-    let owned = ModuleFile::claim(&dir, plan.code)?;
+    let owned = ModuleFile::claim(dir, plan.code)?;
     if let Some(file) = &owned {
         let mut remap = std::ffi::OsString::from("--remap-path-prefix=");
         remap.push(&file.0);

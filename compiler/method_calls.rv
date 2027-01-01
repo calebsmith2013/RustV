@@ -1,4 +1,72 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// An inherent method with a straight-line body and scalar arguments can
+// keep the receiver on the stack. Check default expressions too. Never
+// assume that an interface, trait method or indirect call is immediate.
+fn leaf_scalar(text token) -> bool {
+    match token {
+        "int" | "i64" | "i32" | "u32" | "i16" | "u16" | "i8" | "u8" | "f32" | "f64" | "bool" { true }
+        _ { false }
+    }
+}
+
+fn leaf_method(list<text> words, int owner, int first, int end) -> bool {
+    if owner == 0 || owner >= first || first >= end || end >= list_len(words) ||
+       end - first < 8 || end - first >= 128 ||
+       words[owner - 1] != "impl" || words[owner + 1] != "{" ||
+       words[first + 2] != "(" || words[first + 3] != "self" ||
+       words[end - 4] != ")" || words[end - 3] != "-" || words[end - 2] != ">" ||
+       !leaf_scalar(words[end - 1]) || words[end] != "{" {
+        return false;
+    }
+    let mut at = first + 4;
+    while at < list_len(words) && at - first < 128 {
+        if at == end { at += 1; continue; }
+        match words[at] {
+            "}" { return at > end; }
+            "{" | "(" | "spawn" | "@{" | "fn" | "for" | "defer" | "|" | "||" { return false; }
+            "," {
+                if at < end && !leaf_scalar(words[at + 1]) { return false; }
+            }
+            _ {}
+        }
+        at += 1;
+    }
+    false
+}
+
+// Preserve the async method (including its defaults ABI) for indirect
+// receivers. The two entries share one body and one diagnostic frame.
+fn leaf_definition(text name, text entry, text output, list<text> inputs, text body) -> text {
+    let args = [for param in inputs { text_split(param, ": ")[0] }];
+    let hidden = "__scalar_rv_" + name;
+    text_join(["#[inline] #[doc(hidden)] pub fn ",hidden,"(self,",text_join(inputs,","),
+        ") -> ",output," ",body,"\npub async fn ",entry," -> ",output," { self.",
+        hidden,"(",text_join(args,","),") }\n"],"")
+}
+
+fn leaf_expression(text receiver, text name, list<text> values, text setup, int site) -> text {
+    let mut base = receiver;
+    let mut prefix = "";
+    if setup != "" {
+        prefix = text_join(["let __receiver = ",receiver,"; ",setup],"");
+        base = "__receiver";
+    }
+    // Arguments can change the current site. Set it after the last one
+    // has evaluated, just before entering the synchronous frame.
+    let mut args = values;
+    if site != 0 {
+        let mark = "rustv_std::trace::located(&__RUSTV_SITES[" + int_text(site - 1) + "], ";
+        if list_len(args) == 0 { base = mark + base + ")"; }
+        else {
+            let last = list_len(args) - 1;
+            args[last] = mark + args[last] + ")";
+        }
+    }
+    let call = text_join(["(",base,").__scalar_rv_",name,"(",text_join(args,","),")"],"");
+    if prefix == "" { return call; }
+    text_join(["{ ",prefix,call," }"],"")
+}
+
 // A receiver and its result keep their original type slots while nested
 // arguments add constraints. A pending method is projected from a function
 // slot when the enclosing callback acquires a receiver type later.

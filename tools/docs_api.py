@@ -546,6 +546,8 @@ def type_name(group, raw):
         return f"{mode}fn({inputs}) -> {type_name(group, output)}"
     if group in ("sqlite", "sqlite_store") and word == "Value":
         return "json.Value"
+    if group == "compute" and word == "Tensor":
+        return "tensor.Tensor"
     if group == "task" and word == "TryJob":
         return "fn(T) -> result<U>"
     if word == "F":
@@ -698,6 +700,10 @@ def collect(*, records=None, rustv_functions=None, service_clients=False):
         for path in sorted((ROOT / "stdlib/service_clients").glob("*/lib.rv")):
             _, entries = service_exports(path)
             add(path.parent.name, entries, "sdk")
+        compute = (ROOT / "stdlib/compute/lib.rv").read_text(encoding="utf-8")
+        add("compute", rust_exports(compute, prefix="", top_level=True, native=True), "sdk")
+        if records is not None:
+            records.update(rust_records("compute", compute, None, native=True))
 
     for group in SDK_PACKAGES:
         folder = ROOT / "stdlib/packages" / group

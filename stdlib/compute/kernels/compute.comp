@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The SDK compiles this source separately for Vulkan and OpenCL. The two
+// SPIR-V environments have different entry points and binding conventions.
+// extent = (planes * rows, columns, inner, rows), kernel = (height, width, 0, 0)
+#ifdef __OPENCL_C_VERSION__
+#define VEC4(type, a, b, c, d) (type)(a, b, c, d)
+__attribute__((reqd_work_group_size(8, 8, 1)))
+__kernel void compute_f32(__global const float *input_data, __global const float *weights,
+                          __global float *output_data, uint4 extent, uint4 kernel_size) {
+    uint dx = get_local_id(0), dy = get_local_id(1);
+    uint block = get_group_id(0) + get_group_id(1) * get_num_groups(0);
+#else
+#define VEC4(type, a, b, c, d) type(a, b, c, d)
+#define uint4 uvec4
+#define float4 vec4
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, set = 0, binding = 0) readonly buffer A { float input_data[]; };
+layout(std430, set = 0, binding = 1) readonly buffer B { float weights[]; };
+layout(std430, set = 1, binding = 0) writeonly buffer Y { float output_data[]; };
+layout(std140, set = 2, binding = 0) uniform Shape { uvec4 extent; uvec4 kernel_size; };
+void main() {
+    uint dx = gl_LocalInvocationID.x, dy = gl_LocalInvocationID.y;
+    uint block = gl_WorkGroupID.x + gl_WorkGroupID.y * gl_NumWorkGroups.x;
+#endif
+    // Work items are independent on both APIs. In a matrix product each
+    // lane computes a 4x4 block, with contiguous columns in adjacent lanes.
+    // For partial tiles clamp reads and skip the extra stores.
+    uint columns = extent.y;
+    if (extent.z != 0u) {
+        uint rows = extent.x, inner = extent.z;
+        uint across = (columns + 31u) / 32u;
+        uint row = block / across * 32u + dy;
+        uint col = block % across * 32u + dx;
+        if (row >= rows || col >= columns) { return; }
+        uint4 delta = VEC4(uint4, 0u, 8u, 16u, 24u);
+        uint4 left = min(row + delta, rows - 1u) * inner;
+        uint4 right = min(col + delta, columns - 1u);
+        float4 first = VEC4(float4, 0.0f, 0.0f, 0.0f, 0.0f);
+        float4 second = first, third = first, fourth = first;
+        for (uint k = 0u; k < inner; k++) {
+            float4 values = VEC4(float4, weights[right.x], weights[right.y],
+                                     weights[right.z], weights[right.w]);
+            first += input_data[left.x + k] * values;
+            second += input_data[left.y + k] * values;
+            third += input_data[left.z + k] * values;
+            fourth += input_data[left.w + k] * values;
+            right += columns;
+        }
+        for (uint j = 0u; j < 4u && col + 8u * j < columns; j++) {
+            uint index = row * columns + col + 8u * j;
+            output_data[index] = first[j];
+            if (row + 8u < rows) { output_data[index + columns * 8u] = second[j]; }
+            if (row + 16u < rows) { output_data[index + columns * 16u] = third[j]; }
+            if (row + 24u < rows) { output_data[index + columns * 24u] = fourth[j]; }
+        }
+        return;
+    }
+
+    uint across = (columns + 7u) / 8u;
+    uint row = (block / across) * 8u + dy;
+    uint col = (block % across) * 8u + dx;
+    if (row >= extent.x || col >= columns) { return; }
+    float sum = 0.0f;
+    uint plane_row = row % extent.w;
+    uint base = (row - plane_row) * columns;
+    uint top = kernel_size.x / 2u, left = kernel_size.y / 2u;
+    for (uint ky = 0u; ky < kernel_size.x; ky++) {
+        uint sy = plane_row + ky;
+        if (sy < top || sy >= extent.w + top) { continue; }
+        for (uint kx = 0u; kx < kernel_size.y; kx++) {
+            uint sx = col + kx;
+            if (sx >= left && sx < columns + left) {
+                sum += input_data[base + (sy - top) * columns + sx - left]
+                     * weights[ky * kernel_size.y + kx];
+            }
+        }
+    }
+    output_data[row * columns + col] = sum;
+}

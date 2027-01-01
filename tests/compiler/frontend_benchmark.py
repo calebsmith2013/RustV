@@ -196,6 +196,7 @@ print("Frontend waits, fresh output, comparisons, editor samples and replay stre
 
 # Do not let the reference or document opening hide a slow edit.
 def fake_trial(driver, entry, args):
+    assert not args.completions
     kinds = ("constant", "alias") if args.definitions else ("edit", "error", "repair", "signature")
     return {"open": [200.0], **{key: [50.0] * args.rounds for key in kinds}}
 

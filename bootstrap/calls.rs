@@ -3,6 +3,35 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+pub(super) fn leaf_method(words: &[String], owner: usize, first: usize, end: usize) -> bool {
+    let scalar = |token: &str| matches!(token,
+        "int" | "i64" | "i32" | "u32" | "i16" | "u16" | "i8" | "u8" | "f32" | "f64" | "bool");
+    if owner == 0 || owner >= first || first >= end || end >= words.len() ||
+        end - first < 8 || end - first >= 128 ||
+        words[owner - 1] != "impl" || words[owner + 1] != "{" ||
+        words[first + 2] != "(" || words[first + 3] != "self" ||
+        words[end - 4..end - 1] != [")", "-", ">"] || !scalar(&words[end - 1]) || words[end] != "{" {
+        return false;
+    }
+    for at in first + 4..words.len().min(first + 128) {
+        if at == end { continue; }
+        match words[at].as_str() {
+            "}" => return at > end,
+            "{" | "(" | "spawn" | "@{" | "fn" | "for" | "defer" | "|" | "||" => return false,
+            "," if at < end && !scalar(&words[at + 1]) => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+pub(super) fn leaf_definition(name: &str, entry: &str, output: &str, inputs: &[String], body: &str) -> String {
+    let args = inputs.iter().map(|p| p.split(": ").next().unwrap()).collect::<Vec<_>>().join(",");
+    let params = inputs.join(",");
+    format!("#[inline] #[doc(hidden)] pub fn __scalar_rv_{name}(self,{params}) -> {output} {body}\n\
+        pub async fn {entry} -> {output} {{ self.__scalar_rv_{name}({args}) }}\n")
+}
+
 #[derive(Default)]
 pub(super) struct Body {
     pub size: u64,
@@ -49,14 +78,51 @@ pub(super) fn body(
     start: Option<(usize, usize)>,
     names: &HashMap<&str, u64>,
     scalar: bool,
+    record_method: impl Fn(usize, &str) -> bool,
 ) -> Body {
     let Some((file, pos)) = start else {
         return Body::default();
     };
     let words = &files[file];
-    call_body(words, pos, scalar, |i| {
+    let mut body = call_body(words, pos, scalar, |i| {
         names.get(format!("rv_{}", words[i]).as_str()).copied()
-    })
+    });
+    if scalar && body.size == 0 {
+        if let Some((owner, method, size)) = record_projection(&words[pos..]) {
+            if let Some(&index) = names.get(super::methods::key(owner, method).as_str()) {
+                if record_method(index as usize, &format!("rv_{owner}")) {
+                    body = Body { size, scalar, callees: vec![] };
+                }
+            }
+        }
+    }
+    body
+}
+
+fn record_projection(words: &[String]) -> Option<(&str, &str, u64)> {
+    let words = &words[..words.len().min(128)];
+    let start = if words.get(1)? == "return" { 2 } else { 1 };
+    if words.first()? != "{" || words.get(start + 1)? != "(" { return None; }
+    let mut at = start + 2;
+    let mut method = None;
+    while let Some(token) = words.get(at) {
+        match token.as_str() {
+            "(" | "{" | "}" | "@{" | "spawn" | "fn" | "for" | "defer" | "|" | "||" => return None,
+            ")" => {
+                if let Some(name) = method {
+                    at += 1;
+                    if words.get(at)? == ";" { at += 1; }
+                    return (words.get(at)? == "}").then_some((&words[start], name, at as u64 + 1));
+                }
+                if words.get(at + 1)? != "." || words.get(at + 3)? != "(" { return None; }
+                method = Some(words[at + 2].as_str());
+                at += 3;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    None
 }
 
 fn call_body(

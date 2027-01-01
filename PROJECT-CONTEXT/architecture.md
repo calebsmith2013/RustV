@@ -627,7 +627,15 @@ relative names to the SDK as OS paths. `backend_flags` reads `sdk.version`
 at most once when a portable host or a parallel frontend needs it.
 The Rust seed makes these choices independently. Run the 256 entry
 point inputs above to cover library combinations, metadata line endings,
-optimization, checked arithmetic and worker counts on either side of eight.
+optimization, checked arithmetic and worker counts on either side of the caps.
+The command kit now probes `-Zthreads` while assembling `sdk.version`,
+like the full SDK. Cap multi-file builds at eight frontend workers, or
+four for a fresh incremental slot. Existing application and check slots
+use the backend default. In `bootstrap/compiler.rs`, consult the slot
+before claiming the stable source file. Its existence is a scheduling
+hint only. Keep `-Cincremental`, stable input names and codegen units
+independent of that hint. Run `python3 tests/stages/incremental.py`
+to verify object reuse and recovery with real backend calls.
 `python3 tests/stages/runtime_selection.py` checks the actual backend
 arguments and archive paths through a local compiler shim.
 
@@ -728,6 +736,16 @@ run independently before adding it to that set.
 After module binding and declaration discovery, `plan_awaits` in `compiler/calls.rv` binds local names across all source files. `plan_reentry` in `compiler/callbacks.rv` numbers only the local callback candidates and maps cycles back to their original declaration positions. The stage driver lends token vectors to both passes once and applies their flags. The seed alone uses `bootstrap/calls.rs`. Check file permutations and stale positions with `python3 tools/contracts.py compiler.graphs compiler.callbacks` and emitted calls with `python3 tests/stages/direct_calls.py`.
 
 `compiler/calls.rv` collects direct references from the first 128 tokens of each body. The Rust seed in `bootstrap/calls.rs` does the same. Bodies that extend past the limit remain indirect. `direct_calls` records leaves once, defers only callers waiting on child costs, and publishes each level together. A round without new costs ends the search. `test_compiler_dependency_depth` compares against an independent depth-first expansion. A grouping parenthesis may follow an operator. Unqualified `some`, `none`, `ok` and `err` construct values. Visit their arguments to find nested calls and reject qualified lookalikes before classifying a constructor. Resolve ordinary names across files, including shadowed runtime helpers. Treat unknown calls and callbacks conservatively. `compiler/calls.rv` computes direct awaits in four rounds over the previous round’s costs. Charge every repeated edge and bound the expanded token cost at 256. Cycles never acquire a nonzero cost. A second flag marks scalar-only trees that cannot suspend. `scalar_signature` in `compiler/calls.rv` accepts only primitive scalars, type parameters with numeric bounds and flat tuples of at most eight scalar fields. `bootstrap/semantic_types.rs` lends each shape and mirrors the rules for the Rust seed. Every generic slot needs its own proof, including slots absent from the parameter list. An ordinary call there uses a direct function body. Keep an async wrapper for the host, `spawn` and stored callbacks, with a single copy of the application body so coverage and error locations stay accurate. `scalar_wrapper` in `compiler/calls.rv` emits only the forwarding function. Keep mutable parameters in the body and forward explicit type arguments even if the arguments do not determine them. The synchronous and standalone paths skip this pass. Run `python3 tests/stages/direct_calls.py` and `python3 tests/compiler/value_calls.py` for generated code and execution in both source orders. Use [the native benchmark](verification.md#native-runtime-measurements) to check hot calls.
+
+`compiler/method_calls.rv` also checks the complete parameter list,
+defaults and body of a local inherent method in a bounded token range.
+Only a concrete receiver may use its synchronous scalar entry. The async
+entry and default relay call the same body. Set the trace site after
+evaluating the receiver and arguments. `record_projection` recognizes a
+scalar wrapper whose only expression calls such a method on a known
+constructor. Keep nested calls, traits, unknown receivers and callbacks
+on the ordinary path. Mirror changes in the Rust seed, then run
+`python3 tests/stages/direct_calls.py` and `python3 tests/stages/runtime_sites.py`.
 
 ## Comparison operands and imports
 

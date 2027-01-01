@@ -112,7 +112,7 @@ def generate(api, worker):
     clients = {file.parent.name for file in (ROOT / "stdlib/service_clients").glob("*/lib.rv")}
 
     def sdk_modes(module):
-        return "F----" if module in clients else "FP---"
+        return "F----" if module in clients or module == "compute" else "FP---"
 
     for module in sorted({i["module"] for i in api if i["platform"] == "sdk"}):
         add("sdk", module, sdk_modes(module), "package")

@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared by the reference implementation and all device dispatches.
+// Flatten leading dimensions into independent planes. Keep the last
+// two dimensions explicit so filters can never cross a plane boundary.
+struct Geometry(list<int> dims, int planes, int rows, int cols, int inner, int height, int width);
+
+fn geometry(bool filter, list<int> left, list<int> right) -> result<Geometry> {
+    let rank = list_len(left);
+    if rank < 2 || list_len(right) != 2 {
+        return err("compute expects a rank >= 2 input and a rank 2 weight tensor");
+    }
+    let mut planes = 1;
+    for i in 0..rank - 2 {
+        planes *= left[i];
+    }
+    let rows = left[rank - 2];
+    let inner = left[rank - 1];
+    if filter {
+        if right[0] % 2 == 0 || right[1] % 2 == 0 || right[0] > 31 || right[1] > 31 {
+            return err("compute filter dimensions must be odd and at most 31");
+        }
+        return ok(Geometry(left, planes, rows, inner, 0, right[0], right[1]));
+    }
+    if inner != right[0] {
+        return err("compute matmul inner dimensions differ");
+    }
+    // Tensor already enforces nonzero extents and bounded input sizes.
+    // A valid pair can still have an oversized outer product.
+    if right[1] > 16_777_216 / (planes * rows) {
+        return err("compute matmul output exceeds 16777216 elements");
+    }
+    let mut dims = left;
+    dims[rank - 1] = right[1];
+    ok(Geometry(dims, planes, rows, right[1], inner, 0, 0))
+}

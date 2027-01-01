@@ -15,7 +15,8 @@ def compare(current, reference=None):
                                (True, pair[::-1]), (True, pair)):
         for driver in order:
             with TemporaryDirectory(prefix="RustV editor timing ") as tmp:
-                args = Namespace(rounds=39, frontend=False, definitions=definitions, functions=16)
+                args = Namespace(rounds=39, frontend=False, definitions=definitions, functions=16,
+                                 completions=False)
                 entry = project(Path(tmp).resolve(), 12, args.functions)
                 result = trial(driver.resolve(), entry, args)
                 reports.append(dict(compiler=str(driver), files=12, functions=args.functions,

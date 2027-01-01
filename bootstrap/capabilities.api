@@ -525,6 +525,11 @@ call	compression.unsnappy	FP-WB	-
 call	compression.unzstd	FP-WB	-
 call	compression.zstd	FP-WB	-
 call	compression.zstd_frame_size	FP-WB	-
+call	compute.filter_f32	F----	package
+call	compute.info	F----	package
+call	compute.installed	F----	package
+call	compute.matmul_f32	F----	package
+call	compute.open	F----	package
 call	crc.Params	FPSW-	-
 call	crc.append	FPSW-	-
 call	crc.check	FPSW-	-
@@ -4453,6 +4458,7 @@ module	host	--S--	host
 module	lantern	FPSWB	graphics
 module	native	--S--	host
 sdk	clock_metrics	FP---	package
+sdk	compute	F----	package
 sdk	directory_auth	F----	package
 sdk	directory_reader	FP---	package
 sdk	directory_tree	FP---	package

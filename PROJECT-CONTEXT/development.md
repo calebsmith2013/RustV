@@ -168,6 +168,35 @@ The following measurements used both source trees with rustc 1.99.0-nightly and 
 
 The executables measured 5,749,296 bytes on 0.0.9 and 6,267,960 bytes on development. The initial version of source tracing produced 6,944,736 bytes. For functions with no suspension point, keep the frame on the stack. When the generated body can suspend, pin the future at the call site and install a fresh frame for each poll. Recheck panic locations and task migration with `python3 tests/stages/runtime_sites.py`.
 
+### Downstream compile time
+
+Use `python3 tools/bench_project.py --time-rustc --samples 8 OLD NEW` with
+POSIX command kits that find `rustc` on PATH. The wrapper measures one
+compiler invocation including the linker. Its startup counts toward wall
+time. A requested thread count of zero leaves the backend default in
+place. Drop `--time-rustc` for an uninstrumented run or a bundled driver.
+
+The same fixture on 2027-01-01 compared 4430dc95e with the direct record
+method and frontend worker changes. Both stage-one drivers used Rust
+optimization level 2, identical prebuilt libraries and the same Rust
+1.99 nightly (8ab9fdff5) on Linux x86-64. Applications used ordinary
+development builds. Each column shows independent medians in milliseconds
+from eight alternating trials per driver. Check all three phases together.
+
+| Phase | Wall before | Wall after | rustc before | rustc after | CPU before | CPU after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empty project cache | 12,629 | 6,539 | 12,447 | 6,167 | 8,520 | 4,698 |
+| Unchanged | 4,699 | 3,391 | 3,818 | 2,073 | 1,537 | 1,050 |
+| One default edited | 5,925 | 3,064 | 4,713 | 2,397 | 1,600 | 1,432 |
+
+The binary shrank from 5,861,216 to 4,930,808 bytes. Peak edit memory
+fell from 198,380 to 166,402 KiB. Wall times varied under concurrent
+builds. A separate eight-trial run with debug drivers and no probe saw
+similar cold CPU savings but almost no change in edit CPU time. This
+fixture calls 99 simple methods. Check other workloads before generalizing.
+On the optimized pair `python3 tools/check_edit_latency.py --reference OLD NEW`
+reported development edit p50/p95/max of 6.7/23.6/31.8 ms across 468 edits.
+
 The development driver adds [Cargo dependency locks](projects.md#cargo-dependency-locks) for Cargo-backed projects. Check the importer tests and `python3 tests/sdk/native_project.py build/rustv1` when changing workspace staging or lockfile publication.
 
 ## 0.0.9 release

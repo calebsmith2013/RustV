@@ -460,7 +460,7 @@ impl Parser {
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let signature = self.declarations.typing.method_signature(&target, pos, &slots, ty);
         self.checked_method(scope, Value { token: first, ty }, pos, &target, signature,
-            Some(owner), path, types)
+            Some(owner), path, types, false)
     }
 
     // Both associated functions and instance methods retain the declaration
@@ -468,7 +468,7 @@ impl Parser {
     fn checked_method(
         &mut self, scope: &Scope, receiver: Value, site: usize, target: &str,
         mut signature: super::super::semantic_types::Interface, owner: Option<&str>,
-        expression: String, types: String,
+        expression: String, types: String, leaf: bool,
     ) -> Result<String> {
         let expected = self.declarations.parameter_names(target).unwrap().len();
         let method = super::super::ir::Method::new(site, receiver, &mut signature, expected, owner.is_some());
@@ -485,6 +485,17 @@ impl Parser {
             return Err(format!("{what} expects {}, got {}", super::super::declarations::arguments(expected), values.len()));
         };
         let location = self.runtime_site(site);
+        if leaf && types.is_empty() {
+            let mut args = values;
+            // The hidden entry uses the defaults helper's ABI even when
+            // every argument was explicit. Omission has already wrapped them.
+            if !omitted {
+                for &i in self.declarations.defaults(target) {
+                    args[i] = format!("Some({})", args[i]);
+                }
+            }
+            return Ok(plan.leaf(expression, &self.words.all[site], args, setup, location));
+        }
         Ok(plan.render(expression, &self.words.all[site], types, values.join(","), setup, location))
     }
 
@@ -578,6 +589,12 @@ impl Parser {
                 return Err(message);
             }
         };
+        // Layout-only resolution can borrow another type's signature.
+        // Only a concrete, statically known receiver owns this hidden entry.
+        let leaf = !self.synchronous && !scope.stored_body && !pending && parameter.is_none()
+            && self.declarations.leaf_method(&target)
+            && self.declarations.typing.graph.parts(ty).is_some_and(|(base, _)|
+                resolved == Some(base) && super::super::methods::key(base, name) == target);
         let (types, slots) = self.method_arguments(&target)?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let stored = scope.stored_body && !self.synchronous;
@@ -588,6 +605,6 @@ impl Parser {
             self.declarations.typing.method_signature(&target, before + 1, &slots, ty)
         };
         self.checked_method(scope, Value { token: first, ty }, before + 1, &target, signature,
-            None, receiver, types)
+            None, receiver, types, leaf)
     }
 }

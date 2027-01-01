@@ -371,6 +371,28 @@ impl Method {
 }
 
 impl MethodPlan {
+    pub fn leaf(self, receiver: String, name: &str, values: Vec<String>,
+        setup: String, site: Option<usize>) -> String {
+        #[cfg(rv_scanner)]
+        {
+            super::scanner::rv_leaf_expression(receiver, name.to_owned(),
+                super::scanner::RvList::new(values), setup, site.map_or(0, |n| (n + 1) as u64))
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            let (prefix, mut base) = if self.0.p_snapshot {
+                (format!("let __receiver = {receiver}; {setup}"), "__receiver".to_owned())
+            } else { (String::new(), receiver) };
+            let mut args = values;
+            if let Some(i) = site {
+                let last = args.last_mut().unwrap_or(&mut base);
+                *last = format!("rustv_std::trace::located(&__RUSTV_SITES[{i}], {last})");
+            }
+            let call = format!("({base}).__scalar_rv_{name}({})", args.join(","));
+            if prefix.is_empty() { call } else { format!("{{ {prefix}{call} }}") }
+        }
+    }
+
     pub fn render(self, receiver: String, name: &str, types: String, arguments: String,
         setup: String, site: Option<usize>) -> String {
         #[cfg(rv_scanner)]

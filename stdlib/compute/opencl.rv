@@ -1,0 +1,252 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A small OpenCL 2.1+ ICD binding for the optional Linux host package.
+// The ICD and device libraries are loaded only by open("opencl...").
+use super::rustv::rv_Geometry as Geometry;
+use std::ffi::{c_char, c_void};
+use std::ptr::{null, null_mut};
+use std::sync::OnceLock;
+
+type Obj = *mut c_void;
+type Data = *const c_void;
+type ContextNotice = Option<unsafe extern "C" fn(*const c_char, Data, usize, Obj)>;
+type BuildNotice = Option<unsafe extern "C" fn(Obj, Obj)>;
+
+#[link(name = "dl")]
+unsafe extern "C" {
+    fn dlopen(file: *const c_char, mode: i32) -> Obj;
+    fn dlsym(handle: Obj, symbol: *const c_char) -> Obj;
+}
+
+// The loader stays mapped for the process lifetime. Keep the ABI declarations
+// and the symbol names together so the wrong function cannot be selected.
+macro_rules! functions {
+    ($($field:ident = $name:literal ($($arg:ty),*) -> $out:ty;)+) => {
+        struct Api {
+            $($field: unsafe extern "C" fn($($arg),*) -> $out,)+
+        }
+        fn load() -> Result<Api, String> {
+            unsafe {
+                let library = dlopen(c"libOpenCL.so.1".as_ptr(), 2);
+                if library.is_null() { return Err("OpenCL ICD loader unavailable".into()); }
+                Ok(Api {
+                    $($field: {
+                        let ptr = dlsym(library, $name.as_ptr());
+                        if ptr.is_null() {
+                            return Err(format!("OpenCL loader lacks {:?}", $name));
+                        }
+                        std::mem::transmute::<Obj, unsafe extern "C" fn($($arg),*) -> $out>(ptr)
+                    },)+
+                })
+            }
+        }
+    };
+}
+
+functions! {
+    platforms = c"clGetPlatformIDs"(u32, *mut Obj, *mut u32) -> i32;
+    devices = c"clGetDeviceIDs"(Obj, u64, u32, *mut Obj, *mut u32) -> i32;
+    info = c"clGetDeviceInfo"(Obj, u32, usize, Obj, *mut usize) -> i32;
+    context = c"clCreateContext"(*const isize, u32, *const Obj, ContextNotice, Obj, *mut i32) -> Obj;
+    queue = c"clCreateCommandQueue"(Obj, Obj, u64, *mut i32) -> Obj;
+    program = c"clCreateProgramWithIL"(Obj, Data, usize, *mut i32) -> Obj;
+    build = c"clBuildProgram"(Obj, u32, *const Obj, *const c_char, BuildNotice, Obj) -> i32;
+    kernel = c"clCreateKernel"(Obj, *const c_char, *mut i32) -> Obj;
+    buffer = c"clCreateBuffer"(Obj, u64, usize, Obj, *mut i32) -> Obj;
+    write = c"clEnqueueWriteBuffer"(Obj, Obj, u32, usize, usize, Data, u32, *const Obj, *mut Obj) -> i32;
+    read = c"clEnqueueReadBuffer"(Obj, Obj, u32, usize, usize, Obj, u32, *const Obj, *mut Obj) -> i32;
+    bind = c"clSetKernelArg"(Obj, u32, usize, Data) -> i32;
+    dispatch = c"clEnqueueNDRangeKernel"(Obj, Obj, u32, *const usize, *const usize, *const usize, u32, *const Obj, *mut Obj) -> i32;
+    free_buffer = c"clReleaseMemObject"(Obj) -> i32;
+    free_kernel = c"clReleaseKernel"(Obj) -> i32;
+    free_program = c"clReleaseProgram"(Obj) -> i32;
+    free_queue = c"clReleaseCommandQueue"(Obj) -> i32;
+    free_context = c"clReleaseContext"(Obj) -> i32;
+}
+
+static API: OnceLock<result<Api, text>> = OnceLock::new();
+const CODE: &[u8] = include_bytes!(concat!(env!("RUSTV_COMPUTE_DIR"), "/opencl.spv"));
+const CL_DEVICE_TYPE_CPU: u64 = 1 << 1;
+const CL_DEVICE_TYPE_GPU: u64 = 1 << 2;
+const CL_DEVICE_ADDRESS_BITS: u32 = 0x100d;
+const CL_DEVICE_ENDIAN_LITTLE: u32 = 0x1026;
+const CL_DEVICE_NAME: u32 = 0x102b;
+const CL_DEVICE_IL_VERSION: u32 = 0x105b;
+const CL_CONTEXT_PLATFORM: isize = 0x1084;
+
+fn check(i32 status, &str operation) -> result<(), text> {
+    if status != 0 { return err(format!("OpenCL {operation} failed (status {status})")); }
+    ok(())
+}
+
+fn created(Obj handle, i32 status, &str operation) -> result<Obj, text> {
+    check(status, operation)?;
+    if handle.is_null() { return err(format!("OpenCL {operation} returned a null handle")); }
+    ok(handle)
+}
+
+fn enumerate(impl Fn(u32, *mut Obj, *mut u32) -> i32 read, &str label) -> result<list<Obj>, text> {
+    let mut count = 0;
+    let status = read(0, null_mut(), &mut count);
+    if status == -1 || status == -1001 { return ok(Vec::new()); }
+    check(status, label)?;
+    if count == 0 || count > 4096 { return err(format!("invalid OpenCL {label} count")); }
+    let mut values = vec![null_mut(); count as usize];
+    check(read(count, values.as_mut_ptr(), null_mut()), label)?;
+    ok(values)
+}
+
+impl Api {
+    fn number(&self, Obj id, u32 key) -> result<u32, text> {
+        let mut value = 0u32;
+        let ptr = std::ptr::addr_of_mut!(value);
+        check(unsafe { (self.info)(id, key, 4, ptr.cast(), null_mut()) }, "device limits")?;
+        ok(value)
+    }
+
+    fn description(&self, Obj id, u32 key) -> result<text, text> {
+        let mut size = 0;
+        check(unsafe { (self.info)(id, key, 0, null_mut(), &mut size) }, "device property")?;
+        if size == 0 || size > 65536 { return err("invalid OpenCL device property length".into()); }
+        let mut bytes = vec![0u8; size];
+        check(unsafe { (self.info)(id, key, size, bytes.as_mut_ptr().cast(), null_mut()) }, "device property")?;
+        ok(String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_owned())
+    }
+
+    fn select(&self, bool cpu) -> result<(Obj, Obj, text), text> {
+        let kind = if cpu { CL_DEVICE_TYPE_CPU } else { CL_DEVICE_TYPE_GPU };
+        let platforms = enumerate(|n, ids, count| unsafe { (self.platforms)(n, ids, count) }, "platforms")?;
+        for platform in platforms {
+            let devices = enumerate(|n, ids, count| unsafe {
+                (self.devices)(platform, kind, n, ids, count)
+            }, "devices")?;
+            for id in devices {
+                // This SDK produces little-endian spir64, SPIR-V 1.2.
+                if self.number(id, CL_DEVICE_ADDRESS_BITS) != ok(64) ||
+                   self.number(id, CL_DEVICE_ENDIAN_LITTLE) != ok(1) { continue; }
+                let formats = self.description(id, CL_DEVICE_IL_VERSION).unwrap_or_default();
+                if formats.split_ascii_whitespace().any(|s| s == "SPIR-V_1.2") {
+                    return ok((platform, id, self.description(id, CL_DEVICE_NAME)?));
+                }
+            }
+        }
+        let what = if cpu { "CPU" } else { "GPU" };
+        err(format!("no OpenCL {what} advertising 64-bit little-endian SPIR-V 1.2"))
+    }
+}
+
+struct Buffer {
+    Obj handle,
+    usize bytes,
+}
+
+impl Buffer {
+    fn empty() -> Self { Self { handle: null_mut(), bytes: 0 } }
+
+    fn reserve(&mut self, &Api api, Obj context, usize bytes, u64 flags) -> result<(), text> {
+        if bytes <= self.bytes { return ok(()); }
+        let mut status = 0;
+        unsafe {
+            let handle = (api.buffer)(context, flags, bytes, null_mut(), &mut status);
+            let allocated = created(handle, status, "buffer allocation")?;
+            if !self.handle.is_null() { (api.free_buffer)(self.handle); }
+            *self = Self { handle: allocated, bytes };
+        }
+        ok(())
+    }
+}
+
+pub(super) struct Device {
+    pub(super) text name,
+    &'static Api api,
+    Obj context,
+    Obj queue,
+    Obj program,
+    Obj kernel,
+    Buffer input,
+    Buffer weights,
+    Buffer output,
+    bool failed,
+}
+
+// The queue and mutable kernel arguments are used only under the session
+// mutex. Blocking copies finish before their Rust slices can be released.
+unsafe impl Send for Device {}
+
+impl Device {
+    pub(super) fn open(bool cpu) -> result<Self, text> {
+        let api = API.get_or_init(load).as_ref().map_err(Clone::clone)?;
+        let (platform, id, name) = api.select(cpu)?;
+        // The loader's default platform can belong to another vendor.
+        let properties = [CL_CONTEXT_PLATFORM, platform as isize, 0];
+        let mut status = 0;
+        unsafe {
+            let context = (api.context)(properties.as_ptr(), 1, &id, none(), null_mut(), &mut status);
+            let mut device = Self {
+                api, name, context: created(context, status, "context creation")?,
+                queue: null_mut(), program: null_mut(), kernel: null_mut(), failed: false,
+                input: Buffer::empty(), weights: Buffer::empty(), output: Buffer::empty(),
+            };
+            let queue = (api.queue)(context, id, 0, &mut status);
+            device.queue = created(queue, status, "queue creation")?;
+            let program = (api.program)(context, CODE.as_ptr().cast(), CODE.len(), &mut status);
+            device.program = created(program, status, "SPIR-V loading")?;
+            check((api.build)(program, 1, &id, null(), none(), null_mut()), "device build")?;
+            let kernel = (api.kernel)(program, c"compute_f32".as_ptr(), &mut status);
+            device.kernel = created(kernel, status, "kernel creation")?;
+            ok(device)
+        }
+    }
+
+    pub(super) fn run(&mut self, &Geometry shape, &[f32] input, &[f32] weights, bool reused,
+                      &mut [f32] output) -> result<(int, int), text> {
+        if self.failed { return err("OpenCL session failed, open a new session".into()); }
+        let api = self.api;
+        let a = std::mem::size_of_val(input);
+        let b = std::mem::size_of_val(weights);
+        let n = std::mem::size_of_val(output);
+        self.input.reserve(api, self.context, a, 4)?;
+        self.weights.reserve(api, self.context, b, 4)?;
+        self.output.reserve(api, self.context, n, 2)?;
+        let (args, x, y) = super::grid(shape);
+        let local = [8usize, 8usize];
+        let global = [8*x as usize, 8*y as usize];
+        let objects = [self.input.handle, self.weights.handle, self.output.handle];
+        self.failed = true;
+        unsafe {
+            check((api.write)(self.queue, objects[0], 1, 0, a, input.as_ptr().cast(),
+                0, null(), null_mut()), "input upload")?;
+            if !reused {
+                check((api.write)(self.queue, objects[1], 1, 0, b, weights.as_ptr().cast(),
+                    0, null(), null_mut()), "weight upload")?;
+            }
+            for (i, obj) in objects.iter().enumerate() {
+                check((api.bind)(self.kernel, i as u32, std::mem::size_of::<Obj>(),
+                    std::ptr::from_ref(obj).cast()), "buffer binding")?;
+            }
+            check((api.bind)(self.kernel, 3, 16, args.as_ptr().cast()), "matrix shape")?;
+            check((api.bind)(self.kernel, 4, 16, args[4..].as_ptr().cast()), "filter shape")?;
+            check((api.dispatch)(self.queue, self.kernel, 2, null(), global.as_ptr(), local.as_ptr(),
+                0, null(), null_mut()), "dispatch")?;
+            check((api.read)(self.queue, objects[2], 1, 0, n, output.as_mut_ptr().cast(),
+                0, null(), null_mut()), "readback")?;
+        }
+        self.failed = false;
+        let uploaded = if reused { a } else { a+b };
+        ok((uploaded as u64, n as u64))
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        unsafe {
+            for buf in [&self.input, &self.weights, &self.output] {
+                if !buf.handle.is_null() { (self.api.free_buffer)(buf.handle); }
+            }
+            if !self.kernel.is_null() { (self.api.free_kernel)(self.kernel); }
+            if !self.program.is_null() { (self.api.free_program)(self.program); }
+            if !self.queue.is_null() { (self.api.free_queue)(self.queue); }
+            (self.api.free_context)(self.context);
+        }
+    }
+}

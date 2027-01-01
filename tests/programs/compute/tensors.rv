@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk compute;
+use std math;
+use std tensor;
+
+fn samples(int count) -> list<f64> {
+    [for i in 0..count { (math.real((i * 13 + i / 7) % 31) - 15f64) / 19f64 }]
+}
+
+fn close(tensor.Tensor actual, tensor.Tensor expected) -> result<unit> {
+    if tensor.shape(actual) != tensor.shape(expected) { return err("wrong output shape"); }
+    let x = tensor.data(actual);
+    let y = tensor.data(expected);
+    for i in 0..list_len(x) {
+        if math.abs64(x[i] - y[i]) > 0.00002f64 * (1f64 + math.abs64(y[i])) {
+            return err(f"compute mismatch at {i}: {x[i]} vs {y[i]}");
+        }
+    }
+    ok(())
+}
+
+fn matrices(compute.Session session) -> result<unit> {
+    let device = compute.info(session);
+    // Ragged tiles on every axis and two leading batch dimensions.
+    let x = tensor.create([2, 3, 9, 11], samples(594))?;
+    let w = tensor.create([11, 13], samples(143))?;
+    let expected = tensor.matmul(x, w)?;
+    let first = await_rust(compute.matmul_f32(session, x, w))?;
+    let warm = await_rust(compute.matmul_f32(session, x, w))?;
+    close(first.value, expected)?;
+    close(warm.value, expected)?;
+    if first.reused_weights || !warm.reused_weights { return err("weight reuse"); }
+    if device.backend == "cpu" {
+        if first.uploaded_bytes != 0 || first.downloaded_bytes != 0 { return err("CPU transfer"); }
+    } else {
+        if first.uploaded_bytes != 4 * (594 + 143) || warm.uploaded_bytes != 4 * 594 ||
+           warm.downloaded_bytes != 4 * 6 * 9 * 13 { return err("device transfer"); }
+    }
+    let changed = tensor.with_value(w, [0, 0], 17f64)?;
+    let fresh = await_rust(compute.matmul_f32(session, x, changed))?;
+    if fresh.reused_weights { return err("stale weights"); }
+    close(fresh.value, tensor.matmul(x, changed)?)?;
+    let previous = await_rust(compute.matmul_f32(session, x, w))?;
+    close(previous.value, expected)?;
+    // A different shape sharing the same storage still needs fresh uniforms.
+    let column = tensor.reshape(w, [143, 1])?;
+    let row = tensor.reshape(w, [1, 143])?;
+    let dot = await_rust(compute.matmul_f32(session, row, column))?;
+    close(dot.value, tensor.matmul(row, column)?)?;
+    // Cover a full 32x32 product tile and partial tiles on both axes,
+    // with different values in adjacent lanes and a non-aligned stride.
+    let a = tensor.create([33, 17], samples(33 * 17))?;
+    let b = tensor.create([17, 47], samples(17 * 47))?;
+    let tiles = await_rust(compute.matmul_f32(session, a, b))?;
+    close(tiles.value, tensor.matmul(a, b)?)?;
+    ok(())
+}
+
+fn filters(compute.Session session) -> result<unit> {
+    let x = tensor.create([3, 7, 11], samples(231))?;
+    let k = tensor.create([3, 3], samples(9))?;
+    let filtered = await_rust(compute.filter_f32(session, x, k))?;
+    let expected = tensor.conv2d(tensor.reshape(x, [3, 7, 11, 1])?,
+        tensor.reshape(k, [3, 3, 1, 1])?, 1, 1)?;
+    close(filtered.value, tensor.reshape(expected, [3, 7, 11])?)?;
+    // The image is narrower than the kernel and there is no next row.
+    let small = tensor.create([1, 2], [2f64, 3f64])?;
+    let line = tensor.create([1, 5], [1f64, 2f64, 3f64, 4f64, 5f64])?;
+    let edge = await_rust(compute.filter_f32(session, small, line))?;
+    close(edge.value, tensor.create([1, 2], [18f64, 13f64])?)?;
+    // The last workgroup wraps to the second dispatch row. Mark its
+    // last element so missing, duplicated and truncated stores show up.
+    let width = 65535 * 8 + 3;
+    let wide = tensor.with_value(tensor.filled([1, width], 2f64)?, [0, width - 1], 9f64)?;
+    let identity = tensor.filled([1, 1], 1f64)?;
+    let spanning = await_rust(compute.filter_f32(session, wide, identity))?;
+    if tensor.data(wide) != tensor.data(spanning.value) { return err("dispatch wrap"); }
+    ok(())
+}
+
+fn invalid(compute.Session session) -> result<unit> {
+    let unit_matrix = tensor.filled([1, 1], 1f64)?;
+    let vector = tensor.filled([1], 2f64)?;
+    let tall = tensor.filled([4097, 1], 2f64)?;
+    let wide = tensor.filled([1, 4097], 2f64)?;
+    if is_ok(await_rust(compute.matmul_f32(session, vector, unit_matrix))) ||
+       is_ok(await_rust(compute.matmul_f32(session, wide, unit_matrix))) ||
+       is_ok(await_rust(compute.matmul_f32(session, tall, wide))) {
+        return err("invalid matrix accepted");
+    }
+    let even = tensor.filled([2, 1], 0f64)?;
+    if is_ok(await_rust(compute.filter_f32(session, unit_matrix, even))) ||
+       is_ok(await_rust(compute.filter_f32(session, unit_matrix, tall))) {
+        return err("invalid filter accepted");
+    }
+    let high = tensor.filled([1, 1], 1e20f64)?;
+    let too_big = tensor.filled([1, 1], 1e40f64)?;
+    if is_ok(await_rust(compute.matmul_f32(session, too_big, unit_matrix))) ||
+       is_ok(await_rust(compute.matmul_f32(session, unit_matrix, too_big))) ||
+       is_ok(await_rust(compute.matmul_f32(session, high, high))) {
+        return err("nonfinite f32 accepted");
+    }
+    let valid = await_rust(compute.matmul_f32(session, unit_matrix, unit_matrix))?;
+    close(valid.value, unit_matrix)
+}
+
+fn main() -> result<unit> {
+    let requested = path_text(args()[0])?;
+    if is_ok(compute.open("unknown-provider")) { return err("unknown provider accepted"); }
+    let session = compute.open(requested)?;
+    let device = compute.info(session);
+    if !list_contains(compute.installed(), device.backend) { return err("missing provider"); }
+    if requested == "auto" {
+        if device.backend != "cpu" || device.reason == "" { return err("automatic selection"); }
+    } else if device.backend != requested || device.reason != "" { return err("silent fallback"); }
+    matrices(session)?;
+    filters(session)?;
+    invalid(session)?;
+    print(f"passed {device.backend} on {device.name}");
+    ok(())
+}
