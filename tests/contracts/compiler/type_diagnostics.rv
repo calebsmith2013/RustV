@@ -164,3 +164,48 @@ fn test_compiler_conflict_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_term_diagnostics() -> result<unit> {
+    trials(|n| {
+        let fresh=TermClass::Fresh;
+        let (a,hole)=append_term(term_table(),"?",fresh,0,|k| 0);
+        let (b,item)=append_term(a,"int",TermClass::Atom,0,|k| 0);
+        let (c,other)=append_term(b,"bool",TermClass::Atom,0,|k| 0);
+        let (d,view)=append_term(c,"text.Words",fresh,1,|k| item);
+        let (e,iter)=append_term(d,"iter.Iter",fresh,1,|k| item);
+        let (f,tuple)=append_term(e,"tuple",fresh,2,|k| if k==0 { view } else { iter });
+        let none_named=|i| none::<text>();
+        let known=|i| if i==hole { item } else { i };
+        test.equal(term_display(f,tuple,|i| i,none_named),some("(text.Words, iter.Iter<int>)"));
+        test.equal(term_display(f,hole,|i| i,|i| some("Input")),some("Input"));
+        test.equal(term_display(f,hole,known,none_named),some("int"));
+        test.equal(term_display(f,hole,|i| i,none_named),some("_"));
+        test.equal(term_display(f,0,|i| i,none_named),some("_"));
+        test.equal(term_outline(f,tuple),"tuple with 2 elements");
+        test.equal(term_difference(f,hole,item,true,known),none());
+        test.equal(term_difference(f,hole,hole,true,|i| i),some((hole,hole)));
+        test.equal(term_difference(f,hole,hole,false,|i| i),none());
+        test.equal(term_difference(f,0,item,true,|i| i),some((0,item)));
+        test.equal(term_mismatch(f,0,tuple,none_named),none());
+        test.equal(term_mismatch(f,view,iter,none_named),some(("text.Words","iter.Iter<int>")));
+
+        let width=if n%4==0 { 191+n%8/4 } else { 1+draw(n,1)%224 };
+        let at=draw(n,2)%width;
+        let (g,left)=append_term(f,"tuple",fresh,width,|k| item);
+        let (h,right)=append_term(g,"tuple",fresh,width,|k| if k==at { other } else { item });
+        test.equal(term_difference(h,left,right,true,known),some((item,other)));
+        test.equal(term_mismatch(h,left,left,none_named),none());
+        let full=term_display(h,left,known,none_named);
+        test.equal(is_none(full),width>191);
+        let some((l,r))=term_mismatch(h,left,right,none_named) else {
+            return err("lost declaration mismatch");
+        };
+        if width>191 {
+            test.equal((l,r),("int","bool"));
+        } else {
+            test.equal(some(l),full);
+            test.expect(text_contains(r,"bool"),"wrong conflicting element");
+        }
+        ok(())
+    })
+}

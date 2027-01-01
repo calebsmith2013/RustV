@@ -279,6 +279,7 @@ Limits	compiler.inference	test_compiler_term_ranges	compiler.append_term compile
 Limits	compiler.inference	test_compiler_open_variables	compiler.required_variables compiler.inference_binding	Visit each open slot once across repeated paths and cycles and restrict hints to the binding interior
 Limits	compiler.inference	test_compiler_inference_budget	compiler.inference_holes compiler.inference_message	Order and deduplicate unresolved slots, cap diagnostics and format the largest argument number without overflow
 Limits	compiler.type_diagnostics	test_compiler_type_render_budget	compiler.display_type compiler.type_spelling compiler.type_outline	Respect the exact type expansion budget and render unknown types, callbacks, tuples and results
+Integrity	compiler.type_diagnostics	test_compiler_term_diagnostics	compiler.term_display compiler.term_outline compiler.term_difference compiler.term_mismatch	Render aliases from interned terms, distinguish hidden view arguments and check both sides of the diagnostic budget
 Integrity	compiler.type_diagnostics	test_compiler_conflict_bounds	compiler.conflict_labels compiler.type_difference	Compare shared and cyclic types without reading unknown parts and report the rightmost conflict
 Input	compiler.abi	test_native_layout_rejection	compiler.native_header	Reject a recursive or empty native interface
 Limits	compiler.control	test_compiler_nested_pattern_budget	compiler.pattern_gap	Bound nested pattern analysis
