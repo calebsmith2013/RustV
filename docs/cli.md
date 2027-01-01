@@ -304,7 +304,7 @@ const copy = new Uint8Array(wasm.memory.buffer, wasm.file_bytes(), result.file[1
 
 The worker checks the declared byte count before starting the program.
 Do not combine `file` and `bytes`. Each launch starts with a fresh cursor.
-See [reading prefixes](api/io.md#ioread_stdin) for mixed byte and line reads.
+See [reading prefixes](api/io.md#copy-a-bounded-prefix) for mixed byte and line reads.
 
 ## Build without Cargo
 
