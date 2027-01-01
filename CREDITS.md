@@ -44,6 +44,8 @@ of another. Check the lockfile and notices for the build you distribute.
   The bundled client also uses RustV for wildcard matching. We checked
   our matcher against libgit2's version of Git wildmatch by Rich Salz
   and Wayne Davison. The archive retains the original notices.
+  The RustV path reader was checked against the archive's UTF-8 routines,
+  which credit the Public Software Group.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

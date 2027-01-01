@@ -25,6 +25,11 @@ as the repository reader. Pathspecs can match across slashes. Directory
 rules keep a single star within a component and use a double star to
 match complete directories. Both accept non-UTF-8 names.
 
+[Git text](../../core/git/git_text.rv) uses the shared UTF-8 reader for
+path comparisons and additionally rejects Unicode noncharacters. File
+name lengths and diff header boundaries follow the client's byte grouping
+rules, which also count structurally complete but invalid sequences.
+
 The [regex adapter](rustv_git_regex.h) gives the bundled client a
 compiled RustV [byte pattern](../../core/regex/regex_api.rv). The full
 SDK shares a single copy with the standard library. The driver passes

@@ -73,14 +73,47 @@ mod patterns {
 // The pinned client only distinguishes a match from a miss. Its
 // private recursion codes never cross the matcher boundary.
 #[cfg(not(rustv_system_git))]
-mod wildcards {
+mod paths {
     use std::ffi::{c_char, c_int, CStr};
     use std::sync::Arc;
 
     #[allow(unused, nonstandard_style)]
     #[forbid(unsafe_code)]
-    mod matcher {
-        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_wildmatch.rs"));
+    mod primitives {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_bytes.rs"));
+    }
+
+    // The pinned client supplies a pointer and a byte count. Slice
+    // borrows stay inside the call, including on malformed input.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_utf8_iterate(*mut u32 output, *const c_char input, usize size) -> c_int {
+        if output.is_null() { return -1; }
+        unsafe { output.write(0); }
+        if input.is_null() || size==0 { return -1; }
+        let raw = unsafe { std::slice::from_raw_parts(input.cast::<u8>(), size.min(4)) };
+        let some((scalar,width)) = primitives::rv__git_path_scalar(len(raw) as int, |i| raw[i as usize] as int)
+            else { return -1; };
+        unsafe { output.write(scalar as u32); }
+        width as c_int
+    }
+
+    // Borrow only the counted range while RustV scans its structural boundaries.
+    unsafe fn measure(*const c_char input, usize size, bool prefix) -> usize {
+        if input.is_null() || size==0 || size>isize::MAX as usize { return 0; }
+        let raw = unsafe { std::slice::from_raw_parts(input.cast::<u8>(), size) };
+        primitives::rv__git_text_span(size as int, prefix, |i| raw[i as usize] as int) as usize
+    }
+
+    // Count complete characters for diff header formatting.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_utf8_char_length(*const c_char input, usize size) -> usize {
+        unsafe { measure(input, size, false) }
+    }
+
+    // Return the byte count before the first incomplete or invalid character.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_utf8_valid_buf_length(*const c_char input, usize size) -> usize {
+        unsafe { measure(input, size, true) }
     }
 
     // Both arguments are borrowed, terminated byte strings. Ref names,
@@ -91,6 +124,6 @@ mod wildcards {
         if pattern.is_null() || input.is_null() { return 1; }
         let mask = Arc::from(unsafe { CStr::from_ptr(pattern) }.to_bytes());
         let value = Arc::from(unsafe { CStr::from_ptr(input) }.to_bytes());
-        c_int::from(!matcher::rv__wild_pattern(mask, value, flags & 1 != 0, flags & 2 != 0))
+        c_int::from(!primitives::rv__wild_pattern(mask, value, flags & 1 != 0, flags & 2 != 0))
     }
 }

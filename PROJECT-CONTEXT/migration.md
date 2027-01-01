@@ -190,6 +190,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_text.rv` shares `_utf8_read` with the standard library.
+The pinned client also rejects Unicode noncharacters in path comparisons.
+`_git_text_span` uses only structural widths, even for overlong encodings.
+For a broken sequence, hunk prefixes stop before its first byte and path
+measurements count that byte then resume. Emit `git_bytes.rs` for both
+the source and packaged SDK and omit `src/util/utf8.c`. Test with
+`python3 tools/contracts.py stdlib.git_build --stage 2`.
+
 Compile the pinned client with `wildmatch=rustv_git_wildmatch` and
 omit `src/util/wildmatch.c`. Emit `core/git/git_wildmatch.rv` separately
 for the driver so it can link without the modules crate. Only bit 0

@@ -32,6 +32,29 @@ extern "C" {
     fn git_pathspec_new(out: *mut *mut c_void, patterns: *const git_strarray) -> c_int;
     fn git_pathspec_matches_path(spec: *const c_void, flags: u32, path: *const c_char) -> c_int;
     fn git_pathspec_free(spec: *mut c_void);
+    fn rustv_git_utf8_iterate(out: *mut u32, input: *const c_char, size: usize) -> c_int;
+    fn rustv_git_utf8_char_length(input: *const c_char, size: usize) -> usize;
+    fn rustv_git_utf8_valid_buf_length(input: *const c_char, size: usize) -> usize;
+}
+
+unsafe fn check_text() {
+    for (buffer, scalar, width, chars, prefix) in [
+        (b"".as_slice(), 0, -1, 0, 0),
+        (b"\0abc", 0, 1, 4, 4),
+        (b"\xf0\x9f\x8c\xb1!", 0x1f331, 4, 2, 5),
+        (b"\xff\xc2\xa2", 0, -1, 2, 0),
+        (b"\xc2\xa2\xe2\x82", 0xa2, 2, 3, 2),
+        (b"\xef\xbf\xbe", 0, -1, 1, 3),
+        (b"\xed\xa0\x80", 0, -1, 1, 3),
+        (b"\xf4\x90\x80\x80", 0, -1, 1, 4),
+    ] {
+        let data = buffer.as_ptr().cast();
+        let mut decoded = u32::MAX;
+        assert_eq!(rustv_git_utf8_iterate(&mut decoded, data, buffer.len()), width);
+        assert_eq!(decoded, scalar);
+        assert_eq!(rustv_git_utf8_char_length(data, buffer.len()), chars);
+        assert_eq!(rustv_git_utf8_valid_buf_length(data, buffer.len()), prefix);
+    }
 }
 
 unsafe fn check_wildcards() {
@@ -113,6 +136,7 @@ fn main() {
         assert!(git_libgit2_init() > 0);
         check_patterns();
         check_wildcards();
+        check_text();
         let code = git_clone(&mut repo, args[0].as_ptr(), args[1].as_ptr(), std::ptr::null());
         if code < 0 {
             let error = git_error_last();
@@ -209,4 +233,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
