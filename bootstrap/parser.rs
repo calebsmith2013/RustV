@@ -338,6 +338,7 @@ pub(super) fn tuple_code(items: Vec<String>) -> String {
 
 struct ParameterText {
     rendered: String,
+    params: Vec<String>,
     names: Vec<String>,
 }
 
@@ -4596,6 +4597,7 @@ impl Parser {
             if cache && values.defaults.is_empty() {
                 let text = std::rc::Rc::new(ParameterText {
                     rendered: values.params.join(","),
+                    params: std::mem::take(&mut values.params),
                     names: std::mem::take(&mut values.names),
                 });
                 values.shared = Some(text.clone());
@@ -4976,8 +4978,11 @@ impl Parser {
             let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
             let scalar = self.declarations.scalar_call(&target);
             let body = self.framed(declaration, &result, body, scalar || leaf);
+            // A cache hit leaves the local parameter vector empty. Use the
+            // public entry's inputs for its hidden implementation too.
+            let inputs = shared.as_ref().map_or(&params, |text| &text.params);
             if leaf {
-                return Ok(Self::leaf_definition(name, entry, result, params, body));
+                return Ok(Self::leaf_definition(name, entry, result, inputs.to_vec(), body));
             }
             #[cfg(rv_scanner)]
             if scalar {
@@ -4999,7 +5004,7 @@ impl Parser {
                 ));
             }
             return self.callback_definition(
-                &target, signature, &entry, &result, body, &forwarding_types(), &params,
+                &target, signature, &entry, &result, body, &forwarding_types(), inputs,
             );
         }
         // Keep the full arity entry point for function references, callbacks

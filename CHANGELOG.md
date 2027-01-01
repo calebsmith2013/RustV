@@ -569,6 +569,7 @@
 
 ### Fixed
 
+- Methods that share a parameter list and return type keep their arguments when the compiler reuses the signature. This also fixes rename verification for unrelated methods with matching signatures.
 - Checks, builds and watches diagnose an incremental cache path that the native compiler cannot read as UTF-8. This prevents a backend panic on Unix. Choose a UTF-8 path for the cache.
 - The native compiler accepts worker callbacks with more nested timeouts and cancellation waits. The backend previously reported an `E0275` overflow when checking whether the callback could run on another thread.
 - Nested deadlines and cancellation waits use less stack space. The compiler forwards simple nested waits without an extra async frame. Debug builds box the callback state for each wait. RustV keeps cancellation first and still polls the job once at a zero timeout.
