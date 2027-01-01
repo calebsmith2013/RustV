@@ -191,6 +191,35 @@ fn chain(compute.Session session) -> result<unit> {
     close(shared.value, tensor.map_values(x, twice_shift_twice)?)
 }
 
+// Adding negative zero on the CPU preserves both signed zeroes and all
+// subnormals. A device kernel may flush subnormal inputs during arithmetic.
+fn precision(compute.Session session) -> result<unit> {
+    let mut samples = list<f64>();
+    for sign in [0, 0x8000000000000000] {
+        for exponent in 0..1151 {
+            // Sample both sides of even and odd ties, including the carry
+            // into the next exponent and the last value below overflow.
+            for tail in [0, 1, 0xfffffff, 0x10000000, 0x10000001,
+                    0x2fffffff, 0x30000000, 0x30000001, 0xfffffefffffff,
+                    0xffffff0000000, 0xfffffffffffff] {
+                let x = math.from_bits64(sign | (exponent << 52) | tail);
+                if math.finite(math.narrow(x)) { push(samples, x); }
+            }
+        }
+    }
+    let input = tensor.create([list_len(samples)], samples)?;
+    let zero = tensor.filled([], math.from_bits64(0x8000000000000000))?;
+    let out = await_rust(compute.run_f32(session, input, [compute.bias(zero)]))?;
+    let actual = tensor.data(out.value);
+    for i, x in samples {
+        let expected = math.widen(math.narrow(x));
+        if math.bits64(actual[i]) != math.bits64(expected) {
+            return err(f"precision conversion failed at {i}");
+        }
+    }
+    ok(())
+}
+
 fn invalid(compute.Session session) -> result<unit> {
     let unit_matrix = tensor.filled([1, 1], 1f64)?;
     let vector = tensor.filled([1], 2f64)?;
@@ -214,6 +243,19 @@ fn invalid(compute.Session session) -> result<unit> {
         return err("nonfinite input accepted");
     };
     if input_error != "compute input outside the finite f32 range" { return err(input_error); }
+    // The overflow midpoint rounds to infinity for either sign. An error
+    // in one lane must survive valid values in later lanes and the tail.
+    let zeros = tensor.filled([33], 0f64)?;
+    for sign in [0, 0x8000000000000000] {
+        let limit = math.from_bits64(sign | 0x47effffff0000000);
+        for i in [0, 7, 16, 31, 32] {
+            let partial = tensor.with_value(zeros, [i], limit)?;
+            let err(reason) = await_rust(compute.run_f32(session, partial, [compute.relu()])) else {
+                return err(f"accepted the binary32 overflow midpoint at {i}");
+            };
+            if reason != input_error { return err(reason); }
+        }
+    }
     let after_input = await_rust(compute.matmul_f32(session, unit_matrix, unit_matrix))?;
     if !after_input.reused_weights { return err("bad input evicted valid weights"); }
     let err(weight_error) = await_rust(compute.matmul_f32(session, unit_matrix, too_big)) else {
@@ -229,6 +271,17 @@ fn invalid(compute.Session session) -> result<unit> {
     let after_output = await_rust(compute.matmul_f32(session, unit_matrix, high))?;
     if after_output.reused_weights { return err("failed dispatch cached weights"); }
     close(after_output.value, high)?;
+    let add = [compute.bias(tensor.filled([], 2e38f64)?)];
+    for i in [0, 17, 32] {
+        let partial = tensor.with_value(zeros, [i], 2e38f64)?;
+        let err(reason) = await_rust(compute.run_f32(session, partial, add)) else {
+            return err(f"accepted a nonfinite readback at {i}");
+        };
+        if reason != output_error { return err(reason); }
+    }
+    let clean = await_rust(compute.run_f32(session, zeros, add))?;
+    if clean.reused_weights { return err("failed readback published weights"); }
+    close(clean.value, tensor.filled([33], 2e38f64)?)?;
     // Two adjacent ties round in opposite directions. Use the identity
     // filter to check both packing and readback on every device.
     let ties = tensor.create([1, 2], [1.000000059604644775390625f64, 1.000000178813934326171875f64])?;
@@ -314,6 +367,7 @@ fn main() -> result<unit> {
     matrices(session)?;
     filters(session)?;
     invalid(session)?;
+    if device.backend == "cpu" { precision(session)?; }
     concurrent(session)?;
     print(f"passed {device.backend} on {device.name}");
     ok(())

@@ -32,17 +32,24 @@ in sync with their geometry and precision limits.
   on each stage. `buffer_sizes` in `geometry.rv` computes the maximum
   byte count per alternating device buffer, including the final status
   word on the correct side. `tests/programs/compute/buffers.rv` checks
-  every position of the largest tensor in runs of one to 64 passes. Only the input, changed parameters and final output cross the host
+  every position of the largest tensor in runs of one to 64 passes.
+  Only the input, changed parameters and final output cross the host
   boundary. Multi-pass runs also send and retrieve one four-byte error
   flag. Intermediate kernels atomically flag nonfinite values. Check the
   flag and final tensor before publishing the new weight snapshot. The
   counters include the flag and exclude uniforms and device-local copies.
-- `execution.rv` lists providers and selects a device before loading a
-  driver. The same RustV code checks binary32 conversion and readback on
-  CPU, Vulkan and OpenCL. An invalid input leaves the old weights usable.
+- `execution.rv` lists providers and selects a backend before loading a
+  driver. Use the host casts in the slice callbacks in `lib.rv` to avoid
+  reconstructing the exponent and significand on every transfer. Give
+  `transfer_f32` fixed-size views and check the binary32 values in a single
+  loop. Collect failures across the loop so the compiler can vectorize it.
+  Never upload a failed input or publish a failed readback. An invalid
+  input leaves the old weights usable.
   Failed weight packing, dispatch or readback invalidates the snapshot.
-  `tests/programs/compute/tensors.rv` checks all three paths and rounding
-  at adjacent ties. Run `make check-compute-coverage` after adding a file
+  `tests/programs/compute/tensors.rv` checks all three paths, adjacent ties
+  and the overflow midpoint on every provider. On CPU it also compares
+  signed zeroes, subnormals and normal values bit for bit with `math.narrow`
+  and `math.widen`. Run `make check-compute-coverage` after adding a file
   to the builder and the `SYNC` inventory in `tools/contract_compute.py`.
 - `cpu_rows.rv` computes the row partition, accumulates products and
   applies bias and ReLU in single precision. It clips both axes before
@@ -109,8 +116,25 @@ output channel of the first Loupe layer on batches of 8×8 masks.
 separately with the same layers submitted together. Full Loupe inference,
 gradients, native CUDA and Metal remain separate work. Keep automatic
 selection on CPU pending consistent device wins on representative
-inputs. Test NVIDIA Vulkan and OpenCL GPUs on
-physical hardware before claiming those configurations.
+inputs. NVIDIA hardware still needs testing.
+
+## OpenCL GPU checks
+
+On 2027-01-01 the same OpenCL SPIR-V module ran on Radeon NAVI14 and
+Intel UHD 630 with Mesa Rusticl 25.0.7. Both passed the tensor checks,
+the 160 mixed chains and all 4,160 marks. Both also accepted 33,554,432
+distinct parameters and rejected one extra element. The Intel driver
+reported incomplete OpenCL support. These checks cover the two tested
+drivers and workloads. They do not establish OpenCL conformance.
+
+On a host with [Rusticl](https://docs.mesa3d.org/rusticl.html#enabling)
+installed, enable one driver for the test process and inspect the device
+name. Other OpenCL platforms may advertise a compatible GPU first.
+
+```sh
+RUSTICL_ENABLE=radeonsi python3 tests/sdk/compute.py opencl
+RUSTICL_ENABLE=iris python3 tests/sdk/compute.py opencl
+```
 
 ## First Linux measurements
 

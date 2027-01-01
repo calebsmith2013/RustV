@@ -3,6 +3,11 @@
 [The tensor program](tensors.rv) compares individual operations and mixed
 chains against the standard tensor operations. It checks pass counts,
 broadcasting, overflow, recovery and reuse of immutable parameter ranges.
+It rejects both signs of the binary32 overflow midpoint and checks for a
+single invalid input or output at several positions in a 33-element buffer.
+The CPU test adds negative zero to preserve both signed zeroes, then
+compares conversion and readback with the standard math operations bit
+for bit. It covers subnormals and rounding ties across the exponent range.
 The optional `--pocl-trace` check matches the cold, warm and changed-bias
 calls in `chain` against the OpenCL driver's event log.
 

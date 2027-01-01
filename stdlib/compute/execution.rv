@@ -24,24 +24,20 @@ fn select_provider(text requested, bool vulkan, bool opencl) -> result<(text,tex
     err("compute backend '" + requested + "' is not installed in this SDK")
 }
 
-// The adapter lends a reusable scratch slice. A value may be finite at
-// its original precision and overflow on rounding to binary32.
-fn pack_f32(int count, fn(int) -> f64 read, mut fn(int,f32) -> unit write) -> result<unit> {
-    for i in 0..count {
-        let value = math.narrow(read(i));
-        if !math.finite(value) { return err("compute input outside the finite f32 range"); }
-        write(i, value);
-    }
-    ok(())
-}
+eq enum Transfer { Pack, Unpack }
 
-// Keep tensor storage at binary64 precision. A failed readback cannot
-// publish a weight snapshot or return a partially initialized tensor.
-fn unpack_f32(int count, fn(int) -> f32 read, mut fn(f64) -> unit append) -> result<unit> {
+// The slice adapters narrow on read and widen on write. Always check at
+// binary32 precision. A single error flag lets the compiler vectorize
+// both loops. The caller must discard the entire destination on failure.
+fn transfer_f32(Transfer direction, int count, fn(int) -> f32 read,
+                mut fn(int,f32) -> unit write) -> result<unit> {
+    let mut failed = false;
     for i in 0..count {
         let value = read(i);
-        if !math.finite(value) { return err("compute produced a nonfinite f32 result"); }
-        append(math.widen(value));
+        if !math.finite(value) { failed = true; }
+        write(i, value);
     }
-    ok(())
+    if !failed { return ok(()); }
+    if direction == Transfer::Pack { return err("compute input outside the finite f32 range"); }
+    err("compute produced a nonfinite f32 result")
 }

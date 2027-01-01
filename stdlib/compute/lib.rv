@@ -150,10 +150,10 @@ pub fn info(Session session) -> Device {
     session.device
 }
 
-// Borrow immutable tensor storage and the session's reusable packing area.
+// Narrow on the host and validate the rounded values before dispatch.
 fn pack(&[f64] source, &mut [f32] dest) -> result<(), text> {
-    rustv::rv_pack_f32(source.len() as u64,
-        |i| source[i as usize], |i, value| dest[i as usize] = value)
+    rustv::rv_transfer_f32(rustv::rv_Transfer::v_Pack, source.len() as u64,
+        |i| source[i as usize] as f32, |i, value| dest[i as usize] = value)
 }
 
 struct Completed {
@@ -253,8 +253,11 @@ impl State {
                 (4 * (self.input.len() + changed) as u64, 4 * self.output.len() as u64)
             }
         };
-        let mut values = Vec::with_capacity(size);
-        rustv::rv_unpack_f32(size as u64, |i| self.output[i as usize], |value| values.push(value))?;
+        // Give both callbacks the same fixed extent, excluding the status word.
+        let source = &self.output[..size];
+        let mut values = vec![0.0f64; size];
+        rustv::rv_transfer_f32(rustv::rv_Transfer::v_Unpack, size as u64,
+            |i| source[i as usize], |i, value| values[i as usize] = value as f64)?;
         // Publish only after every pass and the final readback succeeded.
         if !parameters.is_empty() { self.snapshot = parameters; }
         ok(Completed { values: RvList::new(values), reused, uploaded, downloaded })

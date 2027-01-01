@@ -1144,6 +1144,12 @@ SPIR-V 1.2 with `clCreateProgramWithIL` support. Explicit choices return an
 error if unavailable. Inspect `compute.info(session)` for the backend, device
 name, selection reason and setup time in microseconds.
 
+To check an OpenCL GPU, run `python3 tests/sdk/compute.py opencl` from
+the source tree after building the kit. Check the device name in the
+output. The test exercises the precompiled kernels on that GPU and
+compares the results with double-precision tensor operations. Use
+`opencl-cpu` to test an OpenCL CPU implementation separately.
+
 - `await_rust(compute.matmul_f32(session, input, weights))?` multiplies
   `[..., M, K]` by `[K, N]`, sharing the right matrix across batches.
 - `await_rust(compute.filter_f32(session, input, weights))?` applies a
