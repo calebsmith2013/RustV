@@ -18,3 +18,25 @@ fn _write_png(image source, bool icon) -> result<bytes> {
         ok(prefix + size)
     })
 }
+
+// RGB PNG is opt-in. Stage three channels in the reserved file buffer,
+// whose bound already includes at least one byte per unfiltered sample.
+// Filter into the disjoint workspace before overwriting the staging area.
+fn _write_rgb_png(image source) -> result<bytes> {
+    let (width,height) = shape(source)?;
+    let bound = _png_bound(width,height,3);
+    encode_pixels(source,bound,|data,file| {
+        for i in 0..(width*height) {
+            if native.u8(data,4*i+3)!=255 { return err("RGB PNG requires opaque pixels"); }
+            native.put_u16(file,3*i,native.u16(data,4*i));
+            native.put_u8(file,3*i+2,native.u8(data,4*i+2));
+        }
+        storage(_png_pack_scratch(width,height,3),|work| {
+            let rows = native.region(work,0,(width*3+1)*height);
+            _filter_rows(native.view(file),rows,width,height,3);
+            let used = _png_filtered(width,height,3,file,work);
+            if used==0 { return err("PNG compression failed"); }
+            ok(used)
+        })
+    })
+}

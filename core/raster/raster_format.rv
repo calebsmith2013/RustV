@@ -91,6 +91,7 @@ fn decode_svg(bytes data) -> result<image> {
 // Encode the image in the named format, matching format names without regard to ASCII case.
 fn encode(image source, text format) -> result<bytes> {
     let name = utf8.ascii_lower(format);
+    if name == "png-rgb" { return _write_rgb_png(source); }
     if name == "png" || name == "apng" || name == "ico" {
         return _write_png(source, name == "ico");
     }

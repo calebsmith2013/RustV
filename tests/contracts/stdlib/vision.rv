@@ -586,6 +586,19 @@ fn test_vision_f32_pixels() -> result<unit> {
     let fast = v.rgb_f32(hex"00000001ffffffff","srgb-fast")?;
     test.equal(v.rgba_f32(fast,"srgb-fast")?,hex"000000ffffffffff");
     test.equal(v.rgba_f32([-2.0,0.5,4.0],"identity")?,hex"0080ffff");
+    // Round the two adjacent representable samples on either side of
+    // every half-byte boundary using the public conversion as the oracle.
+    for i in 0..255 {
+        let middle = math.bits((math.from_int(i)+0.5)/255.0);
+        let around = [math.from_bits(middle-1),math.from_bits(middle),math.from_bits(middle+1)];
+        let encoded = v.rgba_f32(around,"identity")?;
+        for c in 0..3 { test.equal(encoded[c],math.saturating_int(around[c]*255.0+0.5)); }
+        test.equal(encoded[3],255);
+    }
+    for word in [0x7fc00000,0xff800000,0x7f800000] {
+        test.expect(is_err(v.rgba_f32([0.0,math.from_bits(word),1.0],"identity")),"nonfinite channel");
+    }
+    test.equal(v.rgba_f32([math.from_bits(1),-3.0e38,3.0e38],"identity")?,hex"0000ffff");
     // Vary all three input channels across a page boundary. The output
     // always has opaque alpha, including the final partial page.
     let gradient = [for i in 0..12_291 { math.from_int(i%256)/255.0 }];

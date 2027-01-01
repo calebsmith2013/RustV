@@ -402,8 +402,16 @@ fn _png_bound(int width, int height, int channels) -> int {
 fn _png_pack(native.View data, int width, int height, int channels, native.Buffer out, native.Buffer work) -> int {
     let length = (width * channels + 1) * height;
     let raw = native.region(work, 0, length);
-    let table = native.region(work, length, deflate_workspace(length, 3));
     _filter_rows(data, raw, width, height, channels);
+    _png_filtered(width, height, channels, out, work)
+}
+
+// The first region of work holds the filtered scanlines. Its original
+// pixels are no longer needed, so the output buffer can now be reused.
+fn _png_filtered(int width, int height, int channels, native.Buffer out, native.Buffer work) -> int {
+    let length = (width * channels + 1) * height;
+    let raw = native.region(work, 0, length);
+    let table = native.region(work, length, deflate_workspace(length, 3));
     native.copy(out, 0, hex"89504e470d0a1a0a", 0, 8);
     native.copy(out, 12, b"IHDR", 0, 4);
     _put32(out, 16, width);

@@ -60,7 +60,7 @@ pub fn rv_decode_svg(Arc<[u8]> data) -> TaskFuture<result<Image, text>> {
     Box::pin(worker(move || transforms::rv_decode_svg(data)))
 }
 
-// PNG output stores 8-bit RGBA channels.
+// Default PNG output stores 8-bit RGBA. Explicit png-rgb requires opaque pixels.
 pub fn rv_encode(Image source, text format) -> TaskFuture<result<Arc<[u8]>, text>> {
     Box::pin(worker(move || transforms::rv_encode(source, format)))
 }

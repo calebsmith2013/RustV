@@ -114,10 +114,91 @@ fn _nearest(native.View data, native.Buffer out, int w, int h, int width, int he
     }
 }
 
-// Produce exact dimensions using `nearest`, `triangle`, `catmull-rom`, `gaussian` or `lanczos3`
-// filtering.
+// Precompute clamped half-pixel centers once per axis. These taps and
+// the transfer pair follow the srgb-fast mode in std vision. Keeping the
+// lookup table in the synchronous resize operation avoids a full F32 image copy.
+copy struct _LightTap(int low, int high, f32 weight);
+
+fn _light_tap(int index, int count, int factor, f32 step, f32 start) -> _LightTap {
+    let phase = index + factor - factor / 2;
+    let next = phase / factor;
+    let lo = if next == 0 { 0 } else { next - 1 };
+    let hi = if next == count { count - 1 } else { next };
+    _LightTap(lo, hi, start - step * math.from_int(phase % factor))
+}
+
+fn _light_input(int value) -> f32 {
+    let x = math.from_int(value) / 255.0;
+    if x <= 0.04045 { return x / 12.92; }
+    0.001522305 + 0.012475774*x + 0.662456816212772*x*x + 0.32679397543773*x*x*x
+}
+
+fn _light_byte(f32 sample) -> int {
+    let x = if sample > 1.0 { 1.0 } else { sample };
+    let value = if x <= 0.00313066844250063 { 12.92*x } else {
+        let root = sqrt(x);
+        -0.074312538 + 0.852548197*root + 0.284336309*sqrt(root) - 0.063628643*x
+    };
+    _min(255, math.saturating_int(value*255.0 + 0.5))
+}
+
+// Enlarge an opaque picture in approximate linear light. RGB only, so
+// check every alpha byte before allocating the enlarged image.
+fn _light_zoom(image source, int width, int height, int w, int h) -> result<image> {
+    let factor = width / w;
+    if factor == 0 || factor > 64 || factor*w != width || factor*h != height {
+        return err("bilinear-srgb-fast expects a uniform integer enlargement from 1 to 64");
+    }
+    inspect(source, |input, old_w, old_h| {
+        for i in 0..(old_w * old_h) {
+            if native.u8(input, 4*i + 3) != 255 { return err("bilinear-srgb-fast requires opaque pixels"); }
+        }
+        ok(())
+    })?;
+    let step = 1.0 / math.from_int(factor);
+    let start = if factor % 2 == 0 { 1.0 - 0.5*step } else { 1.0 };
+    let columns = [for x in 0..width { _light_tap(x, w, factor, step, start) }];
+    rebuild(source, width, height, |data, out, old_w, old_h| {
+        // Borrow one table for all channels. An indexed array expression
+        // can copy the entire 256-entry array for each of the four taps.
+        scratch(256, |table| {
+            for i in 0..256 { native.f32_set(table, i, _light_input(i)); }
+            let lut = native.f32_view(table);
+            for y in 0..height {
+                let row = _light_tap(y, old_h, factor, step, start);
+                for x in 0..width {
+                    let col = columns[x];
+                    let a = 4 * (row.low*old_w + col.low);
+                    let b = 4 * (row.low*old_w + col.high);
+                    let d = 4 * (row.high*old_w + col.low);
+                    let e = 4 * (row.high*old_w + col.high);
+                    let w0 = row.weight * col.weight;
+                    let w1 = row.weight * (1.0-col.weight);
+                    let w2 = (1.0-row.weight) * col.weight;
+                    let w3 = (1.0-row.weight) * (1.0-col.weight);
+                    let mut word = 0;
+                    for c in 0..3 {
+                        let v = w0 * native.f32_get(lut, native.u8(data, a + c)) +
+                                w1 * native.f32_get(lut, native.u8(data, b + c)) +
+                                w2 * native.f32_get(lut, native.u8(data, d + c)) +
+                                w3 * native.f32_get(lut, native.u8(data, e + c));
+                        word = (word << 8) | _light_byte(v);
+                    }
+                    native.put_u32(out, (y*width+x)*4, _word((word << 8) | 255));
+                }
+            }
+        });
+    })
+}
+
+// Resample all four channels with a supported filter. Use bilinear-srgb-fast
+// for a uniform integer enlargement of opaque RGB in approximate linear light.
 fn resize(image source, int width, int height, text filter) -> result<image> {
     dimensions(width, height)?;
+    if filter == "bilinear-srgb-fast" {
+        let (w, h) = shape(source)?;
+        return _light_zoom(source, width, height, w, h);
+    }
     let method = match filter {
         "nearest" { 0 }
         "triangle" { 1 }
