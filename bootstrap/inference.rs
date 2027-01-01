@@ -588,17 +588,12 @@ impl Graph {
     }
 
     #[cfg(rv_scanner)]
-    fn check_holes(&mut self, links: &[Id], words: &[String]) {
-        let Some(table) = &self.terms.0 else { return };
-        let Some(needs) = self.inferred.take() else { return };
-        if needs.p_requests.as_slice().is_empty() && needs.p_literals.as_map().is_empty() { return; }
-        let notes = scanner::rv_missing_types(
-            needs, table.p_nodes.clone(), table.p_arguments.clone(), |id| root(links, id),
-            64usize.saturating_sub(self.notes.len()) as u64, |i| words[i as usize].clone(),
-            |id| self.describe(links, id),
-        );
-        for (pos, message) in notes.into_vec() {
-            self.note(pos as usize, "E0282", message);
+    fn inference_work(&self) -> scanner::rv_InferenceWork {
+        scanner::rv_InferenceWork {
+            p_casts: self.bit_casts.len() as u64,
+            p_operands: self.requirements.len() as u64,
+            p_bounds: self.bounds.len() as u64,
+            p_notes: self.notes.len() as u64,
         }
     }
 
@@ -1810,38 +1805,30 @@ impl Graph {
         on_solved: impl FnOnce(&Graph, &[Id]),
     ) -> Vec<Issue> {
         #[cfg(rv_scanner)]
-        let unconstrained = self.edges.as_ref().is_none_or(|table| table.p_edges.as_slice().is_empty());
+        let needed = scanner::rv_inference_required(
+            self.inference_work(), self.edges.clone(), self.inferred.clone(), self.expansion_limit.is_some(),
+            self.discarded.as_ref().map_or(0, |items| items.len() as u64),
+            || self.locals.as_ref().is_some_and(|locals| locals.values().any(|&id| id != UNKNOWN)),
+        );
         #[cfg(not(rv_scanner))]
-        let unconstrained = self.edges.is_empty();
-        #[cfg(rv_scanner)]
-        let complete = self.inferred.as_ref().is_none_or(|needs| {
-            needs.p_requests.as_slice().is_empty() && needs.p_literals.as_map().is_empty()
-        });
-        #[cfg(not(rv_scanner))]
-        let complete = self.inferred.as_ref().is_none_or(Vec::is_empty) && self.empty_options.is_empty();
-        if unconstrained && complete && self.requirements.is_empty() && self.bit_casts.is_empty()
-            && self.notes.is_empty() && self.bounds.is_empty()
-            && self.expansion_limit.is_none() && self.discarded.as_ref().is_none_or(Vec::is_empty)
-            && self.locals.as_ref().is_none_or(|locals| locals.values().all(|&id| id == UNKNOWN)) {
-            return vec![];
-        }
+        let needed = !self.edges.is_empty() || self.inferred.as_ref().is_some_and(|v| !v.is_empty())
+            || !self.empty_options.is_empty() || !self.requirements.is_empty() || !self.bit_casts.is_empty()
+            || !self.notes.is_empty() || !self.bounds.is_empty()
+            || self.expansion_limit.is_some() || self.discarded.as_ref().is_some_and(|v| !v.is_empty())
+            || self.locals.as_ref().is_some_and(|locals| locals.values().any(|&id| id != UNKNOWN));
+        if !needed { return vec![]; }
         let solution = self.solve(resolve);
         if let Some(name) = &self.expansion_limit {
             #[cfg(rv_scanner)]
-            let (offset, title) = super::scanner::rv_alias_limit(
+            return vec![scanner::rv_alias_limit(
                 name.clone(), words.len() as u64, |i| words[i as usize] == *name,
                 |pos| starts.get(pos as usize).map(|&offset| offset as u64),
-            );
+            )];
             #[cfg(not(rv_scanner))]
             let (offset, title) = {
                 let pos = words.iter().position(|word| word == name).unwrap_or(0);
                 (starts.get(pos).copied().unwrap_or_default() as u64, format!("type alias `{name}` is too complex to expand\n  = split the expansion into named record types"))
             };
-            #[cfg(rv_scanner)]
-            return vec![Issue {
-                p_offset: offset, p_code: "E0275".into(), p_title: title,
-                p_call: None, p_edit: scanner::rv_ConflictEdit::v_Keep,
-            }];
             #[cfg(not(rv_scanner))]
             return vec![Issue {
                 offset: offset as usize, code: "E0275", title,
@@ -1883,27 +1870,19 @@ impl Graph {
             p_definition: def.offset as u64,
             p_kind: def.kind.into(),
         };
-        let checks = !self.bit_casts.is_empty() || !self.requirements.is_empty() || !self.bounds.is_empty();
-        let conflicts = !solution.p_conflicts.as_slice().is_empty();
-        if !checks && !conflicts && self.notes.is_empty() {
-            self.check_holes(links, words);
-            if self.notes.is_empty() { return Vec::new(); }
-        }
-        let mut issues = if conflicts {
-            scanner::rv_conflict_problems(
+        let work = self.inference_work();
+        let operands = (!self.requirements.is_empty()).then(|| RvList::new(std::mem::take(&mut self.requirements)));
+        scanner::rv_solved_problems(
+            work, solution.p_conflicts.as_slice().len() as u64, self.inferred.clone(),
+            || scanner::rv_conflict_problems(
                 solution.clone(), self.terms.0.as_ref().unwrap().clone(), self.constraints().clone(),
                 origin, |pos| words[pos as usize] == ";",
                 |edge| self.calls.get(&(edge as usize)).map(|&(pos, def)| call(pos, def)),
                 |id| self.map_pairs.contains(&id),
                 |id| self.render(Some(links), id), |id| self.outline(Some(links), id),
                 |x, y| self.same_type(links, x, y),
-            )
-        } else {
-            RvList::new(Vec::new())
-        };
-        if checks {
-            let operands = RvList::new(std::mem::take(&mut self.requirements));
-            issues = scanner::rv_check_problems(
+            ),
+            |issues| scanner::rv_check_problems(
                 issues, |pos| starts[pos as usize] as u64,
                 |limit| scanner::rv_cast_reports(
                     self.bit_casts.len() as u64, limit,
@@ -1915,7 +1894,7 @@ impl Graph {
                     scanner::rv_check_bit_cast,
                 ),
                 |limit| {
-                    if operands.as_slice().is_empty() { return RvList::new(Vec::new()); }
+                    let Some(operands) = &operands else { return RvList::new(Vec::new()); };
                     scanner::rv_solved_operands(
                         operands.clone(), self.terms.0.as_ref().expect("operand graph").clone(),
                         self.inferred.is_some(), limit, |id| root(links, id),
@@ -1952,16 +1931,20 @@ impl Graph {
                     let (site, _, _, def) = &self.bounds[i as usize];
                     def.map(|def| call(*site, def))
                 },
-            );
-        }
-        if self.notes.is_empty() && issues.as_slice().is_empty() {
-            self.check_holes(links, words);
-            if self.notes.is_empty() { return Vec::new(); }
-        }
-        scanner::rv_finish_problems(issues, self.notes.len() as u64, |i| {
-            let (pos, code, title) = &self.notes[i as usize];
-            (*pos as u64, (*code).into(), title.clone())
-        }, origin, super::modules::display).into_vec()
+            ),
+            |needs, limit| {
+                let Some(table) = &self.terms.0 else { return RvList::new(Vec::new()); };
+                scanner::rv_missing_types(
+                    needs, table.p_nodes.clone(), table.p_arguments.clone(), |id| root(links, id),
+                    limit, |i| words[i as usize].clone(), |id| self.describe(links, id),
+                )
+            },
+            |i| {
+                let (pos, code, title) = &self.notes[i as usize];
+                (*pos as u64, (*code).into(), title.clone())
+            },
+            origin, super::modules::display,
+        ).into_vec()
     }
 
     #[cfg(not(rv_scanner))]

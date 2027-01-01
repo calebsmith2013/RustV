@@ -7,9 +7,13 @@ fn test_alias_limit() -> result<unit> {
         let title = "type alias `"+name+"` is too complex to expand\n  = split the expansion into named record types";
         let size = 4+n%30;
         let point = n%(size-1);
-        test.equal(alias_limit(name,size,|i| i>=point,|i| some(10+i)),(10+point,title));
-        test.equal(alias_limit(name,size,|i| false,|i| some(1+i)),(1,title));
-        test.equal(alias_limit(name,0,|i| true,|i| none()),(0,title));
+        let limited = alias_limit(name,size,|i| i>=point,|i| some(10+i));
+        test.equal((limited.offset,limited.title,limited.code),(10+point,title,"E0275"));
+        test.equal(limited.call,none::<ProblemCall>());
+        let ConflictEdit::Keep = limited.edit else { return err("unexpected alias edit"); };
+        let missing = alias_limit(name,size,|i| false,|i| some(1+i));
+        test.equal((missing.offset,missing.title),(1,title));
+        test.equal(alias_limit(name,0,|i| true,|i| none()).offset,0);
         ok(())
     })
 }
@@ -121,6 +125,78 @@ fn test_finish_problems() -> result<unit> {
                                         early,TypeProblem(n,"E0616","field",none(),ConflictEdit::Keep)]);
         test.equal([for item in restricted { item.title }],["construct","field"]);
         test.equal(list_len(finish_problems([],0,|i| (0,"",""),|i| none(),|s| s)),0);
+        ok(())
+    })
+}
+
+fn test_inference_work() -> result<unit> {
+    trials(|n| {
+        let idle = InferenceWork(0,0,0,0);
+        let never = || { test.expect(false,"unexpected binding scan"); false };
+        let mut empty = type_needs();
+        push(empty.bindings,(n,2,1));
+        test.expect(is_none(inference_pending(some(empty))),"binding alone");
+        test.expect(!inference_required(idle,none(),none(),false,0,|| false),"unused graph");
+        test.expect(!inference_required(idle,some(constraint_table()),some(empty),false,0,|| false),"no requests");
+        test.expect(inference_required(idle,none(),none(),false,0,|| true),"editor");
+        test.expect(inference_required(idle,none(),none(),false,1,never),"discarded");
+        test.expect(inference_required(idle,none(),none(),true,0,never),"expansion");
+        let mut graph = constraint_table();
+        push(graph.edges,TypeEdge(1,2,Projection::Direct));
+        test.expect(inference_required(idle,some(graph),none(),false,0,never),"edge");
+        let mut pending = empty;
+        put(pending.literals,1,(n,1,2));
+        test.expect(inference_required(idle,none(),some(pending),false,0,never),"empty literal");
+        push(empty.requests,TypeRequest(n,1,TypeOrigin::Value(1)));
+        test.expect(is_some(inference_pending(some(empty))),"request");
+        let count = n%63+1;
+        for work in [InferenceWork(count,0,0,0),InferenceWork(0,count,0,0),InferenceWork(0,0,count,0)] {
+            test.expect(inference_checks(work),"explicit");
+            test.expect(inference_required(work,none(),none(),false,0,never),"checks");
+        }
+        let noted = InferenceWork(0,0,0,count);
+        test.expect(!inference_checks(noted),"no checks");
+        test.expect(inference_required(noted,none(),none(),false,0,never),"notes");
+        ok(())
+    })
+}
+
+fn test_solved_problems() -> result<unit> {
+    trials(|n| {
+        let at = n%90;
+        let mut pending = type_needs();
+        push(pending.requests,TypeRequest(1,1,TypeOrigin::Value(1)));
+        let idle = InferenceWork(0,0,0,0);
+        let start = |i: int| if i==2 { none::<int>() } else { some(at+i) };
+        let display = |title: text| "shown "+title;
+        let note = |i: int| (0,"E","earlier");
+        let none_needed = |items: TypeNeeds,limit: int| {
+            test.expect(false,"unnecessary missing-type check");
+            list<(int,text)>()
+        };
+        let no_conflicts = || { test.expect(false,"unexpected conflict"); list<TypeProblem>() };
+        let no_checks = |items: list<TypeProblem>| { test.expect(false,"unexpected checks"); items };
+        let missing = |items: TypeNeeds,limit: int| {
+            test.equal(limit,64);
+            test.equal(list_len(items.requests),1);
+            [(1,"unresolved"),(2,"absent token")]
+        };
+        let inactive = solved_problems(idle,0,none(),no_conflicts,no_checks,none_needed,note,start,display);
+        test.equal(list_len(inactive),0);
+        let holes = solved_problems(idle,0,some(pending),no_conflicts,no_checks,missing,note,start,display);
+        test.equal(list_len(holes),1);
+        test.equal((holes[0].offset,holes[0].code,holes[0].title),(at+1,"E0282","shown unresolved"));
+        let old = solved_problems(InferenceWork(0,0,0,1),0,some(pending),
+                                  no_conflicts,no_checks,none_needed,note,start,display);
+        test.equal(old[0].title,"shown earlier");
+        let issue = TypeProblem(at+3,"C","conflict",none(),ConflictEdit::Keep);
+        let also = TypeProblem(at+1,"B","bound",none(),ConflictEdit::Keep);
+        let both = solved_problems(InferenceWork(0,0,1,0),1,some(pending),|| [issue],
+            |items| { test.equal(list_len(items),1); [items[0],also] },none_needed,note,start,display);
+        test.equal([for row in both { row.code }],["B","C"]);
+        let fallback = solved_problems(InferenceWork(0,1,0,0),1,some(pending),|| [],|items| items,
+                                      missing,note,start,display);
+        test.equal(fallback[0].code,"E0282");
         ok(())
     })
 }

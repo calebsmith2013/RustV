@@ -2717,6 +2717,8 @@ Integrity	compiler.bound_diagnostics	test_bound_reports	compiler.bound_reports	P
 Integrity	compiler.inference_issues	test_conflict_problems	compiler.conflict_problems	Preserve solver positions and payload edits across direct, discarded and projected expressions
 Limits	compiler.inference_issues	test_check_problems	compiler.check_problems compiler.operand_code	Share the remaining diagnostic limit across bit casts, operand checks and bound proofs in order
 Integrity	compiler.inference_issues	test_finish_problems	compiler.finish_problems compiler.privacy_problems	Merge notes into the first 64 distinct positions and keep raw-mode visibility errors
+Integrity	compiler.inference_issues	test_inference_work	compiler.inference_pending compiler.inference_checks compiler.inference_required	Skip graphs with only bookkeeping and query bindings last.
+Integrity	compiler.inference_issues	test_solved_problems	compiler.solved_problems	Report missing types only after solving, explicit checks and prior notes.
 Integrity	compiler.inference_issues	test_alias_limit	compiler.alias_limit	Point an alias expansion failure at the first matching token or the input start.
 Integrity	compiler.inference_issues	test_cast_reports	compiler.cast_reports	Check resolved bit casts within the remaining diagnostic limit and defer opaque values.
 Integrity	compiler.inference_issues	test_diagnostic_order	compiler.diagnostic_order	Keep the first report for each of the earliest 64 distinct source offsets.
