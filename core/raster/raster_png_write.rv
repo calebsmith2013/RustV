@@ -74,6 +74,11 @@ fn _repeating_pixels(native.View data, int stride, int pixels) -> bool {
     false
 }
 
+// Check the first byte before loading two complete four-byte windows.
+fn _same_four(native.View data, int a, int b) -> bool {
+    native.u8(data,a)==native.u8(data,b) && native.u32(data,a)==native.u32(data,b)
+}
+
 // RFC 1951 sections 3.2.2 and 3.2.7. Count 8,192 pixel bytes for the tree.
 // A positive weight for every symbol keeps unsampled bytes encodable.
 fn _pixel_codes(native.View data, native.Buffer output, int width) -> option<(int,array<int,286>)> {
@@ -90,13 +95,12 @@ fn _pixel_codes(native.View data, native.Buffer output, int width) -> option<(in
         let at = pixel+pixel/stride+1;
         let value = native.u8(data,at);
         weight[value] += 1;
-        if column>0 && column+4<=stride && native.u32(data,at)!=native.u32(data,at-1) {
-            let sequence = native.u32(data,at);
-            if (column>=3 && sequence==native.u32(data,at-3)) ||
-               (column>=6 && sequence==native.u32(data,at-6)) ||
-               (at>stride+1 && sequence==native.u32(data,at-stride-1)) {
-                repeats += 1;
-            }
+        if column>0 && column+4<=stride &&
+           !(value==native.u8(data,at-1) && native.u32(data,at)==native.u32(data,at-1)) &&
+           ((column>=3 && _same_four(data,at,at-3)) ||
+            (column>=6 && _same_four(data,at,at-6)) ||
+            (at>stride+1 && _same_four(data,at,at-stride-1))) {
+            repeats += 1;
         }
     }
     let mut near = weight[0];
