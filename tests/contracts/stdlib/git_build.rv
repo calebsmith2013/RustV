@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -62,6 +62,8 @@ fn test_git_build_options() -> result<unit> {
                      "git_utf8_valid_buf_length=rustv_git_utf8_valid_buf_length",
                      "git_encode_varint=rustv_git_encode_varint",
                      "git__tsort=rustv_git_tsort",
+                     "git_pqueue_init=rustv_git_pqueue_init","git_pqueue_insert=rustv_git_pqueue_insert",
+                     "git_pqueue_pop=rustv_git_pqueue_pop",
                      "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\""] {
             test.equal(list_contains(flags,flag),true);
         }
@@ -163,6 +165,46 @@ fn test_git_build_sort() -> result<unit> {
             _git_stable_sort(size,|a,b| a>b,|a,b| { list_swap(reversed,a,b); });
             test.equal(reversed,[for i in 0..size { size-i-1 }]);
         }
+        ok(())
+    })
+}
+
+
+// A full bounded queue rejects ties and keeps the largest entries.
+// The same backing vector without a comparator behaves as a stack.
+fn test_git_build_queue() -> result<unit> {
+    trials(|n| {
+        let start = n%97;
+        let capacity = start+8;
+        test.equal(_git_queue_capacity(0,start,capacity),capacity);
+        test.equal(_git_queue_capacity(5,start,capacity),if start==0 { capacity } else { start });
+        test.equal(_git_queue_insert(5,start,capacity,true,|| false),_GitQueueInsert::Append);
+        test.equal(_git_queue_insert(1,capacity,capacity,false,|| true),_GitQueueInsert::Append);
+        test.equal(_git_queue_insert(4,capacity,capacity,false,|| true),_GitQueueInsert::Skip);
+        test.equal(_git_queue_insert(4,capacity,capacity,true,|| false),_GitQueueInsert::Skip);
+        test.equal(_git_queue_insert(4,capacity,capacity,true,|| true),_GitQueueInsert::Replace);
+        let input = [for i in 0..capacity { if i==capacity-1 { 0 } else { i+1 } }];
+        let mut heap = input;
+        _git_queue_rise(capacity,|i| input[i],|a,b| a<b,|i,v| { heap[i]=v; });
+        test.equal(heap[0],0);
+        for j in 1..capacity { test.equal(heap[(j-1)/2]<=heap[j],true); }
+        let mut size = capacity;
+        while size>0 {
+            let before = heap;
+            let item = _git_queue_take(size,true,|i| before[i],|v| true,|a,b| a<b,|i,v| { heap[i]=v; });
+            test.equal(item,some(capacity-size));
+            size-=1;
+        }
+        test.equal(_git_queue_take(0,true,|i| i,|v| true,|a,b| a<b,|i,v| {}),none::<int>());
+        test.equal(_git_queue_take(capacity,false,|i| i,|v| true,|a,b| a<b,|i,v| {}),some(capacity-1));
+        let tied = [0,10,11,40,50];
+        let mut copy = tied;
+        let top = _git_queue_take(5,true,|i| tied[i],|v| true,|a,b| a/10<b/10,|i,v| { copy[i]=v; });
+        test.equal(top,some(0));
+        test.equal(copy,[10,40,11,50,50]);
+        let mut child = 0;
+        let _ = _git_queue_take(5,true,|i| tied[i],|v| v!=10,|a,b| a<b,|i,v| { child=v; });
+        test.equal(child,50);
         ok(())
     })
 }

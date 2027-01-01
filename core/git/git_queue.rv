@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A fixed queue retains the highest-ranked entries.
+eq enum _GitQueueInsert { Skip, Append, Replace }
+
+// A positive limit overrides the minimum allocation of the backing vector.
+fn _git_queue_capacity(int flags, int requested, int allocated) -> int {
+    if (flags&4)!=0 && requested>0 { requested } else { allocated }
+}
+
+// Compare a candidate only when a bounded queue is full. Without a
+// comparator, a full queue keeps its existing entries.
+fn _git_queue_insert(int flags, int size, int capacity, bool ranked, fn() -> bool higher) -> _GitQueueInsert {
+    if (flags&4)==0 || size<capacity { return _GitQueueInsert::Append; }
+    if size>0 && ranked && higher() { _GitQueueInsert::Replace } else { _GitQueueInsert::Skip }
+}
+
+// Move parents into the new last slot until the new entry fits. The
+// callbacks keep the entries opaque and never copy the pointed-to data.
+fn _git_queue_rise<T>(int size, fn(int) -> T read, fn(T,T) -> bool less,
+                      mut fn(int,T) -> unit write) -> unit {
+    if size<2 { return; }
+    let mut at = size-1;
+    let item = read(at);
+    while at>0 {
+        let parent = (at-1)/2;
+        let value = read(parent);
+        if !less(item,value) { break; }
+        write(at,value);
+        at=parent;
+    }
+    write(at,item);
+}
+
+// Unranked queues are stacks. For a heap, carry the last entry down
+// through the smaller child, preferring the left one when scores tie.
+fn _git_queue_take<T>(int size, bool ranked, fn(int) -> T read, fn(T) -> bool present,
+                      fn(T,T) -> bool less, mut fn(int,T) -> unit write) -> option<T> {
+    if size==0 { return none(); }
+    let end = size-1;
+    let last = read(end);
+    if !ranked || end==0 { return some(last); }
+    let first = read(0);
+    let mut at = 0;
+    while at<end/2 {
+        let mut next = at*2+1;
+        let mut child = read(next);
+        if !present(child) { break; }
+        if next+1<end {
+            let right = read(next+1);
+            if present(right) && less(right,child) {
+                next+=1;
+                child=right;
+            }
+        }
+        if !less(child,last) { break; }
+        write(at,child);
+        at=next;
+    }
+    write(at,last);
+    some(first)
+}

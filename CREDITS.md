@@ -48,7 +48,8 @@ of another. Check the lockfile and notices for the build you distribute.
   which credit the Public Software Group.
   We also compared the RustV version 4 index integers with libgit2's
   varint encoder and decoder. We checked stable ordering against
-  libgit2's Timsort implementation by Christopher Swenson and Vicent Marti.
+  libgit2's Timsort implementation by Christopher Swenson and Vicent Marti. We
+  compared queue ordering with the libgit2 contributors' priority queue.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

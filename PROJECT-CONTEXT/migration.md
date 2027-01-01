@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_queue.rv` replaces `src/util/pqueue.c`. The queue aliases
+`struct git_vector` in the pinned client. Preserve the field order, use
+the client allocator and check the fixed-size flag when changing pins.
+A missing comparator requests a stack. A full fixed heap keeps a new
+entry only if it outranks the root. The tests in `tests/library/git_http.py`
+exercise growth, fixed limits, ranked queues and stacks through the SDK.
+
 The bundled client calls `_git_stable_sort` in `core/git/git_sort.rv`
 for pointer vectors, local references and pack candidates. Compare the
 entries, never the addresses of their slots. Pass a strict less-than

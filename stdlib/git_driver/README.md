@@ -36,6 +36,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+The [priority queue](../../core/git/git_queue.rv) orders commit walks and
+keeps the highest ranked entries of a bounded queue. Git supplies its
+comparison function and owns the backing vector. The adapter borrows
+the vector again after every allocation.
+
 The [stable sort](../../core/git/git_sort.rv) compares entries in their
 original slots. It sorts indices in RustV and applies the permutation
 through pointer swaps. Equal entries keep their original order. The

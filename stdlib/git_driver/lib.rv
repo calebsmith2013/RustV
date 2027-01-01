@@ -85,6 +85,79 @@ mod paths {
 
     type Compare = unsafe extern "C" fn(*const c_void, *const c_void) -> c_int;
 
+    // The client owns the git_vector storage. Its allocation callbacks
+    // can move the slot array on insert, so read the base after growth.
+    #[repr(C)]
+    pub struct Queue {
+        usize capacity,
+        Option<Compare> cmp,
+        *mut *mut c_void slots,
+        usize size,
+        u32 flags,
+    }
+
+    unsafe extern "C" {
+        // Initialize the backing store and register its comparison function.
+        fn git_vector_init(*mut Queue q, usize size, Option<Compare> cmp) -> c_int;
+        // Append one pointer, growing the vector if its slots are full.
+        fn git_vector_insert(*mut Queue q, *mut c_void item) -> c_int;
+    }
+
+    // Keep allocation and disposal paired with the client's allocator.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_pqueue_init(*mut Queue q, u32 flags, usize size,
+                                                   Option<Compare> cmp) -> c_int {
+        if q.is_null() { return -1; }
+        let code = unsafe { git_vector_init(q,size,cmp) };
+        if code==0 {
+            let vector = unsafe { &mut *q };
+            vector.flags |= flags;
+            vector.capacity = primitives::rv__git_queue_capacity(flags as u64,size as u64,vector.capacity as u64) as usize;
+        }
+        code
+    }
+
+    // Read and move borrowed pointers only within the live slot range.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_pqueue_pop(*mut Queue q) -> *mut c_void {
+        let some(vector) = (unsafe { q.as_mut() }) else { return std::ptr::null_mut(); };
+        let slots = vector.slots;
+        let cmp = vector.cmp;
+        let result = primitives::rv__git_queue_take(vector.size as u64,cmp.is_some(),
+            |i| unsafe { *slots.add(i as usize) }, |p| !p.is_null(),
+            |a,b| cmp.is_some_and(|f| unsafe { f(b,a)>0 }),
+            |i,p| unsafe { slots.add(i as usize).write(p); });
+        let some(item) = result else { return std::ptr::null_mut(); };
+        vector.size-=1;
+        item
+    }
+
+    // Read the comparison function before an insertion and reacquire the
+    // slot array only once the client confirms a successful allocation.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_pqueue_insert(*mut Queue q, *mut c_void item) -> c_int {
+        use primitives::rv__GitQueueInsert as Action;
+        let some(vector) = (unsafe { q.as_ref() }) else { return -1; };
+        let cmp = vector.cmp;
+        let action = primitives::rv__git_queue_insert(vector.flags as u64,vector.size as u64,
+            vector.capacity as u64,cmp.is_some(),|| cmp.is_some_and(|f| unsafe { f(item,*vector.slots)>0 }));
+        match action {
+            Action::v_Skip => return 0,
+            Action::v_Replace => { unsafe { rustv_git_pqueue_pop(q); } },
+            Action::v_Append => (),
+        }
+        let code = unsafe { git_vector_insert(q,item) };
+        if code!=0 { return code; }
+        if let some(compare) = cmp {
+            let slots = unsafe { (*q).slots };
+            primitives::rv__git_queue_rise(unsafe { (*q).size } as u64,
+                |i| unsafe { *slots.add(i as usize) },
+                |a,b| unsafe { compare(b,a)>0 },
+                |i,p| unsafe { slots.add(i as usize).write(p); });
+        }
+        0
+    }
+
     // Borrow the caller's pointer slots only for this synchronous sort.
     // The comparator receives the entries themselves, as in git_vector.
     #[no_mangle]

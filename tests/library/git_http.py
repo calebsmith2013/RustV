@@ -41,6 +41,46 @@ extern "C" {
                        cmp: unsafe extern "C" fn(*const c_void, *const c_void) -> c_int);
 }
 
+#[repr(C)]
+struct Queue {
+    capacity: usize,
+    cmp: Option<unsafe extern "C" fn(*const c_void,*const c_void)->c_int>,
+    slots: *mut *mut c_void,
+    size: usize,
+    flags: u32,
+}
+extern "C" {
+    fn rustv_git_pqueue_init(q: *mut Queue, flags: u32, size: usize,
+                             cmp: Option<unsafe extern "C" fn(*const c_void,*const c_void)->c_int>) -> c_int;
+    fn rustv_git_pqueue_insert(q: *mut Queue, item: *mut c_void) -> c_int;
+    fn rustv_git_pqueue_pop(q: *mut Queue) -> *mut c_void;
+    fn git_vector_dispose(q: *mut Queue);
+}
+
+unsafe fn check_queues() {
+    for fixed in [false,true] {
+        for ranked in [false,true] {
+            let mut q: Queue = std::mem::zeroed();
+            let cmp = if ranked { Some(compare_key as unsafe extern "C" fn(_,_) -> _) } else { None };
+            assert_eq!(rustv_git_pqueue_init(&mut q, if fixed {4} else {0}, 13, cmp),0);
+            let mut rows: Vec<_> = (0..521).map(|i: usize| (((i*59)%521) as u32,i)).collect();
+            for x in &mut rows {
+                assert_eq!(rustv_git_pqueue_insert(&mut q,(x as *mut (u32,usize)).cast()),0);
+            }
+            let want = if fixed {13} else {rows.len()};
+            assert_eq!(q.size,want);
+            for i in 0..want {
+                let p = rustv_git_pqueue_pop(&mut q).cast::<(u32,usize)>();
+                assert!(!p.is_null());
+                if ranked {assert_eq!((*p).0 as usize,rows.len()-want+i);}
+                else {assert_eq!((*p).1,want-1-i);}
+            }
+            assert!(rustv_git_pqueue_pop(&mut q).is_null());
+            git_vector_dispose(&mut q);
+        }
+    }
+}
+
 unsafe extern "C" fn compare_key(a: *const c_void, b: *const c_void) -> c_int {
     let x = &*a.cast::<(u32,usize)>();
     let y = &*b.cast::<(u32,usize)>();
@@ -182,6 +222,7 @@ fn main() {
         check_text();
         check_index_fields();
         check_sort();
+        check_queues();
         let code = git_clone(&mut repo, args[0].as_ptr(), args[1].as_ptr(), std::ptr::null());
         if code < 0 {
             let error = git_error_last();
@@ -278,4 +319,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
