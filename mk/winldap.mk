@@ -8,9 +8,10 @@ WINLDAP_RUNNER ?= wine
 WINLDAP_TARGET := --target=x86_64-pc-windows-gnu -Clinker=$(WINLDAP_LINKER)
 WINLDAP_FLAGS := --edition=2024 -D warnings -Coverflow-checks=yes
 
-build/winldap/rules.rs: stdlib/windows/directory/rules.rv build/rustv0 $(GENERATOR_RULES) mk/winldap.mk
+build/winldap/rules.rs: stdlib/windows/directory/rules.rv stdlib/windows/directory/policy_rules.rv \
+    build/rustv0 $(GENERATOR_RULES) mk/winldap.mk
 	@mkdir -p $(@D)
-	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
+	$(call emit_source,build/rustv0 emit-sync --export-runtime $(filter %.rv,$^))
 
 build/winldap/%.rs: stdlib/windows/directory/%.rv $(WINLDAP_NATIVE) mk/winldap.mk
 	@mkdir -p $(@D)

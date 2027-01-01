@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Parse directory policy evidence without opening a second controller,
+// reading network shares or running client-side extensions.
+use std text as utf8;
+
+// [MS-GPOL] and [MS-GPPREF] extension identifiers. Use the same pairs
+// for directory evidence and the local Windows history lookup.
+fn _policy_extensions() -> list<(text,text)> {
+    [
+        ("drives", "5794dafd-be60-433f-88a2-1a31939ac01f"),
+        ("environment", "0e28e245-9368-4853-ad84-6da3ba35bb75"),
+        ("files", "7150f9bf-48ad-4da4-a49c-29ef4a8369ba"),
+        ("folders", "6232c319-91ac-4931-9385-e70c2b099f0e"),
+        ("internet", "e47248ba-94cc-49c4-bbb5-9eb7f05183d0"),
+        ("printers", "bc75b1ed-5833-4858-9bb8-cbf0b166df9d"),
+        ("registry", "35378eac-683f-11d2-a89a-00c04fbbcfa2"),
+        ("registry_preferences", "b087be9d-ed37-454f-af9c-04291e351182"),
+        ("scripts", "42b5faae-6536-11d2-ae5a-0000f87571e3"),
+        ("shortcuts", "c418dd9d-0d14-4efb-8fbf-cfe535c8fac7")
+    ]
+}
+
+// Each group starts with one client-side extension. Later identifiers
+// in the same group belong to management tools and must be ignored.
+fn _policy_types(text names) -> list<text> {
+    let mut found = set<text>();
+    let known = _policy_extensions();
+    let groups = text_split(names,"[");
+    for i in 1..list_len(groups) {
+        let some(part) = utf8.strip_prefix(utf8.trim_start(groups[i]),"{") else { continue; };
+        if utf8.byte_len(part)<37 || text_byte_at(part,36)!=125 { continue; }
+        let some(id) = utf8.get_range(part,0,some(36),false) else { continue; };
+        let key = utf8.ascii_lower(id);
+        for (name,guid) in known {
+            if guid==key { set_insert(found,name); break; }
+        }
+    }
+    set_values(found)
+}
+
+// Require a complete LDAP path into this domain's Policies container.
+// A malformed tail invalidates the entire attribute, including prior links.
+fn _policy_links(text raw, text domain) -> option<list<(array<int,16>,int)>> {
+    let mut input = utf8.trim(raw);
+    let prefix = "[ldap://cn={";
+    let suffix = "},cn=policies,cn=system,"+utf8.ascii_lower(domain)+";";
+    let mut found = list<(array<int,16>,int)>();
+    while input!="" {
+        if list_len(found)==128 { return none(); }
+        let ok(pair) = utf8.split_once(input,"]") else { return none(); };
+        let some(body) = utf8.strip_prefix(utf8.ascii_lower(pair[0]),prefix) else { return none(); };
+        let size = utf8.byte_len(body);
+        if size!=37+utf8.byte_len(suffix) { return none(); }
+        let flags = text_byte_at(body,size-1);
+        if flags<48 || flags>51 { return none(); }
+        let some(tail) = utf8.get_range(body,36,some(size-1),false) else { return none(); };
+        if tail!=suffix { return none(); }
+        let some(spelling) = utf8.get_range(body,0,some(36),false) else { return none(); };
+        let some(id) = _directory_guid(spelling) else { return none(); };
+        push(found,(id,flags-48));
+        input = utf8.trim_start(pair[1]);
+    }
+    some(found)
+}
+
+// Invalid flags make inheritance unknown. A disabled link takes priority
+// over a disabled user section. Enforced links bypass an inheritance block.
+fn _policy_state(int flags, text section, bool blocked) -> option<(bool,text)> {
+    let disabled = match section {
+        "" | "0" | "2" { false }
+        "1" | "3" { true }
+        _ { return none(); }
+    };
+    let enforced = flags==2;
+    let state = if (flags & 1)!=0 { "link_disabled" }
+        else if disabled { "user_disabled" }
+        else if blocked && !enforced { "blocked" }
+        else { "linked" };
+    some((enforced,state))
+}
+
+enum PolicyRow {
+    Owner(text,text), Object(text,option<text>,option<text>), Missing, Invalid
+}
+struct PolicyPlacement(array<int,16> id, text name, text owner, bool enforced,
+                       text state, list<text> extensions);
+
+// Walk from the user's parent toward the root. Only an OU or the domain
+// can supply links. Keep the first usable placement and report omissions
+// separately from the evidence actually obtained.
+fn _policy_collect(text dn, text domain, mut fn(bool,text) -> PolicyRow read)
+        -> option<(list<PolicyPlacement>,bool)> {
+    let mut owner = dn;
+    let mut blocked = false;
+    let mut partial = false;
+    let mut found = map<text,PolicyPlacement>();
+    let root = utf8.ascii_lower(domain);
+    for i in 0..64 {
+        let some(at) = _directory_parent(owner) else { return none(); };
+        let some(parent) = utf8.get_range(owner,at,none(),false) else { return none(); };
+        owner = parent;
+        if !_directory_inside(owner,domain) { return none(); }
+        let lower = utf8.ascii_lower(owner);
+        if lower!=root && !utf8.starts_with(lower,"ou=") { continue; }
+        let PolicyRow::Owner(options,raw) = read(true,owner) else { return none(); };
+        if options!="" && options!="0" && options!="1" { return none(); }
+        let some(candidates) = _policy_links(raw,domain) else { return none(); };
+        for (id,flags) in candidates {
+            let path = "CN={"+_directory_guid_text(id,false)+"},CN=Policies,CN=System,"+domain;
+            let details = match read(false,path) {
+                PolicyRow::Missing { partial = true; continue; }
+                PolicyRow::Object(title,section,extensions) { (title,section,extensions) }
+                _ { return none(); }
+            };
+            let (title,section,extensions) = details;
+            if !_directory_clean(title,160) || title!=utf8.trim(title) {
+                partial = true;
+                continue;
+            }
+            let some(active) = section else { return none(); };
+            let some(names) = extensions else { return none(); };
+            let some((enforced,state)) = _policy_state(flags,active,blocked) else { return none(); };
+            // A fixed-width binary filter sorts in the original GUID byte order.
+            let key = _directory_guid_text(id,true);
+            if let some(prior) = map_get(found,key) {
+                if prior.state=="linked" || state!="linked" { continue; }
+            }
+            put(found,key,PolicyPlacement(id,title,owner,enforced,state,_policy_types(names)));
+            if map_len(found)>128 { return none(); }
+        }
+        if lower==root { return some((map_values(found),partial)); }
+        if options=="1" { blocked = true; }
+    }
+    none()
+}
+
+// A self-relative revision 1 SID has one through fifteen subauthorities.
+fn _policy_sid(int length, int revision, int parts) -> bool {
+    revision==1 && parts>0 && parts<=15 && length==8+parts*4
+}

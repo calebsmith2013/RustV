@@ -120,8 +120,9 @@ Goal 23 also covers the [Win64 directory library](../stdlib/windows/directory/RE
 from PR #66. `build/rustv0 emit-sync --export-runtime` compiles
 `stdlib/windows/directory/rules.rv` for host and Win64. GUID conversion,
 controller and scope checks, search filters and account eligibility are
-portable. The native projection still owns sessions, searches, policy
-lookups and updates through WinLDAP. Run `make check-winldap-host` to check the scripted transport,
+portable. `policy_rules.rv` selects policy containers and extensions,
+checks links and resolves inheritance. The native projection still owns
+WinLDAP data access, contact updates and Userenv handles. Run `make check-winldap-host` to check the scripted transport,
 including input rejection before opening a connection. A live directory
 is unnecessary for these tests. The four grouped ranking calls from PR
 #67 use the existing `std neural` RustV implementation. Test them with

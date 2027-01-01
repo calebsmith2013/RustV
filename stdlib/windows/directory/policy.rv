@@ -28,59 +28,6 @@ pub struct PolicyLink {
     pub applied: Vec<text>,
 }
 
-// [MS-GPOL] and [MS-GPPREF] client-side extensions. Ignore tool GUIDs.
-const EXTENSIONS: [(&str, &str); 10] = [
-    ("drives", "5794dafd-be60-433f-88a2-1a31939ac01f"),
-    ("environment", "0e28e245-9368-4853-ad84-6da3ba35bb75"),
-    ("files", "7150f9bf-48ad-4da4-a49c-29ef4a8369ba"),
-    ("folders", "6232c319-91ac-4931-9385-e70c2b099f0e"),
-    ("internet", "e47248ba-94cc-49c4-bbb5-9eb7f05183d0"),
-    ("printers", "bc75b1ed-5833-4858-9bb8-cbf0b166df9d"),
-    ("registry", "35378eac-683f-11d2-a89a-00c04fbbcfa2"),
-    ("registry_preferences", "b087be9d-ed37-454f-af9c-04291e351182"),
-    ("scripts", "42b5faae-6536-11d2-ae5a-0000f87571e3"),
-    ("shortcuts", "c418dd9d-0d14-4efb-8fbf-cfe535c8fac7"),
-];
-
-// Skip escaped commas when walking to the next ancestor in a distinguished name.
-fn parent(&str dn) -> option<&str> {
-    dn.get(logic::rv__directory_parent(dn.into())? as usize..)
-}
-
-// Parse bounded policy links only inside the domain's Policies container.
-fn links(&str raw, &str domain) -> result<Vec<(Guid, u8)>, Error> {
-    let mut input = raw.trim();
-    let mut out = Vec::new();
-    let suffix = format!("}},cn=policies,cn=system,{domain}");
-    while !input.is_empty() {
-        let (link, tail) = input.strip_prefix('[').and_then(|v| v.split_once(']')).ok_or(Error::Read)?;
-        let (path, flags) = link.rsplit_once(';').ok_or(Error::Read)?;
-        let prefix = "ldap://cn={";
-        if !path.get(..prefix.len()).is_some_and(|v| v.eq_ignore_ascii_case(prefix))
-            || !path.get(prefix.len()+36..).is_some_and(|v| v.eq_ignore_ascii_case(&suffix))
-            || !matches!(flags, "0" | "1" | "2" | "3") || out.len() >= 128 {
-            return err(Error::Read);
-        }
-        let id = Guid::parse(path.get(prefix.len()..prefix.len()+36).ok_or(Error::Read)?)?;
-        out.push((id, flags.as_bytes()[0] - b'0'));
-        input = tail.trim_start();
-    }
-    ok(out)
-}
-
-// Recognize the client-side extension in each group and ignore management tool IDs.
-fn types(&str names) -> Vec<text> {
-    let mut result = BTreeSet::new();
-    for group in names.split('[').skip(1) {
-        let Some((id, _)) = group.trim_start().strip_prefix('{').and_then(|s| s.split_once('}'))
-            else { continue; };
-        for (name, guid) in EXTENSIONS {
-            if id.eq_ignore_ascii_case(guid) { result.insert(name.to_owned()); }
-        }
-    }
-    result.into_iter().collect()
-}
-
 // Only remember exact base reads for the duration of a single batch.
 // A fresh call always rechecks policy data and group descriptions.
 #[derive(Default)]
@@ -114,72 +61,39 @@ impl Lookup {
         ok(note)
     }
 
-    // Walk from the user to the domain and apply link, inheritance and user flags.
-    fn collect(&mut self, &mut dyn Transport session, &str domain, &str dn, &mut bool incomplete)
-        -> result<Vec<PolicyLink>, Error> {
-        let mut owner = parent(dn).ok_or(Error::Scope)?;
-        let mut blocked = false;
-        let mut found = BTreeMap::new();
-        for _ in 0..64 {
-            if !inside(owner, domain) { return err(Error::Scope); }
-            let root = owner.eq_ignore_ascii_case(domain);
-            if root || owner.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("OU=")) {
-                let row = self.get(session, owner, "(|(objectClass=organizationalUnit)(objectClass=domainDNS))",
-                    &["distinguishedName", "gPLink", "gPOptions"])?;
-                let block_above = match row.string("gPOptions")?.as_str() {
-                    "" | "0" => false,
-                    "1" => true,
-                    _ => return err(Error::Read),
-                };
-                let raw = std::str::from_utf8(row.scalar("gPLink")?.unwrap_or_default()).map_err(|_| Error::Read)?;
-                let candidates = links(raw, domain)?;
-                for (id, flags) in candidates {
-                    let path = format!("CN={{{id}}},CN=Policies,CN=System,{domain}");
-                    let Ok(object) = self.get(session, &path, "(objectClass=groupPolicyContainer)",
-                        &["distinguishedName", "displayName", "flags", "gPCUserExtensionNames"]) else {
-                        *incomplete = true;
-                        continue;
-                    };
-                    let title = object.string("displayName")?;
-                    if !clean(&title, 160) || title != title.trim() {
-                        *incomplete = true;
-                        continue;
-                    }
-                    let user_disabled = match object.string("flags")?.as_str() {
-                        "" | "0" | "2" => false,
-                        "1" | "3" => true,
-                        _ => return err(Error::Read),
-                    };
-                    let enforced = flags == 2;
-                    let state = if flags & 1 != 0 { "link_disabled" }
-                        else if user_disabled { "user_disabled" }
-                        else if blocked && !enforced { "blocked" } else { "linked" };
-                    let entry = PolicyLink { id, name: title, container: owner.into(), enforced,
-                        state: state.into(), extensions: types(&object.string("gPCUserExtensionNames")?),
-                        applied: Vec::new() };
-                    // Show one placement per GPO. Prefer a usable link to
-                    // an ignored one; never claim setting precedence.
-                    if found.get(&id).is_none_or(|prior: &PolicyLink| prior.state != "linked" && state == "linked") {
-                        found.insert(id, entry);
-                    }
-                    if found.len() > 128 { return err(Error::Limit); }
-                }
-                blocked |= block_above;
-            }
-            if root { return ok(found.into_values().collect()); }
-            owner = parent(owner).ok_or(Error::Scope)?;
+    // Fetch a single exact base. A missing policy object can leave other
+    // evidence intact. An unreadable container makes inheritance unknown.
+    fn policy_row(&mut self, &mut dyn Transport session, bool owner, &str dn)
+        -> result<logic::rv_PolicyRow, Error> {
+        use logic::rv_PolicyRow as Row;
+        if owner {
+            let row = self.get(session, dn, "(|(objectClass=organizationalUnit)(objectClass=domainDNS))",
+                &["distinguishedName", "gPLink", "gPOptions"])?;
+            let links = std::str::from_utf8(row.scalar("gPLink")?.unwrap_or_default()).map_err(|_| Error::Read)?;
+            return ok(Row::v_Owner(row.string("gPOptions")?, links.into()));
         }
-        err(Error::Limit)
+        let Ok(row) = self.get(session, dn, "(objectClass=groupPolicyContainer)",
+            &["distinguishedName", "displayName", "flags", "gPCUserExtensionNames"]) else {
+            return ok(Row::v_Missing);
+        };
+        ok(Row::v_Object(row.string("displayName")?, row.string("flags").ok(),
+            row.string("gPCUserExtensionNames").ok()))
     }
-
     // Collect link and group context independently and flag partial directory evidence.
     pub(super) fn read(&mut self, &mut dyn Transport session, &str domain,
         &Affiliation data, option<&[u8]> sid) -> PolicyEvidence {
         let mut evidence = PolicyEvidence::default();
-        match self.collect(session, domain, &data.user.dn, &mut evidence.incomplete) {
-            Ok(rows) => evidence.links = rows,
-            Err(_) => evidence.incomplete = true,
-        }
+        let result = logic::rv__policy_collect(data.user.dn.clone(), domain.into(), |owner, dn| {
+            self.policy_row(session, owner, &dn).unwrap_or(logic::rv_PolicyRow::v_Invalid)
+        });
+        if let Some((links, partial)) = result {
+            evidence.incomplete = partial;
+            evidence.links = links.into_vec().into_iter().map(|row| PolicyLink {
+                id: Guid(row.p_id.0.map(|n| n as u8)), name: row.p_name, container: row.p_owner,
+                enforced: row.p_enforced, state: row.p_state, extensions: row.p_extensions.into_vec(),
+                applied: Vec::new(),
+            }).collect();
+        } else { evidence.incomplete = true; }
         for group in data.groups.iter().take(128) {
             if !inside(group, domain) || !group.get(..3).is_some_and(|v| v.eq_ignore_ascii_case("CN=")) {
                 evidence.incomplete = true;
@@ -205,9 +119,8 @@ impl Lookup {
 // Check the SID revision and exact size before copying into aligned native storage.
 #[cfg(any(windows, test))]
 fn valid_sid(&[u8] sid) -> bool {
-    // Self-relative SID revision 1, header and 1..15 complete subauthorities.
-    sid.len() >= 12 && sid[0] == 1 && (1..=15).contains(&sid[1])
-        && sid.len() == 8 + 4 * sid[1] as usize
+    let [revision, parts, ..] = sid else { return false; };
+    logic::rv__policy_sid(sid.len() as u64, u64::from(*revision), u64::from(*parts))
 }
 
 #[cfg(windows)]
@@ -299,15 +212,15 @@ mod local {
             || size == 0 || size as usize >= buffer.len() { return; }
         let Ok(computer) = String::from_utf16(&buffer[..size as usize]) else { return; };
         if !clean(&computer, 253) { return; }
-        for (name, value) in EXTENSIONS {
+        for (name, value) in logic::rv__policy_extensions().into_vec() {
             let candidate = |link: &PolicyLink| link.state == "linked"
-                && link.extensions.iter().any(|k| k == name);
+                && link.extensions.iter().any(|k| k == &name);
             if !data.links.iter().any(candidate) { continue; }
-            let Ok(extension) = Guid::parse(value) else { continue; };
+            let Ok(extension) = Guid::parse(&value) else { continue; };
             let Some(set) = ids(&sid, extension) else { continue; };
             for link in data.links.iter_mut() {
                 if candidate(link) && set.contains(&link.id) {
-                    link.applied.push(name.to_owned());
+                    link.applied.push(name.clone());
                     data.computer.clone_from(&computer);
                 }
             }
@@ -338,15 +251,18 @@ mod tests {
         assert!(!valid_sid(&sid[..11]));
         sid[1] = 16;
         assert!(!valid_sid(&sid));
-        assert_eq!(parent(r"CN=First\, OU=Test,OU=Real,DC=x"), Some("OU=Real,DC=x"));
+        let dn = r"CN=First\, OU=Test,OU=Real,DC=x";
+        let at = logic::rv__directory_parent(dn.into()).unwrap() as usize;
+        assert_eq!(&dn[at..], "OU=Real,DC=x");
+        let links = |s: &str, domain: &str| logic::rv__policy_links(s.into(), domain.into());
         let link = "[LDAP://cn={31B2F340-016D-11D2-945F-00C04FB984F9},cn=policies,cn=system,DC=x;2]";
-        assert_eq!(links(link, "dc=X").unwrap()[0].1, 2);
-        assert!(links(link, "dc=y").is_err());
-        assert!(links(&link.replace(";2]", ";4]"), "dc=x").is_err());
-        assert!(links(&link.replace("cn=policies", "cn=other"), "dc=x").is_err());
-        assert!(links(&link.replace("LDAP://", "LDAP://other/"), "dc=x").is_err());
-        assert!(links(&format!("{link}[bad"), "dc=x").is_err());
-        assert_eq!(types("[{5794DAFD-BE60-433F-88A2-1A31939AC01F}{35378eac-683f-11d2-a89a-00c04fbbcfa2}]"),
-            vec!["drives"]);
+        assert_eq!(links(link, "dc=X").unwrap().into_vec()[0].1, 2);
+        assert!(links(link, "dc=y").is_none());
+        assert!(links(&link.replace(";2]", ";4]"), "dc=x").is_none());
+        assert!(links(&link.replace("cn=policies", "cn=other"), "dc=x").is_none());
+        assert!(links(&link.replace("LDAP://", "LDAP://other/"), "dc=x").is_none());
+        assert!(links(&format!("{link}[bad"), "dc=x").is_none());
+        let names = "[{5794DAFD-BE60-433F-88A2-1A31939AC01F}{35378eac-683f-11d2-a89a-00c04fbbcfa2}]";
+        assert_eq!(logic::rv__policy_types(names.into()).into_vec(), vec!["drives"]);
     }
 }
