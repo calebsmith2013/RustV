@@ -6,6 +6,8 @@ Keep public implementations and tests in RustV. The [library guide](library.md#a
 
 `core/tensor/tensor.rv` validates shape and finiteness before exposing an opaque tensor. Row-major projection uses zero strides for singleton axes so broadcasting does not allocate two expanded operands. The 32-axis and 16,777,216-element limits also apply to computed shapes. Attention stores one score row and omits future positions before computing any dots. Image filters use NHWC inputs and HWIO kernels.
 
+The F32 row kernels in `core/tensor/tensor_spatial.rv` share immutable prepared images and filter banks. Guard columns allow four samples at a time even for a partial group at the end of a row. Keep the 16,777,216 element limit on padded storage and on each output range. Compare each input layout, uneven output blocks and joined ranges with the F64 convolution in `stdlib.tensor`. Check the backward pass using the adjoint identity for independent input, filter and bias variations.
+
 `core/neural/neural.rv` uses the same matrix products for prediction and derivatives. A hidden layer applies its activation after bias. Leave the last layer linear so cross entropy can use log-softmax directly. The parameter order is input by output followed by biases, in layer order. `RVN1` and `RVA1` use distinct headers so an inference-only save cannot silently reset Adam. See the [wire format](../docs/api/neural.md#resume-a-shuffled-epoch) before changing either. The scaler and data order belong to the application.
 
 Grouped ranking uses one score per candidate and a local target index per group. Check group lengths against the remaining rows before accumulation. Only the output derivative changes. Reuse the ordinary backpropagation, clipping and Adam state so models and checkpoints stay interchangeable. Keep the uneven-group, numerical derivative and singleton cases in `tests/contracts/stdlib/neural.rv`.
@@ -544,3 +546,19 @@ For interoperability, run a loopback Mosquitto broker on a spare port and
 `build/rustv1 run examples/iot/sensor_node.rv -- 1883` with that port.
 Mosquitto 2.0.21 echoed ADC readings 113, 510 and 913 at QoS 0, 1 and 2.
 The node uses a recorded input sequence and does not access a physical ADC.
+
+## Checkpoints and image export
+
+Use `compression.unxz` for XZ-wrapped data with one LZMA2 filter per
+block. The framing pass in `core/compression/xz.rv` derives exact block
+sizes from verified indexes. Keep the byte limit shared across streams
+and the dictionary local to a block. The writer uses small independent
+chunks so its output bound also holds for incompressible data. The
+native and portable source lists are in `mk/library.mk` and
+`tools/sdk_packages.py`.
+
+JPEG quality 75 must preserve the quantization tables of the original
+writer. The DCT reads the same scaled values written into the header.
+Run `python3 tools/contracts.py stdlib.compression stdlib.raster_jpeg --stage 2 --cases 256`
+after building the SDK. The fixtures cover independent XZ streams,
+block sizes, padding, checksum failures and JPEG quality endpoints.

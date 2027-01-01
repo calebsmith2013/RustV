@@ -9,6 +9,7 @@ const _GZIP = 0;
 const _SNAPPY = 1;
 const _ZSTD = 2;
 const _DEFLATE = 3;
+const _XZ = 4;
 
 // Run a complete encoding operation on the runtime's blocking worker.
 host fn pack(bytes data, int codec, int level) -> result<bytes>;
@@ -83,4 +84,14 @@ fn unzstd(bytes data, int limit) -> result<bytes> {
 // Inspect the first header only. A streaming frame may omit the size.
 fn zstd_frame_size(bytes data) -> result<option<int>> {
     frame_size(data)
+}
+
+// Write an XZ stream with one LZMA2 filter and a CRC64 data check.
+fn xz(bytes data) -> result<bytes> {
+    _pack(data, _XZ, 0)
+}
+
+// Verify and decode concatenated LZMA2-only XZ streams within one byte limit.
+fn unxz(bytes data, int limit) -> result<bytes> {
+    _unpack(data, _XZ, limit)
 }

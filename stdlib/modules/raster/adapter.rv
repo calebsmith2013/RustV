@@ -65,4 +65,9 @@ pub fn rv_encode(Image source, text format) -> TaskFuture<result<Arc<[u8]>, text
     Box::pin(worker(move || transforms::rv_encode(source, format)))
 }
 
+// Run the same baseline writer with a caller-selected quality.
+pub fn rv_encode_jpeg(Image source, int quality) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || transforms::rv_encode_jpeg(source, quality)))
+}
+
 include!(concat!(env!("RUSTV_CORE_DIR"), "/raster_filters.rs"));

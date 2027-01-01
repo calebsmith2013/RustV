@@ -234,3 +234,30 @@ When updating artwork from an earlier SDK, check antialiased edges, gradient int
 Local references match the decoded ID exactly. For example, `href="#a"` selects `id="&#97;"` and leaves `id="a "` alone. For erosion and dilation, a positive integer radius `r` on one axis includes pixels from `x - r` through `x + r - 1` along that axis. The renderer clips the sample window to the image.
 
 The reader accepts UTF-8 and the predefined and numeric XML references. It rejects document type subsets, more than 128 nested elements and more than 262,144 elements. Complex paths, repeated references, nested surfaces and filters also have work and memory limits. Simplify or flatten a drawing that exceeds a limit.
+
+## Choose JPEG quality
+
+Set the quality when sending a thumbnail or exporting an image. Like
+`raster.encode` with the `jpeg` format, this discards alpha.
+
+```rustv playground
+use std raster;
+
+fn main() -> result<unit> {
+    let pic = image_from_pixels(2, 1, [0xff0000ff, 0x00ff0080])?;
+    let file = raster.encode_jpeg(pic, 90)?;
+    print(int_text(image_width(raster.decode(file)?)));
+    ok(())
+}
+```
+
+```text
+2
+```
+
+### `raster.encode_jpeg`
+
+Write a baseline JPEG with full color sampling. Quality must be an
+integer from 1 through 100. Larger values use finer quantization.
+Quality 75 gives the same bytes as `raster.encode(pic, "jpeg")`.
+Even at 100 the color and transform steps can change pixel values.

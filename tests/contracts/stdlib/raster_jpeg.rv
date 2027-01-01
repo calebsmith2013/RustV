@@ -705,3 +705,22 @@ fn test_jpeg_predictive_padding() -> result<unit> {
         ok(())
     })
 }
+
+fn test_jpeg_quality() -> result<unit> {
+    let pixels = [for i in 0..187 { ((i*0x5372d11f) & 0xffffffff) | 255 }];
+    let source = image_from_pixels(17,11,pixels)?;
+    test.equal(raster.encode_jpeg(source,75)?,raster.encode(source,"jpg")?);
+    for quality in [0,101,~0] {
+        test.expect(is_err(raster.encode_jpeg(source,quality)),"out-of-range JPEG quality");
+    }
+    // The first luma and chroma entries at quality 50 are 16 and 17.
+    for (quality,y,c) in [(1,255,255),(25,32,34),(50,16,17),(75,8,9),(100,1,1)] {
+        let file = raster.encode_jpeg(source,quality)?;
+        test.equal(file[25],y);
+        test.equal(file[90],c);
+        let decoded = raster.decode(file)?;
+        test.equal(image_width(decoded),17);
+        test.equal(image_height(decoded),11);
+    }
+    ok(())
+}

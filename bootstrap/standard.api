@@ -507,7 +507,9 @@ compression	inflate	result<bytes>	bytes	int
 compression	snappy	result<bytes>	bytes
 compression	snappy_size	result<int>	bytes
 compression	unsnappy	result<bytes>	bytes	int
+compression	unxz	result<bytes>	bytes	int
 compression	unzstd	result<bytes>	bytes	int
+compression	xz	result<bytes>	bytes
 compression	zstd	result<bytes>	bytes	int
 compression	zstd_frame_size	result<option<int>>	bytes
 core	args	list<path>
@@ -2847,6 +2849,7 @@ raster	decode	result<image>	bytes
 raster	decode_as	result<image>	bytes	text
 raster	decode_svg	result<image>	bytes
 raster	encode	result<bytes>	image	text
+raster	encode_jpeg	result<bytes>	image	int
 raster	flip	result<image>	image	bool
 raster	grayscale	result<image>	image
 raster	invert	result<image>	image
@@ -3400,6 +3403,8 @@ tensor	broadcast	result<tensor.Tensor>	tensor.Tensor	list<int>
 tensor	concat	result<tensor.Tensor>	list<tensor.Tensor>	int
 tensor	conv2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	int	int
 tensor	conv2d_with	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Conv2d
+tensor	conv3x3_backward_f32	result<(list<f32>, list<f32>, list<f32>)>	tensor.Image3x3	tensor.Kernel3x3	list<f32>	text
+tensor	conv3x3_rows_f32	result<list<f32>>	list<tensor.Image3x3>	list<tensor.Kernel3x3>	list<f32>	int	int
 tensor	conv_transpose2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Conv2d	int	int
 tensor	create	result<tensor.Tensor>	list<int>	list<f64>
 tensor	data	list<f64>	tensor.Tensor
@@ -3415,8 +3420,10 @@ tensor	from_rows	result<tensor.Tensor>	list<list<f64>>
 tensor	gather	result<tensor.Tensor>	tensor.Tensor	int	list<int>
 tensor	grid_sample2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	bool	bool
 tensor	grid_sample2d_backward	result<(tensor.Tensor, tensor.Tensor)>	tensor.Tensor	tensor.Tensor	tensor.Tensor	bool	bool
+tensor	image3x3_f32	result<tensor.Image3x3>	list<f32>	int	int	int
 tensor	index_vectors	result<tensor.VectorIndex>	tensor.VectorIndex	list<tensor.Embedding>
 tensor	indices	result<tensor.Tensor>	list<int>	list<int>
+tensor	kernel3x3_f32	result<tensor.Kernel3x3>	list<f32>	int	int	text
 tensor	layer_norm	result<tensor.Tensor>	tensor.Tensor	f64
 tensor	log_softmax	result<tensor.Tensor>	tensor.Tensor	int
 tensor	map_values	result<tensor.Tensor>	tensor.Tensor	fn(f64) -> f64

@@ -1495,6 +1495,14 @@ A snapshot from [`transformer.batch_info`](api/transformer.md#share-a-prompt-bet
 
 A decoder’s saved keys and values for a single prompt. Read the token count with `transformer.length` and the latest scores with `transformer.logits`.
 
+### `tensor.Image3x3`
+
+An opaque [F32 image](api/tensor.md#apply-f32-filters-to-image-rows) with zero padding. Construct it with `tensor.image3x3_f32` and share it across output rows and banks of filters.
+
+### `tensor.Kernel3x3`
+
+A reusable bank of [F32 weights](api/tensor.md#apply-f32-filters-to-image-rows) for spatial cross-correlation. `tensor.kernel3x3_f32` checks the input layout and stores adjacent output coefficients together.
+
 ### `tensor.Conv2d`
 
 [Convolution settings](api/tensor.md#reconstruct-an-image) for both directions. The stride and dilation pairs are in row, column order. Each side has its own padding.

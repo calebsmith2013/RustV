@@ -99,6 +99,28 @@ mod host {
         }
     }
 
+    // The framing pass verifies each index before allocating its output.
+    fn read_xz(&[u8] data, int limit) -> result<list<u8>, text> {
+        let size = gzip::rustv::rv_xz_size(data, limit);
+        if size == 0 { return err("invalid XZ stream or output exceeds the byte limit".into()); }
+        let mut output = buffer(size - 1)?;
+        let mut work = buffer(gzip::rustv::rv_xz_workspace())?;
+        if !gzip::rustv::rv_xz_unpack(data, &mut output, &mut work) {
+            return err("invalid or unsupported XZ block".into());
+        }
+        ok(output)
+    }
+
+    // Each chunk can fall back to storage when range coding would expand it.
+    fn write_xz(&[u8] data) -> result<list<u8>, text> {
+        let mut output = buffer(gzip::rustv::rv_xz_bound(len(data) as int))?;
+        let mut work = buffer(gzip::rustv::rv_xz_encode_space())?;
+        let count = gzip::rustv::rv_xz_pack(data, &mut output, &mut work);
+        if count == 0 { return err("XZ encoding failed".into()); }
+        output.truncate(count as usize);
+        ok(output)
+    }
+
     // Share the validated API's codec constants and freeze the finished bytes.
     pub(super) async fn rv_pack(Arc<[u8]> data, int codec, int level) -> result<Arc<[u8]>, text> {
         await_rust(worker(move || {
@@ -106,6 +128,7 @@ mod host {
                 super::c__GZIP => gzip::encode(&data, level),
                 super::c__DEFLATE => gzip::compress(&data, level, false),
                 super::c__SNAPPY => write_raw(&data),
+                super::c__XZ => write_xz(&data),
                 _ => write_frame(&data, level),
             }.map(Arc::from)
         }))
@@ -121,6 +144,7 @@ mod host {
                     |out, work| gzip::rustv::rv_inflate(&data, 0, 0, limit, out, work),
                 ),
                 super::c__SNAPPY => read_raw(&data, limit),
+                super::c__XZ => read_xz(&data, limit),
                 _ => read_frames(&data, limit),
             }.map(Arc::from)
         }))

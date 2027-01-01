@@ -3029,3 +3029,9 @@ Integrity	compiler.benchmark_reports	test_benchmark_options	compiler.timing_opti
 Limits	compiler.benchmark_reports	test_benchmark_runs	compiler.timing_plan compiler.timing_total compiler.timing_record compiler.timing_finish	Keep regression limits exact across the full timing range and publish in name order
 Integrity	compiler.benchmark_reports	test_benchmark_history	compiler.timing_history	Filter saved filenames and show medians and settings for each case
 Integrity	compiler.benchmark_reports	test_bench_report	compiler.timing_settings compiler.timing_samples compiler.timing_decode compiler.timing_encode	Preserve sample order and reject invalid or duplicate benchmark cases
+Integrity	stdlib.compression	test_xz_interchange	compression.xz compression.unxz	Read independent XZ streams, check integrity fields and apply one output budget to concatenated streams
+Limits	stdlib.compression	test_xz_round_trip	compression.xz compression.unxz	Exercise LZMA2 coding and stored chunks at size boundaries and reject damaged input
+Integrity	stdlib.raster_jpeg	test_jpeg_quality	raster.encode_jpeg raster.encode raster.decode	Compare explicit JPEG quality with the default and check quantization and quality bounds
+Integrity	stdlib.tensor	test_tensor_f32_rows	tensor.conv3x3_rows_f32 tensor.kernel3x3_f32 tensor.image3x3_f32 tensor.conv2d	Match three filter layouts and split row jobs with general convolution
+Limits	stdlib.tensor	test_tensor_f32_errors	tensor.conv3x3_rows_f32 tensor.kernel3x3_f32 tensor.image3x3_f32	Reject invalid shapes, layouts, nonfinite inputs and overflowing dot products
+Integrity	stdlib.tensor	test_tensor_f32_adjoint	tensor.conv3x3_backward_f32 tensor.conv3x3_rows_f32 tensor.image3x3_f32 tensor.kernel3x3_f32	Check the adjoint identity for inputs, taps and bias in all three supported filter layouts

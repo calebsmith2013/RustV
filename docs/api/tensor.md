@@ -672,6 +672,42 @@ Cross-correlate `[batch,height,width,channels]` with filters shaped `[height,wid
 
 Take each channel’s maximum independently over square windows. Supply a positive window and stride. The input uses the same channels-last layout as `conv2d`. There is no padding.
 
+## Apply F32 filters to image rows
+
+Pack a 3 × 3 filter bank once and reuse it for any image with the same input channels. Give workers disjoint row ranges of one padded image. Each range can read the neighboring rows on both sides, so joining the results in row order gives the same values as one call for the entire image.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let samples = t.image3x3_f32([1.0,2.0,3.0,4.0],2,2,1)?;
+    let weights = t.kernel3x3_f32([1.0;9],1,1,"HWIO")?;
+    let row = t.conv3x3_rows_f32([samples],[weights],[1.0],1,2)?;
+    print(f"{row[0]:.0} {row[1]:.0}");
+    ok(())
+}
+```
+
+```text
+11 11
+```
+
+### `tensor.image3x3_f32`
+
+Supply finite F32 samples in height, width, channel order and the three positive dimensions. The [image](../api-types.md#tensorimage3x3) has zero padding for taps beyond the boundary. The allocation including guard columns needs `(height + 2) * (width + 5) * channels` values and must fit the 16,777,216 element limit.
+
+### `tensor.kernel3x3_f32`
+
+Supply finite F32 weights, input channel count, output channel count and one of `"HWIO"`, `"OHWI"` or `"OIHW"`. The letters specify the axes from slowest to fastest varying. H and W each have length three, I counts input channels and O counts output channels. The [filter bank](../api-types.md#tensorkernel3x3) packs output channels in groups of eight. Packed weights must fit the same element limit.
+
+### `tensor.conv3x3_rows_f32`
+
+Pass a nonempty list of images, one corresponding filter bank per image, a bias per output channel and a half-open interval of rows `first..end`. All images must agree on height and width and all banks must agree on output width in channels. This operation sums unit-stride cross-correlations in input order, then adds the bias once. Supply a zero bias for a linear map. The returned list has shape `[end - first, width, outputs]`. An empty or invalid range, an oversized result, a channel mismatch or a nonfinite bias or result returns an error.
+
+### `tensor.conv3x3_backward_f32`
+
+Differentiate one image and filter bank given the gradient for all output rows. Return input, weight and bias gradients, in that order. The input and upstream lists use HWC order. Request the weight gradient in `"HWIO"`, `"OHWI"` or `"OIHW"` order. When combining several banks, use the same upstream list for each input pair and apply only one bias gradient. The reversed bank and padded upstream image must also fit the storage limit. The packed gradient group requires eight values per pixel.
+
 ## Reconstruct an image
 
 Start with a row of three two-channel pixels. Each channel has two filters. A dilation of two reads the first and third columns. Project the filter responses back onto those positions with the same weights.

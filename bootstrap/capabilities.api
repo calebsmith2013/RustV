@@ -522,7 +522,9 @@ call	compression.inflate	FP-WB	-
 call	compression.snappy	FP-WB	-
 call	compression.snappy_size	FP-WB	-
 call	compression.unsnappy	FP-WB	-
+call	compression.unxz	FP-WB	-
 call	compression.unzstd	FP-WB	-
+call	compression.xz	FP-WB	-
 call	compression.zstd	FP-WB	-
 call	compression.zstd_frame_size	FP-WB	-
 call	crc.Params	FPSW-	-
@@ -3254,6 +3256,7 @@ call	raster.decode	FP-WB	graphics
 call	raster.decode_as	FP-WB	graphics
 call	raster.decode_svg	FP-WB	graphics
 call	raster.encode	FP-WB	graphics
+call	raster.encode_jpeg	FP-WB	graphics
 call	raster.flip	FP-WB	graphics
 call	raster.grayscale	FP-WB	graphics
 call	raster.invert	FP-WB	graphics
@@ -3794,6 +3797,8 @@ call	tensor.broadcast	FPSWB	-
 call	tensor.concat	FPSWB	-
 call	tensor.conv2d	FPSWB	-
 call	tensor.conv2d_with	FPSWB	-
+call	tensor.conv3x3_backward_f32	FPSWB	-
+call	tensor.conv3x3_rows_f32	FPSWB	-
 call	tensor.conv_transpose2d	FPSWB	-
 call	tensor.create	FPSWB	-
 call	tensor.data	FPSWB	-
@@ -3809,8 +3814,10 @@ call	tensor.from_rows	FPSWB	-
 call	tensor.gather	FPSWB	-
 call	tensor.grid_sample2d	FPSWB	-
 call	tensor.grid_sample2d_backward	FPSWB	-
+call	tensor.image3x3_f32	FPSWB	-
 call	tensor.index_vectors	FPSWB	-
 call	tensor.indices	FPSWB	-
+call	tensor.kernel3x3_f32	FPSWB	-
 call	tensor.layer_norm	FPSWB	-
 call	tensor.log_softmax	FPSWB	-
 call	tensor.map_values	FPSWB	-

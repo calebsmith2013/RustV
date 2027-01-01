@@ -662,6 +662,8 @@ temp_space	File	-
 tensor	Conv2d	-	eq
 tensor	Embedding	-	eq
 tensor	Entry	-	eq
+tensor	Image3x3	-	eq
+tensor	Kernel3x3	-	eq
 tensor	Neighbor	-	eq
 tensor	Quantized	-	eq
 tensor	Sparse	-	eq

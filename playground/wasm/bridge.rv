@@ -928,13 +928,14 @@ async fn dispatch(&str op, &Value v) -> Reply {
         "compression.deflate" => byte_reply(await_rust(crate::compression::rv_deflate(bytes(a)?, number(b)?))?),
         "compression.gzip" => byte_reply(await_rust(crate::compression::rv_gzip(bytes(a)?, number(b)?))?),
         "compression.snappy" => byte_reply(await_rust(crate::compression::rv_snappy(bytes(a)?))?),
+        "compression.xz" => byte_reply(await_rust(crate::compression::rv_xz(bytes(a)?))?),
         "compression.zstd" => byte_reply(await_rust(crate::compression::rv_zstd(bytes(a)?, number(b)?))?),
         "compression.snappy_size" => reply(await_rust(crate::compression::rv_snappy_size(bytes(a)?))?),
         // Keep a 64-bit frame length exact through JSON and JavaScript.
         "compression.zstd_frame_size" => reply(
             await_rust(crate::compression::rv_zstd_frame_size(bytes(a)?))?.map(|size| size.to_string())
         ),
-        "compression.gunzip" | "compression.inflate" | "compression.unsnappy" | "compression.unzstd" => {
+        "compression.gunzip" | "compression.inflate" | "compression.unsnappy" | "compression.unxz" | "compression.unzstd" => {
             let limit = number(b)?;
             if limit > MAX_TEXT as int {
                 return err("playground decompression limit exceeds 128 KiB".into());
@@ -944,6 +945,7 @@ async fn dispatch(&str op, &Value v) -> Reply {
                 "compression.inflate" => await_rust(crate::compression::rv_inflate(input, limit))?,
                 "compression.gunzip" => await_rust(crate::compression::rv_gunzip(input, limit))?,
                 "compression.unsnappy" => await_rust(crate::compression::rv_unsnappy(input, limit))?,
+                "compression.unxz" => await_rust(crate::compression::rv_unxz(input, limit))?,
                 _ => await_rust(crate::compression::rv_unzstd(input, limit))?,
             })
         }
@@ -1328,6 +1330,7 @@ async fn pictures(&str op, &Value v) -> Reply {
             await_rust(raster::rv_decode_as(bytes(a)?, text(b)?))?,
         )),
         "raster.encode" => byte_reply(await_rust(raster::rv_encode(image!(), text(b)?))?),
+        "raster.encode_jpeg" => byte_reply(await_rust(raster::rv_encode_jpeg(image!(), number(b)?))?),
         "raster.invert" => save(Object::Picture(await_rust(raster::rv_invert(image!()))?)),
         "raster.grayscale" => save(Object::Picture(await_rust(raster::rv_grayscale(image!()))?)),
         "raster.threshold" => save(Object::Picture(
