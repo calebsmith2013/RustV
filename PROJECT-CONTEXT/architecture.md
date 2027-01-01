@@ -848,6 +848,8 @@ with the native compiler.
 
 ### Embedded standard modules
 
+`module_plan` in `compiler/module_output.rv` selects runtime support, host declarations and the body order. Keep body references as registry indices so `bootstrap/synchronous.rs` can copy directly from the embedded SDK. Resolve direct text use before walking dependencies. A shared consumer bypasses the registry entirely. Check `python3 tools/contracts.py compiler.module_output --stage 2` and `python3 tests/compiler/synchronous.py` against all stages.
+
 The bootstrap translates the entire embedded registry once per compiler
 stage with `--emit-embedded-sdk -o FILE`. `bootstrap/synchronous.rs`
 sorts the rows and direct imports, then encodes the source as string
@@ -871,7 +873,7 @@ the image, including in later stages. `make check-bootstrap` compares
 all three snapshots. `tests/stages/module_targets.py` compares individual
 and combined results against the independent seed.
 
-`bootstrap/synchronous.rs` declares RustV sources and host aliases in `embedded_modules!`. Its `supports` predicate drives both import checking and the CLI. `compiler/units.rv` checks direct text references and `math.fixed64` after read lowering. Keep the library for exported runtimes and let transitive imports restore it. Check type-only, borrowed, formatted and shared cases with `python3 tests/stages/decimal_text.py`. Test both the unused import and a `text.View` result with `python3 tests/stages/module_targets.py`. `compile_imports` expands actual imports from the embedded RustV sources, including Lantern helpers. Compile each module once even through a self-import, then emit in registry order to keep output deterministic. Native pack restrictions remain in `bootstrap/targets.rs` and compiled WebAssembly imports in `bootstrap/web.rs`.
+`bootstrap/synchronous.rs` declares RustV sources and host aliases in `embedded_modules!`. Its `supports` predicate drives both import checking and the CLI. `compiler/module_output.rv` checks direct text references and `math.fixed64` after read lowering. Keep the library for exported runtimes and let transitive imports restore it. Check type-only, borrowed, formatted and shared cases with `python3 tests/stages/decimal_text.py`. Test both the unused import and a `text.View` result with `python3 tests/stages/module_targets.py`. `compile_imports` expands actual imports from the embedded RustV sources, including Lantern helpers. Compile each module once even through a self-import, then emit in registry order to keep output deterministic. Native pack restrictions remain in `bootstrap/targets.rs` and compiled WebAssembly imports in `bootstrap/web.rs`.
 
 A bare module name in `embedded_modules!` requests type aliases from
 `bootstrap/library_types.api`. Explicit adapters still supply host types

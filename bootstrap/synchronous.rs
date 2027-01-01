@@ -662,25 +662,6 @@ fn compiled(name: &str) -> Option<(&'static [&'static str], &'static str)> {
     Some((dependencies, body))
 }
 
-#[cfg(rv_prebuilt)]
-fn prebuilt_imports(imports: &mut HashSet<String>) -> Result<HashMap<&'static str, &'static str>> {
-    if imports.is_empty() { return Ok(HashMap::new()); }
-    use super::scanner::{rv_embedded_imports, RvList};
-    let roots = RvList::new(imports.drain().collect());
-    imports.extend(rv_embedded_imports(roots, |name| {
-        let dependencies = compiled(&name).map_or(&[][..], |(deps, _)| deps);
-        RvList::new(dependencies.iter().map(|&dep| dep.to_owned()).collect())
-    }).into_vec());
-    let mut modules = HashMap::new();
-    for &(name, _, _) in EMBEDDED {
-        if imports.contains(name) {
-            let (_, body) = compiled(name).ok_or_else(|| format!("missing embedded module {name}"))?;
-            modules.insert(name, body);
-        }
-    }
-    Ok(modules)
-}
-
 fn lantern_source() -> Result<(String, HashSet<String>)> {
     let mut core = Libraries {
         synchronous: true,
@@ -709,10 +690,109 @@ fn lantern_source() -> Result<(String, HashSet<String>)> {
     Ok((code, core.standard))
 }
 
+// The RustV plan refers to borrowed SDK bodies by registry index. A
+// cached body can be appended directly, even for the largest libraries.
+#[cfg(rv_scanner)]
 pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Result<String> {
-    #[cfg(rv_scanner)]
-    let mut code = super::scanner::rv_module_open(libraries.inline, libraries.has_host_functions);
-    #[cfg(not(rv_scanner))]
+    use super::scanner::{rv_ModulePart as Part, rv_ModuleSection as Section, rv_ModuleTail as Tail,
+        rv_ModuleTarget, rv_module_plan, RvList};
+    let target = rv_ModuleTarget {
+        p_inline: libraries.inline, p_host: libraries.has_host_functions, p_executable: executable,
+        p_scene: libraries.lantern, p_export: libraries.sync_runtime == Runtime::Export,
+        p_owner: match &libraries.sync_runtime { Runtime::Import(path) => Some(path.clone()), _ => None },
+    };
+    let lantern = std::cell::OnceCell::new();
+    #[cfg(not(rv_prebuilt))]
+    let mut embedded = HashMap::new();
+    let plan = rv_module_plan(target, RvList::new(libraries.standard.iter().cloned().collect()),
+        || RvList::new(EMBEDDED.iter().map(|&(name, _, _)| name.to_owned()).collect()),
+        || {
+            #[cfg(rv_prebuilt)]
+            let (source, deps) = {
+                let (names, body) = compiled("@lantern").ok_or("missing embedded Lantern")?;
+                (body, names.iter().map(|&name| name.to_owned()).collect())
+            };
+            #[cfg(not(rv_prebuilt))]
+            let (source, deps) = {
+                let (body, names) = lantern_source()?;
+                (body, names.into_iter().collect())
+            };
+            let _ = lantern.set(source);
+            Ok(RvList::new(deps))
+        },
+        |key| items.contains(&key) || lantern.get().is_some_and(|source| source.contains(&key)),
+        |roots| {
+            #[cfg(rv_prebuilt)]
+            {
+                Ok(super::scanner::rv_embedded_imports(roots, |name| {
+                    let deps = compiled(&name).map_or(&[][..], |(names, _)| names);
+                    RvList::new(deps.iter().map(|&dep| dep.to_owned()).collect())
+                }))
+            }
+            #[cfg(not(rv_prebuilt))]
+            {
+                let mut names = roots.into_vec().into_iter().collect();
+                embedded = compile_imports(&mut names, |_, _| {})?;
+                Ok(RvList::new(names.into_iter().collect()))
+            }
+        },
+    )?;
+    let mut code = String::with_capacity(items.len());
+    for section in plan.into_vec() {
+        match section {
+            Section::v_Code(chunk) | Section::v_Tail(Tail::v_Code(chunk)) => code.push_str(&chunk),
+            Section::v_Support(export) => code.push_str(support(export)),
+            Section::v_Slices => {
+                code.push_str(include_str!("abi_slices.rs"));
+                code.push_str(include_str!("abi_bytes.rs"));
+                code.push_str(include_str!("abi_arrays.rs"));
+                code.push_str(&native_algorithms(true, items)?);
+            }
+            Section::v_Embedded(index, part) => {
+                let (name, _, adapter) = EMBEDDED[index as usize];
+                match part {
+                    Part::v_Code(chunk) => code.push_str(&chunk),
+                    Part::v_TextHost => code.push_str(text_module()),
+                    Part::v_BytesHost => code.push_str(bytes_module()),
+                    Part::v_Types | Part::v_Values => {
+                        let catalog;
+                        let types = match adapter {
+                            Some(source) => source,
+                            None => {
+                                catalog = catalog_aliases(name);
+                                &catalog
+                            }
+                        };
+                        if matches!(part, Part::v_Values) {
+                            code.push_str(&synchronous_values(types));
+                        } else { code.push_str(types); }
+                    }
+                    Part::v_Body => {
+                        #[cfg(rv_prebuilt)]
+                        let body = compiled(name).map(|(_, source)| source);
+                        #[cfg(not(rv_prebuilt))]
+                        let body = embedded.get(name).map(String::as_str);
+                        code.push_str(body.ok_or_else(|| format!("missing embedded module {name}"))?);
+                    }
+                }
+            }
+            Section::v_Bounds => code.push_str(&synchronous_values(include_str!("values/bounds_host.rs"))),
+            Section::v_Math(text) => code.push_str(&math_algorithms(text)?),
+            Section::v_Tail(Tail::v_Lantern) => code.push_str(lantern.get().expect("selected Lantern module")),
+            Section::v_Tail(Tail::v_Engine) => {
+                code.push_str(include_str!("lantern/engine.rs"));
+                code.push_str(include_str!("lantern/canvas.rs"));
+            }
+            Section::v_Tail(Tail::v_Items) => code.push_str(items),
+            Section::v_Tail(Tail::v_ExitStatus) => code.push_str(include_str!("exit_status.rs")),
+        }
+    }
+    Ok(code)
+}
+
+// Preserve the independent emitter used to build the first compiler.
+#[cfg(not(rv_scanner))]
+pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Result<String> {
     let mut code = {
         // RustV's explicit returns, expression precedence and decimal notation
         // survive lowering. Exempt only the generated module from style checks.
@@ -727,12 +807,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         code
     };
     if let Runtime::Import(owner) = &libraries.sync_runtime {
-        #[cfg(rv_scanner)]
-        code.push_str(&super::scanner::rv_shared_imports(
-            owner.clone(), libraries.lantern,
-            super::scanner::RvList::new(libraries.standard.iter().cloned().collect()),
-        )?);
-        #[cfg(not(rv_scanner))]
         {
             // Import the runtime itself. A glob of the owner would also
             // introduce the owner's program functions and record types.
@@ -760,9 +834,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         return Ok(code);
     }
     let export = libraries.sync_runtime == Runtime::Export;
-    #[cfg(rv_scanner)]
-    code.push_str(support(export));
-    #[cfg(not(rv_scanner))]
     code.push_str(&support(export));
     if export {
         code.push_str("\n#[doc(hidden)]\npub(crate) mod rustv_modules {\n");
@@ -781,13 +852,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     }
     let mut imports = libraries.standard.clone();
     let lantern = if libraries.lantern {
-        #[cfg(rv_prebuilt)]
-        let code = {
-            let (deps, code) = compiled("@lantern").ok_or("missing embedded Lantern")?;
-            imports.extend(deps.iter().map(|&dep| dep.to_owned()));
-            code
-        };
-        #[cfg(not(rv_prebuilt))]
         let code = {
             let (code, deps) = lantern_source()?;
             imports.extend(deps);
@@ -804,9 +868,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             || lantern.as_ref().is_some_and(|source| source.contains(name));
         let references = || uses("rustv_modules::text::");
         let formats = || uses("rustv_modules::math::rv_fixed64");
-        #[cfg(rv_scanner)]
-        let needed = super::scanner::rv_needs_text(export, direct, math, references, formats);
-        #[cfg(not(rv_scanner))]
         let needed = (direct && (export || references())) || (math && (export || formats()));
         if needed && !direct {
             imports.insert("text".to_owned());
@@ -814,9 +875,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
             imports.remove("text");
         }
     }
-    #[cfg(rv_prebuilt)]
-    let mut embedded = prebuilt_imports(&mut imports)?;
-    #[cfg(not(rv_prebuilt))]
     let mut embedded = compile_imports(&mut imports, |_, _| {})?;
     let text = imports.contains("text");
     let bytes = imports.contains("bytes");
@@ -833,19 +891,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
                 &catalog
             }
         };
-        #[cfg(rv_scanner)]
-        {
-            use super::scanner::{rv_ModulePart as Part, rv_embedded_module};
-            rv_embedded_module(name.to_owned(), |part| match part {
-                Part::v_Code(chunk) => code.push_str(&chunk),
-                Part::v_Types => code.push_str(types),
-                Part::v_Values => code.push_str(&synchronous_values(types)),
-                Part::v_TextHost => code.push_str(text_module()),
-                Part::v_BytesHost => code.push_str(bytes_module()),
-                Part::v_Body => code.push_str(&items),
-            });
-        }
-        #[cfg(not(rv_scanner))]
         {
             code.push_str(&format!(
                 "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
@@ -881,25 +926,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         code.push_str("\nuse std::convert::TryFrom as _;\n");
         code.push_str("\n}\n");
     }
-    #[cfg(rv_scanner)]
-    {
-        use super::scanner::{rv_ModuleTail as Tail, rv_module_tail};
-        rv_module_tail(
-            libraries.standard.contains("host"), libraries.standard.contains("native"),
-            libraries.standard.contains("engine"), lantern.is_some(), executable, libraries.inline,
-            |part| match part {
-                Tail::v_Code(chunk) => code.push_str(&chunk),
-                Tail::v_Lantern => code.push_str(lantern.as_deref().expect("selected Lantern module")),
-                Tail::v_Engine => {
-                    code.push_str(include_str!("lantern/engine.rs"));
-                    code.push_str(include_str!("lantern/canvas.rs"));
-                }
-                Tail::v_Items => code.push_str(items),
-                Tail::v_ExitStatus => code.push_str(include_str!("exit_status.rs")),
-            },
-        );
-    }
-    #[cfg(not(rv_scanner))]
     {
         if libraries.standard.contains("host") {
             code.push_str("pub(super) use super::super::host;\n");

@@ -87,3 +87,84 @@ fn module_tail(bool host, bool native, bool engine, bool scene, bool executable,
     }
     if !inline { emit(ModuleTail::Code("\n}\n")); }
 }
+
+// Runtime owners expose an imported module to their consumers. A private
+// module can omit text once every use became a direct read. Fixed-point
+// formatting is the one math entry that also calls the text library.
+fn needs_text(bool owner, bool imported, bool math,
+              fn() -> bool references, fn() -> bool formats) -> bool {
+    if owner { return imported || math; }
+    (imported && references()) || (math && formats())
+}
+
+// A shared consumer needs no private SDK. For local and exported
+// runtimes, keep the large source fragments in the driver and describe
+// their insertion points by registry index.
+struct ModuleTarget(bool inline, bool host, bool executable, bool scene, bool export, option<text> owner);
+eq enum ModuleSection {
+    Code(text), Support(bool), Slices, Embedded(int,ModulePart), Bounds, Math(bool), Tail(ModuleTail),
+}
+
+// Only the direct roots can be pruned. A transitive dependency may put
+// text back even if the original program needed only borrowed operations.
+fn module_roots(list<text> imports, list<text> extra, bool export, fn(text) -> bool uses)
+    -> list<text> {
+    let mut roots = set<text>();
+    for name in imports { set_insert(roots,name); }
+    for name in extra { set_insert(roots,name); }
+    let direct = set_contains(roots,"text");
+    let math = set_contains(roots,"math");
+    if needs_text(export,direct,math,|| uses("rustv_modules::text::"),|| uses("rustv_modules::math::rv_fixed64")) {
+        set_insert(roots,"text");
+    } else if direct { set_remove(roots,"text"); }
+    set_values(roots)
+}
+
+// Each body, its aliases and its host helpers stay together. The
+// registry fixes source order independently of the dependency walk.
+fn module_plan(ModuleTarget target, list<text> imports, fn() -> list<text> registry,
+               fn() -> result<list<text>> scene, fn(text) -> bool uses,
+               mut fn(list<text>) -> result<list<text>> resolve) -> result<list<ModuleSection>> {
+    let mut parts = [ModuleSection::Code(module_open(target.inline,target.host))];
+    if let some(owner) = target.owner {
+        push(parts,ModuleSection::Code(shared_imports(owner,target.scene,imports)?));
+        push(parts,ModuleSection::Tail(ModuleTail::Items));
+        push(parts,ModuleSection::Code("\n}\n"));
+        return ok(parts);
+    }
+    let native = list_contains(imports,"native");
+    push(parts,ModuleSection::Support(target.export));
+    let open = if target.export { "\n#[doc(hidden)]\npub(crate) mod rustv_modules {\n" }
+        else { "\nmod rustv_modules {\n" };
+    push(parts,ModuleSection::Code(open));
+    if native {
+        push(parts,ModuleSection::Code("pub mod native {\nuse std::convert::TryFrom as _;\n"));
+        push(parts,ModuleSection::Slices);
+        push(parts,ModuleSection::Code("\n}\n"));
+    }
+    let extra = if target.scene { scene()? } else { list<text>() };
+    let roots = module_roots(imports,extra,target.export,uses);
+    if list_len(roots)!=0 {
+        let mut loaded = set<text>();
+        for name in resolve(roots)? { set_insert(loaded,name); }
+        let text_module = set_contains(loaded,"text");
+        if text_module || set_contains(loaded,"bytes") {
+            push(parts,ModuleSection::Code("use super::RvList;\n"));
+        }
+        let names = registry();
+        for i in 0..list_len(names) {
+            if set_contains(loaded,names[i]) {
+                embedded_module(names[i],|part| { push(parts,ModuleSection::Embedded(i,part)); });
+            }
+        }
+        if set_contains(loaded,"math") {
+            push(parts,ModuleSection::Code("pub mod math {\n"));
+            push(parts,ModuleSection::Bounds);
+            push(parts,ModuleSection::Math(text_module));
+            push(parts,ModuleSection::Code("\nuse std::convert::TryFrom as _;\n\n}\n"));
+        }
+    }
+    module_tail(list_contains(imports,"host"),native,list_contains(imports,"engine"),
+        target.scene,target.executable,target.inline,|part| { push(parts,ModuleSection::Tail(part)); });
+    ok(parts)
+}

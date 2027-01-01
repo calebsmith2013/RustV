@@ -3080,3 +3080,6 @@ Integrity	compiler.match_program	test_match_program_order	compiler.match_program
 Integrity	compiler.match_program	test_match_program_subject	compiler.match_program	Select a borrowed text view only when every guard and capture is absent
 Limits	compiler.match_program	test_match_program_rows	compiler.match_rows	Defer correlated alternatives up to the product limit and omit guarded rows
 Integrity	compiler.match_program	test_match_program_series	compiler.pattern_series	Report different bindings and unreachable alternatives at their token boundary
+Integrity	compiler.module_output	test_module_roots	compiler.module_roots	Retain text for exported runtimes and scan direct and Lantern dependencies before loading bodies
+Integrity	compiler.module_output	test_module_registry	compiler.module_plan	Restore transitive text imports and emit aliases and modules in registry order
+Input	compiler.module_output	test_module_consumer	compiler.module_plan	Check the shared consumer before touching the SDK or inserting any bodies

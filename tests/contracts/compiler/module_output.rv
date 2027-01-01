@@ -97,3 +97,76 @@ fn test_module_tail() -> result<unit> {
         ok(())
     })
 }
+
+fn test_module_roots() -> result<unit> {
+    trials(|n| {
+        let exported = n%2!=0;
+        let direct = n%3==1;
+        let fixed = n%5==0;
+        let refs = n%7==0;
+        let imported = if direct { ["text","bytes","bytes"] } else { ["bytes"] };
+        let roots = module_roots(imported,["math","bytes"],exported,|name| {
+            if name=="rustv_modules::text::" { refs } else { name=="rustv_modules::math::rv_fixed64" && fixed }
+        });
+        let needed = exported || fixed || (refs && direct);
+        test.equal(list_contains(roots,"text"),needed);
+        test.expect(list_contains(roots,"math") && list_contains(roots,"bytes"),"missing roots");
+        test.equal(list_len(roots),if needed { 3 } else { 2 });
+        test.equal(module_roots(["text"],[],false,|name| false),list<text>());
+        test.equal(module_roots([],["text"],true,|name| false),["text"]);
+        ok(())
+    })
+}
+
+fn test_module_registry() -> result<unit> {
+    trials(|n| {
+        let native = n%2==0;
+        let roots = if native { ["native","math"] } else { ["math"] };
+        let target = ModuleTarget(false,false,true,true,false,none());
+        let plan = module_plan(target,roots,|| ["bytes","stats","text"],|| ok(["stats","text"]),
+            |name| false,|names| {
+                if !list_contains(names,"stats") || list_contains(names,"text") { return err("direct roots"); }
+                ok(["text","stats","math","text","bytes"])
+            })?;
+        let mut bodies = list<int>();
+        let mut ended = list<ModuleTail>();
+        for step in plan {
+            match step {
+                ModuleSection::Embedded(index,ModulePart::Body) { push(bodies,index); }
+                ModuleSection::Tail(part) { push(ended,part); }
+                _ {}
+            }
+        }
+        test.equal(bodies,[0,1,2]);
+        test.expect(list_contains(plan,ModuleSection::Math(true)),"math and text");
+        test.equal(list_contains(plan,ModuleSection::Slices),native);
+        test.expect(list_contains(ended,ModuleTail::Lantern),"missing scene body");
+        test.expect(list_contains(ended,ModuleTail::ExitStatus),"missing exit status");
+        test.equal(module_plan(target,roots,|| [],|| err("missing embedded Lantern"),|word| false,
+            |requested| err("unexpected resolution")),err("missing embedded Lantern"));
+        ok(())
+    })
+}
+
+fn test_module_consumer() -> result<unit> {
+    trials(|n| {
+        let owner = "crate::owner"+int_text(n);
+        let target = ModuleTarget(false,false,false,false,false,some(owner));
+        let imports = ["text","bytes"];
+        let plan = module_plan(target,imports,|| [],|| err("no scene"),|word| false,
+            |names| err("unexpected resolution"))?;
+        test.equal(plan,[ModuleSection::Code(module_open(false,false)),
+            ModuleSection::Code(shared_imports(owner,false,imports)?),ModuleSection::Tail(ModuleTail::Items),
+            ModuleSection::Code("\n}\n")]);
+        let invalid = if n%2==0 { ["native"] } else { ["engine"] };
+        test.equal(module_plan(target,invalid,|| [],|| err("no scene"),|word| false,
+            |names| err("unexpected resolution")),
+            err("a shared consumer does not support Lantern or native ABI imports"));
+        let empty = ModuleTarget(true,false,false,false,false,none());
+        let default_plan = module_plan(empty,[],|| [],|| err("no scene"),|word| false,
+            |names| err("unexpected resolution"))?;
+        test.expect(list_contains(default_plan,ModuleSection::Support(false)),"private runtime");
+        test.expect(!list_contains(default_plan,ModuleSection::Tail(ModuleTail::ExitStatus)),"library");
+        ok(())
+    })
+}

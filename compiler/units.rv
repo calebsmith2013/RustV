@@ -12,12 +12,3 @@ fn source_unit(int index, text items, list<text> exports, list<text> bindings) -
     }
     unit
 }
-
-// Runtime owners expose an imported module to their consumers. A private
-// module can omit text once every use became a direct read. Fixed-point
-// formatting is the one math entry that also calls the text library.
-fn needs_text(bool owner, bool imported, bool math,
-              fn() -> bool references, fn() -> bool formats) -> bool {
-    if owner { return imported || math; }
-    (imported && references()) || (math && formats())
-}
