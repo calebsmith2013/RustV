@@ -49,51 +49,18 @@ fn _status_policy(_GitSettings config) -> option<_WorkPolicy> {
     some(_WorkPolicy(modes,symlinks,automatic,trust_ctime))
 }
 
-// Locate the first $Id$ for expansion or remove its contents when cleaning.
-// Keep the two delimiters and the letters, even across short reads. A
-// binary marker anywhere in the stream cancels the substitution.
+// Counted reads can split any part of the marker or byte order mark.
 fn _ident_span(int size, bool expand, mut fn(int) -> option<bytes> read) -> option<(int,int,int)> {
-    let mut pos = 0;
-    let mut state = 0;
-    let mut start = 0;
-    let mut end = 0;
-    let mut printable = 0;
-    let mut controls = 0;
-    let mut prefix = 0;
-    let mut suffix = false;
-    while pos<size {
-        let want = if size-pos>65536 { 65536 } else { size-pos };
+    let mut scan = _git_ident_start();
+    while scan.pos<size && !scan.binary {
+        let left = size-scan.pos;
+        let want = if left>65536 { 65536 } else { left };
         let data = read(want)?;
         let count = buf.len(data);
         if count==0 || count>want { return none(); }
-        for i in 0..count {
-            let c = byte_at(data,i);
-            if c==0 { return some((0,0,size)); }
-            pos+=1;
-            if pos<=3 {
-                prefix=prefix*256+c;
-                if pos==2 && (prefix==0xfffe || prefix==0xfeff) { return some((0,0,size)); }
-            }
-            if (c>=32 && c!=127) || c==8 || c==27 || c==12 { printable+=1; }
-            else if c<9 || c>13 { controls+=1; }
-            // The Git reader also treats a final four-byte $xx$ as an
-            // identity when no earlier marker was found.
-            if size-pos==3 { suffix=c==36 && state<3; }
-            if pos==size && c!=36 { suffix=false; }
-            if state==4 { continue; }
-            if state==3 {
-                if c==36 { end=pos-1; state=4; }
-            } else if c==36 { state=1; }
-            else if state==1 && c==73 { state=2; }
-            else if state==2 && c==100 { start=pos; state=3; }
-            else { state=0; }
-        }
+        scan=_git_ident_feed(scan,size,count,|i| byte_at(data,i));
     }
-    if prefix==0xefbbbf { printable-=3; }
-    if controls>printable/128 { return some((0,0,size)); }
-    if state==4 && (expand || end>start) { return some((start-2,end,size-(end-start))); }
-    if suffix && state!=4 { return some((size-3,size-1,size)); }
-    some((0,0,size))
+    some(_git_ident_edit(scan,size,expand))
 }
 
 enum _CheckoutRead { Read(int), Insert(int,bytes) }

@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -69,6 +69,7 @@ fn test_git_build_options() -> result<unit> {
                      "git_zstream_get_output_chunk=rustv_git_zstream_get_output_chunk",
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
+                     "git_ident_filter_new=rustv_git_ident_filter_new",
                      "git_message_prettify=rustv_git_message_prettify",
                      "git_vector_init=rustv_git_vector_init","git_vector_insert=rustv_git_vector_insert",
                      "git_vector_insert_sorted=rustv_git_vector_insert_sorted",
@@ -446,6 +447,58 @@ fn test_git_build_lines() -> result<unit> {
         test.expect(_git_message_lines(size+2,false,35,|i| if i==at { 65 } else { 10 },
             |a,b,c| { push(ranges,(a,b,c)); true }),"one row");
         test.equal(ranges,[(at,1,false)]);
+        ok(())
+    })
+}
+
+// A split dollar or binary marker must give the same decision as a
+// single read. The first edit retains both delimiters.
+fn test_git_build_identity() -> result<unit> {
+    let input = [36,73,100,58,32,65,32,36,36,73,100,36];
+    let start = _git_ident_start();
+    let scan = _git_ident_feed(start,12,12,|i| input[i]);
+    test.equal(_git_ident_edit(scan,12,false),(1,7,8));
+    let late = _git_ident_feed(scan,13,1,|i| 0);
+    test.equal(_git_ident_edit(late,13,true),(0,0,13));
+    let tiny = _git_ident_feed(start,4,4,|i| if i==0 || i==3 { 36 } else { 65 });
+    test.equal(_git_ident_edit(tiny,4,true),(1,3,4));
+    let bom = [239,187,191,36,73,100,36,1];
+    test.equal(_git_ident_edit(_git_ident_feed(start,8,8,|i| bom[i]),8,true),(0,0,8));
+    test.equal(_git_ident_write(12,false,8,|i| input[i],|i| 0,|room| true,|at,value| {}),some(0));
+    test.equal(_git_ident_write(12,true,52,|i| input[i],|i| 0,|room| false,|at,value| {}),some(0));
+    test.equal(_git_ident_write(2,true,52,|i| input[i],|i| 0,|room| true,|at,value| {}),none::<int>());
+    trials(|n| {
+        let cut = n%13;
+        let first = _git_ident_feed(start,12,cut,|i| input[i]);
+        let second = _git_ident_feed(first,12,12-cut,|i| input[i+cut]);
+        test.equal(_git_ident_edit(second,12,true),(1,7,8));
+        let expand = n%2==0;
+        let size = if expand { 51 } else { 8 };
+        let mut output = list<int>();
+        let used = _git_ident_write(12,expand,size+1,|i| input[i],|i| (n%256+i)%256,
+            |room| room==size+1,|at,value| {
+                test.equal(at,list_len(output));
+                push(output,value);
+            });
+        test.equal(used,some(size));
+        test.equal(list_len(output),size+1);
+        test.equal(output[0],36);
+        test.equal(output[1],73);
+        test.equal(output[2],100);
+        if expand {
+            let digits = [48,49,50,51,52,53,54,55,56,57,97,98,99,100,101,102];
+            test.equal(output[3],58);
+            test.equal(output[4],32);
+            for i in 0..20 {
+                let byte = (n%256+i)%256;
+                test.equal(output[5+i*2],digits[byte/16]);
+                test.equal(output[6+i*2],digits[byte%16]);
+            }
+            test.equal(output[45],32);
+        }
+        test.equal(output[size-5],36);
+        test.equal(output[size-1],36);
+        test.equal(output[size],0);
         ok(())
     })
 }

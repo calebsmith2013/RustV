@@ -229,6 +229,39 @@ extern "C" {
     fn git_buf_dispose(out: *mut StringBuf);
 }
 
+extern "C" {
+    fn git_filter_lookup(name: *const c_char) -> *mut c_void;
+    fn git_filter_list_new(out: *mut *mut c_void, repo: *mut git_repository, mode: c_int, flags: u32) -> c_int;
+    fn git_filter_list_push(list: *mut c_void, filter: *mut c_void, payload: *mut c_void) -> c_int;
+    fn git_filter_list_apply_to_buffer(out: *mut StringBuf, list: *mut c_void, data: *const u8, size: usize) -> c_int;
+    fn git_filter_list_free(list: *mut c_void);
+}
+
+unsafe fn check_ident(repo: *mut git_repository) {
+    let filter=git_filter_lookup(b"ident\0".as_ptr().cast());
+    assert!(!filter.is_null());
+    for mode in [1,0] {
+        let mut list=null_mut();
+        assert_eq!(git_filter_list_new(&mut list,repo,mode,0),0);
+        assert_eq!(git_filter_list_push(list,filter,null_mut()),0);
+        let mut out: StringBuf=std::mem::zeroed();
+        for (before,after) in [
+            (b"x $Id: OLD $ $Id: two $" as &[u8],b"x $Id$ $Id: two $" as &[u8]),
+            (b"$Id: old $\0",b"$Id: old $\0"),
+            (b"\xfe\xff$Id: old $",b"\xfe\xff$Id: old $"),
+            (b"$Id\nx$",b"$Id$"),
+            (b"$Id",b"$Id"),
+            (b"$It$",b"$Id$"),
+        ] {
+            assert_eq!(git_filter_list_apply_to_buffer(&mut out,list,before.as_ptr(),before.len()),0);
+            let expected=if mode==1 { after } else { before };
+            assert_eq!(std::slice::from_raw_parts(out.data,out.size),expected);
+        }
+        git_buf_dispose(&mut out);
+        git_filter_list_free(list);
+    }
+}
+
 unsafe fn check_lines() {
     let input=b"From \t0x1F\r\n0123456789abcdef0123456789ABCDEF01234567\0\n9223372036854775808";
     let mut c: Cursor=std::mem::zeroed();
@@ -476,6 +509,7 @@ fn main() {
             }
             std::process::exit(1);
         }
+        check_ident(repo);
         git_repository_free(repo);
     }
 }
@@ -564,4 +598,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

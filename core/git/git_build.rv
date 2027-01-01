@@ -5,7 +5,7 @@
 // Select platform files explicitly. The Git client calls the RustV
 // HTTP decoder, index codec, stable sort, vectors, priority queues, UTF-8 helpers,
 // wildcard matcher, compression windows, pack deltas, similarity scores,
-// line parsing and commit message cleanup.
+// line parsing, commit message cleanup and identity expansion.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
@@ -17,7 +17,7 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
-    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c"];
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
             if !list_contains(supplied,file) {
@@ -92,6 +92,7 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
         push(flags,"git_parse_"+name+"=rustv_git_parse_"+name);
     }
     push(flags,"git_message_prettify=rustv_git_message_prettify");
+    push(flags,"git_ident_filter_new=rustv_git_ident_filter_new");
     for name in ["size_hint","dup","dispose","dispose_deep","init","detach",
                  "insert","insert_sorted","sort","bsearch2","search2","search",
                  "remove","pop","uniq","remove_matching","clear","swap",

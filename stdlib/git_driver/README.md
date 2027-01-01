@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Identity expansion](../../core/git/git_filters.rv) scans the
+first $Id$ marker and checks the entire file for binary data. A working
+tree read may split the marker or byte order mark at any byte. The
+[filter adapter](filters.rv) registers the same rules with the bundled
+client and returns its output through the client's allocation.
+
 [Line parsing and message cleanup](../../core/git/git_lines.rv)
 share the same whitespace rules. Patch and mail cursors read counted
 bytes, including embedded NULs. The [adapter](lines.rv) measures each

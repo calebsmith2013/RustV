@@ -22,6 +22,10 @@ mod buffers {
     use std::ffi::{c_char, c_int};
     use std::ptr;
 
+    mod filters {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_filters.rs"));
+    }
+
     // Match the pinned zstream.h. Pack readers inspect the remaining
     // byte count to locate the next object in their mapped window.
     #[repr(C)]

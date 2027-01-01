@@ -57,7 +57,8 @@ of another. Check the lockfile and notices for the build you distribute.
   whitespace rules of libgit2's similarity signatures. We compared vector
   growth, search positions and callback order against its vector implementation. The
   counted line parser and commit message cleanup follow the behavior
-  of libgit2's parse.c and message.c.
+  of libgit2's parse.c and message.c. We checked the identity filter
+  against its ident.c implementation, including the final four-byte marker.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

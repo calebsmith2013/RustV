@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_filters.rv` shares the $Id$ scanner between
+`_ident_span` in `git_changes.rv` and the client's buffered stream in
+`stdlib/git_driver/filters.rv`. A binary marker at the end still cancels
+the edit. Keep the special final `$xx$` form and check both modes with
+`stdlib.git_build`, `stdlib.git`, `python3 tests/sdk/git_layout.py` and
+`python3 tests/library/git_http.py`.
+
 `core/git/git_lines.rv` handles the bundled client's patch and mail
 line boundaries, whitespace, literals, numeric tokens and message cleanup.
 `stdlib/git_driver/lines.rv` keeps the original `remain` pointer fixed
