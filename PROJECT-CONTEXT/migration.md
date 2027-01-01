@@ -2125,6 +2125,13 @@ The independent `bootstrap/json.rs` seed is also the reference for
 in `make check-bootstrap-fixtures`.
 Run `python3 tools/contracts.py compiler.driver_json --stage 2`.
 
+- `compiler/test_reports.rv` groups statement probes by line and branches
+  by starting token and arm. Register each file at the process-wide probe
+  offset. Validate the entire hit map before collecting a case. Only
+  aggregate counters cross workspace boundaries. `bootstrap/test_coverage.rs`
+  keeps path handling and the independent seed counters. Verify all stages
+  with `python3 tests/stages/test_coverage.py` and `compiler.test_reports`.
+
 - `compiler/source_sites.rv` resolves runtime, assertion and explicit error sites
   in one byte scan per table. Write scalar columns back in parser registration
   order. `bootstrap/source_sites.rs` lends source and token buffers and supplies

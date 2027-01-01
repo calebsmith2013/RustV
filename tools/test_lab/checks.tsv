@@ -680,6 +680,7 @@ Limits	compiler.test_cases	test_case_publication	compiler.case_sequence compiler
 Limits	compiler.test_reports	test_report_limits	compiler.report_minimum compiler.report_below compiler.report_intervals compiler.report_arm_label	Check percentages at full integer width, merge ordered line runs and label branch outcomes
 Integrity	compiler.test_reports	test_report_file	compiler.report_coverage_file	Emit per-file hits, trial outcomes, examples, missed decisions and LCOV source records
 Integrity	compiler.test_reports	test_report_probes	compiler.report_bitmap compiler.report_probe	Validate the entire hit map and count one test per source line or branch even with multiple probes
+Integrity	compiler.test_reports	test_report_counters	compiler.report_source compiler.report_register compiler.report_locations compiler.report_collect compiler.report_counts	Group repeated line and branch probes across cases while preserving source and arm order
 Integrity	compiler.test_reports	test_report_trace	compiler.report_case_hits	Separate trial hits from example execution in per-test source ranges
 Integrity	compiler.test_reports	test_report_totals	compiler.report_coverage_totals	Print and save complete coverage before enforcing branch and line thresholds in order
 Limits	compiler.test_clock	test_clock_options	compiler.clock_options	Check repeat limits and require exactly one recording or replay file for traced tests
