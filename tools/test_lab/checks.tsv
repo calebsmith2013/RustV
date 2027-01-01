@@ -2483,6 +2483,8 @@ Limits	compiler.portable_cache	test_cache_name_limits	compiler.sdk_cache_variabl
 Integrity	compiler.portable_export	test_export_selection	compiler.sdk_export_targets	Stop at the first uninstalled target and propagate a detached manifest error
 Input	compiler.portable_export	test_export_entries_and_notices	compiler.sdk_export_entry compiler.sdk_export_standard compiler.sdk_export_notices	Check the allowed files, library suffixes and complete ordered notice list
 Integrity	compiler.portable_export	test_export_manifest_bytes	compiler.sdk_export_manifest	Preserve an existing detached manifest byte for byte through repeated exports
+Integrity	compiler.portable_export	test_export_tree	compiler.sdk_export_directory compiler.sdk_export_tree	Filter the pack root once, preserve nested filenames and reject unsupported entries
+Limits	compiler.portable_export	test_export_tree_limits	compiler.sdk_export_tree	Finish each directory before descending and stop on the first read or metadata failure
 Limits	compiler.portable_export	test_export_target_limits	compiler.sdk_export_targets	Skip unused lookups, read a single pack once and reject the last unavailable request
 Limits	compiler.portable_export	test_export_entry_limits	compiler.sdk_export_entry compiler.sdk_export_standard compiler.sdk_export_notices	Reject each shortened library name and verify that changing one notice leaves the next list intact
 Input	compiler.sdk_update	test_update_versions	compiler.update_version compiler.update_newer	Compare canonical version parts numerically and order a development build before the same release

@@ -30,6 +30,49 @@ pub(super) fn libraries(root: &Path, target: &str) -> Result<PathBuf> {
     ))
 }
 
+// Keep OS paths opaque to the scanner. It only needs the display name
+// of a rejected entry or the filename of a top-level pack candidate.
+#[cfg(rv_scanner)]
+fn copy_tree(source: &Path, dest: &Path, selected: bool) -> io::Result<()> {
+    use crate::scanner::{rv_sdk_export_tree, rv_SdkExportKind as Kind};
+    use std::sync::Arc;
+    let root = Arc::new((source.to_owned(), dest.to_owned()));
+    let mut entries: Option<fs::ReadDir> = None;
+    let message = |e: io::Error| e.to_string();
+    rv_sdk_export_tree(
+        root, selected,
+        |item| {
+            let kind = item.0.symlink_metadata().map_err(message)?.file_type();
+            Ok(if kind.is_file() { Kind::v_File }
+                else if kind.is_dir() { Kind::v_Directory }
+                else { Kind::v_Other(item.0.display().to_string()) })
+        },
+        |item, folder| {
+            if folder { fs::create_dir_all(&item.1).map_err(message) }
+            else { fs::copy(&item.0, &item.1).map(|_| ()).map_err(message) }
+        },
+        |parent, filtered| {
+            if entries.is_none() {
+                entries = Some(fs::read_dir(&parent.0).map_err(message)?);
+            }
+            let Some(entry) = entries.as_mut().and_then(Iterator::next) else {
+                entries = None;
+                return Ok(None);
+            };
+            let file = entry.map_err(message)?;
+            let leaf = file.file_name();
+            let name = if filtered { leaf.to_string_lossy().into_owned() } else { String::new() };
+            Ok(Some((Arc::new((file.path(), parent.1.join(leaf))), name)))
+        },
+    ).map_err(io::Error::other)
+}
+
+#[cfg(rv_scanner)]
+fn copy(source: &Path, dest: &Path) -> io::Result<()> {
+    copy_tree(source, dest, false)
+}
+
+#[cfg(not(rv_scanner))]
 fn copy(source: &Path, dest: &Path) -> io::Result<()> {
     let kind = source.symlink_metadata()?.file_type();
     if kind.is_file() {
@@ -65,13 +108,13 @@ fn copy_pack(pack: &Pack, rust: &Path, out: &Path) -> Result<()> {
     // manual, user examples and toolchain. Only copy pack inputs.
     let install = || -> io::Result<()> {
         fs::create_dir(&dest)?;
+        #[cfg(rv_scanner)]
+        copy_tree(&pack.lib, &dest, true)?;
+        #[cfg(not(rv_scanner))]
         for entry in fs::read_dir(&pack.lib)? {
             let file = entry?;
             let name = file.file_name();
             let s = name.to_string_lossy();
-            #[cfg(rv_scanner)]
-            let selected = crate::scanner::rv_sdk_export_entry(s.into_owned());
-            #[cfg(not(rv_scanner))]
             let selected = matches!(s.as_ref(), "VERSION" | "stdlib-deps" | "packages" | "runtime")
                 || (s.starts_with("librustv_") && (s.ends_with(".rlib") || s.ends_with(".rmeta")));
             if selected {

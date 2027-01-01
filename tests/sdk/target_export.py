@@ -18,6 +18,14 @@ def project_fields(driver, pack, target, env):
     assert output == b"\0--sysroot\0" + str(pack / "target-std").encode("utf-8") + b"\0", output
 
 
+def limit_files():
+    """Exercise a deeper export than the POSIX child can keep open."""
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft == resource.RLIM_INFINITY or soft > 32:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (32, hard))
+
+
 def exercise(sdk, work):
     tools = sdk / "toolchain/rust"
     installed = sdk / "targets"
@@ -33,9 +41,9 @@ def exercise(sdk, work):
         env["SDKROOT"] = subprocess.check_output(
             ["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
 
-    def run(driver, *args, failure=None):
+    def run(driver, *args, failure=None, preexec_fn=None):
         result = subprocess.run([driver, *args], env=env, cwd=work, timeout=180,
-                                text=True, capture_output=True)
+                                text=True, capture_output=True, preexec_fn=preexec_fn)
         if failure:
             assert result.returncode and failure in result.stderr, result.stderr
         else:
@@ -140,7 +148,35 @@ def exercise(sdk, work):
         file = local / "sdk.version"
         detached = b"\r\n".join(file.read_bytes().splitlines())
         file.write_bytes(detached)
-        run(driver, *export)
+        # The top-level filter must leave all nested dependency names
+        # intact. Reject a symlink before publishing a partial export.
+        nested = Path("stdlib-deps") / "test export" / "examples"
+        (local / nested).mkdir(parents=True)
+        (local / nested / "toolchain").write_bytes(b"nested\0data")
+        if sys.platform.startswith("linux"):
+            opaque = nested / "raw-\udcff"
+            (local / opaque).write_bytes(b"opaque")
+        if sys.platform != "win32":
+            link = local / nested / "link"
+            link.symlink_to("toolchain")
+            run(driver, *export, failure="expected a regular SDK file:")
+            assert not output.exists()
+            assert not list(work.glob(".rustv-*"))
+            link.unlink()
+        deep = sys.platform != "win32" and stage == "rustv1"
+        if deep:
+            leaf = nested / Path(*(["d"] * 64)) / "item"
+            (local / leaf).parent.mkdir(parents=True)
+            (local / leaf).write_bytes(b"ok")
+            run(driver, *export, preexec_fn=limit_files)
+            assert (pack / leaf).read_bytes() == b"ok"
+        else:
+            run(driver, *export)
+        assert (pack / nested / "toolchain").read_bytes() == b"nested\0data"
+        if sys.platform.startswith("linux"):
+            assert (pack / opaque).read_bytes() == b"opaque"
+        shutil.rmtree(local / nested.parent)
+        shutil.rmtree(pack / nested.parent)
         assert run(driver, "targets", "--sdk-root", output).stdout.splitlines() == [target]
         assert (pack / "sdk.version").read_bytes() == detached
         assert (pack / "sdk.version").read_text(encoding="utf-8").splitlines().count("target-std") == 1

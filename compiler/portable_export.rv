@@ -54,3 +54,40 @@ fn sdk_export_notices() -> list<text> {
      "LICENSE.color.txt","LICENSE.math.txt","LICENSE.syntax.txt",
      "LICENSE.unicode.txt","LICENSE.roots.txt","LICENSE.zones.txt","runtime-notices","licenses"]
 }
+
+eq enum SdkExportKind { File, Directory, Other(text) }
+
+fn sdk_export_directory(SdkExportKind kind) -> result<bool> {
+    match kind {
+        SdkExportKind::Directory { ok(true) }
+        SdkExportKind::File { ok(false) }
+        SdkExportKind::Other(name) { err("expected a regular SDK file: "+name) }
+    }
+}
+
+// Paths stay with the host, including filenames that are not UTF-8.
+// A selected root is the already-created pack destination. Only its
+// immediate children use the export list. Finish the current directory
+// before opening another one, even for very deep dependency trees.
+fn sdk_export_tree<T>(T root, mut bool selected,
+                      fn(T) -> result<SdkExportKind> inspect,
+                      mut fn(T,bool) -> result<unit> install,
+                      mut fn(T,bool) -> result<option<(T,text)>> next) -> result<unit> {
+    if !selected {
+        let folder = sdk_export_directory(inspect(root)?)?;
+        install(root,folder)?;
+        if !folder { return ok(()); }
+    }
+    let mut pending = [root];
+    while let some(parent) = list_pop(pending) {
+        loop {
+            let some((child,name)) = next(parent,selected)? else { break; };
+            if selected && !sdk_export_entry(name) { continue; }
+            let folder = sdk_export_directory(inspect(child)?)?;
+            install(child,folder)?;
+            if folder { push(pending,child); }
+        }
+        selected=false;
+    }
+    ok(())
+}

@@ -350,6 +350,10 @@ still expected the target's Rust standard library in the host installation.
 The development command [`targets --export`](../docs/portable-sdk.md#export-prebuilt-targets)
 copies installed prebuilt packs and their target libraries into a new
 directory. `compiler/portable_export.rv` selects target inputs and notices.
+It filters only the pack root and queues each nested directory. The host keeps just one
+directory stream open and carries native source and destination paths
+through `sdk_export_tree`. Never reconstruct a filename from the display
+text. Both stages reject symlinks. Test traversal and error order with `python3 tools/contracts.py compiler.portable_export --stage 2`.
 `bootstrap/target_export.rs` copies the standard library under
 `target-std/lib/rustlib/<target>/lib` and stages the export for publication.
 Add `target-std` only on first export. Preserve detached manifests byte for

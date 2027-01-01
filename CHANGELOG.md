@@ -10,7 +10,7 @@
 
 ### Added
 
-- The [portable driver](compiler/portable_runtime.rv) now uses RustV to select a native project's target runtime and encode its linker arguments. Detached targets retain their own standard library, and caller-supplied Cargo linker overrides still take precedence.
+- The [portable driver](compiler/portable_runtime.rv) now uses RustV to select a native project's target runtime and encode its linker arguments. Detached targets retain their own standard library, and caller-supplied Cargo linker overrides still take precedence. The self-hosted `targets --export` now opens one directory at a time, so deep pack trees can be copied under a low file descriptor limit.
 - [`bytes.zeroed`](docs/api/bytes.md#byteszeroed) creates a zero-filled buffer. [`bytes.utf8_prefix`](docs/api/bytes.md#bytesutf8_prefix) locates the start of the first invalid or incomplete UTF-8 sequence. WAV, archive and CSV processing now use these shared RustV operations.
 - Preview five built-in [RustV Studio color themes](docs/studio.md#adjust-your-workspace) in **Settings → Workspace**. Graphite keeps the original look. Midnight, Grove, Daylight and Paper recolor the workspace, editor and open terminals. Choose **Apply** to save your choice on this computer.
 - [Rank variable-size groups of alternatives](docs/api/neural.md#rank-groups-of-alternatives) with a single output per candidate. `std neural` now provides group probabilities, mean cross entropy, derivatives and an Adam step without padding.

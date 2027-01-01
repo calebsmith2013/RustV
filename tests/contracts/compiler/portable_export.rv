@@ -111,3 +111,69 @@ fn test_export_entry_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_export_tree() -> result<unit> {
+    trials(|n| {
+        let mut entries = [(1,"packages"),(2,"examples"),(3,"VERSION")];
+        let mut visited = list<(int,bool)>();
+        let mut nested = false;
+        sdk_export_tree(0,true,|i| {
+            if i==1 { return ok(SdkExportKind::Directory); }
+            if i==3 || i==4 { return ok(SdkExportKind::File); }
+            err("unexpected entry")
+        },|i,dir| {
+            push(visited,(i,dir));
+            ok(())
+        },|parent,selected| {
+            if parent==0 {
+                test.expect(selected,"root filter");
+                return ok(list_pop(entries));
+            }
+            test.equal(parent,1);
+            test.expect(!selected,"nested filter");
+            if nested { return ok(none::<(int,text)>()); }
+            nested=true;
+            ok(some((4,"examples")))
+        })?;
+        test.equal(visited,[(3,false),(1,true),(4,false)]);
+        let leaf = |i| ok(SdkExportKind::File);
+        let never = |i,selected| err("unexpected directory scan");
+        test.equal(sdk_export_tree(n,false,leaf,|i,dir| {
+            test.equal((i,dir),(n,false));
+            ok(())
+        },never),ok(()));
+        test.equal(sdk_export_tree(n,false,leaf,|i,dir| err("full"),never),err("full"));
+        let other = SdkExportKind::Other("link-"+int_text(n));
+        let issue = err::<unit>("expected a regular SDK file: link-"+int_text(n));
+        test.equal(sdk_export_directory(other),err("expected a regular SDK file: link-"+int_text(n)));
+        test.equal(sdk_export_tree(n,false,|i| ok(other),|i,dir| err("unexpected copy"),never),issue);
+        ok(())
+    })
+}
+
+fn test_export_tree_limits() -> result<unit> {
+    trials(|n| {
+        let depth = 128+n%389;
+        let mut count = 0;
+        let mut reading = false;
+        let folder = |i| ok(SdkExportKind::Directory);
+        sdk_export_tree(0,false,folder,|i,dir| {
+            test.equal((i,dir),(count,true));
+            count+=1;
+            ok(())
+        },|parent,selected| {
+            test.expect(!selected,"unfiltered dependency");
+            if reading || parent==depth { reading=false; return ok(none::<(int,text)>()); }
+            reading=true;
+            ok(some((parent+1,"lib")))
+        })?;
+        test.equal(count,depth+1);
+        let install = |i,dir| ok(());
+        let failure = |i,selected| err("listing stopped");
+        test.equal(sdk_export_tree(0,false,folder,install,failure),err("listing stopped"));
+        test.equal(sdk_export_tree(0,false,|i| err("unreadable"),install,failure),err("unreadable"));
+        test.equal(sdk_export_tree(0,true,|i| err("missing"),install,
+            |i,selected| ok(some((1,"runtime")))),err("missing"));
+        ok(())
+    })
+}
