@@ -2929,8 +2929,10 @@ impl<T: Writer> Writer for Buffer<T> {
     board_helpers = {"core/arduino/avr_settings.rv/" + name
                      for name in contract_coverage.definitions(frozen / "core/arduino/avr_settings.rv")}
     assert archive_helpers and len(board_helpers) == 9
-    git_helpers = {"core/git/git_build.rv/" + name
-                   for name in contract_coverage.definitions(frozen / "core/git/git_build.rv")}
+    git_targets = contracts.TARGET_SOURCES["stdlib.git_build"]
+    assert {"git_build", "git_text", "git_sort", "git_queue", "git_zstream"} <= set(git_targets)
+    git_helpers = {f"core/git/{stem}.rv/{name}" for stem in git_targets
+                   for name in contract_coverage.definitions(frozen / f"core/git/{stem}.rv")}
     assert git_helpers and git_helpers <= set(adapters["sources"]["missing"])
     lc_helpers = {f"core/system/{stem}.rv/{name}" for stem in ("aws_lc_build", "aws_lc_errors")
                   for name in contract_coverage.definitions(frozen / f"core/system/{stem}.rv")}

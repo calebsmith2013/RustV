@@ -643,7 +643,7 @@
 - Portable SDK builds collect target libraries from a separate `CARGO_BUILD_BUILD_DIR` as well as the final output directory.
 
 - [Measured SDK builds](docs/contract-tests.md#measure-bundled-sdk-packages) now select the host URL package and keep a private copy of its library, so coverage runs can use the same URL adapter as a regular SDK.
-- The [contract runner](docs/contract-tests.md) rejects unknown suite names before copying sources or scanning the full catalog. The Git export suite now reports the Git calls it tests.
+- The [contract runner](docs/contract-tests.md) rejects unknown suite names before copying sources or scanning the full catalog. The Git export suite now reports the Git calls it tests. The runner’s self-test accounts for all Git build helpers when checking partial coverage.
 - Portable SDK builds now load the temporary-file entropy test from the selected target’s generated sources, even on a clean checkout.
 - Test Lab no longer reports the [temporary file tests](tests/programs/temporary/README.md) as unassigned library functions. The package tests and the external entropy test still run from the same build targets.
 - The [executor](tests/programs/runtime/executor/) and [module test guides](tests/programs/runtime/modules/) document where to run private checks. Cargo runs the SDK module unit tests in their owning modules without trying to build them a second time as standalone programs. The portable integration test remains discoverable on macOS and Windows. SDK documentation tests resolve generated HTTP record imports within the library.

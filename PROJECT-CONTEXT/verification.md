@@ -4789,7 +4789,10 @@ helpers. A hit in `core/native/native_checksum.rv` cannot cover the wrapper.
 
 `TARGET_SOURCES` in `tools/contracts.py` identifies helpers specific to
 other targets. Include them in the helper denominator even on a partial
-run. `stdlib.adapters` tests `encoding_sync`, `source_playground` and
+run. In `tests/contract_runner.py`, count the definitions in every
+`stdlib.git_build` target source when checking the untouched helpers.
+That suite also has SDK companions, which are measured separately.
+`stdlib.adapters` tests `encoding_sync`, `source_playground` and
 `disk_playground` in isolation because they define names also used by the
 prelude. Check accepted UTF-8 and rejection separately. The embedded
 decoder uses a fixed error while the native one reports a byte position.
