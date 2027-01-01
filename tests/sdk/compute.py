@@ -33,17 +33,17 @@ def verify_trace(path, name):
         assert "libcompute.rlib" not in observed and "libsdl3_sys.rlib" not in observed
 
 
-def check(base, devices, trace, work):
-    manifest = json.loads((SDK / "compute.json").read_text())
+def check(base, devices, trace, work, sdk):
+    manifest = json.loads((sdk / "compute.json").read_text())
     providers = set(manifest["providers"])
     assert "cpu" in providers
     assert set(manifest["spirv_sha256"]) == providers - {"cpu"}
     for name, expected in manifest["archives"].items():
-        assert digest(SDK / name) == expected, name
-    assert (SDK / "stdlib-deps/libsdl3_sys.rlib").exists() == ("vulkan" in providers)
+        assert digest(sdk / name) == expected, name
+    assert (sdk / "stdlib-deps/libsdl3_sys.rlib").exists() == ("vulkan" in providers)
     assert not (base / "packages/libcompute.rlib").exists()
-    assert digest(SDK / "rustv") == digest(base / "rustv")
-    driver = SDK / "rustv"
+    assert digest(sdk / "rustv") == digest(base / "rustv")
+    driver = sdk / "rustv"
     isolated = work / "compiler only"
     isolated.mkdir()
     shutil.copy2(driver, isolated / "rustv")
@@ -113,13 +113,14 @@ def check(base, devices, trace, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, default=ROOT / "build/standalone-sdk")
+    parser.add_argument("--sdk", type=Path, default=SDK)
     parser.add_argument("--trace", action="store_true", help="check build and CPU dependencies with strace")
     parser.add_argument("devices", nargs="*", metavar="vulkan|opencl|opencl-cpu")
     args = parser.parse_args()
     if args.trace and not shutil.which("strace"):
         parser.error("--trace requires strace")
     with tempfile.TemporaryDirectory(prefix="RustV compute ") as tmp:
-        check(args.base.resolve(), args.devices, args.trace, Path(tmp))
+        check(args.base.resolve(), args.devices, args.trace, Path(tmp), args.sdk.resolve())
 
 
 if __name__ == "__main__":

@@ -246,3 +246,7 @@ compute-sdk: standalone-sdk build/rustv-import
 
 check-compute: compute-sdk
 	python3 tests/sdk/compute.py --base "$(STANDALONE)" $(COMPUTE_DEVICES)
+
+.PHONY: check-compute-coverage
+check-compute-coverage: standalone-sdk build/rustv-import
+	python3 tools/contract_compute.py --base "$(STANDALONE)" --report build/compute-coverage.json $(COMPUTE_DEVICES)

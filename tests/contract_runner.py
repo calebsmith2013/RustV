@@ -20,10 +20,31 @@ import contract_coverage
 import contract_kernels
 import contract_sites
 import contract_winhttp
+import contract_compute
 import contract_services
 import stdlib_progress
 
 report = contracts.catalog()
+compute = report["compute"]
+assert contract_compute.SOURCES <= report["file_ids"].keys()
+assert {key.rsplit("/", 1)[0] for key in compute["bodies"]} == contract_compute.SOURCES
+for devices in ([], ["opencl-cpu"], ["vulkan"], ["opencl", "vulkan"]):
+    hits = contract_compute.selected(compute, devices)
+    proof = dict(source_id=compute["source_id"], devices=devices, hits=hits)
+    assert contract_compute.validate(proof, compute) == proof
+    assert ("stdlib/compute/geometry.rv/dispatch_grid" in hits) == bool(devices)
+    assert ("stdlib/compute/vulkan.rv/Gpu.run" in hits) == ("vulkan" in devices)
+    assert ("stdlib/compute/opencl.rv/Device.run" in hits) == any(d.startswith("opencl") for d in devices)
+    assert "stdlib/compute/cpu_rows.rv/cpu_rows" in hits
+    for bad in [None, {}, dict(proof, devices=["unknown"]), dict(proof, devices=[[]]),
+                dict(proof, source_id=""), dict(proof, hits=hits[1:]), dict(proof, hits=hits + ["extra"])]:
+        try:
+            contract_compute.validate(bad, compute)
+        except ValueError:
+            continue
+        raise AssertionError("accepted invalid compute coverage")
+assert hits == compute["bodies"]
+
 services = report["service_clients"]
 assert contract_services.SOURCES <= report["file_ids"].keys()
 assert services["bodies"] and len(services["bodies"]) == len(set(services["bodies"]))
@@ -124,12 +145,12 @@ def check_platform_run(require_all, supplied=None, supplied_jvm=None):
         return dict(jvm if options.mode == "jvm" else simulation)
 
     args = Namespace(require_all=require_all, strict=True, suites=[], winhttp_report=supplied,
-                     android_http_report=supplied_jvm, service_report=None,
+                     android_http_report=supplied_jvm, service_report=None, compute_report=None,
                      json=True, cases=2, stage=2, seed=contracts.MAX_INT, replay=None, from_draw=None,
                      from_input=contracts.MAX_INT - 1, report=None, list=False, measure_stdlib=True,
                      sdk_coverage=True)
     initial = dict(suites=report["suites"][:1], missing=[], winhttp=dict(kit), android_http=dict(android),
-                   service_clients=dict(report["service_clients"]))
+                   service_clients=dict(report["service_clients"]), compute=dict(report["compute"]))
     with patch.object(contracts, "catalog", return_value=initial), \
             patch.object(contract_winhttp, "execute", side_effect=measured) as platform, \
             patch.object(contract_coverage, "measure"), patch.object(contracts, "execute", return_value=True), \
@@ -2181,7 +2202,9 @@ fn main() {
     assert data["android_http"]["client"] and not data["android_http"].get("proof")
     assert "compiler functions" in header
     assert "check separately with make check-service-clients" in header
+    assert "check separately with make check-compute-coverage" in header
     assert data["service_clients"]["bodies"] and "proof" not in data["service_clients"]
+    assert data["compute"]["bodies"] and "proof" not in data["compute"]
     assert "Separate Win64 kit" in platform and "verification pending" in platform
     assert data["winhttp"]["client"] and data["winhttp"]["support"] and not data["winhttp"].get("proof")
     assert [line.split() for line in lines] == [
@@ -2532,6 +2555,7 @@ impl<T: Writer> Writer for Buffer<T> {
 ''', encoding="utf-8")
     assert list(contract_coverage.definitions(extra)) == ["future", *methods]
     extra_copy = work / "new"
+    (first / "stdlib/compute/extra.rv").write_text("fn future() {}", encoding="utf-8")
     (first / "stdlib/service_clients/extra.rv").write_text("fn future() {}", encoding="utf-8")
     (first / "stdlib/windows/extra.rv").write_text("fn future() {}", encoding="utf-8")
     (first / "stdlib/android/extra.rv").write_text("fn future() {}", encoding="utf-8")
@@ -2539,6 +2563,9 @@ impl<T: Writer> Writer for Buffer<T> {
     assert contract_winhttp.catalog(extra_copy, android=True) == android
     assert contract_winhttp.catalog(extra_copy) == kit
     assert contract_services.catalog(extra_copy) == services
+    assert contract_compute.catalog(extra_copy) == compute
+    (extra_copy / "stdlib/compute/kernels/compute.comp").write_text("// edited", encoding="utf-8")
+    assert contract_compute.catalog(extra_copy)["source_id"] != compute["source_id"]
     (extra_copy / "tests/sdk/service_clients.py").write_text("# edited", encoding="utf-8")
     assert contract_services.catalog(extra_copy)["source_id"] != services["source_id"]
     (extra_copy / "stdlib/platform_http/README.md").write_text("different", encoding="utf-8")
@@ -2585,6 +2612,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert "stdlib/windows/extra.rv/future" in sources["unassigned"]
     assert "stdlib/android/extra.rv/future" in sources["unassigned"]
     assert "stdlib/service_clients/extra.rv/future" in sources["unassigned"]
+    assert "stdlib/compute/extra.rv/future" in sources["unassigned"]
     assert not set(services["bodies"]).intersection(sources["unassigned"])
     assert not set(jvm["hits"]).intersection(sources["unassigned"])
     assert not set(proof["hits"]).intersection(sources["unassigned"])

@@ -44,6 +44,16 @@ in sync with their geometry and precision limits.
   OpenCL products. A barrier-based version failed on partial tiles with
   PoCL. Reject a failed submission until the session is reopened.
 
+## Coverage
+
+`tools/contract_compute.py` instruments a temporary kit. The ordinary SDK
+contains no entry probes. Use `make check-compute-coverage` to measure CPU
+work, or pass `COMPUTE_DEVICES="vulkan opencl-cpu"` to exercise both
+device adapters. Include the result with `--compute-report
+build/compute-coverage.json`. Only explicitly inventoried files are
+separate from the offline suite. `tests/contract_runner.py` checks that a
+new, unregistered compute file remains visible as unassigned.
+
 ## Reproduce
 
 ```sh
