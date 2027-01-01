@@ -9038,20 +9038,20 @@ fn test_git_smart_negotiation() -> result<unit> {
         test.expect(!_receive_connected([prior],objects,|_,_| true),"missing requested id");
         put(objects,target,(1,b""));
         test.expect(_smart_targets(fetched,objects),"branch points to commit");
-        let headers=|id| { some(if id==target { 0 } else { 1 }) };
-        let some(ready)=_smart_plan(origin,local,remote,headers,|| none(),|| true)
+        let lookup_object_kind=|id| { some(if id==target { 0 } else { 1 }) };
+        let some(ready)=_smart_plan(origin,local,remote,lookup_object_kind,|| none(),|| true)
             else { return err("download preflight"); };
         test.expect(ready==fetched,"preflight changed fetch");
-        test.expect(is_none(_smart_plan(origin,local,remote,headers,|| none(),|| false)),"unwritable store");
+        test.expect(is_none(_smart_plan(origin,local,remote,lookup_object_kind,|| none(),|| false)),"unwritable store");
         test.expect(is_none(_smart_plan(origin,local,remote,|_| none(),|| none(),|| true)),"header error");
         for kind in [2,3,4,5] {
             test.expect(is_none(_smart_plan(origin,local,remote,|_| some(kind),|| none(),|| true)),"branch type");
         }
         let mut retiring=local;
         push(retiring,(b"refs/remotes/origin/old",_LiveRef::Direct(prior)));
-        test.expect(is_none(_smart_plan(origin,retiring,remote,headers,|| none(),|| true)),"packed unavailable");
-        test.expect(is_none(_smart_plan(origin,retiring,remote,headers,|| some(b"bad"),|| true)),"packed invalid");
-        test.expect(is_some(_smart_plan(origin,retiring,remote,headers,|| some(b""),|| true)),"prune preflight");
+        test.expect(is_none(_smart_plan(origin,retiring,remote,lookup_object_kind,|| none(),|| true)),"packed unavailable");
+        test.expect(is_none(_smart_plan(origin,retiring,remote,lookup_object_kind,|| some(b"bad"),|| true)),"packed invalid");
+        test.expect(is_some(_smart_plan(origin,retiring,remote,lookup_object_kind,|| some(b""),|| true)),"prune preflight");
         test.expect(is_some(_smart_plan(origin,local,remote,|_| some(1),|| none(),|| false)),"no download");
 
         let file=_PackOutput("pack",pack,b"index");
@@ -10411,6 +10411,77 @@ fn test_git_reference_recovery() -> result<unit> {
         fs.replace_text(file,"ref: refs/heads/main\n")?;
         test.equal(git.snapshot_text(root,some(name),"z",6),some("hello\n"));
         test.equal(git.snapshot_text(root,some(name),"z",5),none::<text>());
+        ok(())
+    })
+}
+
+fn test_git_clone_order() -> result<unit> {
+    trials(|n| {
+        let oid=hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let id=encoding.hex(oid);
+        let directory="refs/heads/topic"+int_text(n);
+        let branch=directory+"/branch";
+        let mut paths=map<text,bytes>();
+        put(paths,branch,oid);
+        put(paths,directory+"/another",oid);
+        put(paths,directory+"-extra",oid);
+        put(paths,"logs/HEAD",b"log");
+        put(paths,"logs/"+branch,b"log");
+        let refs=_CloneRefs("main",some(oid),paths);
+        test.equal(_clone_parents(refs),ok(["logs","logs/"+directory,directory]));
+        let file=_InstallFile(b"file",oid,0o100644,b"body");
+        let tree=_InstallPlan(2,true,map<bytes,bytes>(),[file]);
+        let stat=[1,2,3,4,5,6,7,n,4];
+        let expected=_install_index(tree,|_,_,_|ok(stat),|_|id)?;
+        let mut entries=list<text>();
+        let mut index=b"";
+        _clone_install("/source",refs,some(tree),|key,item| {
+            push(entries,key);
+            if key=="index" {
+                let _CloneEntry::File(data,run)=item else { return err("index type"); };
+                test.expect(!run,"executable index");
+                index=data;
+            }
+            ok(())
+        },||ok(()),|_|ok(()),|key,mode,data| {
+            test.equal((key,mode,data),(b"file",0o100644,b"body"));
+            ok(stat)
+        },|_|id)?;
+        test.equal(index,expected);
+        let start=list_len(entries)-6;
+        test.equal(entries[start..],["logs/HEAD","logs/"+branch,directory+"-extra",directory+"/another",branch,"index"]);
+        let noop=|_,_|ok(());
+        let absent=|_,_,_|err::<list<int>>("unexpected checkout");
+        let store=||ok(());
+        let parents=|_|ok(());
+        let digest=|data|id;
+        test.equal(_clone_install("/s",refs,none(),noop,store,parents,absent,digest),
+                   err::<unit>("incomplete Git clone checkout"));
+        let empty=_CloneRefs("main",none(),map<text,bytes>());
+        test.equal(_clone_install("/s",empty,none(),noop,store,parents,absent,digest),ok(()));
+        let mut attempted=false;
+        test.equal(_clone_install("/s",refs,some(tree),|key,_| {
+            if key=="index" { attempted=true; }
+            ok(())
+        },store,parents,absent,digest),err::<unit>("unexpected checkout"));
+        test.expect(!attempted,"index written after failed checkout");
+        test.equal(_clone_install("/s",refs,some(tree),noop,||err("store"),|_|err("directory"),absent,digest),
+                   err::<unit>("store"));
+        test.equal(_clone_install("/s",refs,some(tree),noop,store,|_|err("directory"),absent,digest),
+                   err::<unit>("directory"));
+        test.equal(_clone_install("/s",refs,some(tree),|key,_| {
+            if key==branch { return err("reference"); }
+            ok(())
+        },store,parents,absent,digest),err::<unit>("reference"));
+        put(paths,directory,oid);
+        let clash=_CloneRefs("main",some(oid),paths);
+        test.equal(_clone_install("/s",clash,some(tree),|_,_|err("layout"),store,parents,absent,digest),
+                   err::<unit>("conflicting Git clone references"));
+        for key in ["HEAD","config","logs/../index","refs/heads/../a","refs/tags/x.lock"] {
+            let mut invalid=map<text,bytes>();
+            put(invalid,key,oid);
+            test.expect(is_err(_clone_parents(_CloneRefs("main",none(),invalid))),"invalid metadata path");
+        }
         ok(())
     })
 }

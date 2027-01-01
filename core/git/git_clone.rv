@@ -379,3 +379,54 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
     }
     some(_InstallPlan(2,policy.symlinks,map<bytes,bytes>(),added))
 }
+
+// Reject a ref that would also have to be a directory. A sibling
+// such as "topic-extra" can sort between "topic" and "topic/branch".
+// Check the full sorted set before creating even the repository layout.
+fn _clone_parents(_CloneRefs refs) -> result<list<text>> {
+    let names=map_keys(refs.files);
+    let paths=[for key in names { encoding.bytes(key) }];
+    let mut folders=set<text>();
+    for i in 0..list_len(names) {
+        let key=names[i];
+        let name=option_unwrap_or(utf8.strip_prefix(key,"logs/"),key);
+        if name=="HEAD" {
+            if key=="HEAD" && refs.branch!="" { return err("duplicate Git clone HEAD"); }
+        } else if !utf8.starts_with(name,"refs/") || !_ref_name(name) {
+            return err("invalid Git clone reference");
+        }
+        if _install_prefix(buf.concat(paths[i],b"/"),paths) {
+            return err("conflicting Git clone references");
+        }
+        if let some(end)=buf.rfind(paths[i],b"/") {
+            let parent=key[..end];
+            if parent!="refs/heads" && parent!="refs/tags" && parent!="refs" {
+                set_insert(folders,parent);
+            }
+        }
+    }
+    ok(set_values(folders))
+}
+
+// Start with a private empty directory. Only publish a checksummed
+// index after the object store, tracking refs, logs and working files.
+// An unborn checkout has no index, even when other branches exist.
+fn _clone_install(text url, _CloneRefs refs, option<_InstallPlan> plan,
+                  mut fn(text,_CloneEntry) -> result<unit> create, mut fn() -> result<unit> store,
+                  mut fn(text) -> result<unit> parents,
+                  mut fn(bytes,int,bytes) -> result<list<int>> write, fn(bytes) -> text digest) -> result<unit> {
+    if is_some(refs.tip)!=is_some(plan) { return err("incomplete Git clone checkout"); }
+    let folders=_clone_parents(refs)?;
+    _clone_layout(url,refs.branch,create)?;
+    store()?;
+    for path in folders { parents(path)?; }
+    for key in map_keys(refs.files) {
+        let some(data)=map_get(refs.files,key) else { return err("missing Git clone reference"); };
+        create(key,_CloneEntry::File(data,false))?;
+    }
+    if let some(checkout)=plan {
+        let index=_install_index(checkout,write,digest)?;
+        create("index",_CloneEntry::File(index,false))?;
+    }
+    ok(())
+}

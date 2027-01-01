@@ -647,31 +647,25 @@ impl CloneTree {
             std::fs::remove_dir(root).map_err(|e| e.to_string())?;
             return ok(false);
         }
-        let dest = root.join(".git");
-        rustv::rv__clone_layout(url.to_owned(), self.refs.p_branch.clone(),
-            |key, entry| clone_entry(&dest, key, entry))?;
-        self.install(root, &dest)?;
+        self.install(url.to_owned(), root)?;
         ok(true)
     }
 
-    // A published clone has its object store, all tracking refs, logs,
-    // and, when a tip exists, a complete tree and checksummed index.
-    fn install(self, &Path root, &Path dest) -> result<(), text> {
-        match self.source {
-            CloneSource::Empty => (),
-            CloneSource::Pack(pack) => write_clone_pack(&dest.join("objects/pack"), pack)?,
-            CloneSource::Local(objects, user, groups) => clone_objects(&objects, &dest.join("objects"), user, groups)?,
-        }
-        for (key, data) in self.refs.p_files.entries() {
-            let path = dest.join(key);
-            std::fs::create_dir_all(path.parent().ok_or("missing Git reference directory")?)
-                .map_err(|e| e.to_string())?;
-            clone_entry(dest, key.clone(), rustv::rv__CloneEntry::v_File(data.clone(), false))?;
-        }
-        let some(plan) = self.plan else { return ok(()); };
-        let index = rustv::rv__install_index(plan, |key, mode, data| clone_file(root, key, mode, data),
-            |data| object_digest(&data, data.len() as int))?;
-        clone_entry(dest, "index".into(), rustv::rv__CloneEntry::v_File(index, false))
+    // RustV schedules each operation against this private staging root.
+    // Only one callback can consume the prepared pack or local inventory.
+    fn install(self, text url, &Path root) -> result<(), text> {
+        let dest = root.join(".git");
+        let mut source = some(self.source);
+        rustv::rv__clone_install(url, self.refs, self.plan,
+            |key, entry| clone_entry(&dest, key, entry),
+            || match source.take().ok_or("Git object store already installed")? {
+                CloneSource::Empty => ok(()),
+                CloneSource::Pack(pack) => write_clone_pack(&dest.join("objects/pack"), pack),
+                CloneSource::Local(objects, user, groups) => clone_objects(&objects, &dest.join("objects"), user, groups),
+            },
+            |dir| std::fs::create_dir_all(dest.join(dir)).map_err(|e| e.to_string()),
+            |key, mode, data| clone_file(root, key, mode, data),
+            |data| object_digest(&data, data.len() as int))
     }
 }
 
@@ -911,13 +905,11 @@ fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
         ok(false) => return none(),
         err(e) => return some(err(Error::new(e.to_string()))),
     }
-    let dest = destination.join(".git");
-    let branch = populated.as_ref().map(|source| source.refs.p_branch.clone()).unwrap_or(initial);
-    let setup = rustv::rv__clone_layout(url, branch, |key, entry| clone_entry(&dest, key, entry));
-    some(setup.and_then(|_| {
-        if let some(source) = populated { source.install(destination, &dest)?; }
-        repo.check_identity()
-    }).map_err(Error::new))
+    let tree = populated.unwrap_or_else(|| CloneTree {
+        source: CloneSource::Empty, plan: none(),
+        refs: rustv::rv__CloneRefs(initial, none(), rustv::RvMap::new()),
+    });
+    some(tree.install(url, destination).and_then(|_| repo.check_identity()).map_err(Error::new))
 }
 
 // Populate the caller's already isolated staging directory. A clone owns
