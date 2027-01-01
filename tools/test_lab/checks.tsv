@@ -2460,6 +2460,8 @@ Limits	stdlib.math_bytes	test_math_byte_limits	math.abs_diff math.checked_div_eu
 Integrity	compiler.entrypoints	test_compiler_sdk_archives	compiler.shared_sdk compiler.native_archives	Check all archive selections and dependency paths and count the shared SDK probes for each target combination.
 Integrity	compiler.entrypoints	test_compiler_backend_flags	compiler.backend_flags	Compare emitted flag order and exact SDK reads for native, portable, external and optimized builds.
 Limits	compiler.entrypoints	test_compiler_backend_limits	compiler.backend_flags compiler.shared_sdk compiler.native_archives	Check zero through maximum CPU counts, cap the thread flag at eight and reject partial or duplicate feature matches.
+Integrity	compiler.entrypoints	test_compiler_host_sources	compiler.native_host_sources	Preserve source handles and reject invalid entries and output aliases before translation
+Input	compiler.entrypoints	test_compiler_host_import	compiler.native_host_import	Plan single file and directory imports and report failures without changing OS path spellings
 Limits	compiler.entrypoints	test_compiler_standalone_host	compiler.standalone_host	Require an output and exactly five arguments for standalone builds or six with tests while preserving the paired Lantern form
 Integrity	compiler.dispatch	test_compiler_target_labels	compiler.capability_targets compiler.capability_description compiler.capability_labels compiler.capability_row	Compare the five ordered target labels and the text and JSON form of installed and missing capabilities.
 Input	compiler.dispatch	test_compiler_target_hints	compiler.target_problem compiler.capability_row	Check installation hints, bundled SDK path guidance and WebAssembly module suggestions.

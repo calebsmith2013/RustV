@@ -14,6 +14,10 @@ fn verify_host(path compiler) -> result<unit> {
     let entry = fs.join(root,"main.rv");
     let sibling = fs.join(root,"limits.rv");
     let binary = fs.join(folder.path,"Count entries.exe");
+    let empty = process.capture_command(compiler,
+        ["build","--native-host",fs.display(root),"-o",fs.display(binary)])?;
+    test.expect(!empty.success && text_contains(empty.stderr,"directory containing main.rv"),"missing root");
+    test.expect(!fs.entry_exists(binary)?,"missing root wrote a binary");
     let header = "use rust native;\n";
     let main = header+"fn main() { println!(\"{}\", 40 + 2); }\n";
     test.expect(fs.create_text(entry,main)?,"single source");
@@ -53,6 +57,14 @@ fn verify_host(path compiler) -> result<unit> {
     test.equal(fs.read_text_bounded(sibling,4096)?,limit);
     let invalid = process.capture_command(compiler,["build","--native-host",fs.display(sibling),"-o",out])?;
     test.expect(!invalid.success && text_contains(invalid.stderr,"use rust native;"),"explicit native profile");
+    // Extension checks precede the native header diagnostic.
+    let note = fs.join(root,"note.txt");
+    test.expect(fs.create_text(note,"ordinary text")?,"non-module input");
+    let other = process.capture_command(compiler,["build","--native-host",fs.display(note),"-o",out])?;
+    test.expect(!other.success && text_contains(other.stderr,"expected a native RustV file"),"wrong extension");
+    let hidden = process.capture_command(compiler,["build","--native-host",project,"-o",fs.display(note)])?;
+    test.expect(!hidden.success,"protect non-module files too");
+    test.equal(fs.read_text_bounded(note,64)?,"ordinary text");
     let broken = fs.join(root,"unfinished.rv");
     test.expect(fs.create_text(broken,header+"fn unfinished(")?,"incomplete declaration");
     let rejected = process.capture_command(compiler,["project","verify",project])?;

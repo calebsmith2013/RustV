@@ -142,6 +142,46 @@ fn standalone_host(text mode, int count, bool tests, bool output) -> result<opti
     err("expected "+mode+" FILE.rv|DIRECTORY [--test] -o OUTPUT")
 }
 
+// Keep paths in the operating system's representation. Enumerate a
+// directory before checking its root and protect every input, including
+// non-module files, before creating a temporary output directory.
+fn native_host_sources<P>(P source, bool directory, text root,
+                          fn(P) -> result<list<P>> collect, fn(P,text) -> P join,
+                          fn(P) -> bool valid, fn(P) -> result<text> header,
+                          fn(P) -> text display, mut fn(P) -> result<unit> protect)
+        -> result<list<P>> {
+    let inputs = if directory { collect(source)? } else { [source] };
+    let entry = if directory { join(source,root) } else { source };
+    if !valid(entry) {
+        return err("expected a native RustV file or a directory containing "+root);
+    }
+    if header(entry)?!="use rust native;" {
+        return err(display(entry)+": a native RustV host must start with use rust native;");
+    }
+    for file in inputs { protect(file)?; }
+    ok(inputs)
+}
+
+// A project emits a tree of modules. A single source writes its
+// translation to stdout and the host saves it at the selected entry.
+fn native_host_import<P>(P source, bool directory, text root, P work,
+                         fn(P,text) -> P join, fn(P) -> P translated,
+                         fn(text) -> P arg, fn(P) -> text display,
+                         mut fn(list<P>) -> result<bool> emit,
+                         mut fn(list<P>,P) -> result<unit> lower) -> result<P> {
+    let project = arg("--project");
+    if directory {
+        let modules = join(work,"modules");
+        if !emit([project,arg("emit"),source,arg("-o"),modules,arg("--modules-only")])? {
+            return err("could not lower native modules in "+display(source));
+        }
+        return ok(translated(join(modules,root)));
+    }
+    let target = translated(join(work,root));
+    lower([project,arg("lower"),source],target)?;
+    ok(target)
+}
+
 // Preserve the SDK's extern order. The HTTP component replaces the portable
 // modules archive under the same import name and supplies a dependency path.
 fn native_archives(bool modules, bool audio, bool parquet, bool lantern,

@@ -24,6 +24,57 @@ fn collect(dir: &Path, inputs: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn lower(source: &Path, root: &str, output: &Path) -> Result<Host> {
+    use super::scanner::{rv_native_host_import, rv_native_host_sources, RvList};
+    let directory = source.is_dir();
+    let join = |base: PathBuf, leaf: String| base.join(leaf);
+    let display = |path: PathBuf| path.display().to_string();
+    let inputs = rv_native_host_sources(
+        source.to_owned(), directory, root.into(),
+        |dir| {
+            let mut files = Vec::new();
+            collect(&dir, &mut files)?;
+            Ok(RvList::new(files))
+        },
+        join,
+        |entry| entry.extension().is_some_and(|ext| ext == "rv") && entry.is_file(),
+        |entry| fs::read_to_string(&entry)
+            .map(|text| text.lines().next().unwrap_or("").to_owned())
+            .map_err(|e| format!("{}: {e}", entry.display())),
+        display, |file| check_output(&file, output),
+    )?;
+    #[cfg(not(portable_sdk))]
+    drop(inputs);
+    let work = Work::new(&env::temp_dir())?;
+    let driver = driver_path()?;
+    let importer = driver.with_file_name(format!("rustv-import{}", env::consts::EXE_SUFFIX));
+    let command = |args: RvList<PathBuf>| {
+        let mut run = Command::new(&importer);
+        run.env("RUSTV_PROJECT_COMPILER", &driver).args(args.as_slice());
+        run
+    };
+    let failed = |e| format!("cannot run {}: {e}", importer.display());
+    let entry = rv_native_host_import(
+        source.to_owned(), directory, root.into(), work.0.clone(), join,
+        |file| file.with_extension("rs"), PathBuf::from, display,
+        |args| Ok(command(args).status().map_err(failed)?.success()),
+        |args, path| {
+            let result = command(args).output().map_err(failed)?;
+            if !result.status.success() {
+                return Err(String::from_utf8_lossy(&result.stderr).into_owned());
+            }
+            fs::write(path, result.stdout).map_err(|e| e.to_string())
+        },
+    )?;
+    Ok(Host {
+        _work: work, entry,
+        #[cfg(portable_sdk)]
+        inputs: inputs.into_vec(),
+    })
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn lower(source: &Path, root: &str, output: &Path) -> Result<Host> {
     let mut inputs = Vec::new();
     let entry = if source.is_dir() {

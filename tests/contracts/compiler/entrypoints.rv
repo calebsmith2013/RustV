@@ -491,3 +491,85 @@ fn test_compiler_standalone_host() -> result<unit> {
         ok(())
     })
 }
+
+// Use numeric file handles so a host name can never leak into text
+// conversion during collection or output alias checking.
+fn test_compiler_host_sources() -> result<unit> {
+    trials(|n| {
+        let entry = 10+n%17;
+        let files = [entry,entry+1,entry+2];
+        for directory in [false,true] {
+            let expected = if directory { files } else { [entry] };
+            for stop in 0..4 {
+                let mut seen = list<int>();
+                let result = native_host_sources(entry,directory,"main.rv",
+                    |_| ok(files),|a,_| a,|p| p==entry,|_| ok("use rust native;"),|_| "unexpected",
+                    |file| {
+                        push(seen,file);
+                        if file==entry+stop { return err("collision"); }
+                        ok(())
+                    });
+                if stop<list_len(expected) {
+                    test.equal(result,err("collision"));
+                    test.equal(seen,expected[..stop+1]);
+                } else {
+                    test.equal(result,ok(expected));
+                    test.equal(seen,expected);
+                }
+            }
+        }
+        let mut writes = 0;
+        for reason in 0..4 {
+            let result = native_host_sources("dir",true,"lib.rv",
+                |_| if reason==0 { err("scan") } else { ok(["dir/lib.rv"]) },
+                |p,s| p+"/"+s,|_| reason!=1,
+                |_| if reason==2 { err("read") } else { ok("use rust native; ") },|p| p,
+                |_| { writes+=1; ok(()) });
+            test.equal(result,err(["scan","expected a native RustV file or a directory containing lib.rv",
+                "read","dir/lib.rv: a native RustV host must start with use rust native;"][reason]));
+        }
+        test.equal(writes,0);
+        ok(())
+    })
+}
+
+// Both paths must use the same importer and propagate launch errors.
+// Check a project translation failure independently of command failure.
+fn test_compiler_host_import() -> result<unit> {
+    trials(|n| {
+        let source = "tool "+int_text(n);
+        for directory in [true,false] {
+            for mode in 0..3 {
+                let mut emission = list<text>();
+                let mut lowering = list<text>();
+                let result = native_host_import(source,directory,"main.rv","cache",
+                    |p,s| p+"/"+s,|p| p+".out",|s| s,|s| s,
+                    |argv| {
+                        emission=argv;
+                        if mode==1 { return err("cannot run"); }
+                        ok(mode==0)
+                    },
+                    |argv,file| {
+                        lowering=argv;
+                        push(lowering,file);
+                        if mode==1 { return err("cannot run"); }
+                        if mode==2 { return err("bad file"); }
+                        ok(())
+                    });
+                if directory {
+                    test.equal(emission,["--project","emit",source,"-o","cache/modules","--modules-only"]);
+                    test.equal(list_len(lowering),0);
+                } else {
+                    test.equal(lowering,["--project","lower",source,"cache/main.rv.out"]);
+                    test.equal(list_len(emission),0);
+                }
+                if mode==0 {
+                    test.equal(result,ok(if directory { "cache/modules/main.rv.out" } else { "cache/main.rv.out" }));
+                } else if mode==1 { test.equal(result,err("cannot run")); }
+                else if directory { test.equal(result,err("could not lower native modules in "+source)); }
+                else { test.equal(result,err("bad file")); }
+            }
+        }
+        ok(())
+    })
+}

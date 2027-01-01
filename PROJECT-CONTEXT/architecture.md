@@ -586,9 +586,12 @@ build/rustv0 build/rustv1 build/rustv2` to compare fixed and live samples.
 
 `standalone_host` in `compiler/entrypoints.rv` distinguishes
 `build --native-host` from native game builds and paired Lantern modules.
-`bootstrap/game_host.rs` lowers a single file or a complete directory
-through the installed importer. Keep host output checks, backend staging
-and test harness flags. A plain host imports `rustv_std` and
+`native_host_sources` in the same file validates the entry and checks the
+output against every file before staging. `native_host_import` selects
+`project lower` or `project emit --modules-only` and the translated root.
+The host in `bootstrap/game_host.rs` keeps file names as native paths,
+runs the installed importer and retains the temporary tree through linking.
+The seed keeps its own lowering path. Preserve the test harness flags. A plain host imports `rustv_std` and
 `rustv_modules`. The game entry still needs the installed engine and SDL
 binding. Run `build/rustv1 run tests/programs/interop/native_host.rv -- build/rustv0 build/rustv1 build/rustv2`
 for source collisions, a portable sibling and the native test harness.
