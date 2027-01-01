@@ -46,6 +46,12 @@ with TemporaryDirectory(prefix="RustV value transfer ") as folder:
             assert f"= (p_{name}) else" in code, (mode, name)
         for name in ("original_queue", "fallback", "repeated"):
             assert f"= (Clone::clone(&p_{name})) else" in code, (mode, name)
+        # Only a simple subscript independent of the overwritten value
+        # can accompany the move. A local try still needs the old list.
+        assert code.count("rv_append(p_indexed,") == 1, mode
+        assert code.count("rv_append(Clone::clone(&p_indexed),") == 1, mode
+        assert "rv_checked(Clone::clone(&p_indexed)," in code, mode
+        assert any("rv_last(" in row and ",p_indexed)" in row for row in code.splitlines()), mode
         assert code.count("rv_checked(p_computed,") == 2, mode
         assert "rv_suffix(Clone::clone(&p_prefix)," in code, mode
         # Independent variant fields allow a move. Repeated arguments

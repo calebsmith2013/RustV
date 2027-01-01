@@ -560,6 +560,40 @@ fn test_compiler_byte_arguments() -> result<unit> {
     })
 }
 
+fn test_compiler_indexed_arguments() -> result<unit> {
+    trials(|n| {
+        let target = "out"+int_text(n);
+        let input = "row"+int_text(draw(n,0));
+        let slot = "column"+int_text(draw(n,1));
+        let pad = [";";n%11];
+        let start = list_len(pad);
+        let call = [..pad,target,"=","ingest","("];
+        for index in [slot,int_text(n),"_i"] {
+            let part = [input,"[",index,"]"];
+            let update = [..call,target,",",..part,",","options",")",";"];
+            test.equal(rebind_argument(update,start),start+4);
+            for end in start..list_len(update) {
+                test.equal(rebind_argument(update[..end],start),0);
+            }
+            let tail = [..call,..part,",",target,")","?",";"];
+            test.equal(rebind_argument(tail,start),start+9);
+            let method = [..pad,target,"=",target,".","push","(",..part,")",";"];
+            test.equal(rebind_argument(method,start),start+2);
+            let twice = [..call,..part,",",target,",",..part,")",";"];
+            test.equal(rebind_argument(twice,start),start+9);
+        }
+        let end = [")",";"];
+        for invalid in [[target,"[",slot,"]"],[input,"[",target,"]"],[input,"[","]"],
+                        [input,"[",slot],[input,"[","f","(",")","]"],[input,"[",slot,"?","]"],
+                        [input,"[",slot,"+",target,"]"],[input,"[","0","]","[",slot,"]"],
+                        [input,"[",slot,"]","+",target],["42","[",slot,"]"],[input,"[","..",slot,"]"]] {
+            test.equal(rebind_argument([..call,target,",",..invalid,..end],start),0);
+            test.equal(rebind_argument([..call,..invalid,",",target,..end],start),0);
+        }
+        ok(())
+    })
+}
+
 fn test_compiler_calculated_arguments() -> result<unit> {
     trials(|n| {
         let pad = [";"; n%9];

@@ -503,6 +503,15 @@ pub(super) fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<u
             || (matches!(arg, "b" | "hex") && word(pos + 1).starts_with('"'))
         {
             pos += 2;
+        } else if word(pos + 1) == "[" {
+            let index = word(pos + 2);
+            if arg == target || !identifier(arg) || index == target
+                || (!identifier(index) && !index.starts_with(|c: char| c.is_ascii_digit()))
+                || word(pos + 3) != "]"
+            {
+                return None;
+            }
+            pos += 4;
         } else if word(pos + 1) == ":" {
             if arg == target || !identifier(arg) || word(pos + 2) != ":" || !identifier(word(pos + 3)) {
                 return None;

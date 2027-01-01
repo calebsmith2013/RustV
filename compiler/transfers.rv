@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // In x = append(x, item), the old x has exactly one use before it is
 // replaced. Another argument may compute a size or a comparison from
-// independent values or construct an enum variant. A second read,
-// a nested function call or another operation
-// after the call keeps the snapshot.
+// independent values, read an independent element or construct an enum variant.
+// A second read, a nested call or another operation after the call keeps
+// the snapshot.
 // Zero means no transfer. Every candidate follows the assignment operator.
 fn rebind_argument(list<text> tokens, int first) -> int {
     if first >= list_len(tokens) { return 0; }
@@ -26,6 +26,15 @@ fn rebind_argument(list<text> tokens, int first) -> int {
         if (word == "(" && type_token(tokens, pos + 1) == ")") ||
            ((word == "b" || word == "hex") && text_byte_at(type_token(tokens, pos + 1), 0) == 34) {
             pos += 2;
+        } else if type_token(tokens,pos+1)=="[" {
+            // An independent element read may accompany a transfer.
+            // Reject aliases by name on either side of the bracket.
+            let index = type_token(tokens,pos+2);
+            let head = text_byte_at(index,0);
+            if word==target || !letter(text_byte_at(word,0)) ||
+               index==target || (!letter(head) && !digit(head)) ||
+               type_token(tokens,pos+3)!="]" { return 0; }
+            pos+=4;
         } else if type_token(tokens, pos + 1) == ":" {
             // A unit variant or a variant with independent simple fields
             // cannot inspect the binding being replaced. Reject calls,

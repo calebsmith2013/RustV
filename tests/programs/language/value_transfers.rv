@@ -250,6 +250,19 @@ fn main() -> result<unit> {
     rows = repeat(rows, rows);
     rows = append(rows, list_len(rows));
     if list_len(rows) != 11 || rows[10] != 10 { return err("second read"); }
+    let sample = [3,5,7];
+    let mut indexed = [11];
+    let original_indexed = indexed;
+    for i in 0..3 { indexed = append(indexed,sample[i]); }
+    indexed = last(sample[0],indexed);
+    indexed = append(indexed,indexed[0]);
+    let flags = [true];
+    let indexed_stop: result<unit> = try result {
+        indexed = checked(indexed,flags[0])?;
+    };
+    if !is_err(indexed_stop) || original_indexed!=[11] || indexed!=[11,3,5,7,3,11] {
+        return err("indexed argument");
+    }
     let mut computed = [0];
     let original_computed = computed;
     let n = 10;
