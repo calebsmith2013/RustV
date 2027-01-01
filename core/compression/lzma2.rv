@@ -212,9 +212,14 @@ fn _lz_reset(native.Buffer work, int properties) {
     native.fill_u16(work,20,_LZ_LITERAL+(768 << bits),1024);
 }
 
-// Validate reset sequencing and both chunk lengths before decoding.
-fn _lzma2(native.View input, native.Buffer output, int dictionary, native.Buffer work) -> bool {
+// Decode complete chunks until the block is complete or the next chunk
+// needs more output. A short-buffer result follows checked chunk metadata.
+fn _lzma2_bounded(native.View input, native.Buffer output, int dictionary,
+                  native.Buffer work, int expected) -> int {
     let size = native.length(input);
+    if expected > 67108864 || native.capacity(work) < 20+2*_LZ_MODELS {
+        return 0;
+    }
     let mut at = 0;
     let mut written = 0;
     let mut reset = 0;
@@ -223,41 +228,50 @@ fn _lzma2(native.View input, native.Buffer output, int dictionary, native.Buffer
     while at < size {
         let tag = native.u8(input,at);
         at += 1;
-        if tag == 0 { return at == size && written == native.capacity(output); }
+        if tag == 0 {
+            return if at == size && written == expected { expected+1 } else { 0 };
+        }
         if tag == 1 || tag >= 224 {
-            properties = 225;
             reset = written;
-        } else if at == 1 { return false; }
-        if at+2 > size { return false; }
+            properties = 225;
+        } else if at == 1 { return 0; }
+        if at+2 > size { return 0; }
         let low = native.u8(input,at)*256+native.u8(input,at+1)+1;
         at += 2;
         if tag <= 2 {
-            if low > size-at || low > native.capacity(output)-written { return false; }
+            if low > size-at || low > expected-written { return 0; }
+            if written+low > native.capacity(output) { return written+low+1; }
             native.copy(output,written,input,at,low);
             written += low;
             at += low;
-            need_reset = true;
+            if tag == 1 { need_reset = true; }
             continue;
         }
-        if tag < 128 || at+2 > size || (need_reset && tag < 160) { return false; }
+        if tag < 128 || at+2 > size || (need_reset && tag < 160) { return 0; }
         let count = low+((tag & 31) << 16);
         let packed = native.u8(input,at)*256+native.u8(input,at+1)+1;
         at += 2;
         if tag >= 192 {
-            if at == size { return false; }
+            if at == size { return 0; }
             properties = native.u8(input,at);
             at += 1;
-            if properties%9+(properties/9)%5 > 4 { return false; }
+            if properties%9+(properties/9)%5 > 4 { return 0; }
         }
-        if properties >= 225 || packed > size-at || count > native.capacity(output)-written {
-            return false;
+        if properties >= 225 || packed > size-at {
+            return 0;
         }
+        if count > expected-written { return 0; }
+        if packed < 5 || native.u8(input,at) != 0 { return 0; }
+        let mut range_code = 0;
+        for i in 1..5 { range_code = (range_code << 8) | native.u8(input,at+i); }
+        if range_code == 0xffffffff { return 0; }
+        if written+count > native.capacity(output) { return written+count+1; }
         if tag >= 160 { _lz_reset(work,properties); }
         need_reset = false;
         if !_lz_chunk(native.slice(input,at,packed),output,written,written+count,
-                      reset,dictionary,properties,work) { return false; }
+                      reset,dictionary,properties,work) { return 0; }
         at += packed;
         written += count;
     }
-    false
+    0
 }

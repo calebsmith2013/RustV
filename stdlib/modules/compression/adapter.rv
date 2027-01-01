@@ -99,12 +99,26 @@ mod host {
         }
     }
 
-    // The framing pass verifies each index before allocating its output.
+    // Validate every block with reusable scratch before allocating the
+    // indexed output. Grow geometrically only after a decoded prefix
+    // and the next LZMA2 chunk require more space, avoiding quadratic retries.
     fn read_xz(&[u8] data, int limit) -> result<list<u8>, text> {
         let size = gzip::rustv::rv_xz_size(data, limit);
         if size == 0 { return err("invalid XZ stream or output exceeds the byte limit".into()); }
-        let mut output = buffer(size - 1)?;
         let mut work = buffer(gzip::rustv::rv_xz_workspace())?;
+        let mut capacity = 0;
+        loop {
+            let mut block = buffer(capacity)?;
+            let count = gzip::rustv::rv_xz_validate_bounded(data, &mut block, &mut work, limit);
+            if count == 0 { return err("invalid or unsupported XZ block".into()); }
+            if count == 1 { break; }
+            let needed = count - 1;
+            if needed <= capacity || needed > size - 1 {
+                return err("invalid or unsupported XZ block".into());
+            }
+            capacity = needed.max(2 * capacity).min(size - 1);
+        }
+        let mut output = buffer(size - 1)?;
         if !gzip::rustv::rv_xz_unpack(data, &mut output, &mut work) {
             return err("invalid or unsupported XZ block".into());
         }

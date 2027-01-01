@@ -587,6 +587,17 @@ fn test_xz_interchange() -> result<unit> {
         test.expect(is_err(compression.unxz(bad,6144)),"invalid framing");
     }
     test.expect(is_err(compression.unxz(unchecked,~0)),"unbounded XZ");
+    // Python liblzma generated SHA-256 and Delta+LZMA2 streams for "words".
+    // The unknown filter changes only the filter ID and recomputes its header CRC.
+    let sha256 = hex"fd377a585a00000ae1fb0ca10200210116000000742fe5a3010004776f72647300000000dba36bffa5cab0f922d087a3aeb179f9d4e745df40b323e1b1471402848c8a3e000135051283ddf2189b4b9a01000000000a595a";
+    let unknown_filter = hex"fd377a585a000000ff12d9410200220116000000da5d7125010004776f7264730000000000011505b0a7596706729e7a010000000000595a";
+    let two_filters = hex"fd377a585a0000016922de3602010301002101167920c4ee01000477f803f20f000000008c1e7d7100011905bce8eccb9042990d010000000001595a";
+    for unsupported in [sha256,unknown_filter,two_filters] {
+        test.expect(is_err(compression.unxz(unsupported,5)),"unsupported XZ capability with valid CRCs");
+    }
+    // Only the indexed size is forged; both the index and footer CRCs are valid.
+    let inflated_index = hex"fd377a585a000000ff12d9410200210116000000742fe5a3010004776f7264730000000000011580808020007e7e40b8a8000afc020000000000595a";
+    test.expect(is_err(compression.unxz(inflated_index,67108864)),"indexed size differs from decoded payload");
     ok(())
 }
 
@@ -598,6 +609,12 @@ fn test_xz_round_trip() -> result<unit> {
     test.expect(bytes.len(coded) < 512,"expected LZMA2 matches across long runs");
     test.equal(compression.unxz(coded,bytes.len(long))?,long);
     test.equal(compression.xz(long)?,coded);
+    for width in [65535,65536,65537] {
+        let data = sample_bytes(73,width);
+        let packed = compression.xz(data)?;
+        test.equal(compression.unxz(packed,width)?,data);
+        test.expect(is_err(compression.unxz(packed,width-1)),"stored boundary byte limit");
+    }
     trials(|n| {
         let data = sample_bytes(n,n%1025);
         let packed = compression.xz(data)?;
