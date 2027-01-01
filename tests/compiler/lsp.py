@@ -1447,6 +1447,11 @@ fn main() {
         assert set(changes) == {target, lib.as_uri()}, changes
         send("textDocument/didClose", dict(textDocument=dict(uri=target)))
         assert diagnostics(None, target) == []
+        # A closed test still belongs to the rename set even when the
+        # application alone is selected for checking.
+        closed = ask("textDocument/rename", dict(textDocument=dict(uri=lib.as_uri()),
+                     position=position(lib.read_text(), "score"), newName="count"))["changes"]
+        assert closed == changes, closed
         dep = folder / "dependency"
         dep.mkdir()
         (dep / "lib.rv").write_text("fn double(int n) -> int { n * 2 }")

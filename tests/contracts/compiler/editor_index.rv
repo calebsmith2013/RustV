@@ -156,3 +156,65 @@ fn test_editor_restart_scopes() -> result<unit> {
         ok(())
     })
 }
+
+// Order and deduplicate file handles just as the native path map does.
+fn editor_file_order(mut list<int> files) -> list<int> {
+    list_sort(files);
+    let mut distinct = list<int>();
+    for file in files {
+        if !list_contains(distinct,file) { push(distinct,file); }
+    }
+    distinct
+}
+
+fn test_editor_sources() -> result<unit> {
+    trials(|n| {
+        let local = 1+n%100;
+        let dependency = local+1;
+        let spec = local+2;
+        let peer = local+3;
+        let outside = local+4;
+        let inputs = EditorProject::Members([local,dependency,dependency],1,some([peer,spec]));
+        let all = [local,dependency,spec,peer];
+        for active in [local,dependency,spec,outside] {
+            for opened in [local,spec,outside] {
+                for missing in [local,peer,outside] {
+                    let mut visits = list<int>();
+                    let (project,paths,owned) = editor_sources(active,inputs,|p| p==active,
+                        |p| p==opened,editor_file_order,
+                        |p| { push(visits,p); p!=missing });
+                    if active==outside {
+                        test.equal((project,paths,owned),(false,[outside],list<int>()));
+                        test.equal(visits,[outside]);
+                    } else {
+                        test.expect(project,"active member");
+                        test.equal(visits,all);
+                        let checks = if active==spec || opened==spec { all } else { [local,dependency] };
+                        test.equal(paths,checks);
+                        test.equal(owned,if missing==outside { [local,peer,spec] } else { list<int>() });
+                    }
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_editor_incomplete_sources() -> result<unit> {
+    trials(|n| {
+        let active = n%8192;
+        let read = |input,success| editor_sources(active,input,|p| p==active,
+            |_| false,editor_file_order,|_| success);
+        test.equal(read(EditorProject::Single,true),(false,[active],[active]));
+        test.equal(read(EditorProject::Single,false),(false,[active],list<int>()));
+        test.equal(read(EditorProject::Broken,true),(false,[active],list<int>()));
+        let paths = [active,active+1];
+        test.equal(read(EditorProject::Members(paths,1,none::<list<int>>()),true),
+                   (true,paths,list<int>()));
+        test.equal(read(EditorProject::Members(paths,3,some(list<int>())),true),
+                   (true,paths,list<int>()));
+        test.equal(read(EditorProject::Members(paths,1,some(list<int>())),true),
+                   (true,paths,[active]));
+        ok(())
+    })
+}

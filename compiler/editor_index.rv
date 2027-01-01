@@ -225,3 +225,58 @@ fn editor_reusable(int at, int count, bool same_tokens, fn() -> bool later_impor
         if limit>at { return false; }
     }
 }
+
+// File identities stay opaque, including non-Unicode host paths. A
+// missing project allows edits to an independent document. A broken
+// project still permits navigation but cannot authorize a rewrite.
+enum EditorProject<P> {
+    Single, Broken, Members(list<P>,int,option<list<P>>)
+}
+
+// Tests are always searchable. Include them in compilation only while
+// editing a test. One unreadable member invalidates edit ownership for
+// the entire snapshot, even if the selected file was read successfully.
+fn editor_sources<P>(P active, EditorProject<P> workspace, fn(P) -> bool current,
+                     fn(P) -> bool opened, fn(list<P>) -> list<P> ordered,
+                     mut fn(P) -> bool refresh) -> (bool,list<P>,list<P>) {
+    let mut project = false;
+    let mut complete = true;
+    let mut selected = [active];
+    let mut paths = [active];
+    let mut owned = [active];
+    match workspace {
+        EditorProject::Single {}
+        EditorProject::Broken { complete=false; }
+        EditorProject::Members(files,local,tests) {
+            let mut requested = false;
+            let mut editable = list<P>();
+            let mut members = list<P>();
+            if local>list_len(files) || !is_some(tests) { complete=false; }
+            for i, file in files {
+                if current(file) { project=true; }
+                if i<local { push(editable,file); }
+                push(members,file);
+            }
+            if let some(extra) = tests {
+                for file in extra {
+                    let here = current(file);
+                    if here { project=true; }
+                    if !requested && (here || opened(file)) { requested=true; }
+                    push(members,file);
+                    push(editable,file);
+                }
+            }
+            if project {
+                selected=ordered(members);
+                if requested { paths=selected; }
+                else { paths=ordered(files); }
+                owned=editable;
+            } else { complete=false; }
+        }
+    }
+    for file in selected {
+        if !refresh(file) { complete=false; }
+    }
+    if !complete { owned=list<P>(); }
+    (project,paths,owned)
+}

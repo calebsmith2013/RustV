@@ -1109,6 +1109,47 @@ impl Index {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn load(
+        path: &Path,
+        open: &super::Buffers,
+        previous: &mut BTreeMap<PathBuf, Document>,
+        load: fn(String, String, Option<Document>) -> Document,
+    ) -> Self {
+        use scanner::{rv_EditorProject as Input, RvList};
+        let mut ownership = Packages::default();
+        let input = match path.parent().and_then(workspace::root).map(workspace::Project::load) {
+            None => Input::v_Single,
+            Some(Err(_)) => Input::v_Broken,
+            Some(Ok(project)) => {
+                let members = |files: Vec<PathBuf>| RvList::new(files.into_iter().map(normalize).collect());
+                let tests = project.tests().ok().map(members);
+                ownership = project.packages;
+                Input::v_Members(members(project.files), project.owned as u64, tests)
+            }
+        };
+        let mut files = BTreeMap::new();
+        let (project, paths, owned) = scanner::rv_editor_sources(
+            path.to_owned(), input, |p| p == path, |p| open.contains_key(&p),
+            |items| {
+                let unique = items.into_vec().into_iter().collect::<BTreeSet<_>>();
+                RvList::new(unique.into_iter().collect())
+            },
+            |p| {
+                let Some(doc) = Document::refresh(&p, open, previous.remove(&p), load) else {
+                    return false;
+                };
+                files.insert(p, doc);
+                true
+            },
+        );
+        Self {
+            files, paths: paths.into_vec(), owned: owned.into_vec().into_iter().collect(),
+            ownership: if project { ownership } else { Packages::default() },
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn load(
         path: &Path,
         open: &super::Buffers,
