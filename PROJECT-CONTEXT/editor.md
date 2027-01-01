@@ -231,6 +231,14 @@ Keep each source in `build_scanner_tool` in `bootstrap/launch.rs` separate. The 
 
 ## Native language server
 
+`compiler/editor_declarations.rv` renders header tokens, adjacent line
+comments and parameter roles. `bootstrap/lsp/index.rs` lends the original
+source slice for each token and keeps the resulting field or binding in
+the index. Compute each field label once. A restricted constructor hides
+all parameter hints while local field definitions stay available.
+Run `python3 tools/contracts.py compiler.editor_declarations --stage 2`
+and `python3 tests/compiler/lsp.py build/rustv2 --catalog`.
+
 When editing import completions, compare `python3 tests/compiler/lsp.py
 build/rustv0 --target-only` with `python3 tests/compiler/lsp.py build/rustv2
 --catalog`. The Rust seed uses `fixes::import`. The staged compiler uses

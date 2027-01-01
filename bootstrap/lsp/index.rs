@@ -238,6 +238,22 @@ impl Document {
         }
         None
     }
+    #[cfg(rv_scanner)]
+    fn text_span(&self, first: usize, last: usize) -> String {
+        scanner::rv_editor_text_span(first as u64, last as u64, self.names.len() as u64, |i| {
+            let i = i as usize;
+            let raw = self.text.get(self.offset(i)..self.offset(i + 1))?;
+            Some((self.word(i).to_owned(), raw.to_owned()))
+        })
+    }
+
+    #[cfg(rv_scanner)]
+    fn comment(&self, index: usize) -> String {
+        let mut lines = self.text[..self.offset(index)].rsplit('\n').skip(1);
+        scanner::rv_editor_notes(|| lines.next().map(str::to_owned))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn text_span(&self, first: usize, last: usize) -> String {
         // Keep the source spelling inside strings (including default
         // arguments). Whitespace and comments between tokens are trivia.
@@ -262,6 +278,7 @@ impl Document {
         }
         result
     }
+    #[cfg(not(rv_scanner))]
     fn comment(&self, index: usize) -> String {
         let prefix = &self.text[..self.offset(index)];
         let mut lines = prefix.rsplit('\n');
@@ -491,18 +508,20 @@ impl Document {
     fn field(
         &mut self,
         owner: &str,
-        param: &super::super::signatures::Parameter,
+        first: usize,
+        index: usize,
         end: usize,
         public: bool,
+        detail: String,
     ) {
-        let name = self.word(param.name).to_owned();
+        let name = self.word(index).to_owned();
         self.definitions.push(Definition {
             key: Key::v_Field(self.namespace.clone(), owner.to_owned(), name.clone()),
             name,
-            index: param.name,
+            index,
             kind: 8,
-            detail: self.text_span(param.start, param.end),
-            docs: self.comment(param.start),
+            detail,
+            docs: self.comment(first),
             public,
             limit: end,
             params: vec![],
@@ -527,10 +546,11 @@ impl Document {
             if variant.close > i && end < last {
                 let close = variant.close.min(last);
                 for param in super::super::signatures::parameters(&self.names, end, close) {
+                    let detail = self.text_span(param.start, param.end);
                     if self.word(end) == "{" && param.name > param.start {
-                        self.field(&format!("{owner}::{name}"), &param, close, public);
+                        self.field(&format!("{owner}::{name}"), param.start, param.name, close, public, detail.clone());
                     }
-                    params.push(self.text_span(param.start, param.end));
+                    params.push(detail);
                 }
                 end = (close + 1).min(last);
             }
@@ -556,38 +576,26 @@ impl Document {
         owner: Option<String>,
         variants: Option<&[super::super::symbols::Variant]>,
     ) {
-        use scanner::rv_EditorParameter as Role;
+        use scanner::rv_EditorSite as Site;
         let name = self.word(i + 1).to_owned();
         let start = header.p_start as usize;
         let end = header.p_end as usize;
         let limit = header.p_limit as usize;
         let public = header.p_exported;
-        let mut params = Vec::new();
-        for role in header.p_params.into_vec() {
-            match role {
-                Role::v_Receiver(pos) => {
-                    if let Some(owner) = &owner {
-                        self.binding(pos as usize, limit, format!("{owner} self"));
-                    }
+        let kind = header.p_kind as u8;
+        let enumeration = header.p_next as usize != end;
+        let (detail, params, sites) = scanner::rv_editor_presentation(
+            header, owner.clone(), |a, b| self.text_span(a as usize, b as usize),
+        );
+        for site in sites.into_vec() {
+            match site {
+                Site::v_Binding(at, value) => self.binding(at as usize, limit, value),
+                Site::v_Field(first, at, value, visible) => {
+                    self.field(&name, first as usize, at as usize, end, visible, value);
                 }
-                Role::v_Argument(first, pos, last) => {
-                    let detail = self.text_span(first as usize, last as usize);
-                    self.binding(pos as usize, limit, detail.clone());
-                    params.push(detail);
-                }
-                Role::v_Field(first, pos, last, hidden) => {
-                    let field = super::super::signatures::Parameter {
-                        start: first as usize,
-                        name: pos as usize,
-                        end: last as usize,
-                    };
-                    self.field(&name, &field, end, public && !hidden);
-                    params.push(self.text_span(field.start, field.end));
-                }
-                Role::v_Unnamed(first, last) => params.push(self.text_span(first as usize, last as usize)),
             }
         }
-        if header.p_next as usize != end {
+        if enumeration {
             if let Some(spans) = variants {
                 self.variants(&name, spans, limit, public);
             }
@@ -597,22 +605,16 @@ impl Document {
         } else {
             Key::v_Item(self.namespace.clone(), name.clone())
         };
-        let detail = if let Some(open) = header.p_restricted {
-            params.clear();
-            format!("{} (private constructor)", self.text_span(start, open as usize))
-        } else {
-            self.text_span(start, end)
-        };
         self.definitions.push(Definition {
             key,
             name,
             index: i + 1,
-            kind: header.p_kind as u8,
+            kind,
             detail,
             docs: self.comment(start),
             public,
             limit: end,
-            params,
+            params: params.into_vec(),
         });
     }
 
@@ -805,7 +807,7 @@ impl Document {
                                 } else if kind == 23 && param.name > param.start {
                                     let private = self.word(param.start) == "private" && param.start + 1 < param.name
                                         && !matches!(self.word(param.start + 1), "<" | "." | ":");
-                                    self.field(&name, &param, end, public && !private);
+                                    self.field(&name, param.start, param.name, end, public && !private, detail.clone());
                                     if private { restricted = Some(open); }
                                 }
                                 params.push(detail);

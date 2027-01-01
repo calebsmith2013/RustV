@@ -114,3 +114,70 @@ fn editor_declaration(list<text> words, list<int> closing, int at, bool method, 
     let next = if kind==10 && end<list_len(words) && words[end]=="{" { limit+1 } else { end };
     EditorDeclaration(kind,start,end,exported,limit,next,restricted,params)
 }
+
+// Keep the original spelling of literals. Normal tokens may have
+// trailing comments and whitespace in the gap before the next token.
+fn editor_text_span(int first, int end, int count, fn(int) -> option<(text,text)> source) -> text {
+    let mut pieces = list<text>();
+    let limit = if end < count { end } else { count };
+    for at in first..limit {
+        let some((token,raw)) = source(at) else { continue; };
+        let shown = if utf8.starts_with(raw,token) { token } else { utf8.trim_end(raw) };
+        push(pieces,shown);
+        if at+1 < end && utf8.byte_len(raw) != utf8.byte_len(shown) {
+            push(pieces," ");
+        }
+    }
+    text_join(pieces,"")
+}
+
+// Read only the adjacent line comments above a declaration. A license
+// line delimits the block even at the start of a file with no blank line.
+fn editor_notes(mut fn() -> option<text> previous) -> text {
+    let mut notes = list<text>();
+    loop {
+        let some(line) = previous() else { break; };
+        let trimmed = utf8.trim_start(line);
+        if !utf8.starts_with(trimmed,"//") { break; }
+        let mut at = 2;
+        let end = utf8.byte_len(trimmed);
+        while at < end && text_byte_at(trimmed,at)==47 { at += 1; }
+        let note = utf8.trim(trimmed[at..end]);
+        if utf8.starts_with(note,"SPDX-License-Identifier:") { break; }
+        push(notes,note);
+    }
+    list_reverse(notes);
+    text_join(notes,"\n")
+}
+
+// Parameter bindings are visible in the body. Only explicit parameters
+// appear in signature help. Private fields still need local definitions.
+eq enum EditorSite { Binding(int,text), Field(int,int,text,bool) }
+
+fn editor_presentation(EditorDeclaration header, option<text> owner, fn(int,int) -> text display)
+        -> (text,list<text>,list<EditorSite>) {
+    let mut params = list<text>();
+    let mut sites = list<EditorSite>();
+    for param in header.params {
+        match param {
+            EditorParameter::Receiver(at) {
+                if let some(name) = owner { push(sites,EditorSite::Binding(at,name+" self")); }
+            }
+            EditorParameter::Argument(first,at,last) {
+                let value = display(first,last);
+                push(sites,EditorSite::Binding(at,value));
+                push(params,value);
+            }
+            EditorParameter::Field(first,at,last,private_field) {
+                let value = display(first,last);
+                push(sites,EditorSite::Field(first,at,value,header.exported && !private_field));
+                push(params,value);
+            }
+            EditorParameter::Unnamed(first,last) { push(params,display(first,last)); }
+        }
+    }
+    if let some(open) = header.restricted {
+        return (display(header.start,open)+" (private constructor)",list<text>(),sites);
+    }
+    (display(header.start,header.end),params,sites)
+}

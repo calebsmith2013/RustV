@@ -72,3 +72,57 @@ fn test_editor_declaration() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_text_span() -> result<unit> {
+    trials(|n| {
+        let name = "雪"+int_text(n);
+        let parts = [("fn","fn  // gap\n    "),(name,name),("(","("),
+                     ("literal","\"a  b雪\"   "),(")",")\n")];
+        let source = |i| list_get(parts,i);
+        test.equal(editor_text_span(0,5,5,source),"fn "+name+"(\"a  b雪\" )");
+        test.equal(editor_text_span(1,4,5,source),name+"(\"a  b雪\"");
+        test.equal(editor_text_span(4,7,5,source),") ");
+        test.equal(editor_text_span(0,2,5,|i| none::<(text,text)>()),"");
+        test.equal(editor_text_span(0,0,0,source),"");
+        ok(())
+    })
+}
+
+fn test_editor_notes() -> result<unit> {
+    trials(|n| {
+        let name = "説明 "+int_text(n);
+        for end in ["", "let x = 1;", "  // SPDX-License-Identifier: GPL-3.0-only", " /"] {
+            let lines = ["  /// "+name+"\r","//","//// First  ",end,"// earlier"];
+            let mut i = 0;
+            let notes = editor_notes(|| {
+                let line = list_get(lines,i);
+                i += 1;
+                line
+            });
+            test.equal(notes,"First\n\n"+name);
+            test.equal(i,4);
+        }
+        test.equal(editor_notes(|| none::<text>()),"");
+        ok(())
+    })
+}
+
+fn test_editor_presentation() -> result<unit> {
+    trials(|n| {
+        let show = |a,b| int_text(a)+".."+int_text(b);
+        let owner = "Widget"+int_text(n);
+        let method = EditorDeclaration(6,1,9,true,20,9,none::<int>(),
+            [EditorParameter::Receiver(3),EditorParameter::Argument(4,5,6),EditorParameter::Unnamed(7,8)]);
+        test.equal(editor_presentation(method,some(owner),show),
+            ("1..9",["4..6","7..8"],[EditorSite::Binding(3,owner+" self"),EditorSite::Binding(5,"4..6")]));
+        test.equal(editor_presentation(method,none::<text>(),show),
+            ("1..9",["4..6","7..8"],[EditorSite::Binding(5,"4..6")]));
+        let exported = n%2==0;
+        let record = EditorDeclaration(23,0,13,exported,16,13,some(4),
+            [EditorParameter::Field(5,6,7,false),EditorParameter::Field(8,10,12,true)]);
+        test.equal(editor_presentation(record,none::<text>(),show),
+            ("0..4 (private constructor)",list<text>(),[EditorSite::Field(5,6,"5..7",exported),
+                 EditorSite::Field(8,10,"8..12",false)]));
+        ok(())
+    })
+}
