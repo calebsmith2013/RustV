@@ -696,6 +696,24 @@ keys after decoding and the exact error for malformed input. The
 files the compiler requests when a lesson is missing or invalid, and when a
 spelling hint must be suppressed.
 
+### Measure the Windows directory kit
+
+Use `make check-winldap-host-coverage` to test the [directory library](../stdlib/windows/directory/README.md)
+with its scripted session. The report in `build/winldap-host-coverage.json`
+lists the functions entered on the host. With the GNU Win64 target, MinGW
+and Wine you can also check Windows layouts, response codes and the example's
+rejection of an invalid controller. Both runs stay offline.
+
+```sh
+make check-winldap-coverage
+python3 tools/contracts.py --stage 2 --sdk-coverage --winldap-report build/winldap-coverage.json --report build/coverage.json
+```
+
+The report keeps separate host and Win64 results. The command lists
+unmeasured functions, including live WinLDAP calls and local Windows
+policy history. The SDK's own coverage excludes this standalone kit.
+Changing its sources, tests, build recipe or probes invalidates the report.
+
 ### Measure the optional Linux compute kit
 
 Start with `make check-compute-coverage` to measure the CPU provider in

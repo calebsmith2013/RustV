@@ -37,3 +37,11 @@ check-release-contracts: build/rustv2
 	$(MAKE) --no-print-directory check-android-http-contracts ANDROID_HTTP_REPORT="$$work/android.json"; \
 	$(MAKE) --no-print-directory check-contracts CONTRACT_RELEASE=1 \
 		CONTRACT_FLAGS="$(CONTRACT_FLAGS) --require-all --sdk-coverage --winhttp-report $$work/winhttp.json --android-http-report $$work/android.json"
+
+.PHONY: check-winldap-host-coverage check-winldap-coverage
+check-winldap-host-coverage: build/rustv0 build/rustv-native
+	python3 tools/contract_winldap.py --backend "$(WINLDAP_BACKEND)" --report build/winldap-host-coverage.json
+
+check-winldap-coverage: build/rustv0 build/rustv-native
+	python3 tools/contract_winldap.py --backend "$(WINLDAP_BACKEND)" --win64 \
+		--linker "$(WINLDAP_LINKER)" --runner "$(WINLDAP_RUNNER)" --report build/winldap-coverage.json

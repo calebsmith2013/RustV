@@ -209,7 +209,13 @@ projection. Reject ranged memberships before interpreting a missing attribute.
 Only a first-page control failure permits a fresh, limited search. Never
 combine a partial page with this result. `make check-winldap-host` substitutes
 an in-memory session. `make check-winldap` links a read-only example and
-runs the target tests in Wine. See the [guide](../stdlib/windows/directory/README.md)
+runs the target tests in Wine. `tools/contract_winldap.py` instruments
+the kit separately. `make check-winldap-coverage` runs both sets of
+offline tests and checks that a bad controller stops before connection.
+Keep the measured targets separate and include `--winldap-report
+build/winldap-coverage.json` in `tools/contracts.py` to attach the proof.
+Only registered kit sources leave the default SDK denominator. New files
+must be registered explicitly. See the [guide](../stdlib/windows/directory/README.md)
 for the separate native Windows option checks. The opt-in `policy.rv`
 reader uses same-controller base reads for group descriptions and user
 links. Its Userenv boundary intersects known extension history with the

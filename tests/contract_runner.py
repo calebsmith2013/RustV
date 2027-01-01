@@ -21,10 +21,36 @@ import contract_kernels
 import contract_sites
 import contract_winhttp
 import contract_compute
+import contract_winldap
 import contract_services
 import stdlib_progress
 
 report = contracts.catalog()
+ldap_kit = report["winldap"]
+assert contract_winldap.SOURCES <= report["file_ids"].keys()
+assert {body.rsplit("/", 1)[0] for body in ldap_kit["bodies"]} == contract_winldap.SOURCES
+host_hits = contract_winldap.selected(ldap_kit, "host")
+wine_hits = contract_winldap.selected(ldap_kit, "win64")
+assert set(host_hits) < set(wine_hits) < set(ldap_kit["bodies"])
+assert "stdlib/windows/directory/policy_rules.rv/_policy_collect" in host_hits
+assert "stdlib/windows/directory/checks.rv/Fake.query" in host_hits
+assert "stdlib/windows/directory/example.rv/main" in wine_hits
+assert "stdlib/windows/directory/winldap.rv/Session.connect" not in wine_hits
+directory_report = dict(source_id=ldap_kit["source_id"], targets={"host": host_hits})
+for targets in ({"host": host_hits}, {"host": host_hits, "win64": wine_hits}):
+    current = dict(directory_report, targets=targets)
+    assert contract_winldap.validate(current, ldap_kit) == current
+for bad in (None, dict(directory_report, source_id="older"),
+            *(dict(directory_report, targets=m) for m in (
+                {}, {"win64": wine_hits}, {"host": host_hits[:-1]}, {"host": wine_hits},
+                {"host": host_hits, "unknown": host_hits}, {"host": host_hits, "win64": host_hits},
+                {"host": host_hits, "win64": ldap_kit["bodies"]}))):
+    try:
+        contract_winldap.validate(bad, ldap_kit)
+    except ValueError:
+        continue
+    raise AssertionError("accepted invalid directory coverage")
+
 compute = report["compute"]
 assert contract_compute.SOURCES <= report["file_ids"].keys()
 assert {key.rsplit("/", 1)[0] for key in compute["bodies"]} == contract_compute.SOURCES
@@ -151,11 +177,12 @@ def check_platform_run(require_all, supplied=None, supplied_jvm=None):
         return dict(jvm if options.mode == "jvm" else simulation)
 
     args = Namespace(require_all=require_all, strict=True, suites=[], winhttp_report=supplied,
-                     android_http_report=supplied_jvm, service_report=None, compute_report=None,
+                     android_http_report=supplied_jvm, service_report=None, compute_report=None, winldap_report=None,
                      json=True, cases=2, stage=2, seed=contracts.MAX_INT, replay=None, from_draw=None,
                      from_input=contracts.MAX_INT - 1, report=None, list=False, measure_stdlib=True,
                      sdk_coverage=True)
     initial = dict(suites=report["suites"][:1], missing=[], winhttp=dict(kit), android_http=dict(android),
+                   winldap=dict(report["winldap"]),
                    service_clients=dict(report["service_clients"]), compute=dict(report["compute"]))
     with patch.object(contracts, "catalog", return_value=initial), \
             patch.object(contract_winhttp, "execute", side_effect=measured) as platform, \
@@ -2211,8 +2238,10 @@ fn main() {
     assert "compiler functions" in header
     assert "check separately with make check-service-clients" in header
     assert "check separately with make check-compute-coverage" in header
+    assert "check separately with make check-winldap-coverage" in header
     assert data["service_clients"]["bodies"] and "proof" not in data["service_clients"]
     assert data["compute"]["bodies"] and "proof" not in data["compute"]
+    assert data["winldap"]["bodies"] and "proof" not in data["winldap"]
     assert "Separate Win64 kit" in platform and "verification pending" in platform
     assert data["winhttp"]["client"] and data["winhttp"]["support"] and not data["winhttp"].get("proof")
     assert [line.split() for line in lines] == [
@@ -2566,12 +2595,19 @@ impl<T: Writer> Writer for Buffer<T> {
     (first / "stdlib/compute/extra.rv").write_text("fn future() {}", encoding="utf-8")
     (first / "stdlib/service_clients/extra.rv").write_text("fn future() {}", encoding="utf-8")
     (first / "stdlib/windows/extra.rv").write_text("fn future() {}", encoding="utf-8")
+    (first / "stdlib/windows/directory/extra.rv").write_text("fn unregistered() {}", encoding="utf-8")
     (first / "stdlib/android/extra.rv").write_text("fn future() {}", encoding="utf-8")
     contracts.snapshot(extra_copy, first)
     assert contract_winhttp.catalog(extra_copy, android=True) == android
     assert contract_winhttp.catalog(extra_copy) == kit
     assert contract_services.catalog(extra_copy) == services
     assert contract_compute.catalog(extra_copy) == compute
+    assert contract_winldap.catalog(extra_copy) == ldap_kit
+    check_source = extra_copy / "stdlib/windows/directory/checks.rv"
+    calls = check_source.read_bytes()
+    check_source.write_bytes(calls + b"\n")
+    assert contract_winldap.catalog(extra_copy)["source_id"] != ldap_kit["source_id"]
+    check_source.write_bytes(calls)
     chains = extra_copy / "tests/programs/compute/chains.rv"
     original = chains.read_bytes()
     chains.write_bytes(original + b"\n")
@@ -2623,6 +2659,8 @@ impl<T: Writer> Writer for Buffer<T> {
     assert attributed["trial_executed"] == len(recipe)
     assert recipe.isdisjoint(attributed["missing"])
     assert "stdlib/windows/extra.rv/future" in sources["unassigned"]
+    assert "stdlib/windows/directory/extra.rv/unregistered" in sources["unassigned"]
+    assert not set(ldap_kit["bodies"]).intersection(sources["unassigned"])
     assert "stdlib/android/extra.rv/future" in sources["unassigned"]
     assert "stdlib/service_clients/extra.rv/future" in sources["unassigned"]
     assert "stdlib/compute/extra.rv/future" in sources["unassigned"]
