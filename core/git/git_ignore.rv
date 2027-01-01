@@ -148,6 +148,53 @@ fn _global_patterns(option<bytes> setting, option<bytes> home, list<bytes> bases
     none()
 }
 
+// Resolve ignore and attribute sources independently. A missing optional
+// file leaves the next scope intact. A failed read invalidates this scan.
+fn _checkout_patterns(_GitSettings config, option<bytes> home, list<bytes> bases,
+        bool status, fn(bytes) -> bool exists, fn(bytes) -> option<option<bytes>> read,
+        fn() -> option<option<bytes>> system) -> option<(list<bytes>,bytes)> {
+    let mut defaults = list<bytes>();
+    if status {
+        if let some(data) = system()? { push(defaults,data); }
+        let setting = _setting_bytes(config,"core.attributesfile");
+        if let some(file) = _global_patterns(setting,home,bases,b"attributes",exists) {
+            if let some(data) = read(file)? { push(defaults,data); }
+        }
+    }
+    let setting = _setting_bytes(config,"core.excludesfile");
+    if let some(file) = _global_patterns(setting,home,bases,b"ignore",exists) {
+        if let some(data) = read(file)? { return some((defaults,data)); }
+    }
+    some((defaults,b""))
+}
+
+enum _CheckoutNode { File(bytes), Folder(bytes), Link(bytes,bool), Other }
+
+// Keep the raw spelling of every file and never descend through a link.
+// In status mode the exact .gitattributes file can change normalization.
+// A partial directory must never authorize cleanup.
+fn _checkout_listing(bool status, mut fn() -> option<option<_CheckoutNode>> next,
+        fn() -> option<bytes> attributes) -> option<(bool,list<(bytes,bool,bool)>,option<bytes>)> {
+    let mut special = false;
+    let mut entries = list<(bytes,bool,bool)>();
+    let mut rules = none::<bytes>();
+    loop {
+        let some(item) = next()? else { break; };
+        let (name,dir,linked,file) = match item {
+            _CheckoutNode::Other { special=true; continue; }
+            _CheckoutNode::File(path) { (path,false,false,true) }
+            _CheckoutNode::Folder(path) { (path,true,false,false) }
+            _CheckoutNode::Link(path,folder) { (path,false,folder,false) }
+        };
+        if status && _index_match(name,b".gitattributes",true) {
+            if !file || name!=b".gitattributes" || is_some(rules) { return none(); }
+            rules=some(attributes()?);
+        }
+        push(entries,(name,dir,linked));
+    }
+    some((special,entries,rules))
+}
+
 // Fold only ASCII for a case-insensitive index comparison. All other
 // bytes, including undecodable filenames, keep their original values.
 fn _fold_path(mut bytes path) -> bytes {

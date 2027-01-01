@@ -188,30 +188,27 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status,
     let dir = root.join(stored_git_path(prefix.clone())?);
     if !dir.symlink_metadata().ok()?.is_dir() { return none(); }
     let ignores = ref_file(dir.clone(), ".gitignore", 2097152).ok()?.unwrap_or_else(|| Arc::from([]));
-    let mut special = false;
-    let mut entries = Vec::new();
-    for item in std::fs::read_dir(&dir).ok()? {
+    use rustv::rv__CheckoutNode as Node;
+    let mut items = std::fs::read_dir(&dir).ok()?;
+    let (special, entries, rules) = rustv::rv__checkout_listing(status, || {
+        let some(item) = items.next() else { return some(none()); };
         let entry = item.ok()?;
         let kind = entry.file_type().ok()?;
         if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() {
-            special = true;
-            continue;
+            return some(some(Node::v_Other));
         }
-        let raw = path_string(Path::new(&entry.file_name())).ok()?;
-        // A report budgets the original bytes, even for undecodable
-        // names. Attribute files can also change checkout normalization.
-        if status && raw.as_bytes().eq_ignore_ascii_case(b".gitattributes") {
-            if !kind.is_file() || raw.as_bytes() != b".gitattributes" { return none(); }
-            let data = ref_file(dir.clone(), ".gitattributes", 2097152).ok()??;
-            attributes.push((prefix.clone(), data));
-        }
-        // On Unix and MinGW a slash rule consults target metadata for
-        // symlinks. Enumeration still treats the link itself as a leaf.
-        let link_dir = !cfg!(all(windows, target_env = "msvc")) &&
-            kind.is_symlink() && entry.path().is_dir();
-        entries.push((Arc::from(raw.as_bytes()), kind.is_dir(), link_dir));
-    }
-    some((ignores, special, rustv::RvList::new(entries)))
+        let name = path_string(Path::new(&entry.file_name())).ok()?;
+        let raw = Arc::from(name.as_bytes());
+        let node = if kind.is_file() { Node::v_File(raw) }
+            else if kind.is_dir() { Node::v_Folder(raw) }
+            else {
+                // Unix and MinGW directory rules can match a link's target.
+                Node::v_Link(raw, !cfg!(all(windows, target_env = "msvc")) && entry.path().is_dir())
+            };
+        some(some(node))
+    }, || ref_file(dir.clone(), ".gitattributes", 2097152).ok().flatten())?;
+    if let some(data) = rules { attributes.push((prefix, data)); }
+    some((ignores, special, entries))
 }
 
 #[derive(Default)]
@@ -232,29 +229,17 @@ impl Repository {
         let (home, _, dirs, system) = config_locations(status).ok()?;
         let home = home.map(config_name);
         let bases = rustv::RvList::new(dirs.into_vec().into_iter().map(config_name).collect());
-        let global_file = |key: &str, name: &[u8]| -> Option<Option<Arc<[u8]>>> {
-            let setting = rustv::rv__setting_bytes(config.clone(), key.into());
-            let file = rustv::rv__global_patterns(setting, home.clone(), bases.clone(), Arc::from(name),
-                |file| stored_git_path(file).is_some_and(|path| path.is_file()));
-            match file {
-                Some(path) => optional_file(stored_git_path(path)?, "expected a Git patterns file").ok(),
-                None => Some(None),
-            }
-        };
-        if status {
-            if let some(path) = system {
-                if let some(data) = optional_file(path, "expected system Git attributes").ok()? {
-                    attributes.defaults.push(data);
-                }
-            }
-            if let some(data) = global_file("core.attributesfile", b"attributes")? {
-                attributes.defaults.push(data);
-            }
-        }
-        let global = global_file("core.excludesfile", b"ignore")?;
+        let (defaults, global) = rustv::rv__checkout_patterns(config, home, bases, status,
+            |file| stored_git_path(file).is_some_and(|path| path.is_file()),
+            |file| optional_file(stored_git_path(file)?, "expected a Git patterns file").ok(),
+            || match &system {
+                some(path) => optional_file(path.clone(), "expected system Git attributes").ok(),
+                none() => some(none()),
+            })?;
+        attributes.defaults = defaults.into_vec();
         let local = ref_file(self.commondir(), "info/exclude", 2097152).ok()?;
         rustv::rv__visible_files(names, links, fold, status,
-            global.unwrap_or_else(|| Arc::from([])), local.unwrap_or_else(|| Arc::from([])),
+            global, local.unwrap_or_else(|| Arc::from([])),
             |prefix| checkout_entries(&root, prefix, status, &mut attributes.directories))
     }
 }

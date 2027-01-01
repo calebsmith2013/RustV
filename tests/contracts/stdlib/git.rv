@@ -4515,6 +4515,74 @@ fn test_git_ignore_lines() -> result<unit> {
     })
 }
 
+fn test_git_checkout_patterns() -> result<unit> {
+    trials(|n| {
+        let home = encoding.bytes("home"+int_text(n));
+        let bases = [home,b"fallback"];
+        let attr = bytes.concat(home,b"/git/attributes");
+        let config = |vals| _GitSettings(vals,set<bytes>(),list<(bytes,option<bytes>)>());
+        let mut settings = map<bytes,option<bytes>>();
+        let empty = config(settings);
+        let missing = || some(none::<bytes>());
+        let exists = |file| file==attr || file==b"fallback/git/ignore";
+        let read = |file| some(some(file));
+        test.equal(_checkout_patterns(empty,none(),bases,true,exists,read,|| some(some(b"sys"))),
+            some(([b"sys",attr],b"fallback/git/ignore")));
+        test.equal(_checkout_patterns(empty,none(),bases,false,exists,read,|| none()),
+            some((list<bytes>(),b"fallback/git/ignore")));
+        test.equal(_checkout_patterns(empty,none(),bases,true,exists,|file| missing(),missing),
+            some((list<bytes>(),b"")));
+        test.expect(is_none(_checkout_patterns(empty,none(),bases,true,exists,read,|| none())),
+            "unreadable system attributes");
+        test.expect(is_none(_checkout_patterns(empty,none(),bases,true,exists,|file| none(),missing)),
+            "unreadable global attributes");
+        test.expect(is_none(_checkout_patterns(empty,none(),bases,false,exists,|file| none(),missing)),
+            "unreadable excludes");
+        put(settings,b"core.excludesfile",some(b"~/custom"));
+        put(settings,b"core.attributesfile",none::<bytes>());
+        test.equal(_checkout_patterns(config(settings),some(home),bases,true,exists,read,missing),
+            some((list<bytes>(),bytes.concat(home,b"/custom"))));
+        ok(())
+    })
+}
+
+fn test_git_checkout_listing() -> result<unit> {
+    trials(|n| {
+        let key = b".gitattributes";
+        let raw = bytes.concat(hex"ff",encoding.bytes(int_text(n)));
+        let folder = n%2==0;
+        let nodes = [_CheckoutNode::File(raw),_CheckoutNode::Folder(b"src"),
+            _CheckoutNode::Link(b"link",folder),_CheckoutNode::Other,_CheckoutNode::File(key)];
+        let mut i = 0;
+        let rows = _checkout_listing(true,|| {
+            let item = list_get(nodes,i);
+            i+=1;
+            some(item)
+        },|| some(raw));
+        test.equal(rows,some((true,[(raw,false,false),(b"src",true,false),(b"link",false,folder),
+            (key,false,false)],some(raw))));
+        test.equal(i,6);
+        for item in [_CheckoutNode::File(b".GITATTRIBUTES"),_CheckoutNode::Folder(key),
+                     _CheckoutNode::Link(key,folder),_CheckoutNode::File(key)] {
+            let mut left = [item];
+            test.expect(is_none(_checkout_listing(true,|| some(list_pop(left)),|| none())),
+                "unusable attributes");
+            let mut listing = [item];
+            test.expect(is_some(_checkout_listing(false,|| some(list_pop(listing)),|| none())),
+                "inventory does not need attributes");
+        }
+        let mut twice = [_CheckoutNode::File(key);2];
+        test.expect(is_none(_checkout_listing(true,|| some(list_pop(twice)),|| some(raw))),
+            "duplicate attributes");
+        let mut partial = nodes;
+        test.expect(is_none(_checkout_listing(false,|| {
+            if list_len(partial)==1 { return none(); }
+            some(list_pop(partial))
+        },|| none())),"incomplete iteration");
+        ok(())
+    })
+}
+
 fn test_git_ignore_scopes() -> result<unit> {
     trials(|n| {
         let suffix = int_text(n)+".rv";
