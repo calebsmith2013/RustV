@@ -284,6 +284,91 @@ fn project_items(list: &mut BTreeMap<String, String>, file: &Document, prefix: &
     );
 }
 
+// Lend lookups to the RustV selector in priority order. Only build
+// entries for the chosen path and materialize each type slot once.
+#[cfg(rv_scanner)]
+fn member_menu(doc: &Document, index: &Index, api: &Catalog, offset: usize, before: &str,
+               alias: &str, prefix: String, bound: bool, implementation: bool) -> String {
+    use scanner::rv_EditorMember as Member;
+    let count = doc.starts.partition_point(|&n| n < before.len());
+    let (path, receiver) = scanner::rv_editor_member_path(
+        count as u64, alias.to_owned(), bound, implementation,
+        |i| doc.binding_at(alias, i as usize).is_some(), || doc.imports.get(alias).cloned(),
+        |i| library_type_slot(doc, i as usize),
+        |i| before.ends_with('.') && doc.end(i as usize) == before.len() - 1,
+        |i| {
+            let range = doc.lines.range(&doc.text, before.len() - 1, offset);
+            complete_variants(doc, index, api, i as usize, &range, &prefix)
+        },
+        || index.files.values().any(|f| f.definitions.iter().any(|d| d.kind != 13 && d.name == alias)),
+        |i| doc.word(i as usize) == alias, || before.to_owned(),
+    );
+    let mut list = BTreeMap::new();
+    match path {
+        Member::v_Empty => return "[]".into(),
+        Member::v_Variants(items) => return items,
+        Member::v_Local(module) => {
+            for file in index.files.values().filter(|d| d.namespace == module) {
+                project_items(&mut list, file, &prefix, doc.namespace != module, None);
+            }
+        }
+        Member::v_Standard(module, types) => {
+            qualified_module(&mut list, api, &module, &prefix, bound, implementation, types, None);
+        }
+        Member::v_Core(at) => {
+            let end = at as usize;
+            let range = doc.lines.range(&doc.text, doc.starts[end], offset);
+            let mut entries = api.entries.iter().filter(|(name, _)| !name.contains('.'));
+            return scanner::rv_editor_core_result(
+                alias.to_owned(), prefix, range,
+                || entries.next().map(|(name, item)| (name.clone(), item.signature.clone(), api.summary(name, item).clone())),
+                |name| doc.binding_at(&name, end).is_some() || doc.imports.contains_key(&name)
+                    || index.files.values().any(|file| {
+                        (file.namespace == doc.namespace || file.namespace.is_empty())
+                            && file.definitions.iter().any(|d| matches!(d.key, Key::v_Item(..)) && d.name == name)
+                    }),
+            );
+        }
+        Member::v_Receiver(at, offer_import, types) => {
+            let end = at as usize;
+            if offer_import {
+                if let Some(import) = super::fixes::import(doc, alias) {
+                    let range = doc.lines.range(&doc.text, import.span.start, import.span.end);
+                    qualified_module(&mut list, api, alias, &prefix, false, false, types, Some((range, import.text)));
+                }
+            }
+            let (receivers, library) = index.member_receivers(doc, end);
+            let known = library.as_ref().and_then(|name| api.fields.get_key_value(name));
+            if let Some((owner, fields)) = known.or_else(|| standard_fields(api, index, doc, end)) {
+                let mut rows = fields.iter();
+                scanner::rv_editor_sdk_fields(
+                    prefix.clone(), owner.clone(), || rows.next().map(|(key, ty)| (key.clone(), ty.clone())),
+                    || api.warning(owner).to_owned(), |name, item| { list.insert(name, item); },
+                );
+            }
+            let through_type = index.type_path(doc, end).is_some();
+            for (ns, owner) in receivers {
+                receiver_items(&mut list, index, doc, &ns, &owner, through_type, &prefix);
+            }
+        }
+    }
+    let recent = if let Some(at) = receiver.filter(|_| list.len() > 1) {
+        let at = at as usize;
+        // Locate same-named bindings once per menu, including local shadows.
+        let bindings: Vec<_> = doc.definitions.iter().rev()
+            .filter(|d| d.kind == 13 && d.name == alias).collect();
+        let binding = |i| bindings.iter().find(|d| doc.visible(d, i)).map(|d| d.index);
+        let current = binding(at);
+        scanner::rv_editor_recent_members(
+            at as u64, alias.to_owned(), prefix.clone(),
+            |i| doc.word(i as usize) == ".", |i| doc.word(i as usize).to_owned(),
+            |i| binding(i as usize) == current, scanner::RvList::new(list.keys().cloned().collect()),
+        )
+    } else { scanner::RvList::new(vec![]) };
+    let mut choices = list.into_iter();
+    scanner::rv_editor_completion_result(prefix, recent, || choices.next())
+}
+
 fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
     let source = &doc.text[..offset];
     #[cfg(rv_scanner)]
@@ -303,8 +388,6 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     let mut list = BTreeMap::new();
     #[cfg(not(rv_scanner))]
     let matches = |_: &str| true;
-    #[cfg(rv_scanner)]
-    let mut recent = scanner::RvList::new(vec![]);
     if let Zone::v_Bounds(owner, bounds) = zone {
         #[cfg(rv_scanner)]
         {
@@ -437,161 +520,93 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             }
         }
     } else if let Zone::v_Member(alias, bound, implementation) = zone {
-        let alias = alias.as_str();
-        let owner = doc.starts.partition_point(|&n| n < before.len()).checked_sub(2);
-        let shadowed = owner.is_some_and(|i| doc.binding_at(alias, i).is_some());
-        if let Some((local, module)) = doc.imports.get(alias).filter(|_| !shadowed) {
-            if *local {
-                for file in index.files.values().filter(|d| &d.namespace == module) {
-                    #[cfg(rv_scanner)]
-                    project_items(&mut list, file, &prefix, &doc.namespace != module, None);
-                    #[cfg(not(rv_scanner))]
-                    for d in &file.definitions {
-                        if matches!(d.key, Key::v_Item(..)) && matches(&d.name) && (d.public || &doc.namespace == module)
-                        {
-                            completion(
-                                &mut list,
-                                &d.name,
-                                completion_kind(d.kind),
-                                &d.detail,
-                                &d.docs,
-                            );
-                        }
-                    }
-                }
-            } else {
-                let position = doc.starts.partition_point(|&n| n < before.len()).saturating_sub(2);
-                #[cfg(rv_scanner)]
-                qualified_module(
-                    &mut list, api, module, &prefix, bound, implementation,
-                    !bound && !implementation && library_type_slot(doc, position), None,
-                );
-                #[cfg(not(rv_scanner))]
-                if bound || implementation {
-                    for &(group, name) in &api.traits {
-                        if group == module {
-                            completion(&mut list, name, 8, &api.types[&format!("{group}.{name}")], "");
-                        }
-                    }
-                }
-                #[cfg(not(rv_scanner))]
-                if !bound {
-                    library_members(api, module, library_type_slot(doc, position) || implementation, |name, kind, detail, docs| {
-                        if matches(name) { completion(&mut list, name, kind, detail, docs); }
-                    });
-                }
-            }
-        } else if let Some(end) = owner {
-            #[cfg(rv_scanner)]
-            if !bound && !implementation && !shadowed && before.ends_with('.') && doc.end(end) == before.len() - 1
-                && !library_type_slot(doc, end)
-            {
-                let range = doc.lines.range(&doc.text, before.len() - 1, offset);
-                if let Some(items) = complete_variants(doc, index, api, end + 2, &range, &prefix) {
-                    return items;
-                }
-            }
-            if !shadowed
-                && !alias.is_empty()
-                && !index.files.values().any(|f| {
-                    f.definitions
-                        .iter()
-                        .any(|d| d.kind != 13 && d.name == alias)
-                })
-            {
-                #[cfg(rv_scanner)]
-                if !bound && !implementation && !library_type_slot(doc, end)
-                    && doc.word(end) == alias
-                    && scanner::rv_editor_core_owner(before.to_owned(), alias.to_owned())
-                {
-                    let range = doc.lines.range(&doc.text, doc.starts[end], offset);
-                    let mut entries = api.entries.iter().filter(|(name, _)| !name.contains('.'));
-                    return scanner::rv_editor_core_result(
-                        alias.to_owned(), prefix, range,
-                        || entries.next().map(|(name, item)| (name.clone(), item.signature.clone(), api.summary(name, item).clone())),
-                        |name| doc.binding_at(&name, end).is_some() || doc.imports.contains_key(&name)
-                            || index.files.values().any(|file| {
-                                (file.namespace == doc.namespace || file.namespace.is_empty())
-                                    && file.definitions.iter().any(|d| matches!(d.key, Key::v_Item(..)) && d.name == name)
-                            }),
-                    );
-                }
-                if let Some(import) = super::fixes::import(doc, alias) {
-                    let range = doc
-                        .lines
-                        .range(&doc.text, import.span.start, import.span.end);
-                    #[cfg(rv_scanner)]
-                    qualified_module(
-                        &mut list, api, alias, &prefix, false, false,
-                        library_type_slot(doc, end), Some((range, import.text)),
-                    );
-                    #[cfg(not(rv_scanner))]
-                    library_members(api, alias, library_type_slot(doc, end), |name, kind, signature, docs| {
-                        if !matches(name) { return; }
-                        import_completion(&mut list, name, kind, signature, docs, alias, &range, &import.text);
-                    });
-                }
-            }
-            #[cfg(rv_scanner)]
-            let (receivers, library) = index.member_receivers(doc, end);
-            #[cfg(not(rv_scanner))]
-            let (receivers, library) = (index.receivers(doc, end), None::<String>);
-            let known = library.as_ref().and_then(|name| api.fields.get_key_value(name));
-            let fields = known.or_else(|| standard_fields(api, index, doc, end));
-            if let Some((owner, fields)) = fields {
-                #[cfg(rv_scanner)]
-                {
-                    let mut rows = fields.iter();
-                    scanner::rv_editor_sdk_fields(
-                        prefix.clone(), owner.clone(), || rows.next().map(|(key, ty)| (key.clone(), ty.clone())),
-                        || api.warning(owner).to_owned(), |name, item| { list.insert(name, item); },
-                    );
-                }
-                #[cfg(not(rv_scanner))]
-                for (field, ty) in fields.iter().filter(|(field, _)| matches(field)) {
-                    completion_owner(&mut list, field, 5, &format!("{ty} {field}"), api.warning(owner), owner);
-                }
-            }
-            let through_type = index.type_path(doc, end).is_some();
-            #[cfg(rv_scanner)]
-            for (ns, owner) in receivers {
-                receiver_items(&mut list, index, doc, &ns, &owner, through_type, &prefix);
-            }
-            #[cfg(not(rv_scanner))]
-            for (ns, owner) in receivers {
-                if !through_type {
-                    for (file, def) in index.inherited(&ns, &owner) {
-                        if doc.namespace == file.namespace || index.public(file, def) {
-                            completion(&mut list, &def.name, 2, &def.detail, &def.docs);
-                        }
-                    }
-                }
-                for file in index.files.values().filter(|d| d.namespace == ns) {
-                    for d in &file.definitions {
-                        if matches!(&d.key, Key::v_Method(_, ty, _) | Key::v_Field(_, ty, _) if ty == &owner)
-                            && (doc.namespace == ns || index.public(file, d))
-                            && through_type == file.associated(d)
-                        {
-                            let kind = if d.kind == 8 { 5 } else if through_type { 3 } else { 2 };
-                            completion(&mut list, &d.name, kind, &d.detail, &d.docs);
-                        }
-                    }
-                }
-            }
-        }
         #[cfg(rv_scanner)]
-        if let Some(at) = owner.filter(|_| !bound && !implementation && !alias.is_empty() && list.len() > 1) {
-            // Only same-named locals can shadow this receiver. Locate
-            // them once, rather than walking every definition per dot.
-            let bindings: Vec<_> = doc.definitions.iter().rev()
-                .filter(|d| d.kind == 13 && d.name == alias).collect();
-            let binding = |i| bindings.iter().find(|d| doc.visible(d, i)).map(|d| d.index);
-            let current = binding(at);
-            recent = scanner::rv_editor_recent_members(
-                at as u64, alias.to_owned(), prefix.clone(),
-                |i| doc.word(i as usize) == ".", |i| doc.word(i as usize).to_owned(),
-                |i| binding(i as usize) == current, scanner::RvList::new(list.keys().cloned().collect()),
-            );
+        return member_menu(doc, index, api, offset, before, &alias, prefix, bound, implementation);
+        #[cfg(not(rv_scanner))]
+        {
+            let alias = alias.as_str();
+            let owner = doc.starts.partition_point(|&n| n < before.len()).checked_sub(2);
+            let shadowed = owner.is_some_and(|i| doc.binding_at(alias, i).is_some());
+            if let Some((local, module)) = doc.imports.get(alias).filter(|_| !shadowed) {
+                if *local {
+                    for file in index.files.values().filter(|d| &d.namespace == module) {
+                        for d in &file.definitions {
+                            if matches!(d.key, Key::v_Item(..)) && matches(&d.name) && (d.public || &doc.namespace == module)
+                            {
+                                completion(
+                                    &mut list,
+                                    &d.name,
+                                    completion_kind(d.kind),
+                                    &d.detail,
+                                    &d.docs,
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    let position = doc.starts.partition_point(|&n| n < before.len()).saturating_sub(2);
+                    if bound || implementation {
+                        for &(group, name) in &api.traits {
+                            if group == module {
+                                completion(&mut list, name, 8, &api.types[&format!("{group}.{name}")], "");
+                            }
+                        }
+                    }
+                    if !bound {
+                        library_members(api, module, library_type_slot(doc, position) || implementation, |name, kind, detail, docs| {
+                            if matches(name) { completion(&mut list, name, kind, detail, docs); }
+                        });
+                    }
+                }
+            } else if let Some(end) = owner {
+                if !shadowed
+                    && !alias.is_empty()
+                    && !index.files.values().any(|f| {
+                        f.definitions
+                            .iter()
+                            .any(|d| d.kind != 13 && d.name == alias)
+                    })
+                {
+                    if let Some(import) = super::fixes::import(doc, alias) {
+                        let range = doc
+                            .lines
+                            .range(&doc.text, import.span.start, import.span.end);
+                        library_members(api, alias, library_type_slot(doc, end), |name, kind, signature, docs| {
+                            if !matches(name) { return; }
+                            import_completion(&mut list, name, kind, signature, docs, alias, &range, &import.text);
+                        });
+                    }
+                }
+                let (receivers, library) = (index.receivers(doc, end), None::<String>);
+                let known = library.as_ref().and_then(|name| api.fields.get_key_value(name));
+                let fields = known.or_else(|| standard_fields(api, index, doc, end));
+                if let Some((owner, fields)) = fields {
+                    for (field, ty) in fields.iter().filter(|(field, _)| matches(field)) {
+                        completion_owner(&mut list, field, 5, &format!("{ty} {field}"), api.warning(owner), owner);
+                    }
+                }
+                let through_type = index.type_path(doc, end).is_some();
+                for (ns, owner) in receivers {
+                    if !through_type {
+                        for (file, def) in index.inherited(&ns, &owner) {
+                            if doc.namespace == file.namespace || index.public(file, def) {
+                                completion(&mut list, &def.name, 2, &def.detail, &def.docs);
+                            }
+                        }
+                    }
+                    for file in index.files.values().filter(|d| d.namespace == ns) {
+                        for d in &file.definitions {
+                            if matches!(&d.key, Key::v_Method(_, ty, _) | Key::v_Field(_, ty, _) if ty == &owner)
+                                && (doc.namespace == ns || index.public(file, d))
+                                && through_type == file.associated(d)
+                            {
+                                let kind = if d.kind == 8 { 5 } else if through_type { 3 } else { 2 };
+                                completion(&mut list, &d.name, kind, &d.detail, &d.docs);
+                            }
+                        }
+                    }
+                }
+            }
         }
     } else {
         #[cfg(not(rv_scanner))]
@@ -702,7 +717,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     #[cfg(rv_scanner)]
     {
         let mut choices = list.into_iter();
-        scanner::rv_editor_completion_result(prefix, recent, || choices.next())
+        scanner::rv_editor_completion_result(prefix, scanner::RvList::new(vec![]), || choices.next())
     }
     #[cfg(not(rv_scanner))]
     array(

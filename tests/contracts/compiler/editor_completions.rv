@@ -356,3 +356,45 @@ fn test_editor_qualified_module() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_member_path() -> result<unit> {
+    let no = none::<int>();
+    for n in [0,1] {
+        test.equal(editor_member_path(n,"",false,false,|_| true,|| none(),|_| true,|_| true,
+            |_| some("[]"),|| true,|_| true,|| ""), (EditorMember::Empty,no));
+    }
+    // A completed enum lookup takes priority even if it has no matching
+    // variants. A chained receiver need not have a single spelling.
+    test.equal(editor_member_path(4,"",false,false,|_| false,|| none(),|_| false,|i| i==2,
+        |n| some(int_text(n)),|| false,|_| true,|| ""), (EditorMember::Variants("4"),no));
+    test.equal(editor_member_path(2,"int",false,false,|_| false,|| none(),|_| false,|_| true,
+        |_| none(),|| false,|_| true,|| "λ; int."), (EditorMember::Core(0),no));
+    trials(|n| {
+        let at = n%1024;
+        let count = at+2;
+        let rank = some(at);
+        let module = "group"+int_text(n);
+        let route = |local| editor_member_path(count,"x",false,false,
+            |_| false,|| some((local,module)),|i| i==at,|_| true,|_| some("variants"),
+            || true,|_| true,|| "");
+        test.equal(route(true),(EditorMember::Local(module),rank));
+        test.equal(route(false),(EditorMember::Standard(module,true),rank));
+        test.equal(editor_member_path(count,"int",false,false,|i| i==at,
+            || some((false,module)),|_| true,|_| true,|_| some("variants"),|| false,
+            |_| true,|| "int."), (EditorMember::Receiver(at,false,false),rank));
+        for (bound,implementation) in [(true,false),(false,true)] {
+            test.equal(editor_member_path(count,"int",bound,implementation,|_| false,
+                || some((false,module)),|_| true,|_| true,|_| some("variants"),|| false,
+                |_| true,|| "int."), (EditorMember::Standard(module,false),no));
+        }
+        for typed in [true,false] {
+            test.equal(editor_member_path(count,"int",false,false,|_| false,|| none(),
+                |_| typed,|_| false,|_| some("variants"),|| false,|_| true,|| "int ."),
+                (EditorMember::Receiver(at,true,typed),rank));
+            test.equal(editor_member_path(count,"int",false,false,|_| false,|| none(),
+                |_| typed,|_| true,|_| none(),|| true,|_| true,|| "int."),
+                (EditorMember::Receiver(at,false,false),rank));
+        }
+        ok(())
+    })
+}

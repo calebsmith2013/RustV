@@ -421,3 +421,50 @@ fn editor_qualified_module(text module, text prefix, bool bound, bool implementa
         }
     }
 }
+
+// Resolve a dotted prefix before building any menu. An accessible
+// import owns its selector. A shadowing local must instead offer
+// instance members, even when its name also denotes a built-in type.
+eq enum EditorMember {
+    Local(text), Standard(text,bool), Variants(text), Core(int),
+    Receiver(int,bool,bool), Empty
+}
+
+// The token count stops before the typed prefix. A name and a dot
+// contribute two tokens. Only expression receivers affect recency.
+fn editor_member_path(int count, text alias, bool bound, bool implementation,
+                      fn(int) -> bool shadowed, fn() -> option<(bool,text)> imported,
+                      fn(int) -> bool type_slot, fn(int) -> bool adjacent,
+                      fn(int) -> option<text> variants, fn() -> bool declared,
+                      fn(int) -> bool same_word, fn() -> text before) -> (EditorMember,option<int>) {
+    let expression = !bound && !implementation;
+    let owner = if count<2 { 0 } else { count-2 };
+    let recent = if count>=2 && expression && alias!="" { some(owner) } else { none::<int>() };
+    let hidden = count>=2 && shadowed(owner);
+    if !hidden {
+        if let some((local,name)) = imported() {
+            if local { return (EditorMember::Local(name),recent); }
+            return (EditorMember::Standard(name,expression && type_slot(owner)),recent);
+        }
+    }
+    if count<2 { return (EditorMember::Empty,none::<int>()); }
+    if hidden { return (EditorMember::Receiver(owner,false,false),recent); }
+
+    // Generic enum paths can have a closing angle bracket before the
+    // dot, so resolve variants even for a receiver with no bare name.
+    let tight = expression && adjacent(owner);
+    let typed = tight && type_slot(owner);
+    if tight && !typed {
+        if let some(items) = variants(count) {
+            return (EditorMember::Variants(items),none::<int>());
+        }
+    }
+    if alias=="" || declared() {
+        return (EditorMember::Receiver(owner,false,false),recent);
+    }
+    let annotation = if tight { typed } else { type_slot(owner) };
+    if expression && !annotation && same_word(owner) && editor_core_owner(before(),alias) {
+        return (EditorMember::Core(owner),none::<int>());
+    }
+    (EditorMember::Receiver(owner,true,annotation),recent)
+}
