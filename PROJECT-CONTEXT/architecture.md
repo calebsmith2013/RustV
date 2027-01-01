@@ -745,6 +745,9 @@ After module binding and declaration discovery, `plan_awaits` in `compiler/calls
 
 `compiler/method_calls.rv` also checks the complete parameter list,
 defaults and body of a local inherent method in a bounded token range.
+Run `python3 tools/contracts.py compiler.calls --stage 2`. Keep the
+scalar checks inside `trials` in `test_compiler_leaf_methods` so every
+replayed input exercises the 128-token boundary and trace placement.
 Only a concrete receiver may use its synchronous scalar entry. The async
 entry and default relay call the same body. `ParameterText` keeps each
 parameter alongside the rendered list. Reuse both on a signature cache
