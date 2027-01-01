@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The host keeps the original OS strings for project resolution. Help
+// takes precedence anywhere, including after an invalid switch.
+fn console_arguments(list<text> words, text usage) -> result<option<bool>> {
+    let mut library = false;
+    let mut locked = false;
+    let mut invalid = false;
+    for word in words {
+        if word=="--help" || word=="-h" { return ok(none()); }
+        if word=="--locked" && !locked { locked=true; }
+        else if library || (word!="" && text_byte_at(word,0)==45) { invalid=true; }
+        else { library=true; }
+    }
+    if invalid || (locked && !library) { return err(usage); }
+    ok(some(library))
+}
+
+// Seal the same client used by the evaluator. The project loader must
+// see the entry and manifest before it snapshots the library's inputs.
+// Describe an imported library only once, before publishing either file.
+fn console_client(option<text> relative, text lock_name, fn(text) -> text quote,
+                  fn() -> result<text> describe, fn() -> result<text> seal, fn() -> text signatures,
+                  mut fn(bool,text,text) -> result<unit> write) -> result<unit> {
+    let mut manifest = "[package]\nname = \"console-client\"\n";
+    let mut api = "{\"project\":\"\",\"modules\":{},\"items\":[]}";
+    if let some(path) = relative {
+        manifest+="[dependencies]\nsubject = "+quote(path)+"\n";
+        api=describe()?;
+    }
+    write(true,"RustV.toml",manifest)?;
+    write(true,"main.rv","fn main() {}\n")?;
+    write(true,lock_name,seal()?)?;
+    write(false,"library.json",api)?;
+    write(false,"standard.json",signatures())
+}

@@ -3042,6 +3042,8 @@ Integrity	compiler.backend_messages	test_backend_suggestions	compiler.backend_bo
 Integrity	compiler.embedded_files	test_asset_paths	compiler.asset_relative compiler.asset_call	Accept only a relative literal path and recognize calls before watch and library scans
 Limits	compiler.embedded_files	test_asset_slots	compiler.asset_slot compiler.asset_access	Reuse each cached file before charging the project budget and check UTF-8 on the first text read
 Integrity	compiler.embedded_files	test_asset_output	compiler.asset_filename compiler.asset_body compiler.asset_definition	Use one staged name for each data slot and emit web paths, byte literals and shared accessors
+Input	compiler.console_client	test_console_options	compiler.console_arguments	Resolve the console library, help and duplicate lock flags without changing path spellings
+Integrity	compiler.console_client	test_console_client	compiler.console_client	Report failed snapshots, locks and writes while staging scratch and library sessions
 Input	compiler.preview_commands	test_play_selection	compiler.preview_plan	Select live, native and packaged previews while retaining original input positions
 Limits	compiler.preview_commands	test_play_failures	compiler.preview_plan	Check port bounds, repeated flags, help, missing operands and incompatible modes
 Integrity	compiler.preview_commands	test_play_build	compiler.preview_command	Keep output, controls, replay and arguments in their child command positions

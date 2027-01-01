@@ -223,7 +223,7 @@
 - [Synchronous RustV](docs/embedded.md#scope) can convert text to a native path with `path` and check a host path for UTF-8 with `path_text`.
 - The [station project](docs/station-project.md) demonstrates a bounded worker pool, live queue inspection, deadline replay and safe retry. Upgrade a versioned library with a named argument and CSV column change, then compare the native bundle and offline browser report.
 
-- [`rustv console`](docs/toolchain.md#explore-a-library-in-the-native-console) opens a native session with the standard SDK or a local RustV library. Inspect signatures and inferred types, run expressions explicitly, keep bindings through errors and save the last successful experiment as a test.
+- [`rustv console`](docs/toolchain.md#explore-a-library-in-the-native-console) opens a native session with the standard SDK or a local RustV library. Inspect signatures and inferred types, run expressions explicitly, keep bindings through errors and save the last successful experiment as a test. The staged compilers now use RustV to prepare and lock the console client before the session starts.
 
 - [`rustv bundle`](docs/application-bundles.md) builds a native application folder or ZIP with assets, libraries, notices, checksums and a report of host requirements. The RustV dependency reader checks ELF64, PE32+ and thin 64-bit Mach-O binaries without executing them. The compiler checks the library list and host requirements before publishing either output. The 8 MiB cutoff for optimizing the checksum and ZIP helper now counts the executable and supplied libraries as well as assets. The Linux SDK can link against a relocatable runtime. Use [`fs.application_dir()`](docs/api/fs.md#locate-an-application-asset) to find files beside the executable.
 
