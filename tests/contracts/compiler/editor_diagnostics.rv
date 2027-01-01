@@ -113,3 +113,75 @@ fn test_editor_separate() -> result<unit> {
         ok(())
     })
 }
+
+// The second snapshot may supersede a check during project discovery.
+fn test_editor_check_batch() -> result<unit> {
+    test.equal(editor_check_delay(false),2);
+    test.equal(editor_check_delay(true),18);
+    trials(|n| {
+        let count = n%97;
+        let width = 1+(n/100)%9;
+        let groups = (count+width-1)/width;
+        let allowed = (n/1000)%(2*groups+3);
+        let mut validations = 0;
+        let mut started = list<int>();
+        let mut done = 0;
+        editor_check_batch(count,|| {
+            validations+=1;
+            validations<=allowed
+        },|i| {
+            push(started,i);
+            [for j in i..(i+width) { j }]
+        },|| { done+=1; });
+        let expected = [for g in 0..groups if g*2<allowed { g*width }];
+        test.equal(started,expected);
+        test.equal(done,if allowed/2<groups { allowed/2 } else { groups });
+        test.expect(validations<=allowed+1,"no work after a superseding edit");
+        ok(())
+    })
+}
+
+fn test_editor_notifications() -> result<unit> {
+    trials(|n| {
+        let kept = "file:///雪"+int_text(n)+".rv";
+        let next = "file:///new.rv";
+        let mut rows = [(next,true),(kept,true)];
+        let mut cleared = list<text>();
+        let present = |uri| uri==kept || uri==next;
+        test.equal(editor_notifications(["a",kept,"c"],present,
+            |uri| { push(cleared,uri); },|| list_pop(rows)),some([kept,next]));
+        test.equal(cleared,["a","c"]);
+        let mut failure = [(next,true),(kept,false)];
+        test.equal(editor_notifications([kept,next],present,
+            |uri| { push(cleared,uri); },|| list_pop(failure)),none::<list<text>>());
+        test.equal(list_len(failure),1);
+        test.equal(editor_notifications([kept,next],|uri| false,
+            |uri| { push(cleared,uri); },|| none::<(text,bool)>()),some(list<text>()));
+        test.equal(cleared,["a","c",kept,next]);
+        ok(())
+    })
+}
+
+fn test_editor_check_edit() -> result<unit> {
+    trials(|n| {
+        let read = |s| driver_json(|i| text_byte_at(s,i),|a,b| s[a..b]);
+        let version = n%10000;
+        let doc = read("{\"version\":"+int_text(version)+"}")?;
+        let params = read("{\"text\":\"雪\"}")?;
+        let yes = read("{\"text\":\"雪\",\"includeFix\":true}")?;
+        let bad = read("{\"text\":\"雪\",\"includeFix\":null}")?;
+        let empty = || none::<int>();
+        test.equal(editor_check_edit(doc,bad,~0,none(),0,empty),err("includeFix must be a boolean"));
+        test.equal(editor_check_edit(doc,params,~0,none(),0,empty),
+            err("open the RustV document before checking an edit"));
+        test.equal(editor_check_edit(doc,yes,~0,some(version+1),0,empty),
+            err("the document changed before the edit check"));
+        test.equal(editor_check_edit(doc,params,~0,some(version),0,empty),ok(("雪",false)));
+        let mut sizes = [version,1];
+        test.equal(editor_check_edit(doc,yes,version,some(version),version+1,|| list_pop(sizes)),ok(("雪",true)));
+        let mut large = [1,~0];
+        test.equal(editor_check_edit(doc,yes,~0,some(version),~0,|| list_pop(large)),
+            err("editor project exceeds 64 MiB"));
+        ok(())
+    })
+}

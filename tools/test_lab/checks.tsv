@@ -2918,6 +2918,9 @@ Integrity	compiler.editor_scope	test_editor_callback_scope	compiler.editor_callb
 Integrity	compiler.editor_scope	test_editor_visibility	compiler.editor_initializer compiler.editor_last compiler.editor_visible	Expose a local after its initializer while keeping its own definition selectable.
 Integrity	compiler.editor_snapshot	test_editor_snapshot	compiler.driver_array compiler.editor_route compiler.editor_snapshot	Validate editor file rows, bounded package paths and per-owner bindings before use.
 Integrity	compiler.editor_snapshot	test_editor_encode	compiler.editor_encode compiler.editor_report	Write plain and project snapshots under the editor byte limit and format typed diagnostics.
+Integrity	compiler.editor_diagnostics	test_editor_check_batch	compiler.editor_check_delay compiler.editor_check_batch	Check each project once per snapshot and discard stale work before compilation.
+Integrity	compiler.editor_diagnostics	test_editor_notifications	compiler.editor_notifications	Clear obsolete editor reports first and stop when a publication fails.
+Integrity	compiler.editor_diagnostics	test_editor_check_edit	compiler.editor_check_edit	Check wire fields, document versions and the byte limit before queuing an edit.
 Integrity	compiler.editor_diagnostics	test_editor_source_reports	compiler.editor_site compiler.editor_source_reports	Format errors and related locations while ignoring files outside the current editor snapshot.
 Integrity	compiler.editor_diagnostics	test_editor_cli_reports	compiler.editor_row compiler.editor_output compiler.editor_message_range compiler.editor_publish	Recover file paths, coordinates and hints from compiler output and publish versioned diagnostics.
 Integrity	compiler.editor_diagnostics	test_editor_edit_reports	compiler.editor_edit_report	Preserve total counts and bound encoded rows on isolated edit checks.
