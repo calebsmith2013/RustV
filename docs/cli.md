@@ -248,6 +248,24 @@ code 1. The [module protocol](lantern-web.md#use-the-module-in-a-different-page)
 uses `reserve`, `start` and `message`. Console programs need no frame or
 update calls.
 
+### Read a text file in a compiled console
+
+For larger input, pass the contents of one file to the raw compiled module.
+The host reads the file and supplies its text. A string in the `file` field
+is the content itself. The module has no access to a path on the host.
+
+```js
+const run = compiledProgram(binary)
+const result = run({args: ["report"], stdin: {file: await selectedFile.text()}})
+```
+
+The program reads this input with the same `io.read_line()` calls. The
+file can contain up to 8 MiB of UTF-8 text. Arguments still have a separate
+32 KiB allowance and a limit of 256 entries. The entire serialized launch
+message, including JSON escapes, must fit in 12 MiB plus 64 KiB. A string
+`stdin` still shares 32 KiB with the arguments. The HTML input boxes,
+playground and game protocol keep their existing limits.
+
 ## Build without Cargo
 
 The SDK builder verifies [mirrored crate sources](../stdlib/vendor/README.md) and precompiles their RustV bindings. Creating the base SDK from source requires a compatible Rust toolchain and native development files. The repository includes all locked registry packages for the compiler and standard library. An installed Linux SDK can compile these applications with an empty executable search path and an empty Cargo home.

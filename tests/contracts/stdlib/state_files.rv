@@ -862,6 +862,22 @@ fn test_replay_header_limits() -> result<unit> {
 // A cursor always begins at a UTF-8 boundary and never copies the unread
 // suffix. Repeat a read from the original snapshot to check independence.
 fn test_worker_input_lines() -> result<unit> {
+    let file = "{\"stdin\":{\"file\":\"";
+    let exact = text.repeat("🍵",2097152);
+    let content = _web_launch(encoding.bytes(file+exact+"\"},\"args\":[\"a\"]}"),true)?;
+    test.equal(text.byte_len(content.stdin),8388608);
+    test.expect(is_err(_web_launch(encoding.bytes(file+exact+"x\"}}"),true)),"oversize file");
+    let full_argument = text.repeat("🍵",8192);
+    let args = "{\"args\":[\""+full_argument+"\"";
+    let tail = "],\"stdin\":{\"file\":\"x\"}}";
+    test.equal(_web_launch(encoding.bytes(args+tail),true)?.stdin,"x");
+    test.expect(is_err(_web_launch(encoding.bytes(args+",\"\""+tail),true)),"argument separator");
+    test.expect(is_err(_web_launch(encoding.bytes(args+"],\"stdin\":\"x\"}"),true)),"shared input");
+    for bad in ["{}","[]","[\"contents\"]","{\"path\":\"f\"}","{\"file\":null}",
+                "{\"file\":\"x\",\"\\u0066ile\":\"y\"}","{\"file\":\"x\",\"extra\":0}"] {
+        let input = encoding.bytes("{\"stdin\":"+bad+"}");
+        test.expect(is_err(_web_launch(input,true)),"malformed text attachment");
+    }
     let empty = _web_reader("");
     test.expect(is_none(_web_read(empty)),"empty stream");
     let mut many = _web_reader(text.repeat("\n",32768));
@@ -957,6 +973,9 @@ fn test_worker_messages() -> result<unit> {
         test.equal(options.args,["a",value]);
         test.equal(options.stdin,value);
         test.equal(options.saves,some("{}"));
+        let file = encoding.bytes("{\"stdin\":{\"file\":"+quoted+"}}");
+        test.equal(_web_launch(file,true)?.stdin,value);
+        test.expect(is_err(_web_launch(file,false)),"game accepted console input file");
         let replay = "[[],\"\",\"{}\",false,\"{}\"]";
         test.expect(is_err(_web_launch(encoding.bytes(replay),true)),"console replay");
         let game = _web_launch(encoding.bytes(replay),false)?;

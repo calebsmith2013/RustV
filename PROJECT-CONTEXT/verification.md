@@ -53,6 +53,11 @@ When checking search in `tests/browser/docs_read_browser.cjs`, match a module pr
 
 Run `node tests/browser/web_console.cjs build/lantern-local/rustv1 --compiled --browser` to compare native, playground and compiled web output. The web console counts empty arguments toward its 256-argument limit. Its 32 KiB budget includes UTF-8 argument bytes, separators between arguments and standard input. Test the exact limit and the first rejected byte. Keep CRLF, a final lone carriage return and embedded NUL coverage in standard input.
 
+For explicit file input to raw compiled consoles, check the separate 8 MiB
+limit, argument budget and fresh input after failure with the same Node
+suite and `python3 tools/contracts.py stdlib.state_files --stage 2 --replay 0`.
+The contract also rejects duplicate, unrecognized and missing fields.
+
 Run `python3 tests/stages/language_guide.py` for [language guide](../docs/language.md) programs with a `main` function. The test checks each program on every stage. It compares translations for explicit source lists and checks the last stage against any `text` output. Pass the previous module block with the private field and delivery examples. A qualified dependency requires a project, so the runner uses both preceding library blocks and the manifest, then compares native output on all three stages. Keep the example arguments and assets in the test inputs. This check is part of `make check-language`.
 
 When adding a [runnable example to a chapter](../docs/README.md#maintain-the-guides), include its `guide-` ID and exact output in `guide_outputs` in `tests/sdk/docs.py`. A successful site build and link check alone leave this comparison untested.

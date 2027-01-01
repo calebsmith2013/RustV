@@ -53,6 +53,16 @@ function runCases(file, cases) {
         // One empty argument adds exactly one separator to the full input.
         assert.match(web({args: [limitArg, ""], stdin: limitInput}).error, /32 KiB/);
         assert.match(web({args: [], record: true}).error, /no input to record/);
+        if (file === io) {
+            const attachment = "🍵".repeat(2097152);
+            assert.equal(web({stdin: {file: attachment}}).status, 0);
+            assert.match(web({stdin: {file: attachment + "x"}}).error, /8 MiB/);
+            const input = "🍵".repeat(8193);
+            const result = web({args: ["a"], stdin: {file: input + "\r\n\ny"}});
+            assert.equal(result.stdout, "arguments a\n01 " + input + "\n02 \n03 y\n");
+            assert.equal(web({stdin: {file: ""}}).stderr, "read 0\n");
+            assert.match(web({args: new Array(257).fill(""), stdin: {file: ""}}).error, /256 arguments/);
+        }
         // Re-run the first valid input after a failed launch. Its streams and
         // exit code must be independent of the previous calls.
         const [args, stdin, stdout, stderr, status] = cases[0];
