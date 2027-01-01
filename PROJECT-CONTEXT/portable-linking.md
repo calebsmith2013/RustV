@@ -207,7 +207,11 @@ allocation lifetimes in `winldap.rv`. Container discovery stays within the
 chosen base. Separate affiliation reads preserve the original contact
 projection. Reject ranged memberships before interpreting a missing attribute.
 Only a first-page control failure permits a fresh, limited search. Never
-combine a partial page with this result. `make check-winldap-host` substitutes
+combine a partial page with this result. The optional `review_users`,
+`review_profiles` and `review_affiliations` reads in `lib.rv` retain
+eligibility issues in a separate list only after validating the complete
+response and checking the rejected identities. Keep ordinary reads and
+`replace` strict. `make check-winldap-host` substitutes
 an in-memory session. `make check-winldap` links a read-only example and
 runs the target tests in Wine. `tools/contract_winldap.py` instruments
 the kit separately. `make check-winldap-coverage` runs both sets of

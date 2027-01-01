@@ -94,11 +94,13 @@ impl Transport for Fake {
                 } else if names.contains(&"memberOf") {
                     assert!(predicate.contains(&Guid::parse(FIRST).unwrap().predicate()));
                     assert!(names.contains(&"manager") && !names.contains(&"mobile"));
-                    assert_eq!(limit, 1);
+                    assert!(limit == 1 || (limit == 2 && predicate.contains(
+                        &Guid::parse("00112202-4455-6677-8899-aabbccddeeff").unwrap().predicate())));
                 } else {
                     assert!(predicate.contains(&Guid::parse(FIRST).unwrap().predicate()));
                     assert!(names.contains(&"telephoneNumber") && !names.contains(&"mobile"));
-                    assert_eq!(limit, 1);
+                    assert!(limit == 1 || (limit == 2 && predicate.contains(
+                        &Guid::parse("00112202-4455-6677-8899-aabbccddeeff").unwrap().predicate())));
                 }
             }
         }
@@ -531,4 +533,132 @@ fn bounded_policy_reads() {
     }
     assert!(!logic::rv__policy_sid(72, 1, 16));
     assert!(!logic::rv__policy_sid(12, 2, 1));
+}
+
+// Model a status attribute that was absent from an otherwise complete reply.
+fn missing(u8 index, &'static str field) -> Entry {
+    let mut row = user(index, 1, "");
+    row.0.remove(field);
+    row
+}
+
+// Keep every verified user even when a different row's eligibility is unknown.
+#[test]
+fn review_separates_status_issues_across_pages() {
+    let mut disabled = missing(2, "accountExpires");
+    add(&mut disabled, "userAccountControl", "514");
+    let mut expired = user(3, 1, "");
+    add(&mut expired, "accountExpires", "1");
+    let mut invalid = user(4, 1, "");
+    add(&mut invalid, "accountExpires", "9223372036854775808");
+    let mut multiple = user(5, 1, "");
+    multiple.0.get_mut("userAccountControl").unwrap().push(b"512".to_vec());
+    let mut never = user(6, 1, "");
+    add(&mut never, "accountExpires", "0");
+    let pages = vec![
+        Ok(page(vec![user(1, 1, ""), disabled, missing(7, "userAccountControl"), expired], b"\x80\0")),
+        Ok(page(vec![invalid, multiple, never, missing(8, "accountExpires")], &[])),
+    ];
+    let source = fake(root(false), pages, false);
+    let writes = source.writes.clone();
+    let review = open(source).unwrap().review_users(|| false).unwrap();
+    assert_eq!(review.entries.iter().map(|u| u.account.as_str()).collect::<Vec<_>>(), ["test1", "test6"]);
+    assert_eq!(review.unverified.iter().map(|a| (a.account.as_str(), a.issue)).collect::<Vec<_>>(), [
+        ("test7", AccountIssue::MissingControl), ("test4", AccountIssue::InvalidExpiration),
+        ("test5", AccountIssue::InvalidControl), ("test8", AccountIssue::MissingExpiration),
+    ]);
+    assert_eq!(writes.get(), 0);
+}
+
+// Strict reads still fail. An explicit review may separate status failures,
+// but never produce an editable snapshot or read policy for these identities.
+#[test]
+fn review_never_synthesizes_a_profile_or_an_expiry() {
+    let id = Guid::parse(FIRST).unwrap();
+    for (field, value, reason) in [
+        ("userAccountControl", "4294967296", AccountIssue::InvalidControl),
+        ("userAccountControl", "", AccountIssue::InvalidControl),
+        ("accountExpires", "-1", AccountIssue::InvalidExpiration),
+        ("accountExpires", "12 ", AccountIssue::InvalidExpiration),
+    ] {
+        let bad = || {
+            let mut row = user(0x33, 1, "");
+            add(&mut row, field, value);
+            ok(page(vec![row], &[]))
+        };
+        let source = fake(root(false), vec![bad(), bad(), bad(), bad(), bad()], false);
+        let writes = source.writes.clone();
+        let mut client = open(source).unwrap();
+        assert!(matches!(client.users(|| false), Err(Error::Account)));
+        assert!(matches!(client.profiles(&[id], &[Field::Telephone]), Err(Error::Account)));
+        assert!(matches!(client.affiliations(&[id]), Err(Error::Account)));
+        let p = client.review_profiles(&[id], &[Field::Telephone]).unwrap();
+        let a = client.review_affiliations(&[id], true).unwrap();
+        assert!(p.entries.is_empty() && a.entries.is_empty());
+        for list in [&p.unverified, &a.unverified] {
+            assert_eq!(list.len(), 1);
+            assert_eq!((list[0].id, list[0].issue), (id, reason));
+        }
+        assert_eq!(writes.get(), 0);
+    }
+}
+
+// No diagnostics escape on an ambiguous identity, bad scope or partial page.
+#[test]
+fn review_requires_complete_identity_and_search_results() {
+    let read = |rows| open(fake(root(false), vec![Ok(page(rows, &[]))], false))
+        .unwrap().review_users(|| false);
+    let bad = |i| missing(i, "accountExpires");
+    let mut duplicate = bad(2);
+    add(&mut duplicate, "sAMAccountName", "TeSt1");
+    assert!(matches!(read(vec![user(1, 1, ""), duplicate]), Err(Error::Incomplete)));
+    assert!(matches!(read(vec![bad(1), user(1, 1, "")]), Err(Error::Incomplete)));
+    assert!(matches!(read(vec![bad(1), bad(1)]), Err(Error::Incomplete)));
+    let mut unidentified = bad(1);
+    unidentified.0.remove("objectGUID");
+    assert!(matches!(read(vec![unidentified]), Err(Error::Read)));
+    let mut outside = bad(1);
+    add(&mut outside, "distinguishedName", "CN=Outside,DC=elsewhere,DC=org");
+    assert!(matches!(read(vec![outside]), Err(Error::Scope)));
+    let id = Guid::parse(FIRST).unwrap();
+    let mut client = open(fake(root(false), vec![Ok(page(vec![bad(1)], &[]))], false)).unwrap();
+    assert!(matches!(client.review_profiles(&[id], &[Field::Telephone]), Err(Error::Incomplete)));
+    let first = || ok(page(vec![bad(1), user(2, 1, "")], b"\x80\0"));
+    let mut client = open(fake(root(false), vec![first(), Err(Error::Paging)], false)).unwrap();
+    assert!(matches!(client.review_users(|| false), Err(Error::Paging)));
+    let mut client = open(fake(root(false), vec![first()], false)).unwrap();
+    let mut calls = 0;
+    assert!(matches!(client.review_users(|| { calls += 1; calls > 1 }), Err(Error::Cancelled)));
+}
+
+// A GUID batch has no paging continuation. Even a well-formed identity
+// cannot be projected from a partial reply or a duplicate account name.
+#[test]
+fn review_checks_the_whole_batch_before_reading_details() {
+    let first = Guid::parse(FIRST).unwrap();
+    let mut second = first;
+    second.0[0] = 2;
+    let fields = [Field::Telephone];
+    let read = |entries, next: &[u8]| {
+        open(fake(root(false), vec![Ok(page(entries, next))], false)).unwrap()
+    };
+    let partial = || read(vec![missing(0x33, "accountExpires")], b"more");
+    assert!(matches!(partial().review_profiles(&[first], &fields), Err(Error::Incomplete)));
+    assert!(matches!(partial().review_affiliations(&[first], false), Err(Error::Incomplete)));
+    assert!(matches!(partial().profiles(&[first], &fields), Err(Error::Incomplete)));
+    let mut extra = read(vec![user(0x33, 1, ""), user(0x33, 1, "")], &[]);
+    assert!(matches!(extra.review_profiles(&[first], &fields), Err(Error::Incomplete)));
+    let mut duplicate = missing(2, "userAccountControl");
+    add(&mut duplicate, "sAMAccountName", "TeSt51");
+    let mut ambiguous = read(vec![user(0x33, 1, ""), duplicate], &[]);
+    assert!(matches!(ambiguous.review_profiles(&[first, second], &fields), Err(Error::Incomplete)));
+    let mut unexpected = read(vec![user(0x33, 1, ""), missing(3, "accountExpires")], &[]);
+    assert!(matches!(unexpected.review_affiliations(&[first, second], true), Err(Error::Incomplete)));
+    let mut mixed = read(vec![missing(2, "userAccountControl"), user(0x33, 1, "123")], &[]);
+    let profiles = mixed.review_profiles(&[first, second], &fields).unwrap();
+    assert_eq!(profiles.entries.len(), 1);
+    assert_eq!(profiles.unverified.len(), 1);
+    assert_eq!(profiles.entries[0].user().id, first);
+    assert_eq!(profiles.unverified[0].id, second);
+    assert_eq!(profiles.unverified[0].issue, AccountIssue::MissingControl);
 }

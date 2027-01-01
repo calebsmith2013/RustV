@@ -70,6 +70,19 @@ the operation. Do not pass its session between threads.
   later page failures, duplicate identities or incomplete results return
   an error. A user scan reads at most 100,000 entries
   and 1,000 pages. Missing results are never instructions to delete users.
+* For an interactive review, use `review_users(cancelled)`,
+  `review_profiles(ids, fields)` or `review_affiliations(ids, include_policy)`.
+  Each returns an `AccountReview`. Only `entries` contains eligible results.
+  `unverified` lists GUIDs and account names with an `AccountIssue` for a
+  missing or invalid `userAccountControl` or `accountExpires`. Keep these
+  diagnostics private. Never use them as updates, removals or evidence of
+  access. Set `include_policy` only with permission to read policy evidence.
+  Resolve the reported field or its read permissions and repeat the review.
+  No missing date is treated as a never-expiring account. Cancellation,
+  duplicate identities, unexpected GUIDs, invalid scope and incomplete
+  pages fail the entire review. Ordinary reads and `replace` still require
+  valid account status. All GUID lookups reject a reply with a continuation
+  cookie or more rows than requested before any optional policy lookup.
 * `Guid::parse` accepts a nonzero GUID in dashed form. Formatting the
   result returns the same identifier in lowercase. The library translates
   between this form and AD binary byte order.
