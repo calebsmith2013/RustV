@@ -63,6 +63,18 @@ impl Transport for Fake {
         match self.calls {
             0 => assert!(!subtree && base.is_empty() && cookie.is_none()),
             1 => assert!(!subtree && base == BASE && cookie.is_none()),
+            _ if !subtree && names.contains(&"userAccountControl") => {
+                assert!(cookie.is_none() && limit == 1);
+                assert!(inside(base, BASE) && base.starts_with("CN=User "));
+                let index: u8 = base[8..].split(',').next().unwrap().parse().unwrap();
+                let id = user(index, 1, "").identity().unwrap().0;
+                assert!(predicate.contains(&id.predicate()));
+                assert!(predicate.contains(r"(memberOf=CN=Lab \281\29\2a,DC=example,DC=org)"));
+                assert!(predicate.contains("(objectCategory=person)(objectClass=user)(!(userAccountControl:"));
+                assert!(IDENTITY.iter().all(|f| names.contains(f)));
+                assert!(names == IDENTITY || names.contains(&"uSNChanged")
+                    && (names.contains(&"memberOf") != names.contains(&"telephoneNumber")));
+            }
             _ if !subtree => {
                 assert!(cookie.is_none() && limit == 1 && inside(base, DOMAIN));
                 assert!(names.contains(&"distinguishedName"));
@@ -715,4 +727,106 @@ fn review_matches_filtered_identifiers_to_the_requested_batch() {
     let valid = read(2).review_profiles(&ids, &fields).unwrap();
     assert_eq!(valid.entries.len(), 1);
     assert!(valid.unverified.is_empty());
+}
+
+// A verified result must come entirely from one read. The budget spans
+// pages and subsequent calls. Do not retry an ambiguous scalar or bad number.
+#[test]
+fn bounded_status_rechecks_wait_for_the_last_page() {
+    let mut invalid = user(6, 1, "");
+    add(&mut invalid, "userAccountControl", "not numeric");
+    let source = fake(root(false), vec![
+        Ok(page(vec![missing(1, "userAccountControl"), invalid], b"\x80\0")),
+        Ok(page(vec![missing(2, "accountExpires"), missing(3, "accountExpires")], &[])),
+        Ok(page(vec![user(1, 1, "")], &[])),
+        Ok(page(vec![missing(2, "accountExpires")], &[])),
+        Ok(page(vec![missing(0x33, "userAccountControl")], &[])),
+    ], false);
+    let writes = source.writes.clone();
+    let mut book = open(source).unwrap();
+    book.set_status_recheck_limit(2);
+    let result = book.review_users(|| false).unwrap();
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].account, "test1");
+    assert_eq!(result.unverified.len(), 3);
+    assert_eq!(book.status_recheck(result.entries[0].id), Some(StatusCheck::Verified));
+    assert!(book.status_recheck(result.unverified[0].id).is_none());
+    assert_eq!(book.status_recheck(result.unverified[1].id), Some(StatusCheck::Missing));
+    assert!(book.status_recheck(result.unverified[2].id).is_none());
+    let id = Guid::parse(FIRST).unwrap();
+    let later = book.review_profiles(&[id], &[Field::Telephone]).unwrap();
+    assert!(later.entries.is_empty() && later.unverified.len() == 1);
+    assert!(book.status_recheck(result.entries[0].id).is_none());
+    assert_eq!(writes.get(), 0);
+}
+
+// Hold denied, moved, changed and ineligible identities even on a successful search.
+#[test]
+fn status_rechecks_never_guess_or_combine_fields() {
+    let id = Guid::parse(FIRST).unwrap();
+    let mut renamed = user(0x33, 1, "");
+    add(&mut renamed, "sAMAccountName", "another");
+    let mut moved = user(0x33, 1, "");
+    add(&mut moved, "distinguishedName", &format!("CN=Unexpected,{BASE}"));
+    let mut disabled = user(0x33, 1, "");
+    add(&mut disabled, "userAccountControl", "514");
+    let mut invalid = user(0x33, 1, "");
+    add(&mut invalid, "accountExpires", "bad");
+    for (reply, expected) in [
+        (Err(Error::Denied), StatusCheck::Denied),
+        (Err(Error::MissingBase), StatusCheck::Unavailable),
+        (Ok(page(vec![], &[])), StatusCheck::Unavailable),
+        (Ok(page(vec![renamed], &[])), StatusCheck::Changed),
+        (Ok(page(vec![moved], &[])), StatusCheck::Changed),
+        (Ok(page(vec![user(0x33, 2, "")], &[])), StatusCheck::Changed),
+        (Ok(page(vec![disabled], &[])), StatusCheck::Ineligible),
+        (Ok(page(vec![invalid], &[])), StatusCheck::Invalid),
+        (Ok(page(vec![missing(0x33, "accountExpires")], &[])), StatusCheck::Missing),
+    ] {
+        let mut book = open(fake(root(false), vec![
+            Ok(page(vec![missing(0x33, "userAccountControl")], &[])), reply,
+        ], false)).unwrap();
+        book.set_status_recheck_limit(8);
+        let result = book.review_affiliations(&[id], false).unwrap();
+        assert!(result.entries.is_empty() && result.unverified.len() == 1);
+        assert_eq!(book.status_recheck(id), Some(expected));
+    }
+    let mut book = open(fake(root(false), vec![
+        Ok(page(vec![missing(0x33, "accountExpires")], &[])),
+        Ok(page(vec![user(0x33, 1, "499")], &[])),
+        Ok(page(vec![missing(0x33, "accountExpires")], &[])),
+    ], false)).unwrap();
+    book.set_status_recheck_limit(8);
+    let result = book.review_profiles(&[id], &[Field::Telephone]).unwrap();
+    assert!(result.unverified.is_empty());
+    assert_eq!(result.entries[0].value(Field::Telephone), Some("499"));
+    assert!(matches!(book.profiles(&[id], &[Field::Telephone]), Err(Error::Account)));
+}
+
+// Fail before exposing data on a conflicting, incomplete or cancelled read.
+#[test]
+fn status_rechecks_preserve_scope_and_cancellation() {
+    let mut outside = user(1, 1, "");
+    add(&mut outside, "distinguishedName", &format!("CN=User 1,{DOMAIN}"));
+    for (reply, expected) in [
+        (Err(Error::Referral), Error::Referral),
+        (Ok(page(vec![user(2, 1, "")], &[])), Error::Incomplete),
+        (Ok(page(vec![user(1, 1, "")], b"cookie")), Error::Incomplete),
+        (Ok(page(vec![outside], &[])), Error::Scope),
+    ] {
+        let mut book = open(fake(root(false), vec![
+            Ok(page(vec![missing(1, "accountExpires")], &[])), reply,
+        ], false)).unwrap();
+        book.set_status_recheck_limit(1);
+        assert_eq!(book.review_users(|| false).err(), Some(expected));
+    }
+    for duplicate in [true, false] {
+        let mut rows = vec![missing(1, "userAccountControl")];
+        if duplicate { rows.push(user(1, 1, "")); }
+        let mut book = open(fake(root(false), vec![Ok(page(rows, &[]))], false)).unwrap();
+        book.set_status_recheck_limit(1);
+        let mut stop = false;
+        let result = book.review_users(|| std::mem::replace(&mut stop, true));
+        assert_eq!(result.err(), Some(if duplicate { Error::Incomplete } else { Error::Cancelled }));
+    }
 }
