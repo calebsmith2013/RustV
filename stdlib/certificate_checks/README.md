@@ -19,7 +19,7 @@ No check downloads issuers or revocation lists.
 | Trust paths | [Path search, work limits and diagnostic priority](../../core/net/cert_paths.rv) | [Borrowed issuers](certificate_paths.rv) |
 | Handshake authentication | [Schemes and signed inputs](../../core/net/cert_handshake.rv) | [Peer signatures](certificate_handshake.rv), [local keys](certificate_signers.rv) |
 | Signatures | [Algorithm selection](../../core/net/cert_profiles.rv) | [Provider profiles](certificate_algorithms.rv), [verification](certificate_signatures.rv) |
-| Direct revocation lists | [Records](../../core/net/cert_revocation.rv), [distribution points](../../core/net/cert_locations.rv) | [Lists](certificate_lists.rv), [entries](certificate_entries.rv) |
+| Direct revocation lists | [Serial indexes and revocation policy](../../core/net/cert_revocation.rv), [distribution points](../../core/net/cert_locations.rv) | [Lists](certificate_lists.rv), [entries](certificate_entries.rv) |
 | Certificate transparency | [Metadata](../../core/net/cert_timestamps.rv) | [Timestamp iterator](certificate_timestamps.rv) |
 
 For [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.3),

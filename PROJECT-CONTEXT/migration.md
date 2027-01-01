@@ -325,7 +325,12 @@ the workspace lock. The SDK still needs native libraries.
 each attempt. A limit error stops the search even after a higher quality
 ordinary failure. Keep the first error at the best rank with its original
 timestamps and context. `certificate_errors.rv` maps provider variants to
-RustV issue tags. Run `python3 tools/contracts.py stdlib.cert_policy
+RustV issue tags. `_crl_choose` selects the first matching direct list.
+`_crl_confirm` checks its signature before expiry, signer permissions and
+serial lookup. Never try a second list after a failure. Owned indexes
+validate every row before publication. Borrowed lookups parse through
+the first match. Both preserve DER serial sign bytes. Check ordering and
+malformed tails with `python3 tools/contracts.py stdlib.cert_policy
 stdlib.certificate_checks --stage 2`.
 `core/net/session_flow.rv` accepts an input only in the expected phase.
 `_hs_expected` selects one operation for the phase and input. `_hs_advance`

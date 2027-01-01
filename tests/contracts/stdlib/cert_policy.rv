@@ -355,3 +355,64 @@ fn test_cert_pin() -> result<unit> {
         ok(())
     })
 }
+
+// Keep the DER sign byte in both representations. The borrowed path can
+// stop at a match, while indexing must validate an incomplete trailing row.
+fn test_crl_lookups() -> result<unit> {
+    trials(|n| {
+        let data = embed_bytes("certs/revoked.der");
+        let read = |i: int| byte_at(data,i);
+        let serial = |span: _Der| data[span.body..span.end];
+        let ok(meta) = _crl_read(bytes.len(data),read) else { return err("list"); };
+        let entries = meta.entries;
+        let key = hex"0080";
+        let ok(rows) = _crl_serials(entries,read,serial) else { return err("serials"); };
+        test.equal(map_len(rows),1);
+        test.equal(map_get(rows,hex"80"),none());
+        let found = map_get(rows,key);
+        test.expect(is_some(found),"signed serial");
+        test.equal(_crl_find(entries,read,|span| serial(span)==key),ok(found));
+        test.equal(_crl_find(entries,read,|span| serial(span)==hex"80"),ok(none()));
+        let longer = _Der(entries.tag,entries.start,entries.body,entries.end+1);
+        test.equal(_crl_find(longer,read,|_| true),ok(found));
+        test.expect(is_err(_crl_find(longer,read,|_| false)),"malformed tail");
+        test.expect(is_err(_crl_serials(longer,read,serial)),"partial index");
+        let short = _Der(entries.tag,entries.start,entries.body,entries.end-1-n%3);
+        test.expect(is_err(_crl_find(short,read,|_| true)),"truncated record");
+        ok(())
+    })
+}
+
+// Only the first covering list is authoritative. Skip unrelated issuers
+// without a comparison and keep budget errors even when unknown is allowed.
+fn crl_answer(bool yes) -> result<bool> { ok(yes) }
+
+fn test_crl_policy() -> result<unit> {
+    trials(|n| {
+        let k = 1+n%12;
+        let mut tried = list<int>();
+        let selected = _crl_choose(k+3,true,false,true,|i| i>=k-1,|i| {
+            push(tried,i);
+            crl_answer(i>=k)
+        });
+        test.equal(selected,ok(_CrlChoice::Check(k)));
+        test.equal(tried,[k-1,k]);
+        test.equal(_crl_choose(1,false,false,false,|_| true,|_| err("unexpected")),ok(_CrlChoice::Skip));
+        test.equal(_crl_choose(1,false,true,true,|_| true,|_| err("limit")),err("limit"));
+        test.equal(_crl_choose(k,true,true,true,|_| false,|_| err("unused")),ok(_CrlChoice::Skip));
+        test.equal(_crl_choose(k,true,true,false,|_| true,|_| crl_answer(false)),ok(_CrlChoice::Missing));
+        test.equal(_crl_choose(0,true,true,false,|_| true,|_| crl_answer(true)),ok(_CrlChoice::Missing));
+        let pass = || ok(());
+        let broken = || err("invalid");
+        let deny = || err("signer");
+        let reject = || ok(true);
+        test.equal(_crl_confirm(true,k,k,"expired","listed",broken,deny,reject),err("invalid"));
+        test.equal(_crl_confirm(true,k,k,"expired","listed",pass,deny,reject),err("expired"));
+        test.equal(_crl_confirm(true,k+1,k,"expired","listed",pass,pass,reject),err("expired"));
+        test.equal(_crl_confirm(false,k,k,"expired","listed",pass,deny,reject),err("signer"));
+        test.equal(_crl_confirm(false,k,k,"expired","listed",pass,pass,reject),err("listed"));
+        test.equal(_crl_confirm(true,k-1,k,"expired","listed",pass,pass,|| err("entry")),err("entry"));
+        test.equal(_crl_confirm(true,k-1,k,"expired","listed",pass,pass,|| ok(false)),ok(()));
+        ok(())
+    })
+}

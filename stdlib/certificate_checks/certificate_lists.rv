@@ -8,7 +8,7 @@ use std::{borrow::Cow,collections::BTreeMap,sync::Arc};
 struct Index<'a> {
     data:Cow<'a,[u8]>,
     meta:policy::rv__Revocations,
-    serials:Option<BTreeMap<Vec<u8>,policy::rv__Revoked>>,
+    serials:Option<BTreeMap<Arc<[u8]>,policy::rv__Revoked>>,
 }
 
 impl<'a> Index<'a> {
@@ -17,11 +17,9 @@ impl<'a> Index<'a> {
     fn parse(Cow<'a,[u8]> data) -> Result<Self,Error> {
         let meta=policy::rv__crl_read(data.len() as u64,reader(&data)).map_err(failure)?;
         let serials=if matches!(&data,Cow::Owned(_)) {
-            let mut rows=BTreeMap::new();
-            policy::rv__crl_index(meta.p_entries,reader(&data),|item|{
-                rows.insert(contents(&data,item.p_serial).to_vec(),item);
-            }).map_err(failure)?;
-            Some(rows)
+            let rows=policy::rv__crl_serials(meta.p_entries,reader(&data),
+                |serial|Arc::from(contents(&data,serial))).map_err(failure)?;
+            Some(rows.into_map())
         } else {None};
         Ok(Self{data,meta,serials})
     }
@@ -84,12 +82,9 @@ impl CertRevocationList<'_> {
         if let Some(rows)=&list.serials {
             return rows.get(serial).map(|row|entry(&list.data,*row)).transpose();
         }
-        let Self::Borrowed(borrowed)=self else {return Err(Error::BadDer);};
-        for row in borrowed {
-            let value=row?;
-            if value.serial_number==serial {return Ok(Some(value));}
-        }
-        Ok(None)
+        policy::rv__crl_find(list.meta.p_entries,reader(&list.data),
+            |field|contents(&list.data,field)==serial).map_err(failure)?
+            .map(|row|entry(&list.data,row)).transpose()
     }
 
     // Use exact issuer names when looking for an authoritative list.
@@ -161,27 +156,31 @@ impl RevocationOptions<'_> {
     pub(super) fn check(&self,Cert<'_> child,bool leaf,Option<Cert<'_>> parent,&[u8] spki,
                         &[&dyn SignatureVerificationAlgorithm] algorithms,UnixTime time,
                         &mut super::paths::Budget budget) -> Result<(),Error> {
-        if !leaf && self.depth==RevocationCheckDepth::EndEntity { return Ok(()); }
-        for candidate in self.crls {
-            if candidate.issuer()!=child.issuer() { continue; }
-            let crl=candidate.index();
-            if !policy::rv__crl_covers(crl.meta.p_scope,leaf,child.fields.p_extensions.p_distribution,
-                                      reader(child.data),reader(&crl.data),||budget.charge(policy::rv__CertWork::v_Comparison)).map_err(failure)? {
-                continue;
-            }
-            signatures::verify(algorithms,spki,&crl.data,crl.meta.p_signed,budget)
-                .map_err(list_error)?;
-            let next_update=instant(crl.meta.p_next_update);
-            if self.expiration==ExpirationPolicy::Enforce && time>=next_update {
-                return Err(Error::CrlExpired{time,next_update});
-            }
-            if let Some(issuer)=parent {
-                policy::rv__crl_signer(issuer.fields.p_extensions.p_usage,reader(issuer.data)).map_err(failure)?;
-            }
-            if candidate.find_serial(child.serial())?.is_some() { return Err(Error::CertRevoked); }
-            return Ok(());
-        }
-        if self.unknown==UnknownStatusPolicy::Allow { Ok(()) }
-        else { Err(Error::UnknownRevocationStatus) }
+        use policy::rv__CrlChoice as Choice;
+        let selected=policy::rv__crl_choose(self.crls.len() as u64,leaf,
+            self.depth==RevocationCheckDepth::Chain,self.unknown==UnknownStatusPolicy::Allow,
+            |i| self.crls[i as usize].issuer()==child.issuer(),
+            |i| {
+                let crl=self.crls[i as usize].index();
+                policy::rv__crl_covers(crl.meta.p_scope,leaf,child.fields.p_extensions.p_distribution,
+                    reader(child.data),reader(&crl.data),||budget.charge(policy::rv__CertWork::v_Comparison))
+                    .map_err(failure)
+            })?;
+        let candidate=match selected {
+            Choice::v_Skip=>return Ok(()),
+            Choice::v_Missing=>return Err(Error::UnknownRevocationStatus),
+            Choice::v_Check(i)=>self.crls[i as usize],
+        };
+        let crl=candidate.index();
+        let next=crl.meta.p_next_update;
+        policy::rv__crl_confirm(self.expiration==ExpirationPolicy::Enforce,time.as_secs(),next,
+            Error::CrlExpired{time,next_update:instant(next)},Error::CertRevoked,
+            || signatures::verify(algorithms,spki,&crl.data,crl.meta.p_signed,budget).map_err(list_error),
+            || match parent {
+                Some(issuer)=>policy::rv__crl_signer(issuer.fields.p_extensions.p_usage,reader(issuer.data))
+                    .map_err(failure),
+                None=>Ok(()),
+            },
+            || candidate.find_serial(child.serial()).map(|entry|entry.is_some()))
     }
 }

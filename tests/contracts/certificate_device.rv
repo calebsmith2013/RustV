@@ -98,6 +98,20 @@ fn check_lists(&EndEntityCert<'_> leaf,&[TrustAnchor<'_>] roots,&[CertificateDer
     let mut invalid=REVOKED.to_vec();
     invalid[REVOKED.len()-1-index%64]^=1;
     let changed:CertRevocationList<'_>=OwnedCertRevocationList::from_der(&invalid).unwrap().into();
+    // Never retry a later list after authenticating the first covering list.
+    // Even an allow-unknown policy cannot pardon a bad signature or revocation.
+    for (first,second,expected) in [
+        (&view,&clear,Err(Error::CertRevoked)),
+        (&clear,&owned,Ok(())),
+        (&changed,&clear,Err(Error::InvalidCrlSignatureForPublicKey)),
+    ] {
+        let lists=[first,second];
+        let policy=RevocationOptionsBuilder::new(&lists).unwrap()
+            .with_depth(RevocationCheckDepth::EndEntity).with_status_policy(UnknownStatusPolicy::Allow);
+        let checked=leaf.verify_for_usage(ALL_VERIFICATION_ALGS,roots,peers,now,
+            KeyUsage::server_auth(),Some(policy.build()),None);
+        assert_eq!(checked.map(|_|()),expected);
+    }
     for list in [&view,&owned,&clear,&changed] {
         assert_eq!(list.issuer(),leaf.issuer());
         assert!(list.issuing_distribution_point().is_some());

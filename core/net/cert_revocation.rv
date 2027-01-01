@@ -145,3 +145,53 @@ fn _crl_signer(_Der usage, fn(int) -> int read) -> result<unit,_CertError> {
     if (size==2 && pad>1) || (read(flags.body+1)&2)==0 { return err(_CertError::Signer); }
     ok(())
 }
+
+// An owned list must validate the entire body before publishing its index.
+// Keep the original serial spelling, including any leading sign byte.
+fn _crl_serials(_Der entries, fn(int) -> int read, fn(_Der) -> bytes serial)
+        -> result<map<bytes,_Revoked>,_CertError> {
+    let mut rows = map<bytes,_Revoked>();
+    _crl_index(entries,read,|item| { put(rows,serial(item.serial),item); })?;
+    ok(rows)
+}
+
+// A borrowed list decodes only through the matching serial. A malformed
+// record before that match must not turn into an absent serial.
+fn _crl_find(_Der entries, fn(int) -> int read, fn(_Der) -> bool matches)
+        -> result<option<_Revoked>,_CertError> {
+    let mut at = entries.body;
+    while at<entries.end {
+        let item = _crl_entry(at,entries.end,read)?;
+        if matches(item.serial) { return ok(some(item)); }
+        at=item.end;
+    }
+    ok(none())
+}
+
+// Never consult an unrelated list or retry with a less restrictive list
+// after the first authoritative match. A missing list is a separate policy.
+copy enum _CrlChoice { Skip, Missing, Check(int) }
+
+// A leaf-only check of a chain skips issuers without spending any budget.
+fn _crl_choose<T>(int count, bool leaf, bool chain, bool allow_unknown,
+                  fn(int) -> bool issuer, mut fn(int) -> result<bool,T> covers)
+        -> result<_CrlChoice,T> {
+    if !leaf && !chain { return ok(_CrlChoice::Skip); }
+    for i in 0..count {
+        if issuer(i) && covers(i)? { return ok(_CrlChoice::Check(i)); }
+    }
+    if allow_unknown { return ok(_CrlChoice::Skip); }
+    ok(_CrlChoice::Missing)
+}
+
+// Authenticate before reporting expiry or looking up the serial. Unknown
+// status policy cannot suppress a failed check of an authoritative list.
+fn _crl_confirm<T>(bool strict, int now, int next_update, T expired, T revoked,
+                   mut fn() -> result<unit,T> signature, mut fn() -> result<unit,T> signer,
+                   mut fn() -> result<bool,T> listed) -> result<unit,T> {
+    signature()?;
+    if strict && now>=next_update { return err(expired); }
+    signer()?;
+    if listed()? { return err(revoked); }
+    ok(())
+}
