@@ -688,3 +688,74 @@ fn leaky_relu_f32(mut list<f32> samples, f32 slope) -> result<list<f32>> {
     }
     ok(samples)
 }
+
+// Convert prepared 3x3 filters to a product for precompiled accelerators.
+// The columns of the patch matrix and rows of the weight matrix both
+// follow source, kernel row, kernel column, input channel order.
+fn kernel3x3_matrix_f32(list<Kernel3x3> filters) -> result<Tensor> {
+    if list_len(filters)==0 { return err("expected at least one filter bank"); }
+    let outputs = filters[0].outputs;
+    let mut rows = 0;
+    for bank in filters {
+        rows += 9*bank.inputs;
+        if bank.outputs!=outputs || rows>16_777_216/outputs {
+            return err("incompatible or oversized matrix of filters");
+        }
+    }
+    let mut matrix = list<f64>();
+    for bank in filters {
+        let n = bank.inputs*9;
+        for tap in 0..n {
+            for c in 0..outputs {
+                push(matrix,math.widen(bank.blocks[(c/8)*n+tap][c%8]));
+            }
+        }
+    }
+    create([rows,outputs],matrix)
+}
+
+// Unfold zero-padded windows. Keep row intervals small enough to avoid
+// materializing every overlapping input window of a large image at once.
+fn unfold3x3_rows_f32(list<Image3x3> images, int first, int end) -> result<Tensor> {
+    if list_len(images)==0 || first>=end || end>images[0].height {
+        return err("invalid image rows");
+    }
+    let width = images[0].width;
+    let height = images[0].height;
+    let rows = (end-first)*width;
+    let mut columns = 0;
+    for image in images {
+        columns += 9*image.channels;
+        if image.width!=width || image.height!=height || columns>16_777_216/rows {
+            return err("incompatible or oversized image windows");
+        }
+    }
+    let mut patches = list<f64>();
+    for y in first..end {
+        for x in 0..width {
+            for i in 0..list_len(images) {
+                let channels = images[i].channels;
+                for dy in 0..3 {
+                    let pos = ((y+dy)*(width+5)+x)*channels;
+                    for k in 0..(3*channels) { push(patches,math.widen(images[i].samples[pos+k])); }
+                }
+            }
+        }
+    }
+    create([rows,columns],patches)
+}
+
+// Round a tensor to F32, then add a bias along the last axis.
+fn add_bias_f32(Tensor values, list<f32> bias) -> result<list<f32>> {
+    let dims = shape(values);
+    let n = list_len(bias);
+    if list_len(dims)==0 || dims[list_len(dims)-1]!=n { return err("bias length mismatch"); }
+    let mut result = list<f32>();
+    let input = data(values);
+    for i in 0..list_len(input) {
+        let value = math.narrow(input[i])+bias[i%n];
+        if !math.finite(value) { return err("nonfinite F32 output"); }
+        push(result,value);
+    }
+    ok(result)
+}

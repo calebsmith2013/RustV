@@ -711,6 +711,40 @@ Pass a nonempty list of images, one corresponding filter bank per image, a bias 
 
 Differentiate one image and filter bank given the gradient for all output rows. Return input, weight and bias gradients, in that order. The input and upstream lists use HWC order. Request the weight gradient in `"HWIO"`, `"OHWI"` or `"OIHW"` order. When combining several banks, use the same upstream list for each input pair and apply only one bias gradient. The reversed bank and padded upstream image must also fit the storage limit. The packed gradient group requires eight values per pixel.
 
+## Convert F32 filters to matrix products
+
+Use these operations to pass a [prepared image](#apply-f32-filters-to-image-rows) to a matrix backend. The regular row filter avoids the temporary window matrix. Select a small interval of rows when the full matrix would be too large.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let input = t.image3x3_f32([2.0,5.0],1,2,1)?;
+    let bank = t.kernel3x3_f32([1.0;9],1,1,"HWIO")?;
+    let weights = t.kernel3x3_matrix_f32([bank])?;
+    let rows = t.unfold3x3_rows_f32([input],0,1)?;
+    let result = t.add_bias_f32(t.matmul(rows,weights)?,[1.0])?;
+    print(f"{result[0]:.0} {result[1]:.0}");
+    ok(())
+}
+```
+
+```text
+8 8
+```
+
+### `tensor.kernel3x3_matrix_f32`
+
+Combine a nonempty list of filter banks with a shared output count. Each column of the returned matrix gives one output channel. Rows vary from slowest to fastest by bank, kernel row, kernel column and input channel. The F32 weights widen exactly into the standard tensor format. Reuse this matrix across row intervals.
+
+### `tensor.unfold3x3_rows_f32`
+
+Supply one prepared image per filter bank in the same order, plus the first and exclusive end row. The images must have equal width and height. Each result row groups all input windows for one pixel in the filter matrix order. Positions beyond an image boundary are zero. The temporary window matrix has `(end - first) * width` rows and nine columns per input channel. Both matrices must fit the standard tensor limit.
+
+### `tensor.add_bias_f32`
+
+Narrow a tensor to F32 and add a bias vector along its last dimension. Return a flat list in row-major order. The length of the bias must equal the last dimension. Scalars, nonfinite values and results outside the finite F32 range return an error. A matrix backend can use different precision or accumulation order from the direct F32 row filter.
+
 ## Transform F32 channels
 
 Use the same channel order as the [F32 row filters](#apply-f32-filters-to-image-rows). A spline gives each channel its own learned curve. The example uses unit slopes in both channels. It halves the input before activation and checks the derivative of that scale.

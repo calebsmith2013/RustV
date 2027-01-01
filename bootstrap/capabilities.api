@@ -3792,6 +3792,7 @@ call	tensor.Entry	FPSWB	-
 call	tensor.Neighbor	FPSWB	-
 call	tensor.VectorKey	FPSWB	-
 call	tensor.add	FPSWB	-
+call	tensor.add_bias_f32	FPSWB	-
 call	tensor.affine_grid2d	FPSWB	-
 call	tensor.affine_grid2d_backward	FPSWB	-
 call	tensor.argmax	FPSWB	-
@@ -3826,6 +3827,7 @@ call	tensor.image3x3_f32	FPSWB	-
 call	tensor.index_vectors	FPSWB	-
 call	tensor.indices	FPSWB	-
 call	tensor.kernel3x3_f32	FPSWB	-
+call	tensor.kernel3x3_matrix_f32	FPSWB	-
 call	tensor.layer_norm	FPSWB	-
 call	tensor.leaky_relu_f32	FPSWB	-
 call	tensor.log_softmax	FPSWB	-
@@ -3874,6 +3876,7 @@ call	tensor.sparse_weights	FPSWB	-
 call	tensor.subtract	FPSWB	-
 call	tensor.sum	FPSWB	-
 call	tensor.top_k	FPSWB	-
+call	tensor.unfold3x3_rows_f32	FPSWB	-
 call	tensor.vector_index	FPSWB	-
 call	tensor.vector_shape	FPSWB	-
 call	tensor.view	FPSWB	-

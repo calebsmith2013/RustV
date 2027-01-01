@@ -3370,6 +3370,7 @@ args	tensor.Entry	row	column	value
 args	tensor.Neighbor	key	cosine
 args	tensor.VectorKey	collection	id
 args	tensor.add	a	b
+args	tensor.add_bias_f32	values	bias
 args	tensor.affine_grid2d	transforms	height	width	align_corners
 args	tensor.affine_grid2d_backward	upstream	align_corners
 args	tensor.argmax	x	axis
@@ -3404,6 +3405,7 @@ args	tensor.image3x3_f32	samples	height	width	channels
 args	tensor.index_vectors	index	items
 args	tensor.indices	dims	ids
 args	tensor.kernel3x3_f32	weights	inputs	outputs	layout
+args	tensor.kernel3x3_matrix_f32	filters
 args	tensor.layer_norm	x	epsilon
 args	tensor.leaky_relu_f32	samples	slope
 args	tensor.log_softmax	x	axis
@@ -3452,6 +3454,7 @@ args	tensor.sparse_weights	pattern
 args	tensor.subtract	a	b
 args	tensor.sum	x	axis
 args	tensor.top_k	x	k
+args	tensor.unfold3x3_rows_f32	images	first	end
 args	tensor.vector_index	width
 args	tensor.vector_shape	index
 args	tensor.view	source

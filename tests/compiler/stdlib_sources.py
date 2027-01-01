@@ -347,6 +347,7 @@ def main():
     assert {"compression.xz", "compression.unxz"} <= set(functions["compression"]["rustv"])
     assert {"tensor.kernel3x3_f32", "tensor.image3x3_f32", "tensor.conv3x3_rows_f32",
             "tensor.conv3x3_backward_f32", "tensor.channel_mean_f32", "tensor.leaky_relu_f32",
+            "tensor.unfold3x3_rows_f32", "tensor.kernel3x3_matrix_f32", "tensor.add_bias_f32",
             "tensor.channel_spline_f32", "tensor.channel_spline_backward_f32"} <= set(functions["tensor"]["rustv"])
     assert {"vision.rgb_f32", "vision.rgba_f32",
             "vision.upsample_rgb_rows_f32"} <= set(functions["vision"]["rustv"])

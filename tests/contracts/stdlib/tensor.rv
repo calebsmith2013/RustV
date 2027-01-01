@@ -1133,3 +1133,30 @@ fn test_tensor_f32_activations() -> result<unit> {
     test.expect(is_err(t.channel_spline_backward_f32(samples,slopes,1.0,[])),"short derivatives");
     ok(())
 }
+
+fn test_tensor_f32_matrix() -> result<unit> {
+    let a = t.image3x3_f32([for i in 0..30 { math.from_int(i) }],3,5,2)?;
+    let b = t.image3x3_f32([for i in 0..15 { math.from_int(15-i) }],3,5,1)?;
+    let f = t.kernel3x3_f32([for i in 0..162 { math.from_int(i%7)-3.0 }],2,9,"OIHW")?;
+    let g = t.kernel3x3_f32([for i in 0..81 { math.from_int(i%3)-1.0 }],1,9,"OHWI")?;
+    let bias = [for i in 0..9 { math.from_int(i) }];
+    let weights = t.kernel3x3_matrix_f32([f,g])?;
+    test.equal(t.shape(weights),[27,9]);
+    for y in 0..3 {
+        let x = t.unfold3x3_rows_f32([a,b],y,y+1)?;
+        test.equal(t.shape(x),[5,27]);
+        let product = t.matmul(x,weights)?;
+        let result = t.add_bias_f32(product,bias)?;
+        test.equal(result,t.conv3x3_rows_f32([a,b],[f,g],bias,y,y+1)?);
+    }
+    let c = t.image3x3_f32([1.0;3],3,1,1)?;
+    let k = t.kernel3x3_f32([1.0;9],1,1,"HWIO")?;
+    test.expect(is_err(t.kernel3x3_matrix_f32([])),"empty banks");
+    test.expect(is_err(t.kernel3x3_matrix_f32([f,k])),"different outputs");
+    test.expect(is_err(t.unfold3x3_rows_f32([a,c],0,1)),"different widths");
+    test.expect(is_err(t.unfold3x3_rows_f32([a],1,~0)),"past end");
+    test.expect(is_err(t.add_bias_f32(weights,[1.0])),"bias mismatch");
+    let overflow = t.create([1],[1e39f64])?;
+    test.expect(is_err(t.add_bias_f32(overflow,[0.0])),"narrowing overflow");
+    ok(())
+}

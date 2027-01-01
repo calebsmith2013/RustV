@@ -3398,6 +3398,7 @@ tensor	Entry	tensor.Entry	int	int	f64
 tensor	Neighbor	tensor.Neighbor	tensor.VectorKey	f64
 tensor	VectorKey	tensor.VectorKey	text	text
 tensor	add	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
+tensor	add_bias_f32	result<list<f32>>	tensor.Tensor	list<f32>
 tensor	affine_grid2d	result<tensor.Tensor>	tensor.Tensor	int	int	bool
 tensor	affine_grid2d_backward	result<tensor.Tensor>	tensor.Tensor	bool
 tensor	argmax	result<list<int>>	tensor.Tensor	int
@@ -3432,6 +3433,7 @@ tensor	image3x3_f32	result<tensor.Image3x3>	list<f32>	int	int	int
 tensor	index_vectors	result<tensor.VectorIndex>	tensor.VectorIndex	list<tensor.Embedding>
 tensor	indices	result<tensor.Tensor>	list<int>	list<int>
 tensor	kernel3x3_f32	result<tensor.Kernel3x3>	list<f32>	int	int	text
+tensor	kernel3x3_matrix_f32	result<tensor.Tensor>	list<tensor.Kernel3x3>
 tensor	layer_norm	result<tensor.Tensor>	tensor.Tensor	f64
 tensor	leaky_relu_f32	result<list<f32>>	list<f32>	f32
 tensor	log_softmax	result<tensor.Tensor>	tensor.Tensor	int
@@ -3480,6 +3482,7 @@ tensor	sparse_weights	result<tensor.Tensor>	tensor.Sparse
 tensor	subtract	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	sum	result<tensor.Tensor>	tensor.Tensor	int
 tensor	top_k	result<list<int>>	tensor.Tensor	int
+tensor	unfold3x3_rows_f32	result<tensor.Tensor>	list<tensor.Image3x3>	int	int
 tensor	vector_index	result<tensor.VectorIndex>	int
 tensor	vector_shape	(int, int)	tensor.VectorIndex
 tensor	view	tensor.View	tensor.Tensor
