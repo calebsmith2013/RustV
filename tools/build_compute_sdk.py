@@ -136,6 +136,7 @@ def package(base, folder, providers, *, transform=None):
         binding, notice = build_sdl(version)
         args.extend(["--extern", f"sdl3_sys={binding}"])
     subprocess.run([DRIVER, "emit-sync", SOURCE / "geometry.rv", SOURCE / "cpu_rows.rv",
+                    SOURCE / "execution.rv",
                     "-o", folder / "geometry.rs"], check=True)
     for provider in sorted(providers - {"cpu"}):
         args.extend(["--cfg", "compute_" + provider])

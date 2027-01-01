@@ -740,7 +740,11 @@ After module binding and declaration discovery, `plan_awaits` in `compiler/calls
 `compiler/method_calls.rv` also checks the complete parameter list,
 defaults and body of a local inherent method in a bounded token range.
 Only a concrete receiver may use its synchronous scalar entry. The async
-entry and default relay call the same body. Set the trace site after
+entry and default relay call the same body. `ParameterText` keeps each
+parameter alongside the rendered list. Reuse both on a signature cache
+hit, even when the preceding method belongs to a different type. Run
+`python3 tests/compiler/lsp.py build/rustv2` to verify trait renames.
+Set the trace site after
 evaluating the receiver and arguments. `record_projection` recognizes a
 scalar wrapper whose only expression calls such a method on a known
 constructor. Keep nested calls, traits, unknown receivers and callbacks

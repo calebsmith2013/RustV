@@ -62,50 +62,38 @@ pub struct Session {
     Arc<Mutex<State>> state,
 }
 
-// This list describes the installed package. Opening the requested
-// provider separately checks the device and creates its pipelines.
+// Return the installed providers without initializing a device.
 pub fn installed() -> RvList<text> {
-    RvList::new(vec![
-        "cpu".to_owned(),
-        #[cfg(compute_vulkan)]
-        "vulkan".to_owned(),
-        #[cfg(compute_opencl)]
-        "opencl".to_owned(),
-        #[cfg(compute_opencl)]
-        "opencl-cpu".to_owned(),
-    ])
+    let labels = rustv::rv_providers(cfg!(compute_vulkan), cfg!(compute_opencl));
+    RvList::from_shared(labels.into_shared())
 }
 
-// Select a provider and record setup time and the reason for any fallback.
+// Open the selected provider and measure driver setup separately.
 pub fn open(text requested) -> result<Session, text> {
     let start = Instant::now();
-    let mut reason = String::new();
-    let (backend, label, name) = match requested.as_str() {
-        "auto" | "cpu" => {
-            if requested == "auto" {
-                reason = "automatic routing uses CPU until a device is explicitly selected".into();
-            }
-            (Backend::Cpu, "cpu", std::env::consts::ARCH.to_owned())
-        }
+    let (label, reason) = rustv::rv_select_provider(requested,
+        cfg!(compute_vulkan), cfg!(compute_opencl))?;
+    let (backend, name) = match label.as_str() {
+        "cpu" => (Backend::Cpu, std::env::consts::ARCH.to_owned()),
         #[cfg(compute_vulkan)]
         "vulkan" => {
             let device = vulkan::Gpu::open()?;
             let name = device.name.clone();
-            (Backend::Vulkan(device), "vulkan", name)
+            (Backend::Vulkan(device), name)
         }
         #[cfg(compute_opencl)]
         "opencl" | "opencl-cpu" => {
-            let device = opencl::Device::open(requested == "opencl-cpu")?;
+            let device = opencl::Device::open(label == "opencl-cpu")?;
             let name = device.name.clone();
-            (Backend::OpenCl(device), requested.as_str(), name)
+            (Backend::OpenCl(device), name)
         }
-        _ => return err(format!("compute backend '{requested}' is not installed in this SDK")),
+        _ => return err("invalid compute provider selection".into()),
     };
     let state = State {
         backend, snapshot: none(), input: Vec::new(), weights: Vec::new(), output: Vec::new(),
     };
     let device = Device {
-        p_backend: label.to_owned(), p_name: name, p_reason: reason,
+        p_backend: label, p_name: name, p_reason: reason,
         p_setup_us: start.elapsed().as_micros() as u64,
     };
     ok(Session { device, state: Arc::new(Mutex::new(state)) })
@@ -116,13 +104,11 @@ pub fn info(Session session) -> Device {
     session.device
 }
 
-// Reject inputs that overflow finite single precision.
-fn narrow(&[f64] source, &mut [f32] dest) -> result<(), text> {
-    for (slot, value) in dest.iter_mut().zip(source) {
-        *slot = *value as f32;
-        if !slot.is_finite() { return err("compute input outside the finite f32 range".into()); }
-    }
-    ok(())
+// Borrow immutable tensor storage and the session's reusable packing area.
+fn pack(&[f64] source, &mut Vec<f32> dest) -> result<(), text> {
+    dest.resize(source.len(), 0.0);
+    rustv::rv_pack_f32(source.len() as u64,
+        |i| source[i as usize], |i, value| dest[i as usize] = value)
 }
 
 struct Completed {
@@ -147,15 +133,13 @@ impl State {
     // Reuse resident weights only for the retained immutable allocation.
     fn execute(&mut self, &rustv::rv_Geometry shape, &[f64] left, Arc<Vec<f64>> right)
             -> result<Completed, text> {
-        self.input.resize(left.len(), 0.0);
-        narrow(left, &mut self.input)?;
+        pack(left, &mut self.input)?;
         // Retaining the Arc guarantees that a mutation detaches first. A
         // recycled address or an equal shape alone can never hit this cache.
         let reused = self.snapshot.as_ref().is_some_and(|old| Arc::ptr_eq(old, &right));
         if !reused {
             self.snapshot = none();
-            self.weights.resize(right.len(), 0.0);
-            narrow(&right, &mut self.weights)?;
+            pack(&right, &mut self.weights)?;
         }
         let size = (shape.p_planes * shape.p_rows * shape.p_cols) as usize;
         self.output.resize(size, 0.0);
@@ -173,10 +157,7 @@ impl State {
             Backend::OpenCl(device) => device.run(shape, &self.input, &self.weights, reused, &mut self.output)?,
         };
         let mut values = Vec::with_capacity(size);
-        for value in &self.output {
-            if !value.is_finite() { return err("compute produced a nonfinite f32 result".into()); }
-            values.push(*value as f64);
-        }
+        rustv::rv_unpack_f32(size as u64, |i| self.output[i as usize], |value| values.push(value))?;
         self.snapshot = some(right);
         ok(Completed { values: RvList::new(values), reused, uploaded, downloaded })
     }

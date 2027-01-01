@@ -39,6 +39,9 @@ fn main() -> result<unit> {
        Meter(6).adjust(2, 4) != 16 || Meter(7).adjust(by: 2, scale: 3) != 23 {
         return err("immediate method");
     }
+    if Meter(9).increase(3, 2) != 15 || Meter(9).decrease(step: 2, n: 3) != 3 {
+        return err("shared method signature");
+    }
     if meter(mark(5)).adjust(by: mark(9), scale: mark(2)) != 19 ||
        Meter(6).delayed() != 8 || Meter(2).wait_for_me() != 2 ||
        Meter(4).apply(twice) != 8 || through_trait(Meter(8)) != 8 {
@@ -71,6 +74,8 @@ HELPERS = """
 struct Meter(int n);
 impl Meter {
     fn value_now(self) -> int { self.n }
+    fn increase(self, int n, int step) -> int { self.n + n * step }
+    fn decrease(self, int n, int step) -> int { self.n - n * step }
     fn adjust(self, int scale, int by = 1) -> int { self.n * scale + by }
     fn delayed(self, int by = pause(2)) -> int { self.n + by }
     fn wait_for_me(self) -> int { pause(self.n) }
@@ -166,6 +171,10 @@ with tempfile.TemporaryDirectory(prefix="direct calls ") as folder:
             assert "pub async fn rv_branch(mut p_n:" not in code
             assert expected.setdefault(sources, code) == code, stage
             assert "pub async fn rv_value_now(self," in code
+            # A cache hit still supplies both the hidden body and the async relay.
+            for name in ("increase", "decrease"):
+                assert f"pub fn __scalar_rv_{name}(self,p_n: u64,p_step: u64)" in code, stage
+                assert f"self.__scalar_rv_{name}(p_n,p_step)" in code, stage
             assert "pub fn __scalar_rv_read_meter(" in code
             assert "pub fn __scalar_rv_scale_meter(" in code
             assert "pub fn __scalar_rv_indirect_meter(" not in code

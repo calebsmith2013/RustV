@@ -36,6 +36,8 @@ for devices in ([], ["opencl-cpu"], ["vulkan"], ["opencl", "vulkan"]):
     assert ("stdlib/compute/vulkan.rv/Gpu.run" in hits) == ("vulkan" in devices)
     assert ("stdlib/compute/opencl.rv/Device.run" in hits) == any(d.startswith("opencl") for d in devices)
     assert "stdlib/compute/cpu_rows.rv/cpu_rows" in hits
+    for name in ("providers", "select_provider", "pack_f32", "unpack_f32"):
+        assert f"stdlib/compute/execution.rv/{name}" in hits
     for bad in [None, {}, dict(proof, devices=["unknown"]), dict(proof, devices=[[]]),
                 dict(proof, source_id=""), dict(proof, hits=hits[1:]), dict(proof, hits=hits + ["extra"])]:
         try:
