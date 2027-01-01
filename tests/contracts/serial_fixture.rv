@@ -34,9 +34,24 @@ mod host {
         assert!(error.is_cancelled() && !error.is_panic());
         assert_eq!(error.to_string(), "task cancelled");
         let message = format!("stopped at turn {turns}");
-        let failure = JobError::Panic(message.clone());
+        // Exercise child unwinding without replacing the process panic hook.
+        // The parent must receive the payload and the worker must stay usable.
+        let expected = match turns % 3 {
+            0 => message.clone(),
+            1 => "borrowed panic".to_owned(),
+            _ => "child panicked".to_owned(),
+        };
+        let child = rustv_std::launch_job::<()>(Box::pin(async move {
+            let payload: Box<dyn std::any::Any + Send> = match turns % 3 {
+                0 => Box::new(message),
+                1 => Box::new("borrowed panic"),
+                _ => Box::new(turns),
+            };
+            std::panic::resume_unwind(payload)
+        }));
+        let failure = await_rust(child).unwrap_err();
         assert!(failure.is_panic() && !failure.is_cancelled());
-        assert_eq!(failure.to_string(), message);
+        assert_eq!(failure.to_string(), expected);
         assert_eq!(JobError::Stopped.to_string(), "child worker stopped");
     }
 

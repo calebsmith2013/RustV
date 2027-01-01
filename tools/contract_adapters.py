@@ -442,7 +442,7 @@ def files(name):
         if name == PLATFORM:
             paths.update((APPLE_AUTHORITY, WINDOWS_AUTHORITY, TRUST_PEER))
         if name == PROVIDERS:
-            paths.update((PROVIDER_IO, "core/net/trust_paths.rv"))
+            paths.update((PROVIDER_IO, "core/net/trust_paths.rv", *CERT_POLICY, "core/net/distrusted_spki.bin"))
         if name == SYSTEM_SQLITE:
             paths.add(SQLITE_DRIVER)
         if name == SESSIONS:
@@ -688,6 +688,7 @@ def build(work, root, driver, suite, timeout, env, measured):
         # Reuse its real asynchronous I/O traits without double-counting them.
         child["RUSTV_CORE_DIR"] = str(work)
         (work / "socket_io.rs").write_text(lower(PROVIDER_IO), encoding="utf-8")
+        run(driver, "emit-sync", "--inline", *(root / p for p in CERT_POLICY), "-o", "cert_policy.rs")
         run(driver, "emit-sync", "--inline", root / "core/net/trust_paths.rv", "-o", "trust_paths.rs")
     if name == SESSIONS:
         child["RUSTV_CORE_DIR"] = str(work)
@@ -1212,6 +1213,8 @@ def build(work, root, driver, suite, timeout, env, measured):
             features.extend(("--cfg", 'feature="full"', *flags))
         if name == PLATFORM:
             features.extend(("--extern", f"rustv_tls={dependency(sdk, 'rustv_tls')}"))
+        if name == PROVIDERS:
+            features.extend(("--cfg", "rustv_service_sdk"))
         if name in (CERTIFICATES, SESSIONS):
             features.extend(("-Funsafe-code", "--extern", f"aws_lc_rs={dependency(sdk, 'aws_lc_rs')}",
                              "--extern", f"pki_types={dependency(sdk, 'rustls_pki_types')}"))

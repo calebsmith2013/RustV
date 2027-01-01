@@ -167,7 +167,7 @@ pub async fn rv_service_probe(Arc<[u8]> root, Arc<[u8]> leaf, Arc<[u8]> key,
     }
     round_trip(&payload)?;
     let name = "127.0.0.1".to_owned();
-    let chain = RvList::from_vec(list![leaf]);
+    let chain = RvList::from_vec(list![leaf.clone()]);
     let client = await_rust(net::rv_client_identity(name.clone(),some(root.clone()),
                                                      chain.clone(),key.clone()))?;
     if await_rust(net::rv_client_peer(client))!=(name.clone(),some(root.clone())) {
@@ -206,5 +206,11 @@ pub async fn rv_service_probe(Arc<[u8]> root, Arc<[u8]> leaf, Arc<[u8]> key,
     if Arc::ptr_eq(&defaults,&client) { return err("HTTP and TCP contexts must differ".into()); }
     let (writer,reader) = connected(client,active,ServerName::try_from(name)?,width as usize)
         .map_err(|e| format!("service handshake: {e}"))?;
+    assert!(writer.matches_leaf(&leaf));
+    assert!(!reader.matches_leaf(&leaf));
+    assert!(!writer.matches_leaf(&leaf[..leaf.len()-1]));
+    let mut changed = leaf.to_vec();
+    *changed.last_mut().unwrap() ^= 1;
+    assert!(!writer.matches_leaf(&changed));
     transfer(writer,reader,&payload).map_err(|e| e.to_string())
 }

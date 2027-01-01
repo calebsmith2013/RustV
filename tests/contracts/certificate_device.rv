@@ -145,6 +145,12 @@ pub async fn rv_certificate_trial(int n) -> result<(),text> {
     let roots=[anchor_from_trusted_cert(&root).unwrap()];
     let peer=CertificateDer::from(PEER);
     let leaf=EndEntityCert::try_from(&peer).unwrap();
+    let host=ServerName::try_from("example.test").unwrap();
+    leaf.verify_pinned_server(PEER,&host,now).unwrap();
+    let wrong=ServerName::try_from("other.test").unwrap();
+    assert!(matches!(leaf.verify_pinned_server(PEER,&wrong,now),Err(Error::CertNotValidForName(_))));
+    assert_eq!(leaf.verify_pinned_server(ISSUER,&host,now),Err(Error::CertDistrusted));
+    assert!(leaf.verify_pinned_server(PEER,&host,errors::instant(0)).is_err());
     let extracted=await_rust(messages::rv_subject_key(PEER.into())).unwrap();
     assert_eq!(extracted.as_ref(),leaf.subject_public_key_info().as_ref());
     let short = await_rust(messages::rv_subject_key(PEER[..PEER.len()-1].into()));
@@ -174,6 +180,7 @@ pub async fn rv_certificate_trial(int n) -> result<(),text> {
     let mut bytes=PEER.to_vec();
     bytes[PEER.len()-1-index%64]^=1;
     let altered=CertificateDer::from(bytes);
+    assert_eq!(leaf.verify_pinned_server(altered.as_ref(),&host,now),Err(Error::CertDistrusted));
     let invalid=EndEntityCert::try_from(&altered).unwrap();
     assert_eq!(invalid.verify_for_usage(keys,&roots,&peers,now,usage,None,None).unwrap_err(),
                Error::InvalidSignatureForPublicKey);

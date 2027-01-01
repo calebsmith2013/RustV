@@ -249,6 +249,12 @@ names and 542 external versions have both reached zero. Keep native
 dependencies separate from those totals. Check the service inventory
 and every filter in `tests/sdk/vendor_sources.py` after a graph change.
 
+`tests/contracts/session_device.rv` opens the same pinned session twice to
+check that neither handshake resumes. Compile `openssl_device.rv` with
+`rustv_service_sdk` and the certificate policy so the provider also checks
+exact pins. Run `python3 tools/contracts.py stdlib.tls_sessions stdlib.certificate_checks stdlib.service_providers stdlib.serial_dispatch --stage 2`. The serial fixture launches a real failing child in the parallel driver
+and checks the three panic payload forms without changing the panic hook.
+
 `Config::pinned_server` uses a distinct trust mode with the session
 cache disabled. Compare the full leaf DER in `core/net/cert_usage.rv`,
 including the signature. Require the usual leaf profile and server name,

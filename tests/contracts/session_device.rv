@@ -139,6 +139,24 @@ pub async fn rv_session_trial(Arc<[u8]> issuer,Arc<[u8]> certificate,Arc<[u8]> k
         assert!(c.peer_has_closed());
         assert_eq!(c.read(&mut [0]).unwrap(),0);
     }
+    // Pinned connections must check the leaf on every connection, even
+    // with the same configuration and the same session ticket issuer.
+    if trial%4==0 {
+        let config=Config::pinned_server(CertificateDer::from(certificate.to_vec()));
+        let pinned=Arc::new(config.with_algorithms(&[suite],&[29,23]).unwrap());
+        for _ in 0..2 {
+            let mut c=Session::client(pinned.clone(),host()).unwrap();
+            let mut s=Session::server(server.clone()).unwrap();
+            exchange(&mut c,&mut s,width).unwrap();
+            assert_eq!(c.negotiated(),Some((if modern {MODERN} else {LEGACY},suite,false)));
+            assert_eq!(c.peer_certificates().unwrap()[0].as_ref(),certificate.as_ref());
+        }
+        let wrong=Config::pinned_server(CertificateDer::from(issuer.to_vec()));
+        let mut c=Session::client(Arc::new(wrong),host()).unwrap();
+        let mut s=Session::server(server.clone()).unwrap();
+        assert!(exchange(&mut c,&mut s,width).is_err());
+        assert!(c.is_handshaking() && c.peer_certificates().is_none());
+    }
     // The generated leaf has serverAuth only. A server requiring a
     // client certificate must reject that leaf before application I/O.
     if trial%8==0 {
