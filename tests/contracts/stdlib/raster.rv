@@ -214,6 +214,29 @@ fn test_raster_png() -> result<unit> {
     test.equal(pattern_png[43]&7,3);
     test.expect(bytes.len(pattern_png)<20000, "repeating RGB residuals use the match finder");
     test.equal(image_bytes(raster.decode(pattern_png)?),image_bytes(patterned));
+    let checker = [for i in 0..(336*480) {
+        if (i%336+i/336)%2==0 { 0x325064ff } else { 0x335267ff }
+    }];
+    let checker_image = image_from_pixels(336,480,checker)?;
+    let checker_png = raster.encode(checker_image,"png-rgb")?;
+    test.equal(checker_png[43]&7,3);
+    test.expect(bytes.len(checker_png)<10000, "six-byte residual patterns use the match finder");
+    test.equal(image_bytes(raster.decode(checker_png)?),image_bytes(checker_image));
+    let gradient = [for i in 0..(256*120) {
+        let base = i%256+2*(i/256);
+        let random = draw(12,i);
+        (((base+(random&3))&255)<<24)|(((base+((random>>2)&3))&255)<<16)|
+            (((base+((random>>4)&3))&255)<<8)|255
+    }];
+    let gradient_image = image_from_pixels(256,120,gradient)?;
+    let gradient_png = raster.encode(gradient_image,"png-rgb")?;
+    test.equal(gradient_png[43]&7,5);
+    test.equal(image_bytes(raster.decode(gradient_png)?),image_bytes(gradient_image));
+    let narrow = image_from_pixels(1,16384,[0x325064ff;16384])?;
+    let narrow_png = raster.encode(narrow,"png-rgb")?;
+    test.equal(narrow_png[43]&7,5);
+    test.expect(bytes.len(narrow_png)<12000, "filter literals get proportional code weights");
+    test.equal(image_bytes(raster.decode(narrow_png)?),image_bytes(narrow));
     // At this height the old sampling step aligned with the filter bytes.
     let noise = [for i in 0..(100*8192) { ((draw(7,i)&0xf0f0f0)<<8)|255 }];
     let noisy = image_from_pixels(100,8192,noise)?;

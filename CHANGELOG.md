@@ -576,7 +576,7 @@
 
 ### Fixed
 
-- RGB PNG encoding samples pixel residuals rather than row filter bytes and falls back to the shared match finder for repeated non-run patterns, avoiding wasted work on noise and oversized output for repeating colors.
+- RGB PNG encoding samples pixel residuals for encoder selection, accounts for filter literals when building codes, and falls back to the shared match finder for repeated non-run patterns. This avoids wasted work on noise and oversized output for repeating colors or narrow images.
 - Methods that share a parameter list and return type keep their arguments when the compiler reuses the signature. This also fixes rename verification for unrelated methods with matching signatures.
 - Checks, builds and watches diagnose an incremental cache path that the native compiler cannot read as UTF-8. This prevents a backend panic on Unix. Choose a UTF-8 path for the cache.
 - The native compiler accepts worker callbacks with more nested timeouts and cancellation waits. The backend previously reported an `E0275` overflow when checking whether the callback could run on another thread.

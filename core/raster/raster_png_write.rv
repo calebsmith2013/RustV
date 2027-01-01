@@ -67,8 +67,11 @@ fn _pixel_codes(native.View data, native.Buffer output, native.Buffer words, int
         let at = pixel+pixel/stride+1;
         let value = native.u8(data,at);
         weight[value] += 1;
-        if column>0 && value!=native.u8(data,at-1) {
-            if (column>=3 && value==native.u8(data,at-3)) || (at>stride+1 && value==native.u8(data,at-stride-1)) {
+        if column>0 && column+4<=stride && native.u32(data,at)!=native.u32(data,at-1) {
+            let sequence = native.u32(data,at);
+            if (column>=3 && sequence==native.u32(data,at-3)) ||
+               (column>=6 && sequence==native.u32(data,at-6)) ||
+               (at>stride+1 && sequence==native.u32(data,at-stride-1)) {
                 repeats += 1;
             }
         }
@@ -76,6 +79,13 @@ fn _pixel_codes(native.View data, native.Buffer output, native.Buffer words, int
     let mut near = weight[0];
     for i in 1..4 { near += weight[i]+weight[256-i]; }
     if near*8 < samples || repeats*4>=samples { return 0; }
+    // Account for filter literals in proportion to the pixel samples.
+    let rows = size/(stride+1);
+    let filters = samples/stride;
+    for i in 0..filters {
+        let row = i*rows/filters;
+        weight[native.u8(data,row*(stride+1))] += 1;
+    }
     // Reserve short codes for the most frequent run lengths and the
     // maximum length, which repeats across constant spans.
     for i in 257..286 {
