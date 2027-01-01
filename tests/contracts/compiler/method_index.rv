@@ -130,3 +130,36 @@ fn test_method_dispatch() -> result<unit> {
         ok(())
     })
 }
+
+fn test_method_iteration() -> result<unit> {
+    trials(|n| {
+        let owner="Source"+int_text(n);
+        let words=["struct",owner,";","impl",owner,"{","pub","fn","iter","(","self",")","-",
+                   ">","list","<","int",">",";","}"];
+        let index=discover_source(method_index(),words,"home",true,false,[],|a,b,c| false,|item,step| {});
+        let key=method_key(owner,"iter");
+        let same=|ty: text| ok(ty);
+        let no_hint=|| none::<text>();
+        let hint=|| some(owner);
+        let no=ok(none::<text>());
+        let yes=ok(some(key));
+        test.equal(iteration_method(index,"home",none(),some(owner),no_hint,same),yes);
+        test.equal(iteration_method(index,"home",none(),some("?"),hint,same),yes);
+        test.equal(iteration_method(index,"home",none(),none(),hint,same),yes);
+        test.equal(iteration_method(index,"home",none(),some("list"),hint,same),no);
+        test.equal(iteration_method(index,"home",none(),none(),no_hint,same),no);
+        test.equal(iteration_method(index,"home",some("Self"),some(owner),no_hint,same),no);
+        test.equal(iteration_method(index,"home",some("Self"),none(),hint,same),yes);
+        test.equal(iteration_method(index,"home",some("T"),some(owner),hint,same),
+                   err("no bound on T provides method iter"));
+        test.equal(iteration_method(index,"home",some("T"),none(),no_hint,|ty| ok(owner)),yes);
+        test.equal(iteration_method(index,"home",none(),none(),hint,|ty| ok("opaque")),no);
+        test.equal(iteration_method(index,"home",none(),some(owner),no_hint,|ty| err("ambiguous")),err("ambiguous"));
+        test.equal(deferred_method(index,"iter","home",owner,none(),|ty| err("unused")),ok(key));
+        test.equal(deferred_method(index,"iter","home","int",some("T"),|ty| ok(owner)),ok(key));
+        test.equal(deferred_method(index,"iter","home","int",some("T"),|ty| err("bounds")),err("bounds"));
+        test.equal(deferred_method(index,"iter","home","int",none(),same),err("unknown method iter on `int`"));
+        test.expect(is_err(deferred_method(index,"read","home",owner,none(),same)),"missing method");
+        ok(())
+    })
+}

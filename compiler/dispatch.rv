@@ -267,3 +267,42 @@ fn method_dispatch(MethodIndex index, MethodSite site,
     }
     ok(MethodDispatch::Call(key,pending,leaf))
 }
+
+// A saved closure can learn the type of its receiver after leaving the
+// declaration scope. Use the captured bounds for a parameter, and refuse
+// an unknown concrete type before a same-named method can be inferred.
+fn deferred_method(MethodIndex index, text name, text namespace, text ty, option<text> parameter,
+                   fn(text) -> result<text> constrain) -> result<text> {
+    let mut owner=ty;
+    if let some(value)=parameter {
+        owner=constrain(value)?;
+    } else if !method_known(index,ty) {
+        return err("unknown method "+name+" on `"+ty+"`");
+    }
+    method_lookup(index,some(owner),name,namespace,false,false,|a,b| false)
+}
+
+// Try user-defined iteration only for a concrete declared owner, a
+// bounded parameter, or a receiver inferred from the original tokens.
+// Built-in collection types retain the ordinary loop lowering.
+fn iteration_method(MethodIndex index, text namespace, option<text> parameter, option<text> base,
+                    fn() -> option<text> inferred, fn(text) -> result<text> constrain)
+        -> result<option<text>> {
+    let mut owner=parameter;
+    if parameter==some("Self") {
+        owner=inferred();
+    } else if is_none(parameter) {
+        if let some(name)=base {
+            if map_contains(index.modules,name) { owner=some(name); }
+            else if name!="?" { return ok(none()); }
+        }
+        if is_none(owner) { owner=inferred(); }
+    }
+    let some(value)=owner else { return ok(none()); };
+    let resolved=constrain(value)?;
+    if !method_known(index,resolved) {
+        if is_some(parameter) { return err("no bound on "+value+" provides method iter"); }
+        return ok(none());
+    }
+    ok(some(method_lookup(index,some(resolved),"iter",namespace,false,false,|a,b| false)?))
+}

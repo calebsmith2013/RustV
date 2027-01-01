@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Parse methods using the same generics, argument ordering and task scopes
 //! as free functions. The receiver is a RustV value, evaluated exactly once.
+#[cfg(not(rv_scanner))]
 use super::super::methods::Lookup;
 use super::{ArgumentContext, Arguments, Parser, Result, Scope, Value};
 
@@ -453,9 +454,15 @@ impl Parser {
         self.expect(".")?;
         let pos = self.words.pos;
         let name = self.name()?;
-        let target = self.declarations.methods.resolve(Some(owner), &name,
-            &self.declarations.namespace, Lookup::Associated, |_, _| false)
-            .inspect_err(|_| self.failure_code = Some("E0599"))?;
+        #[cfg(rv_scanner)]
+        let selected = super::super::scanner::rv_method_lookup(
+            self.declarations.methods.clone(), Some(owner.into()), name.clone(),
+            self.declarations.namespace.clone(), true, false, |_, _| false,
+        );
+        #[cfg(not(rv_scanner))]
+        let selected = self.declarations.methods.resolve(Some(owner), &name,
+            &self.declarations.namespace, Lookup::Associated, |_, _| false);
+        let target = selected.inspect_err(|_| self.failure_code = Some("E0599"))?;
         let (types, slots) = self.method_arguments(&target)?;
         if scope.stored_body { self.deferred_calls.insert(target.clone()); }
         let signature = self.declarations.typing.method_signature(&target, pos, &slots, ty);
@@ -518,24 +525,34 @@ impl Parser {
         let source = self.declarations.typing.resolved(ty);
         let graph = &self.declarations.typing.graph;
         let parameter = graph.parameter_name(source);
-        let owner = match (parameter, graph.parts(source)) {
-            (Some(name), _) if name != "Self" => name.to_owned(),
-            (None, Some((name, _))) if methods.declared(name) => name.to_owned(),
-            (None, Some((name, _))) if name != "?" => return Ok(ty),
-            _ => {
-                let Some(owner) = methods.receiver(&self.words.all[first..self.words.pos], &scope.receivers)
-                    else { return Ok(ty) };
-                owner
+        #[cfg(rv_scanner)]
+        let Some(target) = super::super::scanner::rv_iteration_method(
+            methods.clone(), self.declarations.namespace.clone(),
+            parameter.map(str::to_owned), graph.parts(source).map(|(base, _)| base.to_owned()),
+            || methods.receiver(&self.words.all[first..self.words.pos], &scope.receivers),
+            |name| self.declarations.contracts.receiver(&name, "iter").map(str::to_owned),
+        )? else { return Ok(ty) };
+        #[cfg(not(rv_scanner))]
+        let target = {
+            let owner = match (parameter, graph.parts(source)) {
+                (Some(name), _) if name != "Self" => name.to_owned(),
+                (None, Some((name, _))) if methods.declared(name) => name.to_owned(),
+                (None, Some((name, _))) if name != "?" => return Ok(ty),
+                _ => {
+                    let Some(owner) = methods.receiver(&self.words.all[first..self.words.pos], &scope.receivers)
+                        else { return Ok(ty) };
+                    owner
+                }
+            };
+            let resolved = self.declarations.contracts.receiver(&owner, "iter")?;
+            if !methods.known(resolved) {
+                if parameter.is_some() {
+                    return Err(format!("no bound on {owner} provides method iter"));
+                }
+                return Ok(ty);
             }
+            methods.resolve(Some(resolved), "iter", &self.declarations.namespace, Lookup::Method, |_, _| false)?
         };
-        let resolved = self.declarations.contracts.receiver(&owner, "iter")?;
-        if !methods.known(resolved) {
-            if parameter.is_some() {
-                return Err(format!("no bound on {owner} provides method iter"));
-            }
-            return Ok(ty);
-        }
-        let target = methods.resolve(Some(resolved), "iter", &self.declarations.namespace, Lookup::Method, |_, _| false)?;
         let (output, plan) = self.declarations.typing.iterator_method(&target, first, source, self.synchronous)?;
         if scope.stored_body {
             if !self.synchronous { self.declarations.typing.stored_method(&target, first, source); }
