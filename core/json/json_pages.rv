@@ -150,3 +150,46 @@ fn _write_json_string(int size, fn(int) -> int read, fn(int,int) -> text slice,
         start = end;
     }
 }
+
+// Keep handles to the original tree, string slices and child iterators.
+// The writer never needs an owned copy of a subtree or a complete key.
+enum _PageNode<I,S> { Atom(_PageAtom), String(S), Group(bool,I) }
+enum _PageOutput<S> { Raw(text), Quoted(S) }
+
+// Write a dynamic field with one stack entry per open container. Fetch
+// children on demand so a short write stops the traversal immediately.
+fn _page_walk<T,I,S>(mut T current, fn(T) -> _PageNode<I,S> view,
+                     fn(I) -> option<(I,option<S>,T)> next,
+                     mut fn(_PageOutput<S>) -> result<unit> send) -> result<unit> {
+    let mut stack = list<(_PageGroup,I)>();
+    loop {
+        match view(current) {
+            _PageNode::Atom(atom) { send(_PageOutput::Raw(_page_atom(atom,false)?))?; }
+            _PageNode::String(value) { send(_PageOutput::Quoted(value))?; }
+            _PageNode::Group(object,items) {
+                let (group,head) = _page_begin(object,none(),false)?;
+                send(_PageOutput::Raw(head))?;
+                push(stack,(group,items));
+            }
+        }
+        loop {
+            let some((group,items)) = list_pop(stack) else { return ok(()); };
+            let some((rest,key,item)) = next(items) else {
+                send(_PageOutput::Raw(_page_end(group)?))?;
+                continue;
+            };
+            let mut state = group;
+            if let some(name) = key {
+                let (pending,comma) = _page_before(group,true)?;
+                if comma!="" { send(_PageOutput::Raw(comma))?; }
+                send(_PageOutput::Quoted(name))?;
+                state = pending;
+            }
+            let (after,prefix) = _page_before(state,false)?;
+            if prefix!="" { send(_PageOutput::Raw(prefix))?; }
+            push(stack,(after,rest));
+            current = item;
+            break;
+        }
+    }
+}

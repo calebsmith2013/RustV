@@ -408,18 +408,7 @@ impl Pack for Value {
     // Stream a dynamic value in JSON format.
     #[cfg(feature = "full")]
     fn write(&self, &mut dyn Write out) -> result<(), text> {
-        match &self.p_node {
-            Node::v_Array(items) => snapshots::array(out, items.as_slice().iter()),
-            Node::v_Object(fields) => {
-                let mut group = snapshots::Group::open(out, true)?;
-                for (name, item) in fields.as_map() {
-                    group.field(name, item)?;
-                }
-                group.finish()
-            }
-            Node::v_String(v) => snapshots::string(out, v),
-            _ => snapshots::scalar(out, self.pack()?),
-        }
+        snapshots::dynamic(out, self)
     }
 }
 

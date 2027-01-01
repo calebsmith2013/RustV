@@ -193,6 +193,10 @@ or indented output. An indent of zero stays compact. Otherwise it counts
 the next child's depth, including an optional variant wrapper. The Serde
 host's `write_pretty_message` preserves declaration order, raw JSON tokens
 and the original numeric precision without collecting an intermediate tree.
+`_page_walk` streams a dynamic `json.Value` from borrowed iterators, including
+keys and strings that cross the 8 KiB writer boundary. Only one cursor per
+open container stays on the stack. Check deep writes on a 256 KiB thread in
+`tests/contracts/record_fixture.rv` with `python3 tools/contracts.py stdlib.json_direct stdlib.state_files --stage 2`.
 
 Keep the Serde visitor and direct record reader on the same
 `core/json/json_groups.rv` token cursor. `_bind_close` must read through

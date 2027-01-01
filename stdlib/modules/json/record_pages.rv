@@ -120,3 +120,48 @@ pub(super) fn array<'a, T: Pack + 'a>(
     }
     group.finish()
 }
+
+// Borrow each source string, map key and iterator for the writer. The
+// RustV walker keeps these cursors on its stack until the group closes.
+#[derive(Clone)]
+enum Children<'a> {
+    Array(std::slice::Iter<'a, super::Value>),
+    Object(std::collections::btree_map::Iter<'a, text, super::Value>),
+}
+
+// Describe a node without materializing its contents.
+fn view<'a>(&'a super::Value value) -> rv::rv__PageNode<Children<'a>, &'a str> {
+    use super::Node;
+    use rv::rv__PageNode as Part;
+    match &value.p_node {
+        Node::v_Null => Part::v_Atom(Atom::v_Null),
+        Node::v_Flag(v) => Part::v_Atom(Atom::v_Flag(*v)),
+        Node::v_Unsigned(v) => Part::v_Atom(Atom::v_Unsigned(*v)),
+        Node::v_Negative(v) => Part::v_Atom(Atom::v_Signed(*v)),
+        Node::v_Real(v) => Part::v_Atom(Atom::v_Float(v.to_bits(), false)),
+        Node::v_String(v) => Part::v_String(v),
+        Node::v_Array(a) => Part::v_Group(false, Children::Array(a.as_slice().iter())),
+        Node::v_Object(m) => Part::v_Group(true, Children::Object(m.as_map().iter())),
+    }
+}
+
+// Advance one iterator, carrying a key only for object fields.
+fn next<'a>(Children<'a> items) -> option<(Children<'a>, option<&'a str>, &'a super::Value)> {
+    let mut rest = items;
+    let (key, value) = match &mut rest {
+        Children::Array(a) => (none(), a.next()?),
+        Children::Object(m) => {
+            let (name, item) = m.next()?;
+            (some(name.as_str()), item)
+        }
+    };
+    some((rest, key, value))
+}
+
+// Quote long keys and strings through the ordinary 8 KiB page writer.
+pub(super) fn dynamic(&mut dyn Write out, &super::Value value) -> result<(), text> {
+    rv::rv__page_walk(value, view, next, |part| match part {
+        rv::rv__PageOutput::v_Raw(token_text) => token(out, &token_text),
+        rv::rv__PageOutput::v_Quoted(slice) => string(out, slice),
+    })
+}
