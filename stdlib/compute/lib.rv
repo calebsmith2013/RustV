@@ -163,24 +163,12 @@ struct Completed {
     int downloaded,
 }
 
-fn elements(&Stage stage) -> usize {
-    let shape = &stage.p_shape;
-    (shape.p_planes * shape.p_rows * shape.p_cols) as usize
-}
-
-// Alternate two buffers. Size them before recording any commands, including
-// outputs larger than either the input or the last result. Multi-pass calls
-// carry a zero in the input tail and return one sticky error word at the end.
+// Convert the shared RustV allocation plan to host byte counts.
 #[cfg(any(compute_vulkan, compute_opencl))]
 fn buffers(&[Stage] stages, usize initial, usize last) -> [usize; 2] {
-    let mut sizes = [initial, 0];
-    for (index, stage) in stages.iter().enumerate() {
-        let slot = (index + 1) % 2;
-        sizes[slot] = sizes[slot].max(elements(stage));
-    }
-    let slot = stages.len() % 2;
-    sizes[slot] = sizes[slot].max(last);
-    [sizes[0] * 4, sizes[1] * 4]
+    let (a, b) = rustv::rv_buffer_sizes(stages.len() as u64, initial as u64, last as u64,
+        |i| stages[i as usize].p_cells);
+    [a as usize, b as usize]
 }
 
 // Pack the validated RustV grid into three 16-byte vectors for both
@@ -231,17 +219,17 @@ impl State {
         let updates = if parameters.is_empty() { Vec::new() } else { self.refresh(&parameters)? };
         let changed: usize = updates.iter().map(|u| u.end - u.start).sum();
         let reused = !parameters.is_empty() && changed == 0;
-        let size = elements(stages.last().unwrap());
+        let size = stages.last().unwrap().p_cells as usize;
         let (uploaded, downloaded) = match &mut self.backend {
             Backend::Cpu => {
                 for (index, stage) in stages.iter().enumerate() {
                     if index != 0 { std::mem::swap(&mut self.input, &mut self.output); }
                     // Products and filters accumulate into zeroed rows.
                     // A standalone activation or bias overwrites all rows.
-                    if stage.p_shape.p_inner != 0 || stage.p_shape.p_height != 0 {
+                    if stage.p_accumulate {
                         self.output.clear();
                     }
-                    self.output.resize(elements(stage), 0.0);
+                    self.output.resize(stage.p_cells as usize, 0.0);
                     cpu::run(stage, &self.input, &self.weights, &mut self.output)?;
                     if index + 1 < stages.len() && self.output.iter().any(|x| !x.is_finite()) {
                         return err("compute produced a nonfinite f32 intermediate".into());

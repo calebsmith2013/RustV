@@ -34,6 +34,7 @@ for devices in ([], ["opencl-cpu"], ["vulkan"], ["opencl", "vulkan"]):
     assert contract_compute.validate(proof, compute) == proof
     assert ("stdlib/compute/geometry.rv/dispatch_grid" in hits) == bool(devices)
     assert ("stdlib/compute/lib.rv/buffers" in hits) == bool(devices)
+    assert ("stdlib/compute/geometry.rv/buffer_sizes" in hits) == bool(devices)
     assert "stdlib/compute/geometry.rv/plan" in hits
     assert "stdlib/compute/cpu_rows.rv/cpu_finish" in hits
     assert ("stdlib/compute/vulkan.rv/Gpu.run" in hits) == ("vulkan" in devices)

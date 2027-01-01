@@ -51,7 +51,7 @@ fn dispatch_grid(Geometry shape) -> (int,int,int) {
 // Never reassociate two additions or move a bias across an activation.
 eq enum Operation { Matmul, Filter, Bias, Relu }
 struct Operand(Operation op, list<int> dims, int offset);
-struct Stage(Geometry shape, int offset, int bias, int count, bool relu);
+struct Stage(Geometry shape, int offset, int bias, int count, bool relu, int cells, bool accumulate);
 
 // A scalar behaves like a single column. Keep its original empty shape.
 fn pointwise(list<int> dims) -> Geometry {
@@ -89,8 +89,29 @@ fn plan(mut list<int> dims, list<Operand> steps) -> result<list<Stage>> {
         }
         let relu = i < list_len(steps) && steps[i].op == Operation::Relu;
         if relu { i += 1; }
-        push(stages, Stage(shape, item.offset, bias, count, relu));
+        // Validated tensor dimensions bound this product to 16,777,216.
+        let cells = shape.planes * shape.rows * shape.cols;
+        let accumulate = shape.inner!=0 || shape.height!=0;
+        push(stages, Stage(shape, item.offset, bias, count, relu, cells, accumulate));
         dims = shape.dims;
     }
     ok(stages)
+}
+
+// Alternate two device allocations. Each must hold its largest assigned
+// pass, including intermediate tensors larger than either endpoint.
+// Input and readback lengths already include any extra status word.
+fn buffer_sizes(int passes, int input, int output, fn(int) -> int cells) -> (int,int) {
+    let mut first = input;
+    let mut second = 0;
+    for i in 0..passes {
+        let size = cells(i);
+        if i%2==0 {
+            if size>second { second=size; }
+        } else if size>first { first=size; }
+    }
+    if passes%2==0 {
+        if output>first { first=output; }
+    } else if output>second { second=output; }
+    (first*4,second*4)
 }

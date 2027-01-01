@@ -19,3 +19,8 @@ Run `make check-compute` from the repository root for CPU coverage.
 a [Linux compute kit](../../../docs/toolchain.md#build-a-linux-compute-sdk).
 See the [trace commands](../../../PROJECT-CONTEXT/compute.md#reproduce)
 to check the installed kit with local devices.
+
+Run the storage checks alone with
+`build/rustv1 test stdlib/compute/geometry.rv tests/programs/compute/buffers.rv`.
+They exercise both alternating allocations through 64 passes without
+requiring a device.

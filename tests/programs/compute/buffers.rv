@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// A wide intermediate may occupy either device buffer. Check every
+// possible position through the public limit without allocating a tensor.
+fn test_buffer_sizes() -> result<unit> {
+    for count in 1..65 {
+        let tail = if count==1 { 0 } else { 1 };
+        for wide in 0..count {
+            let (a,b) = buffer_sizes(count,11+tail,17+tail,|i| {
+                if i==wide { 16_777_216 } else { 7 }
+            });
+            let first = if count%2==0 { 17+tail } else { 11+tail };
+            let second = if count%2==0 { 7 } else { 17+tail };
+            test.equal(a,if wide%2==1 { 67_108_864 } else { first*4 });
+            test.equal(b,if wide%2==0 { 67_108_864 } else { second*4 });
+        }
+    }
+    test.equal(buffer_sizes(2,16_777_217,16_777_217,|i| 1),(67_108_868,4));
+    test.equal(buffer_sizes(3,16_777_217,16_777_217,|i| 1),(67_108_868,67_108_868));
+    ok(())
+}
+
+// Products and filters accumulate into cleared rows. Bias and ReLU
+// overwrite their destination completely, even for a scalar input.
+fn test_stage_storage() -> result<unit> {
+    let scalar = plan([], [Operand(Operation::Relu,[],0)])?;
+    test.equal((scalar[0].cells,scalar[0].accumulate),(1,false));
+    let steps = [Operand(Operation::Matmul,[5,7],0),Operand(Operation::Bias,[7],35),
+        Operand(Operation::Relu,[],0),Operand(Operation::Filter,[3,3],42),
+        Operand(Operation::Relu,[],0),Operand(Operation::Bias,[],51),
+        Operand(Operation::Matmul,[7,2],52)];
+    let passes = plan([2,3,5],steps)?;
+    test.equal([for stage in passes { stage.cells }],[42,42,42,12]);
+    test.equal([for stage in passes { stage.accumulate }],[true,true,false,true]);
+    ok(())
+}

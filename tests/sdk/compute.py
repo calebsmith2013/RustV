@@ -109,6 +109,8 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
             verify_trace(path, log)
         return process.stderr if fail else process.stdout
 
+    run(base / "rustv", "test", ROOT / "stdlib/compute/geometry.rv",
+        ROOT / "tests/programs/compute/buffers.rv")
     run(isolated / "rustv", "check", "--fast", EXAMPLE, log="editor")
     for compiler, present in ((base / "rustv", False), (driver, True)):
         report = json.loads(run(compiler, "capabilities", "--json", "compute.run_f32"))

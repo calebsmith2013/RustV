@@ -28,8 +28,11 @@ in sync with their geometry and precision limits.
   and offset. Upload adjacent changes together and refresh all weights on
   growth. A standalone activation leaves the previous weights available.
   Always submit fresh dimensions, including after a reshape.
-- Size two alternating device buffers for the largest tensor assigned to
-  each. Only the input, changed parameters and final output cross the host
+- `plan` records the validated element count and whether to clear rows
+  on each stage. `buffer_sizes` in `geometry.rv` computes the maximum
+  byte count per alternating device buffer, including the final status
+  word on the correct side. `tests/programs/compute/buffers.rv` checks
+  every position of the largest tensor in runs of one to 64 passes. Only the input, changed parameters and final output cross the host
   boundary. Multi-pass runs also send and retrieve one four-byte error
   flag. Intermediate kernels atomically flag nonfinite values. Check the
   flag and final tensor before publishing the new weight snapshot. The
