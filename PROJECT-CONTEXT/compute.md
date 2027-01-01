@@ -22,7 +22,15 @@ in sync with their geometry and precision limits.
   buffers. A retained Arc pins the last successful weight snapshot. An
   equal shape or a recycled address cannot establish a hit. Always submit
   fresh dimensions, including after a reshape.
-- `cpu.rv` partitions complete rows across at most eight workers.
+- `cpu_rows.rv` computes the row partition and accumulates products in
+  single precision. It clips both axes before reading a filter tap.
+  `cpu.rv` lends input slices and disjoint, zeroed output slices to at
+  most eight scoped workers. The builder emits both RustV sources into
+  one module so they share the validated geometry. `make check-compute`
+  covers a short final chunk and a filter larger than each batch plane.
+  `geometry.rv` also computes the flattened device grid. Distinguish
+  `Slot.reserve_transfer` from `Slot.reserve` so the coverage inventory
+  can identify each Vulkan allocation independently.
   `vulkan.rv` uses the [SDL compute pipeline](https://wiki.libsdl.org/SDL3/SDL_CreateGPUComputePipeline)
   through the locked RustV-SDL engine profile. Open video on the main
   thread. A dispatch acquires, submits and waits for its own command

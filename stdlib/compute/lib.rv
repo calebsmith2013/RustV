@@ -132,19 +132,15 @@ struct Completed {
     int downloaded,
 }
 
-// Tile a flattened grid across two dispatch dimensions. Vulkan guarantees
-// at least 65,535 groups per axis and tensors have at most 2^24 values.
+// Pack the validated RustV grid and shader arguments for either driver.
 #[cfg(any(compute_vulkan, compute_opencl))]
 fn grid(&rustv::rv_Geometry shape) -> ([u32; 8], u32, u32) {
-    let rows = (shape.p_planes * shape.p_rows) as u32;
+    let (total, x, y) = rustv::rv_dispatch_grid(shape.clone());
+    let rows = total as u32;
     let cols = shape.p_cols as u32;
-    // Each 8x8 group handles 4x4 outputs per lane for matrix products.
-    let tile = if shape.p_inner != 0 { 32 } else { 8 };
-    let count = rows.div_ceil(tile) * cols.div_ceil(tile);
-    let x = count.min(65535);
     let args = [rows, cols, shape.p_inner as u32, shape.p_rows as u32,
         shape.p_height as u32, shape.p_width as u32, 0, 0];
-    (args, x, count.div_ceil(x))
+    (args, x as u32, y as u32)
 }
 
 impl State {
