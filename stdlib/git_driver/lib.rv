@@ -13,6 +13,190 @@ mod stream {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/git_stream.rs"));
 }
 
+// The private header stores only the pointers and counters needed by
+// the client. Every read and write goes through the shared RustV codec.
+#[cfg(not(rustv_system_git))]
+mod buffers {
+    use super::{paths::primitives, stream};
+    use std::alloc::{alloc_zeroed, dealloc, Layout};
+    use std::ffi::{c_char, c_int};
+    use std::ptr;
+
+    // Match the pinned zstream.h. Pack readers inspect the remaining
+    // byte count to locate the next object in their mapped window.
+    #[repr(C)]
+    pub struct Window {
+        *mut u8 storage,
+        *const u8 input,
+        usize remaining,
+        u32 mode,
+        u32 status,
+    }
+
+    // The client may replace the allocation whenever the buffer grows.
+    #[repr(C)]
+    pub struct Output { *mut u8 data, usize capacity, usize size }
+
+    unsafe extern "C" {
+        // Reserve room relative to the current output length.
+        fn git_str_grow_by(*mut Output out, usize extra) -> c_int;
+        // Set libgit2's thread-local compression error.
+        fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+        // Report allocation failures without another allocation.
+        fn git_error_set_oom();
+    }
+
+    // GIT_ERROR_ZLIB is 5 in the pinned headers.
+    fn failure(u32 status) -> c_int {
+        let message: &[u8] = match status {
+            3 => b"incomplete zlib stream\0",
+            4 => b"zlib input had trailing garbage\0",
+            _ => b"invalid RustV compression stream\0",
+        };
+        unsafe { git_error_set_str(5,message.as_ptr().cast()); }
+        -1
+    }
+
+    // Workspace sizes for reading and level-six writing are fixed.
+    fn layout(u32 mode) -> Layout {
+        Layout::array::<u8>(stream::rustv_git_zsize(mode) as usize).unwrap()
+    }
+
+    // Allocate the workspace once. A failed init can still be disposed.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_init(*mut Window raw, c_int kind) -> c_int {
+        let mode = if kind==0 { 0 } else { 7 };
+        let storage = unsafe { alloc_zeroed(layout(mode)) };
+        unsafe { raw.write(Window { storage, input: ptr::null(), remaining: 0, mode, status: 0 }); }
+        if storage.is_null() {
+            unsafe { git_error_set_oom(); }
+            return -1;
+        }
+        0
+    }
+
+    // The caller may release a zero-initialized or already freed stream.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_free(*mut Window raw) {
+        let state = unsafe { &mut *raw };
+        if !state.storage.is_null() {
+            unsafe { dealloc(state.storage,layout(state.mode)); }
+            state.storage=ptr::null_mut();
+        }
+    }
+
+    // Start a new independent object without reallocating its workspace.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_reset(*mut Window raw) {
+        let state = unsafe { &mut *raw };
+        if !state.storage.is_null() {
+            unsafe { ptr::write_bytes(state.storage,0,layout(state.mode).size()); }
+        }
+        state.input=ptr::null();
+        state.remaining=0;
+        state.status=1;
+    }
+
+    // The caller retains the input until replacing this window.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_set_input(*mut Window raw, *const u8 input, usize size) -> c_int {
+        let state = unsafe { &mut *raw };
+        state.input=input;
+        state.remaining=size;
+        state.status=0;
+        0
+    }
+
+    // The whole input must end with the current object.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_done(*const Window raw) -> bool {
+        unsafe { (*raw).remaining==0 && (*raw).status==1 }
+    }
+
+    // A pack can still have another object after this stream.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_eos(*const Window raw) -> bool {
+        unsafe { (*raw).status==1 }
+    }
+
+    // Bound incremental growth of the client's output string.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_suggest_output_len(*const Window raw) -> usize {
+        primitives::rv__git_z_want(unsafe { (*raw).remaining } as u64) as usize
+    }
+
+    // Input, output and workspace are disjoint. No borrow survives the
+    // step that produced the returned offsets.
+    unsafe fn output(*mut u8 dest, *mut usize count, *mut Window raw, bool chunk) -> c_int {
+        let state = unsafe { &mut *raw };
+        let room = unsafe { *count };
+        if state.storage.is_null() || (state.input.is_null() && state.remaining!=0) ||
+            (dest.is_null() && room!=0) { return failure(2); }
+        let (status,used,written) = primitives::rv__git_z_output(state.remaining as u64,
+            room as u64,chunk,state.status==1,|at,take,pos,give,flush| {
+                let step = unsafe { stream::rustv_git_zstep(state.mode,state.storage,
+                    state.input.wrapping_add(at as usize),take as u32,
+                    dest.wrapping_add(pos as usize),give as u32,flush as u32) };
+                (step.p_status,step.p_used,step.p_written)
+            });
+        state.status=status as u32;
+        if status>1 { return failure(state.status); }
+        state.input=state.input.wrapping_add(used as usize);
+        state.remaining-=used as usize;
+        unsafe { *count=written as usize; }
+        0
+    }
+
+    // Process at most one mapped pack window.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_get_output_chunk(*mut u8 dest, *mut usize count, *mut Window raw) -> c_int {
+        unsafe { output(dest,count,raw,true) }
+    }
+
+    // Fill the available output or finish the stream.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_get_output(*mut u8 dest, *mut usize count, *mut Window raw) -> c_int {
+        unsafe { output(dest,count,raw,false) }
+    }
+
+    // Append to a client-owned string, preserving any existing prefix.
+    unsafe fn collect(*mut Output out, *const u8 data, usize size, c_int kind) -> c_int {
+        let mut state: Window = unsafe { std::mem::zeroed() };
+        let init = unsafe { rustv_git_zstream_init(&mut state,kind) };
+        if init!=0 { return init; }
+        unsafe { rustv_git_zstream_set_input(&mut state,data,size); }
+        let mut code = 0;
+        let status = primitives::rv__git_z_collect(size as u64,|extra| {
+            code=unsafe { git_str_grow_by(out,extra as usize) };
+            if code!=0 { return (2,0,0); }
+            let target = unsafe { &mut *out };
+            let mut written=target.capacity-target.size;
+            code=unsafe { output(target.data.add(target.size),&mut written,&mut state,false) };
+            if code!=0 { return (2,0,0); }
+            target.size+=written;
+            (state.status as u64,state.remaining as u64,written as u64)
+        });
+        unsafe { rustv_git_zstream_free(&mut state); }
+        if code!=0 { return code; }
+        if status!=1 { return failure(status as u32); }
+        let target = unsafe { &mut *out };
+        if target.size<target.capacity { unsafe { target.data.add(target.size).write(0); } }
+        0
+    }
+
+    // Append a complete zlib stream at the default compression level.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_deflatebuf(*mut Output out, *const u8 data, usize size) -> c_int {
+        unsafe { collect(out,data,size,1) }
+    }
+
+    // Decode exactly one complete stream into a growable client string.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_zstream_inflatebuf(*mut Output out, *const u8 data, usize size) -> c_int {
+        unsafe { collect(out,data,size,0) }
+    }
+}
+
 // The full SDK links this engine once for Git and std regex. Other SDKs
 // include the same generated code directly from the regex module.
 #[doc(hidden)]
@@ -79,7 +263,7 @@ mod paths {
 
     #[allow(unused, nonstandard_style)]
     #[forbid(unsafe_code)]
-    mod primitives {
+    pub(super) mod primitives {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_bytes.rs"));
     }
 

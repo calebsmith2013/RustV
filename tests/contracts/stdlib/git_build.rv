@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -64,6 +64,9 @@ fn test_git_build_options() -> result<unit> {
                      "git__tsort=rustv_git_tsort",
                      "git_pqueue_init=rustv_git_pqueue_init","git_pqueue_insert=rustv_git_pqueue_insert",
                      "git_pqueue_pop=rustv_git_pqueue_pop",
+                     "git_zstream_deflatebuf=rustv_git_zstream_deflatebuf",
+                     "git_zstream_inflatebuf=rustv_git_zstream_inflatebuf",
+                     "git_zstream_get_output_chunk=rustv_git_zstream_get_output_chunk",
                      "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\""] {
             test.equal(list_contains(flags,flag),true);
         }
@@ -205,6 +208,48 @@ fn test_git_build_queue() -> result<unit> {
         let mut child = 0;
         let _ = _git_queue_take(5,true,|i| tied[i],|v| v!=10,|a,b| a<b,|i,v| { child=v; });
         test.equal(child,50);
+        ok(())
+    })
+}
+
+
+// A single pack window may stop inside the zlib stream. Whole-buffer
+// decoding retries and detects a truncated stream or trailing input.
+fn test_git_build_stream() -> result<unit> {
+    trials(|n| {
+        let extra = n%1024+1;
+        let max = 0xffffffff;
+        test.equal(_git_z_want(n%8),8);
+        test.equal(_git_z_want(32+extra),32+extra);
+        test.equal(_git_z_want(1048576+extra),1048576);
+        let mut windows = list<(int,int,int,int,int)>();
+        let complete = _git_z_output(max+extra,max+extra,false,false,|a,b,c,d,e| {
+            push(windows,(a,b,c,d,e));
+            (if e==2 { 1 } else { 0 },b,d)
+        });
+        test.equal(complete,(1,max+extra,max+extra));
+        test.equal(windows,[(0,max,0,max,0),(max,extra,max,extra,2)]);
+        let partial = _git_z_output(extra,extra,true,false,|a,b,c,d,e| (0,b,0));
+        test.equal(partial,(0,extra,0));
+        test.equal(_git_z_output(extra,extra,false,false,|a,b,c,d,e| (0,b,0)),(3,0,0));
+        test.equal(_git_z_output(0,extra,false,true,|a,b,c,d,e| (2,0,0)),(1,0,0));
+        test.equal(_git_z_output(extra,extra,false,true,|a,b,c,d,e| (1,0,0)),(4,0,0));
+        test.equal(_git_z_output(extra,0,false,false,|a,b,c,d,e| (1,b,0)),(0,0,0));
+        test.equal(_git_z_output(extra,0,true,false,|a,b,c,d,e| (1,b,0)),(1,extra,0));
+        for invalid in [(0,extra+1,0),(0,0,extra+1),(0,0,0),(2,0,0)] {
+            test.equal(_git_z_output(extra,extra,false,false,|a,b,c,d,e| invalid),(2,0,0));
+        }
+        let mut calls = list<int>();
+        let done = _git_z_collect(1048577+extra,|amount| {
+            push(calls,amount);
+            if amount==1048576 { (0,3,7) } else { (1,0,1) }
+        });
+        test.equal(done,1);
+        test.equal(calls,[1048576,8]);
+        test.equal(_git_z_collect(extra,|want| (1,extra,1)),4);
+        test.equal(_git_z_collect(extra,|want| (2,0,0)),2);
+        test.equal(_git_z_collect(extra,|want| (0,extra,0)),2);
+        test.equal(_git_z_collect(extra,|want| (0,extra+1,1)),2);
         ok(())
     })
 }

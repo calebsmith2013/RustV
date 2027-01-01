@@ -12,6 +12,13 @@ is internal to the pinned sources. Run `make check-codecs` to exchange
 complete streams and partial packets with an independent decoder.
 [The notices](NOTICE.txt) identify the upstream projects and changes.
 
+[Compression windows](../../core/git/git_zstream.rv) feed the same zlib
+reader and writer from mapped packs and growable object buffers.
+A pack can have more objects after the current stream. A standalone
+object must finish at the end of its input. The [private header
+patch](../../tools/patches/libgit2-rustv-zstream.patch) keeps a workspace
+and the unconsumed byte count. The client no longer builds zstream.c.
+
 The [HTTP adapter](rustv_git_http.h) passes fields and body spans from
 the [RustV response reader](../../core/git/git_http.rv) to the pinned
 client. It retains one line and returns body bytes directly from the

@@ -1,0 +1,22 @@
+--- a/libgit2/src/util/zstream.h
++++ b/libgit2/src/util/zstream.h
+@@ -19,15 +19,14 @@
+ } git_zstream_t;
+
+ typedef struct {
+-	z_stream z;
+-	git_zstream_t type;
++	unsigned char *storage;
+ 	const char *in;
+ 	size_t in_len;
+-	int flush;
+-	int zerr;
++	uint32_t mode;
++	uint32_t status;
+ } git_zstream;
+
+-#define GIT_ZSTREAM_INIT {{0}}
++#define GIT_ZSTREAM_INIT {0}
+
+ int git_zstream_init(git_zstream *zstream, git_zstream_t type);
+ void git_zstream_free(git_zstream *zstream);

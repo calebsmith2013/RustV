@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Pack windows can end in the middle of a block. A chunk read returns
+// control to the pack reader at that point. A whole-buffer read may keep
+// going until the output is full or the stream ends.
+fn _git_z_want(int remaining) -> int {
+    if remaining<8 { 8 } else if remaining>1048576 { 1048576 } else { remaining }
+}
+
+// Return status, consumed bytes and produced bytes. Keep the zlib
+// kernel's 0 (more), 1 (finished) and 2 (invalid). Status 3 means an
+// incomplete stream, 4 means bytes after a standalone stream.
+fn _git_z_output(int input, int capacity, bool chunk, bool ended,
+                 mut fn(int,int,int,int,int) -> (int,int,int) step) -> (int,int,int) {
+    if ended {
+        if !chunk && input>0 { return (4,0,0); }
+        return (1,0,0);
+    }
+    let mut used = 0;
+    let mut written = 0;
+    while chunk || written<capacity {
+        let remaining = input-used;
+        let room = capacity-written;
+        let take = if remaining>0xffffffff { 0xffffffff } else { remaining };
+        let give = if room>0xffffffff { 0xffffffff } else { room };
+        let flush = if take==remaining { 2 } else { 0 };
+        let (status,read,sent) = step(used,take,written,give,flush);
+        if read>take || sent>give || status>1 { return (2,0,0); }
+        used+=read;
+        written+=sent;
+        if status==1 { return (1,used,written); }
+        if read==0 && sent==0 && give>0 {
+            if remaining==0 { return (3,0,0); }
+            return (2,0,0);
+        }
+        if chunk { break; }
+    }
+    (0,used,written)
+}
+
+// The host owns a growable byte string. Reacquire its buffer on each
+// pass. Stop on allocation failure or a decoder that cannot advance.
+fn _git_z_collect(mut int remaining, mut fn(int) -> (int,int,int) pump) -> int {
+    loop {
+        let (status,left,written) = pump(_git_z_want(remaining));
+        if status!=0 {
+            if status==1 && left!=0 { return 4; }
+            return status;
+        }
+        if left>remaining || (left==remaining && written==0) { return 2; }
+        remaining=left;
+    }
+}

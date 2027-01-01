@@ -190,6 +190,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_zstream.rv` feeds mapped pack windows and complete
+objects to the same `rustv_git_zstep` kernel. The host adapter in
+`stdlib/git_driver/lib.rv` owns the workspace and borrows the client's
+string after each growth. `libgit2-rustv-zstream.patch` keeps `in_len`
+visible because `pack.c` uses it to locate the next object. A chunk can
+finish with unconsumed input. A whole object must consume it all.
+Test with `python3 tools/contracts.py stdlib.git_build kernel.git_zlib
+--stage 2` and `python3 tests/library/git_http.py`.
+
 `core/git/git_queue.rv` replaces `src/util/pqueue.c`. The queue aliases
 `struct git_vector` in the pinned client. Preserve the field order, use
 the client allocator and check the fixed-size flag when changing pins.

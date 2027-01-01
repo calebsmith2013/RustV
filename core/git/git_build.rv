@@ -3,8 +3,8 @@
 // Keep all feature selection here, including cross builds from another OS.
 
 // Select platform files explicitly. The Git client calls the RustV
-// HTTP decoder, index codec, stable sort, priority queues, UTF-8 helpers
-// and wildcard matcher.
+// HTTP decoder, index codec, stable sort, priority queues, UTF-8 helpers,
+// wildcard matcher and compression windows.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
@@ -16,9 +16,10 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
-            if file!="httpparser.c" && file!="wildmatch.c" && file!="utf8.c" && file!="varint.c" && file!="tsort.c" && file!="pqueue.c" {
+            if !list_contains(supplied,file) {
                 push(selected,directory+"/"+file);
             }
         }
@@ -84,6 +85,10 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
         "git_pqueue_pop=rustv_git_pqueue_pop",
         "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\"",
         "SHA1DC_CUSTOM_INCLUDE_UBC_CHECK_C=\"common.h\""];
+    for name in ["init","free","reset","set_input","done","eos","suggest_output_len",
+                 "get_output_chunk","get_output","deflatebuf","inflatebuf"] {
+        push(flags,"git_zstream_"+name+"=rustv_git_zstream_"+name);
+    }
     if system=="windows" {
         push(flags,"STRSAFE_NO_DEPRECATE");
         push(flags,"WIN32");

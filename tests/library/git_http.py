@@ -42,6 +42,64 @@ extern "C" {
 }
 
 #[repr(C)]
+struct Window { storage: *mut u8, input: *const u8, left: usize, mode: u32, status: u32 }
+#[repr(C)]
+struct StringBuf { data: *mut u8, capacity: usize, size: usize }
+
+extern "C" {
+    fn rustv_git_zstream_init(z: *mut Window, kind: c_int) -> c_int;
+    fn rustv_git_zstream_free(z: *mut Window);
+    fn rustv_git_zstream_reset(z: *mut Window);
+    fn rustv_git_zstream_set_input(z: *mut Window, data: *const u8, len: usize) -> c_int;
+    fn rustv_git_zstream_get_output_chunk(out: *mut u8, n: *mut usize, z: *mut Window) -> c_int;
+    fn rustv_git_zstream_get_output(out: *mut u8, n: *mut usize, z: *mut Window) -> c_int;
+    fn rustv_git_zstream_done(z: *const Window) -> bool;
+    fn rustv_git_zstream_eos(z: *const Window) -> bool;
+    fn rustv_git_zstream_suggest_output_len(z: *const Window) -> usize;
+    fn rustv_git_zstream_deflatebuf(out: *mut StringBuf, data: *const u8, len: usize) -> c_int;
+    fn rustv_git_zstream_inflatebuf(out: *mut StringBuf, data: *const u8, len: usize) -> c_int;
+    fn git_str_dispose(out: *mut StringBuf);
+}
+
+unsafe fn check_zstream() {
+    let data: Vec<u8> = (0..98357).map(|i| ((i*7)^(i/3)) as u8).collect();
+    let mut packed: StringBuf = std::mem::zeroed();
+    assert_eq!(rustv_git_zstream_deflatebuf(&mut packed,data.as_ptr(),data.len()),0);
+    let stream = std::slice::from_raw_parts(packed.data,packed.size);
+    let mut decoded: StringBuf = std::mem::zeroed();
+    for i in 1..=2 {
+        assert_eq!(rustv_git_zstream_inflatebuf(&mut decoded,stream.as_ptr(),stream.len()),0);
+        assert_eq!(decoded.size,i*data.len());
+        assert_eq!(std::slice::from_raw_parts(decoded.data,decoded.size), data.repeat(i));
+    }
+    let mut zs: Window = std::mem::zeroed();
+    assert_eq!(rustv_git_zstream_init(&mut zs,0),0);
+    assert_eq!(rustv_git_zstream_suggest_output_len(&zs),8);
+    let mut out = vec![0;data.len()+10];
+    let mut pair = stream.repeat(2);
+    let mut n=out.len();
+    assert_eq!(rustv_git_zstream_set_input(&mut zs,pair.as_ptr(),pair.len()),0);
+    assert_eq!(rustv_git_zstream_get_output_chunk(out.as_mut_ptr(),&mut n,&mut zs),0);
+    assert_eq!(n,data.len());
+    assert_eq!(&out[..n],&data);
+    assert!(rustv_git_zstream_eos(&zs) && !rustv_git_zstream_done(&zs));
+    assert_eq!(zs.left,stream.len());
+    assert_eq!(rustv_git_zstream_get_output(out.as_mut_ptr(),&mut n,&mut zs),-1);
+    rustv_git_zstream_reset(&mut zs);
+    assert!(rustv_git_zstream_done(&zs));
+    assert_eq!(rustv_git_zstream_set_input(&mut zs,stream.as_ptr(),stream.len()-1),0);
+    n=out.len();
+    assert_eq!(rustv_git_zstream_get_output(out.as_mut_ptr(),&mut n,&mut zs),-1);
+    rustv_git_zstream_free(&mut zs);
+    rustv_git_zstream_free(&mut zs);
+    assert_eq!(rustv_git_zstream_inflatebuf(&mut decoded,pair.as_ptr(),pair.len()),-1);
+    pair[0]=0;
+    assert_eq!(rustv_git_zstream_inflatebuf(&mut decoded,pair.as_ptr(),pair.len()),-1);
+    git_str_dispose(&mut decoded);
+    git_str_dispose(&mut packed);
+}
+
+#[repr(C)]
 struct Queue {
     capacity: usize,
     cmp: Option<unsafe extern "C" fn(*const c_void,*const c_void)->c_int>,
@@ -223,6 +281,7 @@ fn main() {
         check_index_fields();
         check_sort();
         check_queues();
+        check_zstream();
         let code = git_clone(&mut repo, args[0].as_ptr(), args[1].as_ptr(), std::ptr::null());
         if code < 0 {
             let error = git_error_last();
@@ -319,4 +378,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
