@@ -3035,3 +3035,6 @@ Integrity	compiler.benchmark_reports	test_benchmark_options	compiler.timing_opti
 Limits	compiler.benchmark_reports	test_benchmark_runs	compiler.timing_plan compiler.timing_total compiler.timing_record compiler.timing_finish	Keep regression limits exact across the full timing range and publish in name order
 Integrity	compiler.benchmark_reports	test_benchmark_history	compiler.timing_history	Filter saved filenames and show medians and settings for each case
 Integrity	compiler.benchmark_reports	test_bench_report	compiler.timing_settings compiler.timing_samples compiler.timing_decode compiler.timing_encode	Preserve sample order and reject invalid or duplicate benchmark cases
+Integrity	compiler.editor_declarations	test_editor_text_span	compiler.editor_text_span	Preserve literal spelling, token gaps and the last available token when drawing signatures
+Integrity	compiler.editor_declarations	test_editor_notes	compiler.editor_notes	Stop documentation at a gap, declaration or license and retain adjacent Unicode lines in source order
+Integrity	compiler.editor_declarations	test_editor_presentation	compiler.editor_presentation	Show explicit parameters and retain local field definitions behind private constructors
