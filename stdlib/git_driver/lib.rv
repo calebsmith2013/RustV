@@ -74,13 +74,26 @@ mod patterns {
 // private recursion codes never cross the matcher boundary.
 #[cfg(not(rustv_system_git))]
 mod paths {
-    use std::ffi::{c_char, c_int, CStr};
+    use std::ffi::{c_char, c_int, c_void, CStr};
     use std::sync::Arc;
 
     #[allow(unused, nonstandard_style)]
     #[forbid(unsafe_code)]
     mod primitives {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_bytes.rs"));
+    }
+
+    type Compare = unsafe extern "C" fn(*const c_void, *const c_void) -> c_int;
+
+    // Borrow the caller's pointer slots only for this synchronous sort.
+    // The comparator receives the entries themselves, as in git_vector.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_tsort(*mut *mut c_void slots, usize count, Option<Compare> cmp) {
+        let some(compare) = cmp else { return; };
+        if slots.is_null() || count<2 || count>isize::MAX as usize/std::mem::size_of::<*mut c_void>() { return; }
+        primitives::rv__git_stable_sort(count as u64,
+            |a,b| unsafe { compare(*slots.add(a as usize), *slots.add(b as usize)) < 0 },
+            |a,b| unsafe { std::ptr::swap(slots.add(a as usize), slots.add(b as usize)); });
     }
 
     // The pinned 64-bit index writer queries the length before writing.

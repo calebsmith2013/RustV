@@ -36,6 +36,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+The [stable sort](../../core/git/git_sort.rv) compares entries in their
+original slots. It sorts indices in RustV and applies the permutation
+through pointer swaps. Equal entries keep their original order. The
+driver omits libgit2's C implementation of Timsort.
+
 The [regex adapter](rustv_git_regex.h) gives the bundled client a
 compiled RustV [byte pattern](../../core/regex/regex_api.rv). The full
 SDK shares a single copy with the standard library. The driver passes

@@ -37,6 +37,26 @@ extern "C" {
     fn rustv_git_utf8_valid_buf_length(input: *const c_char, size: usize) -> usize;
     fn rustv_git_encode_varint(out: *mut u8, size: usize, value: u64) -> c_int;
     fn rustv_git_index_field(input: *const u8, size: usize, width: *mut usize, suffix: *mut usize) -> u64;
+    fn rustv_git_tsort(slots: *mut *mut c_void, count: usize,
+                       cmp: unsafe extern "C" fn(*const c_void, *const c_void) -> c_int);
+}
+
+unsafe extern "C" fn compare_key(a: *const c_void, b: *const c_void) -> c_int {
+    let x = &*a.cast::<(u32,usize)>();
+    let y = &*b.cast::<(u32,usize)>();
+    if x.0 < y.0 { -7 } else if x.0 > y.0 { 19 } else { 0 }
+}
+
+unsafe fn check_sort() {
+    rustv_git_tsort(null_mut(), 0, compare_key);
+    for count in [1,2,15,16,17,31,32,33,63,64,65,1025,16385] {
+        let mut rows: Vec<_> = (0..count).map(|i: usize| (((i*17) ^ (i/7)) as u32 % 13,i)).collect();
+        let mut refs: Vec<_> = rows.iter_mut().map(|x| (x as *mut (u32,usize)).cast::<c_void>()).collect();
+        rustv_git_tsort(refs.as_mut_ptr(), refs.len(), compare_key);
+        let actual: Vec<_> = refs.iter().map(|p| *p.cast::<(u32,usize)>()).collect();
+        rows.sort();
+        assert_eq!(rows,actual);
+    }
 }
 
 unsafe fn check_index_fields() {
@@ -161,6 +181,7 @@ fn main() {
         check_wildcards();
         check_text();
         check_index_fields();
+        check_sort();
         let code = git_clone(&mut repo, args[0].as_ptr(), args[1].as_ptr(), std::ptr::null());
         if code < 0 {
             let error = git_error_last();
@@ -257,4 +278,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

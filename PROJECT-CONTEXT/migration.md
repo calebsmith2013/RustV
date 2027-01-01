@@ -190,6 +190,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+The bundled client calls `_git_stable_sort` in `core/git/git_sort.rv`
+for pointer vectors, local references and pack candidates. Compare the
+entries, never the addresses of their slots. Pass a strict less-than
+predicate and delay swaps until comparison is complete. The direct SDK
+and Make build must both omit `src/util/tsort.c`. Verify equal keys and
+run boundaries with `python3 tools/contracts.py stdlib.git_build --stage 2`
+and `python3 tests/library/git_http.py`.
+
 The pinned Git driver and the repository reader share
 `core/git/git_varint.rv`. The fixture for `_git_index_field` also checks
 the NUL after the suffix. Its byte budget excludes the index checksum.

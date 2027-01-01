@@ -47,7 +47,8 @@ of another. Check the lockfile and notices for the build you distribute.
   The RustV path reader was checked against the archive's UTF-8 routines,
   which credit the Public Software Group.
   We also compared the RustV version 4 index integers with libgit2's
-  varint encoder and decoder.
+  varint encoder and decoder. We checked stable ordering against
+  libgit2's Timsort implementation by Christopher Swenson and Vicent Marti.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

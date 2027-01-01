@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The Git client sorts pointer tables by their entries. Keep the payloads
+// in place during comparisons and exchange the original slots only after
+// we know their final order. Equal keys keep their input order.
+fn _git_stable_sort(int size, fn(int,int) -> bool less, mut fn(int,int) -> unit exchange) -> unit {
+    if size<2 { return; }
+    let mut prefix = 1;
+    while prefix<size && !less(prefix,prefix-1) { prefix+=1; }
+    if prefix==size { return; }
+    if prefix==1 {
+        let mut end = 2;
+        while end<size && less(end,end-1) { end+=1; }
+        if end==size {
+            for i in 0..(size/2) { exchange(i,size-i-1); }
+            return;
+        }
+    }
+
+    // Sort short runs by insertion. A nondecreasing prefix can span
+    // several runs. Its complete runs require no further comparisons.
+    let mut order = [for i in 0..size { i }];
+    let mut width = 16;
+    for i in prefix..size {
+        let base = i-i%width;
+        let mut j = i;
+        while j>base && less(i,order[j-1]) {
+            order[j]=order[j-1];
+            j-=1;
+        }
+        order[j]=i;
+    }
+    // Merge adjacent runs, buffering the left side only. The unconsumed
+    // right side can never be overwritten while the left side has items.
+    let mut left = list<int>();
+    while width<size {
+        let mut base = 0;
+        while width<size-base {
+            let mid = base+width;
+            let end = if width<size-mid { mid+width } else { size };
+            if less(order[mid],order[mid-1]) {
+                while list_len(left)<width { push(left,0); }
+                for i in 0..width { left[i]=order[base+i]; }
+                let mut a = 0;
+                let mut b = mid;
+                let mut out = base;
+                while a<width {
+                    if b<end && less(order[b],left[a]) {
+                        order[out]=order[b];
+                        b+=1;
+                    } else {
+                        order[out]=left[a];
+                        a+=1;
+                    }
+                    out+=1;
+                }
+            }
+            base=end;
+        }
+        width+=width;
+    }
+
+    // The permutation maps each destination to its source. Walk each
+    // cycle once. The final value is already in place after the last swap.
+    for first in 0..size {
+        let mut at = first;
+        while order[at]!=first {
+            let next = order[at];
+            exchange(at,next);
+            order[at]=at;
+            at=next;
+        }
+        order[at]=at;
+    }
+}

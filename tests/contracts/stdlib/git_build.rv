@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -61,6 +61,7 @@ fn test_git_build_options() -> result<unit> {
                      "git_utf8_iterate=rustv_git_utf8_iterate","git_utf8_char_length=rustv_git_utf8_char_length",
                      "git_utf8_valid_buf_length=rustv_git_utf8_valid_buf_length",
                      "git_encode_varint=rustv_git_encode_varint",
+                     "git__tsort=rustv_git_tsort",
                      "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\""] {
             test.equal(list_contains(flags,flag),true);
         }
@@ -132,6 +133,35 @@ fn test_git_build_text() -> result<unit> {
         test.equal(_git_text_span(8,false,|i| broken[i]),7);
         for size in 0..4 {
             test.equal(_git_path_scalar(size,|i| broken[1+i]),none::<(int,int)>());
+        }
+        ok(())
+    })
+}
+
+
+// Retain the original slot within each equal-key group, even when
+// the group crosses multiple run boundaries.
+fn test_git_build_sort() -> result<unit> {
+    trials(|n| {
+        let step = n%257;
+        for size in [0,1,2,15,16,17,33,64,129,step] {
+            let keys = [for i in 0..size { ((i+step)*(size-i))%11 }];
+            let mut order = [for i in 0..size { i }];
+            _git_stable_sort(size,|a,b| keys[a]<keys[b],|a,b| { list_swap(order,a,b); });
+            let mut expected = list<int>();
+            for k in 0..11 {
+                for i in 0..size {
+                    if keys[i]==k { push(expected,i); }
+                }
+            }
+            test.equal(order,expected);
+
+            let mut swaps = 0;
+            _git_stable_sort(size,|a,b| a<b,|a,b| { swaps+=1; });
+            test.equal(swaps,0);
+            let mut reversed = [for i in 0..size { i }];
+            _git_stable_sort(size,|a,b| a>b,|a,b| { list_swap(reversed,a,b); });
+            test.equal(reversed,[for i in 0..size { size-i-1 }]);
         }
         ok(())
     })
