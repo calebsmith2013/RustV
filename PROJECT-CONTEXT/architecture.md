@@ -99,6 +99,8 @@ During declaration discovery, `json sparse struct` has the same JSON capabilitie
 
 `compiler/preview_commands.rv` plans `play` and `package`. It consumes switches before value options, stops at `--` and returns source indices. `bootstrap/play.rs` keeps OS strings, file checks and child process creation. Native play forwards run flags. Native packaging accepts an output but no game arguments. Run `python3 tools/contracts.py compiler.preview_commands --stage 2` and `python3 tests/sdk/play_server.py build/rustv1` with the offline player installed.
 
+`compiler/preview_files.rv` checks the preview request method, host and browser context before the driver takes its snapshot. The returned body tag refers to one of three existing buffers or a short text reply. Keep the header's byte count and the test revision paired with the same snapshot. Run `python3 tests/sdk/play_server.py build/rustv1` for the live loopback checks.
+
 `compiler/preview_files.rv` discovers test fixtures per source file, including aliases, before `bootstrap/preview_tests.rs` resolves paths and rejects symlinks. Count all source bytes, including files already in the player. Only test files and assets count against the attachment limit. `preview_reply` consumes the sorted names and files lazily. Both the browser exporter and test preview call `web_payload`, which uses the synchronous `std encoding` implementation. Keep the standalone Base64 writer confined to stage zero. Run `RUSTV_DOCS=build/site python3 tests/sdk/play_server.py build/rustv2` with the matching offline manual.
 
 `compiler/sdk_doctor.rv` drives `rustv doctor` in report order. Keep the

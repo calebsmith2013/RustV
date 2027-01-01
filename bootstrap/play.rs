@@ -286,6 +286,24 @@ impl Preview {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn reply(&self, stream: &mut TcpStream, path: &str) -> std::io::Result<()> {
+        use scanner::rv_PreviewBody as Body;
+        let (header, body) = scanner::rv_preview_page(
+            path.to_owned(), self.generation, || self.error.clone(),
+            SHELL.len() as u64, self.page.len() as u64,
+            self.tests.as_ref().map(|data| (self.test_revision, data.len() as u64)),
+        );
+        stream.write_all(header.as_bytes())?;
+        stream.write_all(match &body {
+            Body::v_Shell => SHELL,
+            Body::v_Player => self.page.as_slice(),
+            Body::v_Tests => self.tests.as_ref().unwrap().as_slice(),
+            Body::v_Plain(message) => message.as_bytes(),
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     fn reply(&self, stream: &mut TcpStream, path: &str) -> std::io::Result<()> {
         let status = format!("{}\n{}", self.generation, self.error);
         let path = path.split('?').next().unwrap_or("");
@@ -303,6 +321,30 @@ impl Preview {
         stream.write_all(b"Connection: close\r\n\r\n")?;
         stream.write_all(bytes)
     }
+}
+
+#[cfg(not(rv_scanner))]
+fn preview_path<'a>(header: &'a str, origin: &str) -> Option<&'a str> {
+    let mut headers = header.lines();
+    let mut line = headers.next().unwrap_or("").split_whitespace();
+    let (method, path) = (line.next(), line.next().unwrap_or(""));
+    let mut local = false;
+    let mut valid = method == Some("GET");
+    for item in headers {
+        let Some((key, value)) = item.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("host") {
+            valid &= !local && value == origin;
+            local = true;
+        } else if key.eq_ignore_ascii_case("origin") {
+            valid &= value == format!("http://{origin}");
+        } else if key.eq_ignore_ascii_case("sec-fetch-site") {
+            valid &= matches!(value, "none" | "same-origin");
+        }
+    }
+    (local && valid).then_some(path)
 }
 
 fn handle(mut stream: TcpStream, preview: &Mutex<Preview>, origin: &str) -> std::io::Result<()> {
@@ -323,30 +365,15 @@ fn handle(mut stream: TcpStream, preview: &Mutex<Preview>, origin: &str) -> std:
     else {
         return Ok(());
     };
-    let mut headers = header.lines();
-    let mut line = headers.next().unwrap_or("").split_whitespace();
-    let (method, path) = (line.next(), line.next().unwrap_or(""));
-    let mut local = false;
-    let mut valid = method == Some("GET");
-    for item in headers {
-        let Some((key, value)) = item.split_once(':') else {
-            continue;
-        };
-        let value = value.trim();
-        if key.eq_ignore_ascii_case("host") {
-            valid &= !local && value == origin;
-            local = true;
-        } else if key.eq_ignore_ascii_case("origin") {
-            valid &= value == format!("http://{origin}");
-        } else if key.eq_ignore_ascii_case("sec-fetch-site") {
-            valid &= matches!(value, "none" | "same-origin");
-        }
-    }
-    if !local || !valid {
+    #[cfg(rv_scanner)]
+    let route = scanner::rv_preview_path(header.into(), origin.into());
+    #[cfg(not(rv_scanner))]
+    let route = preview_path(header, origin);
+    let Some(path) = route.as_deref() else {
         return stream.write_all(
             b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
-    }
+    };
     let page = preview.lock().unwrap().clone();
     page.reply(&mut stream, path)
 }

@@ -55,6 +55,29 @@ fn test_title() -> result<unit> {
                         client.close()
 
                 revision, status = read("/state")
+                port = int(address[1])
+                for path, method, headers, expected in (
+                    ("/tests", "POST", {}, 403),
+                    ("/player", "GET", {"Host": "localhost"}, 403),
+                    ("/state", "GET", {"Origin": "https://example.invalid"}, 403),
+                    ("/", "GET", {"Sec-Fetch-Site": "cross-site"}, 403),
+                    ("/state?poll=1", "GET", {"Origin": f"http://127.0.0.1:{port}"}, 200),
+                    ("/preview.html", "GET", {}, 404),
+                ):
+                    client = HTTPConnection("127.0.0.1", port, timeout=10)
+                    try:
+                        client.request(method, path, headers=headers)
+                        response = client.getresponse()
+                        payload = response.read()
+                        assert response.status == expected, (path, response.status)
+                        assert len(payload) == int(response.getheader("Content-Length"))
+                        if expected == 403:
+                            assert not payload
+                        else:
+                            assert response.getheader("Cross-Origin-Resource-Policy") == "same-origin"
+                            assert response.getheader("Cache-Control") == "no-store"
+                    finally:
+                        client.close()
                 assert revision and status == b"1\n", (revision, status)
                 first, data = read("/tests")
                 suite = json.loads(data)

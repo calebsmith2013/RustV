@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text;
 
 fn test_preview_fixtures() -> result<unit> {
     trials(|n| {
@@ -62,6 +63,57 @@ fn test_preview_reply() -> result<unit> {
         let mut one=["test"];
         test.equal(preview_reply(|| list_pop(one),|| none(),|| b"unused"),
                    "{\"names\":[\"test\"],\"files\":[]}");
+        ok(())
+    })
+}
+
+fn test_preview_path() -> result<unit> {
+    trials(|n| {
+        let address="127.0.0.1:"+int_text(1024+n%60000);
+        let host="\r\nhOsT:\t"+address+" ";
+        let request="GET \t /tests?after="+int_text(n)+" HTTP/1.1";
+        let header=request+host;
+        test.equal(preview_path(header,address),some("/tests"));
+        test.equal(preview_path("GET / HTTP/1.0"+host,address),some("/"));
+        test.equal(preview_path("GET /state"+host+"\r\norigin: http://"+address,address),some("/state"));
+        test.equal(preview_path(header+"\r\nSec-Fetch-Site: same-origin",address),some("/tests"));
+        test.equal(preview_path(header+"\r\nsec-fetch-site: none",address),some("/tests"));
+        test.equal(preview_path("GET /other?q=?"+host,address),some("/other"));
+        for bad in ["",request,request+host+host,"POST /"+host,"get /"+host,
+                    header+"\r\norigin: https://"+address,header+"\r\nOrigin: null",
+                    header+"\r\nSec-Fetch-Site: same-site",request+"\r\nHost: localhost",
+                    header+"\r\nHost: other",request+"\r\nX-Host: "+address] {
+            test.equal(preview_path(bad,address),none::<text>());
+        }
+        ok(())
+    })
+}
+
+fn test_preview_page() -> result<unit> {
+    trials(|n| {
+        let stamp=draw(n,0);
+        let logged=if n%2==0 { "error: 🐟" } else { "" };
+        let result=int_text(stamp)+"\n"+logged;
+        let tests=some((n,100+n%800));
+        let marker="X-RustV-Tests: "+int_text(n)+"\r\n";
+        for (path,kind,size,body) in [
+                ("/","text/html",17,PreviewBody::Shell),
+                ("/player","text/html",300+n%200,PreviewBody::Player),
+                ("/tests","application/json",100+n%800,PreviewBody::Tests),
+                ("/state","text/plain",text.byte_len(result),PreviewBody::Plain(result))] {
+            let generation=if path=="/state" { stamp } else { 1 };
+            let (header,page)=preview_page(path,generation,|| logged,17,300+n%200,tests);
+            test.equal(page,body);
+            test.expect(text.starts_with(header,"HTTP/1.1 200 OK\r\nContent-Type: "+kind+"; charset=utf-8\r\nContent-Length: "+int_text(size)+"\r\n"),"response type and byte count");
+            test.equal(is_some(text.find(header,marker)),path=="/tests" || path=="/state");
+            test.expect(text.ends_with(header,"Connection: close\r\n\r\n"),"closed response");
+        }
+        for path in ["/player","/tests","/other","/preview.html","/state/"] {
+            let (header,page)=preview_page(path,0,|| logged,17,20,none());
+            test.equal(page,PreviewBody::Plain("Not found"));
+            test.expect(text.starts_with(header,"HTTP/1.1 404 Not Found\r\n"),"missing");
+            test.expect(is_none(text.find(header,"X-RustV-Tests:")),"revision");
+        }
         ok(())
     })
 }

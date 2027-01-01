@@ -3045,6 +3045,8 @@ Limits	compiler.preview_commands	test_play_failures	compiler.preview_plan	Check 
 Integrity	compiler.preview_commands	test_play_build	compiler.preview_command	Keep output, controls, replay and arguments in their child command positions
 Integrity	compiler.preview_files	test_preview_fixtures	compiler.preview_fixtures	Read only literal test fixtures from imported test modules and preserve the file scope of aliases
 Limits	compiler.preview_files	test_preview_limits	compiler.preview_source_budget compiler.preview_case_budget compiler.preview_asset_budget	Charge source text, cases and attachments to the offline playground limits
+Input	compiler.preview_files	test_preview_path	compiler.preview_path	Require a single local host, browser origin and allowed request method before dispatch
+Integrity	compiler.preview_files	test_preview_page	compiler.preview_page	Verify response lengths and test revisions for ready, failed and missing loopback pages
 Integrity	compiler.preview_files	test_preview_reply	compiler.web_payload compiler.preview_error compiler.preview_reply	Keep binary data out of the HTML template and serialize sample, error and live test replies in wire order
 Integrity	compiler.web_options	test_web_compiled_target	compiler.web_target compiler.web_presentation	Choose a text or graphical target from resolved imports and installed components
 Limits	compiler.web_options	test_web_compiled_command	compiler.web_backend compiler.web_application	Check compiled browser entry isolation, target options and memory bounds

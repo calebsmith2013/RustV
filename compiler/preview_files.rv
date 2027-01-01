@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std encoding;
+use std text as utf8;
 
 // The preview serves only the fixture names that were written literally
 // in this source file. Resolve aliases before scanning for calls. A
@@ -81,4 +82,74 @@ fn preview_reply(mut fn() -> option<text> name,
     }
     text_append(reply,"]}");
     reply
+}
+
+// Only serve GET requests for this exact loopback listener. Require one
+// Host header even on requests without optional browser origin fields.
+fn preview_path(text header, text address) -> option<text> {
+    let lines=utf8.lines(header);
+    if list_len(lines)==0 { return none(); }
+    let mut request=list<text>();
+    for word in utf8.iter_words(lines[0]) {
+        push(request,word);
+        if list_len(request)==2 { break; }
+    }
+    if list_len(request)==0 || request[0]!="GET" { return none(); }
+    let mut local=false;
+    for i in 1..list_len(lines) {
+        let ok(pair)=utf8.split_once(lines[i],":") else { continue; };
+        let value=utf8.trim(pair[1]);
+        match utf8.ascii_lower(pair[0]) {
+            "host" {
+                if local || value!=address { return none(); }
+                local=true;
+            }
+            "origin" { if value!="http://"+address { return none(); } }
+            "sec-fetch-site" { if value!="none" && value!="same-origin" { return none(); } }
+            _ { }
+        }
+    }
+    if !local { return none(); }
+    if list_len(request)<2 { return some(""); }
+    some(utf8.first_segment(request[1],"?"))
+}
+
+// Never map a request to the filesystem. Select an existing snapshot or
+// a small text reply. Only the /state poll needs the last build error.
+eq enum PreviewBody { Shell, Player, Tests, Plain(text) }
+
+fn preview_page(text path, int generation, fn() -> text message, int shell, int player,
+                option<(int,int)> tests) -> (text,PreviewBody) {
+    let mut code="200 OK";
+    let mut kind="text/html";
+    let mut size=shell;
+    let mut body=PreviewBody::Shell;
+    let mut revision="";
+    if let some((number,length))=tests {
+        if path=="/state" || path=="/tests" { revision="X-RustV-Tests: "+int_text(number)+"\r\n"; }
+        if path=="/tests" {
+            kind="application/json";
+            body=PreviewBody::Tests;
+            size=length;
+        }
+    }
+    if path=="/player" && generation>0 {
+        size=player;
+        body=PreviewBody::Player;
+    } else if path=="/state" {
+        let status=int_text(generation)+"\n"+message();
+        kind="text/plain";
+        size=utf8.byte_len(status);
+        body=PreviewBody::Plain(status);
+    } else if path!="/" && (path!="/tests" || is_none(tests)) {
+        code="404 Not Found";
+        kind="text/plain";
+        size=9;
+        body=PreviewBody::Plain("Not found");
+    }
+    let header="HTTP/1.1 "+code+"\r\nContent-Type: "+kind+"; charset=utf-8\r\nContent-Length: "+
+        int_text(size)+"\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"+
+        "X-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n"+
+        "Content-Security-Policy: frame-ancestors 'self'\r\n"+revision+"Connection: close\r\n\r\n";
+    (header,body)
 }
