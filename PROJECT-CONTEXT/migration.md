@@ -139,8 +139,12 @@ another platform.
 The shared host depends on `stdlib/async_bytes` directly. The web workspace patches `bytes` to the same adapter.
 Use the package bootstrap for `pkg_bytes.rs` because `bytes.rs` already
 contains the SDK's byte kernel. Keep `core/bytes/buffer_window.rv`
-independent of the native host. It checks offsets before addition and
-avoids shifting a queue on every small read. Retain the older archive
+independent of the native host. `_buffer_range` checks relative endpoints
+against the current read window. `_buffer_chunks` checks the total before
+calling the adapter, then requires progress on every segment. Verify both
+with `python3 tools/contracts.py stdlib.buffer_window stdlib.async_bytes
+stdlib.shared_runtime --stage 2`. The segmented fixture uses independent
+chunk sizes on each side. Retain the older archive
 required by the standalone graphics lock.
 
 The exclusive spare-capacity borrow ends before the vector length grows.

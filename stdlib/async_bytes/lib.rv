@@ -23,6 +23,25 @@ fn piece(usize pending, usize contiguous) -> usize {
         .expect("empty chunk in a nonempty buffer") as usize
 }
 
+// Run each transfer on the same borrow until the checked total is reached.
+#[inline]
+fn chunks(usize count, usize available, impl FnMut(usize,usize) -> usize copy) {
+    let mut step = copy;
+    window::rv__buffer_chunks(count as int,available as int,
+        |at,left| step(at as usize,left as usize) as int)
+        .unwrap_or_else(|issue| panic!("{issue}"))
+}
+
+// Preserve inclusivity when handing a host range over to RustV.
+#[inline]
+fn bound(Bound<&usize> edge) -> option<(int,bool)> {
+    match edge {
+        Bound::Included(i) => some((*i as int,true)),
+        Bound::Excluded(i) => some((*i as int,false)),
+        Bound::Unbounded => none(),
+    }
+}
+
 pub mod buf {
     pub use super::{Buf,BufMut};
     use std::mem::MaybeUninit;
@@ -98,15 +117,13 @@ pub trait Buf {
     }
     // Allow the input to span several disjoint chunks.
     fn copy_to_slice(&mut self, &mut [u8] dst) {
-        end(0,dst.len(),self.remaining());
-        let mut at = 0;
-        while at<dst.len() {
+        chunks(dst.len(),self.remaining(),|at,left| {
             let chunk = self.chunk();
-            let count = piece(dst.len()-at,chunk.len());
+            let count = piece(left,chunk.len());
             dst[at..at+count].copy_from_slice(&chunk[..count]);
             self.advance(count);
-            at += count;
-        }
+            count
+        })
     }
     // Collect a bounded prefix in an immutable buffer.
     fn copy_to_bytes(&mut self, usize count) -> Bytes {
@@ -288,38 +305,35 @@ pub unsafe trait BufMut {
     fn has_remaining_mut(&self) -> bool { self.remaining_mut()!=0 }
     // Transfer bytes across arbitrary destination boundaries.
     fn put_slice(&mut self, &[u8] source) {
-        end(0,source.len(),self.remaining_mut());
-        let mut at = 0;
-        while at<source.len() {
+        chunks(source.len(),self.remaining_mut(),|at,left| {
             let dst = self.chunk_mut();
-            let count = piece(source.len()-at,dst.len());
+            let count = piece(left,dst.len());
             dst.write_prefix(&source[at..at+count]);
             // SAFETY: The preceding write initialized this exact prefix.
             unsafe { self.advance_mut(count); }
-            at += count;
-        }
+            count
+        })
     }
     // Repeat a byte into successive writable chunks.
     fn put_bytes(&mut self, u8 byte, usize count) {
-        end(0,count,self.remaining_mut());
-        let mut pending = count;
-        while pending!=0 {
+        chunks(count,self.remaining_mut(),|_,left| {
             let dst = self.chunk_mut();
-            let size = piece(pending,dst.len());
+            let size = piece(left,dst.len());
             dst.fill_prefix(size,byte);
             // SAFETY: The preceding fill initialized this exact prefix.
             unsafe { self.advance_mut(size); }
-            pending -= size;
-        }
+            size
+        })
     }
     // Consume a whole readable buffer, preserving the order of its chunks.
     fn put<T: Buf>(&mut self, mut T source) where Self: Sized {
-        end(0,source.remaining(),self.remaining_mut());
-        while source.has_remaining() {
-            let size = piece(source.remaining(),source.chunk().len());
-            self.put_slice(&source.chunk()[..size]);
+        chunks(source.remaining(),self.remaining_mut(),|_,left| {
+            let chunk = source.chunk();
+            let size = piece(left,chunk.len());
+            self.put_slice(&chunk[..size]);
             source.advance(size);
-        }
+            size
+        })
     }
 
     // Write one unsigned byte.
@@ -525,18 +539,10 @@ impl Bytes {
     pub fn copy_from_slice(&[u8] source) -> Self { Self::from(source.to_vec()) }
     // Form a shared subrange relative to the current read position.
     pub fn slice<R: RangeBounds<usize>>(&self, R range) -> Self {
-        let start = match range.start_bound() {
-            Bound::Included(i) => end(self.start,*i,self.stop),
-            Bound::Excluded(i) => end(end(self.start,*i,self.stop),1,self.stop),
-            Bound::Unbounded => self.start,
-        };
-        let stop = match range.end_bound() {
-            Bound::Included(i) => end(end(self.start,*i,self.stop),1,self.stop),
-            Bound::Excluded(i) => end(self.start,*i,self.stop),
-            Bound::Unbounded => self.stop,
-        };
-        assert!(start<=stop,"invalid slice range");
-        Self { data:self.data.clone(),start,stop }
+        let (start,stop) = window::rv__buffer_range(self.start as int,self.stop as int,
+            bound(range.start_bound()),|| bound(range.end_bound()))
+            .unwrap_or_else(|issue| panic!("{issue}"));
+        Self { data:self.data.clone(),start:start as usize,stop:stop as usize }
     }
     // Hand out a shared prefix and consume it in this handle only.
     pub fn split_to(&mut self, usize count) -> Self {
