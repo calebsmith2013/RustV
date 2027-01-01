@@ -236,10 +236,13 @@ fn _macro_drop(list<_MacroToken> tail, list<text> words, fn(int) -> list<_MacroT
     if list_len(parts)!=4 || parts[0].word!="fn" || parts[1].word!="drop" ||
        parts[2].kind!="(" || parts[3].kind!="{" { return err(bad); }
     let params = read(parts[2].child);
-    if list_len(params)==0 || params[0].kind!="name" { return err(bad); }
-    let mut ty = "";
-    for i in 1..list_len(params) { ty+=_macro_spelling(params[i],render); }
-    if ty!=":Pin<&mutSelf>" { return err(bad); }
+    // Compare tokens before supplying the fixed signature. Concatenating
+    // their spellings would accept a different type named mutSelf.
+    let signature = [":","Pin","<","&","mut","Self",">"];
+    if list_len(params)!=8 || params[0].kind!="name" { return err(bad); }
+    for i in 0..list_len(signature) {
+        if params[i+1].word!=signature[i] { return err(bad); }
+    }
     ok(["@drop",params[0].word,render(parts[3].child)])
 }
 

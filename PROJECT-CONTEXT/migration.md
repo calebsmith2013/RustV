@@ -110,7 +110,7 @@ the native bridge.
 
 ## Async I/O buffers
 
-`core/runtime/macro_tokens.rv` reads record and projection inputs with an explicit group stack. Async entry attributes share its path rules and token handles. Keep `name` literals intact, including raw delimiters. `_macro_select_pattern` returns indices into the original group so nested attributes and macro arguments keep their spans. Keep `stdlib/runtime/macro_input.rv` limited
+`core/runtime/macro_tokens.rv` reads record and projection inputs with an explicit group stack. `_macro_drop` checks the receiver token by token before emitting a fixed signature. Keep `mut` separate from `Self` so `mutSelf` cannot be reinterpreted. `tests/contracts/projection_expansion.rv` checks both signatures with the real compiler. Async entry attributes share its path rules and token handles. Keep `name` literals intact, including raw delimiters. `_macro_select_pattern` returns indices into the original group so nested attributes and macro arguments keep their spans. Keep `stdlib/runtime/macro_input.rv` limited
 to compiler token handles, rendering and Unicode character predicates.
 Read attributes before stringifying types or bodies so a delimiter or an
 escaped quote in a literal cannot become a field separator. Run
