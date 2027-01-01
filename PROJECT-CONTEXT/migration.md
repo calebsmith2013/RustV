@@ -174,7 +174,8 @@ relative to the span, including partial scalars at its end. Native
 `encoding.text`, QR, fixtures and CSV use this path. Embedded
 `encoding.text` keeps its short error. The XML reader can borrow a whole
 token from one block and decode only its contents, or join fragments
-when a token crosses a refill. Run `python3 tools/contracts.py stdlib.bytes stdlib.xml_input stdlib.qr stdlib.test --stage 2`
+when a token crosses a refill. Include `stdlib.adapters` for whole-buffer
+and range-relative offsets in the private decoder. Run `python3 tools/contracts.py stdlib.adapters stdlib.bytes stdlib.xml_input stdlib.qr stdlib.test --stage 2`
 and `python3 tests/stages/xml_stream.py`. Keep the two byte storage
 implementations in sync.
 

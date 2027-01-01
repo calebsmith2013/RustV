@@ -481,7 +481,8 @@ for suite_name, required in {
     "kernel.records": {"tests/contracts/packed_kernel.rv", "tests/contracts/packed_reference.rv"},
 }.items():
     assert required <= inputs_by_suite[suite_name], required - inputs_by_suite[suite_name]
-assert set().union(*contract_coverage.standard_functions().values()) == {
+standard = contract_coverage.standard_functions()
+assert set().union(*standard.values()) == {
     name for group in stdlib_progress.functions().values() for name in group["rustv"]}
 assert report["stdlib"] and report["compiler"] and report["kernels"] and report["lantern_exports"]
 # SDK packages retain their own imports and do not inflate the public std count.
@@ -1195,7 +1196,8 @@ avr, = contracts.select(report["suites"], ["stdlib.arduino_math"])
 assert {"arduino.compile", "arduino.profile"} <= set(avr["calls"])
 assert {"test_avr_math_results", "test_avr_clock_reads", "test_avr_poll_flags",
         "test_avr_masks_and_logic", "test_avr_interrupt_writes"} <= set(avr["cases"])
-assert len(contracts.select(report["suites"], ["stdlib.bytes"])[0]["calls"]) == 35
+byte_suite, = contracts.select(report["suites"], ["stdlib.bytes"])
+assert set(byte_suite["calls"]) == standard["bytes"]
 for stem, targets in {
     "color_input": {"color.parse", "color.packed_rgba", "color.components"},
     "compression": {"hash.adler32_append", "hash.crc32_append", "compression.gzip", "compression.gunzip",
