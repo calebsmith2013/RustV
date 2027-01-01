@@ -169,23 +169,38 @@ fn _pack_extent(_PackIndex table, int offset, fn(int,int) -> option<bytes> index
     some(end)
 }
 
-// Search the fanout bucket for an exact ID and resolve its entry offset.
-fn _pack_offset(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index) -> option<int> {
+// The outer option records whether we finished the index search. A
+// matching ID counts as present even when its offset cannot be decoded.
+fn _pack_row(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index) -> option<option<int>> {
     if buf.len(id)!=20 { return none(); }
-    let (start,end) = _pack_bucket(table,byte_at(id,0))?;
+    let bucket = byte_at(id,0);
+    let (start,end) = _pack_bucket(table,bucket)?;
     let mut left = start;
     let mut right = end;
     while left<right {
         let mid = left+(right-left)/2;
         let key = index(_pack_key(table,mid),20)?;
-        if buf.len(key)!=20 { return none(); }
+        if buf.len(key)!=20 || byte_at(key,0)!=bucket { return none(); }
         if key<id { left=mid+1; continue; }
         if key>id { right=mid; continue; }
-        let at = if table.interleaved { 1024+24*mid } else { 1032+24*table.count+4*mid };
-        let slot = index(at,4)?;
-        return _pack_position(table,encoding.read_uint_be(slot,0,4)?,index);
+        return some(some(mid));
     }
-    none()
+    some(none::<int>())
+}
+
+// Only a complete search with no matching row proves absence. In
+// particular, no entry offset or payload is needed for this check.
+fn _pack_absent(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index) -> bool {
+    _pack_row(table,id,index)==some(none::<int>())
+}
+
+// Resolve the physical location only after finding the exact object ID.
+fn _pack_offset(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index) -> option<int> {
+    let row = _pack_row(table,id,index)?;
+    let mid = row?;
+    let at = if table.interleaved { 1024+24*mid } else { 1032+24*table.count+4*mid };
+    let slot = index(at,4)?;
+    _pack_position(table,encoding.read_uint_be(slot,0,4)?,index)
 }
 
 // Pack headers put the first four size bits below the kind and then

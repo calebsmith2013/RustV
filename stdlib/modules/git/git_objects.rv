@@ -420,12 +420,6 @@ impl PackFiles {
             none() => self.files.get(slot as usize).map(read),
         }
     }
-
-    // Both kinds of exact lookup can skip an unreadable pair, including
-    // when a repack has just replaced its contents.
-    fn find<T: Clone>(&self, impl Fn(&Pack) -> option<T> read) -> option<T> {
-        rustv::rv__pack_match(self.catalog.clone(), |i, path| self.visit(i, path, &read).flatten())
-    }
 }
 
 // One storage directory owns loose buckets and a lazy pack inventory.
@@ -467,11 +461,6 @@ impl ObjectStore {
             });
             PackFiles { files, catalog }
         })
-    }
-
-    // Try the loose bucket first, then this directory's packs.
-    fn object(&self, Oid id) -> option<Stored> {
-        self.loose(id).or_else(|| self.packed(id))
     }
 }
 
@@ -537,15 +526,6 @@ impl Database<'_> {
     }
 }
 
-impl ObjectStore {
-    // Search only headers and tables until a pack contains this ID.
-    fn packed(&self, Oid id) -> option<Stored> {
-        let key = Arc::<[u8]>::from(id.as_bytes());
-        self.pack_inventory().find(|pack| pack.object(key.clone()))
-            .map(|(kind, data)| Stored { kind, bytes: data, offset: 0 })
-    }
-}
-
 // A Git loose header or the pair of lengths in a delta fits in 32 bytes.
 // The inflater reports only initialized bytes and may stop mid-block.
 fn header_prefix(Arc<[u8]> data) -> option<Arc<[u8]>> {
@@ -562,27 +542,21 @@ impl ObjectStore {
     // object. Check the index without loading a body or a delta chain.
     fn absent(&self, Oid id) -> bool {
         let key = Arc::<[u8]>::from(id.as_bytes());
-        let hex = rustv::rv_commit(key.clone());
-        let loose = self.objects.join(&hex[..2]).join(&hex[2..]);
-        match loose.symlink_metadata() {
-            err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            _ => return false,
-        }
-        let files = self.pack_inventory();
-        if !files.catalog.p_complete { return false; }
-        let contains = rustv::rv__pack_match(files.catalog.clone(), |i, path| {
-            files.visit(i, path, |pack| {
-                rustv::rv__pack_offset(pack.table.clone(), key.clone(),
-                    |at, size| stored_range(&pack.index, at, size)).map(|_| true)
-            }).unwrap_or_else(|| some(true))
-        });
-        contains.is_none()
+        rustv::rv__object_absent(key.clone(), |dir, name| {
+            self.objects.join(dir).join(name).symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        }, || self.pack_inventory().catalog.clone(), |i, path| {
+            self.pack_inventory().visit(i, path, |pack| {
+                rustv::rv__pack_absent(pack.table.clone(), key.clone(),
+                    |at, size| stored_range(&pack.index, at, size))
+            }).unwrap_or(false)
+        })
     }
 
     // Return only metadata. Payload consumers always use read_object.
     fn header(&self, Oid id) -> option<(usize, ffi::git_object_t)> {
         let key = Arc::<[u8]>::from(id.as_bytes());
-        let loose = rustv::rv__loose_size(key.clone(), |dir, name, limit| {
+        let loose = || rustv::rv__loose_size(key.clone(), |dir, name, limit| {
             let path = self.objects.join(dir).join(name);
             if !path.metadata().ok()?.is_file() { return none(); }
             let file = std::fs::File::open(path).ok()?;
@@ -590,11 +564,13 @@ impl ObjectStore {
             crate::io::read_prefix(file, limit, &mut packed).ok()?;
             some(Arc::from(packed))
         }, header_prefix);
-        let (kind, size) = loose.or_else(|| self.pack_inventory().find(|file| {
-            rustv::rv__packed_size(file.table.clone(), key.clone(),
-                |at, size| stored_range(&file.index, at, size),
-                |at, size| stored_range(&file.pack, at, size), header_prefix)
-        }))?;
+        let (kind, size) = rustv::rv__store_read(loose, || self.pack_inventory().catalog.clone(), |i, path| {
+            self.pack_inventory().visit(i, path, |file| {
+                rustv::rv__packed_size(file.table.clone(), key.clone(),
+                    |at, size| stored_range(&file.index, at, size),
+                    |at, size| stored_range(&file.pack, at, size), header_prefix)
+            }).flatten()
+        })?;
         some((usize::try_from(size).ok()?, kind as ffi::git_object_t))
     }
 }
@@ -641,7 +617,13 @@ impl ObjectStore {
 impl Database<'_> {
     // Read an immutable object from either loose or packed storage.
     pub(super) fn read_object(&self, Oid id) -> result<Stored, Error> {
-        self.lookup(id, false, |store| store.object(id))
+        let key = Arc::<[u8]>::from(id.as_bytes());
+        self.lookup(id, false, |store| {
+            rustv::rv__store_read(|| store.loose(id), || store.pack_inventory().catalog.clone(), |i, path| {
+                store.pack_inventory().visit(i, path, |pack| pack.object(key.clone())).flatten()
+                    .map(|(kind, bytes)| Stored { kind, bytes, offset: 0 })
+            })
+        })
     }
 
     // Load through the same object database as tree traversal and header
@@ -669,10 +651,9 @@ impl Database<'_> {
                 |i| store(i).is_some_and(|dir| dir.absent(id)))
         };
         let cached = self.primary.packs.get().is_some();
-        let mut answer = probe(self);
-        if cached && !matches!(answer, Outcome::v_Found(_)) {
-            answer = probe(&self.repository.odb());
-        }
+        let answer = rustv::rv__object_retry(cached, |fresh| {
+            if fresh { probe(&self.repository.odb()) } else { probe(self) }
+        });
         match answer {
             Outcome::v_Found(value) => ok(value),
             Outcome::v_Missing(detail) => err(Error { code: ffi::GIT_ENOTFOUND as c_int, domain: 9, detail }),

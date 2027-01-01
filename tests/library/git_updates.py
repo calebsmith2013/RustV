@@ -1570,6 +1570,24 @@ def exercise(app, work):
             result = subprocess.check_output([app, "blob", oid], cwd=store, env=env, timeout=30)
             assert result == body.hex().encode(), oid
 
+        # Keep the ID but give it an impossible pack offset. The object
+        # is unreadable. Neither lookup may report an ordinary miss.
+        clean = index.read_bytes()
+        damaged = bytearray(clean)
+        row = sorted(map(blob_id, (original, middle, final))).index(blob_id(original))
+        position = 1024 + 24 * row if version == 1 else 1032 + 24 * 3 + 4 * row
+        assert int.from_bytes(clean[position:position + 4], "big") == 12
+        damaged[position:position + 4] = bytes(4)
+        damaged[-20:] = hashlib.sha1(damaged[:-20]).digest()
+        index.unlink()  # index-pack creates a read-only file.
+        index.write_bytes(damaged)
+        oid = blob_id(original).hex()
+        issue = b"cannot verify Git object (" + oid.encode() + b")"
+        assert issue in blob_size(store, oid)
+        assert issue in subprocess.check_output([app, "blob", oid], cwd=store, env=env, timeout=30)
+        index.write_bytes(clean)
+        assert blob_size(store, oid) == b"256"
+
     # Physical order differs from ID order. Include empty blocks before
     # the base payload and more than 64 delta links in one indexed pack.
     deep = work / "deep"

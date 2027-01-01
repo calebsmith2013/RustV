@@ -2720,6 +2720,19 @@ fn test_git_pack_offsets() -> result<unit> {
         for i in 0..3 {
             test.equal(_pack_offset(info,ids[i],index),some([12,20,32][i]));
         }
+        let other = bytes.concat(prefix,encoding.bytes(text.repeat("7",19)));
+        test.expect(_pack_absent(info,other,index),"absent ID");
+        test.expect(!_pack_absent(info,ids[0],|at,size| none()),"unreadable index");
+        test.expect(!_pack_absent(info,ids[0],|at,size| some(table[at..at+size-1])),"short row");
+        test.expect(!_pack_absent(info,ids[0],|at,size| some(encoding.bytes(text.repeat(
+            if bucket==0 { "x" } else { "\0" },20)))),"misplaced row");
+        for i in 0..3 {
+            test.equal(_pack_row(info,ids[i],index),some(some(i)));
+            test.expect(!_pack_absent(info,ids[i],|at,size| {
+                test.equal(size,20);
+                index(at,size)
+            }),"indexed object");
+        }
         test.equal(_pack_offset(info,b"",index),none::<int>());
         test.equal(_pack_offset(info,bytes.concat(prefix,encoding.bytes(text.repeat("7",19))),index),none::<int>());
         let value = _packed_object(info,ids[0],index,pack,|wire,end,limit,capacity| {
@@ -4149,6 +4162,61 @@ fn test_git_header_window() -> result<unit> {
         test.equal(_delta_size(hex"ffffffffffffffffff01",0,~0),some((~0,10)));
         test.equal(_delta_size(hex"ffffffffffffffffff02",0,~0),none::<(int,int)>());
         test.equal(_delta_size(hex"80808080808080808000",0,~0),none::<(int,int)>());
+        ok(())
+    })
+}
+
+fn test_git_inventory_search() -> result<unit> {
+    trials(|n| {
+        let files = _PackCatalog(2,[path("last")],true);
+        let partial = _PackCatalog(1,[path("tail")],false);
+        let id = encoding.bytes(text.repeat("x",20));
+        let gone = |dir,name| dir=="78" && name==text.repeat("78",19);
+        let clear = |i,file| true;
+        test.expect(!_object_absent(b"",gone,|| files,clear),"invalid key");
+        test.expect(!_object_absent(id,|dir,name| false,|| files,clear),"loose object");
+        test.expect(!_object_absent(id,gone,|| partial,clear),"incomplete pack scan");
+        test.expect(_object_absent(id,gone,|| files,|i,file| {
+            if i<2 { return is_none(file); }
+            i==2 && file==some(path("last"))
+        }),"complete inventory");
+        let stop = n%3;
+        test.expect(!_object_absent(id,gone,|| files,|i,file| i!=stop),"unreadable pair");
+
+        let mut opened = false;
+        let direct = _store_read(|| some(n),|| { opened=true; files },|i,file| none::<int>());
+        test.equal(direct,some(n));
+        test.expect(!opened,"opened packs on a loose hit");
+        let mut visits = list<int>();
+        test.equal(_store_read(|| none::<int>(),|| files,|i,file| {
+            push(visits,i);
+            if i==stop { return some(n); }
+            none::<int>()
+        }),some(n));
+        test.equal(visits,[for i in 0..stop+1 { i }]);
+        test.equal(_store_read(|| none::<path>(),|| partial,|i,file| file),some(path("tail")));
+
+        let hit = _ObjectRead::Found(n);
+        let missing: _ObjectRead<int> = _ObjectRead::Missing("miss");
+        let broken: _ObjectRead<int> = _ObjectRead::Unreadable("error");
+        for first in [hit,missing,broken] {
+            for cached in [false,true] {
+                let mut calls = list<bool>();
+                let answer = _object_retry(cached,|fresh| {
+                    push(calls,fresh);
+                    if fresh { return _ObjectRead::Found(~n); }
+                    first
+                });
+                if cached && first!=hit {
+                    test.equal(calls,[false,true]);
+                    test.equal(answer,_ObjectRead::Found(~n));
+                } else {
+                    test.equal(calls,[false]);
+                    test.equal(answer,first);
+                }
+            }
+        }
+        test.equal(_object_retry(true,|fresh| if fresh { broken } else { missing }),broken);
         ok(())
     })
 }
@@ -10338,6 +10406,8 @@ fn test_git_interleaved_index() -> result<unit> {
         test.equal(_pack_bucket(table,bucket),some((0,3)));
         for i in 0..3 {
             test.equal(_pack_key(table,i),1028+24*i);
+            test.equal(_pack_row(table,ids[i],index),some(some(i)));
+            test.expect(!_pack_absent(table,ids[i],index),"interleaved ID");
             test.equal(_pack_offset(table,ids[i],index),some([12,2147483649,4294967295][i]));
             test.equal(_pack_abbreviation(table,ids[i],ids[i],index)?,some(ids[i]));
         }

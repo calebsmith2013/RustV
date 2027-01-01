@@ -103,6 +103,41 @@ fn _header_window(mut bytes wire, int available, fn(int) -> option<bytes> read,
 // such as checkout cleanup.
 eq enum _ObjectRead<T> { Found(T), Missing(text), Unreadable(text) }
 
+// Repacking can replace a cached index during a traversal. Reopen at
+// most once, only after an unsuccessful read from an existing cache.
+fn _object_retry<T>(bool cached, mut fn(bool) -> _ObjectRead<T> probe) -> _ObjectRead<T> {
+    let first = probe(false);
+    if !cached { return first; }
+    match first {
+        _ObjectRead::Found(value) { _ObjectRead::Found(value) }
+        _ObjectRead::Missing(detail) { probe(true) }
+        _ObjectRead::Unreadable(detail) { probe(true) }
+    }
+}
+
+// Header and payload requests both leave packs unopened on a loose
+// object hit. An incomplete inventory may still contain a good copy.
+fn _store_read<T>(fn() -> option<T> loose, mut fn() -> _PackCatalog inventory,
+                  mut fn(int,option<path>) -> option<T> read) -> option<T> {
+    if let some(value) = loose() { return some(value); }
+    _pack_match(inventory(),read)
+}
+
+// Failed reads can only become a missing-object result after ruling
+// out the loose path, every pinned pair and every deferred index.
+fn _object_absent(bytes id, fn(text,text) -> bool missing, fn() -> _PackCatalog inventory,
+                  fn(int,option<path>) -> bool absent) -> bool {
+    if buf.len(id)!=20 { return false; }
+    let hex = encoding.hex(id);
+    if !missing(hex[..2],hex[2..]) { return false; }
+    let files = inventory();
+    let some(count) = _pack_count(files) else { return false; };
+    for i in 0..count {
+        if !absent(i,_pack_path(files,i)) { return false; }
+    }
+    true
+}
+
 // Ask for alternates only on a primary miss. Recheck the stores for
 // unreadable entries only after exhausting every possible good copy.
 fn _object_lookup<T>(bytes id, bool header, fn() -> option<int> alternates,
