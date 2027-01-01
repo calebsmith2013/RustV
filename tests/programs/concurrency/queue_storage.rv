@@ -27,6 +27,7 @@ fn main() {
     let n = 2048;
     host_storage(n, false);
     host_storage(n, true);
+    timer_storage(n);
     for back in [true, false] {
         let mut q = rv_deque(RvList::from_vec(list![]));
         for i in 0..n {
@@ -70,6 +71,38 @@ fn main() {
     let saved = rv_rotate(saved, n / 4);
     copies("rotate", (n / 2) as usize);
     assert_eq!(rv_front(saved).unwrap().0, n * 3 / 4);
+}
+
+// Hold many equal deadlines, refresh every handle in reverse order and
+// fire in the original order. Count complete queue copies as a regression.
+fn timer_storage(int n) {
+    let mut timers = rv__timers();
+    for i in 0..n {
+        let (next, issued) = rv__timer_register(timers, 7u64, None, Item(i));
+        let poll = issued.unwrap();
+        assert_eq!(poll.p_id, Some(i));
+        assert_eq!(poll.p_earlier, i == 0);
+        assert!(poll.p_replaced.is_none());
+        timers = next;
+    }
+    for i in (0..n).rev() {
+        let (next, update) = rv__timer_register(timers, 7, Some(i), Item(n+i));
+        let poll = update.unwrap();
+        assert_eq!(poll.p_id, Some(i));
+        assert!(!poll.p_earlier);
+        assert_eq!(poll.p_replaced.unwrap().0, i);
+        timers = next;
+    }
+    for i in 0..n {
+        let (next, step) = rv__timer_step(timers, 7);
+        let rv__TimerStep::v_Fire(handle) = step else { panic!("missing registration"); };
+        assert_eq!(handle.0, n+i);
+        timers = next;
+    }
+    assert!(rv__timer_empty(timers));
+    let copies = COPIES.swap(0, Ordering::Relaxed);
+    assert!(copies <= 6 * n as usize, "{copies} copies for {n} timers");
+    println!("Timers ({n}): {copies} handle copies");
 }
 
 // The shared registry retains an independent handle to each job. Moving

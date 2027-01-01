@@ -20,8 +20,9 @@ fn test_timer_queue_order() -> result<unit> {
             if action < 4 || count == 0 {
                 let at = choice%11;
                 let earlier = empty || at < live[0].0;
-                let (next,issued) = _timer_arm(timers,at,value);
-                test.equal(issued,some((count,earlier)));
+                let (next,issued) = _timer_register(timers,at,none(),value);
+                let some(poll) = issued else { return err("ticket overflow"); };
+                test.equal((poll.id,poll.earlier,poll.replaced),(some(count),earlier,none()));
                 timers = next;
                 push(times,at);
                 push(values,value);
@@ -33,9 +34,11 @@ fn test_timer_queue_order() -> result<unit> {
                 let exists = list_contains(live,(at,id));
                 let old = if exists { some(values[id]) } else { none() };
                 if action == 6 {
-                    let (next,replaced) = _timer_refresh(timers,at,id,value);
+                    let (next,updated) = _timer_register(timers,at,some(id),value);
                     timers = next;
-                    test.equal(replaced,old);
+                    let some(poll) = updated else { return err("refresh overflow"); };
+                    let ticket = if exists { some(id) } else { none() };
+                    test.equal((poll.id,poll.earlier,poll.replaced),(ticket,false,old));
                     values[id] = value;
                 } else {
                     let (next,removed,head) = _timer_cancel(timers,at,id);
@@ -72,25 +75,35 @@ fn test_timer_queue_order() -> result<unit> {
     })
 }
 
-// A fired or abandoned handle must never refer to a later registration.
+// Query an existing ticket after exhausting fresh numbers, first with
+// the wrong deadline, then a replacement and finally a late poll.
 fn test_timer_queue_limits() -> result<unit> {
     trials(|n| {
         let maximum = 18446744073709551615;
+        let id = maximum-1;
         let mut start = _timers::<int,int>();
-        start.issued = maximum-1;
-        let (last,number) = _timer_arm(start,maximum,n);
-        test.equal(number,some((maximum-1,true)));
-        let (full,extra) = _timer_arm(last,0,1);
-        test.equal(extra,none());
-        let (pending,old,head) = _timer_cancel(full,0,maximum-1);
+        start.issued = id;
+        let (last,number) = _timer_register(start,maximum,none(),n);
+        let some(issued) = number else { return err("missing final ticket"); };
+        test.equal((issued.id,issued.earlier,issued.replaced),(some(id),true,none()));
+        let (full,extra) = _timer_register(last,0,none(),1);
+        test.expect(is_none(extra),"reused ticket");
+        let (same,wrong) = _timer_register(full,0,some(id),2);
+        let some(gone) = wrong else { return err("mistook stale ticket for overflow"); };
+        test.equal((gone.id,gone.earlier,gone.replaced),(none(),false,none()));
+        let (changed,again) = _timer_register(same,maximum,some(id),n%37+1);
+        let some(poll) = again else { return err("refresh failed at limit"); };
+        test.equal((poll.id,poll.earlier,poll.replaced),(some(id),false,some(n)));
+        let (pending,old,head) = _timer_cancel(changed,0,id);
         test.equal((old,head),(none(),false));
         let (done,step) = _timer_step(pending,maximum);
         let _TimerStep::Fire(wake) = step else { return err("lost maximum deadline"); };
-        test.equal(wake,n);
-        let (empty,stale) = _timer_refresh(done,maximum,maximum-1,2);
-        test.equal(stale,none());
-        let (still,more) = _timer_arm(empty,1,3);
-        test.equal(more,none());
+        test.equal(wake,n%37+1);
+        let (empty,stale) = _timer_register(done,maximum,some(id),2);
+        let some(late) = stale else { return err("late poll exhausted"); };
+        test.equal((late.id,late.earlier,late.replaced),(none(),false,none()));
+        let (still,more) = _timer_register(empty,1,none(),3);
+        test.expect(is_none(more),"reused fired registration");
         test.equal(_timer_empty(still),true);
         ok(())
     })

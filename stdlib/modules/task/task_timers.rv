@@ -190,20 +190,8 @@ impl Future for Alarm {
         }
         let wake = Arc::new(cx.waker().clone());
         let mut state = alarm.clock.state.lock().unwrap();
-        if let Some((id, _)) = alarm.slot {
-            let (timers, old) = policy::rv__timer_refresh(
-                state.timers.take().unwrap(), alarm.at, id, wake.clone(),
-            );
-            state.timers = Some(timers);
-            drop(state);
-            if old.is_none() {
-                alarm.slot = None;
-                return Poll::Ready(());
-            }
-            alarm.slot = Some((id, wake));
-            return Poll::Pending;
-        }
-        if !state.running {
+        let ticket = alarm.slot.as_ref().map(|(id, _)| *id);
+        if ticket.is_none() && !state.running {
             let clock = alarm.clock.clone();
             let started = std::thread::Builder::new().name("rustv-clock".into()).spawn(move || clock.run());
             if let Err(issue) = started {
@@ -212,15 +200,16 @@ impl Future for Alarm {
             }
             state.running = true;
         }
-        let (timers, issued) = policy::rv__timer_arm(
-            state.timers.take().unwrap(), alarm.at, wake.clone(),
+        let (timers, update) = policy::rv__timer_register(
+            state.timers.take().unwrap(), alarm.at, ticket, wake.clone(),
         );
         state.timers = Some(timers);
         drop(state);
-        let (id, changed) = issued.expect("timer registrations exhausted");
-        alarm.slot = Some((id, wake));
-        if changed { alarm.clock.changed.notify_one(); }
-        Poll::Pending
+        let poll = update.expect("timer registrations exhausted");
+        drop(poll.p_replaced);
+        alarm.slot = poll.p_id.map(|id| (id, wake));
+        if poll.p_earlier { alarm.clock.changed.notify_one(); }
+        if alarm.slot.is_some() { Poll::Pending } else { Poll::Ready(()) }
     }
 }
 

@@ -277,19 +277,13 @@ impl Engine {
         let wake = Arc::new(waker.clone());
         let mut state = self.state.lock().unwrap();
         if state.closed || at<=state.now() { return None; }
-        let timers = state.timers.take().unwrap();
-        if let Some(id) = ticket {
-            let (next,old) = alarms::rv__timer_refresh(timers,at,id,wake.clone());
-            state.timers=Some(next);
-            drop(state);
-            return old.map(|_| id);
-        }
-        let (next,issued) = alarms::rv__timer_arm(timers,at,wake.clone());
+        let (next,update) = alarms::rv__timer_register(state.timers.take().unwrap(),at,ticket,wake.clone());
         state.timers=Some(next);
         drop(state);
-        let (id,earlier) = issued.expect("timer identifier space exhausted");
-        if earlier { self.ready.notify_all(); }
-        Some(id)
+        let poll = update.expect("timer identifier space exhausted");
+        drop(poll.p_replaced);
+        if poll.p_earlier { self.ready.notify_all(); }
+        poll.p_id
     }
 
     // Remove a cancelled timer, including when it was the driver's deadline.

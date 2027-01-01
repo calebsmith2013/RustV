@@ -12,7 +12,9 @@ work for the clock driver and returns cancelled work for cleanup after
 unlocking. [Task transitions](../../core/runtime/ready_tasks.rv)
 prevent overlapping polls and order cancellation before notification.
 [The clock](../../core/runtime/timer_queue.rv) orders equal deadlines by
-registration. A paused current-thread host waits for blocking work before
+registration. It shares registration and refresh rules with the task clock.
+A pending wait that moves to a different task keeps its place. A paused
+current-thread host waits for blocking work before
 advancing to its next deadline.
 
 The host implements the SDK's native subset of these APIs.

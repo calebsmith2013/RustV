@@ -156,9 +156,10 @@ fn wakers_can_reenter_and_a_panicking_waker_cannot_stop_the_clock() {
                 sent: sent.clone(),
                 id,
             };
-            let (next, _) = policy::rv__timer_arm(
+            let (next, _) = policy::rv__timer_register(
                 state.timers.take().unwrap(),
                 at,
+                None,
                 Arc::new(Waker::from(Arc::new(call))),
             );
             state.timers = some(next);
