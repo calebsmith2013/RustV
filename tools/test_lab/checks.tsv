@@ -2763,6 +2763,7 @@ Limits	compiler.type_hints	test_type_rows	compiler.hint_byte compiler.type_rows 
 Input	compiler.shapes	test_declared_record	compiler.declared_record compiler.possible_callback	Create record parameters in order and retain callback candidates for unresolved names
 Limits	compiler.shapes	test_signature_part	compiler.signature_part	Read tuple fields one based without treating unsupported shapes as scalar parameters
 Integrity	compiler.shapes	test_compiler_shape_scope	compiler.shape_scope compiler.type_views	Preserve view identities and declaration order while resolving imported types.
+Integrity	compiler.named_fields	test_named_slots	compiler.named_slots	Select constructor inputs by declaration order and keep the base constraint separate.
 Integrity	compiler.named_fields	test_compiler_named_fields	compiler.named_entry compiler.named_fields	Check named constructor order, value positions and early errors for duplicates and base updates.
 Integrity	compiler.interpolation	test_field_text	compiler.field_text	Keep one original source position per decoded byte with both escaped text and hidden Unicode strings
 Input	compiler.interpolation	test_field_tokens	compiler.field_text compiler.field_tokens	Restore quoted expressions and nested positions while validating escaped braces, format suffixes and expression errors

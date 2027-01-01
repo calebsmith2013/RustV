@@ -1150,11 +1150,11 @@ impl Types {
     }
 
     #[cfg(rv_scanner)]
-    pub fn constructor_fields(&self, target: &str) -> Option<&[String]> {
+    pub fn constructor_fields(&self, target: &str) -> Option<&RvList<String>> {
         let name = target.strip_prefix("rv_")?;
         let catalog = self.model.catalog();
-        catalog.p_records.as_map().get(name).map(|(_, fields)| fields.as_slice())
-            .or_else(|| catalog.p_variants.as_map().get(target).map(RvList::as_slice))
+        catalog.p_records.as_map().get(name).map(|(_, fields)| fields)
+            .or_else(|| catalog.p_variants.as_map().get(target))
     }
 
     #[cfg(not(rv_scanner))]

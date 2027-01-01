@@ -28,6 +28,11 @@ type AliasNames = super::scanner::RvList<String>;
 #[cfg(not(rv_scanner))]
 type AliasNames = BTreeSet<String>;
 
+#[cfg(rv_scanner)]
+type ConstructorFields = super::scanner::RvList<String>;
+#[cfg(not(rv_scanner))]
+type ConstructorFields = [String];
+
 enum Declaration {
     Alias(AliasNames),
     Record(BTreeSet<String>),
@@ -535,7 +540,7 @@ impl Declarations {
         self.typing.has_field(field)
     }
 
-    pub(super) fn constructor_fields(&self, target: &str) -> Option<&[String]> {
+    pub(super) fn constructor_fields(&self, target: &str) -> Option<&ConstructorFields> {
         self.typing.constructor_fields(target)
     }
 
