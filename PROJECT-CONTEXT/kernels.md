@@ -611,7 +611,12 @@ with 512-byte logical sectors. See [Disk Survey](../docs/kernels.md#read-a-secon
 
 `core/native/native_blocks.rv` projects byte ranges without forming the capacity
 or end offset in bytes. `core/native/native_checksum.rv` holds the algorithms
-shared with the `core/compression/checksum.rv` slice exports. Run
+shared with the `core/compression/checksum.rv` slice exports. Use two
+16-entry arrays to process a byte per CRC-32 step. For the reflected
+IEEE polynomial `0xedb88320` the low-nibble table advances eight bit
+positions and the high-nibble table advances four. Keep all 256
+single-byte results checked against the bit loop in
+`tests/contracts/stdlib/compression.rv`. Run
 `python3 tests/library/checksums.py build/rustv0 build/rustv1 build/rustv2`,
 `python3 tools/contracts.py kernel.ata kernel.blocks stdlib.uefi --stage 2 --cases 256`
 and `make check-os`. The QEMU suite uses `dd` for a sparse image with a

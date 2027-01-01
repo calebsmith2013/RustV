@@ -13,6 +13,16 @@ fn test_checksum_streams() -> result<unit> {
     test.equal(hash.adler32(b"Wikipedia"), 0x11e60398);
     test.equal(hash.crc32(b""), 0);
     test.equal(hash.adler32(b""), 1);
+    // Exercise every pair of nibbles with a nonzero seed. The high
+    // bits of the supplied seed stay outside the 32-bit checksum.
+    for i in 0..256 {
+        let seed = 0x1276543210;
+        let mut expected = (seed & 0xffffffff) ^ 0xffffffff ^ i;
+        for bit in 0..8 {
+            expected = (expected >> 1) ^ (if expected & 1 == 0 { 0 } else { 0xedb88320 });
+        }
+        test.equal(hash.crc32_append(seed,encoding.uint_le(i,1)?),expected ^ 0xffffffff);
+    }
     // Cross the Adler reduction interval in a single input.
     let large = encoding.bytes(text.repeat("a", 5553));
     test.equal(hash.adler32(large), hash.adler32_append(hash.adler32(large[..5552]), b"a"));
