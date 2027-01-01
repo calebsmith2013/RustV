@@ -254,7 +254,7 @@ COMPRESSION_SOURCES := core/compression/checksum.rv core/compression/deflate.rv 
 build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
 
-GIT_BYTES := core/bytes/utf8_decode.rv core/git/git_wildmatch.rv core/git/git_text.rv core/git/git_varint.rv core/git/git_sort.rv core/git/git_queue.rv core/git/git_zstream.rv core/git/git_delta.rv core/git/git_delta_write.rv core/git/git_runs.rv
+GIT_BYTES := core/bytes/utf8_decode.rv core/git/git_wildmatch.rv core/git/git_text.rv core/git/git_varint.rv core/git/git_sort.rv core/git/git_queue.rv core/git/git_zstream.rv core/git/git_delta.rv core/git/git_delta_write.rv core/git/git_runs.rv core/git/git_vector.rv
 build/git_bytes.rs: $(GIT_BYTES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(GIT_BYTES))
 
@@ -354,8 +354,9 @@ build/entry_stamp.rs: stdlib/packages/file_metadata/stamp.rv
 build/read_prefix.rs: stdlib/modules/io/read_prefix.rv
 build/sqlite_binding.rs: stdlib/packages/sqlite/binding.rv
 build/rustv_git.rs: stdlib/git_driver/lib.rv
+build/git_vector.rs: stdlib/git_driver/vector.rv
 build/rustv_git_build.rs: tools/git_build.rv
-PACKAGE_ADAPTERS += build/rustv_git.rs build/rustv_git_build.rs
+PACKAGE_ADAPTERS += build/rustv_git.rs build/git_vector.rs build/rustv_git_build.rs
 build/rustv_sqlite.rs: stdlib/sqlite_driver/lib.rv
 build/sqlite_system.rs: stdlib/sqlite_driver/system.rv
 build/rustv_sqlite_build.rs: tools/sqlite_build.rv

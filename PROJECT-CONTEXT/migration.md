@@ -190,6 +190,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_vector.rv` supplies the vector operations used by
+the bundled Git client, including the queue's backing store. Generate
+`stdlib/git_driver/vector.rv` separately as `git_vector.rs` for the
+native ABI. The allocator can relocate the slot array on growth.
+Binary search reports an insertion point even on a miss. A duplicate
+handler cancels insertion only on a negative return. Compaction keeps
+the last equal item. Check `stdlib.git_build` and
+`python3 tests/library/git_http.py` after changing the layout.
+
 `core/git/git_runs.rv` shares rename samples between staged blobs
 and the pinned client's `git_hashsig` callbacks. Include it in both
 `GIT_TREE` and `GIT_BYTES`. A working tree file ends a run at each

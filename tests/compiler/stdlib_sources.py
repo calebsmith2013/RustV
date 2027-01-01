@@ -98,13 +98,14 @@ def main():
     assert {"lfs.sync", "lfs.sync_https"} <= set(functions["lfs"]["rustv"])
     assert {"lfs.checkout_step", "lfs.checkout_step_https", "lfs.checkout_step_ssh"} <= set(functions["lfs"]["rustv"])
     readers = {path.stem for path in (docs_api.ROOT / "core/git").glob("*.rv")}
-    assert contracts.COMPANIONS["stdlib.git_build"] == ("utf8_decode", "git_delta", "git_runs", "git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write")
+    assert contracts.COMPANIONS["stdlib.git_build"] == ("utf8_decode", "git_delta", "git_runs", "git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector")
     readers.remove("git_build")
     readers.remove("git_text")
     readers.remove("git_sort")
     readers.remove("git_queue")
     readers.remove("git_zstream")
     readers.remove("git_delta_write")
+    readers.remove("git_vector")
     # The private response parser is measured through the slice ABI.
     assert docs_api.ROOT / "core/git/git_http.rv" in contracts.contract_kernels.sources(docs_api.ROOT)
     readers.remove("git_http")

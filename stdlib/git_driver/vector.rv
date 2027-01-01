@@ -1,0 +1,327 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The vector header and its array of opaque pointers are shared with the
+// pinned client's inline operations. The client's allocator owns the array.
+use super::{Compare, Vector, primitives, rustv_git_tsort};
+use std::ffi::{c_char,c_int,c_void};
+use std::ptr;
+
+type Entry = *mut c_void;
+type Duplicate = unsafe extern "C" fn(*mut Entry, Entry) -> c_int;
+type Remove = unsafe extern "C" fn(*const Vector, usize, Entry) -> c_int;
+type Release = unsafe extern "C" fn(Entry);
+
+#[repr(C)]
+struct Allocator {
+    unsafe extern "C" fn(usize,*const c_char,c_int) -> Entry allocate,
+    unsafe extern "C" fn(Entry,usize,*const c_char,c_int) -> Entry resize,
+    Release free,
+}
+
+unsafe extern "C" {
+    // Match git2/sys/alloc.h so a custom client allocator also receives frees.
+    static mut git__allocator: Allocator;
+    // Check the byte count and report allocation errors through the client.
+    fn git__reallocarray(Entry old, usize count, usize width) -> Entry;
+    // Preserve the allocation diagnostic on an overflowing length addition.
+    fn git_error_set_oom();
+}
+
+// Publish neither a new base pointer nor a larger capacity on failure.
+fn reserve(&mut Vector v, usize capacity) -> c_int {
+    if capacity<=v.capacity { return 0; }
+    let raw=unsafe { git__reallocarray(v.slots.cast(),capacity,std::mem::size_of::<Entry>()) };
+    if raw.is_null() { return -1; }
+    v.slots=raw.cast();
+    v.capacity=capacity;
+    0
+}
+
+// Insertion grows geometrically. Range operations reserve only the exact size.
+fn grow(&mut Vector v) -> c_int {
+    let next=primitives::rv__git_vector_capacity(v.size as u64,v.capacity as u64,usize::MAX as u64);
+    reserve(v,next as usize)
+}
+
+// A zeroed header is also a valid empty vector.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_init(*mut Vector raw, usize size, Option<Compare> cmp) -> c_int {
+    if raw.is_null() { return -1; }
+    unsafe { raw.write(Vector { capacity: 0, cmp, slots: ptr::null_mut(), size: 0, flags: 1 }); }
+    reserve(unsafe { &mut *raw },size.max(8))
+}
+
+// A hint may only increase the allocated count.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_size_hint(*mut Vector raw, usize size) -> c_int {
+    reserve(unsafe { &mut *raw },size)
+}
+
+// A shallow duplicate owns its slots. Inheriting a non-null comparison
+// function through a null argument also clears the sorted bit.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_dup(*mut Vector raw, *const Vector source, Option<Compare> cmp) -> c_int {
+    if raw.is_null() || source.is_null() { return -1; }
+    let src=unsafe { &*source };
+    let same=cmp.map(|f| f as usize)==src.cmp.map(|f| f as usize);
+    let flags=if same { src.flags } else { src.flags & !1 };
+    let copy=Vector { capacity: 0, cmp: cmp.or(src.cmp), slots: ptr::null_mut(), size: src.size, flags };
+    unsafe { raw.write(copy); }
+    if src.size==0 { return 0; }
+    // Cloning calls the client's allocator directly. Resizing an existing
+    // vector uses its reallocator, which may have separate accounting.
+    let some(bytes)=src.size.checked_mul(std::mem::size_of::<Entry>()) else {
+        unsafe { git_error_set_oom(); }
+        return -1;
+    };
+    let slots=unsafe { (git__allocator.allocate)(bytes,b"vector.rv\0".as_ptr().cast(),line!() as c_int) }.cast::<Entry>();
+    if slots.is_null() {
+        unsafe { git_error_set_oom(); }
+        return -1;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(src.slots,slots,src.size);
+        (*raw).slots=slots;
+        (*raw).capacity=src.size;
+    }
+    0
+}
+
+// Detach transfers the slot allocation without releasing any entries.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_detach(*mut usize size, *mut usize capacity, *mut Vector raw) -> *mut Entry {
+    let v=unsafe { &mut *raw };
+    if !size.is_null() { unsafe { *size=v.size; } }
+    if !capacity.is_null() { unsafe { *capacity=v.capacity; } }
+    v.capacity=0;
+    v.size=0;
+    std::mem::replace(&mut v.slots,ptr::null_mut())
+}
+
+// Disposal leaves the comparator and flags available for reuse.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_dispose(*mut Vector raw) {
+    if raw.is_null() { return; }
+    let slots=unsafe { rustv_git_vector_detach(ptr::null_mut(),ptr::null_mut(),raw) };
+    unsafe { (git__allocator.free)(slots.cast()); }
+}
+
+// Deep disposal is reserved for vectors whose entries belong to the client.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_dispose_deep(*mut Vector raw) {
+    let some(v)=(unsafe { raw.as_ref() }) else { return; };
+    for i in 0..v.size {
+        unsafe { (git__allocator.free)(v.slots.add(i).replace(ptr::null_mut())); }
+    }
+    unsafe { rustv_git_vector_dispose(raw); }
+}
+
+// Just the first append can establish sorted order without a comparison.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_insert(*mut Vector raw, Entry item) -> c_int {
+    let some(v)=(unsafe { raw.as_mut() }) else { return -1; };
+    if grow(v)<0 { return -1; }
+    unsafe { v.slots.add(v.size).write(item); }
+    v.size+=1;
+    if v.size==1 { v.flags|=1; } else { v.flags&= !1; }
+    0
+}
+
+// The shared stable sort compares the pointed-to records, never their slots.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_sort(*mut Vector raw) {
+    let v=unsafe { &mut *raw };
+    if v.flags&1!=0 || v.cmp.is_none() { return; }
+    if v.size>1 { unsafe { rustv_git_tsort(v.slots,v.size,v.cmp); } }
+    v.flags|=1;
+}
+
+// Sort first and reserve before invoking the duplicate handler.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_insert_sorted(*mut Vector raw, Entry item, Option<Duplicate> duplicate) -> c_int {
+    if raw.is_null() { return -1; }
+    let some(cmp)=(unsafe { (*raw).cmp }) else { return -1; };
+    unsafe { rustv_git_vector_sort(raw); }
+    let v=unsafe { &mut *raw };
+    if grow(v)<0 { return -1; }
+    let slots=v.slots;
+    let at=match primitives::rv__git_vector_place(v.size as u64,
+        |i| unsafe { cmp(item,*slots.add(i as usize)) },
+        |i| duplicate.map_or(0,|f| unsafe { f(slots.add(i as usize),item) })) {
+        Ok(index) => index as usize,
+        Err(code) => return code,
+    };
+    unsafe {
+        let slot=slots.add(at);
+        ptr::copy(slot,slot.add(1),v.size-at);
+        slot.write(item);
+    }
+    v.size+=1;
+    0
+}
+
+// A binary miss reports its insertion point. A linear miss leaves the
+// caller's optional output untouched. Without a comparator use identity.
+fn search(*mut usize pos, &Vector v, Option<Compare> cmp, *const c_void key, bool sorted) -> c_int {
+    let (found,at)=primitives::rv__git_vector_find(v.size as u64,sorted,|i| {
+        let item=unsafe { *v.slots.add(i as usize) };
+        if let some(f)=cmp { unsafe { f(key,item) } }
+        else if ptr::eq(key,item) { 0 } else { -1 }
+    });
+    if (found || sorted) && !pos.is_null() { unsafe { *pos=at as usize; } }
+    if found { 0 } else { -3 }
+}
+
+// Sort by the vector comparator and search with the caller's key comparator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_bsearch2(*mut usize pos, *mut Vector raw, Option<Compare> cmp, *const c_void key) -> c_int {
+    if raw.is_null() || key.is_null() || cmp.is_none() || unsafe { (*raw).cmp.is_none() } { return -1; }
+    unsafe { rustv_git_vector_sort(raw); }
+    search(pos,unsafe { &*raw },cmp,key,true)
+}
+
+// Linear lookup can use a projected key.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_search2(*mut usize pos, *const Vector raw, Option<Compare> cmp, *const c_void key) -> c_int {
+    if raw.is_null() || key.is_null() || cmp.is_none() { return -1; }
+    search(pos,unsafe { &*raw },cmp,key,false)
+}
+
+// Use the default ordering when no key projection is needed.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_search(*mut usize pos, *const Vector raw, *const c_void key) -> c_int {
+    if raw.is_null() || key.is_null() { return -1; }
+    let v=unsafe { &*raw };
+    search(pos,v,v.cmp,key,false)
+}
+
+// A single removal shifts the tail and preserves sorted state.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_remove(*mut Vector raw, usize at) -> c_int {
+    let some(v)=(unsafe { raw.as_mut() }) else { return -1; };
+    if at>=v.size { return -3; }
+    v.size-=1;
+    unsafe { ptr::copy(v.slots.add(at+1),v.slots.add(at),v.size-at); }
+    0
+}
+
+// The caller retains ownership of the last entry.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_pop(*mut Vector raw) {
+    let v=unsafe { &mut *raw };
+    v.size=v.size.saturating_sub(1);
+}
+
+// An optional destructor releases each superseded member of an equal run.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_uniq(*mut Vector raw, Option<Release> release) {
+    if unsafe { (*raw).size }<2 { return; }
+    unsafe { rustv_git_vector_sort(raw); }
+    let v=unsafe { &mut *raw };
+    let slots=v.slots;
+    let cmp=v.cmp;
+    v.size=primitives::rv__git_vector_unique(v.size as u64,|a,b| unsafe {
+        let left=*slots.add(a as usize);
+        let right=*slots.add(b as usize);
+        cmp.map_or(left==right,|f| f(left,right)==0)
+    },|dst,src,drop_old| unsafe {
+        let slot=slots.add(dst as usize);
+        if drop_old { if let some(f)=release { f(*slot); } }
+        *slot=*slots.add(src as usize);
+    }) as usize;
+}
+
+// A predicate may inspect the complete vector through its original address.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_remove_matching(*mut Vector raw, Remove predicate, Entry payload) {
+    let slots=unsafe { (*raw).slots };
+    let count=primitives::rv__git_vector_filter(unsafe { (*raw).size } as u64,|dst,src| unsafe {
+        *slots.add(dst as usize)=*slots.add(src as usize);
+        predicate(raw,dst as usize,payload)!=0
+    });
+    unsafe { (*raw).size=count as usize; }
+}
+
+// An empty vector is sorted, including when its old order was unknown.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_clear(*mut Vector raw) {
+    let v=unsafe { &mut *raw };
+    v.size=0;
+    v.flags|=1;
+}
+
+// Ownership of both slot arrays moves with their headers.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_swap(*mut Vector a, *mut Vector b) {
+    unsafe { ptr::swap(a,b); }
+}
+
+// New slots are zeroed even if a previous shrink left capacity available.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_resize_to(*mut Vector raw, usize size) -> c_int {
+    let v=unsafe { &mut *raw };
+    if reserve(v,size)<0 { return -1; }
+    if size>v.size { unsafe { v.slots.add(v.size).write_bytes(0,size-v.size); } }
+    v.size=size;
+    0
+}
+
+// Check bounds before moving overlapping ranges or changing the length.
+fn span(&mut Vector v, usize at, usize count, bool insert) -> c_int {
+    let some((size,src,dst,width,zero))=primitives::rv__git_vector_span(
+        v.size as u64,at as u64,count as u64,insert,usize::MAX as u64) else {
+        if insert && count>usize::MAX-v.size { unsafe { git_error_set_oom(); } }
+        return -1;
+    };
+    if reserve(v,size as usize)<0 { return -1; }
+    unsafe {
+        ptr::copy(v.slots.add(src as usize),v.slots.add(dst as usize),width as usize);
+        v.slots.add(zero as usize).write_bytes(0,count);
+    }
+    v.size=size as usize;
+    0
+}
+
+// Open a gap at any boundary, including at the end.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_insert_null(*mut Vector raw, usize at, usize count) -> c_int {
+    span(unsafe { &mut *raw },at,count,true)
+}
+
+// Erase a range without changing the capacity.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_remove_range(*mut Vector raw, usize at, usize count) -> c_int {
+    span(unsafe { &mut *raw },at,count,false)
+}
+
+// Return the old value even when the slot was just created.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_set(*mut Entry old, *mut Vector raw, usize position, Entry item) -> c_int {
+    let some(size)=position.checked_add(1) else { return -1; };
+    if size>unsafe { (*raw).size } && unsafe { rustv_git_vector_resize_to(raw,size) }<0 { return -1; }
+    unsafe {
+        let slot=(*raw).slots.add(position);
+        if !old.is_null() { *old=*slot; }
+        *slot=item;
+    }
+    0
+}
+
+// Test both the cached flag and the ordering of the live entries.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_verify_sorted(*const Vector raw) -> c_int {
+    let v=unsafe { &*raw };
+    let valid=primitives::rv__git_vector_ordered(v.size as u64,v.flags&1!=0,|a,b| {
+        v.cmp.is_some_and(|f| unsafe { f(*v.slots.add(a as usize),*v.slots.add(b as usize))<=0 })
+    });
+    if valid { 0 } else { -1 }
+}
+
+// Reverse live entries in place, leaving the client flags unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_vector_reverse(*mut Vector raw) {
+    let v=unsafe { &*raw };
+    primitives::rv__git_vector_reverse(v.size as u64,|a,b| unsafe {
+        ptr::swap(v.slots.add(a as usize),v.slots.add(b as usize));
+    });
+}

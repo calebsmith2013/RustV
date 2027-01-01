@@ -192,7 +192,47 @@ extern "C" {
                              cmp: Option<unsafe extern "C" fn(*const c_void,*const c_void)->c_int>) -> c_int;
     fn rustv_git_pqueue_insert(q: *mut Queue, item: *mut c_void) -> c_int;
     fn rustv_git_pqueue_pop(q: *mut Queue) -> *mut c_void;
-    fn git_vector_dispose(q: *mut Queue);
+    fn rustv_git_vector_dispose(q: *mut Queue);
+}
+
+type VectorCompare = unsafe extern "C" fn(*const c_void,*const c_void)->c_int;
+extern "C" {
+    fn rustv_git_vector_init(v: *mut Queue, size: usize, cmp: Option<VectorCompare>) -> c_int;
+    fn rustv_git_vector_insert(v: *mut Queue, item: *mut c_void) -> c_int;
+    fn rustv_git_vector_bsearch2(pos: *mut usize, v: *mut Queue, cmp: Option<VectorCompare>,
+                                 key: *const c_void) -> c_int;
+    fn rustv_git_vector_insert_sorted(v: *mut Queue, item: *mut c_void,
+        dup: Option<unsafe extern "C" fn(*mut *mut c_void,*mut c_void)->c_int>) -> c_int;
+    fn rustv_git_vector_insert_null(v: *mut Queue, at: usize, count: usize) -> c_int;
+    fn rustv_git_vector_remove_range(v: *mut Queue, at: usize, count: usize) -> c_int;
+    fn rustv_git_vector_uniq(v: *mut Queue, release: Option<unsafe extern "C" fn(*mut c_void)>);
+    fn rustv_git_vector_verify_sorted(v: *const Queue) -> c_int;
+}
+
+unsafe fn check_vectors() {
+    unsafe extern "C" fn reject(_: *mut *mut c_void,_: *mut c_void) -> c_int { -12 }
+    let mut v: Queue = std::mem::zeroed();
+    assert_eq!(rustv_git_vector_init(&mut v,0,Some(compare_key)),0);
+    let mut rows: Vec<_> = (0..301).rev().map(|i: usize| (((i*59)%101) as u32,i)).collect();
+    for x in &mut rows {
+        assert_eq!(rustv_git_vector_insert(&mut v,(x as *mut (u32,usize)).cast()),0);
+    }
+    assert_eq!(rustv_git_vector_verify_sorted(&v),-1);
+    let mut at = 0;
+    let key = rows.as_mut_ptr().cast();
+    assert_eq!(rustv_git_vector_bsearch2(&mut at,&mut v,Some(compare_key),key),0);
+    assert_eq!(compare_key(*v.slots.add(at),key),0);
+    assert_eq!(rustv_git_vector_insert_sorted(&mut v,key,Some(reject)),-12);
+    assert_eq!(v.size,301);
+    rustv_git_vector_uniq(&mut v,None);
+    assert_eq!(v.size,101);
+    assert_eq!(rustv_git_vector_insert_null(&mut v,3,300),0);
+    assert!((3..303).all(|i| (*v.slots.add(i)).is_null()));
+    assert_eq!(rustv_git_vector_remove_range(&mut v,3,300),0);
+    assert_eq!(rustv_git_vector_verify_sorted(&v),0);
+    for i in 0..101 { assert_eq!((*(*v.slots.add(i)).cast::<(u32,usize)>()).0,i as u32); }
+    rustv_git_vector_dispose(&mut v);
+    assert!(v.slots.is_null());
 }
 
 unsafe fn check_queues() {
@@ -214,7 +254,7 @@ unsafe fn check_queues() {
                 else {assert_eq!((*p).1,want-1-i);}
             }
             assert!(rustv_git_pqueue_pop(&mut q).is_null());
-            git_vector_dispose(&mut q);
+            rustv_git_vector_dispose(&mut q);
         }
     }
 }
@@ -361,6 +401,7 @@ fn main() {
         check_index_fields();
         check_sort();
         check_queues();
+        check_vectors();
         check_zstream();
         check_delta();
         check_similarity(&args[1]);
@@ -460,4 +501,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

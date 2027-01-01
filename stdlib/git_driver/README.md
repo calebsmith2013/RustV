@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Vector operations](../../core/git/git_vector.rv) choose insertion
+slots, check range edits and compact repeated entries. The [native
+adapter](vector.rv) keeps the array in the client's allocator because
+the client's inline operations and priority queues share that storage.
+
 [Rename similarity](../../core/git/git_runs.rv) uses the same run
 sampler as staged changes. Worktree files are read in 4 KiB windows.
 The sampler retains at most 127 values at each end of the distribution.

@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -67,6 +67,10 @@ fn test_git_build_options() -> result<unit> {
                      "git_zstream_deflatebuf=rustv_git_zstream_deflatebuf",
                      "git_zstream_inflatebuf=rustv_git_zstream_inflatebuf",
                      "git_zstream_get_output_chunk=rustv_git_zstream_get_output_chunk",
+                     "git_vector_init=rustv_git_vector_init","git_vector_insert=rustv_git_vector_insert",
+                     "git_vector_insert_sorted=rustv_git_vector_insert_sorted",
+                     "git_vector_remove_range=rustv_git_vector_remove_range",
+                     "git_vector_dispose=rustv_git_vector_dispose",
                      "git_hashsig_create=rustv_git_hashsig_create",
                      "git_hashsig_create_fromfile=rustv_git_hashsig_create_fromfile",
                      "git_hashsig_compare=rustv_git_hashsig_compare",
@@ -348,6 +352,53 @@ fn test_git_build_similarity() -> result<unit> {
         test.equal(_rename_compare(norm,smart,false),0);
         test.equal(_rename_compare(plain,smart,false),100);
         test.equal(_rename_compare(norm,norm,false),100);
+        ok(())
+    })
+}
+
+// The backing store may start zeroed and may carry a separate queue
+// limit. Check saturated capacity, valid spans and release order.
+fn test_git_build_vectors() -> result<unit> {
+    test.equal(_git_vector_capacity(0,0,~0),8);
+    test.equal(_git_vector_capacity(7,8,~0),8);
+    test.equal(_git_vector_capacity(9,9,~0),13);
+    test.equal(_git_vector_capacity(172,172,255),255);
+    test.equal(_git_vector_span(~0,1,1,true,~0),none::<(int,int,int,int,int)>());
+    test.equal(_git_vector_span(1,1,1,false,~0),none::<(int,int,int,int,int)>());
+    test.equal(_git_vector_span(2,3,1,true,~0),none::<(int,int,int,int,int)>());
+    test.equal(_git_vector_span(2,2,0,true,~0),none::<(int,int,int,int,int)>());
+    test.equal(_git_vector_span(5,1,3,true,8),some((8,1,4,4,1)));
+    test.equal(_git_vector_span(8,1,3,false,8),some((5,4,1,4,5)));
+    test.equal(_git_vector_ordered(3,false,|a,b| true),false);
+    test.equal(_git_vector_ordered(3,true,|a,b| a==0),false);
+    test.equal(_git_vector_unique(0,|a,b| false,|a,b,release| {}),0);
+    trials(|n| {
+        let size = n%129+1;
+        let at = (n/7)%size;
+        let order = |i: int| if i==at { 0i32 } else if i<at { 1i32 } else { -1i32 };
+        test.equal(_git_vector_find(size,false,order),(true,at));
+        test.equal(_git_vector_find(size,true,order),(true,at));
+        test.equal(_git_vector_find(size,true,|i| 1i32),(false,size));
+        test.equal(_git_vector_find(size,false,|i| -1i32),(false,size));
+        test.equal(_git_vector_place(size,order,|i| -9i32),err(-9i32));
+        test.equal(_git_vector_place(size,order,|i| 1i32),ok(at));
+        test.equal(_git_vector_place(size,|i| -1i32,|i| -1i32),ok(0));
+        let mut seen = list<int>();
+        for i in 0..size { push(seen,i); }
+        _git_vector_reverse(size,|a,b| { list_swap(seen,a,b); });
+        test.expect(_git_vector_ordered(size,true,|a,b| seen[a]>seen[b]),"reverse");
+        let mut released = 0;
+        let count = _git_vector_unique(size,|a,b| a==b/2,|a,b,duplicate| {
+            test.equal(a,b/2);
+            if duplicate { released+=1; }
+        });
+        test.equal(count,(size+1)/2);
+        test.equal(released,size/2);
+        let keep = _git_vector_filter(size,|dst,src| {
+            test.equal(dst,src/2);
+            src%2==0
+        });
+        test.equal(keep,size/2);
         ok(())
     })
 }

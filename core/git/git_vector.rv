@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The client exposes length, capacity and sorted state even to its
+// inline operations. Grow in pointer slots, with a saturated last step.
+fn _git_vector_capacity(int size, int capacity, int limit) -> int {
+    if size<capacity { return capacity; }
+    if capacity<8 { return 8; }
+    if capacity>(limit/3)*2 { return limit; }
+    capacity+capacity/2
+}
+
+// Return the first linear match. A binary search instead stops at the
+// first equal midpoint, or the insertion position when no key matches.
+fn _git_vector_find(int size, bool sorted, fn(int) -> i32 compare) -> (bool,int) {
+    if !sorted {
+        for at in 0..size {
+            if compare(at)==0i32 { return (true,at); }
+        }
+        return (false,size);
+    }
+    let mut first = 0;
+    let mut end = size;
+    while first<end {
+        let at = first+(end-first)/2;
+        let order = compare(at);
+        if order==0i32 { return (true,at); }
+        if order>0i32 { first=at+1; }
+        else { end=at; }
+    }
+    (false,first)
+}
+
+// A duplicate callback may replace the existing entry even while
+// cancelling the insertion. Only a negative return cancels it.
+fn _git_vector_place(int size, fn(int) -> i32 compare, mut fn(int) -> i32 duplicate)
+        -> result<int,i32> {
+    let (found,at) = _git_vector_find(size,true,compare);
+    if found {
+        let status = duplicate(at);
+        if status<0i32 { return err(status); }
+    }
+    ok(at)
+}
+
+// A span edit moves the surviving tail, then zeroes either the new
+// space or the released slots. Validate all sizes before any writes.
+fn _git_vector_span(int size, int at, int count, bool insert, int limit)
+        -> option<(int,int,int,int,int)> {
+    if count==0 || at>size || size>limit { return none(); }
+    if insert {
+        if count>limit-size { return none(); }
+        return some((size+count,at,at+count,size-at,at));
+    }
+    if count>size-at { return none(); }
+    some((size-count,at+count,at,size-at-count,size-count))
+}
+
+// Keep the final member of each equal run, disposing earlier entries
+// exactly once. The move callback sees the destination before replacement.
+fn _git_vector_unique(int size, fn(int,int) -> bool same, mut fn(int,int,bool) -> unit move_slot) -> int {
+    if size<2 { return size; }
+    let mut kept = 0;
+    for source in 1..size {
+        let duplicate = same(kept,source);
+        if !duplicate { kept+=1; }
+        move_slot(kept,source,duplicate);
+    }
+    kept+1
+}
+
+// The predicate sees the compacted slot with the original vector length.
+fn _git_vector_filter(int size, mut fn(int,int) -> bool remove) -> int {
+    let mut kept = 0;
+    for source in 0..size {
+        if !remove(kept,source) { kept+=1; }
+    }
+    kept
+}
+
+// Ignore the comparator for a singleton or a vector already marked dirty.
+fn _git_vector_ordered(int size, bool sorted, fn(int,int) -> bool follows) -> bool {
+    if !sorted { return false; }
+    for i in 1..size {
+        if !follows(i-1,i) { return false; }
+    }
+    true
+}
+
+// Leave the middle entry of an odd-sized vector untouched.
+fn _git_vector_reverse(int size, mut fn(int,int) -> unit exchange) -> unit {
+    for i in 0..size/2 { exchange(i,size-i-1); }
+}
