@@ -337,9 +337,12 @@ fn _choose_filter(native.View data, int start, int stride, int channels) -> int 
             let left = if x == 0 { 0 } else { native.u8(data, at - channels) };
             let up = if start == 0 { 0 } else { native.u8(data, at - stride) };
             let diag = if start == 0 || x == 0 { 0 } else { native.u8(data, at - stride - channels) };
-            for f in 0..5 {
-                scores[f] = scores[f] + _score(value, _predict(f, left, up, diag));
-            }
+            // Score each predictor once in PNG filter order.
+            scores[0] += _score(value, 0);
+            scores[1] += _score(value, left);
+            scores[2] += _score(value, up);
+            scores[3] += _score(value, (left + up) / 2);
+            scores[4] += _score(value, _paeth(left, up, diag));
         }
         x = x + step;
     }
@@ -360,6 +363,24 @@ fn _filter_rows(native.View data, native.Buffer raw, int width, int height, int 
         native.put_u8(raw, row, filter);
         if filter == 0 {
             native.copy(raw, row + 1, data, start, stride);
+            continue;
+        }
+        // For the common RGB Paeth case, keep the previous pixel in
+        // each row and read only the new pair of pixels per column.
+        if filter == 4 && y > 0 && channels == 3 {
+            let mut left = array[0; 3];
+            let mut diag = array[0; 3];
+            for x in 0..width {
+                for c in 0..3 {
+                    let i = start + 3*x + c;
+                    let value = native.u8(data, i);
+                    let up = native.u8(data, i - stride);
+                    let prediction = _paeth(left[c], up, diag[c]);
+                    native.put_u8(raw, row + 1 + 3*x + c, (256 + value - prediction) & 255);
+                    left[c] = value;
+                    diag[c] = up;
+                }
+            }
             continue;
         }
         for x in 0..stride {
