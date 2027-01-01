@@ -205,11 +205,11 @@ pub(super) type References = Vec<(Box<str>, Box<[usize]>)>;
 // The RustV index is already part of the saved snapshot. Only lend
 // the matching header slices, without copying defaults or parameters.
 #[cfg(rv_scanner)]
-pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<usize>>>> {
+pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<RvList<RvList<Option<u64>>>> {
     let snapshots = files.iter().map(|(a, b)| {
         rv_EditFile(a.index.p_api.clone(), b.index.p_api.clone(), b.index.p_users.clone())
     }).collect();
-    let plans = rv_edit_reuse(RvList::new(snapshots), |file, old, new| {
+    rv_edit_reuse(RvList::new(snapshots), |file, old, new| {
         let (before, after) = files[file as usize];
         if old == new && std::ptr::eq(before, after) {
             return true;
@@ -217,10 +217,7 @@ pub(super) fn reuse(files: &[(&Snapshot, &Snapshot)]) -> Option<Vec<Vec<Option<u
         let (a, b) = before.index.p_spans.element(old);
         let (c, d) = after.index.p_spans.element(new);
         before.interface.words[a as usize..b as usize] == after.interface.words[c as usize..d as usize]
-    })?;
-    Some(plans.elements().map(|row| {
-        row.elements().map(|previous| previous.map(|i| i as usize)).collect()
-    }).collect())
+    })
 }
 
 #[cfg(not(rv_scanner))]

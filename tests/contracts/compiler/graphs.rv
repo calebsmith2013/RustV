@@ -380,3 +380,45 @@ fn test_edit_reuse() -> result<unit> {
         ok(())
     })
 }
+
+fn test_edit_session() -> result<unit> {
+    trials(|n| {
+        let never = || { test.expect(false,"unexpected source comparison"); false };
+        let skip = || { test.expect(false,"unexpected tokenization"); ok(false) };
+        test.equal(edit_state(none(),never,|| ok(true))?,EditState::New);
+        test.equal(edit_state(some(true),never,|| ok(true))?,EditState::Body);
+        test.equal(edit_state(some(false),|| true,skip)?,EditState::Saved);
+        test.equal(edit_state(some(false),|| false,|| ok(false))?,EditState::Header);
+        test.equal(edit_state(some(true),never,|| err("asset")),err("asset"));
+        let graph = || {
+            test.expect(false,"unexpected dependency graph");
+            none::<list<list<option<int>>>>()
+        };
+        let same = [EditState::Body,EditState::Saved];
+        let all = [EditAction::Full,EditAction::Full];
+        test.equal(edit_session(same,2,graph),[EditAction::Compare(false,none()),EditAction::Saved]);
+        test.equal(edit_session(same,3,graph),all);
+        test.equal(edit_session([EditState::New,EditState::Header],2,graph),all);
+        let changes = [EditState::Header,EditState::Saved];
+        test.equal(edit_session(changes,2,|| none()),all);
+        let moved = [some(1),none(),some(0)];
+        let safe = [some(n)];
+        test.equal(edit_session(changes,2,|| some([moved,safe])),
+                   [EditAction::Compare(false,some(moved)),EditAction::Saved]);
+        test.equal(edit_session(changes,2,|| some([safe,moved])),
+                   [EditAction::Compare(false,some(safe)),EditAction::Compare(true,some(moved))]);
+        let bodies = [FunctionBody(2,4,false),FunctionBody(9,11,false),FunctionBody(13,18,true)];
+        let mut ranges = list<(int,int)>();
+        let reuse = edit_omissions(bodies,some(moved),|a,b| {
+            test.equal((a,b),(1,0));
+            true
+        },|a,b| { push(ranges,(a,b)); });
+        test.equal(reuse,1);
+        test.equal(ranges,[(2,4)]);
+        let pick = n%2;
+        test.equal(edit_omissions(bodies,none(),|a,b| a==b && a==pick,|a,b| {
+            test.equal((a,b),if pick==0 { (2,4) } else { (9,11) });
+        }),1);
+        ok(())
+    })
+}

@@ -97,6 +97,7 @@ struct Header {
     owner: Option<Box<str>>,
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) struct Body {
     pub open: usize,
     pub close: usize,
@@ -157,6 +158,9 @@ struct Snapshot {
 
 struct Edit {
     file: Source,
+    #[cfg(rv_scanner)]
+    bodies: super::scanner::RvList<super::scanner::rv_FunctionBody>,
+    #[cfg(not(rv_scanner))]
     bodies: Vec<Body>,
     snapshot: Snapshot,
 }
@@ -169,7 +173,7 @@ impl Edit {
         let (index, items) = with_words(&mut file.words, rv_edit_snapshot);
         let mut interface = Source::default();
         let mut ranges = Vec::with_capacity(items.len());
-        let mut bodies = Vec::with_capacity(items.len());
+        let mut external = false;
         let mut first = 0;
         for item in items.elements() {
             let open = item.p_opening as usize;
@@ -179,7 +183,7 @@ impl Edit {
             interface.words.push("@elided".into());
             interface.starts.push(file.starts[open]);
             ranges.push(file.starts[open]..file.starts[close]);
-            bodies.push(Body { open, close, external: item.p_external_input });
+            external |= item.p_external_input;
             first = close;
         }
         interface.words.extend_from_slice(&file.words[first..]);
@@ -189,9 +193,9 @@ impl Edit {
             interface,
             bodies: ranges,
             index,
-            external: bodies.iter().any(|body| body.external),
+            external,
         };
-        Ok(Self { file, bodies, snapshot })
+        Ok(Self { file, bodies: items, snapshot })
     }
 
     #[cfg(not(rv_scanner))]
@@ -268,6 +272,34 @@ impl Edit {
         })
     }
 
+    #[cfg(rv_scanner)]
+    fn omit_unchanged(&mut self, old: &Snapshot, plan: Option<super::scanner::RvList<Option<u64>>>) -> usize {
+        let mut first = 0;
+        let mut out = Source::default();
+        let reuse = super::scanner::rv_edit_omissions(
+            self.bodies.clone(), plan,
+            |before, after| {
+                old.text[old.bodies[before as usize].clone()]
+                    == self.snapshot.text[self.snapshot.bodies[after as usize].clone()]
+            },
+            |open, close| {
+                let open = open as usize;
+                out.words.extend(self.file.words[first..=open].iter_mut().map(std::mem::take));
+                out.starts.extend_from_slice(&self.file.starts[first..=open]);
+                out.words.push("@elided".into());
+                out.starts.push(self.file.starts[open]);
+                first = close as usize;
+            },
+        );
+        if reuse > 0 {
+            out.words.extend(self.file.words.drain(first..));
+            out.starts.extend_from_slice(&self.file.starts[first..]);
+            self.file = out;
+        }
+        reuse as usize
+    }
+
+    #[cfg(not(rv_scanner))]
     fn omit_unchanged(&mut self, old: &Snapshot, plan: Option<&[Option<usize>]>) -> usize {
         let mut reuse = 0;
         let mut first = 0;
@@ -309,23 +341,70 @@ pub(super) struct Session {
 }
 
 impl Session {
-    pub fn check(
-        &mut self,
-        args: &[OsString],
-        library: bool,
-        buffers: Option<&Buffers>,
-        report: Option<&Report>,
-        ownership: &super::package_scope::Packages,
-    ) -> Result<()> {
-        self.reused = 0;
-        if &self.ownership != ownership {
-            self.clean.clear();
-            self.ownership = ownership.clone();
+    // Keep source handles in the host. RustV selects which snapshots
+    // need fresh tokens and pairs reusable bodies with prior slots.
+    #[cfg(rv_scanner)]
+    fn session_tokens(
+        &mut self, files: &[(&Path, String)], report: Option<&Report>,
+    ) -> Result<(Vec<Source>, Vec<Option<Edit>>)> {
+        use super::scanner::{rv_edit_session, rv_edit_state, rv_EditAction as Action, RvList};
+        let mut edits = Vec::with_capacity(files.len());
+        let mut states = Vec::with_capacity(files.len());
+        for (path, text) in files {
+            let old = self.clean.get(*path);
+            let mut change = None;
+            let state = rv_edit_state(
+                old.map(|o| o.external), || old.is_some_and(|o| o.text == *text),
+                || {
+                    let edit = Edit::read(path, text, report)?;
+                    let same = old.is_some_and(|o| {
+                        o.interface.words == edit.snapshot.interface.words && o.bodies.len() == edit.bodies.len()
+                    });
+                    change = Some(edit);
+                    Ok(same)
+                },
+            )?;
+            states.push(state);
+            edits.push(change);
         }
-        let files = load(args, buffers)?;
+        let actions = rv_edit_session(RvList::new(states), self.clean.len() as u64, || {
+            let pairs = files.iter().zip(&edits).map(|((path, _), edit)| {
+                let old = self.clean.get(*path)?;
+                Some((old, edit.as_ref().map_or(old, |e| &e.snapshot)))
+            }).collect::<Option<Vec<_>>>()?;
+            dependencies::reuse(&pairs)
+        });
+        let mut tokens = Vec::with_capacity(files.len());
+        for (((path, text), change), action) in files.iter().zip(&mut edits).zip(actions.into_vec()) {
+            let file = match action {
+                Action::v_Full => match change {
+                    Some(edit) => std::mem::take(&mut edit.file),
+                    None => tokenize_file(path, text, report)?,
+                },
+                Action::v_Saved => {
+                    let old = &self.clean[*path];
+                    self.reused += old.bodies.len();
+                    old.interface.clone()
+                }
+                Action::v_Compare(refresh, plan) => {
+                    if refresh { *change = Some(Edit::read(path, text, report)?); }
+                    let edit = change.as_mut().expect("refreshed source");
+                    self.reused += edit.omit_unchanged(&self.clean[*path], plan);
+                    std::mem::take(&mut edit.file)
+                }
+            };
+            tokens.push(file);
+        }
+        Ok((tokens, edits))
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn session_tokens(
+        &mut self, files: &[(&Path, String)], report: Option<&Report>,
+    ) -> Result<(Vec<Source>, Vec<Option<Edit>>)> {
         let mut same = files.len() == self.clean.len();
         let mut edits = Vec::with_capacity(files.len());
-        for (path, text) in &files {
+        for (path, text) in files {
             let old = self.clean.get(*path);
             if old.is_some_and(|o| !o.external && o.text == *text) {
                 edits.push(None);
@@ -374,6 +453,24 @@ impl Session {
             };
             tokens.push(file);
         }
+        Ok((tokens, edits))
+    }
+
+    pub fn check(
+        &mut self,
+        args: &[OsString],
+        library: bool,
+        buffers: Option<&Buffers>,
+        report: Option<&Report>,
+        ownership: &super::package_scope::Packages,
+    ) -> Result<()> {
+        self.reused = 0;
+        if &self.ownership != ownership {
+            self.clean.clear();
+            self.ownership = ownership.clone();
+        }
+        let files = load(args, buffers)?;
+        let (tokens, edits) = self.session_tokens(&files, report)?;
         let mut libraries = options(library);
         libraries.target = self.target;
         libraries.synchronous = self.target.is_some_and(|t| t.sync());

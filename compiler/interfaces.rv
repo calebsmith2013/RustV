@@ -99,3 +99,67 @@ fn edit_snapshot(list<text> words) -> (EditIndex,list<FunctionBody>) {
     for p in first..list_len(words) { push(structure,words[p]); }
     (EditIndex(edit_interface(structure,headers),spans,users),bodies)
 }
+
+// Each session starts from its last successful snapshot. An input that
+// embeds files must be read again even when its source text is unchanged.
+copy enum EditState { New, Saved, Body, Header }
+eq enum EditAction { Full, Saved, Compare(bool,option<list<option<int>>>) }
+
+fn edit_state(option<bool> external, fn() -> bool same, mut fn() -> result<bool> refresh)
+    -> result<EditState> {
+    if let some(required) = external {
+        if !required && same() { return ok(EditState::Saved); }
+        if refresh()? { return ok(EditState::Body); }
+        return ok(EditState::Header);
+    }
+    let _ = refresh()?;
+    ok(EditState::New)
+}
+
+// Body-only edits have identical headers and slot order. Only build the
+// dependency graph for a changed header in the same set of source files.
+// A caller of a changed name may need new tokens even in an untouched file.
+fn edit_session(list<EditState> states, int previous,
+                fn() -> option<list<list<option<int>>>> dependencies) -> list<EditAction> {
+    let count = list_len(states);
+    let mut full = count!=previous || list_contains(states,EditState::New);
+    let mut plans = none::<list<list<option<int>>>>();
+    if !full && list_contains(states,EditState::Header) {
+        plans=dependencies();
+        full=is_none(plans);
+    }
+    let mut actions = list<EditAction>();
+    for i,state in states {
+        if full { push(actions,EditAction::Full); continue; }
+        let mut row = none::<list<option<int>>>();
+        if let some(table) = plans { row=some(table[i]); }
+        let refresh = state==EditState::Saved;
+        if refresh {
+            let mut affected = false;
+            if let some(indexes) = row { affected=list_contains(indexes,none::<int>()); }
+            if !affected { push(actions,EditAction::Saved); continue; }
+        }
+        push(actions,EditAction::Compare(refresh,row));
+    }
+    actions
+}
+
+// For a mapped function, compare its bytes against the prior slot even
+// when a definition above it has moved. External inputs are never elided.
+fn edit_omissions(list<FunctionBody> bodies, option<list<option<int>>> plan,
+                  fn(int,int) -> bool same, mut fn(int,int) -> unit omit) -> int {
+    let mut reused = 0;
+    for i,body in bodies {
+        if body.external_input { continue; }
+        let mut prior = i;
+        if let some(row) = plan {
+            let some(old) = row[i] else { continue; };
+            prior=old;
+        }
+        if same(prior,i) {
+            omit(body.opening,body.closing);
+            reused+=1;
+        }
+    }
+    reused
+}
