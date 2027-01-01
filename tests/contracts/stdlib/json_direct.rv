@@ -31,6 +31,14 @@ fn test_json_direct_records() -> result<unit> {
         let length = text.byte_len(values);
         direct_record(false,values,values,width,length)?;
         direct_record(false,values,values,width,n%length)?;
+        let children = "[false,null,-9223372036854775808,"+decimal+",-0.0,[],{},\"雪\"]";
+        let prefix = "[[0,"+decimal+"],[0,255],[1,2],true,[255,0],{\"k\":1},"+tag+",\"dir/雪\",";
+        let suffix = ",null,1.5]";
+        let nested = prefix+"{\"z\":{},\"a\":"+children+"}"+suffix;
+        let sorted = prefix+"{\"a\":"+children+",\"z\":{}}"+suffix;
+        let total = text.byte_len(sorted);
+        direct_record(false,nested,sorted,width,total)?;
+        direct_record(false,nested,sorted,width,n%total)?;
         test.equal(direct_model(n)?,"null Array [Number("+decimal+")] {\"x\":"+decimal+"}");
         ok(())
     })

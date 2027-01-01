@@ -200,22 +200,78 @@ fn _bind_shape(_Binding item) -> int {
 }
 
 
+enum _BindFrame {
+    Item(Value), Array(list<Value>,int), Object(list<(text,Value)>,int)
+}
+
+// Convert a dynamic field without recursing through its containers.
+// Children of each open array or object end up in one contiguous suffix.
+// The destination constructors preserve unsigned numbers and object order.
+fn _bind_project<T>(Value root, T nil, fn(bool) -> T flag, fn(int) -> T unsigned,
+                    fn(i64) -> T negative, fn(f64) -> T real, fn(text) -> T string,
+                    fn(list<T>) -> T array, fn(list<(text,T)>) -> T object) -> T {
+    let mut pending = [_BindFrame::Item(root)];
+    let mut done = list<T>();
+    while let some(frame) = list_pop(pending) {
+        let item = match frame {
+            _BindFrame::Item(value) { value }
+            _BindFrame::Array(items,i) {
+                if i==list_len(items) {
+                    let first = list_len(done)-i;
+                    let result = array(done[first..]);
+                    list_truncate(done,first);
+                    push(done,result);
+                } else {
+                    push(pending,_BindFrame::Array(items,i+1));
+                    push(pending,_BindFrame::Item(items[i]));
+                }
+                continue;
+            }
+            _BindFrame::Object(fields,i) {
+                if i==list_len(fields) {
+                    let first = list_len(done)-i;
+                    let mut pairs = list<(text,T)>();
+                    for j in 0..i {
+                        let (key,_) = fields[j];
+                        push(pairs,(key,done[first+j]));
+                    }
+                    list_truncate(done,first);
+                    push(done,object(pairs));
+                } else {
+                    let (_,child) = fields[i];
+                    push(pending,_BindFrame::Object(fields,i+1));
+                    push(pending,_BindFrame::Item(child));
+                }
+                continue;
+            }
+        };
+        match item.node {
+            _Node::Null { push(done,nil); }
+            _Node::Flag(v) { push(done,flag(v)); }
+            _Node::Unsigned(v) { push(done,unsigned(v)); }
+            _Node::Negative(v) { push(done,negative(v)); }
+            _Node::Real(v) { push(done,real(v)); }
+            _Node::String(v) { push(done,string(v)); }
+            _Node::Array(items) { push(pending,_BindFrame::Array(items,0)); }
+            _Node::Object(fields) {
+                let mut pairs = list<(text,Value)>();
+                for key,child in fields { push(pairs,(key,child)); }
+                push(pending,_BindFrame::Object(pairs,0));
+            }
+        }
+    }
+    done[0]
+}
+
 // A TOML field bound to json.Value uses the dynamic view even if
 // other fields in the same record request native floating types.
 fn _bind_toml_value(Value value) -> Value {
-    match value.node {
-        _Node::Real(n) { if !math.finite64(n) { return Value(_Node::Null); } }
-        _Node::Array(items) {
-            let mut result = list<Value>();
-            for item in items { push(result,_bind_toml_value(item)); }
-            return Value(_Node::Array(result));
-        }
-        _Node::Object(fields) {
+    _bind_project(value,Value(_Node::Null),|v| Value(_Node::Flag(v)),
+        |v| Value(_Node::Unsigned(v)),|v| Value(_Node::Negative(v)),
+        |v| if math.finite64(v) { Value(_Node::Real(v)) } else { Value(_Node::Null) },
+        |v| Value(_Node::String(v)),|items| Value(_Node::Array(items)),|fields| {
             let mut result = map<text,Value>();
-            for key,item in fields { put(result,key,_bind_toml_value(item)); }
-            return Value(_Node::Object(result));
-        }
-        _ {}
-    }
-    value
+            for (key,item) in fields { put(result,key,item); }
+            Value(_Node::Object(result))
+        })
 }

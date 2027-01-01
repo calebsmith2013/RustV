@@ -1118,7 +1118,7 @@ in `core/runtime/record_adapter.rv`. Hosts with `serde-records` use
 `stdlib/modules/json/record_values.rv` and `events.rv`. In base portable
 kits `stdlib/modules/toml/toml_binding.rv` moves the generated record fields between
 the two formats. The typed tree keeps infinities and NaNs until
-`core/json/json_binding.rv` projects a dynamic field to JSON. Run
+`core/json/json_binding.rv` projects a dynamic field to JSON. `_bind_project` walks the field using a stack. The direct record adapter supplies its wire tags and the TOML view converts nonfinite values to null. Keep object iteration order, the original integer sign and the bits of negative zero. Run `python3 tools/contracts.py stdlib.state_files stdlib.json_direct --stage 2` and
 `python3 tests/sdk/portable_sdk.py build/base-kit` for the direct path. The browser exposes
 dynamic values, documents and edits. The importer's manifest parser also
 uses RustV. Its separate Rust syntax dependencies remain in

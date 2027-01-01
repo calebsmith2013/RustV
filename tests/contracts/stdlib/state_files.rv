@@ -1028,6 +1028,37 @@ fn binding_value(text raw) -> result<_Binding> {
     ok(_bind_tree(_parse_json(_source(raw))?))
 }
 
+fn test_binding_projection() -> result<unit> {
+    trials(|n| {
+        let mut fields = map<text,Value>();
+        put(fields,"雪",Value(_Node::String("leaf")));
+        put(fields,"a",Value(_Node::Array([Value(_Node::Flag(true)),Value(_Node::Null),
+            Value(_Node::Negative(-9223372036854775808i64)),Value(_Node::Unsigned(n)),
+            Value(_Node::Real(-0.0f64)),Value(_Node::Array([])),Value(_Node::Object(map<text,Value>()))])));
+        let mut value = Value(_Node::Object(fields));
+        let mut expected = "{a:[TN-9223372036854775808u"+int_text(n)+"z[]{}]雪:leaf}";
+        for i in 0..n%23 {
+            value = Value(_Node::Array([Value(_Node::Flag(false)),value,Value(_Node::Null)]));
+            expected = "[F"+expected+"N]";
+        }
+        let seen = _bind_project(value,"N",|v| if v { "T" } else { "F" },
+            |v| "u"+int_text(v),|v| f"{v}",
+            |v| if math.bits64(v)==0x8000000000000000 { "z" } else { "real" },
+            |v| v,|items| {
+                let mut out = "[";
+                for item in items { text_append(out,item); }
+                out+"]"
+            },|pairs| {
+                let mut out = "{";
+                for (key,child) in pairs { text_append(out,key+":"+child); }
+                out+"}"
+            });
+        test.equal(seen,expected);
+        test.expect(_bind_toml_value(value).node==value.node,"changed a finite JSON node");
+        ok(())
+    })
+}
+
 // Test both neighbours and the tie itself without converting the input
 // to a floating-point number when computing the expected significand.
 fn test_binding_integer_rounding() -> result<unit> {

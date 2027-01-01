@@ -395,24 +395,14 @@ impl<T: Unpack> Unpack for option<T> {
 }
 
 impl Pack for Value {
-    // Convert a dynamic node and its descendants to packed values.
+    // Supply the destination tags to the shared RustV traversal.
     fn pack(&self) -> Written {
-        match &self.p_node {
-            Node::v_Null => ().pack(),
-            Node::v_Flag(v) => v.pack(),
-            Node::v_Negative(v) => v.pack(),
-            Node::v_Unsigned(v) => v.pack(),
-            Node::v_Real(v) => v.pack(),
-            Node::v_String(v) => v.pack(),
-            Node::v_Array(items) => sequence(items.as_slice().iter()),
-            Node::v_Object(fields) => {
-                let mut output = Object::default();
-                for (name, value) in fields.as_map() {
-                    output.field(name, value)?;
-                }
-                output.finish()
-            }
-        }
+        ok(rv::rv__bind_project(
+            self.clone(), Item::v_Unit, Item::v_Flag, Item::v_Unsigned, Item::v_Signed,
+            Item::v_Real, Item::v_String,
+            |items| Item::v_Array(RvList::new(items.into_vec())),
+            |fields| Item::v_Table(RvList::new(fields.into_vec())),
+        ))
     }
 
     // Stream a dynamic value in JSON format.
