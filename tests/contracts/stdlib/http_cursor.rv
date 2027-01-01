@@ -41,6 +41,40 @@ fn test_chunk_admission_and_eof() -> result<unit> {
     })
 }
 
+fn test_pull_body_deadlines_and_results() -> result<unit> {
+    trials(|n| {
+        let message = "body failed at " + int_text(n);
+        let mut reads = 0;
+        // Re-reading a failed or completed response cannot start a socket read.
+        for deadline in [none(),some(false),some(true)] {
+            let failed = _pull_body::<int>(some(message),deadline,|| {
+                reads += 1;
+                none()
+            });
+            test.equal(failed,err(message));
+        }
+        test.equal(_pull_body::<int>(none(),none(),|| { reads += 1; none() }),ok(none()));
+        test.equal(_pull_body::<int>(none(),some(true),|| { reads += 1; none() }),
+                   err("HTTP request timed out"));
+        test.equal(reads,0);
+        // Cancellation and timer expiry come from separate waits. A decoder
+        // error, an orderly EOF and a payload must pass through unchanged.
+        test.equal(_pull_body::<int>(none(),some(false),|| { reads += 1; none() }),
+                   err("HTTP response closed"));
+        test.equal(_pull_body::<int>(none(),some(false),|| { reads += 1; some(err(())) }),
+                   err("HTTP request timed out"));
+        for frame in [err(message),ok(none()),ok(some(n))] {
+            let next = _pull_body::<int>(none(),some(false),|| {
+                reads += 1;
+                some(ok(frame))
+            });
+            test.equal(next,frame);
+        }
+        test.equal(reads,5);
+        ok(())
+    })
+}
+
 fn test_response_whole_and_close() -> result<unit> {
     test.equal(read_text(|first| err("invalid UTF-8")), err("invalid UTF-8"));
     test.equal(read_bytes(|first| if first { ok(none()) } else { err("closed") }), err("closed"));
