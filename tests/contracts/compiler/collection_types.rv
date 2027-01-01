@@ -43,3 +43,85 @@ fn test_compiler_collection_types() -> result<unit> {
         ok(())
     })
 }
+
+fn test_collection_head() -> result<unit> {
+    trials(|n| {
+        let key = "T"+int_text(n);
+        let val = "R"+int_text(n);
+        let prefix = ["name","<","outer","<","nested",">"];
+        let mut visits = list<int>();
+        let map = collection_head([..prefix,",","value",">","[","for","]"],1,"map",|at| {
+            push(visits,at);
+            if at==2 { return ok((6,key)); }
+            ok((at+1,val))
+        });
+        let ok(head) = map else { return err("missing map comprehension"); };
+        let CollectionBody::Loop(code) = head.body else { return err("missing loop prefix"); };
+        test.equal(visits,[2,7]);
+        test.equal(head.next,10);
+        test.expect(head.kind==LiteralFamily::Map && !head.incomplete,"map keys");
+        test.equal(code,"{ let mut __items: RvMap<"+key+","+val+"> = RvMap::new();\n");
+        let simple = |pos| ok((pos+1,key));
+        let unread = |pos| err((pos,"unexpected type read"));
+        for name in ["map","set","list"] {
+            let kind = collection_family(name);
+            let ok(empty) = collection_head(["(",")",";"],0,name,unread) else { return err(name); };
+            let CollectionBody::Empty(init) = empty.body else { return err("missing constructor"); };
+            test.equal(init,collection_code(kind,"_","_",true));
+            test.expect(empty.incomplete && empty.next==2,"empty constructor cursor");
+            let ok(seq) = collection_head(["[","]"],0,name,unread) else { return err(name); };
+            test.equal(seq.next,1);
+            if name=="list" {
+                let CollectionBody::Typed = seq.body else { return err("list body"); };
+                test.expect(!seq.incomplete,"list reader marks incomplete values");
+            } else {
+                let CollectionBody::Values(open) = seq.body else { return err("ordered body"); };
+                test.equal(open,"{ let mut __items: "+collection_code(kind,"_","_",false)+" = ");
+                test.expect(seq.incomplete,"empty ordered literal");
+            }
+        }
+        let ok(a) = collection_head(["<","A",",","@#"+val,">","[","n","]"],0,"array",simple)
+                    else { return err("missing array"); };
+        let CollectionBody::Fixed(wanted) = a.body else { return err("fixed length"); };
+        test.equal(a.key,key);
+        test.equal(a.next,6);
+        test.equal(wanted,some(val));
+        test.expect(!a.incomplete,"array item");
+        let ok(b) = collection_head(["[","]"],0,"array",unread) else { return err("array brackets"); };
+        let CollectionBody::Fixed(inferred) = b.body else { return err("inferred length"); };
+        test.expect(b.incomplete && is_none(inferred),"empty array");
+        let ok(c) = collection_head(["<","A",">","[","]"],0,"array",simple)
+                    else { return err("typed array"); };
+        test.equal(c.next,4);
+        ok(())
+    })
+}
+
+fn test_collection_delimiters() -> result<unit> {
+    trials(|n| {
+        let label = "field"+int_text(n);
+        let ty = |at| ok((at+1,label));
+        for (words,name,index,why) in [
+            (["<","K",">"],"map",3,"expected ,, got >"),
+            (["<","K",",","V","@}"],"map",5,"expected > before the end of the interpolation field"),
+            (["<","T",","],"array",3,"unexpected end of file"),
+            (["<","T",">","("],"array",4,"expected [, got ("),
+            (["(","1"],"set",2,"expected ), got 1"),
+            ([label],"list",1,"expected (, got "+label),
+            (list<text>(),"map",0,"unexpected end of file")
+        ] {
+            let err(error) = collection_head(words,0,name,ty) else { return err("delimiter accepted"); };
+            test.equal(error,(index,why));
+        }
+        let err(stuck) = collection_head(["<","t"],0,"set",|at| ok((at,label)))
+                        else { return err("stale type"); };
+        test.equal(stuck,(1,"invalid collection operand cursor"));
+        let err(failed) = collection_head(["<","K",",","V"],0,"map",|at| {
+            if at==1 { return ok((2,label)); }
+            err((at+1,label))
+        }) else { return err("ignored type error"); };
+        test.equal(failed,(4,label));
+        test.equal(collection_expect(["x"],~0,">"),err((1,"unexpected end of file")));
+        ok(())
+    })
+}

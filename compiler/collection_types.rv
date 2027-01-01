@@ -52,3 +52,68 @@ fn collection_storage(LiteralFamily kind, list<text> tokens, int name, int at,
     if finish==0 { return none(); }
     some(finish)
 }
+
+// The opening bracket belongs to the constructor. The expression or
+// comprehension reader starts at the first item and owns the closing ].
+enum CollectionBody { Fixed(option<text>), Typed, Empty(text), Values(text), Loop(text) }
+struct CollectionHead(int next, LiteralFamily kind, text key, bool incomplete, CollectionBody body);
+
+// A mismatched delimiter is consumed. EOF has no token to consume.
+// Preserve the interpolation sentinel for the ordinary parser diagnostic.
+fn collection_expect(list<text> tokens, int at, text expected) -> result<int,(int,text)> {
+    if at>=list_len(tokens) { return err((list_len(tokens),required_token("",expected))); }
+    if tokens[at]!=expected { return err((at+1,required_token(tokens[at],expected))); }
+    ok(at+1)
+}
+
+// Read each explicit type exactly once. The callback registers its type
+// ID and returns the first unread token, even for nested generic types.
+fn collection_head(list<text> tokens, mut int at, text name,
+                   mut fn(int) -> result<(int,text),(int,text)> read)
+                   -> result<CollectionHead,(int,text)> {
+    let limit = list_len(tokens);
+    let kind = collection_family(name);
+    let explicit = at<limit && tokens[at]=="<";
+    let mut key = "_";
+    let mut value = "_";
+    let mut wanted = none::<text>();
+    if explicit {
+        at+=1;
+        let first = literal_step(at,limit,read(at))?;
+        at = first.0;
+        key = first.1;
+        if kind==LiteralFamily::Map {
+            at = collection_expect(tokens,at,",")?;
+            let second = literal_step(at,limit,read(at))?;
+            at = second.0;
+            value = second.1;
+        } else if name=="array" && at<limit && tokens[at]=="," {
+            at+=1;
+            if at>=limit { return err((at,"unexpected end of file")); }
+            wanted = some(array_hint(tokens[at]));
+            at+=1;
+        }
+        at = collection_expect(tokens,at,">")?;
+    }
+    let bracket = at<limit && tokens[at]=="[";
+    if name=="array" {
+        at = collection_expect(tokens,at,"[")?;
+        return ok(CollectionHead(at,kind,key,at<limit && tokens[at]=="]",CollectionBody::Fixed(wanted)));
+    }
+    let (typed,incomplete) = collection_mode(kind,bracket,|| at+1<limit && tokens[at+1]=="]");
+    if typed { return ok(CollectionHead(at+1,kind,key,false,CollectionBody::Typed)); }
+    if !bracket {
+        at = collection_expect(tokens,at,"(")?;
+        at = collection_expect(tokens,at,")")?;
+        let code = collection_code(kind,key,value,true);
+        return ok(CollectionHead(at,kind,key,incomplete,CollectionBody::Empty(code)));
+    }
+    at+=1;
+    let ty = collection_code(kind,key,value,false);
+    let body = if at<limit && tokens[at]=="for" {
+        CollectionBody::Loop(comprehension_start(kind,ty))
+    } else {
+        CollectionBody::Values("{ let mut __items: "+ty+" = ")
+    };
+    ok(CollectionHead(at,kind,key,incomplete,body))
+}
