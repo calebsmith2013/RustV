@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Pack deltas describe the base and result with little-endian seven-bit
+// groups. Both the file reader and the native archive borrow the input.
+fn _git_delta_number(mut int at, int end, int limit, fn(int) -> int read) -> option<(int,int)> {
+    let mut length = 0;
+    let mut shift = 0;
+    while at<end && shift<=63 {
+        let c = read(at);
+        if shift==63 && c!=1 { return none(); }
+        length=length | ((c&127)<<shift);
+        if length>limit { return none(); }
+        at+=1;
+        if c<128 { return some((length,at)); }
+        shift+=7;
+    }
+    none()
+}
+
+// Return the input (base or patch), source offset, run length and next
+// instruction. No slice or copy happens until every range has been checked.
+fn _git_delta_run(int base, mut int at, int end, int left, fn(int) -> int read)
+    -> option<(bool,int,int,int)> {
+    if at>=end { return none(); }
+    let op = read(at);
+    at+=1;
+    if op==0 { return none(); }
+    if op<128 {
+        if op>end-at || op>left { return none(); }
+        return some((false,at,op,at+op));
+    }
+    let mut start = 0;
+    let mut count = 0;
+    for i in 0..7 {
+        if (op&(1<<i))==0 { continue; }
+        if at==end { return none(); }
+        let c = read(at);
+        at+=1;
+        if i<4 { start=start | (c<<(8*i)); }
+        else { count=count | (c<<(8*(i-4))); }
+    }
+    if count==0 { count=65536; }
+    if start>base || count>base-start || count>left { return none(); }
+    some((true,start,count,at))
+}

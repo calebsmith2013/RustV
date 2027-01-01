@@ -8,9 +8,9 @@ the RustV HTTP and regex adapters. See the COPYING files and notices in each
 archive, including libgit2's bundled components. The build scripts and
 Rust language bindings of the earlier Cargo packages are excluded.
 The build uses RustV for zlib streams, pack CRCs, HTTP response framing,
-path text, wildcard matching, index varints, priority queues, sorting
+pack deltas, path text, wildcard matching, index varints, queues, sorting
 Git vectors and regular expressions. It skips the bundled compression,
-utf8.c, varint.c, tsort.c, pqueue.c, zstream.c, wildmatch.c, llhttp and PCRE2
+utf8.c, varint.c, tsort.c, pqueue.c, zstream.c, delta.c, wildmatch.c, llhttp and PCRE2
 sources. The internal zstream header uses the RustV workspace layout.
 
 Each archive below comes from a previously locked local source archive.

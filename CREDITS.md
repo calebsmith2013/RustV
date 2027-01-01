@@ -51,7 +51,9 @@ of another. Check the lockfile and notices for the build you distribute.
   libgit2's Timsort implementation by Christopher Swenson and Vicent Marti. We
   compared queue ordering with the libgit2 contributors' priority queue.
   We also checked pack windows and object buffers against their zstream
-  adapter.
+  adapter. We checked pack delta creation and application against
+  libgit2's delta implementation, which credits JGit and the original
+  Git patch code by Nicolas Pitre.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

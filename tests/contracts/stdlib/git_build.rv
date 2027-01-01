@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -67,6 +67,9 @@ fn test_git_build_options() -> result<unit> {
                      "git_zstream_deflatebuf=rustv_git_zstream_deflatebuf",
                      "git_zstream_inflatebuf=rustv_git_zstream_inflatebuf",
                      "git_zstream_get_output_chunk=rustv_git_zstream_get_output_chunk",
+                     "git_delta_create_from_index=rustv_git_delta_create_from_index",
+                     "git_delta_read_header_fromstream=rustv_git_delta_read_header_fromstream",
+                     "git_delta_apply=rustv_git_delta_apply",
                      "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\""] {
             test.equal(list_contains(flags,flag),true);
         }
@@ -250,6 +253,65 @@ fn test_git_build_stream() -> result<unit> {
         test.equal(_git_z_collect(extra,|want| (2,0,0)),2);
         test.equal(_git_z_collect(extra,|want| (0,extra,0)),2);
         test.equal(_git_z_collect(extra,|want| (0,extra+1,1)),2);
+        ok(())
+    })
+}
+
+// The archive and file reader agree on bit order, high groups and the
+// zero size denoting 64 KiB. Check a second target against the same index.
+fn test_git_build_delta() -> result<unit> {
+    let tables = _git_delta_tables();
+    test.equal(tables.add[1],0xab59b4d1);
+    test.equal(tables.drop[1],0x7eb5200d);
+    test.equal(_git_delta_command(0,65536),(128,0));
+    test.equal(_git_delta_command(0x10001,512),(0xa5,0x20000010001));
+    let high = |i: int| if i<9 { 255 } else { 1 };
+    test.equal(_git_delta_number(0,10,~0,high),some((~0,10)));
+    test.equal(_git_delta_number(0,10,~0,|i| if i<9 { 255 } else { 2 }),none::<(int,int)>());
+    test.equal(_git_delta_run(65536,0,1,65536,|i| 128),some((true,0,65536,1)));
+    test.equal(_git_delta_run(65535,0,1,65536,|i| 128),none::<(bool,int,int,int)>());
+    test.equal(_git_delta_run(1,0,2,1,|i| 255),none::<(bool,int,int,int)>());
+    test.equal(_git_delta_header(1,~0,|i| 1),none::<(int,int,int)>());
+    let source = |i: int| (i*7+13)%251;
+    let index = _git_delta_index(529,tables.add,source);
+    let fingerprint = _git_delta_window(tables.add,17,source);
+    test.equal(_git_delta_match(index,fingerprint,16,529,0,0,source,source),(16,513));
+    let sink = |byte: int,count: int| true;
+    test.equal(_git_delta_encode(index,tables,529,1,source,source,sink),_GitDeltaStatus::Limit);
+    test.equal(_git_delta_encode(index,tables,529,~0,source,source,sink),_GitDeltaStatus::TooLarge);
+    test.equal(_git_delta_encode(index,tables,529,0,source,source,|a,b| false),_GitDeltaStatus::Allocation);
+    test.equal(_git_delta_encode(index,tables,0,0,source,source,sink),_GitDeltaStatus::Done);
+    let single = _git_delta_index(513,tables.add,|i| 0);
+    test.equal(list_len(single.entries),1);
+    test.equal(_git_delta_match(single,0,16,513,0,0,|i| 0,|i| 0),(16,497));
+    let discard = |base: bool,start: int,pos: int,count: int| ();
+    test.expect(!_git_delta_replay(2,1,0,1,|i| 0,discard),"reserved opcode");
+    test.expect(!_git_delta_replay(2,1,0,0,|i| 0,discard),"missing output");
+    trials(|n| {
+        let changed = n%529;
+        let target = |i: int| if i==changed { 252 } else { source(i) };
+        let mut patch = list<int>();
+        let status = _git_delta_encode(index,tables,529,0,source,target,|value,count| {
+            if count==0 { push(patch,value); }
+            else { for i in 0..count { push(patch,target(value+i)); } }
+            true
+        });
+        test.equal(status,_GitDeltaStatus::Done);
+        let end = list_len(patch);
+        let read = |i: int| patch[i];
+        test.equal(_git_delta_header(end,~0,read),some((529,529,4)));
+        let mut written = 0;
+        let complete = _git_delta_replay(529,529,4,end,read,|base,at,pos,count| {
+            test.equal(pos,written);
+            for i in 0..count {
+                let byte = if base { source(at+i) } else { read(at+i) };
+                test.equal(byte,target(pos+i));
+            }
+            written+=count;
+        });
+        test.expect(complete,"patch");
+        test.equal(written,529);
+        test.expect(!_git_delta_replay(529,529,4,end-1,read,discard),"truncated patch");
         ok(())
     })
 }

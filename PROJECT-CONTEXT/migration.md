@@ -190,6 +190,16 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_delta.rv` decodes sizes and copy ranges in the direct
+file reader and the bundled engine. Include it in both `GIT_TREE` and
+`GIT_BYTES`. The archive uses `git_delta_write.rv` for its reusable
+index and literal or copy selection. It delays a literal so that a
+longer match can absorb its suffix. A 64 KiB copy has no length bytes.
+The host in `stdlib/git_driver/lib.rv` borrows the base for the lifetime
+of the index and allocates caller-owned buffers. Test the two paths with
+`python3 tools/contracts.py stdlib.git_build stdlib.git --stage 2`
+and `python3 tests/library/git_http.py`.
+
 `core/git/git_zstream.rv` feeds mapped pack windows and complete
 objects to the same `rustv_git_zstep` kernel. The host adapter in
 `stdlib/git_driver/lib.rv` owns the workspace and borrows the client's

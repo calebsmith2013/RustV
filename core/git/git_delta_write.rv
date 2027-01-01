@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The bundled Git client uses one immutable index for several targets.
+// A head packs the bucket length and the one-based link to its first
+// entry. Each entry holds a fingerprint and a source offset, then a
+// link to the next entry. None of these links borrow native pointers.
+struct _GitDeltaIndex(int size, list<int> heads, list<(int,int)> entries);
+struct _GitDeltaTables(list<int> add, list<int> drop);
+
+// Generate the two tables from the polynomial. The high bit of the
+// outgoing term cancels the bit shifted past degree 30. The second
+// table removes a byte from the front of a 16-byte window.
+fn _git_delta_tables() -> _GitDeltaTables {
+    let mut add = list<int>();
+    for byte in 0..256 {
+        let mut term = byte<<23;
+        for bit in 0..8 {
+            let high = term&0x40000000;
+            term=term<<1;
+            if high!=0 { term=term ^ 0xab59b4d1; }
+        }
+        push(add,term ^ ((byte&1)<<31));
+    }
+    let mut drop = list<int>();
+    for byte in 0..256 {
+        let mut term = byte;
+        for i in 1..16 {
+            term=((term<<8)&0xffffffff) ^ add[term>>23];
+        }
+        push(drop,term);
+    }
+    _GitDeltaTables(add,drop)
+}
+
+// Rebuild a window at the start of the target and after a long copy.
+fn _git_delta_window(list<int> add, int end, fn(int) -> int read) -> int {
+    let mut value = 0;
+    for i in (end-16)..end {
+        value=(((value<<8)&0xffffffff)|read(i)) ^ add[value>>23];
+    }
+    value
+}
+
+// The first window ends at offset 16. Offsets fit in the four bytes
+// available in a copy instruction. Walk backwards so the first match
+// in a chain has the lowest source offset, including repeated blocks.
+fn _git_delta_index(int size, list<int> add, fn(int) -> int read) -> _GitDeltaIndex {
+    let blocks = if size==0 { 0 } else if size>=0xffffffff { 0xfffffffe/16 } else { (size-1)/16 };
+    let mut width = 16;
+    while width<blocks/4 { width=width*2; }
+    let mut heads = [for i in 0..width { 0 }];
+    let mut entries = list<(int,int)>();
+    let mut previous = ~0;
+    for i in 0..blocks {
+        let at = (blocks-i)*16;
+        let value = _git_delta_window(add,at+1,read);
+        let encoded = (value<<32)|at;
+        if value==previous {
+            let last = list_len(entries)-1;
+            let next = entries[last].1;
+            entries[last]=(encoded,next);
+        } else {
+            let bucket = value&(width-1);
+            let prior = heads[bucket];
+            push(entries,(encoded,prior&0xffffffff));
+            heads[bucket]=(((prior>>32)+1)<<32)|list_len(entries);
+            previous=value;
+        }
+    }
+
+    // Match the pinned client's sampling of long collision chains. The
+    // first crowded tier keeps its earliest entry, then the stride grows
+    // once per 128 entries. Lookups remain bounded for repetitive input.
+    for bucket in 0..width {
+        let count = heads[bucket]>>32;
+        if count<64 { continue; }
+        let stride = count/128;
+        if stride==1 { continue; }
+        let mut link = heads[bucket]&0xffffffff;
+        while link!=0 {
+            let item = entries[link-1].0;
+            let mut next = if stride==0 { 0 } else { link };
+            for j in 0..stride {
+                if next==0 { break; }
+                next=entries[next-1].1;
+            }
+            entries[link-1]=(item,next);
+            link=next;
+        }
+    }
+    _GitDeltaIndex(size,heads,entries)
+}
+
+// Stop at a match of at least 4 KiB, or when all later candidates
+// would be shorter than a run retained from the previous copy.
+fn _git_delta_match(_GitDeltaIndex index, int fingerprint, int cursor, int size,
+                    mut int start, mut int best, fn(int) -> int source, fn(int) -> int target)
+    -> (int,int) {
+    let bucket = fingerprint&(list_len(index.heads)-1);
+    let mut link = index.heads[bucket]&0xffffffff;
+    while link!=0 {
+        let (item,next) = index.entries[link-1];
+        link=next;
+        if (item>>32)!=fingerprint { continue; }
+        let at = item&0xffffffff;
+        let limit = if index.size-at<size-cursor { index.size-at } else { size-cursor };
+        if limit<=best { break; }
+        let mut length = 0;
+        while length<limit && source(at+length)==target(cursor+length) { length+=1; }
+        if length>best {
+            best=length;
+            start=at;
+            if best>=4096 { break; }
+        }
+    }
+    (start,best)
+}
+
+// Literal commands carry a length followed by up to 127 bytes. A copy
+// command carries a presence bit for each nonzero byte of its offset
+// and length. Pack v2 uses a zero length to denote exactly 64 KiB.
+fn _git_delta_command(int start, int size) -> (int,int) {
+    let data = start|((size&65535)<<32);
+    let mut op = 128;
+    for i in 0..6 {
+        if ((data>>(8*i))&255)!=0 { op=op|(1<<i); }
+    }
+    (op,data)
+}
+
+eq enum _GitDeltaStatus { Done, Limit, TooLarge, Allocation }
+
+// A zero count emits a single command byte. A positive count borrows
+// a literal range from the target. Delay the literal until a match can
+// no longer extend backwards into it.
+fn _git_delta_encode(_GitDeltaIndex index, _GitDeltaTables tables, int size, int limit,
+                     fn(int) -> int source, fn(int) -> int target,
+                     mut fn(int,int) -> bool emit) -> _GitDeltaStatus {
+    if size==0 { return _GitDeltaStatus::Done; }
+    if index.size>0xffffffff || size>0xffffffff || limit>0xffffffff-35 {
+        return _GitDeltaStatus::TooLarge;
+    }
+    let mut used = 0;
+    for length in [index.size,size] {
+        let mut value = length;
+        while value>=128 {
+            if !emit(128|(value&127),0) { return _GitDeltaStatus::Allocation; }
+            value=value>>7;
+            used+=1;
+        }
+        if !emit(value,0) { return _GitDeltaStatus::Allocation; }
+        used+=1;
+    }
+
+    let mut pos = if size<16 { size } else { 16 };
+    let mut pending = pos;
+    let mut value = if pos==16 { _git_delta_window(tables.add,pos,target) } else { 0 };
+    let mut start = 0;
+    let mut length = 0;
+    while pos<size {
+        if length<4096 {
+            value=value ^ tables.drop[target(pos-16)];
+            value=(((value<<8)&0xffffffff)|target(pos)) ^ tables.add[value>>23];
+            let (offset,count) = _git_delta_match(index,value,pos,size,start,length,source,target);
+            start=offset;
+            length=count;
+        }
+        if length<4 {
+            length=0;
+            pos+=1;
+            pending+=1;
+            if pending==127 {
+                if !emit(127,0) || !emit(pos-127,127) { return _GitDeltaStatus::Allocation; }
+                used+=128;
+                pending=0;
+            }
+        } else {
+            while pending>0 && start>0 && source(start-1)==target(pos-1) {
+                start-=1;
+                pos-=1;
+                pending-=1;
+                length+=1;
+            }
+            if pending>0 {
+                if !emit(pending,0) || !emit(pos-pending,pending) { return _GitDeltaStatus::Allocation; }
+                used+=pending+1;
+                pending=0;
+            }
+            let count = if length>65536 { 65536 } else { length };
+            let (op,data) = _git_delta_command(start,count);
+            if !emit(op,0) { return _GitDeltaStatus::Allocation; }
+            used+=1;
+            for i in 0..6 {
+                if (op&(1<<i))!=0 {
+                    if !emit((data>>(8*i))&255,0) { return _GitDeltaStatus::Allocation; }
+                    used+=1;
+                }
+            }
+            pos+=count;
+            start+=count;
+            length-=count;
+            if length<4096 { value=_git_delta_window(tables.add,pos,target); }
+        }
+        if limit>0 && used+pending+(if pending>0 { 1 } else { 0 })>limit {
+            return _GitDeltaStatus::Limit;
+        }
+    }
+    if pending>0 {
+        if limit>0 && used+pending+1>limit { return _GitDeltaStatus::Limit; }
+        if !emit(pending,0) || !emit(pos-pending,pending) { return _GitDeltaStatus::Allocation; }
+    }
+    _GitDeltaStatus::Done
+}
+
+// The two source lengths precede the first instruction without padding.
+fn _git_delta_header(int size, int limit, fn(int) -> int read) -> option<(int,int,int)> {
+    let (base,next) = _git_delta_number(0,size,limit,read)?;
+    let (length,start) = _git_delta_number(next,size,limit,read)?;
+    some((base,length,start))
+}
+
+// Consume the entire patch and fill exactly the advertised result.
+// The callback only sees ranges inside the source and destination.
+fn _git_delta_replay(int base, int size, mut int pos, int end, fn(int) -> int read,
+                     mut fn(bool,int,int,int) -> unit write) -> bool {
+    let mut used = 0;
+    while pos<end {
+        let some((copy,start,count,next)) = _git_delta_run(base,pos,end,size-used,read) else { return false; };
+        write(copy,start,used,count);
+        used+=count;
+        pos=next;
+    }
+    pos==end && used==size
+}

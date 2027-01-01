@@ -61,6 +61,48 @@ extern "C" {
     fn git_str_dispose(out: *mut StringBuf);
 }
 
+extern "C" {
+    fn rustv_git_delta_index_init(out: *mut *mut c_void, base: *const u8, size: usize) -> c_int;
+    fn rustv_git_delta_index_size(index: *const c_void) -> usize;
+    fn rustv_git_delta_index_free(index: *mut c_void);
+    fn rustv_git_delta_create_from_index(out: *mut *mut u8, len: *mut usize, index: *const c_void,
+                                          target: *const u8, size: usize, limit: usize) -> c_int;
+    fn rustv_git_delta_read_header(from: *mut usize, to: *mut usize, patch: *const u8, size: usize) -> c_int;
+    fn rustv_git_delta_apply(out: *mut *mut u8, len: *mut usize, base: *const u8, size: usize,
+                             patch: *const u8, width: usize) -> c_int;
+}
+
+unsafe fn check_delta() {
+    let base: Vec<u8> = (0..155_000).map(|i| (i * 17 % 251) as u8).collect();
+    let mut target = base.clone();
+    target[70_000..70_400].fill(252);
+    target.extend_from_slice(b"tail");
+    let mut index = std::ptr::null_mut();
+    assert_eq!(rustv_git_delta_index_init(&mut index,base.as_ptr(),0),0);
+    assert!(index.is_null());
+    assert_eq!(rustv_git_delta_index_init(&mut index,base.as_ptr(),base.len()),0);
+    assert!(rustv_git_delta_index_size(index)>0);
+    let (mut patch,mut width) = (std::ptr::null_mut(),0);
+    assert_eq!(rustv_git_delta_create_from_index(&mut patch,&mut width,index,target.as_ptr(),target.len(),6),-6);
+    assert!(patch.is_null() && width==0);
+    assert_eq!(rustv_git_delta_create_from_index(&mut patch,&mut width,index,target.as_ptr(),target.len(),0),0);
+    rustv_git_delta_index_free(index);
+    assert!(width<512);
+    let (mut from,mut to) = (0,0);
+    assert_eq!(rustv_git_delta_read_header(&mut from,&mut to,patch,width),0);
+    assert_eq!((from,to),(base.len(),target.len()));
+    let (mut out,mut n) = (std::ptr::null_mut(),0);
+    for (len,cut) in [(from-1,width),(from,width-1),(from,0)] {
+        assert_eq!(rustv_git_delta_apply(&mut out,&mut n,base.as_ptr(),len,patch,cut),-1);
+        assert!(out.is_null() && n==0);
+    }
+    assert_eq!(rustv_git_delta_apply(&mut out,&mut n,base.as_ptr(),from,patch,width),0);
+    assert_eq!(std::slice::from_raw_parts(out,n),target);
+    assert_eq!(*out.add(n),0);
+    git_str_dispose(&mut StringBuf { data: out, capacity: n+1, size: n });
+    git_str_dispose(&mut StringBuf { data: patch, capacity: width, size: width });
+}
+
 unsafe fn check_zstream() {
     let data: Vec<u8> = (0..98357).map(|i| ((i*7)^(i/3)) as u8).collect();
     let mut packed: StringBuf = std::mem::zeroed();
@@ -282,6 +324,7 @@ fn main() {
         check_sort();
         check_queues();
         check_zstream();
+        check_delta();
         let code = git_clone(&mut repo, args[0].as_ptr(), args[1].as_ptr(), std::ptr::null());
         if code < 0 {
             let error = git_error_last();
@@ -378,4 +421,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

@@ -260,48 +260,17 @@ fn _packed_identity(int kind, bytes data, bytes id, fn(bytes,bytes) -> text dige
     digest(prefix,data)==encoding.hex(id)
 }
 
-// Delta sizes are little-endian groups of seven bits. Reject a value
-// above the remaining budget before slicing either input.
-fn _delta_size(bytes data, mut int at, int limit) -> option<(int,int)> {
-    let mut length = 0;
-    let mut shift = 0;
-    while at<buf.len(data) && shift<=63 {
-        let c = byte_at(data,at);
-        at+=1;
-        if shift==63 && c!=1 { return none(); }
-        length=length | ((c&127)<<shift);
-        if length>limit { return none(); }
-        if c<128 { return some((length,at)); }
-        shift+=7;
-    }
-    none()
+// The file and archive readers share the checked integer and instruction
+// decoders. File reads expose a slice only after validating both ranges.
+fn _delta_size(bytes data, int at, int limit) -> option<(int,int)> {
+    _git_delta_number(at,buf.len(data),limit,|i| byte_at(data,i))
 }
 
-// A high bit denotes a copy from the base. The low seven bits select
-// the four offset and three size octets. A zero size copies 64 KiB.
-fn _delta_part(bytes source, bytes patch, mut int at, int left) -> option<(bytes,int)> {
-    let end = buf.len(patch);
-    if at>=end { return none(); }
-    let op = byte_at(patch,at);
-    at+=1;
-    if op==0 { return none(); }
-    if op<128 {
-        if op>end-at || op>left { return none(); }
-        return some((patch[at..at+op],at+op));
-    }
-    let mut start = 0;
-    let mut count = 0;
-    for i in 0..7 {
-        if (op&(1<<i))==0 { continue; }
-        if at==end { return none(); }
-        let c = byte_at(patch,at);
-        at+=1;
-        if i<4 { start=start | (c<<(8*i)); }
-        else { count=count | (c<<(8*(i-4))); }
-    }
-    if count==0 { count=65536; }
-    if start>buf.len(source) || count>buf.len(source)-start || count>left { return none(); }
-    some((source[start..start+count],at))
+// A literal borrows the patch and a copy borrows the base object.
+fn _delta_part(bytes source, bytes patch, int at, int left) -> option<(bytes,int)> {
+    let (base,start,count,next) = _git_delta_run(buf.len(source),at,buf.len(patch),left,|i| byte_at(patch,i))?;
+    let input = if base { source } else { patch };
+    some((input[start..start+count],next))
 }
 
 // A patch must describe exactly one object and consume every opcode.

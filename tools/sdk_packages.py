@@ -41,7 +41,7 @@ def lantern_sources(root=ROOT):
 GIT_TREE = (
     "git_tree", "git_worktrees", "git_transport", "git_route", "git_smart", "git_update", "git_publish", "git_clone", "git_pack_write", "git_receive", "git_fetch", "git_backup", "git_push", "git_install", "git_status", "git_changes", "git_similarity", "git_submodules", "git_attributes", "git_ancestry", "git_commit",
     "git_varint", "git_index", "git_ignore", "git_tag", "git_wildmatch", "git_config", "git_locations", "git_reference", "git_revision", "git_messages",
-    "civil_calendar", "git_dates", "git_storage", "git_pack",
+    "civil_calendar", "git_dates", "git_storage", "git_delta", "git_pack",
 )
 GIT_HISTORY = ("git_records", "git_history")
 FILE_TIME_SOURCES = [core_source(name) for name in ("civil_calendar", "utc", "entry_times")]

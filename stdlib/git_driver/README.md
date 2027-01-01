@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+The [pack decoder](../../core/git/git_delta.rv) validates both lengths
+and the ranges of literal and copy commands before reading the base.
+The [delta writer](../../core/git/git_delta_write.rv) reuses the same
+16-byte window index across targets. Only the packer holds a reference
+to the base. Returned buffers use the client's allocator.
+
 The [priority queue](../../core/git/git_queue.rv) orders commit walks and
 keeps the highest ranked entries of a bounded queue. Git supplies its
 comparison function and owns the backing vector. The adapter borrows

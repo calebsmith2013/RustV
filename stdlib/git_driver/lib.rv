@@ -13,8 +13,8 @@ mod stream {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/git_stream.rs"));
 }
 
-// The private header stores only the pointers and counters needed by
-// the client. Every read and write goes through the shared RustV codec.
+// The client retains each base object while creating pack deltas and
+// owns the byte buffers returned by both codecs.
 #[cfg(not(rustv_system_git))]
 mod buffers {
     use super::{paths::primitives, stream};
@@ -44,6 +44,157 @@ mod buffers {
         fn git_error_set_str(c_int class, *const c_char message) -> c_int;
         // Report allocation failures without another allocation.
         fn git_error_set_oom();
+    }
+
+    unsafe extern "C" {
+        // The indexer exposes a user-configurable limit on decoded objects.
+        static mut git_indexer__max_object_size: usize;
+        // Release storage using the same allocator that grew the buffer.
+        fn git_str_dispose(*mut Output out);
+        // Read uncompressed header bytes from the current mapped window.
+        fn git_packfile_stream_read(*mut std::ffi::c_void stream, *mut u8 bytes, usize size) -> isize;
+    }
+
+    // The calling packer keeps the base alive until it frees this index.
+    pub struct Delta {
+        *const u8 base,
+        primitives::rv__GitDeltaIndex index,
+    }
+
+    // Derive the rolling window tables only once for all pack workers.
+    fn tables() -> primitives::rv__GitDeltaTables {
+        static CACHE: std::sync::OnceLock<primitives::rv__GitDeltaTables> = std::sync::OnceLock::new();
+        CACHE.get_or_init(primitives::rv__git_delta_tables).clone()
+    }
+
+    // GIT_ERROR_INVALID is 3 in the pinned headers.
+    fn invalid(&'static [u8] message) -> c_int {
+        unsafe { git_error_set_str(3,message.as_ptr().cast()); }
+        -1
+    }
+
+    // Build a reusable index without copying the input.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_delta_index_init(*mut *mut Delta out, *const u8 base, usize size) -> c_int {
+        unsafe { *out=ptr::null_mut(); }
+        if base.is_null() || size==0 { return 0; }
+        if size>u32::MAX as usize || size>isize::MAX as usize {
+            return invalid(b"buffer sizes too large for delta processing\0");
+        }
+        let index=primitives::rv__git_delta_index(size as u64,tables().p_add,
+            |i| unsafe { *base.add(i as usize) as u64 });
+        unsafe { *out=Box::into_raw(Box::new(Delta { base, index })); }
+        0
+    }
+
+    // Count the private tables against the packer's sliding memory budget.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_delta_index_size(*const Delta raw) -> usize {
+        let some(item) = (unsafe { raw.as_ref() }) else { return 0; };
+        std::mem::size_of::<Delta>() + std::mem::size_of_val(item.index.p_heads.as_slice())
+            + std::mem::size_of_val(item.index.p_entries.as_slice())
+    }
+
+    // Drop the tables. The source object belongs to the caller.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_delta_index_free(*mut Delta raw) {
+        if !raw.is_null() { drop(unsafe { Box::from_raw(raw) }); }
+    }
+
+    // The result must be releasable by git__free, including when the
+    // client has installed its own allocator.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_delta_create_from_index(*mut *mut u8 out, *mut usize len,
+        *const Delta raw, *const u8 target, usize size, usize limit) -> c_int {
+        use primitives::rv__GitDeltaStatus as Status;
+        unsafe { *out=ptr::null_mut(); *len=0; }
+        if target.is_null() || size==0 { return 0; }
+        let some(item) = (unsafe { raw.as_ref() }) else { return -1; };
+        let mut data: Output = unsafe { std::mem::zeroed() };
+        let status = primitives::rv__git_delta_encode(item.index.clone(),tables(),size as u64,limit as u64,
+            |i| unsafe { *item.base.add(i as usize) as u64 },
+            |i| unsafe { *target.add(i as usize) as u64 },
+            |value,count| {
+                let n = (count as usize).max(1);
+                if n>data.capacity-data.size && unsafe { git_str_grow_by(&mut data,n) }!=0 { return false; }
+                unsafe {
+                    let dest=data.data.add(data.size);
+                    if count==0 { dest.write(value as u8); }
+                    else { ptr::copy_nonoverlapping(target.add(value as usize),dest,n); }
+                }
+                data.size+=n;
+                true
+            });
+        if status==Status::v_Done {
+            unsafe { *out=data.data; *len=data.size; }
+            return 0;
+        }
+        unsafe { git_str_dispose(&mut data); }
+        match status {
+            Status::v_Limit => {
+                unsafe { git_error_set_str(1,b"delta would be larger than maximum size\0".as_ptr().cast()); }
+                -6
+            }
+            Status::v_TooLarge => invalid(b"buffer sizes too large for delta processing\0"),
+            _ => -1,
+        }
+    }
+
+    // Read both sizes before publishing either to the caller.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_delta_read_header(*mut usize base, *mut usize length,
+        *const u8 patch, usize size) -> c_int {
+        let some((from,to,_)) = primitives::rv__git_delta_header(size as u64,usize::MAX as u64,
+            |i| unsafe { *patch.add(i as usize) as u64 }) else {
+            return invalid(b"truncated or overflowing delta header\0");
+        };
+        unsafe { *base=from as usize; *length=to as usize; }
+        0
+    }
+
+    // GIT_EBUFS means the window advanced without producing any bytes.
+    // A different negative result is a read error and cannot be a length.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_delta_read_header_fromstream(*mut usize base, *mut usize length,
+        *mut std::ffi::c_void stream) -> c_int {
+        let mut data=[0u8;16];
+        let mut used=0;
+        while used<data.len() {
+            let got=unsafe { git_packfile_stream_read(stream,data.as_mut_ptr().add(used),data.len()-used) };
+            if got==0 { break; }
+            if got== -6 { continue; }
+            if got<0 || got as usize>data.len()-used { return -1; }
+            used+=got as usize;
+        }
+        unsafe { rustv_git_delta_read_header(base,length,data.as_ptr(),used) }
+    }
+
+    // Write into a private allocation until every instruction is valid.
+    // The Git client expects an extra NUL outside the reported length.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_delta_apply(*mut *mut u8 out, *mut usize len, *const u8 base,
+        usize size, *const u8 patch, usize width) -> c_int {
+        unsafe { *out=ptr::null_mut(); *len=0; }
+        let read=|i: u64| unsafe { *patch.add(i as usize) as u64 };
+        let mismatch=b"failed to apply delta: base size does not match given data\0";
+        let some((from,to,start)) = primitives::rv__git_delta_header(width as u64,usize::MAX as u64,read)
+            else { return invalid(mismatch); };
+        if from!=size as u64 { return invalid(mismatch); }
+        if to>unsafe { git_indexer__max_object_size } as u64 || to>=isize::MAX as u64 {
+            return invalid(b"failed to apply delta: overly large object\0");
+        }
+        let mut data: Output = unsafe { std::mem::zeroed() };
+        if unsafe { git_str_grow_by(&mut data,to as usize+1) }!=0 { return -1; }
+        let valid=primitives::rv__git_delta_replay(from,to,start,width as u64,read,|source,at,pos,n| unsafe {
+            let bytes=if source { base } else { patch };
+            ptr::copy_nonoverlapping(bytes.add(at as usize),data.data.add(pos as usize),n as usize);
+        });
+        if !valid {
+            unsafe { git_str_dispose(&mut data); }
+            return invalid(b"failed to apply delta\0");
+        }
+        unsafe { data.data.add(to as usize).write(0); *out=data.data; *len=to as usize; }
+        0
     }
 
     // GIT_ERROR_ZLIB is 5 in the pinned headers.
