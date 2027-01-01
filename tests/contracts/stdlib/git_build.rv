@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -69,6 +69,7 @@ fn test_git_build_options() -> result<unit> {
                      "git_zstream_get_output_chunk=rustv_git_zstream_get_output_chunk",
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
+                     "git_crlf_filter_new=rustv_git_crlf_filter_new",
                      "git_ident_filter_new=rustv_git_ident_filter_new",
                      "git_message_prettify=rustv_git_message_prettify",
                      "git_vector_init=rustv_git_vector_init","git_vector_insert=rustv_git_vector_insert",
@@ -499,6 +500,83 @@ fn test_git_build_identity() -> result<unit> {
         test.equal(output[size-5],36);
         test.equal(output[size-1],36);
         test.equal(output[size],0);
+        ok(())
+    })
+}
+
+fn test_git_build_ending_policy() -> result<unit> {
+    let input = _GitEnding(true,false,true);
+    let check = _GitEnding(false,true,true);
+    test.equal(_git_filter_ending(false,false,|key| none(),|i| (0,"")),some(_GitEnding(false,true,false)));
+    test.equal(_git_filter_ending(true,true,|key| if key==1 { none() } else { some(1) },
+                                  |i| (0,"")),some(check));
+    test.equal(_git_filter_ending(false,false,|k| some(0),|i| (0,"")),none::<_GitEnding>());
+    test.equal(_git_filter_ending(false,false,|k| some(1),|i| (2,"")),none::<_GitEnding>());
+    test.equal(_git_filter_ending(true,false,|k| some(1),|i| if i==1 { (3,"lf") } else { (3,"auto") }),
+               some(input));
+    test.equal(_git_filter_ending(false,true,|k| some(1),|i| if i==1 { (3,"crlf") } else { (3,"input") }),
+               some(_GitEnding(false,true,false)));
+    trials(|n| {
+        let windows = n%2==0;
+        let auto = (n/2)%3;
+        let ending = (n/6)%3;
+        let allow = n%5==0;
+        let mode = _git_filter_ending(windows,allow,
+            |k| if k==0 { some(auto) } else if k==1 { some(ending) } else { some(1) },
+            |i| if i==2 { (1,"") } else if i==0 { (2,"") } else { (0,"") });
+        let crlf = if auto==0 { ending==1 || (ending==0 && windows) } else { auto==1 };
+        test.equal(mode,some(_GitEnding(false,crlf,!allow)));
+        test.equal(_git_content((3,"literal")),_GitContent::Default);
+        test.equal(_git_content((1,"auto")),_GitContent::Text);
+        ok(())
+    })
+}
+
+fn test_git_build_newlines() -> result<unit> {
+    let strict = _GitEnding(false,true,true);
+    let input = _GitEnding(false,false,true);
+    let auto = _GitEnding(true,true,false);
+    let data = [65,13,10,66,10,13,67,26];
+    let read = |i| data[i];
+    test.equal(_git_ending_size(strict,true,8,8,read,|| false),err("line expansion exceeds limit"));
+    test.equal(_git_ending_size(strict,true,8,9,read,|| false),ok(9));
+    test.equal(_git_ending_size(strict,false,8,8,read,|| false),err("LF would be replaced by CRLF"));
+    test.equal(_git_ending_size(input,false,8,8,read,|| false),err("CRLF would be replaced by LF"));
+    test.equal(_git_ending_size(auto,true,8,9,read,|| false),ok(0));
+    test.equal(_git_ending_size(auto,false,3,3,read,|| true),ok(0));
+    test.equal(_git_ending_size(auto,false,3,3,read,|| false),ok(2));
+    test.equal(_git_newlines(8,read).binary,true);
+    test.equal(_git_newlines(2,|i| if i==0 { 10 } else { 26 }).binary,false);
+    test.equal(_git_newlines(2,|i| 0).binary,true);
+    test.equal(_git_newlines(128,|i| if i==0 { 1 } else { 120 }).binary,true);
+    test.equal(_git_newlines(129,|i| if i==0 { 1 } else { 120 }).binary,false);
+    trials(|n| {
+        let size = n%257;
+        let mut previous = 0;
+        let mut source = list<int>();
+        let mut expanded = list<int>();
+        let mut cleaned = list<int>();
+        for i in 0..size {
+            let c = [13,10,10,65,13,13,10,13,88,10][(n%10+i)%10];
+            push(source,c);
+            if c==10 && previous!=13 { push(expanded,13); }
+            push(expanded,c);
+            if previous==13 && c!=10 { push(cleaned,13); }
+            if c!=13 { push(cleaned,c); }
+            previous=c;
+        }
+        if previous==13 { push(cleaned,13); }
+        for (checkout,want) in [(true,expanded),(false,cleaned)] {
+            let mode = _GitEnding(false,true,false);
+            let length = _git_ending_size(mode,checkout,size,size*2,|i| source[i],|| false)?;
+            test.equal(length,if size==list_len(want) { 0 } else { list_len(want) });
+            let mut actual = list<int>();
+            _git_ending_copy(checkout,size,|i| source[i],|i,c| {
+                test.equal(i,list_len(actual));
+                push(actual,c);
+            });
+            test.equal(actual,want);
+        }
         ok(())
     })
 }

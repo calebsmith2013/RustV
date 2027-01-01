@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`_git_filter_ending` reads the pinned client's configuration keys in
+autocrlf, safecrlf, eol order. `git_install.rv` and the buffered filter
+share `_git_ending_size` and `_git_ending_copy`. Automatic clean preserves
+indexed CRs. Check irreversibility even when the input would stay
+unchanged. `tests/library/git_http.py` applies the registered filter to a
+fresh clone and `stdlib.git_build` checks attributes and mixed endings.
+
 `core/git/git_filters.rv` shares the $Id$ scanner between
 `_ident_span` in `git_changes.rv` and the client's buffered stream in
 `stdlib/git_driver/filters.rv`. A binary marker at the end still cancels

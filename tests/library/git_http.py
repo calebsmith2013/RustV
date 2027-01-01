@@ -237,6 +237,42 @@ extern "C" {
     fn git_filter_list_free(list: *mut c_void);
 }
 
+extern "C" {
+    fn git_repository_config(out: *mut *mut c_void, repo: *mut git_repository) -> c_int;
+    fn git_config_set_bool(config: *mut c_void, key: *const c_char, value: c_int) -> c_int;
+    fn git_config_free(config: *mut c_void);
+    fn git_repository__configmap_lookup_cache_clear(repo: *mut git_repository);
+}
+
+unsafe fn check_newlines(repo: *mut git_repository) {
+    let mut config=null_mut();
+    assert_eq!(git_repository_config(&mut config,repo),0);
+    assert_eq!(git_config_set_bool(config,b"core.autocrlf\0".as_ptr().cast(),1),0);
+    assert_eq!(git_config_set_bool(config,b"core.safecrlf\0".as_ptr().cast(),0),0);
+    git_config_free(config);
+    git_repository__configmap_lookup_cache_clear(repo);
+    let filter=git_filter_lookup(b"crlf\0".as_ptr().cast());
+    assert!(!filter.is_null());
+    for mode in [1,0] {
+        let mut list=null_mut();
+        assert_eq!(git_filter_list_new(&mut list,repo,mode,0),0);
+        assert_eq!(git_filter_list_push(list,filter,null_mut()),0);
+        let mut out: StringBuf=std::mem::zeroed();
+        for (lf,crlf) in [
+            (b"one\ntwo\n" as &[u8],b"one\r\ntwo\r\n" as &[u8]),
+            (b"\n\x1a",b"\r\n\x1a"),
+            (b"a\n\0b",b"a\n\0b"),
+            (b"a\rb\n",b"a\rb\n"),
+        ] {
+            let (before,expected)=if mode==1 { (crlf,lf) } else { (lf,crlf) };
+            assert_eq!(git_filter_list_apply_to_buffer(&mut out,list,before.as_ptr(),before.len()),0);
+            assert_eq!(std::slice::from_raw_parts(out.data,out.size),expected);
+        }
+        git_buf_dispose(&mut out);
+        git_filter_list_free(list);
+    }
+}
+
 unsafe fn check_ident(repo: *mut git_repository) {
     let filter=git_filter_lookup(b"ident\0".as_ptr().cast());
     assert!(!filter.is_null());
@@ -510,6 +546,7 @@ fn main() {
             std::process::exit(1);
         }
         check_ident(repo);
+        check_newlines(repo);
         git_repository_free(repo);
     }
 }
@@ -598,4 +635,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

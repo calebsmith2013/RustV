@@ -24,6 +24,7 @@ def assertions(source):
         if line.startswith("assert!("):
             body = line.removeprefix("assert!(").removesuffix(");")
             body = re.sub(r"\bFilter\b", "git_filter", body)
+            body = re.sub(r"\bIndexEntry\b", "git_index_entry", body)
             body = body.replace("DiffFile", "git_diff_file").replace("DiffDelta", "git_diff_delta")
             body = re.sub(r"size_of::<(\w+)>\(\)", r"sizeof(\1)", body)
             body = re.sub(r"align_of::<(\w+)>\(\)", r"_Alignof(\1)", body)

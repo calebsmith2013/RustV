@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Newline conversion](../../core/git/git_filters.rv) respects text
+attributes, automatic binary detection and existing index content.
+The buffered filter and direct checkout count the extra bytes before
+writing CRLF. Clean removes only the CR in a CRLF pair.
+
 [Identity expansion](../../core/git/git_filters.rv) scans the
 first $Id$ marker and checks the entire file for binary data. A working
 tree read may split the marker or byte order mark at any byte. The
