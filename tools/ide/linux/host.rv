@@ -1,6 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 pub use crate::widgets::*;
+pub use crate::dates::rv_local_hour;
 pub use crate::follow::{rv_unread_output,rv_follow_rows};
 pub use crate::menus::rv_context_menu;
 pub use crate::editor::*;

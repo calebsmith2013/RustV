@@ -6,11 +6,25 @@ use crate::gtk::*;
 
 #[link(name="libglib-2.0.so.0", kind="dylib", modifiers="+verbatim")]
 unsafe extern "C" {
+    fn g_date_time_new_now_local() -> Obj;
+    fn g_date_time_get_hour(date: Obj) -> i32;
     fn g_date_time_new_utc(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: f64) -> Obj;
     fn g_date_time_add_days(date: Obj, days: i32) -> Obj;
     fn g_date_time_add_months(date: Obj, months: i32) -> Obj;
     fn g_date_time_get_ymd(date: Obj, year: *mut i32, month: *mut i32, day: *mut i32);
     fn g_date_time_unref(date: Obj);
+}
+
+// Ask the desktop for a fresh local reading, including its current UTC
+// offset. If the date is unrepresentable, use the overnight palette.
+pub async fn rv_local_hour() -> int {
+    unsafe {
+        let now=g_date_time_new_now_local();
+        if now.is_null() { return 0; }
+        let hour=g_date_time_get_hour(now);
+        g_date_time_unref(now);
+        hour as int
+    }
 }
 
 fn shift(u32 year, u32 month, u32 day, i32 step, bool months) -> Option<(u32,u32,u32)> {

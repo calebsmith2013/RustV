@@ -67,7 +67,7 @@ fn startup_view(mut Studio s, option<path> root) -> Studio {
             err(why) { status("Could not load Studio settings. "+why,true); }
         }
     }
-    if let err(why)=display_theme(workspace_theme(s.view.saved)) { status(why,true); }
+    if let err(why)=display_saved_theme(s.view.saved) { status(why,true); }
     class("app","dense",compact_workspace(s.view.saved));
     s.editor=editor_settings(s.editor,s.view.saved);
     render_recent(s.view.saved);

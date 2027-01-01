@@ -726,6 +726,7 @@ fn studio_main() -> result<unit> {
     s = load_studio(s,console)?;
     s=palette_checks(s)?;
     s=theme_checks(s)?;
+    s=time_shifting_checks(s)?;
     s=settings_checks(s)?;
     s=terminal_checks(s)?;
     s=console_checks(s)?;
@@ -4847,6 +4848,11 @@ fn paired_checks(mut Studio s, path tmp) -> result<Studio> {
     s=pump(s,190)?;
     let (right,_,_)=selection("dual-right");
     if right!="finish 🌕" { return err("Right-hand Unicode match was not selected."); }
+    display_theme("daylight")?;
+    if selection("dual-right").0!=right || value("dual-position")!="2 / 2" {
+        return err("A theme change disturbed the open comparison.");
+    }
+    display_saved_theme(s.view.saved)?;
     s=dispatch(s,"dual-before","")?;
     set_value("dual-query","row 63");
     s=pump(s,190)?;
@@ -5208,7 +5214,7 @@ fn terminal_checks(mut Studio s) -> result<Studio> {
             if terminal_selection(pty_id(current.id))!=content {
                 return err("Switching to a light theme cleared the terminal selection.");
             }
-            display_theme(workspace_theme(s.view.saved))?;
+            display_saved_theme(s.view.saved)?;
         }
     }
     s=pump(s,100)?;
@@ -5700,37 +5706,37 @@ fn theme_checks(mut Studio s) -> result<Studio> {
     set_value("palette-query","color theme");
     s=pump(dispatch(s,"palette-query","")?,100)?;
     let panel=unbox(option_ok_or(s.settings,"Missing theme command.")?);
-    if panel.spot!="theme" || active_theme()!="graphite" || !visible("settings-theme:graphite") || visible("settings-review") {
-        return err("The color theme command should open Workspace on Graphite.");
+    if panel.spot!="theme" || active_theme()!="midnight" || !visible("settings-theme:midnight") || visible("settings-review") {
+        return err("The color theme command should open Workspace on Midnight.");
     }
     s=dispatch(s,"settings-theme:unknown","")?;
     if visible("settings-review") || visible("settings-error") { return err("Accepted an unknown theme."); }
     for (name,_) in theme_choices() {
         s=dispatch(s,"settings-theme:"+name,"")?;
-        if active_theme()!=name || visible("settings-error") || workspace_theme(s.view.saved)!="graphite" ||
+        if active_theme()!=name || visible("settings-error") || workspace_theme(s.view.saved)!="midnight" ||
             fs.entry_exists(fs.join(dir.path,"studio.json"))? || value(file)!=before || !modified(file) ||
             selection(file)!=selected || source_revision(file)!=revision {
             return err("Previewing "+name+" failed, saved early or disturbed the editor.");
         }
     }
     s=dispatch(s,"settings-restore:theme","")?;
-    if active_theme()!="graphite" || visible("settings-review") { return err("Inline theme Undo failed."); }
+    if active_theme()!="midnight" || visible("settings-review") { return err("Inline theme Undo failed."); }
     s=dispatch(s,"settings-theme:grove","")?;
     s=dispatch(s,"settings-review","")?;
-    if value("settings-delta:theme-detail")!="Graphite   →   Grove" { return err("Missing theme in pending changes."); }
+    if value("settings-delta:theme-detail")!="Midnight   →   Grove" { return err("Missing theme in pending changes."); }
     s=dispatch(s,"settings-undo:theme","")?;
-    if active_theme()!="graphite" { return err("Undo in the summary left a theme preview."); }
-    s=dispatch(s,"settings-theme:midnight","")?;
+    if active_theme()!="midnight" { return err("Undo in the summary left a theme preview."); }
+    s=dispatch(s,"settings-theme:graphite","")?;
     s=dispatch(s,"settings-close","")?;
     s=dispatch(s,"settings-discard","")?;
-    if active_theme()!="graphite" || reviewing(s) { return err("Discard left a theme preview."); }
+    if active_theme()!="midnight" || reviewing(s) { return err("Discard left a theme preview."); }
     s=dispatch(s,"preferences","")?;
     s=dispatch(s,"settings-theme:paper","")?;
     let blocked=fs.join(dir.path,"regular-file");
     fs.replace_text(blocked,"occupied")?;
     s.view.dir=some(blocked);
     s=dispatch(s,"settings-apply","")?;
-    if !reviewing(s) || !visible("settings-error") || workspace_theme(s.view.saved)!="graphite" || active_theme()!="paper" {
+    if !reviewing(s) || !visible("settings-error") || workspace_theme(s.view.saved)!="midnight" || active_theme()!="paper" {
         return err("A failed save should leave the draft open for retry.");
     }
     s.view.dir=some(dir.path);
@@ -5747,9 +5753,9 @@ fn theme_checks(mut Studio s) -> result<Studio> {
     if active_theme()!="paper" { return err("Revert did not restore the saved theme."); }
     s=dispatch(s,"settings-defaults","")?;
     s=dispatch(s,"settings-apply","")?;
-    if active_theme()!="graphite" || workspace_theme(read_preferences(dir.path)?)!="graphite" ||
+    if active_theme()!="midnight" || workspace_theme(read_preferences(dir.path)?)!="midnight" ||
         source_revision(file)!=revision || selection(file)!=selected {
-        return err("Resetting the theme lost the active editor or the original palette.");
+        return err("Resetting the theme lost the active editor or the default palette.");
     }
     let _=tab_history(file,"undo");
     if value(file)!=original { return err("Changing the theme lost the editor's undo history."); }
@@ -5757,6 +5763,91 @@ fn theme_checks(mut Studio s) -> result<Studio> {
     s.view=previous;
     render_recent(s.view.saved);
     print("ok  live themes, editor state, Undo, Discard, Apply, startup and workspace defaults");
+    pump(s,90)
+}
+
+fn time_shifting_checks(mut Studio s) -> result<Studio> {
+    let dir=fs.temporary()?;
+    let previous=s.view;
+    s.view.dir=some(dir.path);
+    s=dispatch(s,"preferences","")?;
+    s=dispatch(s,"settings-theme:graphite","")?;
+    s=dispatch(s,"settings-apply","")?;
+    let file=fs.join(dir.path,"studio.json");
+    let original=fs.read_text_bounded(file,65536)?;
+    s=dispatch(s,"commands","")?;
+    set_value("palette-query","TimeShifting");
+    s=pump(dispatch(s,"palette-query","")?,100)?;
+    let panel=unbox(option_ok_or(s.settings,"Missing TimeShifting command.")?);
+    let toggle="settings-value:timeshifting";
+    if panel.spot!="timeshifting" || !visible(toggle) || time_shifting(s.view.saved,s.settings) || active_theme()!="graphite" {
+        return err("TimeShifting should be off with a manual theme.");
+    }
+    set_value(toggle,"1");
+    s=pump(s,110)?;
+    s=dispatch(s,"settings-theme:unknown","")?;
+    if !time_shifting(s.view.saved,s.settings) || active_theme()=="graphite" || time_shifting(s.view.saved) ||
+        fs.read_text_bounded(file,65536)?!=original || value("settings-page:workspace#count")!="1" {
+        return err("The TimeShifting preview changed saved settings or missed the switch.");
+    }
+    for hour in [5,6,12,18,22,0,13,7] {
+        shift_theme(hour,is_some(s.settings));
+        let (name,until)=theme_period(hour);
+        if active_theme()!=name || value("theme-hint")!=theme_title(name)+" until "+theme_time(until)+" local time" {
+            return err("A clock change left the Settings preview behind.");
+        }
+    }
+    s=dispatch(s,"settings-review","")?;
+    shift_theme(22,is_some(s.settings));
+    if value("settings-delta:timeshifting-detail")!="Off   →   On" || active_theme()!="midnight" ||
+        value("settings-book")!="settings-view:summary" { return err("A clock change disturbed the pending summary."); }
+    s=dispatch(s,"settings-undo:timeshifting","")?;
+    if time_shifting(s.view.saved,s.settings) || active_theme()!="graphite" { return err("Undo lost the manual theme."); }
+    set_value(toggle,"1");
+    s=pump(s,110)?;
+    s=dispatch(s,"settings-apply","")?;
+    let saved=read_preferences(dir.path)?;
+    if !time_shifting(saved) || workspace_theme(saved)!="graphite" { return err("Lost the fixed theme on Apply."); }
+    let applied=fs.read_text_bounded(file,65536)?;
+    display_theme("graphite")?;
+    let start=local_hour();
+    s=startup_view(s,some(dir.path));
+    if !time_shifting(s.view.saved,s.settings) || !list_contains([theme_period(start).0,theme_period(local_hour()).0],active_theme()) {
+        return err("Startup did not follow local time.");
+    }
+    let editor="doc:"+s.editor.file;
+    let revision=source_revision(editor);
+    for hour in [23,7,20,12] { shift_theme(hour,is_some(s.settings)); }
+    if active_theme()!="paper" || source_revision(editor)!=revision || fs.read_text_bounded(file,65536)?!=applied {
+        return err("Clock changes should only affect the visible palette.");
+    }
+    s=dispatch(s,"preferences","")?;
+    set_value(toggle,"0");
+    s=pump(s,110)?;
+    if time_shifting(s.view.saved,s.settings) || active_theme()!="graphite" { return err("Switching off did not restore Graphite."); }
+    s=dispatch(s,"settings-close","")?;
+    s=dispatch(s,"settings-discard","")?;
+    if !time_shifting(s.view.saved,s.settings) || active_theme()=="graphite" { return err("Discard did not resume the schedule."); }
+    s=dispatch(s,"preferences","")?;
+    s=dispatch(s,"settings-defaults","")?;
+    if time_shifting(s.view.saved,s.settings) || value(toggle)!="0" || active_theme()!="midnight" {
+        return err("Workspace defaults should use a fixed Midnight theme.");
+    }
+    s=dispatch(s,"settings-revert","")?;
+    if !time_shifting(s.view.saved,s.settings) || value(toggle)!="1" || visible("settings-review") {
+        return err("Revert did not restore the saved schedule.");
+    }
+    s=dispatch(s,"settings-theme:grove","")?;
+    if time_shifting(s.view.saved,s.settings) || value(toggle)!="0" || active_theme()!="grove" {
+        return err("A manual choice should stop the schedule immediately.");
+    }
+    s=dispatch(s,"settings-apply","")?;
+    let fixed=read_preferences(dir.path)?;
+    if time_shifting(fixed) || workspace_theme(fixed)!="grove" { return err("Manual mode did not persist."); }
+    s.view=previous;
+    display_saved_theme(previous.saved)?;
+    render_recent(previous.saved);
+    print("ok  TimeShifting, local boundaries, draft isolation, startup and manual override");
     pump(s,90)
 }
 

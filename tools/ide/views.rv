@@ -605,6 +605,11 @@ fn display_theme(text id) -> result<unit> {
     set_theme(id,light_theme(id),theme_css(id))
 }
 
+fn display_saved_theme(Preferences saved) -> result<unit> {
+    if time_shifting(saved) { return display_theme(theme_period(local_hour()).0); }
+    display_theme(workspace_theme(saved))
+}
+
 fn setup(path assets) -> result<unit> {
     fs.replace_text(fs.join(assets,"rustv.lang"),embed_text("rustv.lang"))?;
     fs.replace_text(fs.join(assets,"form.lang"),embed_text("form.lang"))?;

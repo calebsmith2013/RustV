@@ -919,6 +919,13 @@ button.theme-option.selected image.theme-check { opacity: 1; }
 .mini-type_name { margin-left: 7px; margin-right: 24px; }
 .mini-string { margin-left: 7px; margin-right: 6px; }
 .mini-function { margin-right: 31px; }
+.theme-timeline { margin-top: 3px; }
+.theme-period { padding: 4px 6px; background: @field; border-radius: 6px; font-size: 12px; }
+.period-symbol { border: 1px solid @rule; border-radius: 5px; padding: 1px; }
+.period-time { color: @dim; font-feature-settings: "tnum"; }
+.period-name { color: @fg; }
+.theme-period.current { background: @accent_low; box-shadow: inset 0 -2px @accent; }
+.theme-period.current .period-name { color: @accent; font-weight: 600; }
 .settings-check check { margin-right: 6px; }
 .settings-check:focus check { border-color: @warm; }
 button.switch-label { padding: 0; border: none; background: transparent; }

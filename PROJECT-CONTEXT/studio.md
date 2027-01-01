@@ -341,17 +341,29 @@ both the editor and terminal on a desktop keyboard.
   `tests/programs/ide/settings.rv` and the UI in `settings_checks`.
 - `themes.rv` supplies the Workspace samples, named colors for `studio.css`
   and a `studio.xml` scheme per built-in theme. Only `theme_choices` IDs
-  enter asset names. Missing or unknown preferences use Graphite.
+  enter asset names. Missing or unknown preferences use Midnight.
   `settings.rv` previews the draft in this window and restores the saved
   theme on close. Only Apply commits the field. In `linux/widgets.rv`,
   replace the GTK provider and recolor existing source buffers, text
   tags and terminals in place to preserve undo history and shell state.
+  Recolor open comparisons in `linux/paired.rv` as a clock change can
+  occur while a review sheet is open.
   GTK 3 reads `placeholder_text_color` for entry hints. Give trial fields
   their own provider so they stay legible on the form’s fixed white
   background. Keep app content independent. Exercise new text and
   surface pairs in `test_studio_theme_contrast` in `tests/programs/ide/settings.rv`
   (4.5:1 minimum). Run `make check-ide-desktop` for this test, `theme_checks`
   and `terminal_checks`.
+- TimeShifting is opt-in. Keep `Preferences.theme` as the fixed choice
+  and `time_shifting` as a separate switch. A sample click turns it off.
+  `theme_schedule` drives both the Settings strip and `theme_period`.
+  In `main.rv`, throttle reads with monotonic time, then ask GLib for
+  the local hour in `linux/dates.rv` so a suspended window catches up.
+  Pass only the saved preferences and Settings draft to `time_shifting`
+  in `settings_fields.rv` to avoid cloning Studio on every tick. The
+  draft wins until Apply or Discard. Clock ticks never write preferences.
+  Run `make check-ide-desktop` for `test_studio_time_shifting`
+  and `time_shifting_checks`, including overnight and backward jumps.
 - `terminal.rv` manages independent project shells in the bottom panel.
   `linux/terminal.rv` loads VTE 2.91 (GTK 3, 0.70+) only on request.
   Check dynamic function signatures against the GTK 3 VTE headers or

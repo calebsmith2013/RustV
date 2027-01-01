@@ -465,6 +465,7 @@ pub async fn rv_set_theme(text id, bool light, text css) -> result<(),text> {
             else if node.kind=="pty" { crate::terminal::recolor(node.widget); }
             else { crate::editor::recolor(node.widget,&node.kind); }
         }
+        crate::paired::recolor();
         ok(())
     }
 }

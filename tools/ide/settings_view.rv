@@ -63,7 +63,6 @@ fn theme_picker(text parent, Setting field) {
         }
         let id="settings-theme:"+item.0;
         widget(strip,id,"action","","theme-option theme-"+item.0,true);
-        tip(id,"Preview "+item.1+if light_theme(item.0) { "   ·   Light" } else { "   ·   Dark" });
         column(id,id+"#tile",4);
         row(id+"#tile",id+"#sample",0,"theme-sample mini-base");
         column(id+"#sample",id+"#rail",0,"mini-rail mini-active_chip");
@@ -77,6 +76,24 @@ fn theme_picker(text parent, Setting field) {
         glyph(id+"#name",id+"#check","object-select","theme-check");
     }
     if narrow { column(strip,"theme-spacer",0,"",true); }
+}
+
+// Keep the four start times visible before enabling TimeShifting. Each
+// swatch uses its own background and accent, just like the samples above.
+fn theme_timeline(text parent) {
+    let mut strip="theme-schedule";
+    row(parent,strip,6,"equal theme-timeline");
+    for i,(hour,name,symbol) in theme_schedule() {
+        if i==2 && width("window")<852 {
+            strip="theme-evening";
+            row(parent,strip,6,"equal theme-timeline");
+        }
+        let id="theme-period:"+name;
+        row(strip,id,5,"theme-period theme-"+name,true);
+        glyph(id,id+"#icon",symbol,"period-symbol mini-base");
+        label(id,id+"#time",theme_time(hour),"period-time");
+        label(id,id+"#name",theme_title(name),"period-name",true);
+    }
 }
 
 fn setting_row(text parent, Setting field, bool divider) {
@@ -114,6 +131,7 @@ fn setting_row(text parent, Setting field, bool divider) {
     if field.hint!="" {
         setting_note(cell,cell+"#hint",field.hint);
     }
+    if key=="timeshifting" { theme_timeline(cell); }
     if key=="font" {
         column(cell,"settings-sample-wrap",0,"settings-sample");
         code_output("settings-sample-wrap","settings-sample","code");

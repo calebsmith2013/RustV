@@ -44,6 +44,8 @@ fn setting_fields(Preferences p) -> list<Setting> {
     let providers=[("","Last used"),("Codex","Codex"),("Claude","Claude"),("Ollama","Ollama"),("Custom","Custom")];
     [
         setting_menu("workspace","Appearance","theme","Color theme","",theme_choices(),workspace_theme(p)),
+        setting_toggle("workspace","Appearance","timeshifting","TimeShifting",
+            "Switch themes automatically at these local times.",time_shifting(p)),
         setting_toggle("workspace","Appearance","compact","Compact workspace",
             "Reduce the space around tools, tabs and files. Editor text keeps its size.",compact_workspace(p)),
         setting_toggle("workspace","Opening a project","explorer","Show Explorer",
@@ -174,6 +176,13 @@ fn setting_value(Settings panel, text key) -> text {
     ""
 }
 
+// A draft owns the preview even on another settings page. Passing
+// just the settings keeps the clock check independent of workspace size.
+fn time_shifting(Preferences saved, option<box<Settings>> draft=none()) -> bool {
+    if let some(slot)=draft { return setting_value(unbox(slot),"timeshifting")=="1"; }
+    option_unwrap_or(saved.time_shifting,false)
+}
+
 fn change_setting(mut Settings panel, text key, text selected) -> Settings {
     for i,field in panel.fields {
         if field.key!=key { continue; }
@@ -286,6 +295,7 @@ fn merge_settings(mut Preferences p, Settings panel) -> Preferences {
         let number=if let ok(n)=parse_int(field.current) { n } else { 0 };
         let key=field.key;
         if key=="theme" { p.theme=some(field.current); }
+        if key=="timeshifting" { p.time_shifting=some(on); }
         if key=="font" { p.font=number; }
         if key=="wrap" { p.wrap=on; }
         if key=="remember" { p.remember=on; }

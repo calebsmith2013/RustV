@@ -59,8 +59,10 @@ fn test_settings_context_links() {
 
 fn test_settings_migration_and_validation() -> result<unit> {
     let mut old: Preferences=json.decode("{\"font\":17,\"wrap\":true,\"recent\":[],\"remember\":true,\"members\":false}")?;
-    test.equal(workspace_theme(old),"graphite");
+    test.equal((workspace_theme(old),time_shifting(old)),("midnight",false));
     old.theme=some("../custom.css");
+    test.equal(workspace_theme(old),"midnight");
+    old.theme=some("graphite");
     test.equal(workspace_theme(old),"graphite");
     test.equal(setting_value(settings_draft(old,"editor"),"font"),"17");
     test.expect(!automatic_members(old) && !retain_scope(old) && old.wrap,"legacy defaults");
@@ -95,7 +97,7 @@ fn test_studio_themes() {
         let saved=merge_settings(default_preferences(),panel);
         test.equal(workspace_theme(saved),id);
         test.equal(setting_destination(panel),("settings-row:theme","settings-theme:"+id));
-        test.equal(setting_value(restore_settings(settings_draft(saved,"workspace"),true),"theme"),"graphite");
+        test.equal(setting_value(restore_settings(settings_draft(saved,"workspace"),true),"theme"),"midnight");
         let css=theme_css(id);
         let xml=theme_scheme(id);
         test.expect(text_contains(xml,"id=\"rustv-"+id+"\"") && !text_contains(xml,"{"),title+" source scheme");
@@ -110,6 +112,40 @@ fn test_studio_themes() {
         }
     }
     test.expect(light_theme("daylight") && light_theme("paper") && !light_theme("graphite"),"desktop brightness");
+}
+
+fn test_studio_time_shifting() -> result<unit> {
+    let initial=default_preferences();
+    test.equal((workspace_theme(initial),time_shifting(initial)),("midnight",false));
+    test.equal(theme_palette("unknown"),theme_palette(DEFAULT_THEME));
+    for hour in 0..24 {
+        let expected=if hour<6 || hour>=22 { ("midnight",6) }
+            else if hour<12 { ("daylight",12) }
+            else if hour<18 { ("paper",18) }
+            else { ("grove",22) };
+        test.equal(theme_period(hour),expected);
+    }
+    test.equal([for (start,id,_) in theme_schedule() { theme_time(start)+" "+theme_title(id) }],
+        ["06:00 Daylight","12:00 Paper","18:00 Grove","22:00 Midnight"]);
+    let symbols=[for (name,_) in studio_symbols() { name }];
+    for (_,_,icon) in theme_schedule() { test.expect(list_contains(symbols,icon),"missing "+icon); }
+    let mut manual=initial;
+    manual.theme=some("graphite");
+    let draft=settings_draft(manual,"field:timeshifting");
+    test.equal(setting_destination(draft),("settings-row:timeshifting","settings-value:timeshifting"));
+    let enabled=change_setting(draft,"timeshifting","1");
+    test.equal(settings_count(enabled),1);
+    test.expect(time_shifting(manual,some(box(enabled))),"preview the schedule before Apply");
+    let saved: Preferences=json.decode(json.encode_record(merge_settings(manual,enabled))?)?;
+    test.equal((workspace_theme(saved),time_shifting(saved)),("graphite",true));
+    let reopened=settings_draft(saved,"workspace");
+    let off=change_setting(reopened,"timeshifting","0");
+    test.expect(!time_shifting(saved,some(box(off))),"stop the schedule during a manual preview");
+    let fixed=merge_settings(saved,off);
+    test.equal((workspace_theme(fixed),time_shifting(fixed)),("graphite",false));
+    let reset=merge_settings(saved,restore_settings(reopened,true));
+    test.equal((workspace_theme(reset),time_shifting(reset)),("midnight",false));
+    ok(())
 }
 
 // Check the text pairs that share a surface in studio.css, studio.xml
@@ -182,14 +218,15 @@ fn test_settings_concurrent_windows() -> result<unit> {
     a=change_setting(change_setting(a,"profile","Bash"),"tabs","8");
     a.removed=["/projects/one"];
     b=change_setting(change_setting(b,"retain","1"),"shell-font","17");
-    b=change_setting(b,"theme","grove");
+    b=change_setting(change_setting(b,"theme","grove"),"timeshifting","1");
     let _=commit_settings(original,b)?;
     let _=save_preferences(original,"open","/projects/two",14,false)?;
     let mine=commit_settings(original,a)?;
     let disk=read_preferences(root.path)?;
     test.equal((shell_options(disk).profile,shell_options(disk).font),("Bash",17));
     test.equal(editor_style(disk).tabs,8);
-    test.equal((workspace_theme(disk),workspace_theme(mine)),("grove","graphite"));
+    test.equal((workspace_theme(disk),workspace_theme(mine)),("grove","midnight"));
+    test.expect(time_shifting(disk) && !time_shifting(mine),"preserve a concurrent schedule on disk");
     test.equal(mine.recent,["/projects/two"]);
     test.equal(mine.recent,disk.recent);
     test.expect(retain_scope(disk) && !retain_scope(mine),"other windows cannot grant permission here");

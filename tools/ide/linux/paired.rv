@@ -145,15 +145,35 @@ unsafe fn prepare(Obj view, &str id, usize count, bool right) {
         gtk_source_gutter_renderer_set_size(renderer,if count>999 { 84 } else { 64 });
         connect(renderer,c"query-data",number_cell as *const (),id);
         gtk_source_gutter_insert(gutter,renderer,-40);
-        let fold=gtk_text_buffer_create_tag(buffer,c"fold".as_ptr(),c"paragraph-background-rgba".as_ptr(),
-            theme_color("blue_low").as_ptr(),c"foreground-rgba".as_ptr(),theme_color("blue").as_ptr(),NIL);
-        connect(fold,c"event",expand_unchanged as *const (),id);
+        for name in [c"fold",c"line",c"gap",c"word"] {
+            let tag=gtk_text_buffer_create_tag(buffer,name.as_ptr(),std::ptr::null());
+            if name==c"fold" { connect(tag,c"event",expand_unchanged as *const (),id); }
+        }
+        column_colors(buffer,right);
+    }
+}
+
+// A clock change can arrive while the comparison sheet is open. Change
+// the existing tags without rebuilding the alignment or losing selection.
+unsafe fn column_colors(Obj buffer, bool right) {
+    unsafe {
+        let table=gtk_text_buffer_get_tag_table(buffer);
+        let tag=|name:&std::ffi::CStr|gtk_text_tag_table_lookup(table,name.as_ptr());
         let shade=theme_color(if right { "insert_bg" } else { "remove_bg" });
         let accent=theme_color(if right { "insert_word" } else { "remove_word" });
-        gtk_text_buffer_create_tag(buffer,c"line".as_ptr(),c"paragraph-background-rgba".as_ptr(),shade.as_ptr(),NIL);
-        gtk_text_buffer_create_tag(buffer,c"gap".as_ptr(),c"paragraph-background-rgba".as_ptr(),theme_color("well").as_ptr(),NIL);
-        gtk_text_buffer_create_tag(buffer,c"word".as_ptr(),c"background-rgba".as_ptr(),accent.as_ptr(),
-            c"foreground-rgba".as_ptr(),theme_color("bright").as_ptr(),NIL);
+        let bg=c"paragraph-background-rgba".as_ptr();
+        let fg=c"foreground-rgba".as_ptr();
+        g_object_set(tag(c"fold"),bg,theme_color("blue_low").as_ptr(),fg,theme_color("blue").as_ptr(),NIL);
+        g_object_set(tag(c"line"),bg,shade.as_ptr(),NIL);
+        g_object_set(tag(c"gap"),bg,theme_color("well").as_ptr(),NIL);
+        g_object_set(tag(c"word"),c"background-rgba".as_ptr(),accent.as_ptr(),fg,theme_color("bright").as_ptr(),NIL);
+    }
+}
+
+pub unsafe fn recolor() {
+    let views=COLUMNS.with_borrow(|columns|columns.iter().map(|(id,col)|(widget(id),col.right)).collect::<Vec<_>>());
+    for (view,right) in views {
+        unsafe { column_colors(gtk_text_view_get_buffer(view),right); }
     }
 }
 
