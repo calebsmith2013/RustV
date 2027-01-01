@@ -9,6 +9,25 @@ use std math;
 use std tensor as t;
 use std vision as v;
 
+// Check all 25 taps and four flags, including the first and last rows
+// of every plane. Unequal dimensions catch row/column swaps.
+fn test_compute_patches() -> result<unit> {
+    for h in [5, 6, 7, 8, 13] {
+        for w in [5, 6, 8, 9, 17] {
+            let src = [for i in 0..3 * h * w { math.real(i % 251) / 125f64 - 1f64 }];
+            let result = patches(t.create([3, h, w, 1], src)?)?;
+            if t.shape(result) != [3 * h * w, 29] || t.data(result) != direct_patches(src, 3, h, w) {
+                return err(f"mismatched Loupe window at {w}x{h}");
+            }
+        }
+    }
+    for pixel in [-1.01f64, 1.01f64] {
+        let bad = t.filled([2, 5, 5, 1], pixel)?;
+        if is_ok(patches(bad)) { return err("accepted pixel outside unit range"); }
+    }
+    ok(())
+}
+
 // Compare full-frame batches with Loupe's tiled, single-plane reference.
 // Restore each trimmed frame before filtering so neighbors cannot bleed in.
 fn enlarge_frame(compute.Session session, list<compute.Step> steps, sprites.Sprite frame) -> result<sprites.Sprite> {

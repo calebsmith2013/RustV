@@ -43,8 +43,11 @@ They exercise both alternating allocations through 64 passes without
 requiring a device.
 
 Run the [strict atlas comparison](loupe_sheets.rv) from the repository
-root with an installed compute kit. It compares both packed sprite sheets
-byte for byte with Loupe's tiled, double-precision exports. This stronger
+root with an installed compute kit. The first test compares every sample
+and border flag with direct sampling for 25 shapes, each with three
+planes. It also checks rejection of pixels outside the unit range.
+The second compares both packed sprite sheets byte for byte with Loupe's
+tiled, double-precision exports. This stronger
 check is specific to the Petal Post and Reef Roll fixtures. Other images
 or drivers can round differently. Set `RUSTV_TEST_COMPUTE` to `vulkan`,
 `opencl` or `opencl-cpu` to test a particular backend.

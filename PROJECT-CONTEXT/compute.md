@@ -123,9 +123,17 @@ nonzero bias. The suppression bound requires pixel magnitudes at most one.
 The center tap incorporates the residual. Keep the area correction in
 `f64` with the original input. A fully single-precision correction can
 miss the recovery threshold in `examples/ai/loupe_test.rv`.
-This inference layout duplicates work and storage across overlapping
-windows. Compare end-to-end time, including packing. Reproduce with
-`python3 tests/sdk/compute.py` or pass a device as above.
+Packing still duplicates samples in overlapping windows. For images at
+least 5×5, `patches` precomputes 29 indices per column and reuses them
+across all rows and planes. Each plane gets two zero rows at either end.
+This avoids repeating horizontal boundary checks for every patch.
+Use direct sampling when either dimension is below five, since there is
+no complete window and a wide index table can cost more than it saves.
+For 128 masks of 8×8 pixels, three warm products in separate GPU calls
+transfer 8,945,664 bytes. A single chain transfers 1,081,352 including
+the status word. Compare end-to-end time, including packing. Check the
+chain with `python3 tests/sdk/compute.py vulkan` or use the PoCL trace
+above to inspect each transfer.
 The separate [atlas comparison](../tests/programs/compute/README.md)
 runs the same helpers on the Petal Post and Reef Roll sheets. It checks
 quantized RGBA and packing against the original export. It is outside the

@@ -19,6 +19,8 @@ SDL_VIDEO_DRIVER=offscreen build/compute-marks vulkan
 
 [Run the trained Loupe model](compute_loupe.rv) with the same kit.
 It packs each 5×5 input patch into a row alongside four border flags.
+When a complete patch fits, Loupe reuses the same column indices across
+rows and planes. It samples thinner images directly.
 The first product computes the twelve channels at nine positions.
 The second combines neighboring features and adds the center residual.
 The third predicts four subpixels. A final correction in double precision

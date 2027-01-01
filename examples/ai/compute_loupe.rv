@@ -20,12 +20,59 @@ fn patches(t.Tensor image) -> result<t.Tensor> {
     let h = d[1];
     let w = d[2];
     let src = t.data(image);
+    for sample in src {
+        if sample < -1f64 || sample > 1f64 { return err("pixel outside unit range"); }
+    }
+    // A thin image has no complete 5x5 window. Sample it directly.
+    if h < 5 || w < 5 {
+        return t.create([t.size(image), 29], direct_patches(src, d[0], h, w));
+    }
+    // Build the column indices once for every row of every plane.
+    // Slots 0..5*w index a five-row strip with vertical zero padding.
+    // Four additional indices represent the two row flags and constants.
+    let top = 5 * w;
+    let bottom = top + 1;
+    let one = top + 2;
+    let zero = top + 3;
+    let indices = [for slot in 0..w * 29 {
+        let x = slot / 29;
+        let tap = slot % 29;
+        let column = x + tap % 5;
+        if tap < 25 {
+            if column >= 2 && column < w + 2 { (tap / 5) * w + column - 2 } else { zero }
+        } else if tap == 25 { top }
+        else if tap == 26 { bottom }
+        else if (tap == 27 && x == 0) || (tap == 28 && x + 1 == w) { one }
+        else { zero }
+    }];
+    let padding = [0f64; 2 * w];
     let mut values = list<f64>();
     for plane in 0..d[0] {
+        let base = plane * h * w;
+        let mut padded = padding;
+        list_extend(padded, src[base..base + h * w]);
+        list_extend(padded, padding);
+        for y in 0..h {
+            let start = y * w;
+            let first = y == 0;
+            let last = y + 1 == h;
+            list_extend(values, [for i in indices {
+                if i < top { padded[start + i] }
+                else if i == one || (i == top && first) || (i == bottom && last) { 1f64 }
+                else { 0f64 }
+            }]);
+        }
+    }
+    t.create([t.size(image), 29], values)
+}
+
+// Also used as a direct reference for the row layout in loupe_sheets.rv.
+fn direct_patches(list<f64> src, int planes, int h, int w) -> list<f64> {
+    let mut values = list<f64>();
+    for plane in 0..planes {
         let start = plane * h * w;
         for y in 0..h {
             for x in 0..w {
-                if math.abs64(src[start + y * w + x]) > 1f64 { return err("pixel outside unit range"); }
                 for j in y..y + 5 {
                     for i in x..x + 5 {
                         if i >= 2 && j >= 2 && i < w + 2 && j < h + 2 {
@@ -40,7 +87,7 @@ fn patches(t.Tensor image) -> result<t.Tensor> {
             }
         }
     }
-    t.create([t.size(image), 29], values)
+    values
 }
 
 fn layers(map<text,t.Tensor> weights) -> result<list<compute.Step>> {
