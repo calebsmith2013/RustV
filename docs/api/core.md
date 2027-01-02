@@ -68,11 +68,11 @@ PNG signature starts here
 
 ### `embed_text`
 
-Read UTF-8 text into the program during compilation. Use a quoted literal path relative to the declaring source file. Invalid UTF-8 and missing files give build errors.
+Read UTF-8 text into the program during compilation. Use a quoted literal path relative to the declaring source file. Desktop builds require regular asset files and directories; a symbolic link or Windows reparse point in the asset path gives a build error. Invalid UTF-8 and missing files also give build errors.
 
 ### `embed_bytes`
 
-Include a file as immutable bytes. The compiler tracks changes to the file when reusing builds. In the playground attach the data under **Files** before running.
+Include a regular file as immutable bytes. Desktop builds reject symbolic links and Windows reparse points in its asset path. The compiler tracks changes to the file when reusing builds. In the playground attach the data under **Files** before running.
 
 ## Store one recursive child
 

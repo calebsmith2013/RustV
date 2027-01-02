@@ -269,7 +269,8 @@ fn check(project: &Project) -> Result<()> {
         .collect::<Vec<_>>();
     let mut libraries = frontend::options(true);
     libraries.ownership = project.packages.clone();
-    super::compile_sources(&frontend::load(&paths, None)?, &mut libraries)?;
+    let sources = frontend::load(&paths, None, &mut libraries.assets, Some(project))?;
+    super::compile_sources(&sources, &mut libraries)?;
     if libraries.has_main {
         return Err("a library cannot include an application entry point. Select library sources in RustV.toml".into());
     }

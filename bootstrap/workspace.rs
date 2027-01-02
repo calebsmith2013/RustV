@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 #[cfg(not(rv_prebuilt))]
 use super::driver_path;
 #[cfg(not(rv_prebuilt))]
@@ -31,7 +32,7 @@ pub(crate) struct Resources {
 pub(crate) struct Unit {
     pub name: String,
     pub root: PathBuf,
-    root_handle: fs::File,
+    root_handle: Arc<fs::File>,
     pub files: Vec<PathBuf>,
     pub resources: Resources,
 }
@@ -40,7 +41,7 @@ impl Unit {
     #[cfg(test)]
     pub(crate) fn for_resource_test(root: &Path) -> Result<Self> {
         let root = root.canonicalize().map_err(|e| e.to_string())?;
-        let root_handle = super::bundle_scope::open_root(&root).map_err(|e| e.to_string())?;
+        let root_handle = Arc::new(super::bundle_scope::open_root(&root).map_err(|e| e.to_string())?);
         Ok(Self { name: "test".into(), root, root_handle,
             files: vec![], resources: Resources::default() })
     }
@@ -326,6 +327,8 @@ pub(super) struct Project {
     pub name: String,
     pub entry: PathBuf,
     pub files: Vec<PathBuf>,
+    // Original spelling to canonical identity, captured during discovery.
+    source_ids: BTreeMap<PathBuf, PathBuf>,
     // Format and edit only this package. Dependencies are read-only inputs.
     pub owned: usize,
     pub manifests: Vec<PathBuf>,
@@ -350,6 +353,7 @@ struct Graph {
     dependencies: BTreeSet<PathBuf>,
     manifests: Vec<PathBuf>,
     files: Vec<PathBuf>,
+    source_ids: BTreeMap<PathBuf, PathBuf>,
 }
 
 impl Graph {
@@ -426,7 +430,8 @@ impl Graph {
             self.dependencies.insert(id.clone());
             self.packages.owners.insert(id.clone(), route.clone());
         }
-        self.sources.insert(id);
+        self.sources.insert(id.clone());
+        self.source_ids.insert(path.clone(), id);
         self.files.push(path);
         Ok(())
     }
@@ -508,7 +513,7 @@ impl Graph {
             id.to_owned(),
             Unit {
                 root: id.to_owned(),
-                root_handle: super::bundle_scope::open_root(id).map_err(|e| format!("{}: {e}", id.display()))?,
+                root_handle: Arc::new(super::bundle_scope::open_root(id).map_err(|e| format!("{}: {e}", id.display()))?),
                 name: name.clone(),
                 files: self.files[start..].to_vec(),
                 resources: package.resources,
@@ -520,8 +525,8 @@ impl Graph {
     fn add_dependency(&mut self, path: PathBuf, target: &Path, name: String) -> Result<()> {
         let parent = target.parent().ok_or("missing dependency directory")?;
         if !self.units.contains_key(target) {
-            let root_handle = super::bundle_scope::open_root(parent)
-                .map_err(|e| format!("{}: {e}", parent.display()))?;
+            let root_handle = Arc::new(super::bundle_scope::open_root(parent)
+                .map_err(|e| format!("{}: {e}", parent.display()))?);
             self.units.insert(target.to_owned(), Unit {
                 root: parent.to_owned(), root_handle, name,
                 files: vec![target.to_owned()],
@@ -631,6 +636,17 @@ impl Graph {
 }
 
 impl Project {
+    /// Bind a discovered source to the same package directory used for its assets.
+    pub(super) fn source_scope(&self, source: &Path) -> Result<super::assets::SourceScope> {
+        let id = self.source_ids.get(source)
+            .ok_or_else(|| format!("source was not selected by the project: {}", source.display()))?;
+        let unit = self.units.values().find(|unit| unit.files.iter().any(|file| file == source || file == id))
+            .ok_or_else(|| format!("missing package for source {}", source.display()))?;
+        let relative = id.strip_prefix(&unit.root)
+            .map_err(|_| format!("source escaped package: {}", source.display()))?;
+        super::assets::SourceScope::from_unit(unit.root_handle.clone(), id.clone(), relative.to_owned())
+    }
+
     /// Include tests belonging to the top-level package, never those in a
     /// dependency. Test discovery is deliberately separate from building.
     pub(super) fn tests(&self) -> Result<Vec<PathBuf>> {
@@ -697,6 +713,7 @@ impl Project {
             entry,
             owned,
             files: graph.files,
+            source_ids: graph.source_ids,
             manifests: graph.manifests,
             dependencies: graph.dependencies,
         })
@@ -727,6 +744,46 @@ impl Project {
             check_output(path, output)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod source_scope_tests {
+    use super::*;
+
+    #[test]
+    fn single_file_dependency_uses_canonical_unit_identity() {
+        let base = std::env::temp_dir().join(format!("rustv-source-unit-{}", std::process::id()));
+        fs::create_dir(&base).unwrap();
+        let result = (|| {
+            let selected = base.join("project");
+            fs::create_dir(&selected)?;
+            let original = selected.join("../leaf.rv");
+            let file = base.join("leaf.rv");
+            fs::write(&file, "fn label() -> text { return embed_text(\"label.txt\"); }")?;
+            fs::write(base.join("label.txt"), "safe")?;
+            let identity = file.canonicalize()?;
+            let root = base.canonicalize()?;
+            let unit = Unit {
+                name: "leaf".into(), root: root.clone(),
+                root_handle: Arc::new(super::super::bundle_scope::open_root(&root)?),
+                files: vec![identity.clone()], resources: Resources::default(),
+            };
+            let project = Project {
+                root: selected, name: "project".into(), entry: original.clone(),
+                files: vec![original.clone()], source_ids: BTreeMap::from([(original.clone(), identity.clone())]),
+                owned: 0, manifests: vec![], bindings: BTreeMap::new(), dependencies: BTreeSet::new(),
+                packages: Packages::default(), units: BTreeMap::from([(identity, unit)]),
+                edges: BTreeMap::new(),
+            };
+            let mut assets = super::super::assets::Assets::default();
+            let text = assets.read_source(&original, Some(&project)).map_err(std::io::Error::other)?;
+            assert!(text.contains("embed_text"));
+            assets.expression(&original, "\"label.txt\"", true).map_err(std::io::Error::other)?;
+            Ok::<(), std::io::Error>(())
+        })();
+        fs::remove_dir_all(base).unwrap();
+        result.unwrap();
     }
 }
 

@@ -52,6 +52,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustc --edition=2021 bootstrap/compiler.rs -o build/rustv0.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --edition=2021 --test bootstrap/compiler.rs -o build/compiler-tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/compiler-tests.exe assets::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   frontend:
     runs-on: ubuntu-24.04

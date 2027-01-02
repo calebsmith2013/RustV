@@ -305,10 +305,9 @@ fn check(files: &[std::ffi::OsString]) -> Result<()> {
                 return Ok(());
             }
         }
-        let packages = workspace::expand(&mut args, None)?
-            .map(|p| p.packages)
-            .unwrap_or_default();
-        frontend::source_check(&args, library, None, Some(&report), &packages, target)
+        let project = workspace::expand(&mut args, None)?;
+        let packages = project.as_ref().map(|p| p.packages.clone()).unwrap_or_default();
+        frontend::source_check(&args, library, None, Some(&report), &packages, target, project.as_ref())
     })();
     let diagnostics = report.take(result.as_ref().err().map(String::as_str));
     #[cfg(rv_scanner)]

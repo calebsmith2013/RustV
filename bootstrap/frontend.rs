@@ -15,6 +15,8 @@ pub(super) type Buffers = BTreeMap<PathBuf, String>;
 pub(super) fn load<'a>(
     args: &'a [OsString],
     buffers: Option<&Buffers>,
+    assets: &mut super::assets::Assets,
+    project: Option<&super::workspace::Project>,
 ) -> Result<Vec<(&'a Path, String)>> {
     let mut paths: Vec<_> = args.iter().map(Path::new).collect();
     paths.sort_by(|a, b| a.file_name().cmp(&b.file_name()).then_with(|| a.cmp(b)));
@@ -31,11 +33,13 @@ pub(super) fn load<'a>(
                 ));
             }
             let source = match buffers {
-                Some(files) => files
-                    .get(file)
-                    .cloned()
-                    .ok_or_else(|| format!("missing editor buffer for {}", file.display()))?,
-                None => super::read_source(file, false)?,
+                Some(files) => {
+                    let text = files.get(file).cloned()
+                        .ok_or_else(|| format!("missing editor buffer for {}", file.display()))?;
+                    if text.contains("embed_") { assets.bind_buffer(file, project)?; }
+                    text
+                }
+                None => assets.read_source(file, project)?,
             };
             Ok((file, source))
         })
@@ -66,12 +70,14 @@ pub(super) fn source_check(
     report: Option<&Report>,
     ownership: &super::package_scope::Packages,
     target: Option<super::capabilities::Target>,
+    project: Option<&super::workspace::Project>,
 ) -> Result<()> {
     let mut libraries = options(library);
     libraries.target = target;
     libraries.synchronous = target.is_some_and(|t| t.sync());
     libraries.ownership = ownership.clone();
-    compile_with_report(&load(args, buffers)?, &mut libraries, report)?;
+    let sources = load(args, buffers, &mut libraries.assets, project)?;
+    compile_with_report(&sources, &mut libraries, report)?;
     entry_point(library, &libraries)?;
     if libraries.has_host_functions {
         if let Some(report) = report {
@@ -463,15 +469,16 @@ impl Session {
         buffers: Option<&Buffers>,
         report: Option<&Report>,
         ownership: &super::package_scope::Packages,
+        project: Option<&super::workspace::Project>,
     ) -> Result<()> {
         self.reused = 0;
         if &self.ownership != ownership {
             self.clean.clear();
             self.ownership = ownership.clone();
         }
-        let files = load(args, buffers)?;
-        let (tokens, edits) = self.session_tokens(&files, report)?;
         let mut libraries = options(library);
+        let files = load(args, buffers, &mut libraries.assets, project)?;
+        let (tokens, edits) = self.session_tokens(&files, report)?;
         libraries.target = self.target;
         libraries.synchronous = self.target.is_some_and(|t| t.sync());
         libraries.ownership = ownership.clone();

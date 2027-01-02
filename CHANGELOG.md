@@ -4,6 +4,7 @@
 
 ### Security
 
+- Compile-time `embed_text` and `embed_bytes` now read selected RustV source files and adjacent assets through retained directory handles, rejecting swapped links and reparse points during path traversal. Embedded asset paths containing symbolic links or Windows reparse points are now rejected; replace linked assets with regular files under the source directory.
 - Application bundling keeps project package directory handles from discovery and opens asset and notice components beneath them. Library archives use the same scoped resource opens. A swapped project directory or final link cannot redirect these copies, and a substituted Unix FIFO cannot stall an input open. Explicit bundle files remain supported outside the project.
 - The [HTTP response reader](docs/api/http_stream.md#read-a-response) now rejects changed progress counters and flags. Pass the returned state unchanged. Resetting `received` could restore a spent body budget and setting `complete` could conceal premature EOF.
 - Newly built full Linux SDKs omit the unused `pdfdetach` executable affected by CVE-2026-131842 in the 0.0.9 bundle. PDF text extraction continues to use `pdftotext`. The bundled Poppler libraries and previously published archives are unchanged. Remove both `engines/usr/bin/pdfdetach` and `engines/bin/pdfdetach` from an existing full SDK if they are not needed.

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Playground {
     pub(crate) sources: Vec<PathBuf>,
     pub(crate) ownership: Packages,
+    pub(crate) project: Option<super::super::workspace::Project>,
     entry: PathBuf,
     output: PathBuf,
     compiled: PathBuf,
@@ -72,6 +73,7 @@ impl Playground {
         entry: PathBuf,
         output: PathBuf,
         options: WebInputs,
+        project: Option<super::super::workspace::Project>,
     ) -> Result<Self> {
         let site = super::super::sdk::site(sdk);
         let mut seen = std::collections::BTreeSet::new();
@@ -97,6 +99,7 @@ impl Playground {
         Ok(Self {
             sources,
             ownership,
+            project,
             entry,
             output,
             compiled: site.join("compiled"),
@@ -167,12 +170,12 @@ impl Playground {
         // Give a source and its adjacent assets the same relative directory.
         // External dependencies get a synthetic name to keep local host
         // paths and parent components out of the distributed project.
-        let entry = self.entry.canonicalize().map_err(|e| e.to_string())?;
+        let entry = libraries.assets.source_path(&self.entry)?;
         let root = entry.parent().ok_or("missing entry directory")?;
         let mut directories = std::collections::BTreeMap::new();
         let mut attachments = Vec::new();
         for (file, body) in sources {
-            let path = file.canonicalize().map_err(|e| e.to_string())?;
+            let path = libraries.assets.source_path(file)?;
             let dir = path.parent().ok_or("missing source directory")?;
             if !directories.contains_key(dir) {
                 let prefix = if dir == root {

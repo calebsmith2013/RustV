@@ -9,22 +9,23 @@ use super::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs;
 use std::path::PathBuf;
 
 pub(super) struct Project {
     pub index: Index,
     pub original: BTreeMap<PathBuf, String>,
+    assets: super::super::assets::Assets,
 }
 
 impl Project {
     pub fn load(args: &[OsString], tests: bool) -> Result<Self> {
-        let (files, count, ownership) = if let Some(project) = workspace::resolve(args)? {
+        let selected = workspace::resolve(args)?;
+        let (files, count, ownership) = if let Some(project) = selected.as_ref() {
             let extra = if tests { project.tests()? } else { vec![] };
-            let mut files = project.files;
+            let mut files = project.files.clone();
             let count = project.owned + extra.len();
             files.splice(project.owned..project.owned, extra);
-            (files, count, project.packages)
+            (files, count, project.packages.clone())
         } else {
             (
                 args.iter().map(PathBuf::from).collect(),
@@ -32,10 +33,11 @@ impl Project {
                 Packages::default(),
             )
         };
-        Self::from_files(files, count, ownership)
+        Self::from_files(files, count, ownership, selected.as_ref())
     }
 
-    pub fn from_files(files: Vec<PathBuf>, count: usize, ownership: Packages) -> Result<Self> {
+    pub fn from_files(files: Vec<PathBuf>, count: usize, ownership: Packages,
+        project: Option<&workspace::Project>) -> Result<Self> {
         if files.is_empty() {
             return Err("expected a RustV source or project".into());
         }
@@ -44,6 +46,7 @@ impl Project {
         let mut original = BTreeMap::new();
         let mut documents = BTreeMap::new();
         let mut seen = BTreeSet::new();
+        let mut assets = super::super::assets::Assets::default();
         for (i, file) in files.into_iter().enumerate() {
             if file.extension().is_none_or(|ext| ext != "rv") {
                 return Err(format!("expected a RustV source, got {}", file.display()));
@@ -53,7 +56,9 @@ impl Project {
             if !seen.insert(path.canonicalize().map_err(error)?) {
                 return Err(format!("duplicate source {}", path.display()));
             }
-            let text = fs::read_to_string(&path).map_err(error)?;
+            let selected = project.filter(|project| project.files.contains(&file));
+            let text = assets.read_source_as(&path, &file, selected)
+                .map_err(|message| format!("{}: {message}", file.display()))?;
             let doc = Document::new(sdk::file_url(&path)?, text.clone());
             if i < count {
                 owned.insert(path.clone());
@@ -69,7 +74,7 @@ impl Project {
             ownership,
         };
         index.qualify();
-        Ok(Self { index, original })
+        Ok(Self { index, original, assets })
     }
 
     pub fn analyze(&self) -> Result<()> {
@@ -88,6 +93,7 @@ impl Project {
             ownership: self.index.ownership.clone(),
             discarded_results: lint.then(BTreeMap::new),
             origins: Some(super::super::diagnostics::Sources::default()),
+            assets: self.assets.clone_sources()?,
             ..Default::default()
         };
         super::super::compile_sources(&sources, &mut libraries)?;

@@ -245,9 +245,10 @@ pub(super) fn run(args: Vec<OsString>) -> Result<()> {
                 inputs.push("--locked".into());
             }
             let result = workspace::expand(&mut inputs, None).and_then(|project| {
+                let ownership = project.as_ref().map(|p| p.packages.clone()).unwrap_or_default();
                 session.check(
                     &inputs, plan.p_library, None, None,
-                    &project.map(|p| p.packages).unwrap_or_default(),
+                    &ownership, project.as_ref(),
                 )
             });
             if let Err(message) = result {
@@ -336,12 +337,14 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
                 sources.push("--locked".into());
             }
             match workspace::expand(&mut sources, None).and_then(|project| {
+                let ownership = project.as_ref().map(|p| p.packages.clone()).unwrap_or_default();
                 session.check(
                     &sources,
                     library,
                     None,
                     None,
-                    &project.map(|p| p.packages).unwrap_or_default(),
+                    &ownership,
+                    project.as_ref(),
                 )
             }) {
                 Ok(()) => true,

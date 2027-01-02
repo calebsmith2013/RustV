@@ -199,6 +199,7 @@ fn flag(prefix: &str, path: &Path) -> OsString {
 fn compile(
     sources: &[PathBuf],
     ownership: super::package_scope::Packages,
+    project: Option<&super::workspace::Project>,
     kit: &Path,
     backend: &Path,
     work: &Work,
@@ -215,7 +216,7 @@ fn compile(
         ..Default::default()
     };
     let inputs = sources.iter().map(|file| {
-        let input = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let input = libraries.assets.read_source(file, project)?;
         Ok((file.as_path(), input))
     }).collect::<Result<Vec<_>>>()?;
     let mut items = compile_sources(&inputs, &mut libraries)?;
@@ -440,11 +441,12 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     }
     let mut entry = None;
     let mut ownership = super::package_scope::Packages::default();
-    if let Some(project) = super::workspace::resolve(&args)? {
+    let project = super::workspace::resolve(&args)?;
+    if let Some(project) = project.as_ref() {
         project.protect(&out)?;
-        ownership = project.packages;
-        entry = Some(project.entry);
-        args = project.files.into_iter().map(PathBuf::into_os_string).collect();
+        ownership = project.packages.clone();
+        entry = Some(project.entry.clone());
+        args = project.files.iter().map(|file| file.as_os_str().to_owned()).collect();
     }
     let mut sources: Vec<_> = args.into_iter().map(PathBuf::from).collect();
     if sources.is_empty() {
@@ -462,7 +464,7 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     let sdk = super::driver_path()?;
     if playground {
         let options = options(&program_args, controls, replay, &out, true, console)?;
-        return Playground::new(&sdk, sources, ownership, entry, out, options).map(Some);
+        return Playground::new(&sdk, sources, ownership, entry, out, options, project).map(Some);
     }
     let kit = sdk.parent().ok_or("missing compiler directory")?;
     let mut extras = options(&program_args, controls, replay, &out, false, console)?;
@@ -472,7 +474,7 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
         .unwrap_or(Path::new("."));
     let staging = Work::new(parent)?;
     let (wasm, target) = compile(
-        &sources, ownership, kit, &sdk.with_file_name("backend"), &staging, &out, &mut extras,
+        &sources, ownership, project.as_ref(), kit, &sdk.with_file_name("backend"), &staging, &out, &mut extras,
         #[cfg(rv_scanner)] codegen,
     )?;
     let file = staging.0.join("output");
