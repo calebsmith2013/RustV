@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,18 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_pool_global_init=rustv_git_pool_global_init",
+                     "git_pool_init=rustv_git_pool_init",
+                     "git_pool_clear=rustv_git_pool_clear",
+                     "git_pool_swap=rustv_git_pool_swap",
+                     "git_pool_malloc=rustv_git_pool_malloc",
+                     "git_pool_mallocz=rustv_git_pool_mallocz",
+                     "git_pool_strndup=rustv_git_pool_strndup",
+                     "git_pool_strdup=rustv_git_pool_strdup",
+                     "git_pool_strdup_safe=rustv_git_pool_strdup_safe",
+                     "git_pool_strcat=rustv_git_pool_strcat",
+                     "git_pool__open_pages=rustv_git_pool__open_pages",
+                     "git_pool__ptr_in_pool=rustv_git_pool__ptr_in_pool",
                      "git_mailmap_new=rustv_git_mailmap_new",
                      "git_mailmap_free=rustv_git_mailmap_free",
                      "git_mailmap_add_entry=rustv_git_mailmap_add_entry",
@@ -1202,6 +1214,40 @@ fn test_git_build_mailmap() -> result<unit> {
         test.equal(_git_mail_find(size,false,|i| 1i32,named,exact),none());
         test.equal(_git_mail_find(size,false,|i| -1i32,named,exact),none());
         test.equal(_git_mail_find(width+1,false,address,named,exact),some(width));
+        ok(())
+    })
+}
+
+fn test_git_build_pools() -> result<unit> {
+    trials(|n| {
+        let width=if n%2==0 { 4 } else { 8 };
+        let count=draw(n,0)%257;
+        let item=1+draw(n,1)%65;
+        let limit=draw(n,2)%8193;
+        let rounded=if item==1 { (count+width-1)/width*width }
+                    else { (item+width-1)/width*width*count };
+        let expected=if rounded>limit { none::<int>() } else { some(rounded) };
+        test.equal(_git_pool_size(item,count,width,limit),expected);
+        test.equal(_git_pool_size(1,count,width,limit),
+            if (count+width-1)/width*width<=limit { some((count+width-1)/width*width) } else { none() });
+        test.equal(_git_pool_size(1,count,0,limit),none());
+        test.equal(_git_pool_size(1,~0,width,~0),none());
+        test.equal(_git_pool_size(~0,1,width,~0),none());
+        test.equal(_git_pool_size(width,~0/width+1,width,~0),none());
+        test.equal(_git_pool_size(width,~0/width,width,~0),some((~0/width)*width));
+        let hint=draw(n,3)%4097;
+        let size=draw(n,4)%4097;
+        let full=if hint>size { hint } else { size };
+        let header=width*3;
+        test.equal(_git_pool_page(hint,size,header,limit),
+            if full+header>limit { none() } else { some((full+header,full-size)) });
+        test.equal(_git_pool_page(0,~0,header,~0),none());
+        test.equal(_git_pool_page(hint,size,header,full+header),some((full+header,full-size)));
+        test.equal(_git_pool_page(hint,size,header,full+header-1),none());
+        test.equal(_git_pool_string(hint,size,limit),if hint+size>=limit { none() } else { some(hint+size+1) });
+        test.equal(_git_pool_string(~0,1,~0),none());
+        test.equal(_git_pool_string(1,~0,~0),none());
+        test.equal(_git_pool_string(0,0,1),some(1));
         ok(())
     })
 }

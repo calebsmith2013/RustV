@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Allocation pools](../../core/git/git_pool.rv) round byte requests and
+record strides to pointer alignment. The [page owner](pool.rv) uses the
+client allocator. Earlier pointers stay valid as the pool grows. Clearing
+a pool releases all its pages and keeps its item size.
+
 [Mailmaps](../../core/git/git_mailmap.rv) match identities by address
 and optional name. Later sources replace a matching key. The
 [client adapter](mailmap.rv) reads the working file, a configured blob

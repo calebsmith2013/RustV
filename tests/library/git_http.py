@@ -381,6 +381,69 @@ extern "C" {
     fn rustv_git_config_parse(reader:*mut ConfigReader,section:*const c_void,entry:ConfigEntry,
         comment:*const c_void,end:*const c_void,payload:*mut c_void)->c_int;
 }
+unsafe fn check_pools() {
+    #[repr(C)]
+    struct Pool { pages:*mut c_void, item_size:usize, page_size:usize }
+    extern "C" {
+        fn rustv_git_pool_init(pool:*mut Pool,size:usize)->c_int;
+        fn rustv_git_pool_clear(pool:*mut Pool);
+        fn rustv_git_pool_swap(a:*mut Pool,b:*mut Pool);
+        fn rustv_git_pool_malloc(pool:*mut Pool,count:usize)->*mut u8;
+        fn rustv_git_pool_mallocz(pool:*mut Pool,count:usize)->*mut u8;
+        fn rustv_git_pool_strdup(pool:*mut Pool,text:*const u8)->*mut u8;
+        fn rustv_git_pool_strdup_safe(pool:*mut Pool,text:*const u8)->*mut u8;
+        fn rustv_git_pool_strndup(pool:*mut Pool,text:*const u8,size:usize)->*mut u8;
+        fn rustv_git_pool_strcat(pool:*mut Pool,a:*const u8,b:*const u8)->*mut u8;
+        fn rustv_git_pool__open_pages(pool:*const Pool)->u32;
+        fn rustv_git_pool__ptr_in_pool(pool:*const Pool,value:*const u8)->bool;
+        fn rustv_git_signature__pdup(out:*mut *mut Signature,sig:*const Signature,pool:*mut Pool)->c_int;
+    }
+    let (mut bytes,mut records):(Pool,Pool)=std::mem::zeroed();
+    assert_eq!(rustv_git_pool_init(&mut bytes,1),0);
+    assert_eq!(rustv_git_pool_init(&mut records,9),0);
+    assert!(bytes.page_size>0 && bytes.pages.is_null());
+    let page=bytes.page_size;
+    bytes.page_size=32;
+    let first=rustv_git_pool_strdup(&mut bytes,b"first\0".as_ptr());
+    assert!(!first.is_null());
+    assert!(rustv_git_pool_strdup_safe(&mut bytes,std::ptr::null()).is_null());
+    assert!(rustv_git_pool__ptr_in_pool(&bytes,first.add(31)));
+    assert!(!rustv_git_pool__ptr_in_pool(&bytes,first.add(32)));
+    let counted=rustv_git_pool_strndup(&mut bytes,b"a\0z".as_ptr(),3);
+    assert_eq!(std::slice::from_raw_parts(counted,4),b"a\0z\0");
+    let name=rustv_git_pool_strcat(&mut bytes,first,b" last\0".as_ptr());
+    assert_eq!(CStr::from_ptr(name.cast()).to_bytes(),b"first last");
+    assert_eq!(rustv_git_pool__open_pages(&bytes),1);
+    let large=rustv_git_pool_malloc(&mut bytes,page);
+    assert!(rustv_git_pool__ptr_in_pool(&bytes,large));
+    assert_eq!(bytes.page_size,32);
+    assert_eq!(rustv_git_pool__open_pages(&bytes),2);
+    let slot=rustv_git_pool_mallocz(&mut records,2);
+    assert_eq!(std::slice::from_raw_parts(slot,32),&[0;32]);
+    assert_eq!(rustv_git_pool_malloc(&mut records,1),slot.add(32));
+    assert!(rustv_git_pool_mallocz(&mut records,usize::MAX).is_null());
+    assert!(rustv_git_pool_malloc(&mut bytes,usize::MAX).is_null());
+    assert!(rustv_git_pool_strndup(&mut bytes,first,usize::MAX).is_null());
+    assert_eq!(rustv_git_pool__open_pages(&records),1);
+    rustv_git_pool_swap(&mut bytes,&mut records);
+    assert!(!rustv_git_pool__ptr_in_pool(&bytes,name));
+    assert!(rustv_git_pool__ptr_in_pool(&records,name));
+    assert_eq!(CStr::from_ptr(first.cast()).to_bytes(),b"first");
+    let (mut sig,mut copied)=(null_mut(),null_mut());
+    assert_eq!(rustv_git_signature_new(&mut sig,name,first,99,-60),0);
+    assert_eq!(rustv_git_signature__pdup(&mut copied,sig,&mut records),0);
+    assert!(rustv_git_signature__equal(copied,sig));
+    rustv_git_signature_free(sig);
+    assert!(rustv_git_pool__ptr_in_pool(&records,copied.cast()));
+    assert!(rustv_git_pool__ptr_in_pool(&records,(*copied).name));
+    rustv_git_pool_clear(&mut records);
+    assert_eq!(rustv_git_pool__open_pages(&records),0);
+    assert_eq!(records.item_size,1);
+    assert!(!rustv_git_pool_malloc(&mut records,1).is_null());
+    rustv_git_pool_clear(&mut records);
+    rustv_git_pool_clear(&mut bytes);
+}
+
 unsafe fn check_mailmap(repo:*mut git_repository, dest:&CStr) {
     extern "C" {
         fn rustv_git_mailmap_from_buffer(out:*mut *mut c_void, data:*const u8, size:usize) -> c_int;
@@ -953,6 +1016,7 @@ fn main() {
         check_strings();
         check_trailers();
         check_dates();
+        check_pools();
         check_signatures();
         check_config_parser();
         check_refspecs();
@@ -1059,4 +1123,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git mailmaps, refspecs, configuration, signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git allocation pools, mailmaps, refspecs, configuration, signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

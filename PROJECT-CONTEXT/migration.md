@@ -190,6 +190,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_pool.rv` bounds the alignment, stride product, string
+terminator and page header before allocating. The client embeds the
+three-word pool handle. `stdlib/git_driver/pool.rv` owns its linked
+pages, uses the configured allocator and asks `git__page_size` for the
+platform hint. An oversized page must leave the hint unchanged. Verify
+slot stability, ownership after a swap and pooled signature copies with
+`python3 tests/library/git_http.py`. Run `python3 tools/contracts.py
+stdlib.git_build --stage 2` for bounded arithmetic on small limits.
+
 `core/git/git_mailmap.rv` reads counted byte ranges and finds canonical
 identities in the client's sorted vector. Keep an address-only entry
 alongside named overrides. Reject a binary source before changing the
