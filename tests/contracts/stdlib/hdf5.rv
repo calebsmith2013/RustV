@@ -5,6 +5,7 @@ use std encoding;
 use std hdf5 as h;
 use std math;
 use std test;
+use std text;
 
 // h5py 3.14 with libver="earliest". The group uses a variable-length
 // UTF-8 name, and the signal has a fixed-length ASCII unit. Gzip keeps
@@ -53,6 +54,10 @@ fn test_hdf5_numeric() -> result<unit> {
         let pattern = n % 0x7f800000;
         let big = encoding.uint_be(pattern, 4)?;
         let copy = h.parse(replaced(data, signal.offset, big))?;
+        test.equal(list_len(h.entries(copy)), 3);
+        test.equal(h.raw(copy, "/counter")?, hex"78563412");
+        test.equal(h.read_f64(copy, "/run/delta")?, [0.25f64, 0.5f64]);
+        test.expect(is_some(h.stat(copy, signal.name)), "signal remains present");
         test.equal(math.bits(h.read_f32(copy, signal.name)?[0]), pattern);
         test.equal(math.bits(h.read_f32(file, signal.name)?[0]), 0x3fa00000);
         ok(())
@@ -90,7 +95,19 @@ fn test_hdf5_half() -> result<unit> {
         test.equal(words, [0x3fa00000, 0xc0000000, tiny, 0x80000000, large, 0x7f800000]);
     }
     test.expect(is_err(h.parse(replaced(raw, 872, hex"10"))), "unexpected float bias");
-    ok(())
+    trials(|n| {
+        let copy = h.parse(raw)?;
+        let entry = h.entries(copy)[n % 4];
+        let words = [for v in h.read_f32(copy, entry.name)? { math.bits(v) }];
+        let (tiny, large) = if entry.dtype == "F16" {
+            (0x33800000, 0x477fe000)
+        } else {
+            (0x00010000, 0x7f7f0000)
+        };
+        let expected = [0x3fa00000, 0xc0000000, tiny, 0x80000000, large, 0x7f800000];
+        test.equal(words[n % 6], expected[n % 6]);
+        ok(())
+    })
 }
 
 // h5py array of four untagged V2 records with an application-defined
@@ -113,7 +130,18 @@ fn test_hdf5_opaque() -> result<unit> {
     for (at, value) in [(857, hex"08"), (859, hex"01"), (860, hex"00000000"), (860, hex"ffffffff"), (860, hex"03000000")] {
         test.expect(is_err(h.parse(replaced(data, at, value))), f"invalid opaque record at {at}");
     }
-    ok(())
+    trials(|n| {
+        let at = n % 8;
+        let original = hex"008000003412adde";
+        let value = encoding.uint_le(n % 256, 1)?;
+        let changed = replaced(data, entry.offset + at, value);
+        let copy = h.parse(changed)?;
+        let item = option_ok_or(h.stat(copy, "/samples"), "missing opaque samples")?;
+        test.equal(h.raw(copy, item.name)?, replaced(original, at, value));
+        test.equal(h.string_attribute(copy, item.name, "dtype")?, some("bfloat16"));
+        test.expect(is_err(h.read_f32(copy, item.name)), "opaque data has no numeric type");
+        ok(())
+    })
 }
 
 fn test_hdf5_attributes() -> result<unit> {
@@ -141,7 +169,14 @@ fn test_hdf5_attributes() -> result<unit> {
         let damaged = h.parse(replaced(data, offset, hex"ff"))?;
         test.expect(is_err(h.string_attribute(damaged, "/run", "name")), f"corrupt string data at {offset}");
     }
-    ok(())
+    trials(|n| {
+        let choices = [(16, hex"cebc56007879"), (17, hex"cebc56000000"), (18, hex"cebc56202020")];
+        let (flags, value) = choices[n % 3];
+        let kind = replaced(data, 6313, hex"11000006000000");
+        let changed = replaced(replaced(kind, 6313, encoding.uint_le(flags, 1)?), 6328, value);
+        test.equal(h.string_attribute(h.parse(changed)?, "/run/signal", "unit")?, some("μV"));
+        ok(())
+    })
 }
 
 fn test_hdf5_bounds() -> result<unit> {
@@ -158,6 +193,22 @@ fn test_hdf5_bounds() -> result<unit> {
     test.expect(is_err(h.parse(replaced(data, 6266, encoding.u64_le(8208)))), "overlap");
     test.expect(is_err(h.parse(replaced(data, 6240, hex"0700"))), "external file");
     test.expect(is_err(h.parse(replaced(data, 6265, hex"02"))), "invalid chunked layout");
+    let uncached = h.parse(replaced(data, 72, hex"00000000"))?;
+    test.equal(list_len(h.entries(uncached)), 3);
+    test.equal(h.raw(uncached, "/counter")?, hex"78563412");
+    test.expect(is_err(h.parse(replaced(data, 72, hex"02000000"))), "invalid root cache type");
+    for length in [1024, 1025, 4095, 4096] {
+        let name = text.repeat("x", length);
+        let heap = bytes.join([data[712..800], encoding.bytes(name), hex"00"], b"");
+        let expanded = bytes.join([data, heap], b"");
+        let changed = replaced(replaced(replaced(replaced(expanded, 40, encoding.u64_le(bytes.len(expanded))),
+            688, encoding.u64_le(bytes.len(heap))), 704, encoding.u64_le(bytes.len(data))), 1512, encoding.u64_le(88));
+        if length <= 4095 {
+            test.expect(is_some(h.stat(h.parse(changed)?, "/" + name)), "valid long name");
+        } else {
+            test.expect(is_err(h.parse(changed)), "oversized path");
+        }
+    }
     trials(|n| {
         let at = [64, 120, 128, 168, 688, 704, 1512, 1520, 1552, 1560, 6176, 6266, 6274][n % 13];
         let changed = replaced(data, at, encoding.u64_le(n | 0x8000000000000000));
@@ -231,7 +282,18 @@ fn test_hdf5_chunks() -> result<unit> {
             compression.inflate(body, n)
         })), "invalid zlib data");
     }
-    ok(())
+    trials(|n| {
+        let plain = h.parse(chunked_0()?)?;
+        let current = option_ok_or(h.stat(plain, "/z"), "missing chunked data")?;
+        test.equal(h.raw(plain, current.name)?, expected);
+        test.equal(h.read_f32(plain, current.name)?[n % 15], math.from_int(n % 15) * 0.125);
+        let variant = if n % 2 == 0 { chunked_2()? } else { chunked_4()? };
+        let copy = h.parse(variant)?;
+        test.equal(h.raw_with(copy, "/z", |payload, limit| {
+            compression.inflate(payload, limit)
+        })?, expected);
+        ok(())
+    })
 }
 
 fn test_hdf5_chunk_bounds() -> result<unit> {

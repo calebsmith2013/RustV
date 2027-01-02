@@ -15,7 +15,7 @@
 
 For chunked datasets, keep the index separate from the public entry. Zero is the offset sentinel for a complete checked grid of version 1 B-tree leaves. Validate the padded byte budget across all datasets before decoding any of them. Check Fletcher32 first, then supply the raw DEFLATE stream to a bounded callback. Verify the exact size and Adler-32 before unshuffling. Passing a callback keeps compression out of the synchronous dependency set. Preserve skip masks and partial rows on each axis.
 
-The [contracts](../tests/contracts/stdlib/hdf5.rv) use independent h5py files with four floating-point formats, both byte orders, a fixed string, a variable UTF-8 string, opaque records and an integer. Run `python3 tools/contracts.py stdlib.hdf5 --stage 2 --cases 256 --sdk-coverage`. Keep digits after the first character in the module-name patterns used for standard signatures, documentation and the target matrix.
+The [contracts](../tests/contracts/stdlib/hdf5.rv) use independent h5py files with four floating-point formats, both byte orders, a fixed string, a variable UTF-8 string, opaque records and an integer. Each Test Lab checklist case must exercise its listed APIs inside its generated trial. Run `python3 tools/contracts.py stdlib.hdf5 --stage 2 --cases 256 --sdk-coverage`. Keep digits after the first character in the module-name patterns used for standard signatures, documentation and the target matrix.
 
 ## Portable modules added for 0.1.0
 

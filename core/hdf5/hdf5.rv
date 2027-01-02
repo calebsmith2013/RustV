@@ -102,7 +102,7 @@ fn _symbol(bytes data, _Span heap, int offset) -> result<text> {
     let start = heap.at + offset;
     let mut end = start;
     while end < heap.at + heap.size && data[end] != 0 {
-        if end - start >= 1024 || data[end] == 47 {
+        if end - start >= 4095 || data[end] == 47 {
             return err("invalid HDF5 path component");
         }
         end += 1;
@@ -480,7 +480,7 @@ fn _dataset(bytes data, text name, map<int, _Message> fields) -> result<(Entry, 
 fn parse(bytes data) -> result<Archive> {
     if buf.len(data) < 96 || buf.len(data) > _LIMIT || data[..8] != hex"894844460d0a1a0a" ||
         data[8] != 0 || data[13] != 8 || data[14] != 8 || _num(data, 24, 8)? != 0 ||
-        _num(data, 40, 8)? != buf.len(data) || _num(data, 72, 4)? != 1 {
+        _num(data, 40, 8)? != buf.len(data) || _num(data, 72, 4)? > 1 {
         return err("expected a classic HDF5 file with 64-bit addresses");
     }
     let mut queue = [_Object("/", _num(data, 64, 8)?, 0)];
