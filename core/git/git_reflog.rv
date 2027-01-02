@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The file grows from oldest to newest. Callers number entries from
+// the most recent and can ask for an index larger than the entire log.
+fn _git_reflog_slot(int count, int index) -> option<int> {
+    if index>=count { none() } else { some(count-1-index) }
+}
+
+// A message stays on one log line. Keep other bytes, including carriage
+// returns and non-UTF8 data, exactly as supplied.
+fn _git_reflog_message(int size, fn(int) -> int byte, mut fn(int) -> unit blank) -> unit {
+    for pos in 0..size {
+        if byte(pos)==10 { blank(pos); }
+    }
+}
+
+// Compute links in the compacted vector. The newer neighbor slides
+// into the vacated slot. It takes the older neighbor's *new* ID, or
+// the all-zero ID if the deleted entry was the oldest.
+fn _git_reflog_drop(int count, int index, bool rewrite, mut fn(int) -> bool remove,
+                    mut fn(int,option<int>) -> unit link) -> i32 {
+    let some(at)=_git_reflog_slot(count,index) else { return -3i32; };
+    if !remove(at) { return -1i32; }
+    if rewrite && index!=0 {
+        link(at,if at==0 { none() } else { some(at-1) });
+    }
+    0i32
+}

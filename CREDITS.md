@@ -83,7 +83,8 @@ of another. Check the lockfile and notices for the build you distribute.
   follow the parent marking rules in graph.c. The byte utilities
   follow util.c, including Austin Appleby's public-domain MurmurHash3
   table hash. The [driver notice](stdlib/git_driver/NOTICE.txt) includes
-  the University of California terms for binary search.
+  the University of California terms for binary search. Reference log entries
+  and backend operations follow reflog.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

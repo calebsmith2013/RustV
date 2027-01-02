@@ -190,6 +190,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_reflog.rv` indexes reference logs from the newest update.
+Rewrites repair the newer neighbor after vector removal. The adapter
+in `stdlib/git_driver/reflog.rv` owns messages and signatures, retains
+the database from read until free and delegates storage to the registered
+backend. Check its offsets with `python3 tests/sdk/git_layout.py`. Run
+`stdlib.git_build` for rewrite boundaries and `stdlib.git_exports` to
+write, rename, read and delete a log in the test repository.
+
 `core/git/git_utility.rv` owns the counted number, token, case, byte
 search and table hash rules from `util.c`. Only the 64-bit reader
 publishes the end on overflow. The adapter in `stdlib/git_driver/utility.rv`

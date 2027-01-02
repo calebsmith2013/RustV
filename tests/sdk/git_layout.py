@@ -76,6 +76,24 @@ def main():
                 "typedef git_commit_list_node WalkNode;\n"
                 "#ifdef _WIN32\ntypedef uint32_t Marks;\n#else\ntypedef uint16_t Marks;\n#endif\n")
         source += (ROOT / "stdlib/git_driver/divergence.rv").read_text(encoding="utf-8")
+        # Compile the pinned declarations alongside the public backend.
+        def declaration(path, first, last):
+            raw = path.read_text(encoding="utf-8")
+            start = raw.index(first)
+            end = raw.index(last, start) + len(last)
+            return raw[start:end] + "\n"
+
+        util = private.parent.parent / "util"
+        node += "#include <git2/sys/refdb_backend.h>\n"
+        node += "typedef int32_t git_atomic32;\n"
+        node += declaration(util / "util.h", "typedef struct {\n\tgit_atomic32 refcount;", "} git_refcount;")
+        node += declaration(util / "vector.h", "typedef int (*git_vector_cmp)", "} git_vector;")
+        node += declaration(private.with_name("reflog.h"), "struct git_reflog_entry {", "git_vector entries;\n};")
+        node += declaration(private.with_name("refdb.h"), "struct git_refdb {", "};")
+        node += ("typedef git_reflog Log;\ntypedef git_reflog_entry LogEntry;\n"
+                 "typedef git_refdb RefStore;\ntypedef git_refdb_backend LogBackend;\n")
+        source += (ROOT / "stdlib/git_driver/reflog.rv").read_text(encoding="utf-8")
+
     checks = list(assertions(source))
     if len(checks) < 60:
         raise ValueError("expected the Git adapter's constants and layout assertions")

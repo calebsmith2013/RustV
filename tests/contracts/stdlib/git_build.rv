@@ -5,7 +5,7 @@ use std bytes as buf;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -125,6 +125,20 @@ fn test_git_build_options() -> result<unit> {
                      "git__qsort_r=rustv_git__qsort_r",
                      "git__getenv=rustv_git__getenv",
                      "git__online_cpus=rustv_git__online_cpus",
+                     "git_reflog_entry__free=rustv_git_reflog_entry__free",
+                     "git_reflog_free=rustv_git_reflog_free",
+                     "git_reflog_read=rustv_git_reflog_read",
+                     "git_reflog_write=rustv_git_reflog_write",
+                     "git_reflog_append=rustv_git_reflog_append",
+                     "git_reflog_rename=rustv_git_reflog_rename",
+                     "git_reflog_delete=rustv_git_reflog_delete",
+                     "git_reflog_entrycount=rustv_git_reflog_entrycount",
+                     "git_reflog_entry_byindex=rustv_git_reflog_entry_byindex",
+                     "git_reflog_entry_id_old=rustv_git_reflog_entry_id_old",
+                     "git_reflog_entry_id_new=rustv_git_reflog_entry_id_new",
+                     "git_reflog_entry_committer=rustv_git_reflog_entry_committer",
+                     "git_reflog_entry_message=rustv_git_reflog_entry_message",
+                     "git_reflog_drop=rustv_git_reflog_drop",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -1715,6 +1729,46 @@ fn test_git_build_utility() -> result<unit> {
         let mut expected=0;
         while source[expected..expected+width]!=needle { expected+=1; }
         test.equal(find(source,needle),some(expected));
+        ok(())
+    })
+}
+
+fn test_git_build_reflog() -> result<unit> {
+    test.equal(_git_reflog_slot(0,0),none());
+    test.equal(_git_reflog_slot(2,0xffffffffffffffff),none());
+    let bytes=hex"ff0a0d0a0a78";
+    let mut blanks=list<int>();
+    _git_reflog_message(6,|i| bytes[i],|i| { push(blanks,i); });
+    test.equal(blanks,[1,3,4]);
+    trials(|n| {
+        let count=n%14;
+        for index in 0..count+2 {
+            for rewrite in [true,false] {
+                for accept in [true,false] {
+                    let mut indices=list<int>();
+                    let mut repairs=list<(int,option<int>)>();
+                    let status=_git_reflog_drop(count,index,rewrite,
+                        |at| { push(indices,at); accept },
+                        |at,from| { push(repairs,(at,from)); });
+                    if index>=count {
+                        test.equal(status,-3i32);
+                        test.equal(list_len(indices),0);
+                    } else {
+                        let slot=count-index-1;
+                        test.equal(_git_reflog_slot(count,index),some(slot));
+                        test.equal(indices,[slot]);
+                        test.equal(status,if accept { 0i32 } else { -1i32 });
+                    }
+                    if accept && rewrite && index>0 && index<count {
+                        let next=count-index-1;
+                        let from=if index+1==count { none() } else { some(next-1) };
+                        test.equal(repairs,[(next,from)]);
+                    } else {
+                        test.equal(list_len(repairs),0);
+                    }
+                }
+            }
+        }
         ok(())
     })
 }

@@ -1534,6 +1534,73 @@ unsafe fn check_utilities() {
     }
 }
 
+// Write a separate log without changing the checkout's own references.
+// Verify storage order and rewrites after a round trip through the backend.
+unsafe fn check_reflog(*mut git_repository repo) {
+    extern "C" {
+        fn rustv_git_reflog_entry__free(*mut c_void entry);
+        fn rustv_git_reflog_free(*mut c_void log);
+        fn rustv_git_reflog_read(*mut *mut c_void out,*mut git_repository repo,*const u8 name) -> c_int;
+        fn rustv_git_reflog_write(*mut c_void log) -> c_int;
+        fn rustv_git_reflog_append(*mut c_void log,*const Oid id,
+            *const Signature committer,*const u8 message) -> c_int;
+        fn rustv_git_reflog_rename(*mut git_repository repo,*const u8 old,*const u8 new) -> c_int;
+        fn rustv_git_reflog_delete(*mut git_repository repo,*const u8 name) -> c_int;
+        fn rustv_git_reflog_entrycount(*const c_void log) -> usize;
+        fn rustv_git_reflog_entry_byindex(*const c_void log,usize index) -> *const c_void;
+        fn rustv_git_reflog_entry_id_old(*const c_void row) -> *const Oid;
+        fn rustv_git_reflog_entry_id_new(*const c_void row) -> *const Oid;
+        fn rustv_git_reflog_entry_committer(*const c_void row) -> *const Signature;
+        fn rustv_git_reflog_entry_message(*const c_void row) -> *const u8;
+        fn rustv_git_reflog_drop(*mut c_void log,usize index,c_int rewrite) -> c_int;
+    }
+    unsafe {
+        let name=b"refs/heads/rustv-log-check\0".as_ptr();
+        let moved=b"refs/heads/rustv-log-moved\0".as_ptr();
+        let mut log=null_mut();
+        let mut signature=null_mut();
+        let email=b"demo@example.invalid\0".as_ptr();
+        assert_eq!(rustv_git_reflog_read(&mut log,repo,name),0);
+        assert_eq!(rustv_git_reflog_entrycount(log),0);
+        assert_eq!(rustv_git_signature_new(&mut signature,b"Tests\0".as_ptr(),email,123,60),0);
+        for i in 1..=4 {
+            let msg=if i==1 { std::ptr::null() } else { b"new\nsubject\0".as_ptr() };
+            assert_eq!(rustv_git_reflog_append(log,&[i;20],signature,msg),0);
+            let row=rustv_git_reflog_entry_byindex(log,0);
+            assert_eq!(*rustv_git_reflog_entry_id_old(row),[i-1;20]);
+            assert_eq!(*rustv_git_reflog_entry_id_new(row),[i;20]);
+            let copy=rustv_git_reflog_entry_committer(row);
+            assert!(!copy.is_null());
+            assert_ne!(copy,signature as *const Signature);
+            if i==1 { assert!(rustv_git_reflog_entry_message(row).is_null()); }
+            else { assert_eq!(CStr::from_ptr(rustv_git_reflog_entry_message(row).cast()).to_bytes(),b"new subject"); }
+        }
+        rustv_git_signature_free(signature);
+        assert_eq!(rustv_git_reflog_write(log),0);
+        rustv_git_reflog_free(log);
+        assert_eq!(rustv_git_reflog_rename(repo,name,moved),0);
+        assert_eq!(rustv_git_reflog_read(&mut log,repo,moved),0);
+        assert_eq!(rustv_git_reflog_entrycount(log),4);
+        assert!(rustv_git_reflog_entry_byindex(log,4).is_null());
+        assert_eq!(rustv_git_reflog_drop(log,4,0),-3);
+        assert_eq!(rustv_git_reflog_drop(log,1,1),0);
+        let tip=rustv_git_reflog_entry_byindex(log,0);
+        assert_eq!(*rustv_git_reflog_entry_id_new(tip),[4;20]);
+        assert_eq!(*rustv_git_reflog_entry_id_old(tip),[2;20]);
+        assert_eq!(rustv_git_reflog_drop(log,2,1),0);
+        let base=rustv_git_reflog_entry_byindex(log,1);
+        assert_eq!(*rustv_git_reflog_entry_id_old(base),[0;20]);
+        assert_eq!(rustv_git_reflog_drop(log,1,0),0);
+        assert_eq!(*rustv_git_reflog_entry_id_old(tip),[2;20]);
+        assert_eq!(rustv_git_reflog_drop(log,0,1),0);
+        assert_eq!(rustv_git_reflog_entrycount(log),0);
+        rustv_git_reflog_free(log);
+        assert_eq!(rustv_git_reflog_delete(repo,moved),0);
+        rustv_git_reflog_entry__free(null_mut());
+        rustv_git_reflog_free(null_mut());
+    }
+}
+
 unsafe fn check_values(&CStr dest) {
     unsafe {
         check_proxy_options();
@@ -1571,6 +1638,7 @@ unsafe fn check_values(&CStr dest) {
 
 unsafe fn check_worktree(*mut git_repository repo, &CStr dest) {
     unsafe {
+        check_reflog(repo);
         check_history(repo);
         check_mailmap(repo,dest);
         check_ident(repo);
