@@ -419,6 +419,7 @@ embedded_modules! {
     "initrd",
     "physics",
     "autodiff",
+    "avi",
     "safetensors",
     "multipart",
     "sse",

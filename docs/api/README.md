@@ -134,6 +134,7 @@ Find a module by task. Each guide contains examples and a reference for its publ
 | --- | --- | --- |
 | [`atlas`](atlas.md) | Pack a sprite atlas | [core/atlas](../../core/atlas/README.md) |
 | [`audio`](audio.md) | Play a WAV file | [core/audio](../../core/audio/README.md) |
+| [`avi`](avi.md) | Read and write AVI packets | [core/avi](../../core/avi/README.md) |
 | [`color`](color.md) | Build, compare and display palettes | [core/color](../../core/color/README.md) |
 | [`datagrid`](datagrid.md) | Browse a virtual table | [core/datagrid](../../core/datagrid/README.md) |
 | [`dsp`](dsp.md) | Filter audio and sensor readings | [core/dsp](../../core/dsp/README.md) |

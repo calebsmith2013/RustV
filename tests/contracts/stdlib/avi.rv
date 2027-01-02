@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std avi;
+use std bytes;
+use std compression;
+use std encoding;
+use std test;
+
+// A bit-exact FFmpeg test pattern with 2 PNG frames at 2 fps.
+// The first stream is mono, 8-bit, 8 kHz PCM silence.
+fn independent_avi() -> result<bytes> {
+    compression.gunzip(encoding.decode64(text_join([
+        "H4sIAAAAAAAC/+3cv0sCYRgH8Of0IIuTjnKwIJIgcLStscKy64dFWeAQaB2hYChemVRD1FRbazTU1tRfEATV2BiN",
+        "0dhegVBi7/veGe9lW+N9P6jv+9773gmnPtz7eHcLxsTEQ4JodNmIzBiLqesBopxZLmQr+dwwEUUu2uh1nwS9nchn",
+        "V51SF2VzmYxva08nsjbLBfYU28pumZbyaxxvj/TbdVGqRA1GHsfWX9fFWEWM4U+FAjS1lJwO62IVIRbbXiUAAAAA",
+        "AAAA8BSeg3j5lYOo5E1rdj6ZkMfxXIOc18iSnYOgn2U+kYOIsnrUGeMT64WJb0v7471bchND5ho+EQAAAAAAAABv",
+        "qZTKpbjU9pGcV1Ckurvvr3MteK5BZQOL5kaBPXI1D+9Xvi9qfny/ALyI53xTEaKNYiUvzgdTifYBwLP4fy8rLDYc",
+        "zScTwY7eDlYNGpPxheYhVYC/1h9PLVa0lybTlnPcpdDc4P0Tq3Qa8dFU9Wwtk8nUOu8aStenv56+PHzjAccYT8av",
+        "xjIHhGgDAIgDAIA4AAB89pH9z+yjW5593AY17aOhhHb99ZuT5yJmIACAIw8AQBwAgJY4MOJHHAD4j7xZHTon+z4z",
+        "/H404tou1b62i7c1Vl+R+suq0++0dwLu9oHmXv9Yt689a/a/6+7xXyF3W+1xt7U+Iv47/wakS14+1EcAAA=="
+    ],""))?,18388)
+}
+
+fn test_avi_read() -> result<unit> {
+    let data = independent_avi()?;
+    let n = bytes.len(data);
+    let header = avi.parse(data,n)?;
+    test.equal(avi.parse(data[..9948],n)?,header);
+    test.equal(header.video,avi.Video("png",2,2,2,1));
+    test.equal(header.audio,some(avi.Pcm(8000,1,8,8,0)));
+    test.equal((header.frames,header.start,header.end),(2,9948,18220));
+    trials(|seed| {
+        // Any prefix through the movi tag describes the same file.
+        let end = header.start+seed%(n-header.start+1);
+        test.equal(avi.parse(data[..end],n)?,header);
+        let mut at = header.start;
+        let mut sizes = list<int>();
+        let mut samples = 0;
+        while at<header.end {
+            let part = avi.packet(header,at,data[at..at+8])?;
+            test.equal(part.offset,at+8);
+            test.equal(part.next,part.offset+part.size+part.size%2);
+            if part.kind=="audio" {
+                samples += part.size;
+            } else {
+                test.equal(part.kind,"video");
+                test.equal(data[part.offset..part.offset+8],hex"89504e470d0a1a0a");
+                push(sizes,part.size);
+            }
+            at = part.next;
+        }
+        test.equal(sizes,[93,97]);
+        test.equal(samples,8000);
+        test.equal(at,header.end);
+        ok(())
+    })?;
+    let dropped = avi.packet(header,10980,hex"3031646300000000")?;
+    test.equal((dropped.kind,dropped.size,dropped.next),("repeat",0,10988));
+    let record = avi.packet(header,9948,hex"4c4953541000000072656320")?;
+    test.equal((record.kind,record.offset,record.size,record.next),("record",9960,12,9972));
+    let skip = avi.packet(header,9960,hex"4a554e4b03000000")?;
+    test.equal((skip.kind,skip.next),("skip",9972));
+    ok(())
+}
+
+fn test_avi_write() -> result<unit> {
+    let video = avi.Video("mjpeg",144,96,30000,1001);
+    let pcm = some(avi.Pcm(48000,2,16,16,0));
+    let chunks = [avi.Chunk("video",3),avi.Chunk("audio",8),avi.Chunk("video",6)];
+    let outer = avi.envelope(video,pcm,chunks)?;
+    let first = avi.chunk("video",b"abc")?;
+    test.equal(first,hex"303064630300000061626300");
+    let sound = avi.chunk("audio",hex"0000ffff00400080")?;
+    let last = avi.chunk("video",b"abcdef")?;
+    let file = bytes.join([outer.header,first,sound,last,outer.index],b"");
+    let header = avi.parse(outer.header,bytes.len(file))?;
+    test.equal(header.video,video);
+    test.equal(header.audio,pcm);
+    test.equal(header.frames,2);
+    test.equal(header.start,324);
+    test.equal(header.end,366);
+    test.equal(outer.header[32..36],hex"57820000");
+    test.equal(outer.index,hex"6964783130000000303064631000000004000000030000003031776210000000100000000800000030306463100000002000000006000000");
+    let mut pos = header.start;
+    for item in chunks {
+        let part = avi.packet(header,pos,file[pos..pos+8])?;
+        test.equal((part.kind,part.size),(item.kind,item.size));
+        pos = part.next;
+    }
+    test.equal(pos,header.end);
+    // A fixed-size video stream permits one sample or a null repeat,
+    // but not partial or grouped samples.
+    let mut fixed = outer.header;
+    test.equal(fixed[152..156],hex"00000000");
+    fixed[152] = 3;
+    let fixed_header = avi.parse(fixed,bytes.len(file))?;
+    let first_part = avi.packet(fixed_header,fixed_header.start,first[..8])?;
+    test.equal((first_part.kind,first_part.size),("video",3));
+    let repeat = avi.packet(fixed_header,first_part.next,hex"3030646300000000")?;
+    test.equal(repeat.kind,"repeat");
+    test.expect(is_err(avi.packet(fixed_header,first_part.next,hex"3030646301000000")),
+        "partial fixed-size video sample");
+    test.expect(is_err(avi.packet(fixed_header,first_part.next,last[..8])),
+        "grouped fixed-size video samples");
+    let silent = avi.envelope(video,none(),[chunks[0]])?;
+    let prefix = silent.header;
+    let metadata = avi.parse(prefix,bytes.len(prefix)+bytes.len(first)+bytes.len(silent.index))?;
+    test.equal(metadata.audio,none());
+    test.equal(metadata.start,224);
+
+    // A 5.1-channel layout with twenty significant bits in each
+    // three-byte sample must survive the header rewrite.
+    let surround = some(avi.Pcm(48000,6,24,20,63));
+    let full = avi.envelope(video,surround,[chunks[0],avi.Chunk("audio",18)])?;
+    let total = bytes.len(full.header)+bytes.len(first)+26+bytes.len(full.index);
+    let again = avi.parse(full.header,total)?;
+    test.equal(again.audio,surround);
+    test.equal(again.start,348);
+
+    trials(|seed| {
+        let channels = 1+seed%6;
+        let bits = [8,16,24,32][(seed>>8)%4];
+        let mask = if (seed&0x10000)==0 { 0 } else { (1<<channels)-1 };
+        let format = some(avi.Pcm(48000,channels,bits,bits,mask));
+        let payloads = [sample_bytes(seed,1+(seed>>24)%17),
+            sample_bytes(seed^1,channels*(bits/8)*(1+(seed>>32)%5))];
+        let items = [avi.Chunk("video",bytes.len(payloads[0])),
+            avi.Chunk("audio",bytes.len(payloads[1]))];
+        let ends = avi.envelope(video,format,items)?;
+        let movie = bytes.join([ends.header,avi.chunk("video",payloads[0])?,
+            avi.chunk("audio",payloads[1])?,ends.index],b"");
+        let info = avi.parse(ends.header,bytes.len(movie))?;
+        test.equal(info.audio,format);
+        // The audio format is the last header chunk before the movie list.
+        let extended = mask!=0 || channels>2 || bits>16;
+        let size = if extended { 40 } else { 16 };
+        let tag = bytes.len(ends.header)-12-size;
+        test.equal(ends.header[tag..tag+2],if extended { hex"feff" } else { hex"0100" });
+        let mut next = info.start;
+        for i in 0..2 {
+            let part = avi.packet(info,next,movie[next..next+8])?;
+            test.equal(part.kind,items[i].kind);
+            test.equal(movie[part.offset..part.offset+part.size],payloads[i]);
+            next = part.next;
+        }
+        test.equal(next,info.end);
+        ok(())
+    })
+}
+
+fn test_avi_limits() -> result<unit> {
+    let data = independent_avi()?;
+    let n = bytes.len(data);
+    let info = avi.parse(data,n)?;
+    for i in [0,4,11,12,23,64,511,8000,9947] {
+        test.expect(is_err(avi.parse(data[..i],n)),"truncated prefix");
+    }
+    for i in [0,n-1,n+1,0x100000008,~0] {
+        test.expect(is_err(avi.parse(data,i)),"mismatched RIFF length");
+    }
+    for bad in [b"",b"00wb",hex"3030646302000000",hex"30316463ffffffff",
+                hex"3031646200000080",hex"4c49535402000000"] {
+        test.expect(is_err(avi.packet(info,info.start,bad)),"invalid packet");
+    }
+    for at in [0,info.start-1,info.start+1,info.end-6,info.end,~0] {
+        test.expect(is_err(avi.packet(info,at,hex"3031646302000000")),"invalid offset");
+    }
+    let frame = avi.Chunk("video",2);
+    let video = avi.Video("png",1,1,1,1);
+    let audio = some(avi.Pcm(48000,2,16,16,0));
+    for bad in [avi.Video("raw",1,1,1,1),avi.Video("png",0,1,1,1),
+            avi.Video("png",1,32768,1,1),avi.Video("png",1,1,0,1),avi.Video("png",1,1,~0,0)] {
+        test.expect(is_err(avi.envelope(bad,none(),[frame])),"invalid video");
+    }
+    for bad in [avi.Pcm(0,1,8,8,0),avi.Pcm(48000,~0,32,32,0),avi.Pcm(1000,4,7,7,0),
+            avi.Pcm(48000,2,16,18,3),avi.Pcm(48000,2,16,16,4),avi.Pcm(48000,1,8,8,1<<32)] {
+        test.expect(is_err(avi.envelope(video,some(bad),[frame,avi.Chunk("audio",16)])),"invalid audio");
+    }
+    for bad in [avi.Chunk("missing",1),avi.Chunk("video",0),avi.Chunk("video",0xffffff00),
+            avi.Chunk("audio",2),avi.Chunk("video",~0)] {
+        test.expect(is_err(avi.envelope(video,none(),[frame,bad])),"invalid payload");
+    }
+    test.expect(is_err(avi.envelope(video,audio,[frame,avi.Chunk("audio",3)])),"partial sample");
+    test.expect(is_err(avi.chunk("audio",b"")),"empty packet");
+    test.expect(is_err(avi.chunk("text",b"x")),"invalid kind");
+    // CorePNG delta frames cannot be decoded as independent images.
+    let ends = avi.envelope(video,none(),[frame])?;
+    let mut core = ends.header;
+    // Account for the eight-byte packet header and two payload bytes.
+    let size = bytes.len(core)+10+bytes.len(ends.index);
+    test.equal(avi.parse(core,size)?.video.codec,"png");
+    let codec = bytes.len(core)-36;
+    test.equal(core[codec..codec+4],b"MPNG");
+    for i in 0..4 { core[codec+i] = b"PNG1"[i]; }
+    test.expect(is_err(avi.parse(core,size)),"CorePNG codec");
+    trials(|seed| {
+        let bad = seed | 0x80000000;
+        let mut copy = data;
+        let offset = [4,16,28,9940][seed%4];
+        let four = encoding.uint_le(bad & 0xffffffff,4)?;
+        for i in 0..4 { copy[offset+i] = four[i]; }
+        test.expect(is_err(avi.parse(copy,n)),"oversized header length");
+        ok(())
+    })
+}

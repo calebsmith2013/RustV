@@ -17,7 +17,7 @@ use std::process::Command;
 
 const USAGE: &str = "usage: rustv1 web [--playground] [--console [-O] | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console [-O]] PROJECT -o APP.wasm";
 pub(super) const MODULES: &[&str] = &[
-    "algorithms", "arduino", "atlas", "autodiff", "bigdecimal", "binary", "buffer", "bytes",
+    "algorithms", "arduino", "atlas", "autodiff", "avi", "bigdecimal", "binary", "buffer", "bytes",
     "calendar", "case", "cbor", "collections", "color", "compression", "crc", "cron", "crypto",
     "csv", "datagrid", "decimal", "devices", "devicetree", "diff", "disk", "dsp", "editing", "elf",
     "encoding", "error", "fat", "firmware", "forms", "fuzzy", "geo", "graph", "grid", "hash",

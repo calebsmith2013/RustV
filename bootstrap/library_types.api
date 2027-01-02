@@ -21,6 +21,12 @@ autodiff	Gates	-	eq
 autodiff	Gradients	-	eq
 autodiff	Graph	-	eq
 autodiff	Trace	-	eq
+avi	Chunk	-	eq
+avi	Envelope	-	eq
+avi	Header	-	eq
+avi	Packet	-	eq
+avi	Pcm	-	eq
+avi	Video	-	eq
 bigdecimal	Decimal	-	eq
 bigdecimal	Rounding	-
 binary	Decoder	T:send	none

@@ -327,6 +327,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/safetensors.rs build/safetensors-stage2.rs
 	build/rustv2 emit-module --sdk-module autodiff core/autodiff/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv core/autodiff/autodiff_lora.rv -o build/autodiff-stage2.rs
 	cmp build/autodiff.rs build/autodiff-stage2.rs
+	build/rustv2 emit-module --sdk-module avi core/avi/avi.rv -o build/avi-stage2.rs
+	cmp build/avi.rs build/avi-stage2.rs
 	build/rustv2 emit-module --sdk-module initrd core/initrd/initrd.rv core/initrd/cpio.rv -o build/initrd-stage2.rs
 	cmp build/initrd.rs build/initrd-stage2.rs
 	build/rustv2 emit-module --sdk-module disk core/disk/disk.rv core/uefi/disk_tables.rv -o build/disk-stage2.rs

@@ -165,7 +165,7 @@ def module_sources(source, directory, parent_paths):
                 yield target, selected, False
 
 
-RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "bigdecimal", "binary", "buffer", "bytes", "calendar", "case", "cbor", "cli", "collections", "color", "compression", "crc", "cron", "crypto", "csv", "datagrid", "db", "decimal", "devices", "devicetree", "diff", "disk", "docopt", "dotenv", "dsp", "editing", "elf", "encoding", "env", "fat", "firmware", "forms", "fs", "fuzzy", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "humanize", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "mssql", "multiboot", "multipart", "music", "mysql", "navigation", "net", "neural", "numeric", "option", "packed", "packet", "parallel", "parquet", "pcm", "pe", "physics", "plot", "postgres", "psf", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse", "stats", "streams", "strokes", "tar", "task", "tensor", "terminal", "test", "text", "time", "tokenizer", "toml", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
+RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "avi", "bigdecimal", "binary", "buffer", "bytes", "calendar", "case", "cbor", "cli", "collections", "color", "compression", "crc", "cron", "crypto", "csv", "datagrid", "db", "decimal", "devices", "devicetree", "diff", "disk", "docopt", "dotenv", "dsp", "editing", "elf", "encoding", "env", "fat", "firmware", "forms", "fs", "fuzzy", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "humanize", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "mssql", "multiboot", "multipart", "music", "mysql", "navigation", "net", "neural", "numeric", "option", "packed", "packet", "parallel", "parquet", "pcm", "pe", "physics", "plot", "postgres", "psf", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse", "stats", "streams", "strokes", "tar", "task", "tensor", "terminal", "test", "text", "time", "tokenizer", "toml", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
 
 
 # These workers and codecs borrow callbacks, record metadata or streams.
@@ -266,7 +266,7 @@ ADAPTER_SIGNATURES = {
 
 # These RustV records replace read-only host results. Keep their fields
 # in the editor without exporting unchecked positional constructors.
-READ_ONLY = {"autodiff": ("Carry",),
+READ_ONLY = {"autodiff": ("Carry",), "avi": ("Packet", "Envelope"),
              "devicetree": ("Header",), "multiboot": ("Header",),
              "crypto": ("Sealed",),
              "http_stream": ("ResponseHead", "Received", "Response", "RequestBlock", "Upload"),
