@@ -137,6 +137,8 @@ args	avi.Chunk	kind	size
 args	avi.Pcm	rate	channels	bits	valid_bits	channel_mask
 args	avi.Video	codec	width	height	rate	scale
 args	avi.chunk	kind	payload
+args	avi.decode_dib	video	bitmap
+args	avi.encode_dib	video	rgba
 args	avi.envelope	video	audio	chunks
 args	avi.packet	header	at	lead
 args	avi.parse	prefix	file_size

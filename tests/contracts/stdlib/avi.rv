@@ -199,6 +199,122 @@ fn test_avi_limits() -> result<unit> {
         let four = encoding.uint_le(bad & 0xffffffff,4)?;
         for i in 0..4 { copy[offset+i] = four[i]; }
         test.expect(is_err(avi.parse(copy,n)),"oversized header length");
+        // Keep the stream tag valid so only the payload length fails.
+        let lead = bytes.join([data[info.start..info.start+4],four],b"");
+        test.expect(is_err(avi.packet(info,info.start,lead)),"oversized packet length");
+        let fragment = 4*(1+seed%4096)+1+seed%3;
+        let trail = avi.Chunk("audio",fragment);
+        test.expect(is_err(avi.envelope(video,audio,[frame,trail])),"truncated stereo sample");
+        ok(())
+    })
+}
+
+fn test_avi_bitmap() -> result<unit> {
+    let pixels = hex"010203ff101112ff212223ff303132ff";
+    let codecs = ["bgr24","bgr24-top","bgrx32","bgrx32-top"];
+    let expected = [hex"23222132313000000302011211100000",hex"03020112111000002322213231300000",
+        hex"232221ff323130ff030201ff121110ff",hex"030201ff121110ff232221ff323130ff"];
+    for i, codec in codecs {
+        let video = avi.Video(codec,2,2,25,1);
+        let raw = avi.encode_dib(video,pixels)?;
+        test.equal(raw,expected[i]);
+        test.equal(avi.decode_dib(video,raw)?,pixels);
+        let part = avi.chunk("bitmap",raw)?;
+        let outer = avi.envelope(video,none(),[avi.Chunk("bitmap",16)])?;
+        test.equal(part[..8],hex"3030646210000000");
+        test.equal(outer.index[8..12],b"00db");
+        test.equal(outer.header[100..108],hex"7374726838000000");
+        test.equal(outer.header[112..116],b"DIB ");
+        test.equal(outer.header[180..184],if i%2==0 { hex"02000000" } else { hex"feffffff" });
+        test.equal(outer.header[186..188],if i<2 { hex"1800" } else { hex"2000" });
+        test.equal(outer.header[188..196],hex"0000000010000000");
+        let size = bytes.len(outer.header)+bytes.len(part)+bytes.len(outer.index);
+        let head = avi.parse(outer.header,size)?;
+        test.equal(head.video,video);
+        for lead in [part[..8],hex"3030646310000000"] {
+            let item = avi.packet(head,head.start,lead)?;
+            test.equal((item.kind,item.size),("video",16));
+        }
+        test.equal(avi.packet(head,head.start,hex"3030646200000000")?.kind,"repeat");
+        test.expect(is_err(avi.packet(head,head.start,hex"303064620c000000")),"missing row padding");
+        // Padding bytes and the high byte in BGRX carry no alpha.
+        let mut padded = raw;
+        padded[7] = 27;
+        padded[15] = 42;
+        test.equal(avi.decode_dib(video,padded)?,pixels);
+    }
+    trials(|seed| {
+        let width = 1+seed%31;
+        let height = 1+(seed>>8)%11;
+        let codec = codecs[(seed>>16)%4];
+        let video = avi.Video(codec,width,height,30000,1001);
+        let mut source = sample_bytes(seed,width*height*4);
+        for i in 0..(width*height) { source[4*i+3] = 255; }
+        let raw = avi.encode_dib(video,source)?;
+        let stride = if (seed>>16)%4<2 { ((width*3+3)/4)*4 } else { width*4 };
+        test.equal(bytes.len(raw),stride*height);
+        test.equal(avi.decode_dib(video,raw)?,source);
+        let item = avi.Chunk("bitmap",stride*height);
+        let outer = avi.envelope(video,none(),[item])?;
+        let chunk = avi.chunk("bitmap",raw)?;
+        let size = bytes.len(outer.header)+bytes.len(chunk)+bytes.len(outer.index);
+        let head = avi.parse(outer.header,size)?;
+        test.equal(head.video,video);
+        let parsed = avi.packet(head,head.start,chunk[..8])?;
+        test.equal((parsed.kind,parsed.size),("video",stride*height));
+        ok(())
+    })
+}
+
+fn test_avi_bitmap_limits() -> result<unit> {
+    let v = avi.Video("bgr24",2,2,30,1);
+    let packet = avi.Chunk("bitmap",16);
+    let info = avi.envelope(v,none(),[packet])?;
+    let size = bytes.len(info.header)+24+bytes.len(info.index);
+    for image_size in [0,12,16] {
+        let mut data = info.header;
+        data[192] = image_size;
+        test.equal(avi.parse(data,size)?.video,v);
+    }
+    for offset in [152,186,192] {
+        let mut data = info.header;
+        data[offset] = 5;
+        test.expect(is_err(avi.parse(data,size)),"bad sample, depth or image size");
+    }
+    for codec in ["mjpeg","png","rgb16"] {
+        let wrong = avi.Video(codec,2,2,30,1);
+        test.expect(is_err(avi.envelope(wrong,none(),[packet])),"codec mismatch");
+        test.expect(is_err(avi.decode_dib(wrong,b"")),"wrong decoder");
+        test.expect(is_err(avi.encode_dib(wrong,b"")),"wrong encoder");
+    }
+    for n in [1,12,15,17,32,0xfffffff] {
+        test.expect(is_err(avi.envelope(v,none(),[avi.Chunk("bitmap",n)])),"incorrect bitmap size");
+    }
+    test.expect(is_err(avi.envelope(v,none(),[avi.Chunk("video",16)])),"expected bitmap tag");
+    test.expect(is_err(avi.encode_dib(v,hex"01020300010203ff010203ff010203ff")),"missing alpha support");
+    test.expect(is_err(avi.encode_dib(v,b"short")),"truncated RGB");
+    test.expect(is_err(avi.decode_dib(v,b"short")),"truncated DIB");
+    test.expect(is_err(avi.decode_dib(avi.Video("bgrx32",32767,32767,30,1),b"")),"too large");
+    test.expect(is_err(avi.encode_dib(avi.Video("bgr24",~0,~0,30,1),b"")),"overflow");
+    trials(|seed| {
+        let w = 1+draw(seed,0)%31;
+        let h = 1+draw(seed,1)%17;
+        let codecs = ["bgr24","bgr24-top","bgrx32","bgrx32-top"];
+        let video = avi.Video(codecs[seed%4],w,h,30,1);
+        let bytes_per_pixel = if seed%4<2 { 3 } else { 4 };
+        let stride = (w*bytes_per_pixel+3)/4*4;
+        let count = stride*h;
+        let short = draw(seed,2)%count;
+        test.expect(is_err(avi.decode_dib(video,sample_bytes(seed,short))),"incomplete rows");
+        let mut source = sample_bytes(seed,4*w*h);
+        for i in 0..w*h { source[4*i+3] = 255; }
+        source[4*(draw(seed,3)%(w*h))+3] = draw(seed,4)%255;
+        test.expect(is_err(avi.encode_dib(video,source)),"nonopaque pixel");
+        let chunk = avi.Chunk("bitmap",count);
+        let header = avi.envelope(video,none(),[chunk])?;
+        let length = bytes.len(header.header)+8+count+bytes.len(header.index);
+        test.expect(is_err(avi.parse(header.header,length-1)),"incomplete file");
+        test.expect(is_err(avi.envelope(video,none(),[avi.Chunk("bitmap",count+1)])),"extra bitmap byte");
         ok(())
     })
 }

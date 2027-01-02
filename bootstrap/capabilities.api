@@ -137,6 +137,8 @@ call	avi.Chunk	FPSWB	-
 call	avi.Pcm	FPSWB	-
 call	avi.Video	FPSWB	-
 call	avi.chunk	FPSWB	-
+call	avi.decode_dib	FPSWB	-
+call	avi.encode_dib	FPSWB	-
 call	avi.envelope	FPSWB	-
 call	avi.packet	FPSWB	-
 call	avi.parse	FPSWB	-

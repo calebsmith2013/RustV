@@ -1,6 +1,6 @@
 # Read and write AVI packets
 
-Use `use std avi;` for classic [RIFF AVI](https://learn.microsoft.com/en-us/windows/win32/directshow/avi-riff-file-reference) with one MJPEG or PNG video stream and optional interleaved integer PCM audio. The RustV module reads container metadata and constructs headers, packets and an index. It leaves file access and image decoding to the caller. Each video packet holds an independent image. The parser rejects CorePNG `PNG1` streams because their packets can depend on earlier frames.
+Use `use std avi;` for classic [RIFF AVI](https://learn.microsoft.com/en-us/windows/win32/directshow/avi-riff-file-reference) with one RGB bitmap, MJPEG or PNG video stream and optional interleaved integer PCM audio. The RustV module reads container metadata and constructs headers, packets and an index. It converts raw RGB bitmaps to and from RGBA8. File access and decoding JPEG or PNG packets remain with the caller. Each video packet holds an independent image. The parser rejects CorePNG `PNG1` streams because their packets can depend on earlier frames.
 
 ## Pack and locate a frame
 
@@ -37,7 +37,7 @@ png 2x2 93 bytes
 
 ### `avi.Video`
 
-Describe the codec, pixel width, height, rate and scale. The frame rate in frames per second is rate divided by scale, so `30000,1001` retains a fractional rate. Use `"mjpeg"` or `"png"`, dimensions from 1 through 32767 and a rate from 0.001 through 1000. A PNG writer declares 32 bits per pixel. The decoder must still check each image against the declared dimensions.
+Describe the codec, pixel width, height, rate and scale. The frame rate in frames per second is rate divided by scale, so `30000,1001` retains a fractional rate. Use dimensions from 1 through 32767 and a rate from 0.001 through 1000. The codecs are `"mjpeg"`, `"png"`, `"bgr24"`, `"bgr24-top"`, `"bgrx32"` and `"bgrx32-top"`. A PNG writer declares 32 bits per pixel. The decoder must still check each image against the declared dimensions.
 
 ### `avi.Pcm`
 
@@ -47,20 +47,20 @@ For ordinary stereo, use `avi.Pcm(48000,2,16,16,0)`. For 20-bit 5.1 surround sto
 
 ### `avi.Chunk`
 
-Describe a packet by kind (`"video"` or `"audio"`) and payload byte count. Exclude the eight-byte packet header and any padding from this count.
+Describe a packet by kind (`"video"` for a compressed image, `"bitmap"` for uncompressed RGB or `"audio"` for PCM) and payload byte count. Exclude the eight-byte packet header and any padding from this count.
 
 ### `avi.parse`
 
 Supply the file bytes or a prefix through the `movi` tag and the complete file size. The header must fit in 16 MiB. Parsing checks one RIFF, the main header and the [stream headers](https://learn.microsoft.com/en-us/previous-versions/ms779638(v=vs.85)). The video and optional audio stream can occur in either order. The movie data and index need not be resident.
 
 Use the returned `start` and `end` as an absolute half-open byte range. A frame count of zero means the count was omitted. Read packets in file order and check any declared count after the last packet. The parser rejects delayed streams, multiple RIFF segments, disabled tracks and files that require index-based playback.
-For a fixed-size video stream, each nonempty packet must contain exactly one sample; grouped samples are rejected by `avi.packet`.
+For a fixed-size video stream, each nonempty packet must contain exactly one sample. The packet reader rejects grouped samples.
 
 ### `avi.packet`
 
 Pass the header, the absolute position of a chunk and at least its first eight bytes. Include four more bytes for a `LIST`. Use `offset` and `size` for the payload and `next` for the following chunk, including the pad after an odd length. Cap the number of packets, individual payloads and decoded images to suit your application.
 
-- For `video`, decode the payload with an image decoder such as [raster](raster.md). Some MJPEG packets omit JPEG Huffman tables; these need an MJPEG-aware decoder or insertion of the missing standard tables before using `raster`.
+- For `video`, inspect `header.video.codec`. Use `avi.decode_dib` for RGB bitmaps and an image decoder such as [raster](raster.md) for JPEG or PNG. Some MJPEG packets omit their Huffman tables. Use a decoder that supports abbreviated MJPEG frames for those packets.
 - For `repeat`, advance the clock by one frame and display the preceding image again. Reject this packet if there is no earlier frame.
 - For `audio`, read complete PCM sample frames using the header's audio format.
 - For `record`, visit the child packets inside its payload. Check that each child's `next` stays inside the record and limit nesting.
@@ -68,10 +68,41 @@ Pass the header, the absolute position of a chunk and at least its first eight b
 
 ### `avi.chunk`
 
-Wrap a nonempty payload as stream 00 video or stream 01 audio. The function adds the size word and the alignment byte when needed. It does not inspect image contents.
+Wrap a nonempty payload with tag `00dc` for a compressed `video`, `00db` for a `bitmap` or `01wb` for `audio`. The function adds the size word and the alignment byte when needed. It leaves the payload unchanged.
 
 ### `avi.envelope`
 
 Pass the video format, an optional PCM description and the packet descriptions in file order. Write the returned `header`, all encoded chunks in the same order and the [index](https://learn.microsoft.com/en-us/previous-versions/ms779634(v=vs.85)) in `index`. The header includes the `movi` tag. To keep memory use low, spool chunks while collecting their sizes. Copy the spool between the two returned buffers.
 
 The writer accepts up to 1,048,576 packets within the 32-bit RIFF length. Include at least one video frame and at least one audio packet for a declared audio track. Every video packet is a key frame. The caller chooses the interleaving and audio duration.
+
+## Store RGB pixels directly
+
+A [device-independent bitmap](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapinfoheader) stores blue first and pads each scanline to a multiple of four bytes. In this one-pixel-wide movie the blue pixel is on the bottom row, so its bytes come first. Each row ends with one pad byte.
+
+```rustv playground
+use std avi;
+use std encoding;
+
+fn main() -> result<unit> {
+    let video = avi.Video("bgr24",1,2,24,1);
+    let rgba = hex"ff0000ff0000ffff";
+    let payload = avi.encode_dib(video,rgba)?;
+    print(encoding.hex(payload));
+    print(encoding.hex(avi.decode_dib(video,payload)?));
+    ok(())
+}
+```
+
+```text
+ff0000000000ff00
+ff0000ff0000ffff
+```
+
+### `avi.encode_dib`
+
+Convert top-down, opaque RGBA8 into one uncompressed `BI_RGB` payload. Use `"bgr24"` for three bytes per pixel, or `"bgrx32"` for four with a reserved byte set to 255. Both order rows from bottom to top. Add `-top` to either codec for [top-down rows](https://learn.microsoft.com/en-us/windows/win32/directshow/top-down-vs--bottom-up-dibs). Padding bytes are zero. Pass the payload to `avi.chunk("bitmap",payload)?` and use `"bitmap"` in the matching index entry.
+
+### `avi.decode_dib`
+
+Convert one packet payload to top-down RGBA8. Supply the video descriptor from `avi.parse`. The decoder checks the complete padded length, skips any reserved byte and sets every alpha byte to 255. The packet reader accepts either `db` or `dc` video tags and reports the kind as `"video"` for both. Each conversion is limited to 67,108,864 pixels.
