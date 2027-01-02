@@ -68,3 +68,100 @@ fn test_compiler_slice_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_subscript_bounds() -> result<unit> {
+    let lower=SubscriptRead::Lower(none());
+    let open=SubscriptRead::Lower(some("0u64"));
+    let upper=SubscriptRead::Upper;
+    for (tokens,at,message) in [(["?","i","]"],1,"expected [, got ?"),
+                                (["[","i"],2,"unexpected end of file"),
+                                (["[","i",","],3,"expected ], got ,"),
+                                (["[","..=","]"],2,"inclusive slice requires an end index"),
+                                (["[","i","..","j","@}"],5,"expected ] before the end of the interpolation field")] {
+        let failed=subscript_bounds(tokens,0,|pos,step| {
+            if step==open { return ok((pos,"zero")); }
+            ok((pos+1,"read"))
+        });
+        test.equal(failed,err((at,message)));
+    }
+    test.equal(subscript_bounds(["[","i","]"],0,|pos,step| err((pos,"lower"))),err((1,"lower")));
+    test.equal(subscript_bounds(["[",".."],0,|pos,step| {
+        if step==open { return ok((pos,"zero")); }
+        err((pos,"upper"))
+    }),err((2,"upper")));
+    trials(|n| {
+        let first=int_text(n);
+        let last=int_text(n%1024+1);
+        let mut at=list<(int,SubscriptRead)>();
+        let index=subscript_bounds(["v","[","f","(",first,")","]"],1,|pos,step| {
+            push(at,(pos,step));
+            ok((pos+4,first))
+        });
+        test.equal(at,[(2,lower)]);
+        test.equal(index,ok(SubscriptBounds(7,first,none())));
+        for (sep,inclusive) in [("..",false),("..=",true)] {
+            for omitted in [false,true] {
+                for bounded in [false,true] {
+                    let mut tokens=["x","["];
+                    let mut want=list<(int,SubscriptRead)>();
+                    let mut start="0u64";
+                    if omitted {
+                        push(want,(2,open));
+                    } else {
+                        push(tokens,first);
+                        push(want,(2,lower));
+                        start=first;
+                    }
+                    let middle=list_len(tokens);
+                    push(tokens,sep);
+                    let mut end="None";
+                    if bounded {
+                        push(tokens,last);
+                        push(want,(middle+1,upper));
+                        end="Some("+last+")";
+                    }
+                    push(tokens,"]");
+                    let mut seen=list<(int,SubscriptRead)>();
+                    let parsed=subscript_bounds(tokens,1,|pos,step| {
+                        push(seen,(pos,step));
+                        if step==open { return ok((pos,"0u64")); }
+                        ok((pos+1,tokens[pos]))
+                    });
+                    test.equal(seen,want);
+                    if inclusive && !bounded {
+                        test.equal(parsed,err((list_len(tokens)-1,"inclusive slice requires an end index")));
+                    } else {
+                        test.equal(parsed,ok(SubscriptBounds(list_len(tokens),start,some((middle,end,inclusive)))));
+                    }
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_subscript_projections() -> result<unit> {
+    for (suffix,pos,issue) in [(["."],1,"unexpected end of file"),
+                               ([".","@}"],2,"expected an identifier before the end of the interpolation field"),
+                               ([".","01"],2,"invalid tuple index 01. Use decimal digits without leading zeros")] {
+        let mut events=list<text>();
+        test.equal(subscript_fields(suffix,0,"v",|i,field| { push(events,field); }),err((pos,issue)));
+        test.equal(list_len(events),0);
+    }
+    trials(|n| {
+        let name="field"+int_text(n);
+        let number=int_text(n%32);
+        let mut events=list<(int,text)>();
+        let fields=["]",".",name,".",number,".","value",";"];
+        let path=subscript_fields(fields,1,"item",|i,field| { push(events,(i,field)); });
+        test.equal(path,ok((7,text_join(["item.p_",name,".",number,".p_value"],""))));
+        test.equal(events,[(2,"p_"+name),(4,number),(6,"p_value")]);
+        for tokens in [[".",name,".","show","("],[".",name,".","show",":",":","<","T",">"]] {
+            let mut seen=list<text>();
+            let actual=subscript_fields(tokens,0,"x",|i,field| { push(seen,field); });
+            test.equal(actual,ok((2,"x.p_"+name)));
+            test.equal(seen,["p_"+name]);
+        }
+        ok(())
+    })
+}

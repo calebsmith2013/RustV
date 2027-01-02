@@ -2521,28 +2521,59 @@ impl Parser {
     fn subscript(&mut self, first: usize, value: &str, scope: &Scope) -> Result<String> {
         let pos = self.words.pos;
         let receiver = self.expression_type(scope, first);
-        self.expect("[")?;
-        let start = if self.at_range() { "0u64".into() } else { self.index_expression(scope)? };
-        let slice = self.at_range();
-        self.check_fixed_index(pos, receiver, scope);
-        let start = self.located(pos, start);
-        let (mut indexed, project) = if slice {
-            let range = self.words.pos;
-            let inclusive = self.take()? == "..=";
-            let end = if self.at("]") { None } else { Some(self.index_expression(scope)?) };
-            let end = syntax::rv_subscript_end(inclusive, end)?;
+        #[cfg(rv_scanner)]
+        let (close, start, range) = {
+            use syntax::rv_SubscriptRead as Read;
+            let bounds = syntax::rv_subscript_bounds(
+                syntax::shared_tokens(self.words.all.clone()), pos as u64, |at, step| {
+                    self.words.pos = at as usize;
+                    let code = match step {
+                        Read::v_Lower(Some(default)) => self.located(pos, default),
+                        Read::v_Lower(None) => {
+                            let start = self.index_expression(scope).map_err(|e| (self.words.pos as u64, e))?;
+                            self.check_fixed_index(pos, receiver, scope);
+                            self.located(pos, start)
+                        }
+                        Read::v_Upper => self.index_expression(scope).map_err(|e| (self.words.pos as u64, e))?,
+                    };
+                    Ok((self.words.pos as u64, code))
+                },
+            ).map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+            self.words.pos = bounds.p_next as usize;
+            let range = bounds.p_range.map(|(at, end, inclusive)| (at as usize, end, inclusive));
+            (self.words.pos - 1, bounds.p_start, range)
+        };
+        #[cfg(not(rv_scanner))]
+        let (close, start, range) = {
+            self.expect("[")?;
+            let start = if self.at_range() { "0u64".into() } else { self.index_expression(scope)? };
+            self.check_fixed_index(pos, receiver, scope);
+            let start = self.located(pos, start);
+            let range = if self.at_range() {
+                let at = self.words.pos;
+                let inclusive = self.take()? == "..=";
+                let end = if self.at("]") { None } else { Some(self.index_expression(scope)?) };
+                Some((at, syntax::rv_subscript_end(inclusive, end)?, inclusive))
+            } else {
+                None
+            };
+            let close = self.words.pos;
+            self.expect("]")?;
+            (close, start, range)
+        };
+        let slice = range.is_some();
+        let (mut indexed, project) = if let Some((range, end, inclusive)) = range {
             let graph = &self.declarations.typing.graph;
             let input = if self.external.is_empty() && matches!(graph.parts(receiver), Some(("text", _))) {
                 let words = &self.words.all;
                 let reads = reads::Reads { scope, graph };
-                reads.text_slice(&words[first..pos], &words[pos + 1..range], &words[range + 1..self.words.pos])
+                reads.text_slice(&words[first..pos], &words[pos + 1..range], &words[range + 1..close])
             } else {
                 None
             };
             (syntax::rv_subscript_slice(value.to_owned(), start, end, inclusive, input), false)
         } else {
             let words = &self.words.all;
-            let close = self.words.pos;
             let input = syntax::rv_IndexInput {
                 p_value: value.to_owned(), p_offset: start,
                 p_sequence: matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _))),
@@ -2558,9 +2589,18 @@ impl Parser {
                 },
             )
         };
-        self.expect("]")?;
         let mut result = self.declarations.typing.graph.subscript(pos, receiver, slice);
         if project {
+            #[cfg(rv_scanner)]
+            {
+                let (next, value) = syntax::rv_subscript_fields(
+                    syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64, indexed,
+                    |at, field| result = self.declarations.typing.field(at as usize, result, &field),
+                ).map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+                self.words.pos = next as usize;
+                indexed = value;
+            }
+            #[cfg(not(rv_scanner))]
             while self.at(".") && !self.has_type_arguments()
                 && self.words.as_slice().get(2).is_none_or(|word| word != "(")
             {

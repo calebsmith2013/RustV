@@ -61,3 +61,53 @@ fn subscript_slice(text value, text start, text end, bool inclusive, option<text
     let flag = if inclusive { "true" } else { "false" };
     text_join([head,",",start,",",end,",",flag,")"],"")
 }
+
+// The reader checks expression types and records the runtime site of
+// the lower bound before reading the upper bound, even on an open slice.
+eq enum SubscriptRead { Lower(option<text>), Upper }
+eq struct SubscriptBounds(int next, text start, option<(int,text,bool)> range);
+
+fn subscript_bounds(list<text> tokens, int open,
+                    mut fn(int,SubscriptRead) -> result<(int,text),(int,text)> read)
+        -> result<SubscriptBounds,(int,text)> {
+    let first = pattern_close(tokens,open,"[")?;
+    let token = type_token(tokens,first);
+    let omitted = token==".." || token=="..=";
+    let initial = if omitted { some("0u64") } else { none::<text>() };
+    let (at,start) = read(first,SubscriptRead::Lower(initial))?;
+    let separator = type_token(tokens,at);
+    if separator!=".." && separator!="..=" {
+        let next = pattern_close(tokens,at,"]")?;
+        return ok(SubscriptBounds(next,start,none()));
+    }
+    let inclusive = separator=="..=";
+    let mut close = at+1;
+    let mut upper = none::<text>();
+    if type_token(tokens,close)!="]" {
+        let (end,code) = read(close,SubscriptRead::Upper)?;
+        close=end;
+        upper=some(code);
+    }
+    match subscript_end(inclusive,upper) {
+        err(issue) { err((close,issue)) }
+        ok(end) {
+            let next = pattern_close(tokens,close,"]")?;
+            ok(SubscriptBounds(next,start,some((at,end,inclusive))))
+        }
+    }
+}
+
+// Stop at the first method. The caller needs the final field type to
+// decide whether the borrowed element can be copied directly.
+fn subscript_fields(list<text> tokens, mut int at, mut text value,
+                    mut fn(int,text) -> unit visit) -> result<(int,text),(int,text)> {
+    while type_token(tokens,at)=="." && !explicit_type_arguments(tokens,at) &&
+          type_token(tokens,at+2)!="(" {
+        let (next,field) = field_projection(tokens,at+1)?;
+        visit(at+1,field);
+        value+=".";
+        value+=field;
+        at=next;
+    }
+    ok((at,value))
+}

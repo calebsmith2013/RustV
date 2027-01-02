@@ -3602,8 +3602,11 @@ including the first invalid byte and `MAX_INT`. The temporary length
 case records nested calls, a borrowed view and a skipped operand.
 For changes to `compiler/subscripts.rv`, run
 `python3 tools/contracts.py compiler.subscripts language.read_order --stage 2 --cases 512 --seed 1554137`
-and repeat with stages 0 and 1. The compiler checks cover the emitted
-expressions. The language tests replace a list with another of the same
+and repeat with stages 0 and 1. Check the order of lower and upper
+bound callbacks, the cursor on invalid input and where borrowed
+projections stop before a method. Compare all three parsers with
+`python3 tests/stages/indexed_reads.py`.
+The language tests replace a list with another of the same
 size while evaluating the index or slice bounds. A wrong snapshot still
 has valid indices, so check the value and the order of side effects.
 For UTF-8, compare the direct slice with the original scalar and check
