@@ -587,8 +587,10 @@ regex	BytePattern	-	none
 regex	Match	-	none
 regex	Pattern	-	none
 resample	Filter	-
+resample	Region	-	eq
 resample	Tap	-	eq
 resample	Window	-	eq
+resample	Zoom	-	eq
 safetensors	Archive	-	eq
 safetensors	Entry	-	eq
 safetensors	Source	-	eq

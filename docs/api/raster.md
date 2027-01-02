@@ -62,7 +62,7 @@ Decode with an explicit extension such as `tga` or `png` without a leading dot. 
 
 ## Crop and scale a region
 
-Copy two pixels from the top row, enlarge the strip with crisp edges and fit a thumbnail in an eight-by-eight box. The thumbnail is eight by four because its source is twice as wide as it is tall.
+Copy two pixels from the top row, enlarge the strip with crisp edges and fit a thumbnail in an eight-by-eight box. The doubled RGBA strip is four pixels wide. The thumbnail is eight by four because its source is twice as wide as it is tall.
 
 ```rustv playground
 use std raster;
@@ -71,7 +71,9 @@ fn main() -> result<unit> {
     let tile = image_from_pixels(2, 2, [0xff0000ff, 0x00ff00ff, 0, 0])?;
     let strip = raster.crop(tile, 0, 0, 2, 1)?;
     let large = raster.resize(strip, 64, 32, "nearest")?;
+    let doubled = raster.replicate_rgba(image_bytes(strip), 2, 1, 2, 0.3)?;
     let small = raster.thumbnail(large, 8, 8)?;
+    print(int_text(image_width(image_rgba(4, 2, doubled)?)));
     print(int_text(image_width(small)));
     print(int_text(image_height(small)));
     return ok(());
@@ -79,6 +81,7 @@ fn main() -> result<unit> {
 ```
 
 ```text
+4
 8
 4
 ```
@@ -94,6 +97,12 @@ Produce exact dimensions using `nearest`, `triangle`, `catmull-rom`, `gaussian` 
 To enlarge an opaque photo in approximate linear light, choose `"bilinear-srgb-fast"`. This mode requires both dimensions to grow by the same integer factor from 1 to 64. Any nonopaque pixel causes an error. The operation combines the [fast sRGB transfer, bilinear enlargement and inverse transfer](vision.md#enlarge-f32-image-bands) without storing the intermediate RGB images. It uses the same half-pixel centers and edge clamping as `vision.upsample_rgb_rows_f32`. Even at factor 1, the approximate transfer pair can change a channel by one or more levels. Use `"nearest"` for exact replication.
 
 `nearest` maps each output pixel’s center to the source image. If the center falls exactly on an edge, it selects the pixel to the right or below. For example, resizing a row of 26 pixels to 11 copies source pixel 13 into output pixel 5, counting from zero.
+
+### `raster.replicate_rgba`
+
+Enlarge a complete straight RGBA8 buffer by repeating pixels. For example, `raster.replicate_rgba(hex"11223344", 1, 1, 2, 0.0)?` returns four copies of that pixel, including its alpha. The byte count must be exactly four times the input pixel count. Use a scale from 1 through 8. Both output dimensions must fit within 16,384 and the output must fit within 67,108,864 pixels and the target's image limit.
+
+Set the last argument to a finite value from 0 through 1 for additional sharpening. The four adjacent RGB samples contribute to a high-pass filter after replication. Alpha and the outermost rows and columns are unchanged. At scale 1 with no sharpening, the original bytes are returned. For partial output or other kernels use [`resample.zoom_pixels`](resample.md#enlarge-an-rgba-region).
 
 ### `raster.thumbnail`
 

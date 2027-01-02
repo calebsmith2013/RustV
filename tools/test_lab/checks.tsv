@@ -1667,6 +1667,9 @@ Limits	stdlib.wav	test_wav_rate_bounds	wav.encode_pcm16 wav.info wav.read_pcm16	
 Input	stdlib.wav	test_wav_invalid_formats	wav.encode_pcm16 wav.info wav.read_pcm16	Reject damaged format tags, sizes, precision and subtypes and compare clipping with signed PCM endpoints
 Integrity	stdlib.resample	test_resample_borders	resample.kernel resample.sample resample.tap resample.window	Check kernel support, clamped source indices and constant output through scaling
 Limits	stdlib.resample	test_resample_window_limits	resample.kernel resample.tap resample.window	Check the last 32-bit dimension and refuse invalid windows or nonfinite weights
+Integrity	stdlib.resample	test_resample_zoom	resample.zoom resample.zoom_source resample.zoom_pixels resample.window resample.tap	Compare packed output pixels to all four scalar filters with clamped edges and independent alpha.
+Integrity	stdlib.resample	test_resample_sharpen	resample.zoom resample.zoom_source resample.zoom_pixels	Check arbitrary sharpened crops against the full image and preserve alpha and the outermost RGB pixels.
+Limits	stdlib.resample	test_resample_zoom_limits	resample.zoom resample.zoom_source resample.zoom_pixels	Check dimension, strength, overflow, input length and tile bounds before allocating.
 Integrity	stdlib.music	test_music_notes	music.beats music.chord music.format music.frequency music.key music.keys_at music.name music.parse music.transpose	Round trip key names, bound pitch ranges and check rests and beat endpoints
 Limits	stdlib.music	test_music_text_and_count_limits	music.beats music.chord music.format music.keys_at music.parse music.transpose	Reject extra pitches, zero durations and text past 8192 bytes and check the final beat without expanding it
 Integrity	stdlib.numeric	test_numeric_complex	numeric.complex_add numeric.complex_div numeric.complex_exp numeric.complex_mul numeric.complex_pow numeric.complex_sqrt numeric.complex_sub numeric.conjugate numeric.magnitude numeric.phase numeric.polar	Compare complex arithmetic, polar coordinates and principal roots against known identities
@@ -1865,6 +1868,7 @@ Integrity	stdlib.raster	test_raster_colors	raster.grayscale raster.invert raster
 Integrity	stdlib.raster	test_raster_averages	raster.blur raster.pixelate	Compare whole-image averages at the largest radius and preserve a constant strip
 Integrity	stdlib.raster	test_raster_coordinates	raster.crop raster.flip raster.rotate	Follow a selected pixel through cropping, reversing both axes and inverse rotations
 Integrity	stdlib.raster	test_raster_resampling	raster.resize raster.thumbnail	Compare fast linear-light enlargement to the vision stages, preserve constant channels with five filters and bound thumbnails
+Integrity	stdlib.raster	test_raster_replicate	raster.replicate_rgba	Compare full nearest RGBA blocks with tiled resampling, check strength, ties and alpha and preserve the input
 Integrity	stdlib.raster	test_raster_nearest_centers	raster.resize	Select the exact source pixel at half-way ties and near a cell boundary on both axes at 16,384 pixels
 Integrity	stdlib.raster	test_raster_edge_blocks	raster.blur raster.pixelate	Compare every clipped block and blur window with a direct sum of alpha-weighted samples
 Limits	stdlib.raster	test_raster_transform_bounds	raster.crop raster.resize raster.thumbnail raster.threshold raster.tint raster.rotate raster.overlay	Reject bad dimensions, crop overflow, invalid color values and filter suffixes and clip extreme signed offsets

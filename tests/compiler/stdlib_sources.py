@@ -369,8 +369,8 @@ def main():
     assert {"raster.grayscale", "raster.threshold", "raster.invert", "raster.tint",
             "raster.overlay", "raster.blur", "raster.pixelate",
             "raster.crop", "raster.flip", "raster.rotate", "raster.resize",
-            "raster.thumbnail", "raster.encode_jpeg"} <= set(functions["raster"]["rustv"])
-    assert len(functions["raster"]["rustv"]) == 17 and not functions["raster"]["other"]
+            "raster.thumbnail", "raster.replicate_rgba", "raster.encode_jpeg"} <= set(functions["raster"]["rustv"])
+    assert len(functions["raster"]["rustv"]) == 18 and not functions["raster"]["other"]
     assert {"compression.xz", "compression.unxz"} <= set(functions["compression"]["rustv"])
     assert {"tensor.quantize_i8_f32", "tensor.dequantize_i8_f32", "tensor.matvec_i8_f32",
             "tensor.mul_add_i8_f32"} <= set(functions["tensor"]["rustv"])

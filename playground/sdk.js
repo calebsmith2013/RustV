@@ -815,6 +815,7 @@ function sdkBindings(vm, def) {
     fallible("raster.flip", "image bool", image);
     fallible("raster.rotate", "image int", image);
     fallible("raster.thumbnail", "image int int", image);
+    fallible("raster.replicate_rgba", "bytes int int int f32", byteReply);
     fallible("raster.resize", "image int int text", image);
     fallible("raster.crop", "image int int int int", image);
 

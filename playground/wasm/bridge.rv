@@ -1351,6 +1351,9 @@ async fn pictures(&str op, &Value v) -> Reply {
         "raster.thumbnail" => save(Object::Picture(
             await_rust(raster::rv_thumbnail(image!(), number(b)?, number(c)?))?,
         )),
+        "raster.replicate_rgba" => byte_reply(await_rust(raster::rv_replicate_rgba(
+            bytes(a)?, number(b)?, number(c)?, number(d)?, real(&v[5])? as f32
+        ))?),
         "raster.resize" => save(Object::Picture(
             await_rust(raster::rv_resize(image!(), number(b)?, number(c)?, text(d)?))?,
         )),

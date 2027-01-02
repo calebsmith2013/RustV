@@ -2865,6 +2865,7 @@ raster	grayscale	result<image>	image
 raster	invert	result<image>	image
 raster	overlay	result<image>	image	image	i64	i64
 raster	pixelate	result<image>	image	int
+raster	replicate_rgba	result<bytes>	bytes	int	int	int	f32
 raster	resize	result<image>	image	int	int	text
 raster	rotate	result<image>	image	int
 raster	threshold	result<image>	image	int
@@ -2881,12 +2882,16 @@ regex	matches_bytes	bool	regex.BytePattern	bytes
 regex	replace	text	regex.Pattern	text	text	int	bool
 regex	replace_bytes	bytes	regex.BytePattern	bytes	bytes	int	bool
 regex	replace_records	result<int>	regex.BytePattern	io.Reader	io.Writer	int	bytes	int	bool
+resample	Region	resample.Region	int	int	int	int
 resample	Tap	resample.Tap	int	f64
 resample	Window	resample.Window	int	int	f64	f64	f64	resample.Filter
 resample	kernel	f64	resample.Filter	f64
 resample	sample	option<f64>	list<f64>	int	int	resample.Filter
 resample	tap	option<resample.Tap>	resample.Window	int
 resample	window	option<resample.Window>	int	int	int	resample.Filter
+resample	zoom	result<resample.Zoom>	int	int	int	resample.Filter	f32
+resample	zoom_pixels	result<list<int>>	resample.Zoom	bytes	resample.Region	resample.Region
+resample	zoom_source	result<resample.Region>	resample.Zoom	resample.Region
 result	and_then	<T,U,E>	result<U, E>	result<T, E>	fn(T) -> result<U, E>
 result	collect	<T,E>	result<list<T>, E>	list<result<T, E>>
 result	collect_all	<T,E>	result<list<T>, list<E>>	list<result<T, E>>

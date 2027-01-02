@@ -80,3 +80,51 @@ Construct a window from the input extent, tap count, center, first sample positi
 ### `resample.Tap`
 
 Pair an input index with a weight for use in a custom sampling table. The first pixel is `resample.Tap(0, 1f64)` with unit weight.
+
+## Enlarge an RGBA region
+
+This example enlarges two black pixels with different alpha values. It requests just the first row of the output. The coordinates in both rectangles belong to the complete images, so dividing an image into tiles leaves the sampling positions unchanged.
+
+```rustv playground
+use std resample as r;
+
+fn main() -> result<unit> {
+    let plan = r.zoom(2, 1, 2, r.Filter::Linear, 0.0)?;
+    let row = r.Region(0, 0, 4, 1);
+    let input = r.zoom_source(plan, row)?;
+    let pixels = r.zoom_pixels(plan, hex"00000000000000ff", input, row)?;
+    for pixel in pixels {
+        print(int_text(pixel & 255));
+    }
+    ok(())
+}
+```
+
+```text
+0
+64
+191
+255
+```
+
+For a full frame, pass `r.Region(0, 0, width, height)` as the input and `r.Region(0, 0, width * scale, height * scale)` as the output. The returned words can go straight into [image_from_pixels](core.md#create-an-rgba-image-in-memory). Process large images a band at a time to bound the working memory. Each returned word occupies eight bytes and filtering requires intermediate storage.
+
+### `resample.Region`
+
+Describe a rectangle by its left column, top row, width and height. Positions start at zero. Only nonempty rectangles within the corresponding image are valid.
+
+### `resample.zoom`
+
+Create a reusable `resample.Zoom` from the full input width and height, integer scale from 1 through 8, [filter](#reuse-an-axis-across-channels) and sharpening strength. The output must have positive dimensions, at most 16,384 pixels per side and at most 67,108,864 pixels in all. Strength must be finite and between 0 and 1 inclusive. Zero disables sharpening.
+
+Sampling uses half-pixel centers and repeats the nearest edge at the boundary. At scale 1 the input pixels pass straight to the optional sharpening step. The four channels are interpolated independently, including the RGB values of transparent pixels. Use a premultiplied input for compositing and convert back to straight alpha before display.
+
+### `resample.zoom_source`
+
+Return the input rectangle needed for the requested output region. This includes the support of the selected filter and the neighbors needed for sharpening. When splitting an image, keep the original plan and extract this rectangle from the input for each output tile.
+
+### `resample.zoom_pixels`
+
+Supply a plan, tightly packed RGBA8 bytes, the input region those bytes represent and the desired output region. The input may extend beyond the required rectangle. A missing margin, an out-of-bounds region or a byte count inconsistent with the input region returns an error.
+
+The result is a row-major list of `0xRRGGBBAA` words. Filtering uses double precision, clips to the byte range and rounds exact half values up. Sharpening uses single precision. Each interior RGB channel becomes the center value times `1 + 4 * strength` minus the sum of its four nearest neighbors times `strength`, rounded and clipped again. Alpha and the outermost image border keep their resampled values.

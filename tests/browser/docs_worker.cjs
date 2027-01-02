@@ -41,6 +41,20 @@ fn main() -> result<unit> {
     assert.equal(pixels.stdout, "112233fffedcba98\n16909060\n4275878552\n", pixels.error || pixels.stderr);
 }
 {
+    const sharpen = run(`use std encoding;
+use std raster;
+fn main() -> result<unit> {
+    let cross = hex"0000000105030502000000030000000401036905000000060000000700000b0800000009";
+    print(encoding.hex(raster.replicate_rgba(cross, 3, 3, 1, 0.5)?));
+    if !is_err(raster.replicate_rgba(cross, 3, 3, 1, -0.1)) {
+        return err("invalid strength accepted");
+    }
+    ok(())
+}`);
+    assert.equal(sharpen.status, 0, sharpen.error || sharpen.stderr);
+    assert.equal(sharpen.stdout, "000000010503050200000003000000040108ff05000000060000000700000b0800000009\n");
+}
+{
     // Exercise the build-time entry point with the same parser and binary
     // that package Arduino and UEFI. Limits count UTF-8 bytes, not characters.
     const parser = fs.readFileSync(path.join(build, "../playground/parser.js"), "utf8");

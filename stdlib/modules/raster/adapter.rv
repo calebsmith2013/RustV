@@ -70,4 +70,11 @@ pub fn rv_encode_jpeg(Image source, int quality) -> TaskFuture<result<Arc<[u8]>,
     Box::pin(worker(move || transforms::rv_encode_jpeg(source, quality)))
 }
 
+// Run the RustV row kernel on the same worker as image encoders.
+pub fn rv_replicate_rgba(
+    Arc<[u8]> rgba, int width, int height, int scale, f32 strength,
+) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || transforms::rv_replicate_rgba(rgba, width, height, scale, strength)))
+}
+
 include!(concat!(env!("RUSTV_CORE_DIR"), "/raster_filters.rs"));

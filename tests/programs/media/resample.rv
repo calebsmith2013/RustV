@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std resample;
 use std math;
+use std bytes;
 
 fn main() -> result<unit> {
     let linear: resample.Filter = resample.Filter::Linear;
@@ -55,6 +56,23 @@ fn main() -> result<unit> {
                 }
             }
         }
+    }
+    let plan = resample.zoom(5, 5, 1, lanczos, 0.5)?;
+    let tile = resample.Region(2, 2, 1, 1);
+    let input = resample.Region(1, 1, 3, 3);
+    let cross = hex"0000000105030502000000030000000401036905000000060000000700000b0800000009";
+    let empty = hex"0000000000000000000000000000000000000000";
+    let pad = hex"00000000";
+    let full = bytes.join([empty, pad, cross[..12], pad, pad, cross[12..24], pad,
+                           pad, cross[24..], pad, empty], b"");
+    if resample.zoom_source(plan, tile)? != input {
+        return err("sharpening input region");
+    }
+    let cropped = resample.zoom_pixels(plan, cross, input, tile)?;
+    let whole = resample.zoom_pixels(plan, full, resample.Region(0, 0, 5, 5),
+                                     resample.Region(0, 0, 5, 5))?;
+    if cropped != [0x0108ff05] || cropped[0] != whole[12] {
+        return err("sharpening cropped tile");
     }
     return ok(());
 }

@@ -2,6 +2,7 @@
 // Resize straight RGBA samples. The full-precision intermediate only
 // needs one input-width row, plus weights shared across adjacent rows.
 use native;
+use std bytes as buf;
 use std math;
 
 // Lend a floating-point workspace to the resampling callback.
@@ -290,5 +291,195 @@ fn thumbnail(image source, int width, int height) -> result<image> {
                 native.put_u32(out, (y * tw + x) * 4, _word(color));
             }
         }
+    })
+}
+
+// Collapse 16-bit lanes to native byte order. Each lane holds one component.
+fn _packed(int wide) -> int {
+    let rb = (wide & 255) | ((wide >> 16) & 0xff0000);
+    let ga = ((wide >> 8) & 0xff00) | ((wide >> 24) & 0xff000000);
+    if native.little_endian() {
+        rb | ga
+    } else {
+        math.swap_bytes32(rb | ga)
+    }
+}
+
+// Clamp to 0..255 without a float-to-integer conversion outside that range.
+fn _boost_color(int pixel, int adjacent, f32 gain, f32 amount) -> int {
+    let v = math.from_int(pixel & 255) * gain - amount * math.from_int(adjacent & 1023);
+    // Adding 2^23 to a positive binary32 rounds ties to even. In a
+    // downward tie the last bit is clear. Set it for half-up rounding.
+    // The sum stays positive even for the minimum sample (-1020).
+    let bits = bit_cast::<u32>(v + 8388608.0);
+    let half = v == bit_cast::<f32>(bits) - 8388607.5;
+    let value = match to_int(bits & 255u32) {
+        some(n) {
+            n
+        }
+        none() {
+            0
+        }
+    };
+    let code = value | if half {
+        1
+    } else {
+        0
+    };
+    let nonnegative = if bits < 0x4b000000u32 {
+        0
+    } else {
+        code
+    };
+    if bits > 0x4b0000ffu32 {
+        255
+    } else {
+        nonnegative
+    }
+}
+
+// Sharpen the three color channels and restore the original alpha.
+fn _boost_word(int p, int n, f32 gain, f32 amount) -> int {
+    let r = _boost_color(p, n, gain, amount);
+    let g = _boost_color(p >> 16, n >> 16, gain, amount);
+    let b = _boost_color(p >> 32, n >> 32, gain, amount);
+    let rgba = r | (g << 8) | (b << 16) | ((p >> 24) & 0xff000000);
+    if native.little_endian() {
+        rgba
+    } else {
+        math.swap_bytes32(rgba)
+    }
+}
+
+// Copy an unfiltered input row with horizontal repetition.
+fn _block_line(bytes data, native.Buffer out, int first, int w, int at, int s) {
+    for x in 0..w {
+        let i = 4 * (first + x);
+        let rgba = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16) | (data[i + 3] << 24);
+        let p = if native.little_endian() {
+            rgba
+        } else {
+            math.swap_bytes32(rgba)
+        };
+        native.fill_u32(out, at + 4 * s * x, s, p);
+    }
+}
+
+// Expand each pixel once. Each sum of four adjacent channels fits in
+// its 16-bit lane, including four opaque whites.
+fn _wide_row(bytes data, int row, int width) -> list<int> {
+    let first = row * width;
+    [for i in first..first + width {
+        let k = 4 * i;
+        data[k] | (data[k + 1] << 16) | (data[k + 2] << 32) | (data[k + 3] << 48)
+    }]
+}
+
+// Only the first and last output samples in each block see a
+// neighbor from a different input pixel along that axis.
+fn _detail_line(list<int> prev, list<int> data, list<int> next, native.Buffer out,
+    int dy, int w, int at, int s, f32 amount) {
+    let gain = 1.0 + 4.0 * amount;
+    let top = if dy == 0 {
+        prev
+    } else {
+        data
+    };
+    let bottom = if dy + 1 == s {
+        next
+    } else {
+        data
+    };
+    if s == 1 {
+        native.put_u32(out, at, _packed(data[0]));
+        for x in 1..w - 1 {
+            let v = top[x] + bottom[x] + data[x - 1] + data[x + 1];
+            native.put_u32(out, at + 4 * x, _boost_word(data[x], v, gain, amount));
+        }
+        native.put_u32(out, at + 4 * (w - 1), _packed(data[w - 1]));
+        return;
+    }
+    for x in 0..w {
+        let k = at + 4 * x * s;
+        let p = data[x];
+        let v = top[x] + bottom[x];
+        let left = if x == 0 {
+            _packed(p)
+        } else {
+            _boost_word(p, v + p + data[x - 1], gain, amount)
+        };
+        let right = if x + 1 == w {
+            _packed(p)
+        } else {
+            _boost_word(p, v + p + data[x + 1], gain, amount)
+        };
+        native.put_u32(out, k, left);
+        if s > 2 {
+            let mid = if dy == 0 || dy + 1 == s {
+                _boost_word(p, v + p + p, gain, amount)
+            } else {
+                _packed(p)
+            };
+            native.fill_u32(out, k + 4, s - 2, mid);
+        }
+        native.put_u32(out, k + 4 * (s - 1), right);
+    }
+}
+
+// Keep three input rows and reuse identical interior output rows.
+fn _replicate(bytes data, native.Buffer out, int w, int h, int s, f32 amount) {
+    let stride = w * s * 4;
+    let mut prev = list<int>();
+    let mut cur = list<int>();
+    let mut next = if amount == 0.0 {
+        list<int>()
+    } else {
+        _wide_row(data, 0, w)
+    };
+    for y in 0..h {
+        if amount > 0.0 {
+            prev = cur;
+            cur = next;
+            if y + 1 < h {
+                next = _wide_row(data, y + 1, w);
+            }
+        }
+        let first = y * s * stride;
+        for dy in 0..s {
+            let at = first + dy * stride;
+            if amount == 0.0 && dy > 0 {
+                native.copy(out, at, native.view(out), first, stride);
+            } else if dy > 1 && dy + 1 < s {
+                native.copy(out, at, native.view(out), first + stride, stride);
+            } else if amount == 0.0 || (y == 0 && dy == 0) || (y + 1 == h && dy + 1 == s) {
+                _block_line(data, out, y * w, w, at, s);
+            } else {
+                _detail_line(prev, cur, next, out, dy, w, at, s, amount);
+            }
+        }
+    }
+}
+
+// Enlarge a complete straight RGBA image by integer replication, with
+// optional sharpening of the RGB channels in the interior.
+fn replicate_rgba(bytes rgba, int width, int height, int scale, f32 strength) -> result<bytes> {
+    if width == 0 || height == 0 || scale == 0 || scale > 8 ||
+        width > 16384 / scale || height > 16384 / scale || width * height > 67108864 / scale / scale {
+        return err("expected a 1x to 8x zoom within 16384 pixels per side and 67108864 pixels total");
+    }
+    dimensions(width * scale, height * scale)?;
+    if buf.len(rgba) != width * height * 4 {
+        return err("incorrect RGBA byte count");
+    }
+    if !math.finite(strength) || strength < 0.0 || strength > 1.0 {
+        return err("sharpening strength must be between 0 and 1");
+    }
+    if scale == 1 && (strength == 0.0 || width < 3 || height < 3) {
+        return ok(rgba);
+    }
+    let size = width * height * scale * scale * 4;
+    encoded(size, |out| {
+        _replicate(rgba, out, width, height, scale, strength);
+        ok(size)
     })
 }

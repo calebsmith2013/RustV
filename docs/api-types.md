@@ -1851,6 +1851,16 @@ A movement for [`editing.navigate`](api/editing.md#move-by-words-and-extend-a-se
 
 Choose `Nearest`, `Linear`, `Cubic` or `Lanczos3` to [sample a signal](api/resample.md). For example, `resample.Filter::Cubic` uses Catmull–Rom interpolation.
 
+### `resample.Region`
+
+A rectangle within an input or output image. See [enlarging an RGBA region](api/resample.md#enlarge-an-rgba-region).
+
+`int x` · `int y` · `int width` · `int height`
+
+### `resample.Zoom`
+
+An opaque plan for [enlarging RGBA regions](api/resample.md#enlarge-an-rgba-region). Create it with `resample.zoom` and reuse it across output tiles.
+
 ### `resample.Window`
 
 The input interval for one output index, returned by [resample.window](api/resample.md#reuse-an-axis-across-channels). The first sample position can lie outside the input.
