@@ -1331,6 +1331,7 @@ call	hash_code	FPSW-	-
 call	hdf5.entries	FPSWB	-
 call	hdf5.parse	FPSWB	-
 call	hdf5.raw	FPSWB	-
+call	hdf5.raw_with	FPSWB	-
 call	hdf5.read_f32	FPSWB	-
 call	hdf5.read_f64	FPSWB	-
 call	hdf5.stat	FPSWB	-

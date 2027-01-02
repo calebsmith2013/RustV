@@ -46,13 +46,13 @@ First sample 0.25
 
 ### `hdf5.parse`
 
-Parse one file of up to 256 MiB into an [Archive](../api-types.md#hdf5archive). Use a version 0 superblock at byte zero, eight-byte offsets and lengths, version 1 object headers and group symbol tables. This is the classic layout emitted by h5py with `libver="earliest"` for ordinary fixed-size datasets. The reader accepts version 1 dataspaces containing scalar or nonempty arrays and version 3 compact or contiguous data layouts.
+Parse one file of up to 256 MiB into an [Archive](../api-types.md#hdf5archive). Use a version 0 superblock at byte zero, eight-byte offsets and lengths, version 1 object headers and group symbol tables. This is the classic layout emitted by h5py with `libver="earliest"` for ordinary fixed-size datasets. The reader accepts version 1 dataspaces containing scalar or nonempty arrays and version 3 compact, contiguous or fully allocated chunked layouts.
 
-Numeric datasets can contain whole-width signed or unsigned integers of 8, 16, 32 or 64 bits or floating-point values in IEEE binary16, binary32, binary64 or bfloat16 format. The reader also accepts untagged, fixed-width opaque records. Chunked and filtered storage, external data, symbolic links, multiple links to the same object, shared messages and newer group layouts return errors. The reader limits metadata to 32 MiB, objects to 16,384, nesting and rank to 32 and paths to 4,096 UTF-8 bytes. It checks dimensions and data extents before returning a directory.
+Numeric datasets can contain whole-width signed or unsigned integers of 8, 16, 32 or 64 bits or floating-point values in IEEE binary16, binary32, binary64 or bfloat16 format. The reader also accepts untagged, fixed-width opaque records. External storage, sparse chunk grids, symbolic links, multiple links to the same object, shared messages and newer group layouts return errors. The reader limits metadata to 32 MiB, objects to 16,384, nesting and rank to 32 and paths to 4,096 UTF-8 bytes. It checks dimensions and data extents before returning a directory.
 
 ### `hdf5.entries`
 
-List all [datasets](../api-types.md#hdf5entry) in breadth-first traversal order. Each entry includes an absolute path, number format, shape, byte order, offset and byte length. Use the full path to distinguish similarly named datasets in separate groups.
+List all [datasets](../api-types.md#hdf5entry) in breadth-first traversal order. Each entry includes an absolute path, number format, shape, byte order, offset and uncompressed byte length. For chunked data `offset` is zero because there is no single data range. Use the full path to distinguish similarly named datasets in separate groups.
 
 ### `hdf5.stat`
 
@@ -60,7 +60,7 @@ Look up a dataset by its exact absolute path. A group or a missing path gives `n
 
 ### `hdf5.raw`
 
-Copy the dataset bytes in the order stored in the file. For untagged opaque records, `dtype` is `V` followed by the byte width. For example, `V2` stores two bytes per record. Ignore `little_endian` for opaque records. Their byte order and meaning come from the application. For an integer array, use [encoding](encoding.md) with the width and byte order indicated by the entry.
+Copy the dataset in row-major order with its original byte order. Use [`raw_with`](../index.html#api/hdf5.raw_with) for DEFLATE. The numeric readers use the same uncompressed storage types as `raw`. For untagged opaque records, `dtype` is `V` followed by the byte width. For example, `V2` stores two bytes per record. Ignore `little_endian` for opaque records. Their byte order and meaning come from the application. For an integer array, use [encoding](encoding.md) with the width and byte order indicated by the entry.
 
 ### `hdf5.read_f32`
 
@@ -73,3 +73,44 @@ Read a binary64 dataset into a flat list of up to 16,777,216 values, with no cha
 ### `hdf5.string_attribute`
 
 Look up a scalar ASCII or UTF-8 attribute on an object by its full path and attribute name. Use `"/"` for the root group. A missing key gives `none()`. Unknown objects, malformed attributes and values of another type return errors. Fixed strings and variable strings up to 1 MiB are decoded on request.
+
+## Read compressed chunks
+
+Read a 5 × 3 matrix of binary32 samples from four 3 × 2 chunks. The reader checks the stored bytes, calls [`compression.inflate`](../index.html#api/compression.inflate) for each DEFLATE payload and restores the byte order within every value. The result excludes padding at the two short edges.
+
+```rustv playground
+use std bytes;
+use std compression;
+use std encoding;
+use std hdf5;
+
+fn main() -> result<unit> {
+    let data = compression.gunzip(encoding.decode64(text_join([
+        "H4sIAAAAAAAC/+v0cHHj5ZLiYgABDg4GFgYBBmTwHwpEBFD5MPkEKM0IpTug9AommDgjWE4CKi4INR9dXUiQqyt",
+        "I9X80ALPHgAVCczCMgpEIPFwdA0B0BJQPS6UnmFDVVaGlRw8K7WVkYIOYxQjja0BoJogAK1QdM5RG5zMDUz5Ipa",
+        "CCPAMkCSswiHMwiNfD1XOA5ZmYIQZyMwSA+YxQA5jA8owMxRmlaWk5qVAzQO6AiKekpuUkliDEmaEhA1RbkpyRW",
+        "mRsBMs3kBzIzMRcwYpwIij0oFoViAqPYD9/F0aw7VBdzKNpkxwAKu8YgUGPXt5JEtC3gR9CS6CJo2UDhpNQdVJo",
+        "6REdPISqk0RTh27eb35UPro6ltEoHQWjYBSMglEwCkbBKKAJqIhLTnBgY5eQEZJ48+bN27eM/A+YZp1YGzcNLNH",
+        "AxsaqsC15A7sTA58b493P96s3Q8Q5ufliEhI2sDOxsTEofGPee7wgRhAiw8vD37DEVsDIgIFBuI+JP2DXQxsAy4",
+        "YGfxQQAAA="
+    ], ""))?, 4116)?;
+    let file = hdf5.parse(data)?;
+    let words = hdf5.raw_with(file, "/z", |stream, limit| {
+        compression.inflate(stream, limit)
+    })?;
+    print(int_text(bytes.len(words)));
+    print(encoding.hex(words[..8]));
+    ok(())
+}
+```
+
+```text
+60
+000000000000003e
+```
+
+### `hdf5.raw_with`
+
+Return dataset bytes as in [`raw`](../index.html#api/hdf5.raw). Only a DEFLATE chunk invokes the callback. Its two arguments are the raw DEFLATE stream and an exact uncompressed byte limit. Honor the limit during decompression. The reader checks the decoded length and the zlib checksum before unshuffling. It also checks any Fletcher32 trailer before decoding.
+
+The supported filter sequence is byte shuffle, DEFLATE and Fletcher32. Any of these may be absent. The reader respects filter skip bits on individual chunks and rejects other filter pipelines. Every dataset must have all its chunks allocated. Each dataset can use up to 262,144 chunks. Each expanded chunk can occupy up to 64 MiB. All datasets together, including edge padding, must fit within 256 MiB.

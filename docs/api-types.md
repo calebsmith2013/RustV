@@ -1429,7 +1429,7 @@ A classic [HDF5 file](api/hdf5.md) with a checked dataset directory. The fields 
 
 ### `hdf5.Entry`
 
-One read-only dataset in an [HDF5 archive](api/hdf5.md). The name is its absolute path, `dtype` is an integer code such as `U32` or a floating-point code such as `F64`, and the offset and size count bytes.
+One read-only dataset in an [HDF5 archive](api/hdf5.md). The name is its absolute path, `dtype` is an integer code such as `U32` or a floating-point code such as `F64`, and the offset and size count bytes. For chunked datasets the offset is zero and the size is the uncompressed byte count without padding.
 
 `text name` · `text dtype` · `list<int> shape` · `bool little_endian` · `int offset` · `int size`
 

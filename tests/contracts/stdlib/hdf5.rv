@@ -19,40 +19,42 @@ fn measurements() -> result<bytes> {
         "WDQYrPDf/Ez4CW4VPiDaq5OsClHev9jblf2IiA6Re5zXQHfmFYUn1LHzpTJsXPj+bwiL/Z2VOvSsetf2txjfU/Qn",
         "mgWxIvev9fD3y27i0+NlPzdKWvLqSvPpiheIMTZdR2YKa5qG5Cokh+osHRljdfTTSVuMejAZJ+phOJ/tu3L3+SbX",
         "wcQ6BHw7P5EYCYIYS+oF4M0+bYsAD3L0M8XtIHVXSG5+AwdQl3wkIAAA"
-    ],""))?,8228)
+    ], ""))?, 8228)
 }
 
 fn replaced(bytes file, int at, bytes replacement) -> bytes {
-    bytes.join([file[..at],replacement,file[at+bytes.len(replacement)..]],b"")
+    bytes.join([file[..at], replacement, file[at + bytes.len(replacement)..]], b"")
 }
 
 fn test_hdf5_numeric() -> result<unit> {
     let data = measurements()?;
     let file = h.parse(data)?;
     let entries = h.entries(file);
-    test.equal([for e in entries { e.name }],["/counter","/run/delta","/run/signal"]);
-    let counter = option_ok_or(h.stat(file,"/counter"),"missing count")?;
-    test.equal((counter.dtype,counter.shape,counter.little_endian),("U32",[1],true));
-    test.equal(h.raw(file,counter.name)?,hex"78563412");
-    test.equal(h.stat(file,"/run"),none());
-    test.equal(h.stat(file,"counter"),none());
+    test.equal([for e in entries {
+        e.name
+    }], ["/counter", "/run/delta", "/run/signal"]);
+    let counter = option_ok_or(h.stat(file, "/counter"), "missing count")?;
+    test.equal((counter.dtype, counter.shape, counter.little_endian), ("U32", [1], true));
+    test.equal(h.raw(file, counter.name)?, hex"78563412");
+    test.equal(h.stat(file, "/run"), none());
+    test.equal(h.stat(file, "counter"), none());
     let signal = entries[2];
-    test.equal((signal.dtype,signal.shape,signal.little_endian),("F32",[2,2],false));
-    test.equal((signal.offset,signal.size),(8192,16));
-    test.equal(h.raw(file,signal.name)?,hex"3fa00000c00000004060000080000000");
-    let words = h.read_f32(file,signal.name)?;
-    test.equal(words,[1.25,-2.0,3.5,0.0]);
-    test.equal(math.bits(words[3]),0x80000000);
-    test.equal(h.read_f64(file,"/run/delta")?,[0.25f64,0.5f64]);
-    test.expect(is_err(h.read_f32(file,"/counter")),"wrong storage type");
-    test.expect(is_err(h.read_f64(file,signal.name)),"wrong precision");
-    test.expect(is_err(h.raw(file,"/missing")),"missing data");
+    test.equal((signal.dtype, signal.shape, signal.little_endian), ("F32", [2, 2], false));
+    test.equal((signal.offset, signal.size), (8192, 16));
+    test.equal(h.raw(file, signal.name)?, hex"3fa00000c00000004060000080000000");
+    let words = h.read_f32(file, signal.name)?;
+    test.equal(words, [1.25, -2.0, 3.5, 0.0]);
+    test.equal(math.bits(words[3]), 0x80000000);
+    test.equal(h.read_f64(file, "/run/delta")?, [0.25f64, 0.5f64]);
+    test.expect(is_err(h.read_f32(file, "/counter")), "wrong storage type");
+    test.expect(is_err(h.read_f64(file, signal.name)), "wrong precision");
+    test.expect(is_err(h.raw(file, "/missing")), "missing data");
     trials(|n| {
-        let pattern = n%0x7f800000;
-        let big = encoding.uint_be(pattern,4)?;
-        let copy = h.parse(replaced(data,signal.offset,big))?;
-        test.equal(math.bits(h.read_f32(copy,signal.name)?[0]),pattern);
-        test.equal(math.bits(h.read_f32(file,signal.name)?[0]),0x3fa00000);
+        let pattern = n % 0x7f800000;
+        let big = encoding.uint_be(pattern, 4)?;
+        let copy = h.parse(replaced(data, signal.offset, big))?;
+        test.equal(math.bits(h.read_f32(copy, signal.name)?[0]), pattern);
+        test.equal(math.bits(h.read_f32(file, signal.name)?[0]), 0x3fa00000);
         ok(())
     })
 }
@@ -66,18 +68,28 @@ fn test_hdf5_half() -> result<unit> {
         "8iAZQUV+BojTBBi4WBm4+KHyrAwcYHkmJiawARxQ85gZgUww4EFzQcegiodgP38XRmApAXUsgwIzfvWw0qSCFb86",
         "WPnQwYZfnQK6wUMUkJ2uFEhNVzxDIl0xAn1KaT5j52BgrycYHhJYw0MImqJBijtULbKBKXZElKu2DAeAnm5gqP5f",
         "A+YA/d/wv5qhxn4BRLy+vr5hgT1EHMisH62JRsEoGAWjYBSMgqEPyG53KZDa7lIZEu0uAJdJrewQEQAA"
-    ],""))?,4368)?;
+    ], ""))?, 4368)?;
     let file = h.parse(raw)?;
     let items = h.entries(file);
-    test.equal([for e in items { e.dtype }],["F16","F16","BF16","BF16"]);
-    test.equal([for e in items { e.little_endian }],[false,true,false,true]);
+    test.equal([for e in items {
+        e.dtype
+    }], ["F16", "F16", "BF16", "BF16"]);
+    test.equal([for e in items {
+        e.little_endian
+    }], [false, true, false, true]);
     for entry in items {
-        let words = [for v in h.read_f32(file,entry.name)? { math.bits(v) }];
-        let (tiny,large) = if entry.dtype=="F16" { (0x33800000,0x477fe000) }
-                          else { (0x00010000,0x7f7f0000) };
-        test.equal(words,[0x3fa00000,0xc0000000,tiny,0x80000000,large,0x7f800000]);
+        let words = [for v in h.read_f32(file, entry.name)? {
+            math.bits(v)
+        }];
+        let (tiny, large) = if entry.dtype == "F16" {
+            (0x33800000, 0x477fe000)
+        }
+        else {
+            (0x00010000, 0x7f7f0000)
+        };
+        test.equal(words, [0x3fa00000, 0xc0000000, tiny, 0x80000000, large, 0x7f800000]);
     }
-    test.expect(is_err(h.parse(replaced(raw,872,hex"10"))),"unexpected float bias");
+    test.expect(is_err(h.parse(replaced(raw, 872, hex"10"))), "unexpected float bias");
     ok(())
 }
 
@@ -90,16 +102,16 @@ fn test_hdf5_opaque() -> result<unit> {
         "ZESBGOQ0ViifiYmJEZJ+IfqZGWFJGTVF8zA4wO0VAcqllFQWpAL5kkD7BKD+ZkTSB/MnByT7IokF0CQegv38XUA5",
         "GuZqBebRtDkKRsGQBQ0MDCZCa++5O/v7MCIVrMjlCggkpeXkJ5YYmsG03eAfDbpRMApGwSgYBaNgFIyCUTAKRsEo",
         "GAWjYKgBAOq9TyYIGAAA"
-    ],""))?,6152)?;
+    ], ""))?, 6152)?;
     let file = h.parse(data)?;
-    let entry = option_ok_or(h.stat(file,"/samples"),"missing opaque samples")?;
-    test.equal(entry.dtype,"V2");
-    test.equal(entry.shape,[4]);
-    test.equal(h.raw(file,entry.name)?,hex"008000003412adde");
-    test.equal(h.string_attribute(file,entry.name,"dtype")?,some("bfloat16"));
-    test.expect(is_err(h.read_f32(file,entry.name)),"opaque data has no numeric type");
-    for (at,value) in [(857,hex"08"),(859,hex"01"),(860,hex"00000000"),(860,hex"ffffffff"),(860,hex"03000000")] {
-        test.expect(is_err(h.parse(replaced(data,at,value))),f"invalid opaque record at {at}");
+    let entry = option_ok_or(h.stat(file, "/samples"), "missing opaque samples")?;
+    test.equal(entry.dtype, "V2");
+    test.equal(entry.shape, [4]);
+    test.equal(h.raw(file, entry.name)?, hex"008000003412adde");
+    test.equal(h.string_attribute(file, entry.name, "dtype")?, some("bfloat16"));
+    test.expect(is_err(h.read_f32(file, entry.name)), "opaque data has no numeric type");
+    for (at, value) in [(857, hex"08"), (859, hex"01"), (860, hex"00000000"), (860, hex"ffffffff"), (860, hex"03000000")] {
+        test.expect(is_err(h.parse(replaced(data, at, value))), f"invalid opaque record at {at}");
     }
     ok(())
 }
@@ -107,49 +119,137 @@ fn test_hdf5_opaque() -> result<unit> {
 fn test_hdf5_attributes() -> result<unit> {
     let data = measurements()?;
     let file = h.parse(data)?;
-    test.equal(h.string_attribute(file,"/run","name")?,some("Test Δ"));
-    test.equal(h.string_attribute(file,"/run/signal","unit")?,some("mV"));
+    test.equal(h.string_attribute(file, "/run", "name")?, some("Test Δ"));
+    test.equal(h.string_attribute(file, "/run/signal", "unit")?, some("mV"));
     // Change the fixed unit to a six-byte UTF-8 string. The three
     // legal padding modes share the same high character-set nibble.
-    for (flags,value) in [(16,hex"cebc56007879"),(17,hex"cebc56000000"),(18,hex"cebc56202020")] {
-        let kind = replaced(data,6313,hex"11000006000000");
-        let field = replaced(replaced(kind,6313,encoding.uint_le(flags,1)?),6328,value);
-        test.equal(h.string_attribute(h.parse(field)?,"/run/signal","unit")?,some("μV"));
+    for (flags, value) in [(16, hex"cebc56007879"), (17, hex"cebc56000000"), (18, hex"cebc56202020")] {
+        let kind = replaced(data, 6313, hex"11000006000000");
+        let field = replaced(replaced(kind, 6313, encoding.uint_le(flags, 1)?), 6328, value);
+        test.equal(h.string_attribute(h.parse(field)?, "/run/signal", "unit")?, some("μV"));
     }
-    for flags in [3,19,32,255] {
-        let invalid = replaced(data,6313,encoding.uint_le(flags,1)?);
-        test.expect(is_err(h.string_attribute(h.parse(invalid)?,"/run/signal","unit")),"invalid fixed string");
+    for flags in [3, 19, 32, 255] {
+        let invalid = replaced(data, 6313, encoding.uint_le(flags, 1)?);
+        test.expect(is_err(h.string_attribute(h.parse(invalid)?, "/run/signal", "unit")), "invalid fixed string");
     }
-    test.equal(h.string_attribute(file,"/run","absent")?,none());
-    test.expect(is_err(h.string_attribute(file,"/absent","name")),"missing object");
-    test.expect(is_err(h.string_attribute(file,"/","code")),"numeric attribute");
+    test.equal(h.string_attribute(file, "/run", "absent")?, none());
+    test.expect(is_err(h.string_attribute(file, "/absent", "name")), "missing object");
+    test.expect(is_err(h.string_attribute(file, "/", "code")), "numeric attribute");
     // Addresses, collection sizes and object lengths are checked before
     // use. An unread attribute need not be materialized to open a file.
-    for offset in [1912,1916,1924,2048,2063,2064,2072,2080] {
-        let damaged = h.parse(replaced(data,offset,hex"ff"))?;
-        test.expect(is_err(h.string_attribute(damaged,"/run","name")),f"corrupt string data at {offset}");
+    for offset in [1912, 1916, 1924, 2048, 2063, 2064, 2072, 2080] {
+        let damaged = h.parse(replaced(data, offset, hex"ff"))?;
+        test.expect(is_err(h.string_attribute(damaged, "/run", "name")), f"corrupt string data at {offset}");
     }
     ok(())
 }
 
 fn test_hdf5_bounds() -> result<unit> {
     let data = measurements()?;
-    for cut in [0,8,95,96,135,712,6144,8208,8227] {
-        test.expect(is_err(h.parse(data[..cut])),"truncated file");
+    for cut in [0, 8, 95, 96, 135, 712, 6144, 8208, 8227] {
+        test.expect(is_err(h.parse(data[..cut])), "truncated file");
     }
-    for pos in [0,8,13,14,24,40,64,72,96,98,100,104,114,120,128,136,141,142,168,680,695,711,
-                1504,1508,1510,1512,1520,1528,1552,1560,6144,6168,6169,6170,6176,6216,6220,6230,6264,6265,6274] {
-        test.expect(is_err(h.parse(replaced(data,pos,hex"ff"))),f"malformed header at {pos}");
+    for pos in [0, 8, 13, 14, 24, 40, 64, 72, 96, 98, 100, 104, 114, 120, 128, 136, 141, 142, 168, 680, 695, 711,
+        1504, 1508, 1510, 1512, 1520, 1528, 1552, 1560, 6144, 6168, 6169, 6170, 6176, 6216, 6220, 6230, 6264, 6265, 6274] {
+        test.expect(is_err(h.parse(replaced(data, pos, hex"ff"))), f"malformed header at {pos}");
     }
     // Root cycle, shared storage, external file list and chunked layout.
-    test.expect(is_err(h.parse(replaced(data,1560,encoding.u64_le(96)))),"root cycle");
-    test.expect(is_err(h.parse(replaced(data,6266,encoding.u64_le(8208)))),"overlap");
-    test.expect(is_err(h.parse(replaced(data,6240,hex"0700"))),"external file");
-    test.expect(is_err(h.parse(replaced(data,6265,hex"02"))),"chunked dataset");
+    test.expect(is_err(h.parse(replaced(data, 1560, encoding.u64_le(96)))), "root cycle");
+    test.expect(is_err(h.parse(replaced(data, 6266, encoding.u64_le(8208)))), "overlap");
+    test.expect(is_err(h.parse(replaced(data, 6240, hex"0700"))), "external file");
+    test.expect(is_err(h.parse(replaced(data, 6265, hex"02"))), "invalid chunked layout");
     trials(|n| {
-        let at = [64,120,128,168,688,704,1512,1520,1552,1560,6176,6266,6274][n%13];
-        let changed = replaced(data,at,encoding.u64_le(n | 0x8000000000000000));
-        test.expect(is_err(h.parse(changed)),"oversized address or length");
+        let at = [64, 120, 128, 168, 688, 704, 1512, 1520, 1552, 1560, 6176, 6266, 6274][n % 13];
+        let changed = replaced(data, at, encoding.u64_le(n | 0x8000000000000000));
+        test.expect(is_err(h.parse(changed)), "oversized address or length");
+        ok(())
+    })
+}
+
+// h5py 3.14. The same 5 x 3 F32 array uses four 3 x 2 chunks. The
+// final row and column of blocks contain padding outside the array.
+fn chunked_0() -> result<bytes> {
+    compression.gunzip(encoding.decode64(text_join([
+        "H4sIAAAAAAAC/+v0cHHj5ZLiYgABDg4GFgYBBmTwHwoEBFD5MPkEKM0IpTug9AommDgjWE4CKi4INR9dXUiQqyt",
+        "I9X80ALPHgAVCczCMgpEIPFwdA0B0BJQPS6UnmFDVVaGlRw8K7WVkYIWYxQjja0BoJogAK1QdM5RG5zMDUz5Ipa",
+        "CCPAMkCSswiHMwiNfD1XOA5ZmYIQZyQHMKMxNzBSvCKJAvoTmgYkDjIdjP3wWUo2H5UIF5NG2SA0DlHSMwStHLO",
+        "wkC+jbwQ2h0dWjZgOEEmjpc0fQAhzp0837wo/LR1bGMRukoGAWjYBSMglEwCkYBLYEdA8MBIGawZ2BwAOIEIG6w",
+        "g7bI7SF0A5SeAKQXAPEBIL5gj9SShLIf2CMbDADneqeHEBAAAA=="
+    ], ""))?, 4112)
+}
+
+fn chunked_2() -> result<bytes> {
+    compression.gunzip(encoding.decode64(text_join([
+        "H4sIAAAAAAAC/+v0cHHj5ZLiYgABDg4GFgYBBmTwHwrYBVD5MPkEKM0IpTug9AommDgjWE4CKi4INR9dXUiQqyt",
+        "I9X80ALPHgAVCczCMgpEIPFwdA0B0BJQPS6UnmFDVVaGlRw8K7WVkYIOYxQjja0BoJogAK1QdM5RG5zMDUz5Ipa",
+        "CCPAMkCSswiHMwiNfD1XOA5ZmYIQZyA+VBDEa4fRzgHJSSmpaTWJIKNQOUDyA5ipmJuYIVYSUoNKBKAmgSD8F+/",
+        "i6MYFdBgALzaNokB4DKO0ZgVKGXd5IE9G3gh9AiaOJo2YDhJFSdOFp6RAd3oeqE0dShm/eFH5WPro5lNEpHwSgY",
+        "BaNgFIyCUTAKaAIq4pITGJit2dqYHc4knD/wgOEI5zcG8bNMs0ASGRuSGZhZqznuMixjlIxhvAsSmwFUtYGhg5/",
+        "hI6tCGwODpQzzXpDwjYTzDGz8C0yA7Tbla0z8ADNhiUgHEAAA"
+    ], ""))?, 4103)
+}
+
+fn chunked_4() -> result<bytes> {
+    compression.gunzip(encoding.decode64(text_join([
+        "H4sIAAAAAAAC/+v0cHHj5ZLiYgABDg4GFgYBBmTwHwpEBFD5MPkEKM0IpTug9AommDgjWE4CKi4INR9dXUiQqyt",
+        "I9X80ALPHgAVCczCMgpEIPFwdA0B0BJQPS6UnmFDVVaGlRw8K7WVkYIOYxQjja0BoJogAK1QdM5RG5zMDUz5Ipa",
+        "CCPAMkCSswiHMwiNfD1XOA5ZmYIQZyMwSA+YxQA5jA8owMxRmlaWk5qVAzQO6AiKekpuUkliDEmaEhA1RbkpyRW",
+        "mRsBMs3kBzIzMRcwYpwIij0oFoViAqPYD9/F0aw7VBdzKNpkxwAKu8YgUGPXt5JEtC3gR9CS6CJo2UDhpNQdVJo",
+        "6REdPISqk0RTh27eb35UPro6ltEoHQWjYBSMglEwCkbBKKAJqIhLTnBgY5eQEZJ48+bN27eM/A+YZp1YGzcNLNH",
+        "AxsaqsC15A7sTA58b493P96s3Q8Q5ufliEhI2sDOxsTEofGPee7wgRhAiw8vD37DEVsDIgIFBuI+JP2DXQxsAy4",
+        "YGfxQQAAA="
+    ], ""))?, 4116)
+}
+
+fn test_hdf5_chunks() -> result<unit> {
+    let expected = hex"000000000000003e0000803e0000c03e0000003f0000203f0000403f0000603f0000803f0000903f0000a03f0000b03f0000c03f0000d03f0000e03f";
+    let grid = h.parse(chunked_0()?)?;
+    let item = option_ok_or(h.stat(grid, "/z"), "missing chunked data")?;
+    test.equal((item.offset, item.size, item.shape), (0, 60, [5, 3]));
+    test.equal(h.raw(grid, "/z")?, expected);
+    test.equal(h.read_f32(grid, "/z")?, [for n in 0..15 {
+        math.from_int(n) * 0.125
+    }]);
+    for data in [chunked_2()?, chunked_4()?] {
+        let compressed = h.parse(data)?;
+        test.expect(is_err(h.raw(compressed, "/z")), "missing DEFLATE handler");
+        test.expect(is_err(h.read_f32(compressed, "/z")), "compressed numeric read needs a handler");
+        test.equal(h.raw_with(compressed, "/z", |stream, limit| {
+            compression.inflate(stream, limit)
+        })?, expected);
+        test.expect(is_err(h.raw_with(compressed, "/z", |_, limit| {
+            ok(bytes.zeroed(limit + 1))
+        })), "wrong size");
+        test.expect(is_err(h.raw_with(compressed, "/z", |_, limit| {
+            ok(bytes.zeroed(limit))
+        })), "wrong checksum");
+    }
+    let stream = chunked_2()?;
+    for at in [4016, 4017, 4039, 4040] {
+        let broken = h.parse(replaced(stream, at, hex"ff"))?;
+        test.expect(is_err(h.raw_with(broken, "/z", |body, n| {
+            compression.inflate(body, n)
+        })), "invalid zlib data");
+    }
+    ok(())
+}
+
+fn test_hdf5_chunk_bounds() -> result<unit> {
+    let data = chunked_4()?;
+    for (at, bad) in [(920, hex"02"), (928, hex"03"), (944, hex"0101"), (1010, hex"00"), (1019, hex"00"),
+        (1027, hex"02"), (1404, hex"00"), (1406, hex"03"), (1424, hex"ff"), (1428, hex"08"),
+        (1432, hex"01"), (1448, hex"01"), (1456, encoding.u64_le(~0)), (1480, hex"00")] {
+        test.expect(is_err(h.parse(replaced(data, at, bad))), f"invalid chunk metadata at {at}");
+    }
+    trials(|n| {
+        let at = 4016 + n % 25;
+        let mask = 1 << (n % 8);
+        let bad = encoding.uint_le(data[at] ^ mask, 1)?;
+        let broken = h.parse(replaced(data, at, bad))?;
+        let read = h.raw_with(broken, "/z", |body, limit| {
+            compression.inflate(body, limit)
+        });
+        test.expect(is_err(read), "damaged Fletcher32 packet");
         ok(())
     })
 }
