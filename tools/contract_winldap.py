@@ -24,7 +24,7 @@ NATIVE_SESSION = {PREFIX + "winldap.rv/" + name for name in (
     "Message.drop", "ReplyControls.drop", "RequestControl.drop", "Session.returned_fields",
     "Session.end_of_values",
     "Session.configure", "Session.connect", "Session.continuation", "Session.drop",
-    "Session.entry", "Session.modify", "Session.paging", "Session.query", "strings",
+    "Session.entry", "Session.modify", "Session.modify_thumbnail", "Session.submit", "Session.paging", "Session.query", "strings",
 )} | {PREFIX + "policy.rv/" + name for name in ("List.drop", "ids", "record")}
 WIN64 = {PREFIX + name for name in (
     "example.rv/main", "lib.rv/Directory.open", "winldap.rv/modify_error", "winldap.rv/wide",

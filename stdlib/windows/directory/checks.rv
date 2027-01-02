@@ -103,6 +103,10 @@ impl Transport for Fake {
                     assert_eq!(limit, 500);
                 } else if names == IDENTITY {
                     assert_eq!(limit, PAGE_SIZE);
+                } else if names.contains(&"thumbnailPhoto") {
+                    assert!(predicate.contains(&Guid::parse(FIRST).unwrap().predicate()));
+                    assert_eq!(limit, 1);
+                    assert_eq!(&names[IDENTITY.len()..], &["uSNChanged", "thumbnailPhoto"]);
                 } else if names.contains(&"memberOf") {
                     assert!(predicate.contains(&Guid::parse(FIRST).unwrap().predicate()));
                     assert!(names.contains(&"manager") && !names.contains(&"mobile"));
@@ -118,6 +122,15 @@ impl Transport for Fake {
         }
         self.calls += 1;
         self.replies.pop_front().expect("unexpected read")
+    }
+
+    // Check exact binary values including embedded zeros.
+    fn modify_thumbnail(&mut self, Guid id, option<&[u8]> before, &[u8] data) -> result<(), Error> {
+        assert_eq!(id.to_string(), FIRST);
+        assert!(before.is_none() || before == Some(&[0, 255, 1][..]));
+        assert_eq!(data, &[7, 0, 128]);
+        assert_eq!(self.writes.replace(1), 0);
+        if self.denied { err(Error::Denied) } else { ok(()) }
     }
 
     // Check that the client sends exactly one reviewed old-value and new-value pair.
@@ -914,4 +927,55 @@ fn status_recheck_holds_an_unreadable_fresh_principal() {
     assert_eq!(result.unverified.len(), 1);
     assert_eq!(result.unverified[0].account, "test1");
     assert_eq!(book.status_recheck(result.unverified[0].id), Some(StatusCheck::Invalid));
+}
+
+#[test]
+fn typed_thumbnail_checks_scope_prior_bytes_and_read_back() {
+    let id = Guid::parse(FIRST).unwrap();
+    let photo = |version, values: Vec<Vec<u8>>| {
+        let mut row = user(0x33, version, "");
+        if !values.is_empty() { row.0.insert("thumbnailPhoto", values); }
+        ok(page(vec![row], &[]))
+    };
+    let data = [7, 0, 128];
+    let old = || photo(12, vec![vec![0, 255, 1]]);
+    let current = || photo(13, vec![data.to_vec()]);
+    for existing in [false, true] {
+        let read = || if existing { old() } else { photo(12, vec![]) };
+        let source = fake(root(false), vec![read(), read(), current()], false);
+        let writes = source.writes.clone();
+        let mut db = open(source).unwrap();
+        let before = db.thumbnail(id).unwrap().unwrap();
+        assert_eq!(before.user().id, id);
+        assert_eq!(before.version(), 12);
+        assert_eq!(before.bytes().is_some(), existing);
+        assert!(matches!(db.replace_thumbnail(&before, &[]), Err(Error::Invalid)));
+        assert!(matches!(db.replace_thumbnail(&before, &vec![0; THUMBNAIL_LIMIT + 1]), Err(Error::Invalid)));
+        let mut changed = before.clone();
+        changed.scope.base = DOMAIN.into();
+        assert!(matches!(db.replace_thumbnail(&changed, &data), Err(Error::Scope)));
+        let result = db.replace_thumbnail(&before, &data).unwrap();
+        assert_eq!(result.bytes(), Some(&data[..]));
+        assert!(matches!(db.replace_thumbnail(&result, &data), Err(Error::Invalid)));
+        assert_eq!(writes.get(), 1);
+    }
+    for values in [vec![vec![]], vec![vec![1], vec![2]], vec![vec![1; THUMBNAIL_LIMIT+1]]] {
+        let mut db = open(fake(root(false), vec![photo(12, values)], false)).unwrap();
+        assert!(matches!(db.thumbnail(id), Err(Error::Read)));
+    }
+    let mut db = open(fake(root(false), vec![Ok(page(vec![], &[]))], false)).unwrap();
+    assert!(db.thumbnail(id).unwrap().is_none());
+    let mut db = open(fake(root(true), vec![old()], false)).unwrap();
+    let before = db.thumbnail(id).unwrap().unwrap();
+    assert!(matches!(db.replace_thumbnail(&before, &data), Err(Error::Denied)));
+    let mut db = open(fake(root(false), vec![old()], true)).unwrap();
+    assert!(matches!(db.replace_thumbnail(&before, &data), Err(Error::Denied)));
+    for mismatch in [current(), photo(12, vec![vec![1]]), ok(page(vec![], &[]))] {
+        let mut db = open(fake(root(false), vec![mismatch], false)).unwrap();
+        assert!(matches!(db.replace_thumbnail(&before, &data), Err(Error::Changed)));
+    }
+    for last in [old(), photo(13, vec![vec![7, 0, 1]]), ok(page(vec![], &[])), Err(Error::Read)] {
+        let mut db = open(fake(root(false), vec![old(), last], false)).unwrap();
+        assert!(matches!(db.replace_thumbnail(&before, &data), Err(Error::Unconfirmed)));
+    }
 }

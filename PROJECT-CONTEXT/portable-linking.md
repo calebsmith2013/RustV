@@ -200,6 +200,10 @@ graphical exports and the complete language fixtures after adding Lantern.
 
 ## Windows directory contacts
 
+Keep thumbnails separate from paged text reads. Bind each binary snapshot
+to its scope, identity and version. Use length-delimited WinLDAP values
+for the conditional update and verify the bytes on the same controller.
+
 `mk/winldap.mk` builds a standalone Win64 source library. The RustV
 native translator accepts the sources in `stdlib/windows/directory`.
 Keep controller and profile policy in `lib.rv` and Wldap32 handles and

@@ -334,6 +334,28 @@ impl Entry {
     }
 }
 
+// Bound a single binary thumbnail separately from text and paging data.
+const THUMBNAIL_LIMIT: usize = 102400;
+
+/// An immutable photograph snapshot. A missing value is distinct from a
+/// missing user. The bytes are opaque and may include embedded zeroes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Thumbnail {
+    scope: Scope,
+    user: User,
+    version: u64,
+    bytes: option<Vec<u8>>,
+}
+
+impl Thumbnail {
+    /// Directory identity bound to this snapshot.
+    pub fn user(&self) -> &User { &self.user }
+    /// Controller-local uSNChanged at the time of the read.
+    pub fn version(&self) -> u64 { self.version }
+    /// Read the original binary value without any text conversion.
+    pub fn bytes(&self) -> option<&[u8]> { self.bytes.as_deref() }
+}
+
 struct Page {
     entries: Vec<Entry>,
     next: Vec<u8>,
@@ -347,6 +369,7 @@ trait Transport {
         bool subtree, option<&[u8]> cookie, usize limit) -> result<Page, Error>;
     // Submit all reviewed changes for one object as a single request.
     fn modify(&mut self, Guid id, &[Replacement] changes) -> result<(), Error>;
+    fn modify_thumbnail(&mut self, Guid id, option<&[u8]> before, &[u8] data) -> result<(), Error>;
 }
 
 struct Replacement {
@@ -706,6 +729,41 @@ impl Directory {
             output.push(entry.profile(&self.scope, user, fields)?);
         }
         ok(AccountReview { entries: output, unverified: selected.unverified })
+    }
+
+    /// Read one eligible user's binary thumbnail by GUID. Normal contact
+    /// queries do not request this attribute.
+    pub fn thumbnail(&mut self, Guid id) -> result<option<Thumbnail>, Error> {
+        let mut found = self.lookup_accounts(&[id], &["uSNChanged", "thumbnailPhoto"], false)?;
+        let Some((user, entry)) = found.entries.pop() else { return ok(none()); };
+        let version = entry.number("uSNChanged")?;
+        if version == 0 { return err(Error::Read); }
+        let bytes = match entry.scalar("thumbnailPhoto")? {
+            Some(data) if data.is_empty() || data.len() > THUMBNAIL_LIMIT => return err(Error::Read),
+            Some(data) => some(data.to_vec()),
+            None => none(),
+        };
+        ok(some(Thumbnail { scope: self.scope.clone(), user, version, bytes }))
+    }
+
+    /// Store a reviewed photograph and verify the full binary result. The
+    /// caller validates the media format. Empty values never clear an image.
+    pub fn replace_thumbnail(&mut self, &Thumbnail before, &[u8] data) -> result<Thumbnail, Error> {
+        if !self.writable { return err(Error::Denied); }
+        if before.scope != self.scope { return err(Error::Scope); }
+        if data.is_empty() || data.len() > THUMBNAIL_LIMIT || before.bytes() == some(data) {
+            return err(Error::Invalid);
+        }
+        let id = before.user.id;
+        if self.thumbnail(id)?.as_ref() != some(before) { return err(Error::Changed); }
+        self.session.modify_thumbnail(id, before.bytes(), data)?;
+        let Some(after) = self.thumbnail(id).map_err(|_| Error::Unconfirmed)? else {
+            return err(Error::Unconfirmed);
+        };
+        if after.user != before.user || after.version <= before.version || after.bytes() != some(data) {
+            return err(Error::Unconfirmed);
+        }
+        ok(after)
     }
 
     /// Apply one non-empty, explicit set of contact replacements to an existing
