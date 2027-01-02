@@ -623,6 +623,23 @@ installed export checks on both Apple architectures.
 compiler processes: rustc's `rust-objcopy` needs it when stripping optimized
 builds. `tests/sdk/reproducible.py` checks this with loader paths cleared.
 
+## Android applications
+
+`stdlib/android/app` builds ordinary `android_event(text, text)`
+controllers with `emit-sync --inline` and lowers the native JNI adapter
+separately. The adapter reuses `stdlib/android/frame.rv` and promotes the
+reply exactly once with `PopLocalFrame`. Keep the Java byte-array declaration,
+native limits and control escaping in sync. The Java activity is independent
+of SDL so applications can use platform views without a graphics runtime.
+
+`tools/lantern_package.py` enumerates the source kit for staging and
+release verification. Keep `tools/contracts.py` snapshot support in sync
+when adding inputs outside the RustV source list. Run
+`python3 tests/sdk/android_app.py` with `RUSTV1` and `RUSTC` set to test the
+relocated bundle, malformed calls, Unicode, concurrent callbacks and
+JNI local frames on a checked JVM. Add `--apk` with the [Android tools](../stdlib/android/app/README.md)
+installed to check both ABIs and the ELF and ZIP offsets for 16 KB pages.
+
 ## Direct Android HTTP
 
 The [shared client](../stdlib/platform_http/lib.rv) owns the URL, field

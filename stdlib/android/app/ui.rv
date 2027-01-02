@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A single response is either a native screen or an operation for the host.
+// Escape every field, including labels supplied by the application.
+fn android_field(text value) -> text {
+    let escaped = text_replace(value, "%", "%25");
+    let tabs = text_replace(escaped, "\t", "%09");
+    return text_replace(text_replace(tabs, "\r", "%0D"), "\n", "%0A");
+}
+
+fn android_line(text kind, text key, text label, text detail) -> text {
+    return text_join([kind, "\t", android_field(key), "\t", android_field(label), "\t", android_field(detail), "\n"], "");
+}
+
+fn android_screen(text state, text caption) -> text {
+    android_line("screen", state, caption, "")
+}
+
+fn android_heading(text title) -> text {
+    android_line("heading", "", title, "")
+}
+
+fn android_text(text body) -> text {
+    android_line("text", "", body, "")
+}
+
+fn android_section(text label) -> text {
+    android_line("section", "", label, "")
+}
+
+fn android_note(text title, text detail) -> text {
+    android_line("note", "", title, detail)
+}
+
+fn android_metric(text label, text value) -> text {
+    android_line("metric", "", label, value)
+}
+
+fn android_code(text code) -> text {
+    android_line("code", "", code, "")
+}
+
+fn android_input(text label, text initial) -> text {
+    android_line("input", "", label, initial)
+}
+
+fn android_button(text action, text label) -> text {
+    android_line("button", action, label, "")
+}
+
+fn android_secondary(text action, text label) -> text {
+    android_line("secondary", action, label, "")
+}
+
+fn android_row(text action, text title, text detail) -> text {
+    android_line("row", action, title, detail)
+}
+
+fn android_progress(text label) -> text {
+    android_line("progress", "", label, "")
+}
+
+fn android_effect(text action, text argument) -> text {
+    android_line("effect", action, argument, "")
+}

@@ -187,6 +187,25 @@ Link the application to `$out/client/librustv_winhttp.rlib`. Each invocation
 creates its own destination. The builder refuses to overwrite an existing
 folder. Use the same compiler, backend and source bundle for both invocations.
 
+### Build a native Android application
+
+The [Android application kit](../stdlib/android/app/README.md) builds
+ordinary synchronous RustV screens into an APK for Android 11 or later.
+It includes a native view host, action handling, optional Java extensions
+and a small guest book example. A relocated developer SDK carries the
+sources in `sources/android-app`. Supply a JDK, the Android SDK and NDK,
+and a compatible backend with the Android target libraries.
+
+```sh
+kit="$RUSTV_SDK/sources/android-app"
+RUSTV1="$RUSTV_SDK/rustv1" python3 "$kit/build.py" "$kit/example" \
+  --abi arm64-v8a --abi x86_64 -o build/trail.apk
+```
+
+This produces an unsigned APK. See the [build guide](../stdlib/android/app/README.md#build-the-example)
+for signing, installation and the tool versions. The app host works
+independently of SDL.
+
 ### Call a JSON service from Android
 
 RustV-SDL applications can use the [Android client](../stdlib/android/README.md)
