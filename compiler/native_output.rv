@@ -66,7 +66,7 @@ fn native_kernel_frame(text catalog, bool png, bool photo, bool verified) -> (te
     let mut before = "\n";
     if verified { before+="// RustV kernel sources verified\n"; }
     before+="use super::super::{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvSequence, RvWriteIndex,\n";
-    before+="        rv_is_some, rv_is_none, rv_is_ok, rv_is_err, rv_option_unwrap_or, rv_option_ok_or, rv_bool_then_some};\n";
+    before+="        rv_to_int, rv_is_some, rv_is_none, rv_is_ok, rv_is_err, rv_option_unwrap_or, rv_option_ok_or, rv_bool_then_some};\n";
     let mut after = "";
     for line in utf8.iter_lines(catalog) {
         let some(row) = utf8.strip_prefix(line,"record\tnative.") else { continue; };

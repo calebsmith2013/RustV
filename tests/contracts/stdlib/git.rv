@@ -3807,6 +3807,16 @@ fn test_git_config_lexing() -> result<unit> {
         test.expect(_config_keychar(90) && !_config_keychar(47),"wrong key alphabet");
         test.equal(_config_line(b"\"#\" ; rest\nx",0,false),(3,11,false));
         test.equal(_config_line(b"\t# note\n",0,false),(0,8,false));
+        let line_bytes = b" x = a\\t # tail";
+        let get = |i| byte_at(line_bytes,i);
+        let start = _setting_space(0,bytes.len(line_bytes),get);
+        let (end,open) = _setting_line(start,bytes.len(line_bytes),false,get);
+        test.equal((start,end,open),(1,8,false));
+        test.equal(_setting_key(start,end,get),some((2,some(5))));
+        let mut pieces = list<(int,int,int)>();
+        let decoded = _setting_decode(5,end,get,|i,j,c| { push(pieces,(i,j,c)); true });
+        test.equal((decoded,pieces),(ok(false),[(5,6,256),(7,7,9)]));
+        test.equal(_config_pair(line_bytes,start),ok(("x",some(b"a\t"),bytes.len(line_bytes))));
         let setting = b"objectFormat \t= sha256 # trailing";
         test.equal(_config_pair(setting,0),ok(("objectformat",some(b"sha256"),bytes.len(setting))));
         test.equal(_config_pair(b"prop-1 ; flag",0),ok(("prop-1",none::<bytes>(),13)));
@@ -4030,6 +4040,13 @@ fn test_git_refspec_validation() -> result<unit> {
         let prefix = bytes.concat(b"refs/heads/",id);
         let pattern = bytes.concat(prefix,b"/*");
         test.expect(_refspec_name(prefix,false) && _refspec_name(pattern,true),"valid branch and pattern");
+        let source = |i| byte_at(pattern,i);
+        let size = bytes.len(pattern);
+        test.equal(_git_spec_parse(size,true,source),none());
+        test.equal(_git_spec_parse(size,false,source),some(_GitRefspec(0,size,some(0),true,false)));
+        test.equal(_git_spec_name(0,size,true,source),true);
+        test.equal(_git_spec_capture(size,size,size+2,source,source),some((size-1,3,size-1)));
+        test.equal(_git_spec_expand(pattern,true,|_| false),pattern);
         test.expect(!_refspec_name(pattern,false),"star outside a pattern");
         test.expect(_refspec_name(bytes.concat(prefix,hex"ff"),false),"non-UTF-8 suffix");
         for bad in [b"",b"/top",b"end/",b"end.",b"a//b",b"a/.b",b"a/end.lock",b"x.lock/y",

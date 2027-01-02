@@ -222,7 +222,7 @@ TARGET_SOURCES = {
     "stdlib.library_archive": ("library_archive",),
     # The engine recipe runs before the SDK exists. Its direct trials
     # exercise the same source as the native build adapter.
-    "stdlib.git_build": ("git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers"),
+    "stdlib.git_build": ("git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_runtime", "git_index_map"),
     "stdlib.aws_lc_build": ("aws_lc_build", "aws_lc_errors"),
     "stdlib.input_cursor": ("input_cursor",),
     "stdlib.record_derive": ("record_derive",),
@@ -255,7 +255,7 @@ PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 TDS_CLIENT = ("db_client", "tds_rpc", "tds_rows", "tds_session", "tds_login", "tds_values")
 COMPANIONS = {
     **TARGET_SOURCES,
-    "stdlib.git_build": ("utf8_decode", "git_delta", "git_runs", "git_filters", "git_oid", *TARGET_SOURCES["stdlib.git_build"]),
+    "stdlib.git_build": ("utf8_decode", "git_delta", "git_runs", "git_filters", "git_oid", "civil_calendar", "git_date_words", "git_wildmatch", *TARGET_SOURCES["stdlib.git_build"]),
     "stdlib.cert_policy": ("civil_calendar", *TARGET_SOURCES["stdlib.cert_policy"]),
     # Byte search is already measured in the SDK. Include its masks
     # in this fixture without classifying them as target-only helpers.
@@ -1241,7 +1241,35 @@ def assertion_fixtures(work):
         (root / "outside").symlink_to(target)
 
 
-def git_fixture(root):
+def git_delta_fixture(root):
+    """Add a small REF_DELTA and v1 pack index for an SDK header read."""
+    import zlib
+
+    def digest(data):
+        return hashlib.sha1(data, usedforsecurity=False).digest()
+
+    def blob(data):
+        return digest(f"blob {len(data)}\0".encode("ascii") + data)
+
+    base, target = b"abcdef", b"abcXYZ\n"
+    # Copy three bytes at offset zero and insert four bytes.
+    delta = bytes([len(base), len(target), 0x90, 3, 4]) + target[3:]
+    pack = b"PACK" + (2).to_bytes(4, "big") * 2
+    offsets = {blob(base): len(pack)}
+    pack += bytes([0x30 | len(base)]) + zlib.compress(base)
+    offsets[blob(target)] = len(pack)
+    pack += bytes([0x70 | len(delta)]) + blob(base) + zlib.compress(delta)
+    name = "pack-" + digest(pack).hex()
+    directory = root / "objects/pack"
+    (directory / f"{name}.pack").write_bytes(pack + digest(pack))
+    index = b"".join(sum(key[0] <= i for key in offsets).to_bytes(4, "big") for i in range(256))
+    index += b"".join(offsets[key].to_bytes(4, "big") + key for key in sorted(offsets))
+    index += digest(pack)
+    (directory / f"{name}.idx").write_bytes(index + digest(index))
+    (root.parent / "delta.id").write_bytes(blob(target))
+
+
+def git_fixture(root, *, driver=False):
     """Write a minimal bare repository with exact tree byte and entry counts."""
     import zlib
 
@@ -1277,6 +1305,18 @@ def git_fixture(root):
         f'\turl = {root.resolve().as_uri()}\n'
         '\tfetch = +refs/heads/*:refs/remotes/origin/*\n'
         '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n', encoding="ascii")
+    if driver:
+        # Give filter and mailmap checks their own checkout. The export
+        # eligibility test needs its branch, origin and work tree intact.
+        side = root.parent / "adapter-checkout/.git"
+        shutil.copytree(metadata, side)
+        with (side / "config").open("a", encoding="ascii") as cfg:
+            cfg.write("[user]\n\tname = Local User\n\temail = local@example.invalid\n")
+        git_delta_fixture(side)
+        mapping = store("blob", b"Blob <new> Old <old>\nBlob fallback <old>\n", side)
+        snapshot = store("tree", b"100644 .mailmap\0" + mapping, side)
+        tip = revision(snapshot, "Mailmap", repo=side)
+        (side / "refs/heads/main").write_text(tip.hex() + "\n", encoding="ascii")
     commit = revision(tree, "Fixture", f"parent {initial.hex()}\n")
     (root / "refs/heads/main").write_text(commit.hex() + "\n", encoding="ascii")
 
@@ -1570,7 +1610,11 @@ def run_adapter_batch(suites, args, root, driver, env, measurement):
         if suite["name"] == contract_adapters.RUNTIME:
             env["RUSTV_TASK_SNAPSHOT"] = str(work / "runtime-tasks.json")
         if suite["name"] == contract_adapters.GIT_EXPORTS:
-            git_fixture(work / "history.git")
+            git_fixture(work / "history.git", driver=True)
+            env.update(RUSTV_CONTRACT_CALLS=str(work / "adapter-checkout"),
+                       GIT_AUTHOR_NAME="Fixture Author", GIT_AUTHOR_EMAIL="author@example.invalid",
+                       GIT_COMMITTER_NAME="Fixture Committer", GIT_COMMITTER_EMAIL="committer@example.invalid",
+                       GIT_AUTHOR_DATE="1000000000 +0000", GIT_COMMITTER_DATE="1000000001 -0300")
             env["RUSTV_CONTRACT_FORWARD"] = str(work / "forward-checkout")
             env["RUSTV_CONTRACT_ORIGIN"] = (work / "history.git").resolve().as_uri()
         try:

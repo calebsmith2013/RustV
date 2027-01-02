@@ -226,3 +226,89 @@ fn signature_part(TypeShape root, int part) -> (text,int) {
         _ { ("",0) }
     }
 }
+
+// Catalog rows carry a parameter prefix and either labeled record
+// fields or a return type followed by inputs. Cache callback positions
+// with the shapes from which they were derived.
+eq struct CatalogTypes(int variables, list<(int,text)> bounds, list<(text,TypeShape)> fields,
+                       TypeShape output, list<TypeShape> params, list<(int,int)> slots, list<(int,int)> actions);
+
+// Names in the embedded catalog are already qualified. The same shape
+// reader as source declarations resolves views and SDK default arguments.
+fn catalog_types(text row, option<int> operation, fn(int,int) -> list<text> tokens,
+                 mut fn(text,text) -> ShapeExport exported) -> CatalogTypes {
+    let record=is_none(operation);
+    let layout=catalog_layout(row,record);
+    let mut fields=list<(text,TypeShape)>();
+    let mut output=none::<TypeShape>();
+    let mut params=list<TypeShape>();
+    let mut inputs=list<(int,bool)>();
+    for field in layout.entries {
+        let words=tokens(field.first,field.end);
+        let scope=shape_scope(words,layout.names,true,|prefix| none::<text>(),exported);
+        let shape=declaration_shape(words,scope);
+        if record {
+            push(fields,(row[field.label..field.limit],shape));
+        } else if is_none(output) {
+            output=some(shape);
+        } else {
+            let parts=match shape {
+                TypeShape::Composite(kind,items) { if kind=="fn" { list_len(items) } else { 0 } }
+                _ { 0 }
+            };
+            push(inputs,(parts,field.writable));
+            push(params,shape);
+        }
+    }
+    let (slots,actions)=catalog_slot_lists(operation,inputs);
+    CatalogTypes(list_len(layout.names),layout.bounds,fields,option_unwrap_or(output,TypeShape::Opaque),params,slots,actions)
+}
+
+// The receiver can refer to explicit parameters, including those of its
+// enclosing implementation. Only types read after it can refer to Self.
+eq enum SourceForm { Record, Method, Function }
+eq struct SourceConstraint(int slot, text name, ShapeArguments types);
+eq struct SourceSignature(SourceForm kind, list<text> visible, option<TypeShape> receiver,
+                          list<SourceConstraint> constraints, list<TypeShape> params, TypeShape output);
+
+// Keep the source tokens with the caller. The same parameter list serves
+// the method's own bounds, enclosing bounds and all its explicit types.
+fn source_signature(DeclarationScope scope, DeclarationLayout layout, text name, int end,
+                    option<list<text>> target, fn(int,int) -> list<text> tokens,
+                    fn(bool,int) -> (text,list<text>) bound, fn(text) -> option<text> lookup,
+                    mut fn(text,text) -> ShapeExport exported) -> SourceSignature {
+    let mut receiver=none::<TypeShape>();
+    let mut kind=SourceForm::Function;
+    if let some(owner)=target {
+        let explicit=scope.names[..scope.variables+scope.enclosing];
+        let imports=shape_scope(owner,explicit,false,lookup,exported);
+        receiver=some(declaration_shape(owner,imports));
+        kind=SourceForm::Method;
+    }
+    let mut constraints=list<SourceConstraint>();
+    for (parent,slot,at) in scope.applied {
+        let (contract,args)=bound(parent,at);
+        let imports=shape_scope(args,scope.names,false,lookup,exported);
+        push(constraints,SourceConstraint(slot,contract,trait_shapes(args,imports)));
+    }
+    let mut params=list<TypeShape>();
+    for (first,limit) in layout.parameters {
+        let words=tokens(first,limit);
+        let imports=shape_scope(words,scope.names,false,lookup,exported);
+        push(params,declaration_shape(words,imports));
+    }
+    let output=match layout.output {
+        DeclaredOutput::Record {
+            kind=SourceForm::Record;
+            declared_record(name,scope.variables)
+        }
+        DeclaredOutput::Explicit(at) {
+            let words=tokens(at,end);
+            let imports=shape_scope(words,scope.names,false,lookup,exported);
+            declaration_shape(words,imports)
+        }
+        DeclaredOutput::Unit { TypeShape::Scalar("unit") }
+        DeclaredOutput::Opaque { TypeShape::Opaque }
+    };
+    SourceSignature(kind,scope.names[..scope.visible],receiver,constraints,params,output)
+}

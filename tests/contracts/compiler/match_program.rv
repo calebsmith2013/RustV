@@ -27,6 +27,21 @@ fn test_match_program_order() -> result<unit> {
             ok((some("ok"),"{}"))
         },|borrow| none());
         let err(problem) = output else { return err("missing fallback"); };
+        let failed_read=match_program("v",|| err("read"),|arm,i| err("finish"),|borrow| none());
+        let err(read_issue)=failed_read else { return err("missing reader error"); };
+        test.equal(read_issue,"read");
+        let empty=match_program("v",|| ok(some(MatchHeader(n,[],[],false))),
+            |arm,i| err("finish"),|borrow| none());
+        let err(group_issue)=empty else { return err("empty group"); };
+        test.equal(group_issue,"expected pattern");
+        let failed_finish=match_program("v",|| ok(some(MatchHeader(n,[tree],[],false))),
+            |arm,i| err("finish"),|borrow| none());
+        let err(finish_issue)=failed_finish else { return err("missing finish error"); };
+        test.equal(finish_issue,"finish");
+        let repeated=match_program("v",|| ok(some(MatchHeader(n,[tree,tree],[],false))),
+            |arm,i| err("finish"),|borrow| none());
+        let err(duplicate_issue)=repeated else { return err("missing duplicate"); };
+        test.equal(duplicate_issue,MATCH_DUPLICATE);
         test.equal(problem,"match needs an unconditional arm");
         ok(())
     })
@@ -66,6 +81,34 @@ fn test_match_program_rows() -> result<unit> {
         let rest = MatchArm([pair;511],[],none(),"{}");
         test.equal(list_len(match_rows([rest,skipped,one])),512);
         test.equal(list_len(match_rows([rest,one,one])),0);
+        let run=|rows: list<MatchTree>| {
+            let mut arms=[MatchHeader(n,rows,[],false)];
+            match_program("item",|| ok(list_pop(arms)),|arm,i| ok((none(),"{}")),|borrow| none())
+        };
+        let err(reason)=run([simple]) else { return err("missing boolean gap"); };
+        test.expect(text_contains(reason,"bool matches require"),"nested checks run before rendering");
+        let complete=run([simple,MatchTree([MatchPart::Truth(n%2!=0)],0)])?;
+        test.equal(complete.fallback,none::<text>());
+        let direct=run([pair])?;
+        test.equal(direct.rows,[pair]);
+        test.equal(direct.fallback,none::<text>());
+        let captured=MatchTree([bit,MatchPart::Capture("saved",0),MatchPart::Tuple([1,0])],2);
+        let pending=run([captured])?;
+        test.equal(pending.rows,[captured]);
+        test.equal(pending.fallback,some(MATCH_PROJECT));
+        let foreign=MatchTree([MatchPart::Tag("host::First"),MatchPart::Capture("v",0)],1);
+        let err(issue)=run([foreign]) else { return err("foreign fallback"); };
+        test.equal(issue,MATCH_PROJECT);
+        let some_value=MatchTree([MatchPart::Any,MatchPart::Slice([],some("_"),[]),
+            MatchPart::Payload("Option::Some",[1])],2);
+        let empty=MatchTree([MatchPart::Tag("Option::None")],0);
+        let option=run([some_value,empty])?;
+        test.equal(option.fallback,none::<text>());
+        let left=MatchTree([bit,MatchPart::Capture("v",0),MatchPart::Tuple([1])],2);
+        let right=MatchTree([MatchPart::Truth(n%2!=0),MatchPart::Capture("v",0),MatchPart::Tuple([1])],2);
+        let both=run([left,right])?;
+        test.equal(both.fallback,none::<text>());
+        test.equal(list_len(both.rows),0);
         test.equal(list_len(match_rows([one,rest,rest])),0);
         ok(())
     })
@@ -86,6 +129,10 @@ fn test_match_program_series() -> result<unit> {
             ok((2,[tree,other])));
         test.equal(pattern_series(words,0,false,tree,names,|i| ok((i+1,tree,names))),
             ok((2,[tree,tree])));
+        test.equal(pattern_series(words,0,false,tree,names,|i| err((i,x))),err((1,x)));
+        let broken=MatchTree([MatchPart::Payload("Option::Some",[])],0);
+        test.equal(pattern_series(words,0,true,broken,names,|i| err((i,x))),
+            err((0,"expected a single variant payload")));
         test.equal(pattern_series(words,2,false,tree,names,|i| err((i,x))),ok((2,[tree])));
         ok(())
     })

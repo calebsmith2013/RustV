@@ -28,9 +28,10 @@ pub(super) fn help() -> String {
         "RustV {} (portable SDK)
 {USAGE}
 rustv sdk list | sdk add NAME [--from DIRECTORY] | sdk verify NAME (lantern, http, console)
-rustv web [--playground] [--console] PROJECT -o APP.html [-- ARG...]
-rustv web [--console] PROJECT -o APP.wasm
-Use --console for text programs. The offline manual supplies --playground. Compiled web needs the Lantern component.
+rustv web [--playground] [--console [-O]] PROJECT -o APP.html [-- ARG...]
+rustv web [--console [-O]] PROJECT -o APP.wasm
+Use --console for text programs. Add -O with the standalone console component for link-time optimization.
+Use the offline manual for --playground and the Lantern component for compiled graphics.
 {}
 {}
 {}

@@ -46,6 +46,12 @@ for stage comparisons so public type aliases are emitted as in the SDK.
   `devicetree`, `multiboot`, `tar`, `psf`, `packet` and ELF symbolization.
   Verify API examples and the `tween` curves with the [build checks](verification.md).
 
+## Classic AVI
+
+The [AVI module](../core/avi/avi.rv) works on file prefixes, packet headers and payload sizes. Keep file I/O in the caller so a writer can spool encoded chunks once. The four-byte `movi` tag counts towards the list length and index offsets. The pad after odd-sized payloads counts towards the following offset and is excluded from the stored payload length. For fixed-size video streams, accept only one sample per nonempty packet; null packets remain repeats. Reject CorePNG `PNG1`, whose delta frames break the independent image contract. Write legacy PCM only for mono or stereo at 8 or 16 bits without extra precision or speaker fields.
+
+Run `python3 tools/contracts.py stdlib.avi --stage 2 --cases 256 --sdk-coverage`. The [contracts](../tests/contracts/stdlib/avi.rv) include a two-frame FFmpeg fixture with audio first and check the index against explicit bytes.
+
 ## Application runtime
 
 - Keep the parallel entry point and the default `block_on` on the same `block_on_native` driver. The optional shared runtime uses its own `block_on` and can still enter RustV for a borrowed call. `trace::Site` implements `Display` to write frames straight into the diagnostic. Check both schedulers with `python3 tools/contracts.py stdlib.runtime_dispatch --stage 2 --cases 64`, then repeat with `--sdk-coverage`. Run `python3 tests/stages/runtime_sites.py` for full panic messages.
@@ -1345,6 +1351,18 @@ and distinguishes short input from overlong fields. The SVGZ path in
 `core/raster/svg/raster_svg.rv` deliberately reads only the first member,
 as the original single-member decoder did. Check exact and oversized
 documents and bad trailers with `python3 tests/stages/raster_filters.py`.
+
+`core/native/native_checksum.rv` is shared across borrowed views,
+compression and `std hash`. At 32 bytes the CRC loop switches to groups
+of four. Each pair of nibble tables advances the previous pair by one
+zero byte with the reflected IEEE polynomial. Assemble bytes in file
+order. Borrow each Adler block once and use the length of that view as
+the loop bound. Keep the reduction interval at 5552 bytes.
+CRC table elements are u32. Keep the `rv_to_int` import in both the
+native kernel frame and the bootstrap emitter. A slice build of the
+checksum file alone does not cover the embedded compression module.
+Use `test_hash_checksums` for independent zlib vectors, fixed split updates
+and generated vector/split trials required by the Test Lab checklist.
 
 The host in `stdlib/modules/compression/gzip_memory.rv` starts with at most 64 KiB for
 decoding. If the buffer fills, the reader keeps counting, checks all

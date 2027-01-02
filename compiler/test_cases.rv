@@ -174,19 +174,20 @@ fn case_selection(mut map<text,SuiteCase> cases, option<text> filter,
                   bool listing, bool samples, bool coverage, mut fn(text) -> unit write)
         -> result<(map<text,SuiteCase>,bool)> {
     if let some(pattern)=filter {
+        // Both snapshots use ascending key order. A lookup by a key from
+        // this very map cannot fail, and would repeat the tree search.
         let mut matches=map<text,SuiteCase>();
-        for name in map_keys(cases) {
-            if text_contains(name,pattern) {
-                put(matches,name,option_ok_or(map_get(cases,name),"missing test case")?);
-            }
+        let values=map_values(cases);
+        for i,name in map_keys(cases) {
+            if text_contains(name,pattern) { put(matches,name,values[i]); }
         }
         cases=matches;
     }
     let execute=case_execute(map_len(cases),is_some(filter),listing,samples,coverage)?;
     if !execute {
-        for name in map_keys(cases) {
-            let item=option_ok_or(map_get(cases,name),"missing test case")?;
-            write(name+"  "+item.location);
+        let values=map_values(cases);
+        for i,name in map_keys(cases) {
+            write(name+"  "+values[i].location);
         }
     }
     ok((cases,execute))

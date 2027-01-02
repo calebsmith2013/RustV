@@ -395,10 +395,65 @@ fn test_editor_catalog_row() -> result<unit> {
         let start = utf8.byte_len(base);
         test.equal(editor_catalog_row(base+"Été\t雨",lookup),
                    some(EditorCatalogRow::Enum(name,[(start,start+5),(start+6,start+9)])));
+        test.equal(editor_catalog_row("call\tnoop\tFuture<int",lookup),
+            some(EditorCatalogRow::Call("noop","noop() -> Future<int",list<text>(),"Future<int",false)));
         for invalid in ["# header","unknown\t"+name,"args\tother","args\t"+name+"\tcount",
+                        "record\ta\t noType","record\ta\tint ",
                         "call\tx","enum\tx\t","trait\tReader","trait\tx.","record\ta\tmissing"] {
             test.equal(editor_catalog_row(invalid,lookup),none::<EditorCatalogRow>());
         }
+        ok(())
+    })
+}
+
+fn test_catalog_types() -> result<unit> {
+    trials(|n| {
+        let bound=if n%2==0 { "ord" } else { "eq" };
+        let a=TypeShape::Parameter(0);
+        let b=TypeShape::Parameter(1);
+        let i=TypeShape::Scalar("int");
+        let lookup=|owner: text,item: text| {
+            test.equal((owner,item),("x","Field"));
+            ShapeExport::Record(["int"])
+        };
+        let tokens=|ty: text| {
+            if ty=="fn(A) -> B" { return ["fn","(","A",")","-",">","B"]; }
+            if ty=="fn() -> int" { return ["fn","(",")","-",">","int"]; }
+            if ty=="x.Field" { return ["x",".","Field"]; }
+            if ty=="list<A>" { return ["list","<","A",">"]; }
+            [ty]
+        };
+        let row="<A:"+bound+"=int>\tB\tmut fn(A) -> B\tint\tfn() -> int\tlist<A>";
+        let parse=|code: int| catalog_types(row,some(code),|j,k| tokens(row[j..k]),lookup);
+        let layout=catalog_layout(row,false);
+        test.equal(layout.names,["A","B"]);
+        test.equal(layout.bounds,[(0,bound)]);
+        test.equal(list_len(layout.entries),5);
+        test.equal(layout.entries[1].writable,true);
+        let positions=catalog_slot_lists(some(97),[(2,true),(0,false),(1,false),(0,false)]);
+        test.equal(positions,([(0,1),(2,0)],[(0,1)]));
+        let call=parse(97);
+        test.equal(call.variables,2);
+        test.equal(call.bounds,[(0,bound)]);
+        test.equal(call.output,b);
+        test.equal(call.params,[TypeShape::Composite("fn",[a,b]),i,TypeShape::Composite("fn",[i]),
+                                TypeShape::Composite("list",[a])]);
+        test.equal(call.slots,[(0,1),(2,0)]);
+        test.equal(call.actions,[(0,1)]);
+        test.equal(list_len(call.fields),0);
+        let ctor=parse(65);
+        test.equal(ctor.params,call.params);
+        test.equal(list_len(ctor.slots)+list_len(ctor.actions),0);
+        let record="x.Field value\tA slot\tfn(A) -> B apply";
+        let fields=catalog_types(record,none(),|j,k| tokens(record[j..k]),lookup);
+        test.equal(fields.variables,2);
+        test.equal(fields.fields,[("value",TypeShape::Composite("x.Field",[i])),("slot",a),
+                                  ("apply",TypeShape::Composite("fn",[a,b]))]);
+        test.equal(fields.output,TypeShape::Opaque);
+        test.equal(list_len(fields.params)+list_len(fields.slots),0);
+        let empty=catalog_types("",some(97),|j,k| list<text>(),lookup);
+        test.equal(empty.variables,0);
+        test.equal(empty.output,TypeShape::Opaque);
         ok(())
     })
 }

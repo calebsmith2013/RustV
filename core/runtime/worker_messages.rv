@@ -5,11 +5,11 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-struct _WebOptions(list<text> args, text stdin, option<text> replay, bool record, option<text> saves);
+struct _WebOptions(list<text> args, text stdin, option<bytes> binary, option<text> replay, bool record, option<text> saves);
 
 // Start each program with a fresh set of options, even after a previous run.
 fn _web_options() -> _WebOptions {
-    _WebOptions([],"",none(),false,none())
+    _WebOptions([],"",none(),none(),false,none())
 }
 
 // Browser arguments become paths at the host boundary. Retain the
@@ -19,17 +19,25 @@ fn _web_argument(_Source src, int at, text path) -> result<(int,text)> {
     _input_text(src,at,path)
 }
 
-// A raw console host can supply a text file instead of a short line buffer.
-// The host owns file access. Only the UTF-8 contents cross the boundary.
-fn _web_file(_Source src, int pos, text path) -> result<(int,text)> {
+// Text lives in the JSON header. A binary file follows the closing
+// delimiter immediately, so even leading whitespace belongs to the file.
+fn _web_file(_Source src, int pos, text path) -> result<(int,text,option<int>)> {
     let mut content = none::<text>();
-    let end = _input_record(src,pos,path,"TextInput",["file"],|key,at,field| {
+    let mut size = none::<int>();
+    let end = _input_record(src,pos,path,"FileInput",["file","bytes"],|key,at,field| {
+        if key == "bytes" {
+            let (next,n) = _input_count(src,at,field)?;
+            if n > 8388608 { return err(field + ": input exceeds 8 MiB"); }
+            size = some(n);
+            return ok(next);
+        }
         let (next,value) = _input_text(src,at,field)?;
         if utf8.byte_len(value) > 8388608 { return err(field + ": input exceeds 8 MiB"); }
         content = some(value);
         ok(next)
     })?;
-    ok((end,option_ok_or(content,path + ": missing file contents")?))
+    if is_some(content) == is_some(size) { return err(path + ": supply either file or bytes"); }
+    ok((end,option_unwrap_or(content,""),size))
 }
 
 // A console launch counts a separator between arguments and charges UTF-8
@@ -41,6 +49,7 @@ fn _web_launch(bytes data, bool console) -> result<_WebOptions> {
     let src = _range_source(data,0,size,false);
     let mut options = _web_options();
     let mut file = false;
+    let mut count = none::<int>();
     let fields = ["args","stdin","replay","record","saves"];
     let end = _input_record(src,_skip(src,0),"$","Options",fields,|key,at,path| {
         match key {
@@ -51,7 +60,8 @@ fn _web_launch(bytes data, bool console) -> result<_WebOptions> {
             }
             "stdin" {
                 if console && _peek(src,at) == 123 {
-                    let (next,value) = _web_file(src,at,path)?;
+                    let (next,value,n) = _web_file(src,at,path)?;
+                    count = n;
                     options.stdin = value;
                     file = true;
                     return ok(next);
@@ -78,7 +88,12 @@ fn _web_launch(bytes data, bool console) -> result<_WebOptions> {
             _ { err("unrecognized launch option") }
         }
     })?;
-    _input_at("$",_complete(src,end))?;
+    if let some(n) = count {
+        if size - end != n { return err("$.stdin.bytes: file length mismatch"); }
+        options.binary = some(data[end..size]);
+    } else {
+        _input_at("$",_complete(src,end))?;
+    }
     if console {
         if options.record || is_some(options.replay) {
             return err("a console program has no input to record or replay");
@@ -95,18 +110,33 @@ fn _web_launch(bytes data, bool console) -> result<_WebOptions> {
     ok(options)
 }
 
-// Store valid UTF-8 once so a long stream of short lines can be read
-// without copying the unread suffix or rescanning already consumed bytes.
-struct _WebInput(bytes source, int next);
+// Both operations advance the same byte cursor. A text launch starts
+// on a checked boundary, but a prefix read can split a UTF-8 scalar.
+struct _WebInput(bytes source, int next, bool check);
 
-// A fresh stdin cursor belongs to just one program launch.
-fn _web_reader(text input) -> _WebInput {
-    _WebInput(encoding.bytes(input),0)
+// Start each launch with a fresh cursor. Prefer binary input and check
+// its UTF-8 when reading lines.
+fn _web_reader(text input, option<bytes> binary) -> _WebInput {
+    if let some(data) = binary { return _WebInput(data,0,true); }
+    _WebInput(encoding.bytes(input),0,false)
 }
 
-// Return the next line and cursor. Consume LF or CRLF, preserve an
-// isolated CR and do not invent another empty line after a final LF.
-fn _web_read(mut _WebInput input) -> option<(_WebInput,text)> {
+// Take at most limit bytes. Share a whole file without another copy.
+fn _web_take(mut _WebInput input, int limit) -> (_WebInput,bytes) {
+    let size = buf.len(input.source);
+    let start = input.next;
+    let end = if size - start <= limit { size } else { start + limit };
+    input.next = end;
+    if start == 0 && end == size { return (input,input.source); }
+    if end < size && (byte_at(input.source,end) & 0xc0) == 0x80 { input.check = true; }
+    let data = input.source;
+    (input,data[start..end])
+}
+
+// Consume LF or CRLF, preserve an isolated CR and stop at EOF. Validate
+// binary lines before passing their offsets to the text-only fragment
+// helper. A failed line read consumes just that line.
+fn _web_read(mut _WebInput input) -> option<(_WebInput,result<text>)> {
     let start = input.next;
     let size = buf.len(input.source);
     if start >= size { return none(); }
@@ -117,7 +147,15 @@ fn _web_read(mut _WebInput input) -> option<(_WebInput,text)> {
         input.next += 1;
         if end > start && byte_at(input.source,end-1) == 13 { end -= 1; }
     }
-    some((input,fragment(input.source,start,end)))
+    if input.check {
+        let mut i = start;
+        while i < end {
+            let (point,next) = _utf8_point(input.source,i,end);
+            if is_none(point) { return some((input,err("invalid UTF-8 on standard input"))); }
+            i = next;
+        }
+    }
+    some((input,ok(fragment(input.source,start,end))))
 }
 
 // Both streams share a 64 KiB allowance. A write fits in full or the

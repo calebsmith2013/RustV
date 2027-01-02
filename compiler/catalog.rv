@@ -351,3 +351,39 @@ fn editor_catalog_row(text line, fn(text) -> option<text> signature) -> option<E
     }
     some(EditorCatalogRow::Call(name,call+" -> "+output,params,output,awaited))
 }
+
+// Field offsets refer to the exact row passed to the SDK lexer.
+eq struct CatalogLayout(list<text> names, list<(int,text)> bounds, list<CatalogField> entries);
+
+// Read free parameters in declaration order before resolving the fields.
+fn catalog_layout(text row, bool record) -> CatalogLayout {
+    let size=utf8.byte_len(row);
+    let mut names=list<text>();
+    let mut bounds=list<(int,text)>();
+    let first=catalog_parameters(size,record,|i| text_byte_at(row,i),|part,slot,a,b| {
+        match part {
+            CatalogPart::Name { push(names,row[a..b]); }
+            CatalogPart::Bound { push(bounds,(slot,row[a..b])); }
+            CatalogPart::Default {}
+        }
+    });
+    let mut entries=list<CatalogField>();
+    catalog_fields(size,first,record,|i| text_byte_at(row,i),|field| {
+        push(entries,field);
+        true
+    });
+    CatalogLayout(names,bounds,entries)
+}
+
+// Preserve source positions even when some arguments are ordinary values.
+fn catalog_slot_lists(option<int> operation, list<(int,bool)> inputs) -> (list<(int,int)>,list<(int,int)>) {
+    let mut slots=list<(int,int)>();
+    let mut actions=list<(int,int)>();
+    if let some(code)=operation {
+        catalog_callbacks(code,list_len(inputs),|i| inputs[i],|i,arity,writable| {
+            push(slots,(i,arity));
+            if writable { push(actions,(i,arity)); }
+        });
+    }
+    (slots,actions)
+}

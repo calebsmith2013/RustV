@@ -1,0 +1,187 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The Git client embeds this three-word header. Only the first page
+// supplies new slots and no insertion can move a previously issued one.
+use super::{git__allocator,git_error_set_oom,primitives};
+use std::ffi::{c_int,c_void,CStr};
+use std::mem::{offset_of,size_of};
+use std::ptr;
+use std::sync::atomic::{AtomicUsize,Ordering};
+
+#[repr(C)]
+pub struct Pool { *mut Page pages, usize item_size, usize page_size }
+
+#[repr(C,align(8))]
+struct Page { *mut Page next, usize size, usize available }
+
+#[cfg(target_pointer_width="64")]
+const _: () = {
+    assert!(size_of::<Pool>()==24 && offset_of!(Pool,page_size)==16);
+    assert!(size_of::<Page>()==24 && offset_of!(Page,available)==16);
+};
+
+// Match the space reserved for a flexible array or the Microsoft
+// compiler's one-byte trailing member. The data always follows Page.
+const HEADER: usize = size_of::<Page>() + if cfg!(target_env="msvc") { 8 } else { 0 };
+static CAPACITY: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" {
+    // Obtain the page size from the client's existing platform service.
+    fn git__page_size(*mut usize size) -> c_int;
+}
+
+// Account for allocator bookkeeping as well as the page header.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool_global_init() -> c_int {
+    let mut size=0;
+    let reserved=HEADER+2*size_of::<usize>();
+    if unsafe { git__page_size(&mut size) }<0 || size<=reserved { size=4096; }
+    CAPACITY.store(size-reserved,Ordering::Relaxed);
+    0
+}
+
+// Empty pools do not allocate until the first request.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool_init(*mut Pool pool, usize item_size) -> c_int {
+    if pool.is_null() || item_size==0 { return -1; }
+    unsafe { pool.write(Pool { pages: ptr::null_mut(), item_size, page_size: CAPACITY.load(Ordering::Relaxed) }); }
+    0
+}
+
+// Clearing preserves item size and preferred page capacity for reuse.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool_clear(*mut Pool pool) {
+    let Some(owner)=(unsafe { pool.as_mut() }) else { return; };
+    while !owner.pages.is_null() {
+        let page=owner.pages;
+        owner.pages=unsafe { (*page).next };
+        unsafe { (git__allocator.free)(page.cast()); }
+    }
+}
+
+// Swap all storage and settings together, including two empty pools.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool_swap(*mut Pool a, *mut Pool b) {
+    if a!=b && !a.is_null() && !b.is_null() { unsafe { ptr::swap(a,b); } }
+}
+
+// Take space from the first page or prepend a new page large enough for this request.
+unsafe fn allocate(*mut Pool pool, usize count, bool zero) -> *mut u8 {
+    let Some(owner)=(unsafe { pool.as_mut() }) else { return ptr::null_mut(); };
+    let limit=isize::MAX as u64;
+    let Some(bytes)=primitives::rv__git_pool_size(owner.item_size as u64,count as u64,
+            size_of::<usize>() as u64,limit) else {
+        unsafe { git_error_set_oom(); }
+        return ptr::null_mut();
+    };
+    let size=bytes as usize;
+    let mut page=owner.pages;
+    let offset=if !page.is_null() && unsafe { (*page).available }>=size {
+        let head=unsafe { &mut *page };
+        let used=head.size-head.available;
+        head.available-=size;
+        used
+    } else {
+        let Some((total,left))=primitives::rv__git_pool_page(owner.page_size as u64,bytes,
+                HEADER as u64,limit) else {
+            unsafe { git_error_set_oom(); }
+            return ptr::null_mut();
+        };
+        page=unsafe { (git__allocator.allocate)(total as usize,b"pool.rv\0".as_ptr().cast(),line!() as c_int) }.cast();
+        if page.is_null() { return ptr::null_mut(); }
+        unsafe { page.write(Page { next:owner.pages, size:(total as usize)-HEADER, available:left as usize }); }
+        owner.pages=page;
+        0
+    };
+    let data=unsafe { page.add(1).cast::<u8>().add(offset) };
+    if zero { unsafe { ptr::write_bytes(data,0,size); } }
+    data
+}
+
+// Reserve aligned, uninitialized slots.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool_malloc(*mut Pool pool, usize count) -> *mut c_void {
+    unsafe { allocate(pool,count,false).cast() }
+}
+
+// Zero the full stride, including any per-item padding.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool_mallocz(*mut Pool pool, usize count) -> *mut c_void {
+    unsafe { allocate(pool,count,true).cast() }
+}
+
+// Copy a counted string including embedded NULs, then terminate the copy.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool_strndup(*mut Pool pool, *const u8 value, usize size) -> *mut u8 {
+    if pool.is_null() || value.is_null() || unsafe { (*pool).item_size }!=1 { return ptr::null_mut(); }
+    let Some(total)=primitives::rv__git_pool_string(size as u64,0,isize::MAX as u64) else {
+        return ptr::null_mut();
+    };
+    let result=unsafe { allocate(pool,total as usize,false) };
+    if !result.is_null() {
+        unsafe {
+            ptr::copy_nonoverlapping(value,result,size);
+            result.add(size).write(0);
+        }
+    }
+    result
+}
+
+// A string copy never outlives its pool.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool_strdup(*mut Pool pool, *const u8 value) -> *mut u8 {
+    if value.is_null() { return ptr::null_mut(); }
+    let size=unsafe { CStr::from_ptr(value.cast()).to_bytes().len() };
+    unsafe { rustv_git_pool_strndup(pool,value,size) }
+}
+
+// The optional variant accepts a missing source.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool_strdup_safe(*mut Pool pool, *const u8 value) -> *mut u8 {
+    unsafe { rustv_git_pool_strdup(pool,value) }
+}
+
+// Either side may refer to a previous allocation in this same pool.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool_strcat(*mut Pool pool, *const u8 a, *const u8 b) -> *mut u8 {
+    if pool.is_null() || unsafe { (*pool).item_size }!=1 { return ptr::null_mut(); }
+    let length=|data: *const u8| if data.is_null() { 0 } else { unsafe { CStr::from_ptr(data.cast()).to_bytes().len() } };
+    let first=length(a);
+    let last=length(b);
+    let Some(total)=primitives::rv__git_pool_string(first as u64,last as u64,isize::MAX as u64) else {
+        return ptr::null_mut();
+    };
+    let result=unsafe { allocate(pool,total as usize,false) };
+    if !result.is_null() {
+        unsafe {
+            if first!=0 { ptr::copy_nonoverlapping(a,result,first); }
+            if last!=0 { ptr::copy_nonoverlapping(b,result.add(first),last); }
+            result.add(first+last).write(0);
+        }
+    }
+    result
+}
+
+// Count all retained pages, including ones with no free slots.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool__open_pages(*const Pool pool) -> u32 {
+    let mut count=0;
+    let mut page=unsafe { (*pool).pages };
+    while !page.is_null() {
+        count+=1;
+        page=unsafe { (*page).next };
+    }
+    count
+}
+
+// Membership includes unused capacity and excludes the page header.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_pool__ptr_in_pool(*const Pool pool, *const c_void address) -> bool {
+    let mut page=unsafe { (*pool).pages };
+    while !page.is_null() {
+        let data=unsafe { page.add(1) } as usize;
+        if (address as usize).wrapping_sub(data)<unsafe { (*page).size } { return true; }
+        page=unsafe { (*page).next };
+    }
+    false
+}

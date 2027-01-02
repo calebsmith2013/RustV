@@ -22,6 +22,12 @@ record	autodiff.Gates	text weight_ih	text weight_hh	text bias_ih	text bias_hh
 record	autodiff.Gradients
 record	autodiff.Graph
 record	autodiff.Trace
+record	avi.Chunk	text kind	int size
+record	avi.Envelope	bytes header	bytes index
+record	avi.Header	avi.Video video	option<avi.Pcm> audio	int frames	int start	int end
+record	avi.Packet	text kind	int offset	int size	int next
+record	avi.Pcm	int rate	int channels	int bits	int valid_bits	int channel_mask
+record	avi.Video	text codec	int width	int height	int rate	int scale
 record	bigdecimal.Decimal
 record	binary.Decoder	int width	int limit	fn(binary.Reader) -> result<binary.Read<T>, binary.Error> load	binary.Pending pending	list<T> items
 record	binary.Error	int offset	text code

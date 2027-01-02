@@ -128,6 +128,16 @@ fn test_module_registry() -> result<unit> {
                 if !list_contains(names,"stats") || list_contains(names,"text") { return err("direct roots"); }
                 ok(["text","stats","math","text","bytes"])
             })?;
+        let exported=ModuleTarget(true,false,false,false,true,none());
+        test.equal(module_plan(exported,["stats"],|| [],|| ok([]),|name| false,
+            |names| err("registry failed")),err("registry failed"));
+        for root in ["stats","bytes"] {
+            let selected=module_plan(exported,[root],|| ["stats","bytes","text"],|| ok([]),
+                |name| false,|names| ok([root]))?;
+            test.expect(list_contains(selected,ModuleSection::Support(true)),"public module support");
+            test.equal(list_contains(selected,ModuleSection::Code("use super::RvList;\n")),root=="bytes");
+            test.expect(!list_contains(selected,ModuleSection::Bounds),"no math support without math");
+        }
         let mut bodies = list<int>();
         let mut ended = list<ModuleTail>();
         for step in plan {

@@ -129,6 +129,13 @@ autodiff	value	result<tensor.Tensor>	autodiff.Trace	text
 autodiff	view_broadcast	result<autodiff.Graph>	autodiff.Graph	text	text	list<int>	int
 autodiff	view_reverse	result<autodiff.Graph>	autodiff.Graph	text	text	int	int
 autodiff	view_slice	result<autodiff.Graph>	autodiff.Graph	text	text	int	int	int	int	int
+avi	Chunk	avi.Chunk	text	int
+avi	Pcm	avi.Pcm	int	int	int	int	int
+avi	Video	avi.Video	text	int	int	int	int
+avi	chunk	result<bytes>	text	bytes
+avi	envelope	result<avi.Envelope>	avi.Video	option<avi.Pcm>	list<avi.Chunk>
+avi	packet	result<avi.Packet>	avi.Header	int	bytes
+avi	parse	result<avi.Header>	bytes	int
 bigdecimal	abs	bigdecimal.Decimal	bigdecimal.Decimal
 bigdecimal	add	bigdecimal.Decimal	bigdecimal.Decimal	bigdecimal.Decimal
 bigdecimal	allocate	result<list<bigdecimal.Decimal>>	bigdecimal.Decimal	list<int>

@@ -184,9 +184,7 @@ pub(super) fn fields(name: &str) -> Option<&'static Fields> {
     // A known record without public fields must reject any projection.
     #[cfg(rv_scanner)]
     return Some(record.parsed.get_or_init(|| {
-        let mut fields = Vec::new();
-        read_types(record.fields, true, |label, shape, _| fields.push((label.to_owned(), shape)));
-        Fields::new(fields)
+        read_types(record.fields, None).p_fields
     }));
     #[cfg(not(rv_scanner))]
     Some(record.parsed.get_or_init(|| {
@@ -281,33 +279,15 @@ pub(crate) fn editor_field_type(owner: &str, field: &str) -> Option<(&'static st
 }
 
 #[cfg(rv_scanner)]
-fn read_types(
-    row: &'static str,
-    record: bool,
-    mut accept: impl FnMut(&'static str, Shape, bool),
-) -> (usize, Vec<(usize, String)>) {
-    use scanner::rv_CatalogPart as Part;
-    let byte = |at: u64| u64::from(row.as_bytes()[at as usize]);
-    let mut variables = Vec::new();
-    let mut bounds = Vec::new();
-    let first = scanner::rv_catalog_parameters(row.len() as u64, record, byte, |part, slot, a, b| {
-        let word = &row[a as usize..b as usize];
-        match part {
-            Part::v_Name => variables.push(word),
-            Part::v_Bound => bounds.push((slot as usize, word.to_owned())),
-            Part::v_Default => {}
-        }
-    });
-    scanner::rv_catalog_fields(row.len() as u64, first, record, byte, |field| {
-        let ty = &row[field.p_first as usize..field.p_end as usize];
-        let name = &row[field.p_label as usize..field.p_limit as usize];
-        let shape = super::super::lex(ty, &mut Vec::new())
-            .map(|tokens| Shape::read(&tokens, &variables, None))
-            .unwrap_or_default();
-        accept(name, shape, field.p_writable);
-        true
-    });
-    (variables.len(), bounds)
+fn read_types(row: &'static str, operation: Option<u64>) -> scanner::rv_CatalogTypes {
+    scanner::rv_catalog_types(
+        row.to_owned(), operation,
+        |first, end| {
+            let ty = &row[first as usize..end as usize];
+            scanner::RvList::new(super::super::lex(ty, &mut Vec::new()).unwrap_or_default())
+        },
+        super::shape_adapter::export,
+    )
 }
 
 #[cfg(rv_scanner)]
@@ -323,40 +303,21 @@ impl Signature {
     // query cannot see a header without its matching positions.
     fn call(&'static self) -> &'static CatalogCall {
         self.parsed.get_or_init(|| {
-            let mut output = None;
-            let mut params = Vec::new();
-            let mut inputs = Vec::new();
-            let (variables, bounds) = read_types(self.types, false, |_, shape, writable| {
-                if output.is_none() {
-                    output = Some(shape);
-                } else {
-                    let parts = match &shape {
-                        Shape::v_Composite(kind, parts) if kind == "fn" => parts.len() as u64,
-                        _ => 0,
-                    };
-                    inputs.push((parts, writable));
-                    params.push(shape);
-                }
-            });
-            let mut call = CatalogCall {
+            let parsed = read_types(self.types, Some(self.name.as_bytes()[0].into()));
+            let slots = |items: scanner::RvList<(u64, u64)>| items.into_vec().into_iter()
+                .map(|(i, n)| (i as usize, n as usize)).collect();
+            CatalogCall {
                 header: Header {
-                    lengths: Vec::new(), parameter_names: Vec::new(), variables, bounds,
-                    applications: Vec::new(), member: None, params, output: output.unwrap_or_default(),
+                    lengths: Vec::new(), parameter_names: Vec::new(), member: None,
+                    variables: parsed.p_variables as usize, applications: Vec::new(),
+                    bounds: parsed.p_bounds.into_vec().into_iter()
+                        .map(|(i, bound)| (i as usize, bound)).collect(),
+                    params: parsed.p_params.into_vec(),
+                    output: parsed.p_output,
                 },
-                slots: Vec::new(),
-                actions: Vec::new(),
-            };
-            scanner::rv_catalog_callbacks(
-                self.name.as_bytes()[0] as u64,
-                inputs.len() as u64,
-                |index| inputs[index as usize],
-                |index, arity, writable| {
-                    let pair = (index as usize, arity as usize);
-                    call.slots.push(pair);
-                    if writable { call.actions.push(pair); }
-                },
-            );
-            call
+                slots: slots(parsed.p_slots),
+                actions: slots(parsed.p_actions),
+            }
         })
     }
 }

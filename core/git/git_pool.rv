@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A byte pool aligns the whole request. A record pool aligns each stride
+// before multiplying. Check both steps before changing the active page.
+fn _git_pool_size(int item, int count, int align, int limit) -> option<int> {
+    if align==0 { return none(); }
+    let bytes=if item>1 { item } else { count };
+    let extra=(align-(bytes%align))%align;
+    if bytes>limit || extra>limit-bytes { return none(); }
+    let stride=bytes+extra;
+    if item<=1 { return some(stride); }
+    if count>limit/stride { return none(); }
+    some(count*stride)
+}
+
+// Include room for the page header. A single large request may use a
+// private page without changing the default size of subsequent ones.
+fn _git_pool_page(int hint, int size, int header, int limit) -> option<(int,int)> {
+    let capacity=if size>hint { size } else { hint };
+    if capacity>limit || header>limit-capacity { return none(); }
+    some((header+capacity,capacity-size))
+}
+
+// String concatenation always includes a terminator. Both empty strings
+// and null pointers have zero data bytes.
+fn _git_pool_string(int first, int second, int limit) -> option<int> {
+    if first>=limit || second>=limit-first { return none(); }
+    some(first+second+1)
+}

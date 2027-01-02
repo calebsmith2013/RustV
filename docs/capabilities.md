@@ -41,7 +41,7 @@ Run `rustv --modules` for your native SDK. Compare [target support](cli.md#list-
 | Build images, inspect filesystems and boot a kernel | [disk](api/disk.md), [fat](api/fat.md), [initrd](api/initrd.md), [elf](api/elf.md), [pe](api/pe.md), [uefi](api/uefi.md), [devicetree](api/devicetree.md), [multiboot](api/multiboot.md), [psf](api/psf.md) |
 | Forms, panels and web pages | [forms](api/forms.md), [layout](api/layout.md), [datagrid](api/datagrid.md), [ui](api/ui.md), [html](api/html.md), [webapp](api/webapp.md), [http_stream](api/http_stream.md), [multipart](api/multipart.md), [sse](api/sse.md) |
 | Networking, repository tools and identifiers | [git](api/git.md), [http](api/http.md), [ids](api/ids.md), [lfs](api/lfs.md), [net](api/net.md), [url](api/url.md), [uuid](api/uuid.md), [packet](api/packet.md) |
-| Images, sound, animation and input | [audio](api/audio.md), [color](api/color.md), [music](api/music.md), [pcm](api/pcm.md), [dsp](api/dsp.md), [qr](api/qr.md), [atlas](api/atlas.md), [raster](api/raster.md), [resample](api/resample.md), [sdl](api/sdl.md), [tween](api/tween.md), [wav](api/wav.md) |
+| Images, sound, animation and input | [audio](api/audio.md), [color](api/color.md), [music](api/music.md), [pcm](api/pcm.md), [dsp](api/dsp.md), [qr](api/qr.md), [avi](api/avi.md), [atlas](api/atlas.md), [raster](api/raster.md), [resample](api/resample.md), [sdl](api/sdl.md), [tween](api/tween.md), [wav](api/wav.md) |
 | Storage, cryptography and platform services | [crypto](api/crypto.md), [desktop](api/desktop.md), [service](api/service.md), [storage](api/storage.md), [vault](api/vault.md) |
 
 ## Compare RustV, Rust and C

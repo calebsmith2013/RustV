@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Classic RIFF AVI with one independent image per video packet.
+// See Microsoft's AVI RIFF File Reference, AVISTREAMHEADER and AVIOLDINDEX.
+// File handles, seeks and image codecs belong to the caller.
+use std bytes as buf;
+use std encoding;
+use std math;
+
+eq struct Video(text codec, int width, int height, int rate, int scale);
+eq struct Pcm(int rate, int channels, int bits, int valid_bits, int channel_mask);
+eq struct Header(Video video, option<Pcm> audio, int frames, int start, int end,
+    private bytes video_id, private bytes audio_id, private int video_sample_size);
+eq struct Packet(text kind, int offset, int size, int next);
+eq struct Chunk(text kind, int size);
+eq struct Envelope(bytes header, bytes index);
+
+const _U32 = 0xffffffff;
+const _MAX_PACKETS = 1048576;
+const _MAX_HEADER = 16777216;
+
+struct _Part(bytes tag, int start, int end, int next);
+struct _Track(bytes kind, int rate, int scale, int length, int sample_size, int format_size, bytes format);
+
+// Decode a bounded little-endian field from a RIFF header.
+fn _num(bytes data, int at, int width) -> result<int> {
+    option_ok_or(encoding.read_uint_le(data,at,width),"truncated AVI field")
+}
+
+// The stored size excludes both the chunk header and the optional pad byte.
+// A movi list may extend beyond the prefix, but never beyond the RIFF.
+fn _part(bytes data, int pos, int limit) -> result<_Part> {
+    if pos>limit || limit-pos<8 || pos+8>buf.len(data) {
+        return err("truncated AVI chunk");
+    }
+    let size = _num(data,pos+4,4)?;
+    let start = pos+8;
+    let end = start+size;
+    let next = end+(size&1);
+    if next>limit { return err("AVI chunk exceeds its list"); }
+    if data[pos..pos+4]==b"LIST" && (size<4 || start+4>buf.len(data)) {
+        return err("missing AVI list type");
+    }
+    ok(_Part(data[pos..pos+4],start,end,next))
+}
+
+// Check the dimensions and time base before choosing the compression tag.
+fn _video(Video v) -> result<bytes> {
+    if v.width==0 || v.width>32767 || v.height==0 || v.height>32767 {
+        return err("invalid AVI dimensions");
+    }
+    if v.scale==0 || v.rate==0 || v.rate>_U32 || v.scale>_U32 ||
+            v.rate*1000<v.scale || v.scale*1000<v.rate {
+        return err("expected an AVI rate of 0.001 to 1000 frames per second");
+    }
+    if v.codec=="mjpeg" { return ok(b"MJPG"); }
+    if v.codec=="png" { return ok(b"MPNG"); }
+    err("expected mjpeg or png video")
+}
+
+// Compute the size of a complete interleaved PCM sample frame.
+fn _alignment(Pcm audio) -> result<int> {
+    if audio.rate==0 || audio.rate>768000 || audio.channels==0 || audio.channels>32 ||
+            !list_contains([8,16,24,32],audio.bits) || audio.valid_bits>audio.bits ||
+            audio.channel_mask>_U32 || (audio.channel_mask!=0 &&
+                math.count_ones(audio.channel_mask)!=audio.channels) {
+        return err("invalid PCM audio format");
+    }
+    ok(audio.channels*(audio.bits/8))
+}
+
+// Read just the fixed fields. Ignore optional codec data and indexes.
+fn _track(bytes data, _Part list_part) -> result<_Track> {
+    let mut pos = list_part.start+4;
+    let mut header = b"";
+    let mut format = b"";
+    let mut format_size = 0;
+    let mut count = 0;
+    while pos<list_part.end {
+        let child = _part(data,pos,list_part.end)?;
+        count += 1;
+        if count>4096 { return err("too many AVI format chunks"); }
+        if child.tag==b"strh" {
+            if buf.len(header)!=0 || child.end-child.start<48 {
+                return err("invalid AVI stream header");
+            }
+            header = data[child.start..child.start+48];
+        } else if child.tag==b"strf" {
+            if buf.len(format)!=0 || child.end-child.start<16 {
+                return err("invalid AVI stream format");
+            }
+            let end = if child.end-child.start>40 { child.start+40 } else { child.end };
+            format_size = child.end-child.start;
+            format = data[child.start..end];
+        }
+        pos = child.next;
+    }
+    if buf.len(header)==0 || buf.len(format)==0 {
+        return err("missing AVI stream header or format");
+    }
+    if _num(header,28,4)? !=0 || (_num(header,8,4)?&1)!=0 {
+        return err("delayed or disabled AVI stream");
+    }
+    let rate = _num(header,24,4)?;
+    let scale = _num(header,20,4)?;
+    if rate==0 || scale==0 { return err("invalid AVI time base"); }
+    ok(_Track(header[..4],rate,scale,_num(header,32,4)?,_num(header,44,4)?,format_size,format))
+}
+
+// Validate the bitmap header against the video stream metadata.
+fn _image(_Track track) -> result<Video> {
+    let data = track.format;
+    if buf.len(data)<40 || _num(data,0,4)? <40 || _num(data,0,4)? >track.format_size ||
+            _num(data,12,2)? !=1 {
+        return err("invalid AVI bitmap header");
+    }
+    let id = data[16..20];
+    let codec = if id==b"MJPG" || id==b"mjpg" || id==b"JPEG" {
+        "mjpeg"
+    } else if id==b"MPNG" || id==b"png " {
+        "png"
+    } else { return err("unsupported AVI video codec"); };
+    let v = Video(codec,_num(data,4,4)?,_num(data,8,4)?,track.rate,track.scale);
+    let _ = _video(v)?;
+    ok(v)
+}
+
+// Read PCM fields and validate channel and sample alignment.
+fn _sound(_Track track) -> result<Pcm> {
+    let data = track.format;
+    let tag = _num(data,0,2)?;
+    // WAVE_FORMAT_EXTENSIBLE stores the PCM subtype as a GUID.
+    if tag==65534 {
+        if buf.len(data)<40 || _num(data,16,2)? <22 || _num(data,16,2)?+18>track.format_size ||
+                data[24..40]!=hex"0100000000001000800000aa00389b71" {
+            return err("expected extensible PCM audio");
+        }
+    } else if tag!=1 { return err("expected PCM audio"); }
+    let bits = _num(data,14,2)?;
+    let valid = if tag==65534 { _num(data,18,2)? } else { bits };
+    let mask = if tag==65534 { _num(data,20,4)? } else { 0 };
+    let pcm = Pcm(_num(data,4,4)?,_num(data,2,2)?,bits,valid,mask);
+    let align = _alignment(pcm)?;
+    if _num(data,12,2)? !=align || _num(data,8,4)? !=pcm.rate*align ||
+            track.rate!=track.scale*pcm.rate || track.sample_size!=align {
+        return err("inconsistent AVI audio format");
+    }
+    ok(pcm)
+}
+
+// Select one video stream and optional audio in their original stream order.
+fn _streams(bytes data, _Part hdrl, int start, int end) -> result<Header> {
+    let mut pos = hdrl.start+4;
+    let mut main = b"";
+    let mut video = none::<Video>();
+    let mut audio = none::<Pcm>();
+    let mut video_id = b"";
+    let mut audio_id = b"";
+    let mut video_sample_size = 0;
+    let mut frames = 0;
+    let mut streams = 0;
+    let mut count = 0;
+    while pos<hdrl.end {
+        let child = _part(data,pos,hdrl.end)?;
+        count += 1;
+        if count>4096 { return err("too many AVI header chunks"); }
+        if child.tag==b"avih" {
+            if buf.len(main)>0 || child.end-child.start<56 {
+                return err("invalid AVI main header");
+            }
+            main = data[child.start..child.start+56];
+        } else if child.tag==b"LIST" && data[child.start..child.start+4]==b"strl" {
+            if streams>=2 { return err("too many AVI streams"); }
+            let id = if streams==0 { b"00" } else { b"01" };
+            let track = _track(data,child)?;
+            if track.kind==b"vids" && !is_some(video) {
+                video = some(_image(track)?);
+                video_id = id;
+                video_sample_size = track.sample_size;
+                frames = track.length;
+            } else if track.kind==b"auds" && !is_some(audio) {
+                audio = some(_sound(track)?);
+                audio_id = id;
+            } else { return err("unexpected AVI stream"); }
+            streams += 1;
+        }
+        pos = child.next;
+    }
+    let v = option_ok_or(video,"missing AVI video stream")?;
+    if buf.len(main)==0 || _num(main,24,4)? !=streams || _num(main,32,4)? !=v.width ||
+            _num(main,36,4)? !=v.height || (_num(main,12,4)?&32)!=0 {
+        return err("inconsistent or index-dependent AVI header");
+    }
+    let total = _num(main,16,4)?;
+    if frames>0 && total>0 && total!=frames { return err("conflicting AVI frame counts"); }
+    if frames==0 { frames = total; }
+    ok(Header(v,audio,frames,start,end,video_id,audio_id,video_sample_size))
+}
+
+// Parse a single RIFF and locate its movi payload. Supply either the
+// whole file or a prefix reaching the first byte after the movi tag.
+fn parse(bytes prefix, int file_size) -> result<Header> {
+    let n = buf.len(prefix);
+    if n<12 || n>file_size || file_size>_U32+8 || prefix[..4]!=b"RIFF" ||
+            prefix[8..12]!=b"AVI " || _num(prefix,4,4)?+8!=file_size {
+        return err("expected a complete single-RIFF AVI file");
+    }
+    let mut pos = 12;
+    let mut count = 0;
+    let mut header = none::<_Part>();
+    while pos<file_size {
+        let part = _part(prefix,pos,file_size)?;
+        count += 1;
+        if count>4096 || part.start+4>_MAX_HEADER {
+            return err("AVI header exceeds the read limit");
+        }
+        if part.tag==b"LIST" {
+            let id = prefix[part.start..part.start+4];
+            if id==b"movi" {
+                let hdrl = option_ok_or(header,"missing AVI headers")?;
+                return _streams(prefix,hdrl,part.start+4,part.end);
+            }
+            if id==b"hdrl" {
+                if is_some(header) { return err("duplicate AVI headers"); }
+                header = some(part);
+            }
+        }
+        pos = part.next;
+    }
+    err("missing AVI movie data")
+}
+
+// Interpret an eight-byte chunk header at an absolute file offset.
+// Include the four-byte type for a LIST. For a record, walk its children
+// within [offset,offset+size) before resuming at next.
+fn packet(Header header, int at, bytes lead) -> result<Packet> {
+    if at<header.start || at>=header.end || (at&1)!=0 {
+        return err("invalid AVI packet offset");
+    }
+    let part = _part(lead,0,header.end-at)?;
+    let size = part.end-part.start;
+    let offset = at+part.start;
+    let next = at+part.next;
+    let id = part.tag[..2];
+    let suffix = part.tag[2..];
+    if part.tag==b"LIST" && lead[8..12]==b"rec " {
+        return ok(Packet("record",offset+4,size-4,next));
+    }
+    if suffix==b"dc" || suffix==b"db" {
+        if id!=header.video_id { return err("invalid AVI frame stream"); }
+        if size!=0 && header.video_sample_size!=0 && size!=header.video_sample_size {
+            return err("expected one AVI video sample per packet");
+        }
+        // A null chunk advances the video clock without another image.
+        let kind = if size==0 { "repeat" } else { "video" };
+        return ok(Packet(kind,offset,size,next));
+    }
+    if suffix==b"wb" {
+        let audio = option_ok_or(header.audio,"unexpected AVI audio")?;
+        if id!=header.audio_id || size%_alignment(audio)? !=0 {
+            return err("invalid AVI audio packet");
+        }
+        return ok(Packet("audio",offset,size,next));
+    }
+    if suffix==b"pc" { return err("AVI palette changes are unsupported"); }
+    ok(Packet("skip",offset,size,next))
+}
+
+// Encode a 16-bit little-endian field.
+fn _short(int value) -> result<bytes> { encoding.uint_le(value,2) }
+
+// Encode a 32-bit little-endian field.
+fn _word(int value) -> result<bytes> { encoding.uint_le(value,4) }
+
+// Pack consecutive 32-bit fields in file order.
+fn _words(list<int> values) -> result<bytes> {
+    let mut parts = list<bytes>();
+    for value in values { push(parts,_word(value)?); }
+    ok(buf.join(parts,b""))
+}
+
+// Pad odd payloads without counting the padding in the chunk length.
+fn _chunk(bytes tag, bytes data) -> result<bytes> {
+    let size = buf.len(data);
+    let pad = if (size&1)==0 { b"" } else { hex"00" };
+    ok(buf.join([tag,_word(size)?,data,pad],b""))
+}
+
+// Use the writer’s fixed video and audio stream numbers.
+fn _kind(text kind) -> result<bytes> {
+    if kind=="video" { return ok(b"00dc"); }
+    if kind=="audio" { return ok(b"01wb"); }
+    err("expected a video or audio packet")
+}
+
+// Frame one video image or a block of interleaved PCM samples with
+// the matching stream id, size and word-alignment byte.
+fn chunk(text kind, bytes payload) -> result<bytes> {
+    let size = buf.len(payload);
+    if size==0 || size>_U32-8 { return err("invalid AVI payload size"); }
+    _chunk(_kind(kind)?,payload)
+}
+
+// Serialize a stream descriptor with its time base and sample count.
+fn _stream(bytes tag, bytes handler, int scale, int rate, int length,
+        int suggested, int sample, int width, int height, bytes format) -> result<bytes> {
+    let fields = _words([0,0,0,scale,rate,0,length,suggested,_U32,sample,0])?;
+    let header = buf.join([tag,handler,fields,_short(width)?,_short(height)?],b"");
+    _chunk(b"LIST",buf.join([b"strl",_chunk(b"strh",header)?,_chunk(b"strf",format)?],b""))
+}
+
+// Build the compressed video stream and bitmap format chunks.
+fn _bitmap(Video v, bytes id, int frames, int largest) -> result<bytes> {
+    let bpp = if v.codec=="png" { 32 } else { 24 };
+    let format = buf.join([_words([40,v.width,v.height])?,_short(1)?,_short(bpp)?,id,
+        _words([v.width*v.height*(bpp/8),0,0,0,0])?],b"");
+    _stream(b"vids",id,v.scale,v.rate,frames,largest,0,v.width,v.height,format)
+}
+
+// Choose the PCM or extensible wave format for the audio stream.
+fn _wave(Pcm audio, int length, int largest) -> result<bytes> {
+    let align = _alignment(audio)?;
+    let rate = audio.rate*align;
+    // Legacy PCM describes mono or stereo at 8 or 16 bits. Wider
+    // formats, speaker positions and reduced precision need
+    // WAVEFORMATEXTENSIBLE, which also permits an unspecified mask.
+    let extended = audio.bits>16 || audio.channels>2 || audio.channel_mask!=0 ||
+        audio.valid_bits!=audio.bits;
+    let tag = if extended { 65534 } else { 1 };
+    let extra = if extended {
+        buf.join([_short(22)?,_short(audio.valid_bits)?,_word(audio.channel_mask)?,
+            hex"0100000000001000800000aa00389b71"],b"")
+    } else { b"" };
+    let format = buf.join([_short(tag)?,_short(audio.channels)?,_words([audio.rate,rate])?,
+        _short(align)?,_short(audio.bits)?,extra],b"");
+    _stream(b"auds",hex"01000000",align,rate,length,largest,align,0,0,format)
+}
+
+// Compute the RIFF header and idx1 from the payload sizes in file order.
+// The caller may spool encoded chunks while counting them, then stream
+// header, chunks and index to a destination without seeking or buffering
+// the entire movie.
+fn envelope(Video video, option<Pcm> audio, list<Chunk> chunks) -> result<Envelope> {
+    let handler = _video(video)?;
+    let total = list_len(chunks);
+    if total==0 || total>_MAX_PACKETS { return err("invalid AVI packet count"); }
+    let mut align = 0;
+    let mut audio_rate = 0;
+    if let some(format) = audio {
+        align = _alignment(format)?;
+        audio_rate = align*format.rate;
+    }
+    let mut frames = 0;
+    let mut samples = 0;
+    let mut frame_size = 0;
+    let mut audio_size = 0;
+    let mut offset = 4;
+    let mut entries = list<bytes>();
+    for item in chunks {
+        let id = _kind(item.kind)?;
+        let size = item.size;
+        if size==0 || size>_U32 || offset+8+size+(size&1)>_U32 {
+            return err("invalid AVI movie size");
+        }
+        if item.kind=="audio" {
+            if align==0 || size%align!=0 { return err("expected complete PCM samples"); }
+            samples += size/align;
+            if size>audio_size { audio_size = size; }
+        } else {
+            frames += 1;
+            if size>frame_size { frame_size = size; }
+        }
+        push(entries,buf.join([id,_words([16,offset,size])?],b""));
+        offset += 8+size+(size&1);
+    }
+    if frames==0 { return err("expected at least one frame"); }
+    let mut sound = b"";
+    let mut streams = 1;
+    if let some(format) = audio {
+        if samples==0 { return err("missing PCM samples"); }
+        sound = _wave(format,samples,audio_size)?;
+        streams += 1;
+    }
+    let micros = (1000000*video.scale+video.rate/2)/video.rate;
+    let peak = frame_size*video.rate/video.scale+audio_rate;
+    let bytes_per_sec = if peak>_U32 { _U32 } else { peak };
+    let suggested = if frame_size>audio_size { frame_size } else { audio_size };
+    let main = _chunk(b"avih",_words([micros,bytes_per_sec,0,16,frames,0,streams,suggested,
+        video.width,video.height,0,0,0,0])?)?;
+    let bitmap = _bitmap(video,handler,frames,frame_size)?;
+    let hdrl = _chunk(b"LIST",buf.join([b"hdrl",main,bitmap,sound],b""))?;
+    let index = _chunk(b"idx1",buf.join(entries,b""))?;
+    let length = 4+buf.len(hdrl)+8+offset+buf.len(index);
+    if length>_U32 { return err("AVI exceeds one RIFF"); }
+    let header = buf.join([b"RIFF",_word(length)?,b"AVI ",hdrl,b"LIST",_word(offset)?,b"movi"],b"");
+    ok(Envelope(header,index))
+}

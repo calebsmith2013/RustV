@@ -16,6 +16,9 @@ fn test_driver_stage() -> result<unit> {
     test.equal(seen,[cached]);
     test.equal(driver_stage(key,|| "unused",|name| err("denied")),err("denied"));
     trials(|n| {
+        let wanted=driver_cache_name(n);
+        test.equal(driver_stage(some(n),|| "unused",|name| ok(name==wanted)),ok(wanted));
+        test.equal(driver_stage(some(n),|| "unused",|name| err("permission")),err("permission"));
         let mut calls = list<text>();
         let pin = n%2==0;
         let count = n%65;
@@ -56,6 +59,9 @@ fn test_driver_cleanup() -> result<unit> {
         test.equal(driver_cleanup_delay(code,0,MAX_INT),128);
     }
     trials(|n| {
+        let transient=[5,32,33,145,303];
+        let attempt=draw(n,1)%7;
+        test.equal(driver_cleanup_delay(transient[n%5],draw(n,0)%2000,attempt),delays[attempt]);
         let code = n%512;
         if code!=5 && code!=32 && code!=33 && code!=145 && code!=303 {
             test.equal(driver_cleanup_delay(code,draw(n,0)%2000,n),0);

@@ -182,3 +182,127 @@ pub unsafe extern "C" fn rustv_git_message_prettify(*mut Output buffer, *const c
     unsafe { rustv_git_str_dispose(&mut out); }
     status
 }
+
+// Configuration callbacks borrow these three buffers until they return.
+// The original bytes and cursor stay in the caller's storage throughout.
+#[repr(C)]
+pub struct ConfigReader { *const u8 path, Cursor ctx }
+
+type Section = unsafe extern "C" fn(*mut ConfigReader,*const u8,*const u8,usize,*mut c_void) -> c_int;
+type Variable = unsafe extern "C" fn(*mut ConfigReader,*const u8,*const u8,*const u8,*const u8,usize,*mut c_void) -> c_int;
+type Comment = unsafe extern "C" fn(*mut ConfigReader,*const u8,usize,*mut c_void) -> c_int;
+type Finish = unsafe extern "C" fn(*mut ConfigReader,*const u8,*mut c_void) -> c_int;
+
+#[no_mangle]
+pub static mut rustv_git_config_escapes: *const u8 = b"ntb\"\\\0".as_ptr();
+#[no_mangle]
+pub static mut rustv_git_config_escaped: *const u8 = b"\n\t\x08\"\\\0".as_ptr();
+
+unsafe extern "C" {
+    // Start with the client's permanent empty byte.
+    fn rustv_git_str_init(*mut Output out, usize capacity) -> c_int;
+    // Reuse the previous section or value allocation.
+    fn rustv_git_str_clear(*mut Output out);
+    // Copy the exact key spelling and append a terminator.
+    fn rustv_git_str_set(*mut Output out, *const u8 data, usize size) -> c_int;
+}
+
+// A configuration reader adds a diagnostic filename to the line cursor.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_parser_init(*mut ConfigReader parser,
+    *const u8 path, *const u8 data, usize size) -> c_int {
+    if parser.is_null() { return -1; }
+    unsafe {
+        std::ptr::addr_of_mut!((*parser).path).write(path);
+        rustv_git_parse_ctx_init(std::ptr::addr_of_mut!((*parser).ctx),data,size)
+    }
+}
+
+// Clearing the borrowed cursor does not release the source bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_parser_dispose(*mut ConfigReader parser) {
+    if !parser.is_null() {
+        unsafe { rustv_git_parse_ctx_clear(std::ptr::addr_of_mut!((*parser).ctx)); }
+    }
+}
+
+// Preserve the bytes of the original path or malformed escape.
+fn config_error(&[u8] before, &[u8] detail, &[u8] after) -> c_int {
+    let message=[before,detail,after,b"\0"].concat();
+    unsafe { git_error_set_str(7,message.as_ptr().cast()); }
+    -1
+}
+
+// Pass a decoded section or entry and the full physical source range to
+// each registered reader. No pointer to a scratch buffer escapes the call.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_config_parse(*mut ConfigReader parser, Option<Section> section,
+    Option<Variable> variable, Option<Comment> comment, Option<Finish> finish, *mut c_void user) -> c_int {
+    use primitives::rv__GitSettingEvent as Event;
+    if parser.is_null() { return -1; }
+    let (base,size,number,path)=unsafe {
+        let ctx=&(*parser).ctx;
+        (ctx.line,ctx.remain_len,ctx.line_num,(*parser).path)
+    };
+    if base.is_null() || size>isize::MAX as usize { return -1; }
+    let bytes=unsafe { std::slice::from_raw_parts(base,size) };
+    let mut fields:[Output;3]=unsafe { std::mem::zeroed() };
+    for field in &mut fields { unsafe { rustv_git_str_init(field,0); } }
+    let [group,key,value]=&mut fields;
+    let mut last=0;
+    let status=primitives::rv__git_setting_scan(size as u64,number as u64,|i| bytes[i as usize] as u64,
+        |row,event| unsafe {
+            let at=row.p_at as usize;
+            let ctx=&mut (*parser).ctx;
+            ctx.line=base.add(at);
+            ctx.line_len=row.p_stop as usize-at;
+            ctx.remain_len=size-at;
+            ctx.line_num=row.p_number as usize;
+            match event {
+                Event::v_Clear(header) => {
+                    rustv_git_str_clear(if header { group } else { value });
+                    0
+                }
+                Event::v_Piece(header,start,end,c) => {
+                    let out=if header { &mut *group } else { &mut *value };
+                    if c==256 { rustv_git_str_put(out,base.add(start as usize),(end-start) as usize) }
+                    else { rustv_git_str_putc(out,c as c_char) }
+                }
+                Event::v_Section(start,end,width) => {
+                    last=if let Some(call)=section {
+                        call(parser,group.data,base.add(start as usize),(end-start) as usize,user)
+                    } else { width as c_int };
+                    last
+                }
+                Event::v_Variable(start,end,first,stop,grouped,assigned) => {
+                    last=if let Some(call)=variable {
+                        if rustv_git_str_set(key,base.add(first as usize),(stop-first) as usize)<0 { return -1; }
+                        call(parser,if grouped { group.data } else { std::ptr::null() },key.data,
+                            if assigned { value.data } else { std::ptr::null() },
+                            base.add(start as usize),(end-start) as usize,user)
+                    } else { 0 };
+                    last
+                }
+                Event::v_Comment(start,end) => {
+                    if let Some(call)=comment {
+                        last=call(parser,base.add(start as usize),(end-start) as usize,user);
+                    }
+                    last
+                }
+                Event::v_Finish(grouped) => {
+                    if let Some(call)=finish {
+                        call(parser,if grouped { group.data } else { std::ptr::null() },user)
+                    } else { last }
+                }
+                Event::v_Invalid(column,message) => {
+                    let file=if path.is_null() { b"(null)".as_slice() } else { CStr::from_ptr(path.cast()).to_bytes() };
+                    let suffix=if column==0 { format!(":{})",row.p_number) }
+                        else { format!(":{}, column {column})",row.p_number) };
+                    config_error(format!("failed to parse config file: {message} (in ").as_bytes(),file,suffix.as_bytes())
+                }
+                Event::v_Escape(start,end) => config_error(b"invalid escape at ",&bytes[start as usize..end as usize],b""),
+            }
+        });
+    for field in &mut fields { unsafe { rustv_git_str_dispose(field); } }
+    status
+}

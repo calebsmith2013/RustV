@@ -53,12 +53,41 @@ def verify(kit, primary, dist, work):
         env.pop(key, None)
     arguments = ["pear fig pear\t雪\u2003fig a,b"]
     call("web", "--console", source, "-o", html, "--", *arguments, env=env)
-    call("web", "--console", source, "-o", raw, env=env)
+    raw_source = source
+    if sys.platform.startswith("linux"):
+        # Keep native paths intact while passing only UTF-8 flags to the backend.
+        directory = work / os.fsdecode(b"console-\xff")
+        directory.mkdir()
+        raw_source = directory / source.name
+        raw_source.write_bytes(source.read_bytes())
+        raw = directory / raw.name
+    call("web", "--console", raw_source, "-o", raw, env=env)
+    if raw_source != source:
+        assert set(raw.parent.iterdir()) == {raw_source, raw}
     page = html.read_text(encoding="utf-8")
     options = json.loads(re.search(r"^const RUSTV_INPUT = (.+);$", page, re.M)[1])
     assert options["console"] and [base64.b64decode(s).decode() for s in options["args"]] == arguments
     inline = base64.b64decode(re.search(r'^const RUSTV_GAME = "(.+)";$', page, re.M)[1], validate=True)
     assert inline == raw.read_bytes()
+    for flags, error in [
+        (["--console", "-O", "-O"], "duplicate -O"),
+        (["-O"], "needs a compiled --console"),
+        (["--playground", "--console", "-O"], "needs a compiled --console"),
+    ]:
+        call("web", *flags, source, "-o", html, env=env, error=error)
+        assert html.read_text(encoding="utf-8") == page
+    fast = work / "optimized.wasm"
+    call("web", "--console", source, "-O", "-o", fast, env=env)
+    optimized = fast.read_bytes()
+    assert optimized != inline, "the optimized build matched the default binary"
+    # The second -O is program input. It is outside the compiler's option list.
+    fast_page = work / "optimized.html"
+    call("web", "-O", "--console", source, "-o", fast_page, "--", "-O", env=env)
+    document = fast_page.read_text(encoding="utf-8")
+    initial = json.loads(re.search(r"^const RUSTV_INPUT = (.+);$", document, re.M)[1])
+    assert [base64.b64decode(s).decode() for s in initial["args"]] == ["-O"]
+    code = re.search(r'^const RUSTV_GAME = "(.+)";$', document, re.M)[1]
+    assert base64.b64decode(code, validate=True) == optimized
     run = """const {compiledProgram} = require(process.argv[1]);
 const {status, stdout, stderr, error} = compiledProgram(require("fs").readFileSync(0))(
     {args:JSON.parse(process.argv[2]), stdin:""});
@@ -68,10 +97,11 @@ process.stdout.write(JSON.stringify([status, stdout, stderr]));"""
         reference = subprocess.run([native, *args], cwd=work, capture_output=True,
                                    text=True, encoding="utf-8", timeout=60)
         assert reference.returncode == (0 if len(args) == 1 else 2), reference
-        actual = json.loads(subprocess.check_output(
-            ["node", "-e", run, ROOT / "web/worker.js", json.dumps(args)],
-            cwd=work, input=inline, timeout=60))
-        assert actual == [reference.returncode, reference.stdout, reference.stderr], (args, actual, reference)
+        for program in [inline, optimized]:
+            actual = json.loads(subprocess.check_output(
+                ["node", "-e", run, ROOT / "web/worker.js", json.dumps(args)],
+                cwd=work, input=program, timeout=60))
+            assert actual == [reference.returncode, reference.stdout, reference.stderr], (args, actual, reference)
     # Graphical exports must require the matching Lantern component and
     # leave a previous successful output intact.
     visual = work / "drawing.rv"
@@ -83,7 +113,7 @@ process.stdout.write(JSON.stringify([status, stdout, stderr]));"""
                    check=True, timeout=600)
     print("Console-only kit matched native output and exit status on five inputs. Byte sizes",
           json.dumps({key: path.stat().st_size for key, path in
-                      (("download", archive), ("native", native), ("html", html), ("wasm", raw))}))
+                      (("download", archive), ("native", native), ("html", html), ("wasm", raw), ("optimized", fast))}))
 
 
 if __name__ == "__main__":

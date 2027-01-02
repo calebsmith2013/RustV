@@ -2,18 +2,16 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Use the client's allocator for any buffer it may keep or dispose.
 // Output and git_buf have the same three fields in the same order.
+use super::allocation::rustv_git__calloc as git__calloc;
+use super::allocation::rustv_git__strdup as git__strdup;
 use super::{git__allocator,git_error_set_oom,primitives};
 use super::super::buffers::Output;
-use std::ffi::{c_char,c_int,c_void,CStr};
+use std::ffi::{c_char,c_int,CStr};
 use std::mem::{size_of,offset_of,replace};
 use std::ptr;
 
 unsafe extern "C" {
     static mut rustv_git_str__initstr: u8;
-    // Reserve zeroed slots, including a possible trailing null.
-    fn git__calloc(usize count, usize width) -> *mut c_void;
-    // Duplicate one terminated string with the configured allocator.
-    fn git__strdup(*const c_char raw) -> *mut c_char;
 }
 
 // Empty public buffers and scratch strings share one permanent byte.

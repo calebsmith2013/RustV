@@ -29,7 +29,7 @@ LIBRARIES = {"rustv_std", "rustv_modules"}
 # Primary emit-module targets. The full SDK also builds the HTTP server
 # and SQL Server. Check both lists in tests/compiler/generated_sources.py.
 CORE_MODULES = (
-    "algorithms", "arduino", "atlas", "autodiff", "bigdecimal", "binary", "buffer", "calendar",
+    "algorithms", "arduino", "atlas", "autodiff", "avi", "bigdecimal", "binary", "buffer", "calendar",
     "case", "cbor", "cli", "collections", "crc", "cron", "crypto", "csv_file", "cuid", "datagrid",
     "db", "decimal", "devices", "devicetree", "diff", "disk", "docopt", "dotenv", "dsp", "editing",
     "elf", "encoding", "env", "error_context", "fat", "firmware", "forms", "fs", "fs_stream",

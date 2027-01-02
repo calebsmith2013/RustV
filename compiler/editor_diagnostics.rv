@@ -183,8 +183,11 @@ fn editor_check_edit(DriverValue doc, DriverValue params, int maximum,
                      option<int> current, mut int budget, mut fn() -> option<int> size)
                      -> result<(text,bool)> {
     let version = driver_number(driver_field(doc,"version")?,maximum)?;
+    // Read the optional flag while validating the object. Keep
+    // the required text diagnostic ahead of an ill-typed flag.
+    let include = driver_optional(params,"includeFix")?;
     let proposed = driver_string(driver_field(params,"text")?)?;
-    let fix = match driver_optional(params,"includeFix")? {
+    let fix = match include {
         none() { false }
         some(DriverValue::Bool(flag)) { flag }
         _ { return err("includeFix must be a boolean"); }

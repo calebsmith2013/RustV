@@ -20,7 +20,10 @@ pub(super) struct Report {
 }
 
 struct SourceMap {
+    #[cfg(not(rv_scanner))]
     ends: BTreeMap<usize, usize>,
+    #[cfg(rv_scanner)]
+    ends: scanner::RvList<(u64, u64)>,
     #[cfg(rv_scanner)]
     checkpoints: Option<scanner::RvList<(u64, u64)>>,
 }
@@ -28,11 +31,6 @@ struct SourceMap {
 #[cfg(rv_scanner)]
 pub(super) fn source_bytes(text: &str) -> impl Fn(u64) -> u64 + '_ {
     move |i| text.as_bytes().get(i as usize).map_or(256, |&b| b as u64)
-}
-
-#[cfg(rv_scanner)]
-fn fallback_end(text: &str, start: usize) -> usize {
-    scanner::rv_diagnostic_fallback(start as u64, source_bytes(text)) as usize
 }
 
 #[cfg(not(rv_scanner))]
@@ -105,7 +103,19 @@ impl Report {
         let index = spans.entry(file.to_owned()).or_insert_with(|| {
             let mut starts = vec![];
             let words = super::tokens(text, &mut starts).unwrap_or_default();
+            #[cfg(rv_scanner)]
+            let ends = scanner::rv_diagnostic_ranges(
+                words.len() as u64, text.len() as u64,
+                |i| starts[i as usize] as u64,
+                |i, at| {
+                    let word = &words[i as usize];
+                    text.get(at as usize..).filter(|s| s.starts_with(word)).map(|_| word.len() as u64)
+                },
+                source_bytes(text),
+            );
+            #[cfg(not(rv_scanner))]
             starts.push(text.len());
+            #[cfg(not(rv_scanner))]
             let ends = starts
                 .windows(2)
                 .zip(words)
@@ -120,6 +130,9 @@ impl Report {
                 checkpoints: None,
             }
         });
+        #[cfg(rv_scanner)]
+        let end = scanner::rv_diagnostic_stop(index.ends.clone(), start as u64, source_bytes(text));
+        #[cfg(not(rv_scanner))]
         let end = index.ends
             .get(&start)
             .copied()
@@ -131,7 +144,7 @@ impl Report {
             );
             index.checkpoints = Some(points);
             scanner::rv_diagnostic_location(
-                quote(&file.to_string_lossy()), line, column, start as u64, end as u64,
+                quote(&file.to_string_lossy()), line, column, start as u64, end,
             )
         }
         #[cfg(not(rv_scanner))]
@@ -219,7 +232,15 @@ impl Report {
         self.add(&at, Some(issue.code), &message, &related);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(rv_scanner, not(target_arch = "wasm32")))]
+    pub fn take(&self, error: Option<&str>) -> String {
+        scanner::rv_diagnostic_rows(
+            scanner::RvList::new(self.entries.take()), self.package.clone(),
+            error.map(str::to_owned), |s| quote(&s),
+        )
+    }
+
+    #[cfg(all(not(rv_scanner), not(target_arch = "wasm32")))]
     pub fn take(&self, error: Option<&str>) -> String {
         if let Some(message) = error {
             if self.entries.borrow().is_empty() {
@@ -240,28 +261,49 @@ fn check(files: &[std::ffi::OsString]) -> Result<()> {
         } = check_options::take(files.to_vec(), true)?;
         if workspace {
             let group = workspace::Group::load(&args)?;
-            let mut failed = false;
-            for project in &group.projects {
-                let member = Report {
-                    package: Some(project.name.clone()),
-                    ..Report::default()
-                };
-                let result = project.source_check(library, Some(&member), target);
-                if let Err(error) = result {
-                    failed = true;
-                    if member.entries.borrow().is_empty() {
-                        member.add("null", None, &error, "");
+            #[cfg(rv_scanner)]
+            {
+                let (host, rows, status) = scanner::rv_diagnostic_members(
+                    group.projects.len() as u64,
+                    |i| {
+                        let project = &group.projects[i as usize];
+                        let member = Report {
+                            package: Some(project.name.clone()), ..Report::default()
+                        };
+                        let result = project.source_check(library, Some(&member), target);
+                        let rows = member.take(result.as_ref().err().map(String::as_str));
+                        (result.is_ok(), member.host.get(), rows)
+                    },
+                );
+                report.host.set(host);
+                if !rows.is_empty() { report.entries.borrow_mut().push(rows); }
+                return status;
+            }
+            #[cfg(not(rv_scanner))]
+            {
+                let mut failed = false;
+                for project in &group.projects {
+                    let member = Report {
+                        package: Some(project.name.clone()),
+                        ..Report::default()
+                    };
+                    let result = project.source_check(library, Some(&member), target);
+                    if let Err(error) = result {
+                        failed = true;
+                        if member.entries.borrow().is_empty() {
+                            member.add("null", None, &error, "");
+                        }
+                        report.entries.borrow_mut().extend(member.entries.take());
                     }
-                    report.entries.borrow_mut().extend(member.entries.take());
+                    if member.host.get() {
+                        report.host.set(true);
+                    }
                 }
-                if member.host.get() {
-                    report.host.set(true);
+                if failed {
+                    return Err("workspace check failed".into());
                 }
+                return Ok(());
             }
-            if failed {
-                return Err("workspace check failed".into());
-            }
-            return Ok(());
         }
         let packages = workspace::expand(&mut args, None)?
             .map(|p| p.packages)
@@ -269,11 +311,16 @@ fn check(files: &[std::ffi::OsString]) -> Result<()> {
         frontend::source_check(&args, library, None, Some(&report), &packages, target)
     })();
     let diagnostics = report.take(result.as_ref().err().map(String::as_str));
-    let required = if report.host.get() { r#","requires":["host"]"# } else { "" };
-    println!(
-        r#"{{"format":"rustv-check-v1","ok":{},"diagnostics":[{diagnostics}]{required}}}"#,
-        result.is_ok()
-    );
+    #[cfg(rv_scanner)]
+    println!("{}", scanner::rv_diagnostic_report(result.is_ok(), report.host.get(), diagnostics));
+    #[cfg(not(rv_scanner))]
+    {
+        let required = if report.host.get() { r#","requires":["host"]"# } else { "" };
+        println!(
+            r#"{{"format":"rustv-check-v1","ok":{},"diagnostics":[{diagnostics}]{required}}}"#,
+            result.is_ok()
+        );
+    }
     result
 }
 

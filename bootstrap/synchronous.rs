@@ -312,7 +312,7 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
         // A predicate on a simple place lowers to a borrow. A predicate on
         // a computed value calls the same scalar prelude as the kernel.
         Ok(format!("\n{verified}use super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvSequence, RvWriteIndex,
-        rv_is_some, rv_is_none, rv_is_ok, rv_is_err, rv_option_unwrap_or, rv_option_ok_or, rv_bool_then_some}};\n{items}\n"))
+        rv_to_int, rv_is_some, rv_is_none, rv_is_ok, rv_is_err, rv_option_unwrap_or, rv_option_ok_or, rv_bool_then_some}};\n{items}\n"))
     }
 }
 
@@ -419,6 +419,7 @@ embedded_modules! {
     "initrd",
     "physics",
     "autodiff",
+    "avi",
     "safetensors",
     "multipart",
     "sse",

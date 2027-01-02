@@ -267,3 +267,99 @@ fn reference_owner(EditorKey key, fn() -> bool visible, fn(EditorKey) -> option<
     let public = parent(EditorKey::Item(ns,record))?;
     some((editor_qualified(ns,ty),public && visible()))
 }
+
+// Coordinates in a ReferenceRow belong to the editor index. The position
+// in the sorted view is a different coordinate, used only for links.
+struct ReferenceSource(text namespace, text uri, int count, map<text,(bool,text)> imports,
+                       list<(text,option<EditorKey>)> implementations);
+struct ReferenceDetail(int symbol, text name, text signature, text notes, int line, option<EditorKey> contract);
+enum ReferenceOutput { Data(text), Page(int,(text,text,text,text,text)) }
+
+// Use the same item keys for signatures, implementation headers and imports.
+fn reference_contract(option<EditorKey> key) -> option<text> {
+    if let some(EditorKey::Item(ns,name)) = key { return some(editor_qualified(ns,name)); }
+    none()
+}
+
+// Index each direction separately. More than one header may describe
+// the same pair. Keep one link per name in lexical order in both formats.
+fn reference_links(list<ReferenceSource> sources, list<ReferenceRow> rows, list<ReferenceItem> items,
+                   fn(int,int) -> list<(text,text)> parents) -> map<(int,int),set<text>> {
+    let mut implementations = list<(text,text)>();
+    for source in sources {
+        for (name,key) in source.implementations {
+            if let some(contract) = reference_contract(key) {
+                push(implementations,(editor_qualified(source.namespace,name),contract));
+            }
+        }
+    }
+    let symbols = [for item in items { (item.symbol,item.qualified) }];
+    let edges = reference_edges(symbols,implementations,|i| {
+        let row = rows[i];
+        [for (ns,name) in parents(row.document,row.definition) { editor_qualified(ns,name) }]
+    });
+    let mut links = map<(int,int),set<text>>();
+    for (child,parent,inherited) in edges {
+        let (to,from) = if inherited { (3,2) } else { (0,1) };
+        for (i,kind,j) in [(child,to,parent),(parent,from,child)] {
+            let mut names = option_unwrap_or(map_take(links,(i,kind)),set<text>());
+            set_insert(names,items[j].qualified);
+            put(links,(i,kind),names);
+        }
+    }
+    links
+}
+
+// Read only the first nonempty module comment in each contributing source.
+fn reference_summary(int document, int count, fn(int,int) -> (int,text) comment) -> text {
+    for j in 0..count {
+        let (kind,notes) = comment(document,j);
+        if kind==2 && notes!="" { return notes; }
+    }
+    ""
+}
+
+// A standard import never names a project-local link target.
+fn reference_local(option<(bool,text)> imported) -> option<text> {
+    if let some((true,ns)) = imported { return some(ns); }
+    none()
+}
+
+// Read declaration details after filtering. Module comments, imports and
+// method parameters must still refer to the originating document.
+fn reference_generate(text marker, text project, bool private, bool data, list<ReferenceSource> sources,
+                      list<ReferenceRow> rows, fn(int,int) -> ReferenceDetail detail,
+                      fn(int,int) -> list<(text,text)> parents, fn(int,int) -> (int,text) comment,
+                      fn(int,int) -> (list<text>,text) params)
+        -> ReferenceOutput {
+    let mut items = list<ReferenceItem>();
+    for row in rows {
+        let info = detail(row.document,row.definition);
+        let contract = option_unwrap_or(reference_contract(info.contract),"");
+        push(items,ReferenceItem(row.id,row.qualified,row.owner,sources[row.document].namespace,
+            info.name,info.signature,info.notes,row.kind,info.symbol,row.visible,contract,row.file,info.line));
+    }
+    let links = reference_links(sources,rows,items,parents);
+    let modules = reference_modules(list_len(rows),|i| {
+        let source = sources[rows[i].document];
+        (source.namespace,source.uri)
+    },|i| {
+        let doc = rows[i].document;
+        reference_summary(doc,sources[doc].count,comment)
+    });
+    let local = |i: int, alias: text| reference_local(map_get(sources[rows[i].document].imports,alias));
+    let related = |i: int, kind: int| set_values(option_unwrap_or(map_get(links,(i,kind)),set<text>()));
+    if data {
+        let json = reference_json(marker,project,private,items,modules,|i| {
+            let row = rows[i];
+            let (names,last) = params(row.document,row.definition);
+            (names,items[i].symbol==6 && last==";")
+        },local,related);
+        return ReferenceOutput::Data(json);
+    }
+    let mut descriptions = map<text,text>();
+    for (ns,notes) in modules { put(descriptions,ns,notes); }
+    let page = reference_page(project,private,items,local,related,
+        |ns| option_unwrap_or(map_get(descriptions,ns),""));
+    ReferenceOutput::Page(list_len(rows),page)
+}

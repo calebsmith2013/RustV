@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The allocator receives bytes, including the extra terminator when
+// copying a string. Reject overflow before calling a user callback.
+fn _git_allocation_size(int count, int width, int extra, int limit) -> option<int> {
+    if extra>limit || (width>0 && count>(limit-extra)/width) { return none(); }
+    some(count*width+extra)
+}
+
+// A bounded string may be shorter than the stated capacity. Stop at the
+// first NUL without looking at padding or reading the byte after the bound.
+fn _git_prefix_size(int bound, fn(int) -> bool terminal) -> int {
+    let mut n=0;
+    while n<bound && !terminal(n) { n+=1; }
+    n
+}

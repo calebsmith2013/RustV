@@ -207,53 +207,14 @@ fn _resolve_ref(mut text name, mut fn(text,bool) -> result<option<bytes>> loose,
     err("too many symbolic references")
 }
 
-// Validate the reference part of a fetch or push rule without decoding
-// it as UTF-8. Shorthands may be one component. A pattern gets one star
-// across the whole name, even when the star is embedded in a component.
-fn _refspec_name(bytes name, mut bool star) -> bool {
-    let size = buf.len(name);
-    if size==0 || byte_at(name,size-1)==46 { return false; }
-    let mut start = 0;
-    let mut last = 0;
-    for i in 0..size+1 {
-        if i==size || byte_at(name,i)==47 {
-            if i==start || (i-start>=5 && name[i-5..i]==b".lock") { return false; }
-            start=i+1;
-            last=0;
-            continue;
-        }
-        let c = byte_at(name,i);
-        if i==0 && c==94 { continue; }
-        if c<=32 || c==127 || c==126 || c==94 || c==58 || c==92 || c==63 || c==91 { return false; }
-        if c==46 && (i==start || last==46) { return false; }
-        if c==123 && last==64 { return false; }
-        if c==42 {
-            if !star { return false; }
-            star=false;
-        }
-        last=c;
-    }
-    true
+// Keep raw names and the fetch/push grammar shared with the transport.
+fn _refspec_name(bytes name, bool star) -> bool {
+    _git_spec_name(0,buf.len(name),star,|i| byte_at(name,i))
 }
 
-// Match Git's different fetch and push forms. A push with an explicit
-// destination can take a revision expression as its non-pattern source.
+// Parse both sides so wildcard and exclusion rules agree with fetch.
 fn _refspec_valid(bytes raw, bool fetch) -> bool {
-    let rule = option_unwrap_or(buf.strip_prefix(raw,b"+"),raw);
-    if !fetch && rule==b":" { return true; }
-    let split = buf.rsplit_once(rule,b":");
-    let from = if let some(pair) = split { pair.first } else { rule };
-    let pattern = buf.contains(from,42);
-    let negative = buf.starts_with(from,b"^");
-    if let some(parts) = split {
-        if pattern!=buf.contains(parts.second,42) || (pattern && negative) { return false; }
-        if buf.len(parts.second)==0 {
-            if !fetch { return false; }
-        } else if !_refspec_name(parts.second,pattern) { return false; }
-        if !fetch && !pattern { return true; }
-    } else if pattern && fetch && !negative { return false; }
-    if buf.len(from)==0 { return fetch; }
-    _refspec_name(from,pattern)
+    is_some(_git_spec_parse(buf.len(raw),fetch,|i| byte_at(raw,i)))
 }
 
 // Unlike a single-valued setting, refspecs accumulate across every level
@@ -303,11 +264,7 @@ fn _ref_capture(bytes pattern, bytes name) -> option<bytes> {
 // A destination without a namespace denotes a local branch, except for
 // the remotes/ shorthand. Preserve arbitrary bytes in the capture.
 fn _ref_destination(bytes pattern, bytes capture) -> bytes {
-    let mut target = pattern;
-    if !buf.starts_with(pattern,b"refs/") {
-        let prefix = if buf.starts_with(pattern,b"remotes/") { b"refs/" } else { b"refs/heads/" };
-        target=buf.concat(prefix,pattern);
-    }
+    let target = _git_spec_expand(pattern,true,|_| false);
     if let some(parts) = buf.split_once(target,b"*") {
         return buf.join([parts.first,capture,parts.second],b"");
     }

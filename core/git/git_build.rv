@@ -5,7 +5,9 @@
 // Select platform files explicitly. The Git client calls the RustV
 // HTTP decoder, index codec, stable sort, vectors, priority queues, UTF-8 helpers,
 // wildcard matcher, compression windows, pack deltas, similarity scores,
-// patch lines, message trailers and cleanup, filters, object names and strings.
+// patch and config lines, message trailers and cleanup, dates, signatures, filters,
+// index entry maps, startup and shutdown hooks, allocation callbacks and pools,
+// mailmaps, refspecs, object names and strings.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
@@ -17,7 +19,7 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
-    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c"];
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
             if !list_contains(supplied,file) {
@@ -27,8 +29,6 @@ fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> 
     }
     if group=="git" {
         let util = "libgit2/src/util/";
-        push(selected,util+"allocators/failalloc.c");
-        push(selected,util+"allocators/stdalloc.c");
         push(selected,util+"hash/collisiondetect.c");
         push(selected,util+"hash/sha1dc/sha1.c");
         push(selected,util+"hash/sha1dc/ubc_check.c");
@@ -125,6 +125,85 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
                  "advance_oid","peek"] {
         push(flags,"git_parse_"+name+"=rustv_git_parse_"+name);
     }
+    push(flags,"git_index_entrymap_get=rustv_git_index_entrymap_get");
+    push(flags,"git_index_entrymap_put=rustv_git_index_entrymap_put");
+    push(flags,"git_index_entrymap_remove=rustv_git_index_entrymap_remove");
+    push(flags,"git_index_entrymap_resize=rustv_git_index_entrymap_resize");
+    push(flags,"git_index_entrymap_swap=rustv_git_index_entrymap_swap");
+    push(flags,"git_index_entrymap_clear=rustv_git_index_entrymap_clear");
+    push(flags,"git_index_entrymap_dispose=rustv_git_index_entrymap_dispose");
+    push(flags,"git_runtime_init=rustv_git_runtime_init");
+    push(flags,"git_runtime_shutdown=rustv_git_runtime_shutdown");
+    push(flags,"git_runtime_init_count=rustv_git_runtime_init_count");
+    push(flags,"git_runtime_shutdown_register=rustv_git_runtime_shutdown_register");
+    push(flags,"git__allocator=rustv_git__allocator");
+    push(flags,"git_allocator_global_init=rustv_git_allocator_global_init");
+    push(flags,"git_allocator_setup=rustv_git_allocator_setup");
+    push(flags,"git__calloc=rustv_git__calloc");
+    push(flags,"git__mallocarray=rustv_git__mallocarray");
+    push(flags,"git__reallocarray=rustv_git__reallocarray");
+    push(flags,"git__strdup=rustv_git__strdup");
+    push(flags,"git__strndup=rustv_git__strndup");
+    push(flags,"git__substrdup=rustv_git__substrdup");
+    push(flags,"git_pool_global_init=rustv_git_pool_global_init");
+    push(flags,"git_pool_init=rustv_git_pool_init");
+    push(flags,"git_pool_clear=rustv_git_pool_clear");
+    push(flags,"git_pool_swap=rustv_git_pool_swap");
+    push(flags,"git_pool_malloc=rustv_git_pool_malloc");
+    push(flags,"git_pool_mallocz=rustv_git_pool_mallocz");
+    push(flags,"git_pool_strndup=rustv_git_pool_strndup");
+    push(flags,"git_pool_strdup=rustv_git_pool_strdup");
+    push(flags,"git_pool_strdup_safe=rustv_git_pool_strdup_safe");
+    push(flags,"git_pool_strcat=rustv_git_pool_strcat");
+    push(flags,"git_pool__open_pages=rustv_git_pool__open_pages");
+    push(flags,"git_pool__ptr_in_pool=rustv_git_pool__ptr_in_pool");
+    push(flags,"git_mailmap_new=rustv_git_mailmap_new");
+    push(flags,"git_mailmap_free=rustv_git_mailmap_free");
+    push(flags,"git_mailmap_add_entry=rustv_git_mailmap_add_entry");
+    push(flags,"git_mailmap_from_buffer=rustv_git_mailmap_from_buffer");
+    push(flags,"git_mailmap_from_repository=rustv_git_mailmap_from_repository");
+    push(flags,"git_mailmap_entry_lookup=rustv_git_mailmap_entry_lookup");
+    push(flags,"git_mailmap_resolve=rustv_git_mailmap_resolve");
+    push(flags,"git_mailmap_resolve_signature=rustv_git_mailmap_resolve_signature");
+    push(flags,"git_refspec__parse=rustv_git_refspec__parse");
+    push(flags,"git_refspec__dispose=rustv_git_refspec__dispose");
+    push(flags,"git_refspec_parse=rustv_git_refspec_parse");
+    push(flags,"git_refspec_free=rustv_git_refspec_free");
+    push(flags,"git_refspec_src=rustv_git_refspec_src");
+    push(flags,"git_refspec_dst=rustv_git_refspec_dst");
+    push(flags,"git_refspec_string=rustv_git_refspec_string");
+    push(flags,"git_refspec_force=rustv_git_refspec_force");
+    push(flags,"git_refspec_src_matches_negative=rustv_git_refspec_src_matches_negative");
+    push(flags,"git_refspec_src_matches=rustv_git_refspec_src_matches");
+    push(flags,"git_refspec_dst_matches=rustv_git_refspec_dst_matches");
+    push(flags,"git_refspec_transform=rustv_git_refspec_transform");
+    push(flags,"git_refspec__transform=rustv_git_refspec__transform");
+    push(flags,"git_refspec_rtransform=rustv_git_refspec_rtransform");
+    push(flags,"git_refspec__rtransform=rustv_git_refspec__rtransform");
+    push(flags,"git_refspec__serialize=rustv_git_refspec__serialize");
+    push(flags,"git_refspec_is_wildcard=rustv_git_refspec_is_wildcard");
+    push(flags,"git_refspec_is_negative=rustv_git_refspec_is_negative");
+    push(flags,"git_refspec_direction=rustv_git_refspec_direction");
+    push(flags,"git_refspec__dwim_one=rustv_git_refspec__dwim_one");
+    push(flags,"git_config_parse=rustv_git_config_parse");
+    push(flags,"git_config_parser_init=rustv_git_config_parser_init");
+    push(flags,"git_config_parser_dispose=rustv_git_config_parser_dispose");
+    push(flags,"git_config_escaped=rustv_git_config_escaped");
+    push(flags,"git_config_escapes=rustv_git_config_escapes");
+    push(flags,"git_signature_free=rustv_git_signature_free");
+    push(flags,"git_signature_new=rustv_git_signature_new");
+    push(flags,"git_signature_dup=rustv_git_signature_dup");
+    push(flags,"git_signature__pdup=rustv_git_signature__pdup");
+    push(flags,"git_signature_now=rustv_git_signature_now");
+    push(flags,"git_signature_default=rustv_git_signature_default");
+    push(flags,"git_signature_default_from_env=rustv_git_signature_default_from_env");
+    push(flags,"git_signature__parse=rustv_git_signature__parse");
+    push(flags,"git_signature_from_buffer=rustv_git_signature_from_buffer");
+    push(flags,"git_signature__writebuf=rustv_git_signature__writebuf");
+    push(flags,"git_signature__equal=rustv_git_signature__equal");
+    push(flags,"git_date_parse=rustv_git_date_parse");
+    push(flags,"git_date_offset_parse=rustv_git_date_offset_parse");
+    push(flags,"git_date_rfc2822_fmt=rustv_git_date_rfc2822_fmt");
     push(flags,"git_message_trailers=rustv_git_message_trailers");
     push(flags,"git_message_trailer_array_free=rustv_git_message_trailer_array_free");
     push(flags,"git_message_prettify=rustv_git_message_prettify");

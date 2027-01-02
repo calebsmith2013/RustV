@@ -133,6 +133,13 @@ call	autodiff.value	FPSWB	-
 call	autodiff.view_broadcast	FPSWB	-
 call	autodiff.view_reverse	FPSWB	-
 call	autodiff.view_slice	FPSWB	-
+call	avi.Chunk	FPSWB	-
+call	avi.Pcm	FPSWB	-
+call	avi.Video	FPSWB	-
+call	avi.chunk	FPSWB	-
+call	avi.envelope	FPSWB	-
+call	avi.packet	FPSWB	-
+call	avi.parse	FPSWB	-
 call	await_rust	F----	-
 call	base_image	FP---	-
 call	base_uv_set	FP---	-
@@ -1582,7 +1589,7 @@ call	io.read_chunk_detailed	FP---	-
 call	io.read_exact	FP---	-
 call	io.read_line	FP-WB	-
 call	io.read_remaining	FP---	-
-call	io.read_stdin	FP---	-
+call	io.read_stdin	FP-W-	-
 call	io.read_until	FP---	-
 call	io.read_up_to	FP---	-
 call	io.save_file	FP-WB	-
@@ -4524,6 +4531,7 @@ std	arduino	FPSWB	-
 std	atlas	FPSWB	-
 std	audio	F----	-
 std	autodiff	FPSWB	-
+std	avi	FPSWB	-
 std	bigdecimal	FPSW-	-
 std	binary	FPSW-	-
 std	buffer	FPSWB	-
