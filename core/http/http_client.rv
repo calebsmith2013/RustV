@@ -15,6 +15,8 @@ struct Call(private text method, private url.Value address, private map<text,tex
 struct Response(int status, text body, private list<(text,text)> fields);
 struct _Wire(text method, text hostname, int port, bool secure, bytes head, bytes body);
 
+const _TEXT_LIMIT = 16777216;
+
 // Ask the HTTP adapter whether a field name is a valid token.
 host fn valid_name(text name) -> bool;
 // Check whether callers may set the requested header directly.
@@ -338,7 +340,7 @@ fn get_public_bytes(text address, text accept, int limit, int timeout_ms) -> res
     _follow(address,accept,limit,timeout_ms,true)
 }
 
-// Download a URL as text within 60 seconds, following up to ten redirects.
+// Download up to 16 MiB of text within 60 seconds, following up to ten redirects.
 fn get_text(text url) -> result<text> {
-    ok(read_lossy(_follow(url,"*/*",~0,60000,false)?))
+    ok(read_lossy(_follow(url,"*/*",_TEXT_LIMIT,60000,false)?))
 }

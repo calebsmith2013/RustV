@@ -1968,6 +1968,8 @@ The companion uses `unicode.normalize(value,"NFC")` for the adapter hook.
 
 Both native clients compile `core/http/http_client.rv`. Keep this source separate from the full server in `core/http/http.rv`. Send `json.encode_record` output so field order and single-precision numbers survive. `http.read_json` decodes only the unread text. Run `python3 tests/stages/http_client.py` to exercise the wire format and a partially consumed stream.
 
+`http.get_text` uses the same bounded response path as other GET calls with a fixed 16 MiB cap. Keep the cap on `_follow` so declared lengths fail during header admission and chunked or close-delimited bodies fail as they cross it. `tests/contracts/stdlib/http_fetch.rv::test_fetch_text_limit` sends only an oversized Content-Length header; `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 1` checks the public call without allocating a large body. Callers needing a larger limit can use `http.get_public_bytes` and decode its result.
+
 In `stdlib/modules/http/http_connection.rv`, move one 16 KiB heap buffer
 from the header exchange to the body reader. Copy only the received bytes
 into the decoder checkpoint. Return only the socket to the idle pool.

@@ -62,9 +62,11 @@ fn main() -> result<unit> {
 
 ### `http.get_text`
 
-Download a URL as text within 60 seconds, following up to ten redirects.
+Download up to 16 MiB of a URL as text within 60 seconds, following up to ten redirects.
 The client replaces invalid UTF-8 with the replacement character. Use
-`http.get` for strict decoding. Both calls reject credentials in URLs.
+`http.get` for strict decoding or a caller-selected byte limit. For larger
+lossy text downloads, use `http.get_public_bytes` with an explicit limit and
+decode the returned bytes. Both calls reject credentials in URLs.
 Redirects from HTTPS must stay on HTTPS. Transport failures and HTTP client or server errors produce an error result.
 
 ### `http.get_public_bytes`
