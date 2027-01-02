@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // A small OpenCL 2.1+ ICD binding for the optional Linux host package.
 // The ICD and device libraries are loaded only by open("opencl...").
-use super::{Link, Location, Pool, Stage, Update};
+use super::{Location, Pool, Run, Update};
 use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
@@ -217,21 +217,22 @@ impl Device {
     }
 
     // Only indices cross the session mutex. The device owns every cl_mem.
-    pub(super) fn claim(&mut self) -> usize {
-        self.resident.claim(Buffer::empty)
+    pub(super) fn claim(&mut self, usize bytes) -> usize {
+        self.resident.claim(bytes, Buffer::empty)
     }
 
-    // Free the previous spare when another tensor becomes available.
-    pub(super) fn retire(&mut self, usize slot) {
-        if let Some(buffer) = self.resident.retire(slot, Buffer::empty()) {
+    // Retire a slot and release any evicted device allocations.
+    pub(super) fn retire(&mut self, usize slot, usize limit) {
+        let bytes = self.resident.slots[slot].bytes;
+        self.resident.retire(slot, bytes, limit, Buffer::empty, |buffer| {
             if !buffer.handle.is_null() { unsafe { (self.api.free_buffer)(buffer.handle); } }
-        }
+        });
     }
 
     // Reserve space for the device values and their sticky error word.
     fn destination(&mut self, Location target) -> result<Obj, text> {
         let slot = &mut self.resident.slots[target.slot];
-        slot.reserve(self.api, self.context, 4 * (target.cells + 1), CL_MEM_READ_WRITE)?;
+        slot.reserve(self.api, self.context, 4 * (target.capacity + 1), CL_MEM_READ_WRITE)?;
         ok(slot.handle)
     }
 
@@ -262,32 +263,29 @@ impl Device {
         ok(())
     }
 
-    // Submit the same kernels for resident and one-shot operations.
-    pub(super) fn run(&mut self, &[Stage] stages, &[f32] input, &[f32] weights, &[Update] updates,
-                      &mut [f32] output, option<Link> link) -> result<(), text> {
+    // Upload each changed parameter once for the entire submission.
+    // Blocking writes protect the caller's host slices if a later enqueue
+    // fails. A warm resident graph queues all paths before one final wait.
+    pub(super) fn run(&mut self, &[Run<'_>] runs, &[f32] input, &[f32] weights, &[Update] updates,
+                      &mut [f32] output) -> result<(), text> {
         if self.failed { return err("OpenCL session failed, open a new session".into()); }
         let api = self.api;
         let a = std::mem::size_of_val(input);
         let b = std::mem::size_of_val(weights);
         let n = std::mem::size_of_val(output);
-        let sizes = super::buffers(stages, input.len(), output.len(), link.is_some());
+        let sizes = super::buffers(runs, input.len(), output.len());
         self.input.reserve(api, self.context, sizes[0], CL_MEM_READ_WRITE)?;
         self.output.reserve(api, self.context, sizes[1], CL_MEM_READ_WRITE)?;
         self.weights.reserve(api, self.context, b.max(4), CL_MEM_READ_ONLY)?;
         self.fault.reserve(api, self.context, 4, CL_MEM_READ_WRITE)?;
-        let slots = [self.input.handle, self.output.handle];
-        let (first, last, start, end) = if let Some(route) = link {
-            let source = self.resident.slots[route.source.slot].handle;
-            (source, self.destination(route.target)?, route.source.cells * 4, route.target.cells * 4)
-        } else {
-            (slots[0], slots[stages.len()%2], a-4, n-4)
-        };
-        let control = link.is_some() || stages.len() > 1;
-        let local = [8usize, 8usize];
+        for run in runs {
+            if let Some(route) = run.link { self.destination(route.target)?; }
+        }
+        let resident = runs[0].link.is_some();
         self.failed = true;
         unsafe {
-            if link.is_none() {
-                check((api.write)(self.queue, first, 1, 0, a, input.as_ptr().cast(),
+            if !resident {
+                check((api.write)(self.queue, self.input.handle, 1, 0, a, input.as_ptr().cast(),
                     0, null(), null_mut()), "input upload")?;
             }
             for update in updates {
@@ -296,6 +294,37 @@ impl Device {
                     std::mem::size_of_val(values), values.as_ptr().cast(),
                     0, null(), null_mut()), "weight upload")?;
             }
+            for run in runs { self.enqueue(run, a, n)?; }
+            if resident {
+                check((api.finish)(self.queue), "resident submission")?;
+            } else {
+                let slots = [self.input.handle, self.output.handle];
+                let last = slots[runs[0].stages.len()%2];
+                check((api.read)(self.queue, last, 1, 0, n, output.as_mut_ptr().cast(),
+                    0, null(), null_mut()), "readback")?;
+            }
+        }
+        self.failed = false;
+        ok(())
+    }
+
+    // In-order commands preserve each path's error word independently.
+    // Nothing waits on the queue between producer and consumer.
+    fn enqueue(&self, &Run<'_> run, usize a, usize n) -> result<(), text> {
+        let api = self.api;
+        let stages = run.stages;
+        let link = run.link;
+        let slots = [self.input.handle, self.output.handle];
+        let (first, last, start, end) = if let Some(route) = link {
+            let source = self.resident.slots[route.source.slot].handle;
+            let target = self.resident.slots[route.target.slot].handle;
+            (source, target, route.source.cells * 4, route.target.cells * 4)
+        } else {
+            (slots[0], slots[stages.len()%2], a-4, n-4)
+        };
+        let control = link.is_some() || stages.len() > 1;
+        let local = [8usize, 8usize];
+        unsafe {
             if control {
                 check((api.copy)(self.queue, first, self.fault.handle, start, 0, 4,
                     0, null(), null_mut()), "initialize error word")?;
@@ -304,9 +333,11 @@ impl Device {
             // arguments. A final blocking read or finish retires the work.
             for (index, stage) in stages.iter().enumerate() {
                 let (source, target) = super::pair(slots, first, last, index, stages.len());
-                let (args, x, y) = super::grid(stage, link.is_some() || index + 1 < stages.len());
+                let right = link.and_then(|s| s.right).filter(|_| index == 0);
+                let weights = right.map_or(self.weights.handle, |r| self.resident.slots[r.slot].handle);
+                let (args, x, y) = super::grid(stage, link.is_some() || index + 1 < stages.len(), right.is_some());
                 let global = [8*x as usize, 8*y as usize];
-                let objects = [source, self.weights.handle, target, self.fault.handle];
+                let objects = [source, weights, target, self.fault.handle];
                 for (i, obj) in objects.iter().enumerate() {
                     check((api.bind)(self.kernel, i as u32, std::mem::size_of::<Obj>(),
                         std::ptr::from_ref(obj).cast()), "buffer binding")?;
@@ -321,14 +352,7 @@ impl Device {
                 check((api.copy)(self.queue, self.fault.handle, last, 0, end, 4,
                     0, null(), null_mut()), "collect error word")?;
             }
-            if link.is_some() {
-                check((api.finish)(self.queue), "resident submission")?;
-            } else {
-                check((api.read)(self.queue, last, 1, 0, n, output.as_mut_ptr().cast(),
-                    0, null(), null_mut()), "readback")?;
-            }
         }
-        self.failed = false;
         ok(())
     }
 }

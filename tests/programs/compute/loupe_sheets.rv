@@ -46,13 +46,30 @@ fn test_compute_heads() -> result<unit> {
     let up = if cpu { 0 } else { 4 * 12 * 2 };
     let down = if cpu { 0 } else { 4 * (2 * t.size(image) + 1) };
     let mut rows = list<t.Tensor>();
+    let mut nodes = [compute.node(0, steps[0..6])];
     for start in [0, 2] {
         let head = compute.matmul(t.slice(mix, 1, start, start + 2)?);
+        push(nodes, compute.node(1, [head]));
         let row = await_rust(compute.apply_f32(features, [head]))?;
         let out = await_rust(compute.download_f32(row))?;
         if row.dispatches != 1 || row.uploaded_bytes != up || row.downloaded_bytes != 0 ||
            out.downloaded_bytes != down { return err("unexpected head transfers"); }
         push(rows, out.value);
+    }
+    // Record the shared feature extractor and the two learned heads.
+    // The second replay needs no writes, even for different head weights.
+    let graph = await_rust(compute.graph_f32(compute.shape(x), nodes, [2, 3]))?;
+    for trial in 0..2 {
+        let batch = await_rust(compute.replay_f32(x, graph))?;
+        if batch.dispatches != 4 || graph.slots != 3 || batch.downloaded_bytes != 0 ||
+           (trial == 1 && (!batch.reused_weights || batch.uploaded_bytes != 0)) {
+            return err("unexpected Loupe graph replay");
+        }
+        for i, result in batch.outputs {
+            let read = await_rust(compute.download_f32(result))?;
+            if read.downloaded_bytes != down || t.shape(read.value) != t.shape(rows[i]) ||
+               t.data(read.value) != t.data(rows[i]) { return err("wrong graph head"); }
+        }
     }
     let actual = recover(image, t.concat(rows, 1)?)?;
     let expected = loupe.predict(loupe.network()?, weights, image)?;

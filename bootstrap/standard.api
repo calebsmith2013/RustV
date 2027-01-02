@@ -2933,21 +2933,26 @@ safetensors	source	result<safetensors.Source>	text	tensor.Tensor	text
 safetensors	stat	option<safetensors.Entry>	safetensors.Archive	text
 safetensors	tensors	result<map<text, tensor.Tensor>>	safetensors.Archive
 sdk/clock_metrics	linux_discipline	option<clock_metrics.Discipline>
+sdk/compute	add	compute.Node	int	int
 sdk/compute	apply_f32	Future<result<compute.Resident>>	compute.Resident	list<compute.Step>
 sdk/compute	bias	compute.Step	tensor.Tensor
 sdk/compute	download_f32	Future<result<compute.Output>>	compute.Resident
 sdk/compute	filter	compute.Step	tensor.Tensor
 sdk/compute	filter_f32	Future<result<compute.Output>>	compute.Session	tensor.Tensor	tensor.Tensor
+sdk/compute	graph_f32	Future<result<compute.Graph>>	list<int>	list<compute.Node>	list<int>
 sdk/compute	info	compute.Device	compute.Session
 sdk/compute	installed	list<text>
 sdk/compute	matmul	compute.Step	tensor.Tensor
 sdk/compute	matmul_f32	Future<result<compute.Output>>	compute.Session	tensor.Tensor	tensor.Tensor
+sdk/compute	node	compute.Node	int	list<compute.Step>
 sdk/compute	open	result<compute.Session>	text
 sdk/compute	relu	compute.Step
+sdk/compute	replay_f32	Future<result<compute.Replay>>	compute.Resident	compute.Graph
 sdk/compute	reshape	result<compute.Resident>	compute.Resident	list<int>
 sdk/compute	run_f32	Future<result<compute.Output>>	compute.Session	tensor.Tensor	list<compute.Step>
 sdk/compute	shape	list<int>	compute.Resident
 sdk/compute	upload_f32	Future<result<compute.Resident>>	compute.Session	tensor.Tensor
+sdk/compute	view	compute.Node	int	list<int>
 sdk/directory_auth	bind	result<text>	text	text	text	text	text	text	text	text
 sdk/directory_auth	verify	result<bool>	text	text	text
 sdk/directory_reader	next	Future<result<directory_reader.Batch>>	directory_reader.Reader	int

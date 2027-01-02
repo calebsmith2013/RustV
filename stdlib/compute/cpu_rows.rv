@@ -22,6 +22,13 @@ fn cpu_finish(mut f32 value, int column, int count, bool relu, fn(int) -> f32 bi
     value
 }
 
+// A graph sum uses equally shaped, contiguous views. The two sources
+// may alias one another, while the destination is always independent.
+fn cpu_add(int size, fn(int) -> f32 left, fn(int) -> f32 right,
+           mut fn(int,f32) -> unit write) -> unit {
+    for i in 0..size { write(i, left(i) + right(i)); }
+}
+
 // Both views cover the same contiguous span. Use local offsets so
 // bounds can be checked once before the vectorized loop.
 fn cpu_accumulate(int size, f32 value, fn(int) -> f32 sample,

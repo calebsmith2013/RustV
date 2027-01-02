@@ -10,6 +10,8 @@ use std::time::Instant;
 include!(concat!(env!("RUSTV_COMPUTE_DIR"), "/geometry.rs"));
 use rustv::rv_Stage as Stage;
 
+include!(concat!(env!("RUSTV_COMPUTE_DIR"), "/replay.rs"));
+
 mod cpu {
     include!(concat!(env!("RUSTV_COMPUTE_DIR"), "/cpu.rs"));
 }
@@ -120,32 +122,119 @@ pub fn reshape(Resident input, RvList<int> dims) -> result<Resident, text> {
     })
 }
 
-// Slots never leave their session. Handles contain indices, not driver
-// pointers. Keep at most one unclaimed buffer for the next submission.
+// Input zero is the resident argument. All other indices refer to nodes
+// in the order supplied to graph_f32, starting at one.
+#[derive(Clone)]
+pub struct Node {
+    int source,
+    rustv::rv_NodeKind kind,
+    int right,
+    RvList<int> dims,
+    RvList<Step> steps,
+}
+
+// Apply a nonempty sequence to the output of an earlier node.
+pub fn node(int source, RvList<Step> steps) -> Node {
+    Node { source, kind: rustv::rv_NodeKind::v_Steps, right: 0,
+        dims: RvList::new(Vec::new()), steps }
+}
+
+// Reshape a graph value without a dispatch or a copy.
+pub fn view(int source, RvList<int> dims) -> Node {
+    Node { source, kind: rustv::rv_NodeKind::v_View, right: 0,
+        dims, steps: RvList::new(Vec::new()) }
+}
+
+// Add two equally shaped graph values element by element.
+pub fn add(int left, int right) -> Node {
+    Node { source: left, kind: rustv::rv_NodeKind::v_Add, right,
+        dims: RvList::new(Vec::new()), steps: RvList::new(Vec::new()) }
+}
+
+struct Recorded {
+    RvList<int> input,
+    rustv::rv_Schedule schedule,
+    list<Parameter> parameters,
+    Arc<Vec<f32>> packed,
+}
+
+// A validated, immutable plan can be replayed across sessions and providers.
+#[derive(Clone)]
+pub struct Graph {
+    Arc<Recorded> plan,
+    pub RvList<RvList<int>> p_output_shapes,
+    pub int p_dispatches,
+    pub int p_slots,
+}
+
+// Charge the batch once. Output handles have the same zero counters as
+// reshaped views, including when two outputs share one allocation.
+#[derive(Clone)]
+pub struct Replay {
+    pub RvList<Resident> p_outputs,
+    pub bool p_reused_weights,
+    pub int p_uploaded_bytes,
+    pub int p_downloaded_bytes,
+    pub int p_elapsed_us,
+    pub int p_dispatches,
+}
+
+// Record shapes, branches and packed weights without opening a device.
+pub fn graph_f32(RvList<int> shape, RvList<Node> nodes, RvList<int> outputs)
+        -> TaskFuture<result<Graph, text>> {
+    Box::pin(record(shape, nodes, outputs))
+}
+
+// Schedule the complete graph on the input session with one completion wait.
+pub fn replay_f32(Resident input, Graph graph) -> TaskFuture<result<Replay, text>> {
+    Box::pin(replay(input, graph))
+}
+
+// Indices stay private to their session. Before the first replay a pool
+// keeps one spare. Graphs may retain up to eight, with the same total byte
+// budget as one maximum-sized resident tensor and its error word.
 struct Pool<T> {
     list<T> slots,
     list<usize> free,
+    list<(usize, usize)> spares,
 }
 
 impl<T> Pool<T> {
     // Start with no resident storage.
     fn new() -> Self {
-        Self { slots: Vec::new(), free: Vec::new() }
+        Self { slots: Vec::new(), free: Vec::new(), spares: Vec::new() }
     }
 
-    // Claim the spare slot, an empty slot, or a fresh index.
-    fn claim(&mut self, impl FnOnce() -> T empty) -> usize {
+    // Prefer the smallest adequate spare, then grow the largest one.
+    fn claim(&mut self, usize bytes, impl FnOnce() -> T empty) -> usize {
+        if let Some((i, _)) = self.spares.iter().enumerate().min_by_key(|(_, (_, size))| {
+            if *size >= bytes { *size } else { usize::MAX - *size }
+        }) {
+            return self.spares.remove(i).0;
+        }
         if let Some(slot) = self.free.pop() { return slot; }
         let slot = self.slots.len();
         self.slots.push(empty());
         slot
     }
 
-    // Retain the latest spare and give any older storage back to the driver.
-    fn retire(&mut self, usize slot, T empty) -> option<T> {
-        let previous = self.free.last().copied();
-        self.free.push(slot);
-        previous.map(|i| std::mem::replace(&mut self.slots[i], empty))
+    // Evict the oldest spares under pressure. Track actual capacity
+    // rather than logical length, including after a slot has been reused.
+    fn retire(&mut self, usize slot, usize bytes, usize limit,
+              impl Fn() -> T empty, impl Fn(T) release) {
+        if bytes == 0 || bytes > 67_108_868 {
+            release(std::mem::replace(&mut self.slots[slot], empty()));
+            self.free.push(slot);
+            return;
+        }
+        let mut total = bytes + self.spares.iter().map(|(_, n)| *n).sum::<usize>();
+        while self.spares.len() >= limit || total > 67_108_868 {
+            let (old, size) = self.spares.remove(0);
+            total -= size;
+            release(std::mem::replace(&mut self.slots[old], empty()));
+            self.free.push(old);
+        }
+        self.spares.push((slot, bytes));
     }
 }
 
@@ -153,12 +242,21 @@ impl<T> Pool<T> {
 struct Location {
     usize slot,
     usize cells,
+    usize capacity,
 }
 
 #[derive(Clone, Copy)]
 struct Link {
     Location source,
+    option<Location> right,
     Location target,
+}
+
+// One independent chain inside a submission. Only a one-shot host call
+// has no link. All graph paths refer to the same session's resident pool.
+struct Run<'a> {
+    &'a [Stage] stages,
+    option<Link> link,
 }
 
 struct Allocation {
@@ -185,12 +283,14 @@ enum Backend {
 
 struct State {
     Backend backend,
+    usize spare_limit,
     list<Parameter> snapshot,
     list<f32> input,
-    list<f32> weights,
+    Arc<Vec<f32>> weights,
     list<f32> output,
 }
 
+#[derive(Clone)]
 struct Parameter {
     usize offset,
     Arc<Vec<f64>> data,
@@ -236,7 +336,7 @@ pub fn open(text requested) -> result<Session, text> {
         _ => return err("invalid compute provider selection".into()),
     };
     let state = State {
-        backend, snapshot: Vec::new(), input: Vec::new(), weights: Vec::new(), output: Vec::new(),
+        backend, spare_limit: 1, snapshot: Vec::new(), input: Vec::new(), weights: Arc::default(), output: Vec::new(),
     };
     let device = Device {
         p_backend: label, p_name: name, p_reason: reason,
@@ -280,12 +380,18 @@ struct Program {
 // Only intermediate passes use the two scratch buffers on a resident
 // call. The first source and final target are independently owned slots.
 #[cfg(any(compute_vulkan, compute_opencl))]
-fn buffers(&[Stage] stages, usize initial, usize last, bool resident) -> [usize; 2] {
-    let (passes, start, end) = if resident { (stages.len()-1, 0, 0) }
-        else { (stages.len(), initial, last) };
-    let (a, b) = rustv::rv_buffer_sizes(passes as u64, start as u64, end as u64,
-        |i| stages[i as usize].p_cells);
-    [a as usize, b as usize]
+fn buffers(&[Run<'_>] runs, usize initial, usize last) -> [usize; 2] {
+    let mut sizes = [0, 0];
+    for run in runs {
+        let stages = run.stages;
+        let (passes, start, end) = if run.link.is_some() { (stages.len()-1, 0, 0) }
+            else { (stages.len(), initial, last) };
+        let (a, b) = rustv::rv_buffer_sizes(passes as u64, start as u64, end as u64,
+            |i| stages[i as usize].p_cells);
+        sizes[0] = sizes[0].max(a as usize);
+        sizes[1] = sizes[1].max(b as usize);
+    }
+    sizes
 }
 
 // Bind the endpoints only on the first and last passes. A one-pass
@@ -300,32 +406,53 @@ fn pair<T: Copy>([T; 2] slots, T first, T last, usize index, usize passes) -> (T
 // Pack the validated RustV grid into three 16-byte vectors for both
 // drivers. A bias length of zero disables the addition.
 #[cfg(any(compute_vulkan, compute_opencl))]
-fn grid(&Stage stage, bool check_finite) -> ([u32; 12], u32, u32) {
+fn grid(&Stage stage, bool check_finite, bool add) -> ([u32; 12], u32, u32) {
     let shape = &stage.p_shape;
     let (total, x, y, linear) = rustv::rv_dispatch_grid(shape.clone());
     let rows = total as u32;
     let cols = shape.p_cols as u32;
+    // A sum reads a second resident value in place of packed weights.
+    let mode = if add { 2 } else { check_finite as u32 };
     let args = [rows, cols, shape.p_inner as u32, shape.p_rows as u32,
         shape.p_height as u32, shape.p_width as u32, stage.p_offset as u32, linear as u32,
-        stage.p_bias as u32, stage.p_count as u32, stage.p_relu as u32, check_finite as u32];
+        stage.p_bias as u32, stage.p_count as u32, stage.p_relu as u32, mode];
     (args, x as u32, y as u32)
 }
 
 impl State {
     // Reuse requires both the same immutable allocation and the same
     // location in the packed buffer. Growth can replace the device buffer.
-    fn refresh(&mut self, &[Parameter] parameters) -> result<list<Update>, text> {
+    fn refresh(&mut self, &[Parameter] parameters, option<&Arc<Vec<f32>>> packed)
+            -> result<list<Update>, text> {
+        // A warm graph already owns the complete packed image. Identity
+        // is sufficient only while a successful snapshot is still valid.
+        if !self.snapshot.is_empty() && packed.is_some_and(|data| Arc::ptr_eq(data, &self.weights)) {
+            return ok(Vec::new());
+        }
         let size = parameters.last().map_or(0, |p| p.offset + p.data.len());
         let growing = size > self.weights.len();
         let old = std::mem::take(&mut self.snapshot);
-        self.weights.resize(size, 0.0);
+        if let Some(data) = packed {
+            self.weights = data.clone();
+        } else if size != self.weights.len() {
+            // A conventional call must never edit a graph's shared image.
+            // Copy only the still-usable prefix when shrinking it.
+            if let Some(dest) = Arc::get_mut(&mut self.weights) {
+                dest.resize(size, 0.0);
+            } else {
+                let values = if growing { vec![0.0; size] } else { self.weights[..size].to_vec() };
+                self.weights = Arc::new(values);
+            }
+        }
         let mut updates: Vec<Update> = Vec::new();
         for p in parameters {
             if !growing && old.iter().any(|item| {
                 item.offset == p.offset && Arc::ptr_eq(&item.data, &p.data)
             }) { continue; }
             let end = p.offset + p.data.len();
-            pack(&p.data, &mut self.weights[p.offset..end])?;
+            if packed.is_none() {
+                pack(&p.data, &mut Arc::make_mut(&mut self.weights)[p.offset..end])?;
+            }
             if let Some(last) = updates.last_mut() {
                 if last.end == p.offset { last.end = end; continue; }
             }
@@ -336,24 +463,28 @@ impl State {
 
     // The next output can never alias a live source, including a view or
     // an input captured by a worker whose RustV task has been cancelled.
-    fn claim(&mut self) -> usize {
+    fn claim(&mut self, usize capacity) -> usize {
+        let bytes = (capacity + 1) * 4;
         match &mut self.backend {
-            Backend::Cpu(pool) => pool.claim(Vec::new),
+            Backend::Cpu(pool) => pool.claim(bytes, Vec::new),
             #[cfg(compute_vulkan)]
-            Backend::Vulkan(device) => device.claim(),
+            Backend::Vulkan(device) => device.claim(bytes),
             #[cfg(compute_opencl)]
-            Backend::OpenCl(device) => device.claim(),
+            Backend::OpenCl(device) => device.claim(bytes),
         }
     }
 
     // Release a failed allocation or the last reference to a result.
     fn retire(&mut self, usize slot) {
         match &mut self.backend {
-            Backend::Cpu(pool) => { pool.retire(slot, Vec::new()); }
+            Backend::Cpu(pool) => {
+                let bytes = pool.slots[slot].capacity() * 4;
+                pool.retire(slot, bytes, self.spare_limit, Vec::new, drop);
+            }
             #[cfg(compute_vulkan)]
-            Backend::Vulkan(device) => device.retire(slot),
+            Backend::Vulkan(device) => device.retire(slot, self.spare_limit),
             #[cfg(compute_opencl)]
-            Backend::OpenCl(device) => device.retire(slot),
+            Backend::OpenCl(device) => device.retire(slot, self.spare_limit),
         }
     }
 
@@ -404,28 +535,30 @@ impl State {
 
     // Use the same passes and parameter cache for both submission paths.
     // A standalone ReLU does not read or replace cached weights.
-    fn dispatch(&mut self, &[Stage] stages, &[Parameter] parameters, option<Link> link)
+    fn dispatch(&mut self, &[Run<'_>] runs, &[Parameter] parameters, option<&Arc<Vec<f32>>> packed)
             -> result<Counts, text> {
-        let updates = if parameters.is_empty() { Vec::new() } else { self.refresh(parameters)? };
+        let updates = if parameters.is_empty() { Vec::new() } else { self.refresh(parameters, packed)? };
         let changed: usize = updates.iter().map(|u| u.end - u.start).sum();
         let reused = !parameters.is_empty() && changed == 0;
         let (uploaded, downloaded) = match &mut self.backend {
             Backend::Cpu(pool) => {
-                cpu::execute(stages, &mut self.input, &self.weights, &mut self.output, pool, link)?;
+                for run in runs {
+                    cpu::execute(run.stages, &mut self.input, &self.weights, &mut self.output, pool, run.link)?;
+                }
                 (0, 0)
             }
             #[cfg(any(compute_vulkan, compute_opencl))]
             backend => {
-                let (input, output) = if link.is_some() {
+                let (input, output) = if runs[0].link.is_some() {
                     (&[][..], &mut [][..])
                 } else {
                     (self.input.as_slice(), self.output.as_mut_slice())
                 };
                 match backend {
                     #[cfg(compute_vulkan)]
-                    Backend::Vulkan(device) => device.run(stages, input, &self.weights, &updates, output, link)?,
+                    Backend::Vulkan(device) => device.run(runs, input, &self.weights, &updates, output)?,
                     #[cfg(compute_opencl)]
-                    Backend::OpenCl(device) => device.run(stages, input, &self.weights, &updates, output, link)?,
+                    Backend::OpenCl(device) => device.run(runs, input, &self.weights, &updates, output)?,
                     Backend::Cpu(_) => unreachable!(),
                 }
                 (4 * (input.len() + changed) as u64, 4 * output.len() as u64)
@@ -444,7 +577,7 @@ impl State {
         if control != 0 { self.input[left.len()] = 0.0; }
         pack(left, &mut self.input[..left.len()])?;
         if gpu { self.output.resize(size + control, 0.0); }
-        let counts = self.dispatch(stages, &parameters, none())?;
+        let counts = self.dispatch(&[Run { stages, link: none() }], &parameters, none())?;
         if control != 0 && self.output[size].to_bits() != 0 {
             return err("compute produced a nonfinite f32 intermediate".into());
         }
@@ -454,15 +587,13 @@ impl State {
     }
 }
 
-// Validate all shapes and share identical parameters before taking the session lock.
-async fn prepare(RvList<int> left, RvList<Step> steps) -> result<Program, text> {
-    if steps.as_slice().is_empty() || steps.as_slice().len() > 64 {
-        return err("compute expects 1 to 64 steps".into());
-    }
-    let mut parameters: Vec<Parameter> = Vec::new();
-    let mut operands = Vec::new();
-    let mut total = 0usize;
-    for step in steps.as_slice() {
+// Expose the immutable parameter data only during planning. Every node
+// in a graph shares this table, including distinct views of a parameter.
+async fn operands(&[Step] steps, &mut Vec<Parameter> parameters)
+        -> result<rustv::RvList<rustv::rv_Operand>, text> {
+    let mut items = Vec::with_capacity(steps.len());
+    let mut total = parameters.last().map_or(0, |p| p.offset + p.data.len());
+    for step in steps {
         let (shape, offset) = if let Some(tensor) = &step.parameter {
             let shape = await_rust(rv_shape(tensor.clone()));
             let data = await_rust(rv_data(tensor.clone())).into_shared();
@@ -479,10 +610,19 @@ async fn prepare(RvList<int> left, RvList<Step> steps) -> result<Program, text> 
         } else {
             (rustv::RvList::new(Vec::new()), 0)
         };
-        operands.push(rustv::rv_Operand(step.op.clone(), shape, offset as u64));
+        items.push(rustv::rv_Operand(step.op.clone(), shape, offset as u64));
     }
-    let stages = rustv::rv_plan(rustv::RvList::from_shared(left.into_shared()),
-        rustv::RvList::new(operands))?.into_vec();
+    ok(rustv::RvList::new(items))
+}
+
+// Validate all shapes and share identical parameters before taking the session lock.
+async fn prepare(RvList<int> left, RvList<Step> steps) -> result<Program, text> {
+    if steps.as_slice().is_empty() || steps.as_slice().len() > 64 {
+        return err("compute expects 1 to 64 steps".into());
+    }
+    let mut parameters = Vec::new();
+    let items = await_rust(operands(steps.as_slice(), &mut parameters))?;
+    let stages = rustv::rv_plan(rustv::RvList::from_shared(left.into_shared()), items)?.into_vec();
     let dims = RvList::from_shared(stages.last().unwrap().p_shape.p_dims.clone().into_shared());
     ok(Program { stages, parameters, dims })
 }
@@ -493,7 +633,7 @@ fn store(Arc<Mutex<State>> owner, RvList<int> dimensions, usize cells, int dispa
          Instant start, impl FnOnce(&mut State, Location) -> result<Counts, text> fill)
         -> result<Resident, text> {
     let mut state = owner.lock().map_err(|_| "compute session failed".to_owned())?;
-    let location = Location { slot: state.claim(), cells };
+    let location = Location { slot: state.claim(cells), cells, capacity: cells };
     let counts = match fill(&mut state, location) {
         Ok(counts) => counts,
         Err(error) => {
@@ -531,8 +671,9 @@ async fn apply(Resident input, RvList<Step> steps) -> result<Resident, text> {
     let storage = input.storage;
     await_rust(rustv_std::worker(move || {
         let result = store(storage.state.clone(), program.dims, cells, passes, start, |state, target| {
-            let link = Link { source: storage.location, target };
-            let counts = state.dispatch(&program.stages, &program.parameters, some(link))?;
+            let link = Link { source: storage.location, right: none(), target };
+            let run = Run { stages: &program.stages, link: some(link) };
+            let counts = state.dispatch(&[run], &program.parameters, none())?;
             if !program.parameters.is_empty() { state.snapshot = program.parameters; }
             ok(counts)
         });

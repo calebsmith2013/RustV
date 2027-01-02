@@ -12,8 +12,8 @@ import tempfile
 import contract_coverage as coverage
 
 ROOT = Path(__file__).resolve().parents[1]
-SYNC = ("geometry", "cpu_rows", "execution")
-NATIVE = ("lib", "cpu", "vulkan", "opencl")
+SYNC = ("geometry", "cpu_rows", "execution", "graph")
+NATIVE = ("lib", "replay", "cpu", "vulkan", "opencl")
 SOURCES = frozenset(f"stdlib/compute/{name}.rv" for name in (*SYNC, *NATIVE))
 DEVICES = {"vulkan": "vulkan", "opencl": "opencl", "opencl-cpu": "opencl"}
 # These functions are shared by both device backends.
@@ -28,7 +28,8 @@ def inputs(root):
                  "tools/build_compute_sdk.py", "tools/contract_compute.py",
                  "tools/contract_coverage.py", "tests/sdk/compute.py",
                  "tests/programs/compute/buffers.rv", "tests/programs/compute/resident.rv",
-                 "examples/ai/compute_resident.rv",
+                 "examples/ai/compute_resident.rv", "examples/ai/compute_graph.rv",
+                 "tests/programs/compute/graphs.rv",
                  "tests/programs/compute/tensors.rv", "tests/programs/compute/chains.rv",
                  "examples/ai/compute.rv", "examples/ai/compute_marks.rv", "examples/ai/ink.rv",
                  "examples/ai/compute_loupe.rv", "examples/ai/loupe.rv", "examples/ai/loupe_samples.rv",
@@ -82,7 +83,7 @@ def measure(base, devices):
         )
 
     def instrument(folder, providers):
-        for name in ("geometry", "lib", *sorted(providers)):
+        for name in ("geometry", "lib", "replay", *sorted(providers)):
             stems = SYNC if name == "geometry" else (name,)
             names = {}
             for stem in stems:

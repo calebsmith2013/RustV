@@ -69,7 +69,10 @@ color	Named	-	none
 color	Palette	-	none
 color	Value	-	eq
 compute	Device	-
+compute	Graph	-
+compute	Node	-
 compute	Output	-
+compute	Replay	-
 compute	Resident	-
 compute	Session	-
 compute	Step	-

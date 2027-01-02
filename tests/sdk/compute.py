@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SDK = ROOT / "build/compute-sdk"
 EXAMPLE = ROOT / "examples/ai/compute.rv"
 SIGNAL = ROOT / "examples/ai/compute_resident.rv"
+GRAPH = ROOT / "examples/ai/compute_graph.rv"
+GRAPHS = ROOT / "tests/programs/compute/graphs.rv"
 RESIDENT = ROOT / "tests/programs/compute/resident.rv"
 MARKS = ROOT / "examples/ai/compute_marks.rv"
 INK = ROOT / "examples/ai/ink.rv"
@@ -33,7 +35,7 @@ def verify_trace(path, name):
                          r'libshaderc|\.spv"|/icd.d/|absent.json)|'
                          r'execve\("([^"]*/)?(cargo|glslc|nvcc|glslangValidator|llvm-spirv[^"]*|clang-\d+)"',
                          observed, re.IGNORECASE), name
-    if name in ("application", "marks", "loupe", "signal", "resident"):
+    if name in ("application", "marks", "loupe", "signal", "resident", "graph", "graphs"):
         assert "libcompute.rlib" in observed
     if name in ("plain", "editor"):
         assert "libcompute.rlib" not in observed and "libsdl3_sys.rlib" not in observed
@@ -65,6 +67,28 @@ def verify_resident_trace(path):
     events = pocl_events(path, copies=True)
     assert events == expected, events
     print("Verified two independent branches with no intermediate host transfers in the PoCL trace")
+
+
+def verify_graph_trace(path):
+    # Each signal starts with a fresh upload. Only the first replay writes
+    # the four distinct weight values. No path returns samples to the host.
+    kernel = [("copy", 4), ("dispatch", 0), ("copy", 4)]
+    outputs = kernel * 4 + [("read", 24)] * 2
+    expected = [("write", 24), ("write", 16)] + outputs + [("write", 24)] + outputs
+    events = pocl_events(path, copies=True)
+    assert events == expected, events
+    copies = [re.search(r"MEM ID FROM (\d+) .*MEM ID TO (\d+)", line).groups()
+              for line in path.read_text().splitlines() if " | copy_buffer | queued | " in line]
+    pools = []
+    for start in (0, 8):
+        # All three downstream paths read exactly the first path's output.
+        first, shared, a, left, b, peaks, c, right = copies[start:start + 8]
+        assert shared[1] == a[0] == b[0] == c[0], copies
+        pool = {first[0], shared[1], left[1], peaks[1], right[1]}
+        assert len(pool) == 5, copies
+        pools.append(pool)
+    assert pools[0] == pools[1], copies
+    print("Verified shared input, weight reuse and five recycled buffers across replays in the PoCL trace")
 
 
 def verify_iteration_trace(path):
@@ -140,6 +164,14 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
     bad_input.write_text('use sdk compute; use std tensor; fn main() -> result<unit> {\n'
                          '    let x = tensor.filled([1], 1f64)?;\n'
                          '    let out = await_rust(compute.apply_f32(x, [compute.relu()]))?; ok(())\n}\n')
+    bad_nodes = work / "bad_nodes.rv"
+    bad_nodes.write_text('use sdk compute; fn main() -> result<unit> {\n'
+                         '    let g = await_rust(compute.graph_f32([1], [compute.relu()], [1]))?; ok(())\n}\n')
+    bad_graph = work / "bad_graph.rv"
+    bad_graph.write_text('use sdk compute; use std tensor; fn main() -> result<unit> {\n'
+                         '    let s = compute.open("cpu")?; let t = tensor.filled([1], 1f64)?;\n'
+                         '    let x = await_rust(compute.upload_f32(s, t))?;\n'
+                         '    let out = await_rust(compute.replay_f32(x, [compute.relu()]))?; ok(())\n}\n')
     installed = work / "installed.rv"
     installed.write_text('use sdk compute; fn main() { for name in compute.installed() { print(name); } }\n')
 
@@ -188,7 +220,7 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
         return process.stderr if fail else process.stdout
 
     run(base / "rustv", "test", ROOT / "stdlib/compute/geometry.rv",
-        ROOT / "tests/programs/compute/buffers.rv")
+        ROOT / "stdlib/compute/graph.rv", ROOT / "tests/programs/compute/buffers.rv")
     if (base / "sdk-deps.list").is_file():
         assert not (sdk / "standalone.modules").exists()
         index = (base / "sdk-deps.list").read_text().splitlines()
@@ -201,8 +233,10 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
         print("Verified the host dependency index and linked compute with bcrypt and HS256")
     run(isolated / "rustv", "check", "--fast", EXAMPLE, log="editor")
     run(isolated / "rustv", "check", "--fast", SIGNAL, log="editor")
+    run(isolated / "rustv", "check", "--fast", GRAPH, log="editor")
     for compiler, present in ((base / "rustv", False), (driver, True)):
-        for name in ("run_f32", "upload_f32", "apply_f32", "download_f32", "shape", "reshape"):
+        for name in ("run_f32", "upload_f32", "apply_f32", "download_f32", "shape", "reshape",
+                     "node", "view", "add", "graph_f32", "replay_f32"):
             report = json.loads(run(compiler, "capabilities", "--json", f"compute.{name}"))
             entry, = report["entries"]
             assert entry["targets"] == ["full"] and entry["installed"] is present, entry
@@ -211,6 +245,9 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
     assert "E0308" in diagnostic and "compute.Step" in diagnostic, diagnostic
     diagnostic = run(isolated / "rustv", "check", "--fast", bad_input, fail=True)
     assert "E0308" in diagnostic and "compute.Resident" in diagnostic, diagnostic
+    for path, kind in ((bad_nodes, "compute.Node"), (bad_graph, "compute.Graph")):
+        diagnostic = run(isolated / "rustv", "check", "--fast", path, fail=True)
+        assert "E0308" in diagnostic and kind in diagnostic, diagnostic
     issue = run(base / "rustv", "build", "--sdk-only", EXAMPLE, "-o", executable, fail=True)
     if (base / "sdk-deps.list").is_file():
         assert "package compute is missing from the installed SDK" in issue, issue
@@ -266,6 +303,29 @@ def check(base, devices, trace, work, sdk, pocl_trace=False):
         assert output.startswith(f"passed resident tensors on {backend} ("), output
         if events:
             verify_iteration_trace(events)
+        print(output.strip())
+    run(driver, "build", "--sdk-only", "-O", GRAPH, "-o", executable, log="graph")
+    for backend in ["cpu", *devices]:
+        events = work / "pocl-graph.log" if pocl_trace and backend == "opencl-cpu" else None
+        output = run(executable, backend, enabled=backend in devices, events=events,
+                     log="cpu-graph" if backend == "cpu" else None)
+        up = 0 if backend == "cpu" else 16
+        assert output.splitlines()[1:] == [
+            "4 dispatches, 4 slots",
+            "smoothed twice 1.0 4.0 6.0 4.0 1.0",
+            "boosted peaks 0.0 5.0 13.0 5.0 0.0",
+            f"replay reused false, uploaded {up} bytes, downloaded 0 bytes",
+            "smoothed twice 2.0 8.0 12.0 8.0 2.0",
+            "boosted peaks 0.0 13.0 29.0 13.0 0.0",
+            "replay reused true, uploaded 0 bytes, downloaded 0 bytes",
+        ], output
+        if events:
+            verify_graph_trace(events)
+        print(output.strip())
+    run(driver, "build", "--sdk-only", "-O", GRAPHS, "-o", executable, log="graphs")
+    for backend in ["cpu", *devices]:
+        output = run(executable, backend, enabled=backend in devices)
+        assert output.startswith(f"passed graphs on {backend} ("), output
         print(output.strip())
     run(driver, "build", "--sdk-only", "-O", CHAINS, "-o", executable)
     for backend in ["cpu", *devices]:

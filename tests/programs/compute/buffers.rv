@@ -67,3 +67,144 @@ fn test_stage_storage() -> result<unit> {
     test.equal([for stage in passes { stage.accumulate }],[true,true,false,true]);
     ok(())
 }
+
+// A straight path uses one destination even at the public limit. Stages
+// keep their original order and never fuse across a node boundary.
+fn test_graph_paths() -> result<unit> {
+    let nodes = [for i in 0..64 { GraphNode(i,NodeKind::Steps,0,[],[Operand(Operation::Bias,[],i)]) }];
+    let path = graph_plan([1], nodes, [64])?;
+    test.equal((list_len(path.capacities),path.dispatches,list_len(path.segments)),(1,64,1));
+    let chain = path.segments[0];
+    test.equal((chain.source,chain.target),(0,1));
+    test.equal([for stage in chain.stages { stage.bias }],[for i in 0..64 { i }]);
+    let checkpoints = graph_plan([1], nodes, [64,0,23,41])?;
+    test.equal((list_len(checkpoints.capacities),checkpoints.dispatches),(3,64));
+    test.equal([for s in checkpoints.segments { list_len(s.stages) }],[23,18,23]);
+    test.equal([for tap in checkpoints.taps { tap.slot }],[3,0,1,2]);
+    let split = graph_plan([2,3], [
+        GraphNode(0,NodeKind::Steps,0,[],[Operand(Operation::Matmul,[3,5],0)]),
+        GraphNode(1,NodeKind::Steps,0,[],[Operand(Operation::Bias,[5],15),Operand(Operation::Relu,[],0)])
+    ], [2])?;
+    test.equal((list_len(split.capacities),split.dispatches,split.taps[0].dims),(1,2,[2,5]));
+    ok(())
+}
+
+// An intervening branch can end before another branch's path has been
+// scheduled. Reads through any number of views still pin the real producer.
+fn test_graph_branches() -> result<unit> {
+    let step = [Operand(Operation::Relu,[],0)];
+    let nodes = [
+        GraphNode(0,NodeKind::Steps,0,[],step), GraphNode(1,NodeKind::View,0,[6],[]),
+        GraphNode(2,NodeKind::Steps,0,[],step), GraphNode(2,NodeKind::View,0,[3,2],[]),
+        GraphNode(4,NodeKind::Steps,0,[],step), GraphNode(3,NodeKind::Steps,0,[],step),
+        GraphNode(5,NodeKind::Steps,0,[],step), GraphNode(5,NodeKind::Steps,0,[],step)
+    ];
+    let graph = graph_plan([2,3], nodes, [8,6,7])?;
+    test.equal((list_len(graph.capacities),graph.dispatches),(4,6));
+    test.equal([for s in graph.segments { (s.source,s.target,list_len(s.stages)) }],
+        [(0,1,1),(1,2,1),(1,3,2),(2,1,1),(2,4,1)]);
+    test.equal([for tap in graph.taps { (tap.slot,tap.dims) }],[(4,[3,2]),(3,[6]),(1,[3,2])]);
+    let saved = graph_plan([2,3], nodes, [1,4,8,6,7])?;
+    test.equal([for tap in saved.taps { tap.slot }],[1,1,5,3,4]);
+    ok(())
+}
+
+// A join needs both parents even when each has only one consumer.
+// Count two references to the same slot when both inputs are aliases.
+fn test_graph_add() -> result<unit> {
+    let step = [Operand(Operation::Relu,[],0)];
+    let graph = graph_plan([2,3],[
+        GraphNode(0,NodeKind::Steps,0,[],step), GraphNode(0,NodeKind::Steps,0,[],step),
+        GraphNode(2,NodeKind::Add,1,[],[]), GraphNode(3,NodeKind::Steps,0,[],step),
+        GraphNode(4,NodeKind::View,0,[6],[]), GraphNode(5,NodeKind::Add,5,[],[])
+    ],[6])?;
+    test.equal(graph.capacities,[6,6,6]);
+    test.equal([for s in graph.segments { list_len(s.stages) }],[1,1,2,1]);
+    let join = graph.segments[2];
+    let twice = graph.segments[3];
+    test.equal((join.source,join.right,join.target),(2,some(1),3));
+    test.equal((twice.source,twice.right,twice.target),(3,some(3),1));
+    ok(())
+}
+
+// The budget covers slot high-water marks, including pinned outputs.
+// Exercise the limits here without allocating hundreds of MiB.
+fn test_graph_storage() -> result<unit> {
+    let sizes = [0,12,64,40,7];
+    let free = [false,true,false,true,true];
+    test.equal(graph_slot(sizes,free,3),4);
+    test.equal(graph_slot(sizes,free,12),1);
+    test.equal(graph_slot(sizes,free,20),3);
+    test.equal(graph_slot(sizes,free,70),3);
+    test.equal(graph_slot(sizes,[false;5],3),5);
+    let step = GraphNode(0,NodeKind::Steps,0,[],[Operand(Operation::Relu,[],0)]);
+    let limit = graph_plan([4096,4096],[step;4],[1,2,3,4])?;
+    test.equal(list_len(limit.capacities),4);
+    test.equal(is_ok(graph_plan([4096,4096],[step;5],[1,2,3,4,5])),false);
+    test.equal(is_ok(graph_size([4096,4097])),false);
+    test.equal(graph_size([])?,1);
+    ok(())
+}
+
+// Treat each weight offset as the ID written by its pass. Replay the
+// schedule with just those IDs, independent of all three implementations.
+// This catches overwritten inputs, stale views, duplicate work and short
+// reservations on branches of different lengths and widths.
+fn test_graph_lifetimes() -> result<unit> {
+    let mut seed = 91801;
+    for trial in 0..128 {
+        let count = 1 + trial % 64;
+        let mut nodes = list<GraphNode>();
+        let mut ids = [0];
+        let mut dims = [[1,1]];
+        let mut leaf = [true;count+1];
+        for i in 1..count+1 {
+            seed = seed * 48271 % 2147483647;
+            let from = seed % i;
+            let shape = dims[from];
+            let width = shape[list_len(shape)-1];
+            leaf[from] = false;
+            if i > 1 && seed % 3 == 0 {
+                let view = if list_len(shape) == 2 { [1,1,width] } else { [1,width] };
+                push(nodes,GraphNode(from,NodeKind::View,0,view,[]));
+                push(ids,ids[from]);
+                push(dims,view);
+            } else {
+                let next = 1 + (seed / 101) % 256;
+                push(nodes,GraphNode(from,NodeKind::Steps,0,[],[Operand(Operation::Matmul,[width,next],i)]));
+                push(ids,i);
+                push(dims,if list_len(shape) == 2 { [1,next] } else { [1,1,next] });
+            }
+        }
+        let mut outputs = list<int>();
+        for i in 0..count+1 {
+            if leaf[i] || (trial+i)%7 == 0 { push(outputs,i); }
+        }
+        let plan = graph_plan([1,1],nodes,outputs)?;
+        let mut slots = [0;list_len(plan.capacities)+1];
+        let mut sizes = [0;list_len(plan.capacities)];
+        let mut wrote = [false;count+1];
+        for path in plan.segments {
+            test.equal(path.source != path.target && path.target != 0,true);
+            let mut id = slots[path.source];
+            for stage in path.stages {
+                let next = stage.offset;
+                test.equal((wrote[next],nodes[next-1].kind == NodeKind::View),(false,false));
+                test.equal(ids[nodes[next-1].source],id);
+                test.equal(stage.shape.dims,dims[next]);
+                wrote[next] = true;
+                id = next;
+            }
+            slots[path.target] = id;
+            let cells = path.stages[list_len(path.stages)-1].cells;
+            if sizes[path.target-1] < cells { sizes[path.target-1] = cells; }
+        }
+        test.equal(sizes,plan.capacities);
+        for i, node in nodes { test.equal(wrote[i+1],node.kind != NodeKind::View); }
+        for i, output in outputs {
+            let tap = plan.taps[i];
+            test.equal((slots[tap.slot],tap.dims),(ids[output],dims[output]));
+        }
+    }
+    ok(())
+}

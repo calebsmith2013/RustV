@@ -66,7 +66,13 @@ pub(super) fn execute(&[Stage] stages, &mut Vec<f32> input, &[f32] weights,
     });
     // Take the target out of the pool before borrowing a source. Use its
     // existing allocation for the last pass, including the extra status word.
-    let mut target = link.map(|route| std::mem::take(&mut pool.slots[route.target.slot]));
+    let mut target = link.map(|route| {
+        let mut buffer = std::mem::take(&mut pool.slots[route.target.slot]);
+        if buffer.capacity() <= route.target.capacity {
+            buffer.reserve_exact(route.target.capacity + 1 - buffer.len());
+        }
+        buffer
+    });
     for (index, stage) in stages.iter().enumerate() {
         if index != 0 { std::mem::swap(input, output); }
         let source = match link {
@@ -78,7 +84,14 @@ pub(super) fn execute(&[Stage] stages, &mut Vec<f32> input, &[f32] weights,
         let count = stage.p_cells as usize;
         if stage.p_accumulate { dest.clear(); }
         dest.resize(count + (last && link.is_some()) as usize, 0.0);
-        run(stage, source, weights, &mut dest[..count])?;
+        if let Some(right) = link.and_then(|s| s.right).filter(|_| index == 0) {
+            let values = &pool.slots[right.slot];
+            failed |= values[right.cells].to_bits() != 0;
+            rustv::rv_cpu_add(count as u64, |i| source[i as usize], |i| values[i as usize],
+                |i, value| dest[i as usize] = value);
+        } else {
+            run(stage, source, weights, &mut dest[..count])?;
+        }
         if link.is_some() || !last {
             if dest[..count].iter().any(|x| !x.is_finite()) {
                 if link.is_none() { return err("compute produced a nonfinite f32 intermediate".into()); }

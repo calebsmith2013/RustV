@@ -61,7 +61,18 @@ fn max_parameters(text backend) -> result<unit> {
         return err("accepted 33554433 parameters");
     };
     if why != "compute parameters exceed 33554432 elements" { return err(why); }
-    let warm = await_rust(compute.apply_f32(all, steps))?;
+    let nodes = [compute.node(0, [first]), compute.node(1, [second, first])];
+    let graph = await_rust(compute.graph_f32(t.shape(input), nodes, [2]))?;
+    let invalid = [compute.node(0, [first]), compute.node(1, [second, extra])];
+    let err(message) = await_rust(compute.graph_f32(t.shape(input), invalid, [2])) else {
+        return err("accepted oversized graph weights");
+    };
+    if message != why { return err(message); }
+    let replay = await_rust(compute.replay_f32(all, graph))?;
+    if !replay.reused_weights || replay.uploaded_bytes != 0 || replay.downloaded_bytes != 0 {
+        return err("lost maximum graph weights");
+    }
+    let warm = await_rust(compute.apply_f32(replay.outputs[0], steps))?;
     if warm.uploaded_bytes != 0 || warm.downloaded_bytes != 0 || !warm.reused_weights {
         return err("lost weight cache");
     }

@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Eight filter passes, one resident input and two resident outputs. Compare
+// eight separate submissions, three chains and a single graph replay.
+use sdk compute;
+use std math;
+use std tensor as t;
+
+struct Sample(compute.Resident smooth, compute.Resident peaks, int us);
+
+fn warm(compute.Resident x, int passes) -> result<int> {
+    if x.dispatches != passes || !x.reused_weights || x.uploaded_bytes != 0 || x.downloaded_bytes != 0 {
+        return err("unexpected dispatch or transfer");
+    }
+    ok(x.elapsed_us)
+}
+
+// Drop the intermediate before starting the other branch.
+fn branch(compute.Resident shared, compute.Step blur, bool positive) -> result<(compute.Resident, int)> {
+    let steps = if positive { [blur, compute.relu()] } else { [blur] };
+    let first = await_rust(compute.apply_f32(shared, steps))?;
+    let out = await_rust(compute.apply_f32(first, [blur]))?;
+    ok((out, warm(first, 1)? + warm(out, 1)?))
+}
+
+fn sample(compute.Resident input, compute.Step blur, compute.Graph graph, text mode) -> result<Sample> {
+    if mode == "graph" {
+        let batch = await_rust(compute.replay_f32(input, graph))?;
+        if batch.dispatches != 8 || !batch.reused_weights || batch.uploaded_bytes != 0 ||
+           batch.downloaded_bytes != 0 { return err("unexpected graph dispatch or transfer"); }
+        return ok(Sample(batch.outputs[0], batch.outputs[1], batch.elapsed_us));
+    }
+    if mode == "chains" {
+        let shared = await_rust(compute.apply_f32(input, [blur; 4]))?;
+        let a = await_rust(compute.apply_f32(shared, [blur; 2]))?;
+        let b = await_rust(compute.apply_f32(shared, [blur, compute.relu(), blur]))?;
+        return ok(Sample(a, b, warm(shared, 4)? + warm(a, 2)? + warm(b, 2)?));
+    }
+    let mut shared = input;
+    let mut us = 0;
+    for i in 0..4 {
+        shared = await_rust(compute.apply_f32(shared, [blur]))?;
+        us += warm(shared, 1)?;
+    }
+    let (a, left) = branch(shared, blur, false)?;
+    let (b, right) = branch(shared, blur, true)?;
+    ok(Sample(a, b, us + left + right))
+}
+
+fn check(compute.Resident actual, t.Tensor expected) -> result<unit> {
+    let out = await_rust(compute.download_f32(actual))?;
+    let reference = t.data(expected);
+    let shape = t.shape(expected);
+    if t.shape(out.value) != [shape[1], shape[2]] { return err("wrong output shape"); }
+    for i, value in t.data(out.value) {
+        if math.abs64(value - reference[i]) > 0.000001f64 { return err(f"wrong answer at {i}"); }
+    }
+    ok(())
+}
+
+fn measure(compute.Session session, int side, int rounds, t.Tensor kernel) -> result<unit> {
+    let pixels = [for i in 0..side * side { (math.real((i * 17 + i / 11) % 251) - 125f64) / 128f64 }];
+    let host = t.create([side, side], pixels)?;
+    let mut image = t.reshape(host, [1, side, side, 1])?;
+    let filter = t.reshape(kernel, [3, 3, 1, 1])?;
+    for i in 0..5 { image = t.conv2d(image, filter, 1, 1)?; }
+    let smooth = t.conv2d(image, filter, 1, 1)?;
+    let peaks = t.conv2d(t.map_values(image, |v| if v < 0f64 { 0f64 } else { v })?, filter, 1, 1)?;
+
+    let blur = compute.filter(kernel);
+    let graph = await_rust(compute.graph_f32(t.shape(host), [
+        compute.node(0, [blur; 4]),
+        compute.node(1, [blur; 2]),
+        compute.node(1, [blur, compute.relu(), blur])
+    ], [2, 3]))?;
+    if graph.dispatches != 8 || graph.slots != 3 { return err("wrong graph plan"); }
+    let input = await_rust(compute.upload_f32(session, host))?;
+    await_rust(compute.replay_f32(input, graph))?;
+
+    // Keep the same weights and input resident across all six orders.
+    // Read back the first and last sample of each mode outside the timer.
+    let modes = ["separate", "chains", "graph"];
+    let orders = [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0], [1, 0, 2], [0, 2, 1]];
+    let mut times = [list<int>(); 3];
+    for round in 0..rounds + 1 {
+        for index in orders[round % 6] {
+            let mode = modes[index];
+            let out = sample(input, blur, graph, mode)?;
+            if round == 0 || round == rounds {
+                check(out.smooth, smooth)?;
+                check(out.peaks, peaks)?;
+            }
+            if round > 0 { push(times[index], out.us); }
+            if round == rounds {
+                let mut values = times[index];
+                list_sort(values);
+                let p50 = values[(rounds - 1) / 2];
+                let p95 = values[(95 * rounds + 99) / 100 - 1];
+                print(f"{side} {mode} {p50} {p95}");
+            }
+        }
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let backend = if list_len(args()) == 0 { "cpu" } else { path_text(args()[0])? };
+    let rounds = if list_len(args()) < 2 { 30 } else { parse_int(path_text(args()[1])?)? };
+    if rounds < 1 || rounds > 10000 { return err("choose 1 to 10000 warm trials"); }
+    let session = compute.open(backend)?;
+    let device = compute.info(session);
+    print(f"{device.backend} on {device.name}, {rounds} warm trials");
+    print("side mode p50_us p95_us");
+    let kernel = t.create([3, 3], [0.0625f64, 0.125f64, 0.0625f64,
+        0.125f64, 0.25f64, 0.125f64, 0.0625f64, 0.125f64, 0.0625f64])?;
+    for side in [32, 128, 512] { measure(session, side, rounds, kernel)?; }
+    ok(())
+}

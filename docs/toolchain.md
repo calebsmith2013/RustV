@@ -1336,6 +1336,90 @@ build/compute-resident-bench cpu 30
 SDL_VIDEO_DRIVER=offscreen build/compute-resident-bench vulkan 30
 ```
 
+#### Record and replay a compute graph
+
+Record a graph when a fixed sequence branches or you want to keep
+several intermediate results. Recording checks shapes, chooses storage
+and packs the weights once. It needs no device. Reuse the graph with
+any resident input of the recorded shape, including on another session.
+
+```rustv
+use sdk compute;
+use std tensor;
+
+fn main() -> result<unit> {
+    let kernel = tensor.create([1, 3], [0.25f64, 0.5f64, 0.25f64])?;
+    let smooth = [compute.filter(kernel)];
+    let threshold = [compute.bias(tensor.filled([], -3f64)?), compute.relu()];
+    let graph = await_rust(compute.graph_f32([1, 5], [
+        compute.node(0, smooth),
+        compute.node(1, smooth),
+        compute.view(1, [5]),
+        compute.node(3, threshold),
+        compute.add(3, 4)
+    ], [2, 5]))?;
+
+    let session = compute.open("cpu")?;
+    let signal = tensor.create([1, 5], [0f64, 0f64, 16f64, 0f64, 0f64])?;
+    let x = await_rust(compute.upload_f32(session, signal))?;
+    let batch = await_rust(compute.replay_f32(x, graph))?;
+    let peaks = await_rust(compute.download_f32(batch.outputs[1]))?;
+    let values = tensor.data(peaks.value);
+    print(f"middle peak {values[2]} in {batch.dispatches} passes");
+    ok(())
+}
+```
+
+This prints `middle peak 13.0 in 4 passes`. Input zero is `x`. Number the
+nodes from one in list order. Inputs must refer to earlier values.
+Node 1 smooths the signal once. Node 2 smooths that result again. Node 3
+gives the first result a different shape, with no allocation or dispatch.
+Node 4 finds peaks above the threshold. Node 5 adds them back to the
+flattened signal. The requested IDs `[2, 5]` put those results at
+positions 0 and 1 in `batch.outputs`. Both are immutable resident tensors.
+Download either, both or neither.
+
+- Use 1 to 64 nodes and 1 to 64 steps in total. Each `compute.node`
+  takes a nonempty step list. Group steps in a node to allow fusion.
+  `compute.view` follows the same rules as `compute.reshape`.
+  `compute.add(left, right)` adds two equally shaped values element by
+  element in one step. It can combine branches or add back the original
+  input. A failure on either path carries into the sum.
+- Every node must feed another node or appear in the output list. Request
+  at least one output and use distinct IDs. You can include zero and
+  multiple views of a single result. Record a new graph to change the
+  input shape, operations or weights.
+- `graph.output_shapes` follows output order. `graph.dispatches` counts
+  passes after fusion. `graph.slots` counts buffers for branches and
+  retained results. Their combined planned capacity is limited to
+  67,108,864 samples (256 MiB). The input, scratch buffers, status words
+  and up to 33,554,432 distinct parameter values are separate.
+
+Each replay submits all paths together. Vulkan uses one command buffer.
+OpenCL queues the passes in order and waits once after the last pass.
+Changed weights can still require a blocking upload. A nonfinite
+result marks just that path and its descendants. Check each download.
+The `compute.Replay` carries the counters for the entire submission.
+Its `elapsed_us` excludes recording, the initial upload and subsequent
+downloads. The returned handles start with zero counters.
+
+The [two-signal example](../examples/ai/compute_graph.rv) uses
+[`task.submit`](standard.md) to prepare the next host tensor while a
+replay runs, then collects the result with `task.try_gather`. Calls on
+one session serialize. The [benchmark](../examples/ai/compute_graph_bench.rv)
+performs eight filter passes with two outputs. It compares eight calls,
+three chains and one replay with the same resident input and warm weights.
+It reports the sum of the call times per trial. First and last results
+are checked against double-precision convolutions outside the timer.
+
+```sh
+kit=build/compute-sdk/rustv
+"$kit" build -O --sdk-only examples/ai/compute_graph.rv -o build/compute-graph
+build/compute-graph cpu
+"$kit" build -O --sdk-only examples/ai/compute_graph_bench.rv -o build/compute-graph-bench
+SDL_VIDEO_DRIVER=offscreen build/compute-graph-bench vulkan 30
+```
+
 ### Build a Linux service SDK
 
 Use the service kit to build database clients, HTTPS services and encrypted

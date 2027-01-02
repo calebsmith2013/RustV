@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Record the shared filter once. Each new signal produces two resident
+// results in one submission, even though the second branch changes shape.
+use sdk compute;
+use std task;
+use std tensor;
+
+struct Request(compute.Resident signal, compute.Graph graph);
+
+fn replay(Request job) -> result<compute.Replay> {
+    await_rust(compute.replay_f32(job.signal, job.graph))
+}
+
+fn impulse(f64 height) -> result<tensor.Tensor> {
+    tensor.create([1, 5], [0f64, 0f64, height, 0f64, 0f64])
+}
+
+fn main() -> result<unit> {
+    let backend = if list_len(args()) == 0 { "cpu" } else { path_text(args()[0])? };
+    let kernel = tensor.create([1, 3], [0.25f64, 0.5f64, 0.25f64])?;
+    let smooth = [compute.filter(kernel)];
+    let threshold = [compute.bias(tensor.filled([], -3f64)?), compute.relu()];
+    let graph = await_rust(compute.graph_f32([1, 5], [
+        compute.node(0, smooth),      // 1. Smooth the input.
+        compute.node(1, smooth),      // 2. Smooth it again.
+        compute.view(1, [5]),         // 3. Flatten the first result.
+        compute.node(3, threshold),   // 4. Find peaks in that view.
+        compute.add(3, 4)             // 5. Boost only those peaks.
+    ], [2, 5]))?;
+
+    let session = compute.open(backend)?;
+    let device = compute.info(session);
+    print(f"{device.backend} on {device.name}");
+    print(f"{graph.dispatches} dispatches, {graph.slots} slots");
+    let heights = [16f64, 32f64];
+    let mut input = impulse(heights[0])?;
+    for i in 0..list_len(heights) {
+        let signal = await_rust(compute.upload_f32(session, input))?;
+        let pending: task.Group<result<compute.Replay>> = task.group();
+        task.submit(pending, Request(signal, graph), replay);
+        // Prepare the next host tensor while this submission runs.
+        if i + 1 < list_len(heights) { input = impulse(heights[i + 1])?; }
+        let batches = task.try_gather(pending)?;
+        let batch = batches[0];
+        let a = await_rust(compute.download_f32(batch.outputs[0]))?;
+        let b = await_rust(compute.download_f32(batch.outputs[1]))?;
+        let x = tensor.data(a.value);
+        let y = tensor.data(b.value);
+        print(f"smoothed twice {x[0]} {x[1]} {x[2]} {x[3]} {x[4]}");
+        print(f"boosted peaks {y[0]} {y[1]} {y[2]} {y[3]} {y[4]}");
+        print(f"replay reused {batch.reused_weights}, uploaded {batch.uploaded_bytes} bytes, downloaded {batch.downloaded_bytes} bytes");
+    }
+    ok(())
+}

@@ -19,7 +19,7 @@ in both library directories before selecting a provider. Keep
 modules would disable host capabilities. The builder records only selected
 provider archives in the new `sdk-deps.list`. Run
 `python3 tests/sdk/compute.py --base build/clients-sdk` to check the
-inventory, offline linking and a combined executable.
+inventory, offline linking and graph replay in a combined executable.
 
 ## Boundaries
 
@@ -105,7 +105,9 @@ allocation for transfer lengths. All views keep the same allocation.
   mutex because the last reference returns the slot under that same lock.
   Construct the new handle on the worker so cancellation releases a
   completed result through the normal path. Keep one spare buffer per
-  session and release the older spare when a second slot becomes free.
+  session until graph use. Allow the input plus the largest graph slot
+  count seen, up to eight spares and 67,108,868 bytes total. Evict the
+  oldest spares first and count actual capacities including status words.
 - Bind the source on the first pass and an independent destination on the
   last, even with an even number of passes. Only intermediate results
   use the two scratch buffers. The CPU writes directly to the claimed
@@ -130,7 +132,52 @@ groups before padding, down from 2,097,152. Balance the grid across both
 axes to leave fewer than a row of padding. Run the optional
 [size checks](../tests/programs/compute/resident_limits.rv) after changing
 the mapping. They cover a full-length row and column, a 128 MiB
-parameter buffer and rejection of one extra parameter.
+parameter buffer shared across ordinary and recorded calls and rejection
+of one extra parameter on both paths.
+
+## Recorded graphs
+
+[`graph_f32` and `replay_f32`](../docs/toolchain.md#record-and-replay-a-compute-graph)
+use the ordinary step types. The graph has one external input, unary
+chains, reshapes and equal-shape additions. An addition consumes one step
+and joins two earlier values, including views. The graph stores a
+portable schedule. Device commands are encoded at replay time. No new
+shader compiler or device query runs when building an application.
+
+- [`graph.rv`](../stdlib/compute/graph.rv) checks the shape and the
+  64-node and 64-step limits. Input ID 0 and earlier parents make cycles
+  impossible. Track logical use separately from physical reads. Collapse
+  views to the original producer, keep selected outputs live and end a
+  path at each branch, retained node or input to an addition. Concatenate
+  single-consumer paths in order, keeping fusion local to each step list.
+  Only the first pass in a path can read a second resident input.
+- Claim the destination before releasing the source at its last read.
+  Prefer the smallest free slot that fits. Count each slot's maximum size
+  against the 67,108,864-sample budget. Reserve it before encoding, but
+  always address the status word using that pass's logical length.
+  [The storage tests](../tests/programs/compute/buffers.rv) simulate this
+  with distinct node IDs over 128 generated layouts.
+- [`replay.rv`](../stdlib/compute/replay.rv) packs shared weights once
+  on a worker. A session can borrow that immutable image across graph
+  replays. A conventional submission uses copy-on-write if it edits
+  shared weights. Trust an image identity match only with a successful
+  weight snapshot. Validate incompatible inputs before claiming slots.
+- One worker takes the session lock once. The CPU runs each path, Vulkan
+  records separate [compute passes](https://wiki.libsdl.org/SDL3/SDL_BeginGPUComputePass)
+  in one command buffer and OpenCL uses its in-order queue with one
+  [`clFinish`](https://registry.khronos.org/OpenCL/specs/unified/html/OpenCL_API.html#clFinish)
+  after the final path. OpenCL still uses blocking writes for changed
+  parameters to protect the borrowed host slices on an enqueue error.
+  Restore the parent's fault word before each path and save the new
+  status after it. A sum also checks the other parent's status on the
+  device, using the same binding as the packed weights. Restore the
+  weights binding for subsequent passes.
+- Retire unreturned buffers under the lock, then release it before
+  constructing one shared owner per visible slot. Account for transfers
+  once on the batch. Each tap holds a regular resident value.
+  [The graph example](../examples/ai/compute_graph.rv) uses a task group
+  to overlap preparation of the next signal with the current replay.
+  One session still serializes submissions, including across tasks.
 
 ## Coverage
 
@@ -167,7 +214,12 @@ in `tests/programs/compute/resident.rv` must use only three tensor buffers
 with a checkpoint held at step 64. Keep that loop first in the fixture.
 `tests/programs/compute/chains.rv` checks 160 reproducible sequences
 against standard `f64` tensor operations and repeats each submission. It
-also checks the results using resident values at varying split points.
+also checks resident values at varying split points and replays every
+sequence with one node per step and a varying checkpoint.
+[Graph tests](../tests/programs/compute/graphs.rv) exercise shared outputs,
+two sessions, cancellation, slot growth and branch-local failure. The
+PoCL trace follows the two-signal graph through one cold parameter write,
+eight dispatches, four final reads and reuse of all five resident buffers.
 The [template classifier](../examples/ai/compute_marks.rv) uses the binary
 templates from `ink.mark` and checks all one-pixel changes in a second,
 larger batch. It implements a two-layer voting rule with exact integer
@@ -193,12 +245,17 @@ transfer 8,945,664 bytes. A single chain transfers 1,081,352 including
 the status word. Compare end-to-end time, including packing. Check the
 chain with `python3 tests/sdk/compute.py vulkan` or use the PoCL trace
 above to inspect each transfer.
+
 The separate [Loupe and atlas checks](../tests/programs/compute/README.md)
 split the 12×4 output matrix into two 12×2 heads. They share the first
 two passes through a resident handle and reconstruct the complete
-prediction. The same fixture checks quantized RGBA and packing against
-the original Petal Post and Reef Roll exports. It is outside the
-instrumented coverage run because exact bytes can depend on the driver.
+prediction. Run the two-head PoCL trace in the test guide to compare
+three separate calls with one replay. The first replay uploads all 18,384
+bytes of packed parameters in one write. A warm replay keeps both heads
+in the same weight cache and writes nothing. The same fixture checks
+quantized RGBA and packing against the original Petal Post and Reef Roll
+exports. This test runs separately from coverage because exact bytes
+can depend on the driver.
 
 `examples/ai/compute_bench.rv` times complete calls, including copies and
 readback. It checks first and last results for square matrices and one
@@ -309,3 +366,31 @@ including two four-byte status transfers. At 32×32 the resident path
 beat host calls in only 5 of 24 GPU comparisons. PoCL ran on three CPU
 workers and showed high variance. The Intel OpenCL driver reported
 incomplete support.
+
+## Recorded graph measurements on Linux
+
+On 2027-01-02 UTC the [branch benchmark](../examples/ai/compute_graph_bench.rv)
+ran eight 3×3 filters on a resident image. Four passes feed both branches.
+Each branch takes two more passes, with a fused ReLU on one path. All three
+methods retain both outputs and transfer zero bytes while timed. Run the
+[benchmark command](../docs/toolchain.md#record-and-replay-a-compute-graph)
+six times per device with 30 warm trials. Rotate device order and use the
+six method orders equally. The table shows the median of the six p50 and
+p95 call times in milliseconds at 512×512. Each trial sums all calls for
+one method. Concurrent builds affected these measurements.
+
+| Backend | Eight calls | Three chains | One replay |
+| --- | ---: | ---: | ---: |
+| Core i9-9880H | 63.02 / 100.21 | 63.79 / 121.92 | 64.85 / 109.28 |
+| Vulkan · Radeon NAVI14 | 11.32 / 25.25 | 5.22 / 16.25 | 2.04 / 4.80 |
+| Vulkan · Intel UHD 630 | 33.74 / 70.92 | 29.61 / 58.81 | 26.61 / 54.68 |
+| OpenCL · Radeon NAVI14 | 16.07 / 35.39 | 7.55 / 23.50 | 3.91 / 20.41 |
+| OpenCL · Intel UHD 630 | 23.56 / 89.22 | 14.80 / 68.39 | 10.66 / 68.79 |
+| PoCL · Core i9-9880H | 194.77 / 831.48 | 203.52 / 858.08 | 208.64 / 837.52 |
+
+Across 32×32, 128×128 and 512×512, replay had a lower p50 than three
+chains in all 72 paired GPU runs. Tail latency could still rise, as on
+Intel OpenCL above. The CPU was fastest at 32×32 (0.28 ms for replay)
+and separate calls edged out replay on the CPU at 512×512. PoCL used
+three workers. Intel's Mesa OpenCL driver warned of incomplete support.
+Keep explicit provider selection available and `auto` on CPU.

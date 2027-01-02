@@ -136,11 +136,11 @@ def package(base, folder, providers, *, transform=None):
         binding, notice = build_sdl(version)
         args.extend(["--extern", f"sdl3_sys={binding}"])
     subprocess.run([DRIVER, "emit-sync", SOURCE / "geometry.rv", SOURCE / "cpu_rows.rv",
-                    SOURCE / "execution.rv",
+                    SOURCE / "execution.rv", SOURCE / "graph.rv",
                     "-o", folder / "geometry.rs"], check=True)
     for provider in sorted(providers - {"cpu"}):
         args.extend(["--cfg", "compute_" + provider])
-    for name in ["lib", *sorted(providers)]:
+    for name in ["lib", "replay", *sorted(providers)]:
         with (folder / f"{name}.rs").open("wb") as output:
             subprocess.run([DRIVER, "project", "lower", SOURCE / f"{name}.rv"],
                            stdout=output, check=True)

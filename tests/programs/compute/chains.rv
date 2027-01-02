@@ -71,9 +71,22 @@ fn main() -> result<unit> {
         let read = await_rust(compute.download_f32(kept))?;
         if t.shape(read.value) != t.shape(y) { return err(f"bad resident shape at {seed}"); }
         let split = t.data(read.value);
+        // Make every step an explicit graph node, even inside a fused
+        // layer. Keep a varying checkpoint so both paths use the planner.
+        let nodes = [for i in 0..count { compute.node(i, [steps[i]]) }];
+        let taps = if cut < count { [count, cut] } else { [count] };
+        let graph = await_rust(compute.graph_f32(t.shape(x), nodes, taps))?;
+        let replay = await_rust(compute.replay_f32(uploaded, graph))?;
+        if replay.dispatches != count || graph.slots != list_len(taps) {
+            return err(f"wrong graph schedule at {seed}");
+        }
+        let result = await_rust(compute.download_f32(replay.outputs[0]))?;
+        if t.shape(result.value) != t.shape(y) { return err(f"bad graph shape at {seed}"); }
+        let recorded = t.data(result.value);
         let reference = t.data(y);
         for i, v in t.data(got.value) {
-            let delta = math.max64(math.abs64(reference[i] - v), math.abs64(reference[i] - split[i]))
+            let error = math.max64(math.abs64(reference[i] - v), math.abs64(reference[i] - split[i]));
+            let delta = math.max64(error, math.abs64(reference[i] - recorded[i]))
                 / (1f64 + math.abs64(reference[i]));
             if delta > biggest { biggest = delta; }
             if delta > 0.00002f64 { return err(f"bad answer at {seed}, {i}, delta {delta}"); }

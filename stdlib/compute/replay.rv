@@ -1,0 +1,113 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Recording has no session side effects. Replay never consults tensor
+// objects or the planner. The same recording works on any f32 provider.
+async fn record(RvList<int> shape, RvList<Node> nodes, RvList<int> outputs) -> result<Graph, text> {
+    let size = nodes.as_slice().len();
+    if size == 0 || size > 64 { return err("compute graph expects 1 to 64 nodes".into()); }
+    let mut parameters = Vec::new();
+    let mut specs = Vec::with_capacity(size);
+    let mut count = 0;
+    for node in nodes.as_slice() {
+        let steps = node.steps.as_slice();
+        count += steps.len() + matches!(node.kind, rustv::rv_NodeKind::v_Add) as usize;
+        if count > 64 { return err("compute graph expects nonempty nodes and at most 64 steps".into()); }
+        let dims = rustv::RvList::from_shared(node.dims.clone().into_shared());
+        let items = await_rust(operands(steps, &mut parameters))?;
+        specs.push(rustv::rv_GraphNode(node.source, node.kind.clone(), node.right, dims, items));
+    }
+    let schedule = rustv::rv_graph_plan(rustv::RvList::from_shared(shape.clone().into_shared()),
+        rustv::RvList::new(specs), rustv::RvList::from_shared(outputs.into_shared()))?;
+    // Do the potentially large narrowing pass on a worker, once per graph.
+    await_rust(rustv_std::worker(move || {
+        let cells = parameters.last().map_or(0, |p| p.offset + p.data.len());
+        let mut packed = vec![0.0f32; cells];
+        for p in &parameters {
+            pack(&p.data, &mut packed[p.offset..p.offset + p.data.len()])?;
+        }
+        let shapes = schedule.p_taps.as_slice().iter().map(|tap| {
+            RvList::from_shared(tap.p_dims.clone().into_shared())
+        }).collect();
+        ok(Graph {
+            p_output_shapes: RvList::new(shapes), p_dispatches: schedule.p_dispatches,
+            p_slots: schedule.p_capacities.as_slice().len() as u64, plan: Arc::new(Recorded {
+                input: shape, schedule, parameters, packed: Arc::new(packed),
+            }),
+        })
+    }))
+}
+
+// Assign actual session buffers to the plan's logical slots. Capture each
+// length at the point of use, since later paths may recycle the same slot
+// for a different shape and therefore a different error word offset.
+fn submit_graph(&Arc<Allocation> source, &Recorded plan, Instant start) -> result<Replay, text> {
+    let schedule = &plan.schedule;
+    let mut state = source.state.lock().map_err(|_| "compute session failed".to_owned())?;
+    let capacities = schedule.p_capacities.as_slice();
+    state.spare_limit = state.spare_limit.max((capacities.len() + 1).min(8));
+    let mut slots = Vec::with_capacity(1 + capacities.len());
+    slots.push(source.location);
+    for &size in capacities {
+        let capacity = size as usize;
+        slots.push(Location { slot: state.claim(capacity), cells: 0, capacity });
+    }
+    let mut runs = Vec::with_capacity(schedule.p_segments.as_slice().len());
+    for segment in schedule.p_segments.as_slice() {
+        let stages = segment.p_stages.as_slice();
+        let to = segment.p_target as usize;
+        slots[to].cells = stages.last().unwrap().p_cells as usize;
+        let link = Link {
+            source: slots[segment.p_source as usize],
+            right: segment.p_right.map(|id| slots[id as usize]),
+            target: slots[to],
+        };
+        runs.push(Run { stages, link: some(link) });
+    }
+    let counts = match state.dispatch(&runs, &plan.parameters, some(&plan.packed)) {
+        Ok(counts) => counts,
+        Err(error) => {
+            for slot in &slots[1..] { state.retire(slot.slot); }
+            return err(error);
+        }
+    };
+    if !plan.parameters.is_empty() && state.snapshot.is_empty() {
+        state.snapshot.clone_from(&plan.parameters);
+    }
+    // Create exactly one owner per visible slot after releasing the
+    // mutex. If the caller cancelled, normal Arc drops reclaim the result.
+    let taps = schedule.p_taps.as_slice();
+    let mut keep = vec![false; slots.len()];
+    for tap in taps { keep[tap.p_slot as usize] = true; }
+    for i in 1..slots.len() {
+        if !keep[i] { state.retire(slots[i].slot); }
+    }
+    drop(state);
+    let mut owners = vec![None; slots.len()];
+    owners[0] = some(source.clone());
+    let mut outputs = Vec::with_capacity(taps.len());
+    for tap in taps {
+        let i = tap.p_slot as usize;
+        let storage = owners[i].get_or_insert_with(|| Arc::new(Allocation {
+            state: source.state.clone(), location: slots[i],
+        }));
+        outputs.push(Resident {
+            storage: storage.clone(), dimensions: RvList::from_shared(tap.p_dims.clone().into_shared()),
+            p_reused_weights: false, p_uploaded_bytes: 0, p_downloaded_bytes: 0,
+            p_elapsed_us: 0, p_dispatches: 0,
+        });
+    }
+    ok(Replay {
+        p_outputs: RvList::new(outputs), p_reused_weights: counts.reused,
+        p_uploaded_bytes: counts.uploaded, p_downloaded_bytes: counts.downloaded,
+        p_dispatches: schedule.p_dispatches, p_elapsed_us: start.elapsed().as_micros() as u64,
+    })
+}
+
+// Borrow the input through the complete submission, including error exits.
+async fn replay(Resident input, Graph graph) -> result<Replay, text> {
+    let start = Instant::now();
+    if input.dimensions.as_slice() != graph.plan.input.as_slice() {
+        return err("compute graph input shape differs from its recording".into());
+    }
+    await_rust(rustv_std::worker(move || submit_graph(&input.storage, &graph.plan, start)))
+}
