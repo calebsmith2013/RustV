@@ -547,28 +547,66 @@ impl Checker {
         let worker = std::thread::Builder::new()
             .name("rustv-check".into())
             .spawn(move || {
+                #[cfg(rv_scanner)]
+                let mut previous = scanner::RvList::new(Vec::new());
+                #[cfg(not(rv_scanner))]
                 let mut previous = BTreeSet::<String>::new();
                 let mut frontend = None;
                 let mut documents = BTreeMap::new();
                 while let Some((generation, open)) = shared.next() {
                     let mut reports = Reports::new();
-                    let mut seen = BTreeSet::new();
                     let mut refreshed = BTreeMap::new();
-                    for (path, doc) in &open {
-                        reports.entry(doc.uri.clone()).or_default().0 = Some(doc.version);
-                        if seen.contains(path) {
-                            continue;
+                    #[cfg(rv_scanner)]
+                    {
+                        // A slot is stable only for this snapshot. Keep native
+                        // paths in the host even when they are not Unicode.
+                        let paths: Vec<_> = open.keys().collect();
+                        for doc in open.values() {
+                            reports.entry(doc.uri.clone()).or_default().0 = Some(doc.version);
                         }
-                        if shared.latest.lock().unwrap().generation != generation {
-                            break;
+                        let prepared = std::cell::Cell::new(None);
+                        scanner::rv_editor_check_batch(
+                            paths.len() as u64,
+                            || {
+                                let latest = shared.latest.lock().unwrap();
+                                !latest.stopped && latest.generation == generation
+                            },
+                            |slot| {
+                                let index = Index::for_check(paths[slot as usize], &open, &mut documents, target.is_some());
+                                let covered = index.paths.iter().filter_map(|file| {
+                                    paths.binary_search(&file).ok().map(|i| i as u64)
+                                }).collect();
+                                prepared.set(Some(index));
+                                scanner::RvList::new(covered)
+                            },
+                            || {
+                                let mut index = prepared.take().expect("prepared diagnostic index");
+                                if let Err(e) = check(&mut index, &mut frontend, &mut reports, target) {
+                                    eprintln!("rustv lsp: {e}");
+                                }
+                                refreshed.extend(index.files);
+                            },
+                        );
+                    }
+                    #[cfg(not(rv_scanner))]
+                    {
+                        let mut seen = BTreeSet::new();
+                        for (path, doc) in &open {
+                            reports.entry(doc.uri.clone()).or_default().0 = Some(doc.version);
+                            if seen.contains(path) {
+                                continue;
+                            }
+                            if shared.latest.lock().unwrap().generation != generation {
+                                break;
+                            }
+                            let mut index = Index::for_check(path, &open, &mut documents, target.is_some());
+                            if shared.latest.lock().unwrap().generation != generation { break; }
+                            seen.extend(index.paths.iter().cloned());
+                            if let Err(e) = check(&mut index, &mut frontend, &mut reports, target) {
+                                eprintln!("rustv lsp: {e}");
+                            }
+                            refreshed.extend(index.files);
                         }
-                        let mut index = Index::for_check(path, &open, &mut documents, target.is_some());
-                        if shared.latest.lock().unwrap().generation != generation { break; }
-                        seen.extend(index.paths.iter().cloned());
-                        if let Err(e) = check(&mut index, &mut frontend, &mut reports, target) {
-                            eprintln!("rustv lsp: {e}");
-                        }
-                        refreshed.extend(index.files);
                     }
                     documents = refreshed;
                     if documents.is_empty() {
@@ -581,15 +619,30 @@ impl Checker {
                     if now.generation != generation {
                         continue;
                     }
-                    for uri in &previous {
-                        if !reports.contains_key(uri) {
-                            let _ = publish(uri, None, &BTreeSet::new());
-                        }
+                    #[cfg(rv_scanner)]
+                    {
+                        let mut rows = reports.iter();
+                        let Some(sent) = scanner::rv_editor_notifications(
+                            previous, |uri| reports.contains_key(&uri),
+                            |uri| { let _ = publish(&uri, None, &BTreeSet::new()); },
+                            || rows.next().map(|(uri, (version, errors))| {
+                                (uri.clone(), publish(uri, *version, errors).is_ok())
+                            }),
+                        ) else { return; };
+                        previous = sent;
                     }
-                    previous = reports.keys().cloned().collect();
-                    for (uri, (version, errors)) in &reports {
-                        if publish(uri, *version, errors).is_err() {
-                            return;
+                    #[cfg(not(rv_scanner))]
+                    {
+                        for uri in &previous {
+                            if !reports.contains_key(uri) {
+                                let _ = publish(uri, None, &BTreeSet::new());
+                            }
+                        }
+                        previous = reports.keys().cloned().collect();
+                        for (uri, (version, errors)) in &reports {
+                            if publish(uri, *version, errors).is_err() {
+                                return;
+                            }
                         }
                     }
                     now.reports = reports;
@@ -618,6 +671,9 @@ impl Checker {
         now.buffers.clone_from(buffers);
         // Respond promptly to a single edit. When updates pile up,
         // allow the burst to settle before starting the next check.
+        #[cfg(rv_scanner)]
+        let delay = scanner::rv_editor_check_delay(now.due.is_some());
+        #[cfg(not(rv_scanner))]
         let delay = if now.due.is_some() { 18 } else { 2 };
         now.due = Some(Instant::now() + Duration::from_millis(delay));
         self.state.changed.notify_one();
@@ -657,23 +713,30 @@ impl EditChecks {
     pub(super) fn submit(&mut self, id: &str, params: &json::Value, open: &Buffers,
                          target: Option<Target>) -> Result<()> {
         let (doc, uri, path) = super::file(params)?;
-        let version = doc.field("version")?.uint()?;
-        let proposed = params.field("text")?.text()?;
         #[cfg(rv_scanner)]
-        let include_fix = match params.optional("includeFix")? {
-            None => false,
-            Some(json::Bool(value)) => *value,
-            _ => return Err("includeFix must be a boolean".into()),
+        let (proposed, include_fix) = {
+            let current = open.get(&path).filter(|b| b.uri == uri).map(|b| b.version as u64);
+            let mut buffers = open.values();
+            scanner::rv_editor_check_edit(
+                doc.clone(), params.clone(), usize::MAX as u64, current, LIMIT as u64,
+                || buffers.next().map(|buffer| buffer.text.len() as u64),
+            )?
         };
-        let Some(buffer) = open.get(&path).filter(|b| b.uri == uri) else {
-            return Err("open the RustV document before checking an edit".into());
+        #[cfg(not(rv_scanner))]
+        let proposed = {
+            let version = doc.field("version")?.uint()?;
+            let proposed = params.field("text")?.text()?;
+            let Some(buffer) = open.get(&path).filter(|b| b.uri == uri) else {
+                return Err("open the RustV document before checking an edit".into());
+            };
+            if buffer.version != version {
+                return Err("the document changed before the edit check".into());
+            }
+            if open.values().map(|b| b.text.len()).sum::<usize>() > LIMIT {
+                return Err("editor project exceeds 64 MiB".into());
+            }
+            proposed.to_owned()
         };
-        if buffer.version != version {
-            return Err("the document changed before the edit check".into());
-        }
-        if open.values().map(|b| b.text.len()).sum::<usize>() > LIMIT {
-            return Err("editor project exceeds 64 MiB".into());
-        }
         if self.worker.is_none() {
             let (tx, rx) = std::sync::mpsc::sync_channel::<EditCheck>(1);
             let join = std::thread::Builder::new().name("rustv-edit-check".into()).spawn(move || {
@@ -692,7 +755,7 @@ impl EditChecks {
             self.worker = Some((tx, join));
         }
         self.worker.as_ref().unwrap().0.try_send(EditCheck {
-            id: id.to_owned(), path, proposed: proposed.to_owned(), open: open.clone(),
+            id: id.to_owned(), path, proposed, open: open.clone(),
             #[cfg(rv_scanner)]
             include_fix,
         }).map_err(|_| "an edit check is still pending, try again shortly".into())

@@ -4247,6 +4247,15 @@ and command copying to available suites and hide both actions for an
 empty set, since an empty run plan would launch every suite. Exercise
 with `python3 tests/test_lab.py --browser`.
 
+Exercise missing operands, nested host failures, selection order, cache collisions and retry limits inside generated driver trials. In `compiler/test_cases.rv` keys and values have the same ascending order. Pair them before filtering and listing.
+Run `python3 tools/contracts.py compiler.watch_plan compiler.bundle_plans compiler.portable_export compiler.preview_commands compiler.preview_files compiler.project_graph compiler.project_tools compiler.sdk_update compiler.driver_work compiler.test_cases --stage 2 --cases 64 --report build/contracts/watchproof37.json` and check both `unobserved` and `example_outcomes` per function.
+
+`edit_reuse` in `compiler/dependencies.rv` assigns an ID to each name once per snapshot. Keep separate header positions for methods with the same spelling. Preserve the prior file's names for removed declarations, and decline reuse on stale indexes. Run `python3 tests/stages/incremental.py` too.
+Run `python3 tools/contracts.py compiler.graphs --stage 2 --cases 64 --report build/contracts/editgraph37.json` and check both `unobserved` and `example_outcomes` per function.
+
+For `lantern_link` inject a failure after each emitted option, then check that the prefix is exact. Distinguish a missing package profile from an unavailable archive. Exercise embedded imports, exported module selection and private iteration from a second namespace.
+Run `python3 tools/contracts.py compiler.dispatch compiler.method_index compiler.module_binding compiler.module_output compiler.import_policy compiler.catalog --stage 2 --cases 64 --report build/contracts/targetproof37.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block
@@ -4389,6 +4398,13 @@ Keep `git_clean_update_control` in `test_fetch_decisions`,
 functions in `core/git/git_update.rv` run. Inputs divisible by 64
 also exercise these functions on an independent clean checkout.
 Run `python3 tools/contracts.py stdlib.git --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
+Run `python3 tools/contracts.py stdlib.git_exports kernel.git_zlib stdlib.raster --stage 2 --cases 64`.
+A zero-depth ancestor with more than 4096 bytes exercises provider object
+ownership. Keep the incomplete gzip header result in `gzip_read.rv`.
+The standalone Git zlib kernel checks short and preset dictionary headers
+without linking gzip. Include RGB residuals over 16 KiB in generated trials
+as well as the fixed compression examples.
 
 In `test_git_local_fast_forward` copy the fixture for each input. Fetch
 changes the remote-tracking reference, so sharing a checkout would lose
@@ -4789,7 +4805,10 @@ helpers. A hit in `core/native/native_checksum.rv` cannot cover the wrapper.
 
 `TARGET_SOURCES` in `tools/contracts.py` identifies helpers specific to
 other targets. Include them in the helper denominator even on a partial
-run. `stdlib.adapters` tests `encoding_sync`, `source_playground` and
+run. In `tests/contract_runner.py`, count the definitions in every
+`stdlib.git_build` target source when checking the untouched helpers.
+That suite also has SDK companions, which are measured separately.
+`stdlib.adapters` tests `encoding_sync`, `source_playground` and
 `disk_playground` in isolation because they define names also used by the
 prelude. Check accepted UTF-8 and rejection separately. The embedded
 decoder uses a fixed error while the native one reports a byte position.

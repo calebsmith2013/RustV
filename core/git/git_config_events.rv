@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A configuration rewrite needs raw extents as well as decoded values.
+// A callback sees the original line, including indentation and newlines,
+// and the current cursor after any consumed prefix or continuation.
+copy struct _GitSettingRow(int at, int stop, int number);
+
+enum _GitSettingEvent {
+    Clear(bool),
+    Piece(bool,int,int,int),
+    Section(int,int,int),
+    Variable(int,int,int,int,bool,bool),
+    Comment(int,int),
+    Finish(bool),
+    Invalid(int,text),
+    Escape(int,int)
+}
+
+// Find the last bracket and quote once per physical line, including
+// when a configuration writer put many consecutive headers on one line.
+fn _git_setting_limits(int begin, int stop, fn(int) -> int read) -> (int,int,int) {
+    let mut end = begin+1;
+    let mut bracket = 0;
+    let mut last = 0;
+    while end<stop {
+        let c = read(end);
+        if c==0 { break; }
+        if c==93 { bracket=end; }
+        if c==34 { last=end; }
+        end+=1;
+    }
+    (end,bracket,last)
+}
+
+// Locate the subsection without applying value escapes. A backslash in
+// a quoted subsection quotes the very next byte, including non-ASCII.
+fn _git_setting_header(int begin, (int,int,int) limits, fn(int) -> int read)
+                       -> result<(int,int,int,int),(int,text)> {
+    let (end,bracket,last) = limits;
+    if bracket<=begin { return err((0,"missing ']' in section header")); }
+    let mut at = begin+1;
+    while at<end {
+        let c = read(at);
+        if c==93 && at>begin+1 { return ok((at+1,at,0,0)); }
+        if _git_line_space(c) { break; }
+        if !_config_keychar(c) && c!=46 { return err((at-begin+1,"unexpected character in header")); }
+        at+=1;
+    }
+    let name = at;
+    let quote = _setting_space(at,end,read);
+    if quote==end || read(quote)!=34 { return err((0,"missing quotation marks in section header")); }
+    if last-begin>0x7fffffff { return err((0,"invalid section header, line too long")); }
+    if quote==last { return err((0,"missing closing quotation mark in section header")); }
+    at=quote+1;
+    while at<last {
+        let c = read(at);
+        if c==34 { break; }
+        if c==92 { at+=1; }
+        at+=1;
+    }
+    if at+1>=end || read(at)!=34 || read(at+1)!=93 {
+        return err((at-quote,"unexpected text after closing quotes"));
+    }
+    ok((at+2,name,quote+1,at))
+}
+
+// Lowercase the base and dotted components only. Keep runs of unescaped
+// bytes together to avoid one callback per byte on long branch names.
+fn _git_setting_section(int begin, int name, int first, int end, fn(int) -> int read,
+                        mut fn(_GitSettingEvent) -> i32 emit) -> bool {
+    if emit(_GitSettingEvent::Clear(true))<0i32 { return false; }
+    let mut start = begin+1;
+    for i in begin+1..name {
+        let c = read(i);
+        if c>=65 && c<=90 {
+            if start<i && emit(_GitSettingEvent::Piece(true,start,i,256))<0i32 { return false; }
+            if emit(_GitSettingEvent::Piece(true,i,i,c+32))<0i32 { return false; }
+            start=i+1;
+        }
+    }
+    if start<name && emit(_GitSettingEvent::Piece(true,start,name,256))<0i32 { return false; }
+    if first==0 { return true; }
+    if emit(_GitSettingEvent::Piece(true,0,0,46))<0i32 { return false; }
+    start=first;
+    let mut at = first;
+    while at<end {
+        if read(at)==92 {
+            if start<at && emit(_GitSettingEvent::Piece(true,start,at,256))<0i32 { return false; }
+            at+=1;
+            start=at;
+        }
+        at+=1;
+    }
+    start==end || emit(_GitSettingEvent::Piece(true,start,end,256))>=0i32
+}
+
+// Retain indentation on continued lines, including the first non-comment
+// line following a blank or comment. The last row determines the cursor.
+fn _git_setting_value(int size, _GitSettingRow first, int start, int end, bool open,
+                      fn(int) -> int read, mut fn(_GitSettingRow,_GitSettingEvent) -> i32 visit)
+                      -> option<_GitSettingRow> {
+    if visit(first,_GitSettingEvent::Clear(false))<0i32 { return none(); }
+    let mut row = first;
+    let mut begin = start;
+    let mut stop = end;
+    let mut quoted = open;
+    loop {
+        let decoded = _setting_decode(begin,stop,read,|a,b,c| {
+            visit(row,_GitSettingEvent::Piece(false,a,b,c))>=0i32
+        });
+        match decoded {
+            err(at) {
+                if at<stop { visit(row,_GitSettingEvent::Escape(at,stop)); }
+                return none();
+            }
+            ok(more) { if !more { return some(row); } }
+        }
+        loop {
+            begin=row.stop;
+            row=_GitSettingRow(begin,_git_line_end(begin,size,read),row.number+1);
+            if begin==size || read(begin)==0 { return some(row); }
+            let (next,state) = _setting_line(begin,row.stop,quoted,read);
+            stop=next;
+            quoted=state;
+            if begin!=stop { break; }
+        }
+    }
+}
+
+// The first header may follow a UTF-8 marker. One physical line can
+// contain both a header and a key. A value may span several lines.
+// Keep the raw line and current cursor separate throughout the scan.
+fn _git_setting_scan(int size, int number, fn(int) -> int read,
+                     mut fn(_GitSettingRow,_GitSettingEvent) -> i32 visit) -> i32 {
+    let (kind,width) = _git_bom(size,read);
+    let mut row = _GitSettingRow(if kind==1 { width } else { 0 },_git_line_end(0,size,read),number);
+    let mut section = false;
+    let mut prepared = 0;
+    let mut limits = (0,0,0);
+    while row.at<size {
+        let start = row.at;
+        let at = _setting_space(start,row.stop,read);
+        let c = read(if at==row.stop { start } else { at });
+        if c==91 {
+            row.at=at;
+            if prepared!=row.stop {
+                limits=_git_setting_limits(at,row.stop,read);
+                prepared=row.stop;
+            }
+            let header = _git_setting_header(at,limits,read);
+            match header {
+                err((column,message)) {
+                    return visit(row,_GitSettingEvent::Invalid(column,message));
+                }
+                ok((next,name,first,last)) {
+                    if !_git_setting_section(at,name,first,last,read,|event| visit(row,event)) { return -1i32; }
+                    section=true;
+                    row.at=next;
+                    let status = visit(row,_GitSettingEvent::Section(start,row.stop,next-at));
+                    if _setting_space(next,row.stop,read)<row.stop { continue; }
+                    if status<0i32 { return status; }
+                }
+            }
+        } else if c==10 || c==13 || c==32 || c==9 || c==59 || c==35 {
+            let status = visit(row,_GitSettingEvent::Comment(start,row.stop));
+            if status<0i32 { return status; }
+        } else {
+            // An all-whitespace row starting with VT or FF reaches the
+            // key parser. Its whitespace advance leaves the final LF.
+            row.at=if at==row.stop && read(at-1)==10 { at-1 } else { at };
+            let (end,open) = _setting_line(at,row.stop,false,read);
+            let some((name,value)) = _setting_key(at,end,read) else {
+                return visit(row,_GitSettingEvent::Invalid(0,"invalid configuration key"));
+            };
+            if let some(begin) = value {
+                let some(last) = _git_setting_value(size,row,begin,end,open,read,|pos,event| visit(pos,event))
+                    else { return -1i32; };
+                row=last;
+            }
+            let status = visit(row,_GitSettingEvent::Variable(start,row.stop,at,name,section,is_some(value)));
+            if status<0i32 { return status; }
+        }
+        row=_GitSettingRow(row.stop,_git_line_end(row.stop,size,read),row.number+1);
+    }
+    visit(row,_GitSettingEvent::Finish(section))
+}

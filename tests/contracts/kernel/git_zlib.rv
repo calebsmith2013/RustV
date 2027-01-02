@@ -23,6 +23,16 @@ export fn test_kernel_git_zlib_blocks(int n, native.View data, native.Buffer are
     let state = native.region(arena, 8192, inflate_workspace());
     let view = native.view(packed);
     let plain = native.region(arena, 16384, size);
+    // The zlib header is two bytes. Even a valid DEFLATE suffix cannot
+    // make a dictionary header or an incomplete header acceptable.
+    let short = inflate_zlib_payload(native.slice(view,0,n%2),size,plain,state);
+    if short.status!=5 || short.reason!=1 || short.written!=0 || short.end!=0 {
+        return violation(report, b"truncated zlib header");
+    }
+    let dictionary = inflate_zlib_payload(hex"7820",size,plain,state);
+    if dictionary.status!=3 || dictionary.reason!=0 || dictionary.written!=0 || dictionary.end!=0 {
+        return violation(report, b"unexpected zlib dictionary");
+    }
     let raw = inflate(view, 2, 0, size, plain, state);
     if raw.status != 0 || raw.written != size || raw.end != length + 2 ||
        !native.equal(native.view(plain), data) { return violation(report, b"raw block"); }

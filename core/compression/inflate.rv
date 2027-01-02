@@ -194,8 +194,6 @@ fn _expand(native.Buffer output, int written, int distance, int length) {
 // The limit applies to both passes.
 copy struct InflateResult(int status, int end, int written);
 
-// Report an incomplete input stream with no successful result.
-fn _truncated() -> InflateResult { return InflateResult(5, 0, 0); }
 // The public codec keeps its three fields and status codes. Images also
 // distinguish malformed codes, invalid distances and size mismatches.
 // Keep the reason numeric so the freestanding decoder needs no strings.

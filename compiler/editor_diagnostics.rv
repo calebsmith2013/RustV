@@ -135,3 +135,65 @@ fn editor_edit_report(int total, mut fn() -> option<(text,text)> next) -> text {
     }
     "{\"total\":"+int_text(total)+",\"items\":["+items+"]}"
 }
+
+// Restart the quiet period only for an edit that replaces pending work.
+// An edit arriving during a check starts its own short deadline.
+fn editor_check_delay(bool pending) -> int {
+    if pending { 18 } else { 2 }
+}
+
+// Open files have stable slots within a snapshot. The host keeps the
+// paths in native form and returns the slots that each check covered.
+// Stop before indexing a stale project and again before checking it.
+fn editor_check_batch(int count, mut fn() -> bool current,
+                      mut fn(int) -> list<int> prepare, mut fn() -> unit check) -> unit {
+    let mut seen = [for i in 0..count { false }];
+    for i in 0..count {
+        if seen[i] { continue; }
+        if !current() { return; }
+        let included = prepare(i);
+        if !current() { return; }
+        for file in included {
+            if file<count { seen[file]=true; }
+        }
+        check();
+    }
+}
+
+// Clear diagnostics that left the project before publishing the new
+// snapshot. A closed source may still be a dependency with live errors.
+// Keep the exact set of published URIs for the next change.
+fn editor_notifications(list<text> previous, fn(text) -> bool present,
+                        mut fn(text) -> unit clear,
+                        mut fn() -> option<(text,bool)> publish) -> option<list<text>> {
+    for uri in previous {
+        if !present(uri) { clear(uri); }
+    }
+    let mut sent = list<text>();
+    while let some((uri,success)) = publish() {
+        if !success { return none(); }
+        push(sent,uri);
+    }
+    some(sent)
+}
+
+// Validate the wire fields before looking at the current buffer. Accumulate
+// against a remaining budget so an oversized project cannot wrap the sum.
+fn editor_check_edit(DriverValue doc, DriverValue params, int maximum,
+                     option<int> current, mut int budget, mut fn() -> option<int> size)
+                     -> result<(text,bool)> {
+    let version = driver_number(driver_field(doc,"version")?,maximum)?;
+    let proposed = driver_string(driver_field(params,"text")?)?;
+    let fix = match driver_optional(params,"includeFix")? {
+        none() { false }
+        some(DriverValue::Bool(flag)) { flag }
+        _ { return err("includeFix must be a boolean"); }
+    };
+    let some(latest) = current else { return err("open the RustV document before checking an edit"); };
+    if latest!=version { return err("the document changed before the edit check"); }
+    while let some(bytes) = size() {
+        if bytes>budget { return err("editor project exceeds 64 MiB"); }
+        budget-=bytes;
+    }
+    ok((proposed,fix))
+}

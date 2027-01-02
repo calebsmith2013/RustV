@@ -151,7 +151,7 @@ fn protect_omitted(programs: &[Program], existing: &[PathBuf]) -> Result<()> {
             if text.contains("embed_") {
                 let words = tokens(&text, &mut Vec::new())
                     .map_err(|e| format!("{}: {e}", file.display()))?;
-                for name in words.windows(3).filter_map(assets::embedded_path) {
+                for name in assets::embedded_paths(words) {
                     let asset = file.with_file_name(name);
                     if asset.is_file() {
                         inputs.insert(asset);

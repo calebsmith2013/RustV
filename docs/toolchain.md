@@ -1278,6 +1278,64 @@ build/compute-chain-bench cpu 31
 SDL_VIDEO_DRIVER=offscreen build/compute-chain-bench vulkan 31
 ```
 
+#### Keep a tensor across calls
+
+Use `compute.run_f32` when the whole sequence is known. It needs one
+submission. Use a `compute.Resident` when later calls need the same
+input, when the next operation depends on a decision in your program,
+or when you need to save an intermediate result for another branch.
+
+The [signal example](../examples/ai/compute_resident.rv) smooths a signal
+once. It uses the result twice, first for another pass and then to pick
+out peaks. Only the two answers return to the host.
+
+```sh
+kit=build/compute-sdk/rustv
+"$kit" build -O --sdk-only examples/ai/compute_resident.rv -o build/compute-resident
+build/compute-resident cpu
+SDL_VIDEO_DRIVER=offscreen build/compute-resident vulkan
+```
+
+1. `let x = await_rust(compute.upload_f32(session, input))?;` checks the
+   conversion to single precision. The immutable handle keeps the session
+   alive. On CPU the session holds the converted values in memory.
+2. `let y = await_rust(compute.apply_f32(x, steps))?;` runs the same 1 to
+   64 steps as `run_f32` on the device that owns `x`. Both values remain
+   available. Reassign the result to a mutable variable to let the session
+   reuse storage as you iterate.
+3. `compute.shape(y)` reads the dimensions locally.
+   `compute.reshape(y, [5])?` creates a view of five values with no copy.
+   Supply up to 32 positive dimensions with the same element count.
+   Use `[]` for a scalar.
+4. `let out = await_rust(compute.download_f32(y))?;` checks the arithmetic
+   and returns a `compute.Output` with the widened tensor in `out.value`.
+   Reading a value leaves it available for other calls.
+
+**Check the download result.** Invalid shapes and out-of-range inputs
+or parameters fail on the call that receives them. A nonfinite result
+during `apply_f32` marks that output and every result derived from it.
+Their downloads fail even if a later ReLU would hide the overflow.
+Other branches of the same input can still succeed.
+
+Each `Resident` reports the same per-call counters as `Output`.
+On Vulkan and OpenCL, each upload and download includes four bytes per
+sample and a four-byte error flag. An apply only uploads changed
+parameters. A reshape transfers zero bytes. Each apply still waits for
+its own submission, which can dominate small workloads.
+
+The [blur benchmark](../examples/ai/compute_resident_bench.rv) compares
+eight separate calls that return each image to the host, eight calls on
+resident images including the initial upload and final download, and
+one eight-pass chain. It checks the first and last results against
+double-precision convolutions and reports the sum of the call times in
+each trial. Use a multiple of six trials to balance the execution order.
+
+```sh
+"$kit" build -O --sdk-only examples/ai/compute_resident_bench.rv -o build/compute-resident-bench
+build/compute-resident-bench cpu 30
+SDL_VIDEO_DRIVER=offscreen build/compute-resident-bench vulkan 30
+```
+
 ### Build a Linux service SDK
 
 Use the service kit to build database clients, HTTPS services and encrypted

@@ -51,18 +51,23 @@ pub(super) fn relative(literal: &str) -> Result<&str> {
     Ok(name)
 }
 
-/// Match a literal embed call without resolving its contents. Watch mode and
-/// partial manifest builds need paths even for sources they are not compiling.
+// Watch mode, packaging, test previews and locks need literal paths even
+// for sources they are not compiling. Only watch mode includes fixtures.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn embedded_path(call: &[String]) -> Option<&str> {
+pub(super) fn embedded_paths(words: Vec<String>) -> impl Iterator<Item = String> {
     #[cfg(rv_scanner)]
     {
-        let [name, open, file] = call else { return None; };
-        super::scanner::rv_asset_call(
-            name.as_bytes().first().map_or(256, |&c| u64::from(c)), open == "(", || name.clone(),
-        ).then(|| relative(file).ok()).flatten()
+        use super::scanner::{rv_watch_inputs, RvList};
+        rv_watch_inputs(RvList::new(words), false).into_vec().into_iter().map(|(_, path)| path)
     }
     #[cfg(not(rv_scanner))]
+    (0..words.len().saturating_sub(2)).filter_map(move |i| {
+        embedded_path(&words[i..i+3]).map(str::to_owned)
+    })
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(rv_scanner)))]
+pub(super) fn embedded_path(call: &[String]) -> Option<&str> {
     match call {
         [name, open, file]
             if matches!(name.as_str(), "embed_text" | "embed_bytes") && open == "(" =>

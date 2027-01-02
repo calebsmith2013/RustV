@@ -133,7 +133,7 @@ fn resources(unit: &Unit, files: &[PathBuf]) -> Result<BTreeSet<PathBuf>> {
         let text = fs::read_to_string(unit.resource(name)?).map_err(error)?;
         if text.contains("embed_") {
             let words = tokens(&text, &mut vec![])?;
-            for asset in words.windows(3).filter_map(assets::embedded_path) {
+            for asset in assets::embedded_paths(words) {
                 names.insert(name.parent().unwrap().join(asset));
             }
         }

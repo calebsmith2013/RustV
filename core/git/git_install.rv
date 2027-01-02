@@ -115,38 +115,17 @@ fn _install_lines(map<bytes,_AttributeValue> values, _InstallPolicy policy) -> o
     some(automatic)
 }
 
-// Count only unpaired LFs. Automatic mode uses the same printable
-// threshold as cleaning and ignores a terminal DOS end-of-file byte.
-// Reserve the exact expansion before copying, even for all-newline blobs.
+// Reserve the exact expansion before copying. Each added CR has a
+// matching input LF, so the prefix is always large enough for the tail.
 fn _install_crlf(bytes data, bool automatic, int limit) -> option<bytes> {
     let size = buf.len(data);
     if size>limit { return none(); }
-    let mut extra = 0;
-    let mut printable = 0;
-    let mut controls = 0;
-    for i in 0..size {
-        let c = byte_at(data,i);
-        if c==10 {
-            if i==0 || byte_at(data,i-1)!=13 { extra+=1; }
-        } else if automatic {
-            if c==13 || c==0 { return some(data); }
-            if c==26 && i+1==size { continue; }
-            if (c>=32 && c!=127) || (c>=8 && c<=12) || c==27 { printable+=1; }
-            else { controls+=1; }
-        }
-    }
-    if extra==0 || controls>printable/128 { return some(data); }
-    if extra>limit-size { return none(); }
-    // Each additional CR corresponds to a distinct input byte. This
-    // slice reserves the extra space and all of it is overwritten.
-    let mut out = buf.concat(data,data[..extra]);
-    let mut write = 0;
-    for i in 0..size {
-        let c = byte_at(data,i);
-        if c==10 && (i==0 || byte_at(data,i-1)!=13) { out[write]=13; write+=1; }
-        out[write]=c;
-        write+=1;
-    }
+    let mode = _GitEnding(automatic,true,false);
+    let ok(target) = _git_ending_size(mode,true,size,limit,|i| byte_at(data,i),|| false)
+        else { return none(); };
+    if target==0 { return some(data); }
+    let mut out = buf.concat(data,data[..target-size]);
+    _git_ending_copy(true,size,|i| byte_at(data,i),|i,c| { out[i]=c; });
     some(out)
 }
 

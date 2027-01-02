@@ -583,6 +583,8 @@ fn test_capability_inventory() -> result<unit> {
         let row="call\t"+name+"\tFP---\t-";
         let table=capability_index("# title\r\n"+row+"\r\n\nfeature\tsdk-packages\tFP---\t-\n",
                                    "# comment\n\nopaque.Type\n")?;
+        let partial=capability_index(row,"")?;
+        test.equal(capability_lookup(partial,true,"sdk",name),none::<CapabilityRule>());
         test.equal(capability_lookup(table,false,"call",name),some(CapabilityRule("FP---","-")));
         test.equal(capability_lookup(table,true,"call","opaque.Type"),some(CapabilityRule("F----","-")));
         test.equal(capability_lookup(table,false,"call","opaque.Type"),none());
@@ -628,6 +630,7 @@ fn test_capability_queries() -> result<unit> {
         let absent=|item| false;
         let quote=|item| "\""+item+"\"";
         let rule=CapabilityRule("FP---","package");
+        test.equal(capability_issue(catalog,kit,CapabilityRule("FP---","-"),"feature",name,absent,absent),"");
         test.equal(capability_issue(catalog,kit,rule,"sdk",name,module,archive),"");
         test.equal(capability_issue(catalog,kit,rule,"sdk",name,module,absent),"command");
         test.equal(capability_check(catalog,native,"sdk",name,module,absent),
@@ -819,6 +822,28 @@ fn test_lantern_link() -> result<unit> {
             if portable || command { return err("unexpected manifest"); }
             ok("records direct\nurl "+url+"\n")
         },|step| { push(actual,step); ok(()) })?;
+        // No link step can be skipped or retried after a reported failure.
+        for stop in 0..list_len(expected) {
+            let mut sent=list<LanternStep>();
+            let mut pending=[binding];
+            let issue="send "+int_text(stop);
+            test.equal(lantern_link(portable,tests,true,|| ok(id),|| ok(list_pop(pending)),
+                || command,|| ok("records direct\nurl "+url+"\n"),|step| {
+                    push(sent,step);
+                    if list_len(sent)==stop+1 { err(issue) } else { ok(()) }
+                }),err(issue));
+            test.equal(sent,expected[..stop+1]);
+        }
+        test.equal(lantern_link(false,tests,true,|| err("revision"),|| err("read"),|| false,
+            || err("packages"),|step| err("send")),err("revision"));
+        test.equal(lantern_link(false,tests,true,|| ok(id),|| err("read"),|| false,
+            || err("packages"),|step| ok(())),err("read"));
+        for bad in [false,true] {
+            let mut pending=[binding];
+            let issue=if bad { "invalid native host library manifest" } else { "packages" };
+            test.equal(lantern_link(false,tests,true,|| ok(id),|| ok(list_pop(pending)),|| false,
+                || if bad { ok("broken") } else { err("packages") },|step| ok(())),err(issue));
+        }
         test.equal(actual,expected);
         ok(())
     })

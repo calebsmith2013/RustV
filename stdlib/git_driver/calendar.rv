@@ -1,0 +1,101 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Only the platform can resolve the user's timezone and daylight rules.
+use super::primitives::{self,rv__GitCivil as Civil};
+use super::strings::rustv_git_str_put;
+use super::super::buffers::Output;
+use std::ffi::{c_int,c_ulong,CStr};
+use std::ptr;
+
+#[cfg(windows)]
+type Epoch = i64;
+#[cfg(not(windows))]
+type Epoch = std::ffi::c_long;
+
+// The first nine struct tm fields are shared by the SDK targets. Reserve
+// aligned storage for the platform's offset and timezone pointer as well.
+#[repr(C)]
+#[derive(Default)]
+struct Calendar { [c_int; 9] fields, [usize; 4] extension }
+
+unsafe extern "C" {
+    // Use the same CRT and reentrant adapters as the pinned Git client.
+    #[cfg_attr(windows,link_name="_time64")]
+    fn time(*mut Epoch out) -> Epoch;
+    // Normalize local fields and resolve the daylight flag.
+    #[cfg_attr(windows,link_name="_mktime64")]
+    fn mktime(*mut Calendar calendar) -> Epoch;
+    // Expand an instant in UTC into caller-owned storage.
+    #[cfg_attr(windows,link_name="p_gmtime_r")]
+    fn gmtime_r(*const Epoch seconds, *mut Calendar out) -> *mut Calendar;
+    // Expand an instant using the local timezone.
+    #[cfg_attr(windows,link_name="p_localtime_r")]
+    fn localtime_r(*const Epoch seconds, *mut Calendar out) -> *mut Calendar;
+}
+
+// Convert an instant into calendar fields without exposing the platform
+// ABI, pointers or timezone name to the parser.
+fn calendar(i64 stamp, bool utc) -> option<Civil> {
+    let time=Epoch::try_from(stamp).ok()?;
+    let mut out=Calendar::default();
+    let converted=unsafe {
+        if utc { gmtime_r(&time,&mut out) } else { localtime_r(&time,&mut out) }
+    };
+    if converted.is_null() { return none(); }
+    some(fields(out))
+}
+
+// Capture fields written by either time conversion.
+fn fields(Calendar out) -> Civil {
+    let [second,minute,hour,day,month,year,weekday,_,daylight]=out.fields;
+    Civil { p_year:year.into(), p_month:month.into(), p_day:day.into(),
+        p_hour:hour.into(), p_minute:minute.into(), p_second:second.into(),
+        p_weekday:weekday.into(), p_daylight:daylight.into() }
+}
+
+// Preserve tm_isdst across Git's calendar adjustments.
+fn local(Civil t) -> (i64,Civil) {
+    let mut out=Calendar { fields:[t.p_second as c_int,t.p_minute as c_int,t.p_hour as c_int,
+        t.p_day as c_int,t.p_month as c_int,t.p_year as c_int,t.p_weekday as c_int,0,
+        t.p_daylight as c_int],extension:[0;4] };
+    let stamp=unsafe { mktime(&mut out) as i64 };
+    (stamp,fields(out))
+}
+
+// Only an absolute date sets the offset. An approximate date leaves the
+// caller's existing value untouched.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_date_offset_parse(*mut i64 out, *mut c_int offset, *const u8 date) -> c_int {
+    if out.is_null() || offset.is_null() || date.is_null() { return -1; }
+    let data=unsafe { CStr::from_ptr(date.cast()).to_bytes() };
+    let now=unsafe { time(ptr::null_mut()) } as i64;
+    let Some((stamp,zone,valid))=primitives::rv__git_date_parse(now,c_ulong::MAX as u64,
+        |i| data.get(i as usize).copied().unwrap_or(0) as u64,calendar,local) else { return -1; };
+    unsafe { out.write(stamp); }
+    if let Some(minutes)=zone { unsafe { offset.write(minutes as c_int); } }
+    if valid { 0 } else { -1 }
+}
+
+// A reflog query requires only the timestamp.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_date_parse(*mut i64 out, *const u8 date) -> c_int {
+    let mut offset=0;
+    unsafe { rustv_git_date_offset_parse(out,&mut offset,date) }
+}
+
+// Offset the instant before breaking it into UTC calendar fields.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_date_rfc2822_fmt(*mut Output out, i64 stamp, c_int offset) -> c_int {
+    if out.is_null() { return -1; }
+    let Some(shifted)=stamp.checked_add(i64::from(offset)*60) else { return -1; };
+    let Some(t)=calendar(shifted,true) else { return -1; };
+    let text=primitives::rv__git_date_mail(t,offset.into());
+    unsafe { rustv_git_str_put(out,text.as_ptr(),text.len()) }
+}
+
+// Sample both identity defaults against one instant.
+pub(super) fn signature_time() -> option<(i64,c_int)> {
+    let stamp=unsafe { time(ptr::null_mut()) } as i64;
+    let offset=primitives::rv__git_person_now(stamp,calendar,local)?;
+    some((stamp,offset as c_int))
+}

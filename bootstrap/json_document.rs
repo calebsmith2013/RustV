@@ -44,11 +44,4 @@ impl Value {
             _ => Err("expected JSON string".into()),
         }
     }
-
-    pub fn uint(&self) -> Result<usize, String> {
-        match self {
-            Number(n) => n.parse().map_err(|_| "expected unsigned integer".into()),
-            _ => Err("expected JSON number".into()),
-        }
-    }
 }

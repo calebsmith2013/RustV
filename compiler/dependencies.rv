@@ -164,6 +164,34 @@ fn edit_changes(EditDeclarations prior, EditDeclarations current) -> option<list
     some(changed)
 }
 
+// Give the caller graph a dense, stable ID for every declaration and
+// member. Retain old spellings for a removed method or helper.
+struct EditNames(list<list<int>> headers, list<(int,list<int>)> symbols, list<int> touched);
+
+fn edit_names(list<EditFile> files, list<EditDefinition> items, list<text> changed,
+              mut fn(text) -> int intern) -> EditNames {
+    let mut headers=list<list<int>>();
+    for file in files {
+        let mut slots=list<int>();
+        for key in file.current.headers { push(slots,intern(key.1)); }
+        push(headers,slots);
+        if file.prior.headers!=file.current.headers {
+            for key in file.prior.headers { intern(key.1); }
+        }
+    }
+    let mut symbols=list<(int,list<int>)>();
+    for item in items {
+        let owner=intern(item.name);
+        let mut members=list<int>();
+        for name in item.members { push(members,intern(name)); }
+        push(symbols,(owner,members));
+    }
+    let mut touched=list<int>();
+    for name in changed { push(touched,intern(name)); }
+    EditNames(headers,symbols,touched)
+}
+
+// Each header keeps its slot across both passes of the graph.
 // Follow changes through direct callers and implicit dependencies. Decline
 // reuse if a changed symbol escapes into an unmodeled declaration.
 fn edit_reuse(list<EditFile> files, fn(int,int,int) -> bool same) -> option<list<list<option<int>>>> {
@@ -176,14 +204,6 @@ fn edit_reuse(list<EditFile> files, fn(int,int,int) -> bool same) -> option<list
         let (indexes,updates)=edit_headers(file.prior,file.current,|a,b| same(i,a,b))?;
         push(plans,indexes);
         for name in updates { push(changed,name); }
-        for key in file.current.headers {
-            if !map_contains(ids,key.1) { put(ids,key.1,map_len(ids)); }
-        }
-        if file.prior.headers!=file.current.headers {
-            for key in file.prior.headers {
-                if !map_contains(ids,key.1) { put(ids,key.1,map_len(ids)); }
-            }
-        }
         if file.prior.structure!=file.current.structure { declarations=true; }
     }
     let mut items=list<EditDefinition>();
@@ -199,48 +219,44 @@ fn edit_reuse(list<EditFile> files, fn(int,int,int) -> bool same) -> option<list
             for word in current.other { push(other,word); }
             for item in current.items { push(items,item); }
         }
-        for item in items {
-            if !map_contains(ids,item.name) { put(ids,item.name,map_len(ids)); }
-            for member in item.members {
-                if !map_contains(ids,member) { put(ids,member,map_len(ids)); }
-            }
-        }
     }
+    let names=edit_names(files,items,changed,|name| {
+        if let some(id)=map_get(ids,name) { return id; }
+        let id=map_len(ids);
+        put(ids,name,id);
+        id
+    });
     let mut callers=[for _ in 0..map_len(ids) { list<int>() }];
-    for item in items {
-        let owner=map_get(ids,item.name)?;
+    for k,item in items {
+        let (owner,members)=names.symbols[k];
         for i in 1..list_len(item.words) {
             if let some(id)=map_get(ids,item.words[i]) {
                 if owner!=id && list_last(callers[id])!=some(owner) { push(callers[id],owner); }
             }
         }
-        for member in item.members {
-            let caller=map_get(ids,member)?;
+        for caller in members {
             if caller!=owner && list_last(callers[owner])!=some(caller) { push(callers[owner],caller); }
         }
     }
-    for file in files {
+    for i,file in files {
+        let slots=names.headers[i];
         for (word,users) in file.users {
             let some(id)=map_get(ids,word) else { continue; };
             for index in users {
-                if index>=list_len(file.current.headers) { return none(); }
-                let caller=map_get(ids,file.current.headers[index].1)?;
+                if index>=list_len(slots) { return none(); }
+                let caller=slots[index];
                 if caller!=id && list_last(callers[id])!=some(caller) { push(callers[id],caller); }
             }
         }
     }
-    let mut touched=list<int>();
-    for name in changed { push(touched,map_get(ids,name)?); }
-    let affected=dependent_bodies(callers,touched);
+    let affected=dependent_bodies(callers,names.touched);
     for word in other {
         if let some(id)=map_get(ids,word) {
             if affected[id] { return none(); }
         }
     }
-    for i in 0..list_len(files) {
-        let headers=files[i].current.headers;
-        for j in 0..list_len(headers) {
-            let id=map_get(ids,headers[j].1)?;
+    for i,slots in names.headers {
+        for j,id in slots {
             if affected[id] { plans[i][j]=none(); }
         }
     }

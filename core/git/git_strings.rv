@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A nonempty string with no capacity borrows its bytes. Keep a borrowed
+// input separate from a failed allocation and never round past the limit.
+eq enum _GitReserve { Same, Borrowed, Grow(int), Overflow }
+
+// Round growth by half up to an eight-byte allocation boundary.
+fn _git_string_reserve(int size, int capacity, mut int target, int limit) -> _GitReserve {
+    if capacity==0 && size!=0 { return _GitReserve::Borrowed; }
+    if target==0 { target=size; }
+    if target<=capacity { return _GitReserve::Same; }
+    let extra = capacity-capacity/2;
+    if capacity>limit || extra>limit-capacity { return _GitReserve::Overflow; }
+    let growth = capacity+extra;
+    if target<growth { target=growth; }
+    if target>limit || limit-target<7 { return _GitReserve::Overflow; }
+    _GitReserve::Grow((target+7)&(~7))
+}
+
+// Validate a splice in the old coordinate system. The result includes
+// room for the final NUL even when all old bytes are being replaced.
+fn _git_splice_plan(int size, int at, int remove, int insert, int limit) -> option<(int,int)> {
+    if at>size || remove>size-at || insert>=limit { return none(); }
+    let keep = size-remove;
+    if keep>=limit-insert { return none(); }
+    some((keep+insert+1,keep-at))
+}
+
+// A forward search retains the original string on a miss. A reverse
+// search skips a trailing run and drops the last component entirely.
+fn _git_string_cut(int size, int separator, bool reverse, fn(int) -> int read) -> int {
+    if reverse {
+        let mut at = size;
+        while at>0 && read(at-1)==separator { at-=1; }
+        while at>0 && read(at-1)!=separator { at-=1; }
+        if at==0 { return 0; }
+        return at-1;
+    }
+    for i in 0..size { if read(i)==separator { return i; } }
+    size
+}
+
+// Only the six ASCII spacing characters can shorten a name.
+fn _git_string_trim(mut int size, fn(int) -> int read) -> int {
+    while size>0 && _git_line_space(read(size-1)) { size-=1; }
+    size
+}
+
+// A binary string comparison must include bytes after embedded zeros.
+fn _git_string_compare(int left, int right, fn(int) -> int a, fn(int) -> int b) -> i32 {
+    let count = if left<right { left } else { right };
+    for i in 0..count {
+        let x = a(i);
+        let y = b(i);
+        if x!=y { return option_unwrap_or(to_i32(x),0i32)-option_unwrap_or(to_i32(y),0i32); }
+    }
+    if left==right { 0i32 } else if left<right { -1i32 } else { 1i32 }
+}
+
+// The first NUL ends each member. Once the common portion vanishes,
+// the remaining members are irrelevant.
+fn _git_string_common(int count, int first, fn(int,int) -> int read) -> int {
+    let mut end = first;
+    for i in 1..count {
+        if end==0 { break; }
+        let mut p = 0;
+        while p<end && read(0,p)==read(i,p) { p+=1; }
+        end=p;
+    }
+    end
+}
+
+// Fixed joins replace the destination. Empty middle components never
+// introduce a second separator. The caller copies each planned range
+// after growing the output, so an aliased first component stays valid.
+struct _GitJoin(int start, int count, bool suffix);
+
+// The result is an allocation size, including the final sentinel.
+fn _git_join_fixed(int parts, int separator, int limit, fn(int) -> int length,
+                   fn(int,int) -> int read, mut fn(int,_GitJoin) -> unit part) -> option<int> {
+    let mut total = 0;
+    for i in 0..parts {
+        let size = length(i);
+        let mut first = 0;
+        if separator!=0 && total!=0 {
+            while first<size && read(i,first)==separator { first+=1; }
+        }
+        let suffix = separator!=0 && i+1<parts && first<size && read(i,size-1)!=separator;
+        if size-first>limit-total { return none(); }
+        total+=size-first;
+        if suffix {
+            if total==limit { return none(); }
+            total+=1;
+        }
+        part(i,_GitJoin(first,size-first,suffix));
+    }
+    _git_buffer_slots(total,true,1,limit)
+}
+
+// The variadic form appends to the destination. Absent and empty
+// arguments are distinct. Reserve for the untrimmed lengths first.
+fn _git_join_more(bool leading, int parts, int separator, int limit,
+                  fn(int) -> option<int> length, fn(int,int) -> int read) -> option<int> {
+    let mut total = if leading { 1 } else { 0 };
+    if total>limit { return none(); }
+    for i in 0..parts {
+        let some(n) = length(i) else { continue; };
+        if n>limit-total { return none(); }
+        total+=n;
+        if n==0 || read(i,n-1)!=separator {
+            if total==limit { return none(); }
+            total+=1;
+        }
+    }
+    if total==0 { return some(0); }
+    _git_buffer_slots(total,true,1,limit)
+}
+
+// Append one delimiter between runs, including after the old value.
+// Coordinates are relative to the original inputs throughout.
+fn _git_join_append(int start, bool leading, int parts, int separator,
+                    fn(int) -> option<int> length, fn(int,int) -> int read,
+                    mut fn(int,int,int,int) -> unit copy, mut fn(int) -> unit add) -> int {
+    let mut out = start;
+    if leading { add(out); out+=1; }
+    for i in 0..parts {
+        let some(n) = length(i) else { continue; };
+        let mut skip = 0;
+        if out>0 {
+            while skip<n && read(i,skip)==separator { skip+=1; }
+        }
+        if skip==n { continue; }
+        copy(out,i,skip,n-skip);
+        out+=n-skip;
+        if i+1<parts && read(i,n-1)!=separator { add(out); out+=1; }
+    }
+    out
+}
+
+// The platform formatter returns the size it would have written.
+// Retry with the reported length and a fresh copy of the argument list.
+fn _git_string_format(int start, int width, int limit,
+                      mut fn(int) -> option<int> reserve,
+                      mut fn(int) -> option<int> write) -> result<int,int> {
+    if start>limit || width>(limit-start)/2 { return err(1); }
+    let mut requested = start+width*2;
+    loop {
+        let some(capacity) = reserve(requested) else { return err(2); };
+        if capacity<start { return err(2); }
+        let some(length) = write(capacity-start) else { return err(3); };
+        if length<capacity-start { return ok(start+length); }
+        if length>=limit-start { return err(1); }
+        requested=start+length+1;
+    }
+}
+
+// Expansion reserves a line at a time so a failed reallocation cannot
+// split a CRLF. The final unterminated span has no synthetic newline.
+fn _git_string_crlf(int size, fn(int) -> int read, mut fn(int,int,bool) -> bool append) -> bool {
+    let mut start = 0;
+    for i in 0..size {
+        if read(i)!=10 { continue; }
+        let mut end = i;
+        if end>start && read(end-1)==13 { end-=1; }
+        if !append(start,end-start,true) { return false; }
+        start=i+1;
+    }
+    start==size || append(start,size-start,false)
+}

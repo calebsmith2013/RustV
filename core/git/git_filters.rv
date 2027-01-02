@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The identity filter must see the whole file before acting, since even
+// a later binary marker cancels the first substitution. Carry just the
+// search state and character counts between working tree reads.
+struct _GitIdent(int pos, int state, int start, int end, int printable,
+                 int controls, int prefix, bool suffix, bool binary);
+
+// Begin each new file outside a marker with empty byte counters.
+fn _git_ident_start() -> _GitIdent {
+    _GitIdent(0,0,0,0,0,0,0,false,false)
+}
+
+// States 1 and 2 match "$" and "$I". State 3 seeks the closing dollar.
+// Keep the client's final four-byte $xx$ case when there is no earlier ID.
+fn _git_ident_feed(_GitIdent prior, int size, int count, fn(int) -> int read) -> _GitIdent {
+    let mut pos = prior.pos;
+    let mut state = prior.state;
+    let mut start = prior.start;
+    let mut end = prior.end;
+    let mut printable = prior.printable;
+    let mut controls = prior.controls;
+    let mut prefix = prior.prefix;
+    let mut suffix = prior.suffix;
+    let mut binary = prior.binary;
+    if binary || pos>size || count>size-pos { return prior; }
+    for i in 0..count {
+        let c = read(i);
+        pos+=1;
+        if c==0 { binary=true; break; }
+        if pos<=3 {
+            prefix=prefix*256+c;
+            if pos==2 && (prefix==0xfffe || prefix==0xfeff) { binary=true; break; }
+        }
+        if (c>=32 && c!=127) || c==8 || c==27 || c==12 { printable+=1; }
+        else if c<9 || c>13 { controls+=1; }
+        if size-pos==3 { suffix=c==36 && state<3; }
+        if pos==size && c!=36 { suffix=false; }
+        if state==4 { continue; }
+        if state==3 {
+            if c==36 { end=pos-1; state=4; }
+        } else if c==36 { state=1; }
+        else if state==1 && c==73 { state=2; }
+        else if state==2 && c==100 { start=pos; state=3; }
+        else { state=0; }
+    }
+    _GitIdent(pos,state,start,end,printable,controls,prefix,suffix,binary)
+}
+
+// Ignore a UTF-8 marker before counting printable bytes. A UTF-16 or
+// UTF-32 marker, or any embedded NUL, already ended the scan.
+fn _git_ident_binary(_GitIdent scan) -> bool {
+    if scan.binary { return true; }
+    let printable = if scan.prefix==0xefbbbf { scan.printable-3 } else { scan.printable };
+    scan.controls>printable/128
+}
+
+// Return the interior byte range and the size after cleaning. A clean
+// working tree scan can skip rewriting an already contracted marker.
+fn _git_ident_edit(_GitIdent scan, int size, bool expand) -> (int,int,int) {
+    if scan.pos!=size || _git_ident_binary(scan) { return (0,0,size); }
+    if scan.state==4 && (expand || scan.end>scan.start) {
+        return (scan.start-2,scan.end,size-(scan.end-scan.start));
+    }
+    if scan.suffix && scan.state!=4 { return (size-3,size-1,size); }
+    (0,0,size)
+}
+
+// A buffered client expects an output even for "$Id$" on the clean
+// path. Share the edit boundaries with the streaming path and reserve
+// the entire output once, including room for the final NUL.
+fn _git_ident_write(int size, bool expand, int limit, fn(int) -> int read,
+                    fn(int) -> int oid, mut fn(int) -> bool reserve,
+                    mut fn(int,int) -> unit write) -> option<int> {
+    let scan = _git_ident_feed(_git_ident_start(),size,size,read);
+    let (start,end,clean) = _git_ident_edit(scan,size,true);
+    if start==0 { return none(); }
+    let extra = if expand { 43 } else { 0 };
+    if clean>=limit || extra>=limit-clean || !reserve(clean+extra+1) { return some(0); }
+    for i in 0..start { write(i,read(i)); }
+    write(start,73);
+    write(start+1,100);
+    if expand {
+        write(start+2,58);
+        write(start+3,32);
+        for i in 0..20 {
+            let byte = oid(i);
+            write(start+4+i*2,_git_oid_hex(byte>>4));
+            write(start+5+i*2,_git_oid_hex(byte&15));
+        }
+        write(start+44,32);
+    }
+    let mut at = start+2+extra;
+    for i in end..size {
+        write(at,read(i));
+        at+=1;
+    }
+    write(at,0);
+    some(at)
+}
+
+// Normalize text attributes before choosing a checkout format. Automatic
+// detection is independent of the requested LF or CRLF output.
+eq struct _GitEnding(bool automatic, bool crlf, bool safe);
+eq enum _GitContent { Default, Binary, Text, Input, Auto }
+
+// The attribute API distinguishes unset, enabled, disabled and literal
+// values. Only literal strings carry custom conversion modes.
+fn _git_content((int,text) attribute) -> _GitContent {
+    let (kind,value) = attribute;
+    if kind==1 { return _GitContent::Text; }
+    if kind==2 { return _GitContent::Binary; }
+    if kind==3 && value=="input" { return _GitContent::Input; }
+    if kind==3 && value=="auto" { return _GitContent::Auto; }
+    _GitContent::Default
+}
+
+// Read core.autocrlf, core.safecrlf and core.eol in client order. When
+// lookup stops early the pinned filter keeps its unclassified action.
+// That action writes CRLF without applying automatic binary detection.
+fn _git_filter_ending(bool windows, bool allow, fn(int) -> option<int> config,
+                      fn(int) -> (int,text) attribute) -> option<_GitEnding> {
+    let some(auto) = config(0) else { return some(_GitEnding(false,true,false)); };
+    let some(safe) = config(9) else { return some(_GitEnding(false,true,false)); };
+    let some(native) = config(1) else { return some(_GitEnding(false,true,safe==1)); };
+    let mut kind = _git_content(attribute(2));
+    if kind==_GitContent::Default { kind=_git_content(attribute(0)); }
+    if kind==_GitContent::Binary { return none(); }
+    let strict = safe==1 && !allow;
+    let automatic = kind==_GitContent::Auto;
+    let (tag,value) = attribute(1);
+    if tag==3 && (value=="lf" || value=="crlf") {
+        return some(_GitEnding(automatic,value=="crlf",strict));
+    }
+    if kind==_GitContent::Default {
+        if auto==0 { return none(); }
+        if auto>2 { return some(_GitEnding(false,true,strict)); }
+        return some(_GitEnding(true,auto==1,strict));
+    }
+    if kind==_GitContent::Input { return some(_GitEnding(false,false,strict)); }
+    let crlf = auto==1 || (auto!=2 && (native==1 || (native==0 && windows)));
+    some(_GitEnding(automatic,crlf,strict))
+}
+
+// Count paired newlines separately. A bare CR, a NUL or more than
+// one control per 128 printable bytes makes an automatic file binary.
+// Ignore only a final DOS end-of-file byte for this classification.
+struct _GitNewlines(int cr, int lf, int pairs, bool binary, int nul, int printable, int controls);
+
+// Begin before the first byte, with no pending carriage return.
+fn _git_newlines(int size, fn(int) -> int read) -> _GitNewlines {
+    let mut cr = 0;
+    let mut lf = 0;
+    let mut pairs = 0;
+    let mut zero = 0;
+    let mut printable = 0;
+    let mut controls = 0;
+    let mut previous = 0;
+    for i in 0..size {
+        let c = read(i);
+        if c==10 {
+            lf+=1;
+            if previous==13 { pairs+=1; }
+        } else if c==13 { cr+=1; }
+        else if c==0 { zero+=1; controls+=1; }
+        else if (c>=32 && c!=127) || (c>=8 && c<=12) || c==27 { printable+=1; }
+        else if c!=26 || i+1<size { controls+=1; }
+        previous=c;
+    }
+    _GitNewlines(cr,lf,pairs,zero!=0 || cr!=pairs || controls>printable/128,zero,printable,controls)
+}
+
+// A zero size requests pass-through. On the clean path, consult the
+// index only after detecting text. Safety checks precede the no-op test
+// since a future checkout can introduce CRs into an LF-only file.
+fn _git_ending_size(_GitEnding mode, bool checkout, int size, int limit,
+                    fn(int) -> int read, fn() -> bool indexed) -> result<int> {
+    if size==0 || (checkout && !mode.crlf) { return ok(0); }
+    let lines = _git_newlines(size,read);
+    if mode.automatic && lines.binary { return ok(0); }
+    let extra = lines.lf-lines.pairs;
+    if checkout {
+        if extra==0 || (mode.automatic && lines.cr!=0) { return ok(0); }
+        if size>limit || extra>limit-size { return err("line expansion exceeds limit"); }
+        return ok(size+extra);
+    }
+    if mode.automatic && indexed() { return ok(0); }
+    if mode.safe {
+        if mode.crlf && extra!=0 { return err("LF would be replaced by CRLF"); }
+        if !mode.crlf && lines.pairs!=0 { return err("CRLF would be replaced by LF"); }
+    }
+    if lines.pairs==0 { return ok(0); }
+    ok(size-lines.pairs)
+}
+
+// Keep lone CRs. During checkout, expand only unpaired line feeds.
+// The caller allocates the exact result length from _git_ending_size.
+fn _git_ending_copy(bool checkout, int size, fn(int) -> int read,
+                    mut fn(int,int) -> unit write) -> unit {
+    let mut at = 0;
+    let mut previous = 0;
+    for i in 0..size {
+        let c = read(i);
+        if checkout && c==10 && previous!=13 { write(at,13); at+=1; }
+        if checkout || c!=13 || i+1==size || read(i+1)!=10 {
+            write(at,c);
+            at+=1;
+        }
+        previous=c;
+    }
+}

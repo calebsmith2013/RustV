@@ -21,12 +21,9 @@ impl Case {
                 }
                 Step::v_Signature(tag, named) => {
                     let signature = types.interface(&tag, Some(pos));
-                    let labels = if named {
-                        types.constructor_fields(&tag).unwrap_or_default().to_vec()
-                    } else {
-                        Vec::new()
-                    };
-                    return Slots(signature.output, RvList::new(signature.inputs), RvList::new(labels));
+                    let labels = named.then(|| types.constructor_fields(&tag)).flatten()
+                        .unwrap_or(&empty.p_labels);
+                    return Slots(signature.output, RvList::new(signature.inputs), labels.clone());
                 }
             };
             Slots(output, empty.p_inputs.clone(), empty.p_labels.clone())

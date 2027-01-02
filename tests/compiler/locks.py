@@ -111,6 +111,30 @@ with tempfile.TemporaryDirectory(prefix="RustV lock ") as tmp:
     extra.unlink()
     run("lock")
     assert lock.read_bytes() == data
+    if os.name != "nt":
+        # Two literals can point to one file. Keep both spellings and pin
+        # each only once, including a repeated embed with a different type.
+        alias = dep / "also.txt"
+        alias.symlink_to(pic.name)
+        saved = lib.read_bytes()
+        lib.write_bytes(saved + b'fn bytes_too() -> bytes { return embed_bytes("colors.txt"); }\n'
+                               b'fn alias_text() -> text { return embed_text("also.txt"); }\n'
+                               b'// embed_text("ignored.txt")\n')
+        run("lock")
+        rows = lock.read_text()
+        for name in ("also.txt", "colors.txt"):
+            assert rows.count(f"  ../blue sky/{name}\n") == 1, rows
+        alias.unlink()
+        alias.symlink_to(lib.name)
+        run("lock", "--check", error="also.txt")
+        alias.unlink()
+        alias.symlink_to("../leaf.rv")
+        run("lock", error="invalid dependency asset")
+        assert lock.read_text() == rows
+        alias.unlink()
+        lib.write_bytes(saved)
+        run("lock")
+        assert lock.read_bytes() == data
     lock.write_text("owner file\n")
     run("lock", error="unrecognized")
     assert lock.read_text() == "owner file\n"

@@ -57,7 +57,8 @@ in sync with their geometry and precision limits.
   loop. Collect failures across the loop so the compiler can vectorize it.
   Never upload a failed input or publish a failed readback. An invalid
   input leaves the old weights usable.
-  Failed weight packing, dispatch or readback invalidates the snapshot.
+  On the one-shot path, failed weight packing, dispatch or readback
+  invalidates the snapshot.
   `tests/programs/compute/tensors.rv` checks all three paths, adjacent ties
   and the overflow midpoint on every provider. On CPU it also compares
   signed zeroes, subnormals and normal values bit for bit with `math.narrow`
@@ -76,17 +77,60 @@ in sync with their geometry and precision limits.
   through the locked RustV-SDL engine profile. Open video on the main
   thread. Use [separate compute passes](https://wiki.libsdl.org/SDL3/SDL_BeginGPUComputePass)
   for dependent dispatches in one command buffer and wait for one fence.
-  An 8×8 group writes a 32×32 matrix tile or an 8×8 filter or pointwise
-  tile. Check ragged edges and the two-dimensional group count when
-  changing `kernels/compute.comp`.
+  An 8×8 group writes a 32×32 matrix tile, an 8×8 filter tile or 64
+  consecutive samples. Use the last option for pointwise passes and
+  filters with fewer than eight columns or eight rows across all planes.
+  Pass the sample count in `kernel_size.w` for linear indexing and zero
+  for tiles. Check vector bias, plane padding and both dispatch axes
+  when changing `kernels/compute.comp`.
 - `opencl.rv` loads the ICD only on request. It checks device type,
   endianness, address width and advertised intermediate formats before
   [loading the OpenCL module](https://registry.khronos.org/OpenCL/specs/unified/refpages/man/html/clCreateProgramWithIL.html).
   An [in-order queue](https://registry.khronos.org/OpenCL/specs/unified/refpages/man/html/clCreateCommandQueue.html)
-  sequences the kernels and a single blocking read. Blocking uploads keep
+  sequences each chain and its final read or wait. Blocking uploads keep
   host slices valid through each write. Keep the two SPIR-V targets
   separate. A barrier-based product failed on partial tiles with PoCL.
   Reopen a session after a driver submission failure.
+
+## Resident storage
+
+Use `upload_f32`, `apply_f32` and `download_f32` when a result crosses
+a call boundary. A `Resident` retains its session and an immutable slot
+through an `Arc<Allocation>`. Keep driver pointers in the session.
+`shape` returns the view's dimensions and `reshape` divides out positive
+extents from the known allocation length to avoid overflow. Trust the
+allocation for transfer lengths. All views keep the same allocation.
+
+- Hold the source through submission. Drop it after releasing the session
+  mutex because the last reference returns the slot under that same lock.
+  Construct the new handle on the worker so cancellation releases a
+  completed result through the normal path. Keep one spare buffer per
+  session and release the older spare when a second slot becomes free.
+- Bind the source on the first pass and an independent destination on the
+  last, even with an even number of passes. Only intermediate results
+  use the two scratch buffers. The CPU writes directly to the claimed
+  destination on the final pass.
+- Store one four-byte status word after the logical samples. Copy it to
+  the shared error buffer before a resident run and back to the output
+  afterward, using [SDL buffer copies](https://wiki.libsdl.org/SDL3/SDL_CopyGPUBufferToBuffer)
+  or the in-order OpenCL queue. Enable the kernel's intermediate checks
+  on every pass. Wait for one fence or [clFinish](https://registry.khronos.org/OpenCL/specs/unified/html/OpenCL_API.html#clFinish).
+  An application that reuses all parameters transfers no host data.
+  A later download checks the word before widening any samples.
+- Arithmetic failure follows each dependent result, including a view.
+  A sibling can read the original safely. Cached weights describe a
+  successful submission and remain valid across a failed arithmetic
+  check on download. Invalid inputs and parameters still fail before
+  dispatch. The one-shot path checks arithmetic before caching weights.
+
+For a one-row tensor with 16,777,216 samples, assigning an 8×8 tile to
+each group left seven rows idle. A two-pass resident update hit an i915
+preemption timeout on Intel UHD 630. A linear pointwise pass needs 262,144
+groups before padding, down from 2,097,152. Balance the grid across both
+axes to leave fewer than a row of padding. Run the optional
+[size checks](../tests/programs/compute/resident_limits.rv) after changing
+the mapping. They cover a full-length row and column, a 128 MiB
+parameter buffer and rejection of one extra parameter.
 
 ## Coverage
 
@@ -117,10 +161,13 @@ or a missing package. Counting raw `execve` lines can include failed
 lookups and rustup forwarding the same invocation to the toolchain.
 `tests/programs/compute/tensors.rv` covers reuse, concurrent submissions,
 overflow recovery and dispatches beyond 65,535 groups. The PoCL trace
-checks the order and size of host transfers and the dispatch count for
-a mixed chain and all four predictions in the trained Loupe example.
+checks host transfers and dispatches for a mixed chain, two branches of
+the signal example and all four Loupe predictions. Its first 128 applies
+in `tests/programs/compute/resident.rv` must use only three tensor buffers
+with a checkpoint held at step 64. Keep that loop first in the fixture.
 `tests/programs/compute/chains.rv` checks 160 reproducible sequences
-against standard `f64` tensor operations, then repeats each submission.
+against standard `f64` tensor operations and repeats each submission. It
+also checks the results using resident values at varying split points.
 The [template classifier](../examples/ai/compute_marks.rv) uses the binary
 templates from `ink.mark` and checks all one-pixel changes in a second,
 larger batch. It implements a two-layer voting rule with exact integer
@@ -146,9 +193,11 @@ transfer 8,945,664 bytes. A single chain transfers 1,081,352 including
 the status word. Compare end-to-end time, including packing. Check the
 chain with `python3 tests/sdk/compute.py vulkan` or use the PoCL trace
 above to inspect each transfer.
-The separate [atlas comparison](../tests/programs/compute/README.md)
-runs the same helpers on the Petal Post and Reef Roll sheets. It checks
-quantized RGBA and packing against the original export. It is outside the
+The separate [Loupe and atlas checks](../tests/programs/compute/README.md)
+split the 12×4 output matrix into two 12×2 heads. They share the first
+two passes through a resident handle and reconstruct the complete
+prediction. The same fixture checks quantized RGBA and packing against
+the original Petal Post and Reef Roll exports. It is outside the
 instrumented coverage run because exact bytes can depend on the driver.
 
 `examples/ai/compute_bench.rv` times complete calls, including copies and
@@ -157,9 +206,11 @@ output channel of the first Loupe layer on batches of 8×8 masks.
 `examples/ai/compute_chain_bench.rv` compares two fused layers submitted
 separately with the same layers submitted together. It measures only
 one Loupe channel through the second filter. Use `compute_loupe.rv`
-for the complete model. Gradients, native CUDA and Metal remain separate
-work. Keep automatic selection on CPU pending consistent device wins on
-representative inputs. NVIDIA hardware still needs testing.
+for the complete model. `examples/ai/compute_resident_bench.rv` compares
+independent calls with and without readbacks and a known eight-pass chain.
+Gradients, native CUDA and Metal remain separate work. Keep automatic
+selection on CPU pending consistent device wins on representative
+inputs. NVIDIA hardware still needs testing.
 
 ## OpenCL GPU checks
 
@@ -229,3 +280,32 @@ eight bytes for error reporting. Both Vulkan devices had lower median
 latency with the chain in all six 256-row dense trials. The CPU was quicker
 on a single dense row and had the lowest median for the Loupe channel at
 every tested batch size. Keep `auto` on CPU.
+
+## Resident Linux measurements
+
+On 2027-01-01 the [blur benchmark](../examples/ai/compute_resident_bench.rv)
+ran eight 3×3 filters on a 512×512 image. Host calls read back every
+image. Resident calls share one upload and one final download. A chain
+submits the same eight passes together. Run the [benchmark commands](../docs/toolchain.md#keep-a-tensor-across-calls)
+six times with 30 warm trials per mode. Each process uses all six mode
+orders equally often. The table gives medians of per-process percentiles
+in milliseconds, including conversion, transfers and waits. Device order
+rotated across processes. Concurrent builds affected the timings.
+
+| Backend | Host p50 / p95 | Resident p50 / p95 | Chain p50 / p95 |
+| --- | ---: | ---: | ---: |
+| Core i9-9880H | 119.02 / 165.59 | 64.09 / 88.62 | 67.31 / 93.73 |
+| Vulkan · Radeon NAVI14 | 88.17 / 138.28 | 27.42 / 47.45 | 10.42 / 23.65 |
+| Vulkan · Intel UHD 630 | 77.55 / 198.21 | 28.64 / 95.28 | 17.86 / 67.17 |
+| OpenCL · Radeon NAVI14 | 101.42 / 171.24 | 34.30 / 54.47 | 12.56 / 29.41 |
+| OpenCL · Intel UHD 630 | 127.77 / 206.36 | 57.26 / 110.62 | 46.05 / 84.91 |
+| PoCL · Core i9-9880H | 241.49 / 749.86 | 307.32 / 652.31 | 306.65 / 641.64 |
+
+On all four GPU configurations, resident calls beat host calls in all
+24 paired comparisons of medians. A single chain was faster in all 24
+when the whole computation was known. The PoCL trace confirmed that
+both paths reduced total transfers from 16,777,216 to 2,097,160 bytes,
+including two four-byte status transfers. At 32×32 the resident path
+beat host calls in only 5 of 24 GPU comparisons. PoCL ran on three CPU
+workers and showed high variance. The Intel OpenCL driver reported
+incomplete support.

@@ -61,6 +61,12 @@ The first export opens offline with editable arguments. Run it to see
 [WebAssembly host](cli.md#export-a-console-program). For a published kit
 that offers the component, `rustv sdk add console` downloads it directly.
 
+The standalone console component supports link-time optimization.
+For a smaller release build, try
+`rustv web --console -O examples/word_count.rv -o words.wasm`.
+Allow extra build time. The same option works for compiled HTML.
+Only programs that use the console component can request `-O`.
+
 The console component includes its own WebAssembly target libraries.
 Programs importing Lantern, `std color`, `std raster` or `std sdl` use
 the [Lantern component](#add-lantern-to-a-release-kit), including in
