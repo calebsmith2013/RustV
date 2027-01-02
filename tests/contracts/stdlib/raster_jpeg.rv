@@ -768,3 +768,30 @@ fn test_jpeg_quality() -> result<unit> {
         ok(())
     })
 }
+
+fn test_mjpeg_packets() -> result<unit> {
+    trials(|n| {
+        let w = 1 + draw(n,0)%19;
+        let h = 1 + draw(n,1)%15;
+        let colors = [for i in 0..(w*h) { (draw(n,i+3) & 0xffffff00) | 255 }];
+        let file = raster.encode_jpeg(image_from_pixels(w,h,colors)?,1+draw(n,2)%100)?;
+        let pixels = image_bytes(raster.decode(file)?);
+        test.equal(image_bytes(raster.decode_as(file,"mjpeg")?),pixels);
+        test.equal(file[173..177],hex"ffc401a2");
+        test.equal(file[593..595],hex"ffda");
+        // Put the DHT marker bytes in a comment as a decoy.
+        let packet = bytes.join([file[..173],hex"fffe0004ffc4",file[593..]],b"");
+        test.equal(image_bytes(raster.decode_as(packet,"MJPEG")?),pixels);
+        test.expect(is_err(raster.decode(packet)),"ordinary JPEG needs DHT");
+        test.expect(is_err(raster.decode_as(packet,"jpeg")),"no implicit default");
+        // Keep just the first DC table. Missing AC or chroma tables in
+        // a packet with explicit definitions must still be diagnosed.
+        let part = bytes.join([file[..175],hex"001f",file[177..206],file[593..]],b"");
+        test.expect(is_err(raster.decode_as(part,"mjpeg")),"partial DHT");
+        let short = packet[..(bytes.len(packet)-2)];
+        test.expect(is_err(raster.decode_as(short,"mjpeg")),"missing end marker");
+        let extended = bytes.join([packet[..155],hex"c1",packet[156..]],b"");
+        test.expect(is_err(raster.decode_as(extended,"mjpeg")),"baseline only");
+        ok(())
+    })
+}

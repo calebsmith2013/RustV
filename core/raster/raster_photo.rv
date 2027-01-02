@@ -100,14 +100,14 @@ fn _photo_message(int code) -> text {
 }
 
 // Allocate sample planes and render the decoded JPEG image.
-fn _read_jpeg(native.View data, bool direct) -> result<image> {
+fn _read_jpeg(native.View data, bool direct, bool mjpeg) -> result<image> {
     let frame = match _j_layout(data) {
         ok(header) { header }
         err(code) { return err(_photo_message(code)); }
     };
     canvas(frame.w, frame.h, |out| {
         storage(_j_space(frame), |pool| {
-            match _j_render(data, frame, out, pool, direct) {
+            match _j_render(data, frame, out, pool, direct, mjpeg) {
                 ok(end) { ok(end) }
                 err(code) { err(_photo_message(code)) }
             }

@@ -59,7 +59,8 @@ fn _read_format(native.View data, text name) -> result<image> {
     if name == "hdr" { return _read_hdr(data); }
     if name == "ico" { return _read_ico(data); }
     if name == "gif" { return _read_gif(data); }
-    if name == "jpg" || name == "jpeg" { return _read_jpeg(data, false); }
+    if name == "jpg" || name == "jpeg" { return _read_jpeg(data, false, false); }
+    if name == "mjpeg" { return _read_jpeg(data, false, true); }
     if name == "tif" || name == "tiff" { return _read_tiff(data); }
     if name == "webp" { return _read_webp(data); }
     if name == "exr" { return _read_exr(data); }

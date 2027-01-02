@@ -1514,6 +1514,13 @@ In `core/raster/raster_resize.rv`, map nearest pixel centers with `((2 * x + 1) 
 
 `core/raster/jpeg/raster_jpeg.rv` handles JPEG. Use [T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf) Annexes B, C, F and G for marker and scan order. The first scan of each component snapshots its quantizer. Progressive decoding transforms blocks in ascending address order to reuse coefficient storage. The writer uses Annex K tables. Run `python3 tools/contracts.py stdlib.raster_jpeg`.
 
+An explicit `raster.decode_as(packet,"mjpeg")` can read baseline AVI frames
+without DHT. Install the encoder's Annex K definitions from
+`raster_jpeg_tables.rv` once at the first scan only if no table appeared.
+Keep automatic detection, TIFF, thumbnail and plain JPEG reads strict.
+Run `python3 tools/contracts.py stdlib.raster_jpeg --stage 2 --cases 256`
+to compare abbreviated packets, complete packets and partial table errors.
+
 `core/raster/tiff/raster_tiff.rv` handles TIFF. The reader checks block arrays before drawing. TIFF shares zlib validation with PNG and LZW expansion with GIF. Pass RGB components directly for JPEG strips marked as RGB. The optional graphics lock still needs `jpeg-decoder` 0.3.2. Run `python3 tools/contracts.py stdlib.raster_tiff`.
 
 `core/raster/webp/raster_webp.rv` handles lossless WebP. Lossless WebP shares canonical prefix tables with DEFLATE. The [bitstream specification](https://www.rfc-editor.org/rfc/rfc9649.html#section-3) uses zero bits for single-symbol trees. The writer subtracts green before left prediction and measures pixel runs twice to bound memory. Run `python3 tools/contracts.py stdlib.raster_webp`.

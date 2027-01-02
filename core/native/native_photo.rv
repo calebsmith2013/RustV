@@ -44,7 +44,7 @@ fn photo_decode(native.View file, native.Buffer pixels, native.Buffer work) -> o
         let ok(f) = _j_layout(file) else { return none(); };
         if native.capacity(pixels) != f.w * f.h * 4 { return none(); }
         if native.capacity(work) < _j_space(f) { return some(_j_space(f)); }
-        let ok(_) = _j_render(file, f, pixels, work, false) else { return none(); };
+        let ok(_) = _j_render(file, f, pixels, work, false, false) else { return none(); };
         return some(0);
     }
     let ok(f) = _wp_layout(file) else { return none(); };
