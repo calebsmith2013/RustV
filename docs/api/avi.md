@@ -54,12 +54,13 @@ Describe a packet by kind (`"video"` or `"audio"`) and payload byte count. Exclu
 Supply the file bytes or a prefix through the `movi` tag and the complete file size. The header must fit in 16 MiB. Parsing checks one RIFF, the main header and the [stream headers](https://learn.microsoft.com/en-us/previous-versions/ms779638(v=vs.85)). The video and optional audio stream can occur in either order. The movie data and index need not be resident.
 
 Use the returned `start` and `end` as an absolute half-open byte range. A frame count of zero means the count was omitted. Read packets in file order and check any declared count after the last packet. The parser rejects delayed streams, multiple RIFF segments, disabled tracks and files that require index-based playback.
+For a fixed-size video stream, each nonempty packet must contain exactly one sample; grouped samples are rejected by `avi.packet`.
 
 ### `avi.packet`
 
 Pass the header, the absolute position of a chunk and at least its first eight bytes. Include four more bytes for a `LIST`. Use `offset` and `size` for the payload and `next` for the following chunk, including the pad after an odd length. Cap the number of packets, individual payloads and decoded images to suit your application.
 
-- For `video`, decode the payload with an image decoder such as [raster](raster.md).
+- For `video`, decode the payload with an image decoder such as [raster](raster.md). Some MJPEG packets omit JPEG Huffman tables; these need an MJPEG-aware decoder or insertion of the missing standard tables before using `raster`.
 - For `repeat`, advance the clock by one frame and display the preceding image again. Reject this packet if there is no earlier frame.
 - For `audio`, read complete PCM sample frames using the header's audio format.
 - For `record`, visit the child packets inside its payload. Check that each child's `next` stays inside the record and limit nesting.

@@ -87,6 +87,20 @@ fn test_avi_write() -> result<unit> {
         pos = part.next;
     }
     test.equal(pos,header.end);
+    // A fixed-size video stream permits one sample or a null repeat,
+    // but not partial or grouped samples.
+    let mut fixed = outer.header;
+    test.equal(fixed[152..156],hex"00000000");
+    fixed[152] = 3;
+    let fixed_header = avi.parse(fixed,bytes.len(file))?;
+    let first_part = avi.packet(fixed_header,fixed_header.start,first[..8])?;
+    test.equal((first_part.kind,first_part.size),("video",3));
+    let repeat = avi.packet(fixed_header,first_part.next,hex"3030646300000000")?;
+    test.equal(repeat.kind,"repeat");
+    test.expect(is_err(avi.packet(fixed_header,first_part.next,hex"3030646301000000")),
+        "partial fixed-size video sample");
+    test.expect(is_err(avi.packet(fixed_header,first_part.next,last[..8])),
+        "grouped fixed-size video samples");
     let silent = avi.envelope(video,none(),[chunks[0]])?;
     let prefix = silent.header;
     let metadata = avi.parse(prefix,bytes.len(prefix)+bytes.len(first)+bytes.len(silent.index))?;

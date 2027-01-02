@@ -10,7 +10,7 @@
 
 ### Added
 
-- Read and write [AVI packets](docs/api/avi.md) with `use std avi;`. Locate MJPEG or PNG frames and PCM audio in file order, or build a single-RIFF movie and its key frame index from encoded packet lengths.
+- Read and write [AVI packets](docs/api/avi.md) with `use std avi;`. Locate MJPEG or PNG frames and PCM audio in file order, including fixed-size video samples, or build a single-RIFF movie and its key frame index from encoded packet lengths.
 - [Compiled console exports](docs/cli.md#export-a-console-program) accept `-O` with the standalone console component. It trades extra link time for a potentially smaller, faster WebAssembly module or HTML export.
 - Supply a [text file](docs/cli.md#read-a-text-file-in-a-compiled-console) to a compiled console WebAssembly module with `stdin: {file: contents}`. It accepts up to 8 MiB of UTF-8. String input and the HTML runner retain their 32 KiB limit.
 - The [portable driver](compiler/portable_runtime.rv) now uses RustV to select a native project's target runtime and encode its linker arguments. Detached targets retain their own standard library, and caller-supplied Cargo linker overrides still take precedence. The self-hosted `targets --export` now opens one directory at a time, so deep pack trees can be copied under a low file descriptor limit.

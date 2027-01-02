@@ -9,7 +9,7 @@ use std math;
 eq struct Video(text codec, int width, int height, int rate, int scale);
 eq struct Pcm(int rate, int channels, int bits, int valid_bits, int channel_mask);
 eq struct Header(Video video, option<Pcm> audio, int frames, int start, int end,
-    private bytes video_id, private bytes audio_id);
+    private bytes video_id, private bytes audio_id, private int video_sample_size);
 eq struct Packet(text kind, int offset, int size, int next);
 eq struct Chunk(text kind, int size);
 eq struct Envelope(bytes header, bytes index);
@@ -106,7 +106,7 @@ fn _track(bytes data, _Part list_part) -> result<_Track> {
 fn _image(_Track track) -> result<Video> {
     let data = track.format;
     if buf.len(data)<40 || _num(data,0,4)? <40 || _num(data,0,4)? >track.format_size ||
-            _num(data,12,2)? !=1 || track.sample_size!=0 {
+            _num(data,12,2)? !=1 {
         return err("invalid AVI bitmap header");
     }
     let id = data[16..20];
@@ -149,6 +149,7 @@ fn _streams(bytes data, _Part hdrl, int start, int end) -> result<Header> {
     let mut audio = none::<Pcm>();
     let mut video_id = b"";
     let mut audio_id = b"";
+    let mut video_sample_size = 0;
     let mut frames = 0;
     let mut streams = 0;
     let mut count = 0;
@@ -168,6 +169,7 @@ fn _streams(bytes data, _Part hdrl, int start, int end) -> result<Header> {
             if track.kind==b"vids" && !is_some(video) {
                 video = some(_image(track)?);
                 video_id = id;
+                video_sample_size = track.sample_size;
                 frames = track.length;
             } else if track.kind==b"auds" && !is_some(audio) {
                 audio = some(_sound(track)?);
@@ -185,7 +187,7 @@ fn _streams(bytes data, _Part hdrl, int start, int end) -> result<Header> {
     let total = _num(main,16,4)?;
     if frames>0 && total>0 && total!=frames { return err("conflicting AVI frame counts"); }
     if frames==0 { frames = total; }
-    ok(Header(v,audio,frames,start,end,video_id,audio_id))
+    ok(Header(v,audio,frames,start,end,video_id,audio_id,video_sample_size))
 }
 
 // Parse a single RIFF and locate its movi payload. Supply either the
@@ -239,6 +241,9 @@ fn packet(Header header, int at, bytes lead) -> result<Packet> {
     }
     if suffix==b"dc" || suffix==b"db" {
         if id!=header.video_id { return err("invalid AVI frame stream"); }
+        if size!=0 && header.video_sample_size!=0 && size!=header.video_sample_size {
+            return err("expected one AVI video sample per packet");
+        }
         // A null chunk advances the video clock without another image.
         let kind = if size==0 { "repeat" } else { "video" };
         return ok(Packet(kind,offset,size,next));
