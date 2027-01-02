@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Bindings are recorded from outer to inner scope. Keep the outer
-// binding visible until the inner one's initializer is complete.
-fn editor_binding_at(int count, fn(int) -> (int,bool) candidate, fn(int) -> bool visible) -> option<int> {
-    let mut i = count;
-    while i>0 {
-        i-=1;
-        let (kind,named) = candidate(i);
-        if kind==13 && named && visible(i) { return some(i); }
-    }
-    none()
-}
-
 // Only a method with no self parameter is reached through its type.
 // Stop at the declaration boundary while a parameter list is missing.
 fn editor_associated(int kind, int index, int limit, fn(int) -> text word, fn(int) -> int width) -> bool {
@@ -37,6 +25,57 @@ fn editor_explicit_alias(int index, int pos, fn(int) -> text word) -> bool {
 ord enum EditorKey {
     Module(text), Item(text,text), Method(text,text,text), Variant(text,text,text),
     Field(text,text,text), Binding(text,int), Api(text)
+}
+
+// The document retains the definitions themselves. Cache positions in
+// source order so a duplicate in an incomplete edit keeps the first match.
+struct EditorDirectory(map<EditorKey,int> keys, map<int,int> tokens,
+                       map<text,list<int>> bindings, map<text,list<(text,int)>> methods);
+
+fn editor_directory(int count, fn(int) -> (EditorKey,int,int,text) entry,
+                    fn(int) -> bool body) -> EditorDirectory {
+    let mut keys=map<EditorKey,int>();
+    let mut tokens=map<int,int>();
+    let mut bindings=map<text,list<int>>();
+    let mut methods=map<text,list<(text,int)>>();
+    for i in 0..count {
+        let (key,token,kind,name)=entry(i);
+        if !map_contains(keys,key) { put(keys,key,i); }
+        if !map_contains(tokens,token) { put(tokens,token,i); }
+        if kind==13 {
+            let mut slots=option_unwrap_or(map_take(bindings,name),list<int>());
+            push(slots,i);
+            put(bindings,name,slots);
+        }
+        if let EditorKey::Method(_,owner,_)=key {
+            if !body(i) { continue; }
+            let mut group=option_unwrap_or(map_take(methods,owner),list<(text,int)>());
+            push(group,(name,i));
+            put(methods,owner,group);
+        }
+    }
+    EditorDirectory(keys,tokens,bindings,methods)
+}
+
+// Bindings are recorded from outer to inner scope. Keep the outer
+// binding visible until the inner one's initializer is complete.
+fn editor_binding_at(EditorDirectory scope, text name, fn(int) -> bool visible) -> option<int> {
+    let slots=map_get(scope.bindings,name)?;
+    let mut i=list_len(slots);
+    while i>0 {
+        i-=1;
+        if visible(slots[i]) { return some(slots[i]); }
+    }
+    none()
+}
+
+// A declaration can be found by its resolved identity or its name token.
+fn editor_declaration_slot(EditorDirectory scope, EditorKey key) -> option<int> {
+    map_get(scope.keys,key)
+}
+
+fn editor_token_slot(EditorDirectory scope, int pos) -> option<int> {
+    map_get(scope.tokens,pos)
 }
 
 // A qualified name cannot fall through to a same-named local. An
@@ -211,31 +250,37 @@ fn editor_resolve(int i, fn(int) -> text word, fn(int) -> bool local, fn(text) -
     some(editor_project_name(direct(i)?,previous==".",exists))
 }
 
-// Project files supply the methods declared by the implemented traits.
-// Return positions in name order, dropping all duplicates and overrides.
-fn editor_inherited(int count, fn(int) -> (text,bool) candidate, fn(text) -> bool overridden) -> list<int> {
-    let mut defaults = map<text,int>();
+// Resolve each implementation in its declaring file. Look up only the
+// chosen trait's bodies. Drop ambiguous names and explicit overrides.
+fn editor_inherited(text namespace, text owner, int count, fn(int) -> (text,int) file,
+                    fn(int,int) -> (text,int) implementation, fn(int,int) -> option<EditorKey> resolve,
+                    fn(int) -> EditorDirectory directory, fn(text) -> bool overridden) -> list<(int,int)> {
+    let mut defaults=map<text,option<(int,int)>>();
     for i in 0..count {
-        let (name,body) = candidate(i);
-        if !body || overridden(name) { continue; }
-        let pos = if map_contains(defaults,name) { count } else { i };
-        put(defaults,name,pos);
+        let (ns,size)=file(i);
+        if ns!=namespace { continue; }
+        for j in 0..size {
+            let (target,token)=implementation(i,j);
+            if target!=owner { continue; }
+            let some(EditorKey::Item(module,contract))=resolve(i,token) else { continue; };
+            for k in 0..count {
+                let (source,_)=file(k);
+                if source!=module { continue; }
+                let table=directory(k);
+                let some(methods)=map_get(table.methods,contract) else { continue; };
+                for (name,row) in methods {
+                    if overridden(name) { continue; }
+                    let pos=if map_contains(defaults,name) { none() } else { some((k,row)) };
+                    put(defaults,name,pos);
+                }
+            }
+        }
     }
-    let mut result = list<int>();
-    for name in map_keys(defaults) {
-        let pos = option_unwrap_or(map_get(defaults,name),count);
-        if pos<count { push(result,pos); }
+    let mut result=list<(int,int)>();
+    for name,pos in defaults {
+        if let some(pair)=pos { push(result,pair); }
     }
     result
-}
-
-// Definitions are kept in source order. The host retains the exact
-// document and definition, including any data borrowed by the caller.
-fn editor_declaration_slot(int count, fn(int) -> bool matches) -> option<int> {
-    for i in 0..count {
-        if matches(i) { return some(i); }
-    }
-    none()
 }
 
 // Named arguments bind only inside the callee's own signature. Ignore a
