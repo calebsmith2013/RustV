@@ -492,8 +492,28 @@ compiles the seed and runs scoped-open tests on macOS ARM and a junction test
 on Windows. Windows in-place
 reparse conversion under concurrent writes is not proven race-free on older
 hosts by the public NtCreateFile contract; verify that case on a real host
-before claiming full containment. Source `embed_*` still reopens a validated
-asset pathname. `bootstrap/lockfile.rs` validates dependency asset containment
+before claiming full containment. `bootstrap/assets.rs` retains a source scope
+when reading each selected source and opens adjacent `embed_text`/`embed_bytes`
+assets through that directory handle. `bootstrap/workspace.rs` records source
+identities during project discovery so project builds read source and assets
+from the same Unit root. Explicit source files pin their resolved parent when
+the source text is read. An in-package source directory alias keeps its
+discovery-time resolved identity; embedded asset path links are rejected.
+The deterministic asset test replaces source and
+asset ancestors after capture; run `python3 tests/compiler/assets.py build/rustv0`
+and `python3 tests/compiler/assets.py build/rustv1` for both drivers. Asset
+paths containing links now fail; see `docs/lantern-assets.md` for migration.
+SDK kit notices are still enumerated and reopened by pathname, and
+automatically discovered SDK libraries are passed by pathname to
+`tools/application_dependencies.rv`; a concurrently mutable SDK tree can
+still redirect an ancestor. Caller-selected absolute `--notice`, `--library`
+and `--executable` files have final-component handle protection without a
+confined root. Rust `.rs` imports still reopen the canonical source pathname
+inside `rustv-import`; the retained scope protects any RustV `embed_*` asset
+lookup, but not that importer's source read. `bootstrap/testing.rs` and
+`bootstrap/preview_tests.rs` also read test and preview inputs by pathname;
+their selection and content reads are separate follow-ups.
+`bootstrap/lockfile.rs` validates dependency asset containment
 before handing names to stage-one/two `file_digest` or stage-zero
 `rustv-import --hash-files`; both reopen names, so a changed alias may hash
 outside bytes into a lockfile. Those separate reads are outside this bundle

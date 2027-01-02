@@ -134,6 +134,7 @@ impl Project {
             report,
             &self.packages,
             target,
+            Some(self),
         )
     }
 }

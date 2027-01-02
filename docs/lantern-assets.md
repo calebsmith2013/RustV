@@ -199,6 +199,6 @@ The playground holds attachments in the current tab’s memory. Download your pr
 
 ## File limits and paths
 
-Use `/` between folders and keep files below the source directory. Avoid absolute paths, empty components, `.`, `..` and escapes. A desktop build follows symbolic links only to files inside that directory. The compiler supports 512 assets and 32 MiB of embedded data per program. The browser editor accepts 32 attached files, at most 128 KiB each and 1 MiB together. Choose short portable names. `main.rv` is reserved for the program.
+Use `/` between folders and keep files below the source directory. Avoid absolute paths, empty components, `.`, `..` and escapes. Desktop builds require ordinary asset files and directories; symbolic links and Windows reparse points in an embedded asset path are rejected. Replace a linked asset with a regular file under the source directory before building. The compiler supports 512 assets and 32 MiB of embedded data per program. The browser editor accepts 32 attached files, at most 128 KiB each and 1 MiB together. Choose short portable names. `main.rv` is reserved for the program.
 
 On desktop, use [the standard filesystem API](standard.md) for data that must stay editable after compilation. A browser game has access only to data provided to it. It cannot open arbitrary files on the player’s computer.

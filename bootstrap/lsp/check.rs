@@ -44,6 +44,7 @@ pub(super) fn snapshot(types: bool) -> Result<()> {
             Some(&snapshot.files),
             true,
             &snapshot.ownership,
+            None,
         )?;
         print!("{report}");
         return Ok(());
@@ -236,6 +237,7 @@ pub(super) fn stream(target: Option<Target>) -> Result<()> {
                 Some(&snapshot.files),
                 Some(&report),
                 &snapshot.ownership,
+                None,
             )
             .err()
             .unwrap_or_default();

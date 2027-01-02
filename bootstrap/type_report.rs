@@ -17,10 +17,9 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     {
         return Err(USAGE.into());
     }
-    let packages = workspace::expand(&mut args, None)?
-        .map(|p| p.packages)
-        .unwrap_or_default();
-    print!("{}", inspect(&args, None, json, &packages)?);
+    let project = workspace::expand(&mut args, None)?;
+    let packages = project.as_ref().map(|p| p.packages.clone()).unwrap_or_default();
+    print!("{}", inspect(&args, None, json, &packages, project.as_ref())?);
     Ok(())
 }
 
@@ -29,9 +28,10 @@ pub(super) fn inspect(
     buffers: Option<&frontend::Buffers>,
     json: bool,
     ownership: &super::package_scope::Packages,
+    project: Option<&workspace::Project>,
 ) -> Result<String> {
-    let sources = frontend::load(args, buffers)?;
     let mut libraries = frontend::options(true);
+    let sources = frontend::load(args, buffers, &mut libraries.assets, project)?;
     libraries.ownership = ownership.clone();
     libraries.local_types = Some(Default::default());
     compile_sources(&sources, &mut libraries)?;

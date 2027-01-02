@@ -1599,7 +1599,7 @@ An omitted percentage precision means zero decimal places. Ties use the same rou
 
 ## Embed a file
 
-The compiler reads `embed_bytes("art/icon.png")` into an immutable `bytes` value and `embed_text("levels/map.txt")` into UTF-8 `text`. Use a quoted literal path relative to the source containing the call. You can pass either value directly to a function or bind it to a name. Reading the file happens at build time. No module import is needed.
+The compiler reads `embed_bytes("art/icon.png")` into an immutable `bytes` value and `embed_text("levels/map.txt")` into UTF-8 `text`. Use a quoted literal path relative to the source containing the call. Desktop builds require regular files and directories in the asset path; symbolic links and Windows reparse points are rejected. You can pass either value directly to a function or bind it to a name. Reading the file happens at build time. No module import is needed.
 
 ```rustv playground id=greeting assets=ferry
 fn main() {

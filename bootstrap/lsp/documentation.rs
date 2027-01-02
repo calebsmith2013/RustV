@@ -350,7 +350,7 @@ fn load(paths: &[OsString]) -> Result<(PathBuf, String, Project, Option<workspac
         (
             root,
             p.name.clone(),
-            Project::from_files(p.files.clone(), p.owned, p.packages.clone())?,
+            Project::from_files(p.files.clone(), p.owned, p.packages.clone(), Some(p))?,
         )
     } else {
         let project = Project::load(paths, false)?;

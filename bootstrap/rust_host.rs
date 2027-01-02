@@ -2,7 +2,7 @@
 //! Compile a trusted Rust crate root with an optional synchronous RustV
 //! module. Reuse the portable driver's validation, target jobs and linker.
 use super::{
-    compile_sources, driver_path, link, incremental::ModuleFile, read_source, synchronous,
+    compile_sources, driver_path, link, incremental::ModuleFile, read_scoped_source, synchronous,
     targets, Libraries, LinkPlan, Result,
 };
 use crate::sdk_digest::Sha256;
@@ -304,20 +304,20 @@ pub(super) fn build(options: &targets::Options, host: &Path, mut args: &[OsStrin
     }
     let output = Path::new(&args[args.len() - 1]);
     let inputs = &args[..args.len() - 2];
-    let mut sources = Vec::with_capacity(inputs.len() + 1);
-    for file in inputs.iter().map(Path::new) {
-        if file.extension().is_none_or(|s| s != "rv") {
-            return Err(format!("expected a synchronous .rv module\n{USAGE}"));
-        }
-        sources.push((file, read_source(file, false)?));
-    }
-    sources.sort_by(|(a, _), (b, _)| a.file_name().cmp(&b.file_name()).then(a.cmp(b)));
     let mut libraries = Libraries {
         sdk_only: true,
         synchronous: true,
         host_declarations: true,
         ..Default::default()
     };
+    let mut sources = Vec::with_capacity(inputs.len() + 1);
+    for file in inputs.iter().map(Path::new) {
+        if file.extension().is_none_or(|s| s != "rv") {
+            return Err(format!("expected a synchronous .rv module\n{USAGE}"));
+        }
+        sources.push((file, read_scoped_source(file, false, &mut libraries.assets, None)?));
+    }
+    sources.sort_by(|(a, _), (b, _)| a.file_name().cmp(&b.file_name()).then(a.cmp(b)));
     let module = if sources.is_empty() {
         String::new()
     } else {

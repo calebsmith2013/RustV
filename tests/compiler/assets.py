@@ -1,5 +1,6 @@
 """Build and move programs containing binary assets and UTF-8 text."""
 import os
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -26,6 +27,12 @@ with tempfile.TemporaryDirectory(prefix="rustv files ") as tmp:
             assert error in proc.stderr.decode(), (error, proc)
         assert not list(scratch.glob(".rustv-*")) and not list(root.glob(".rustv-*"))
         return proc.stdout
+
+    virtual = root / "absent parent" / "virtual.rv"
+    snapshot = json.dumps([[str(virtual), "fn note() {} // embed_text is only a comment\n"]])
+    checked = subprocess.run([driver, "lsp", "--check-snapshot"], input=snapshot, text=True,
+                             cwd=root, capture_output=True, timeout=12, env=env)
+    assert checked.returncode == 0, checked
 
     project = root / "My instruments"
     folder = project / "notes"
@@ -73,6 +80,8 @@ fn note() -> text {
     bad = project / "bad.rv"
     escaped = project / "other"
     escaped.symlink_to(root)
+    linked = project / "linked-title.txt"
+    linked.symlink_to(title)
     (root / "outside").write_bytes(b"private test data")
     if hasattr(os, "mkfifo"):
         os.mkfifo(project / "pipe")
@@ -88,7 +97,8 @@ fn note() -> text {
         ('embed_text("C:/outside")', "relative asset path"),
         ('embed_text("/outside")', "relative asset path"),
         ('embed_bytes("../outside")', "relative asset path"),
-        ('embed_text("other/outside")', "inside the source directory"),
+        ('embed_text("other/outside")', "regular files and directories"),
+        ('embed_text("linked-title.txt")', "regular files and directories"),
         ('embed_text("invalid.txt")', "UTF-8"),
         ('embed_text("notes")', "regular file"),
         ('embed_text("missing")', "cannot embed"),
