@@ -29,37 +29,50 @@ fn receiver_slots(int count, int source, TypeShape receiver,
 }
 // Associated types in a declaration are bindings. At a call, resolve
 // each projection against the actual receiver and check the result.
-struct AppliedTrait(int slot, text name, list<text> members, int arguments);
 eq enum TraitStep {
-    MemberShape(int,int), BindMember(int,text,int), Project(int,text),
-    ArgumentShape(int,int), BindArguments(int,text,list<int>),
-    Argument(int,text,int), Expect(int,int)
+    Instantiate(TypeShape), BindMember(int,text,int), Project(int,text),
+    BindArguments(int,text,list<int>), Argument(int,text,int), Expect(int,int)
 }
 
 // Complete member projections before expanding the argument types.
 // Resolve every expected argument before consuming the caller's slots.
 // This order determines which requirement produces the first error.
-fn apply_trait_slots(list<int> slots, list<AppliedTrait> uses, bool call,
+fn apply_trait_slots(list<int> slots, list<SourceConstraint> uses, bool call,
                      mut fn(TraitStep) -> int graph) {
-    for i in 0..list_len(uses) {
-        let bound = uses[i];
+    for bound in uses {
         if bound.slot>=list_len(slots) { continue; }
         let receiver = slots[bound.slot];
-        for j in 0..list_len(bound.members) {
-            let name = bound.members[j];
-            let expected = graph(TraitStep::MemberShape(i,j));
+        for member in bound.types.bindings {
+            let expected = graph(TraitStep::Instantiate(member.shape));
             if call {
-                let actual = graph(TraitStep::Project(receiver,name));
+                let actual = graph(TraitStep::Project(receiver,member.label));
                 graph(TraitStep::Expect(expected,actual));
-            } else { graph(TraitStep::BindMember(receiver,name,expected)); }
+            } else { graph(TraitStep::BindMember(receiver,member.label,expected)); }
         }
         let mut arguments = list<int>();
-        for j in 0..bound.arguments { push(arguments,graph(TraitStep::ArgumentShape(i,j))); }
+        for shape in bound.types.arguments { push(arguments,graph(TraitStep::Instantiate(shape))); }
         if call {
-            for j in 0..bound.arguments {
+            for j in 0..list_len(arguments) {
                 let provided = graph(TraitStep::Argument(receiver,bound.name,j));
                 graph(TraitStep::Expect(arguments[j],provided));
             }
         } else { graph(TraitStep::BindArguments(receiver,bound.name,arguments)); }
     }
+}
+
+eq enum TraitProjection { Known(int), Instantiate(TypeShape,list<int>) }
+
+// An explicit argument list takes precedence even when it is empty.
+// Only consult the receiver's implementation for a concrete projection.
+fn trait_projection(int source, int index, option<list<int>> bound,
+                    fn() -> option<TraitInstance> implementation,
+                    mut fn(int) -> option<list<int>> inspect) -> TraitProjection {
+    if let some(arguments)=bound {
+        if index<list_len(arguments) { return TraitProjection::Known(arguments[index]); }
+        return TraitProjection::Known(0);
+    }
+    let some(instance)=implementation() else { return TraitProjection::Known(0); };
+    if index>=list_len(instance.arguments) { return TraitProjection::Known(0); }
+    let slots=receiver_slots(instance.parameters,source,instance.target,inspect);
+    TraitProjection::Instantiate(instance.arguments[index],slots)
 }

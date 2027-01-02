@@ -31,27 +31,69 @@ fn test_receiver_slots() -> result<unit> {
 fn test_apply_trait_slots() -> result<unit> {
     trials(|n| {
         let name = "Source"+int_text(n);
-        let uses = [AppliedTrait(2,"ignored",["bad"],3),AppliedTrait(1,name,["Item","Key"],2),
-                    AppliedTrait(0,"Empty",[],0)];
+        let item=TypeShape::Parameter(0);
+        let key=TypeShape::Scalar("text");
+        let left=TypeShape::Named("Box",[item]);
+        let right=TypeShape::Scalar("int");
+        let args=ShapeArguments([left,right],[ShapeBinding("Item",item),ShapeBinding("Key",key)]);
+        let uses = [SourceConstraint(2,"ignored",args),SourceConstraint(1,name,args),
+                    SourceConstraint(0,"Empty",ShapeArguments([],[]))];
         let mut declared = list<TraitStep>();
         apply_trait_slots([42,n],uses,false,|step| {
             push(declared,step);
             list_len(declared)
         });
-        test.equal(declared,[TraitStep::MemberShape(1,0),TraitStep::BindMember(n,"Item",1),
-            TraitStep::MemberShape(1,1),TraitStep::BindMember(n,"Key",3),
-            TraitStep::ArgumentShape(1,0),TraitStep::ArgumentShape(1,1),
+        test.equal(declared,[TraitStep::Instantiate(item),TraitStep::BindMember(n,"Item",1),
+            TraitStep::Instantiate(key),TraitStep::BindMember(n,"Key",3),
+            TraitStep::Instantiate(left),TraitStep::Instantiate(right),
             TraitStep::BindArguments(n,name,[5,6]),TraitStep::BindArguments(42,"Empty",[])]);
         let mut applied = list<TraitStep>();
         apply_trait_slots([42,n],uses,true,|step| {
             push(applied,step);
             list_len(applied)
         });
-        test.equal(applied,[TraitStep::MemberShape(1,0),TraitStep::Project(n,"Item"),TraitStep::Expect(1,2),
-            TraitStep::MemberShape(1,1),TraitStep::Project(n,"Key"),TraitStep::Expect(4,5),
-            TraitStep::ArgumentShape(1,0),TraitStep::ArgumentShape(1,1),
+        test.equal(applied,[TraitStep::Instantiate(item),TraitStep::Project(n,"Item"),TraitStep::Expect(1,2),
+            TraitStep::Instantiate(key),TraitStep::Project(n,"Key"),TraitStep::Expect(4,5),
+            TraitStep::Instantiate(left),TraitStep::Instantiate(right),
             TraitStep::Argument(n,name,0),TraitStep::Expect(7,9),
             TraitStep::Argument(n,name,1),TraitStep::Expect(8,11)]);
+        ok(())
+    })
+}
+
+fn test_trait_instances() -> result<unit> {
+    trials(|n| {
+        let contract="Get"+int_text(n);
+        let parameter=TypeShape::Parameter(0);
+        let nested=TypeShape::Composite("list",[parameter]);
+        let value=TypeShape::Scalar("json.Value");
+        let parameters=["T"];
+        let plain=ShapeScope(parameters,[],false);
+        let words=["<","T",":",contract,"<","j",".","Value",",","Item","=","T",">",
+                   "+","Other","<","list","<","T",">",">",">"];
+        let imports=ShapeScope(parameters,[ShapeImport(5,"json",ShapeExport::Hidden)],false);
+        let first=SourceConstraint(n,contract,ShapeArguments([value],[ShapeBinding("Item",parameter)]));
+        test.equal(trait_shapes_at(words,4,imports),first.types);
+        test.equal(trait_shapes_at(words,99,imports),ShapeArguments([],[]));
+        let second=SourceConstraint(n,"Other",ShapeArguments([nested],[]));
+        test.equal(trait_constraints(words,imports,[(0,3),(0,14),(0,99)],n),[first,second]);
+        test.equal(trait_constraints(words,imports,[],n),list<SourceConstraint>());
+        let target=["Container","<","list","<","T",">",">"];
+        let receiver=TypeShape::Named("Container",[nested]);
+        let instance=TraitInstance(receiver,1,[nested]);
+        test.equal(trait_instance(target,plain,words[14..21],plain),some(("Container","Other",instance)));
+        test.equal(trait_instance([],plain,["Trait"],plain),none());
+        test.equal(trait_instance(["Box"],plain,[],plain),none());
+        test.equal(trait_instance(["Box"],plain,["Trait"],plain),
+                   some(("Box","Trait",TraitInstance(TypeShape::Named("Box",[]),1,[]))));
+        let root=n%500+7;
+        let existing=|| some(instance);
+        let children=|id: int| some([id+1]);
+        test.equal(trait_projection(root,0,none(),existing,children),TraitProjection::Instantiate(nested,[root+2]));
+        test.equal(trait_projection(root,1,none(),existing,children),TraitProjection::Known(0));
+        test.equal(trait_projection(root,0,none(),|| none(),children),TraitProjection::Known(0));
+        test.equal(trait_projection(root,0,some([]),existing,children),TraitProjection::Known(0));
+        test.equal(trait_projection(root,1,some([1,root]),existing,children),TraitProjection::Known(root));
         ok(())
     })
 }

@@ -49,17 +49,9 @@ impl Shape {
     }
 }
 
-pub(super) fn arguments(
-    words: &[String],
-    names: &[&str],
-    imports: &Imports,
-) -> (Vec<Shape>, Vec<(String, Shape)>) {
+pub(super) fn source(words: &[String], names: &[&str], imports: &Imports) -> (RvList<String>, rv_ShapeScope) {
     let input = Scope::new(words, names, Some(imports));
-    let parts = rv_trait_shapes(input.words, input.scope);
-    let bindings = parts.p_bindings.into_vec().into_iter()
-        .map(|part| (part.p_label, part.p_shape))
-        .collect();
-    (parts.p_arguments.into_vec(), bindings)
+    (input.words, input.scope)
 }
 
 pub(super) fn constrained_shapes(

@@ -267,7 +267,6 @@ fn catalog_types(text row, option<int> operation, fn(int,int) -> list<text> toke
 // The receiver can refer to explicit parameters, including those of its
 // enclosing implementation. Only types read after it can refer to Self.
 eq enum SourceForm { Record, Method, Function }
-eq struct SourceConstraint(int slot, text name, ShapeArguments types);
 eq struct SourceSignature(SourceForm kind, list<text> visible, option<TypeShape> receiver,
                           list<SourceConstraint> constraints, list<TypeShape> params, TypeShape output);
 

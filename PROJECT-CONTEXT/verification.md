@@ -4271,6 +4271,9 @@ Run `python3 tools/contracts.py compiler.catalog --stage 2 --cases 64 --report b
 Use `compiler.shapes` for the order of local and enclosing parameters, receiver visibility and applied trait arguments in source signatures. Also run `python3 tests/stages/generic_traits.py` and `python3 tests/stages/receiver_types.py`.
 Run `python3 tools/contracts.py compiler.shapes compiler.generics --stage 2 --cases 64 --report build/contracts/sourcesignatures40.json` and check both `unobserved` and `example_outcomes` per function.
 
+Check `compiler.trait_binding` for offset parameter slots, nested receiver arguments, associated bindings and source-order projections. Follow with `python3 tests/stages/associated_types.py` and `python3 tests/stages/generic_traits.py`.
+Run `python3 tools/contracts.py compiler.trait_binding compiler.shapes compiler.shape_inputs --stage 2 --cases 64 --report build/contracts/traitinstances41.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block

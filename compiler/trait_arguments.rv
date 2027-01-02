@@ -5,10 +5,16 @@ eq struct ShapeBinding(text label, TypeShape shape);
 eq struct ShapeArguments(list<TypeShape> arguments, list<ShapeBinding> bindings);
 
 fn trait_shapes(list<text> words, ShapeScope scope) -> ShapeArguments {
+    trait_shapes_at(words,0,scope)
+}
+
+// A bound in a shared header must keep the original token indices so
+// qualified type names still resolve against the correct import.
+fn trait_shapes_at(list<text> words, int open, ShapeScope scope) -> ShapeArguments {
     let mut args = list<TypeShape>();
     let mut fields = list<ShapeBinding>();
-    if type_token(words, 0) != "<" { return ShapeArguments(args, fields); }
-    let mut pos = 1;
+    if type_token(words, open) != "<" { return ShapeArguments(args, fields); }
+    let mut pos = open + 1;
     while pos < list_len(words) && words[pos] != ">" {
         let label = pos;
         let named = type_token(words, pos + 1) == "=";
@@ -25,4 +31,31 @@ fn trait_shapes(list<text> words, ShapeScope scope) -> ShapeArguments {
         pos += 1;
     }
     return ShapeArguments(args, fields);
+}
+
+eq struct SourceConstraint(int slot, text name, ShapeArguments types);
+
+// Slots for an enclosing declaration follow the explicit type arguments.
+// Each location points at a trait name, before its optional argument list.
+fn trait_constraints(list<text> words, ShapeScope scope, list<(int,int)> locations,
+                     int offset) -> list<SourceConstraint> {
+    let mut constraints=list<SourceConstraint>();
+    for (slot,at) in locations {
+        if at>=list_len(words) { continue; }
+        let types=trait_shapes_at(words,at+1,scope);
+        push(constraints,SourceConstraint(slot+offset,words[at],types));
+    }
+    constraints
+}
+
+eq struct TraitInstance(TypeShape target, int parameters, list<TypeShape> arguments);
+
+// The target and trait use the same parameters. Only positional types
+// belong to the trait, since the body supplies the associated definitions.
+fn trait_instance(list<text> target, ShapeScope owner, list<text> contract,
+                  ShapeScope scope) -> option<(text,text,TraitInstance)> {
+    if list_len(contract)==0 || list_len(target)==0 { return none(); }
+    let receiver=declaration_shape(target,owner);
+    let args=trait_shapes_at(contract,1,scope);
+    some((target[0],contract[0],TraitInstance(receiver,list_len(owner.parameters),args.arguments)))
 }

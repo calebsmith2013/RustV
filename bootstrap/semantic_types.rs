@@ -793,14 +793,7 @@ impl Types {
         let member = signature.p_receiver.map(|receiver| Box::new(Member {
             parameters: scope.p_enclosing as usize, receiver,
         }));
-        let applications = signature.p_constraints.into_vec().into_iter().map(|bound| {
-            trait_types::Application {
-                slot: bound.p_slot as usize, name: bound.p_name,
-                args: bound.p_types.p_arguments.into_vec(),
-                associated: bound.p_types.p_bindings.into_vec().into_iter()
-                    .map(|field| (field.p_label, field.p_shape)).collect(),
-            }
-        }).collect();
+        let applications = signature.p_constraints.into_vec();
         self.model.functions.insert(target.into(), Declared {
             definition: Definition { file: definition.0, offset: definition.1, kind },
             header: std::rc::Rc::new(Header {
@@ -1352,8 +1345,12 @@ impl Types {
                 let mut ordered: Vec<_> = traits.iter().collect();
                 ordered.sort_unstable_by_key(|(name, _)| *name);
                 for (name, instance) in ordered {
-                    let variables = (0..instance.parameters).map(|_| self.graph.fresh()).collect::<Vec<_>>();
-                    let target = instance.target.instance(&mut self.graph, &self.model, &variables);
+                    #[cfg(rv_scanner)]
+                    let (parameters, receiver) = (instance.signature.p_parameters, &instance.signature.p_target);
+                    #[cfg(not(rv_scanner))]
+                    let (parameters, receiver) = (instance.parameters, &instance.target);
+                    let variables = (0..parameters).map(|_| self.graph.fresh()).collect::<Vec<_>>();
+                    let target = receiver.instance(&mut self.graph, &self.model, &variables);
                     self.graph.instances.entry(owner.clone()).or_default().insert(name.clone(),
                         super::obligations::Pattern { target, variables });
                 }
@@ -1513,7 +1510,7 @@ impl Types {
         let slots = [shared.as_slice(), parameters.as_slice()].concat();
         let this = member.receiver.instance(&mut graph, &self.model, &slots);
         let arguments = self.model.implementations.get(owner).and_then(|set| set.get(contract))
-            .into_iter().flat_map(|instance| &instance.args)
+            .into_iter().flat_map(|instance| instance.signature.p_arguments.as_slice())
             .map(|arg| arg.instance(&mut graph, &self.model, &parameters)).collect();
         rv_contract_problem(plan, RvList::new(labels.to_vec()), RvList::new(shared),
             RvList::new(parameters), RvList::new(arguments), this,
