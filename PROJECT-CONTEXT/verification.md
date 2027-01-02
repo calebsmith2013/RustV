@@ -4415,6 +4415,15 @@ The standalone Git zlib kernel checks short and preset dictionary headers
 without linking gzip. Include RGB residuals over 16 KiB in generated trials
 as well as the fixed compression examples.
 
+Use `rustv_git/contract-probes` for the bundled SDK's native Git
+adapters as well as its regex implementation. Only the standalone Git
+build recipe, system startup and stream fixtures have separate probes.
+`tests/contracts/git_calls.rv` contains the calls shared by the isolated
+checkout in `stdlib.git_exports` and `tests/library/git_http.py`. The
+fixture is lowered separately and links the SDK's own Git library.
+Run `python3 tools/contracts.py stdlib.git_exports --sdk-coverage --stage 2`
+and inspect `library.untouched` in the report.
+
 In `test_git_local_fast_forward` copy the fixture for each input. Fetch
 changes the remote-tracking reference, so sharing a checkout would lose
 the first observation of a missing upstream. In `test_git_unborn_branch`

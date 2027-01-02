@@ -6,6 +6,14 @@ use rustv_std::prelude::*;
 mod host {
     use std::path::PathBuf;
 
+    // The raw client lives entirely in a separate test library.
+    pub async fn rv_verify_calls(PathBuf path, std::sync::Arc<[u8]> data) -> result<(), text> {
+        await_rust(rustv_std::worker(move || {
+            rustv_git_calls::check_case(&path,&data);
+            ok(())
+        }))
+    }
+
     // Keep the same check as Gitbox, including a second check of the exported tip.
     pub async fn rv_verify_export(PathBuf path, text chosen, text alternate,
                                   option<text> expected) -> result<(), text> {
