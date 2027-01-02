@@ -4253,6 +4253,9 @@ Run `python3 tools/contracts.py compiler.watch_plan compiler.bundle_plans compil
 `edit_reuse` in `compiler/dependencies.rv` assigns an ID to each name once per snapshot. Keep separate header positions for methods with the same spelling. Preserve the prior file's names for removed declarations, and decline reuse on stale indexes. Run `python3 tests/stages/incremental.py` too.
 Run `python3 tools/contracts.py compiler.graphs --stage 2 --cases 64 --report build/contracts/editgraph37.json` and check both `unobserved` and `example_outcomes` per function.
 
+For `lantern_link` inject a failure after each emitted option, then check that the prefix is exact. Distinguish a missing package profile from an unavailable archive. Exercise embedded imports, exported module selection and private iteration from a second namespace.
+Run `python3 tools/contracts.py compiler.dispatch compiler.method_index compiler.module_binding compiler.module_output compiler.import_policy compiler.catalog --stage 2 --cases 64 --report build/contracts/targetproof37.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block
