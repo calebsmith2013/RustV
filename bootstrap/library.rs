@@ -18,6 +18,7 @@ use super::{launch::option, watch::take};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 #[cfg(not(rv_prebuilt))]
 use std::process::Command;
@@ -130,7 +131,8 @@ fn resources(unit: &Unit, files: &[PathBuf]) -> Result<BTreeSet<PathBuf>> {
         .cloned()
         .collect::<BTreeSet<_>>();
     for name in files {
-        let text = fs::read_to_string(unit.resource(name)?).map_err(error)?;
+        let mut text = String::new();
+        unit.open_resource(name)?.read_to_string(&mut text).map_err(error)?;
         if text.contains("embed_") {
             let words = tokens(&text, &mut vec![])?;
             for asset in assets::embedded_paths(words) {
@@ -154,6 +156,11 @@ fn names<'a>(values: impl IntoIterator<Item = &'a PathBuf>) -> Result<String> {
         .map(|p| portable(p).map(|s| quote(&s)))
         .collect::<Result<Vec<_>>>()?;
     Ok(format!("[{}]", items.join(", ")))
+}
+
+fn copy_resource(unit: &Unit, relative: &Path, output: &mut impl Write, limit: u64) -> Result<u64> {
+    let mut input = unit.open_resource(relative)?.take(limit + 1);
+    std::io::copy(&mut input, output).map_err(error)
 }
 
 fn stage(project: &Project, payload: &Path) -> Result<Vec<String>> {
@@ -231,7 +238,6 @@ fn stage(project: &Project, payload: &Path) -> Result<Vec<String>> {
             .chain(&licenses)
             .collect::<BTreeSet<_>>();
         for relative in selected {
-            let path = unit.resource(relative)?;
             let dest = dir.join(relative);
             entries.push(format!("{}/{}", labels[id], portable(relative)?));
             if relative == Path::new(lockfile::NAME) || dest.exists() {
@@ -239,9 +245,7 @@ fn stage(project: &Project, payload: &Path) -> Result<Vec<String>> {
             }
             fs::create_dir_all(dest.parent().unwrap()).map_err(error)?;
             let mut out = fs::File::create_new(&dest).map_err(error)?;
-            use std::io::Read;
-            let mut input = fs::File::open(&path).map_err(error)?.take(remaining + 1);
-            let size = std::io::copy(&mut input, &mut out).map_err(error)?;
+            let size = copy_resource(unit, relative, &mut out, remaining)?;
             remaining = remaining
                 .checked_sub(size)
                 .ok_or("library contents exceed 128 MiB")?;
@@ -623,4 +627,38 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         return install(project, Path::new(file), pin.as_deref(), key, replace);
     }
     Err(USAGE.into())
+}
+
+#[cfg(all(test, unix))]
+mod scoped_tests {
+    use super::{copy_resource, error};
+    use crate::workspace::Unit;
+    use std::{fs, path::Path};
+
+    #[test]
+    fn library_payload_cannot_copy_from_swapped_ancestor() -> Result<(), String> {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("rustv-library-scope-{}", std::process::id()));
+        fs::create_dir(&base).map_err(error)?;
+        let result = (|| {
+            let package = base.join("package");
+            let outside = base.join("outside");
+            fs::create_dir_all(package.join("assets")).map_err(error)?;
+            fs::create_dir(&outside).map_err(error)?;
+            fs::write(package.join("assets/data"), b"public").map_err(error)?;
+            fs::write(outside.join("data"), b"secret").map_err(error)?;
+            let unit = Unit::for_resource_test(&package)?;
+            let mut bytes = Vec::new();
+            copy_resource(&unit, Path::new("assets/data"), &mut bytes, 128 << 20)?;
+            assert_eq!(bytes, b"public");
+            fs::rename(package.join("assets"), package.join("saved")).map_err(error)?;
+            symlink(&outside, package.join("assets")).map_err(error)?;
+            bytes.clear();
+            assert!(copy_resource(&unit, Path::new("assets/data"), &mut bytes, 128 << 20).is_err());
+            assert!(bytes.is_empty());
+            Ok(())
+        })();
+        fs::remove_dir_all(&base).map_err(error)?;
+        result
+    }
 }

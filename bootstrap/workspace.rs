@@ -31,11 +31,25 @@ pub(crate) struct Resources {
 pub(crate) struct Unit {
     pub name: String,
     pub root: PathBuf,
+    root_handle: fs::File,
     pub files: Vec<PathBuf>,
     pub resources: Resources,
 }
 
 impl Unit {
+    #[cfg(test)]
+    pub(crate) fn for_resource_test(root: &Path) -> Result<Self> {
+        let root = root.canonicalize().map_err(|e| e.to_string())?;
+        let root_handle = super::bundle_scope::open_root(&root).map_err(|e| e.to_string())?;
+        Ok(Self { name: "test".into(), root, root_handle,
+            files: vec![], resources: Resources::default() })
+    }
+
+    pub fn open_resource(&self, relative: &Path) -> Result<fs::File> {
+        super::bundle_scope::open_under(&self.root_handle, relative)
+            .map_err(|e| format!("{}: {e}", self.root.join(relative).display()))
+    }
+
     pub fn resource(&self, relative: &Path) -> Result<PathBuf> {
         let mut path = self.root.clone();
         for part in relative.components() {
@@ -494,6 +508,7 @@ impl Graph {
             id.to_owned(),
             Unit {
                 root: id.to_owned(),
+                root_handle: super::bundle_scope::open_root(id).map_err(|e| format!("{}: {e}", id.display()))?,
                 name: name.clone(),
                 files: self.files[start..].to_vec(),
                 resources: package.resources,
@@ -504,12 +519,15 @@ impl Graph {
 
     fn add_dependency(&mut self, path: PathBuf, target: &Path, name: String) -> Result<()> {
         let parent = target.parent().ok_or("missing dependency directory")?;
-        self.units.entry(target.to_owned()).or_insert_with(|| Unit {
-            root: parent.to_owned(),
-            name,
-            files: vec![target.to_owned()],
-            resources: Resources::default(),
-        });
+        if !self.units.contains_key(target) {
+            let root_handle = super::bundle_scope::open_root(parent)
+                .map_err(|e| format!("{}: {e}", parent.display()))?;
+            self.units.insert(target.to_owned(), Unit {
+                root: parent.to_owned(), root_handle, name,
+                files: vec![target.to_owned()],
+                resources: Resources::default(),
+            });
+        }
         self.add(path, parent, target)
     }
 
