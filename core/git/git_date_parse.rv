@@ -1,0 +1,436 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Git accepts both absolute timestamps and phrases relative to a local
+// calendar. Keep parsing deterministic by passing in one time observation
+// and delegating only conversion to and from the platform's local clock.
+// As in struct tm, January is 0, years count from 1900 and -1 means unset.
+struct _GitCivil(i64 year, i64 month, i64 day, i64 hour, i64 minute, i64 second,
+                 i64 weekday, i64 daylight);
+
+// Consume an entire decimal run, saturating at the host's unsigned long
+// limit even on a very long input. Read returns a sentinel at end of data.
+fn _git_date_number(mut int at, int limit, fn(int) -> int read) -> (int,int) {
+    let mut value = 0;
+    loop {
+        let c = read(at);
+        if c<48 || c>57 { break; }
+        let digit = c-48;
+        value=if digit>limit || value>(limit-digit)/10 { limit } else { value*10+digit };
+        at+=1;
+    }
+    (at,value)
+}
+
+// Read a signed decimal field, including the optional padding accepted by
+// a C numeric conversion. An empty field consumes neither padding nor sign.
+fn _git_date_signed(int start, int limit, fn(int) -> int read) -> (int,i64) {
+    let mut at = start;
+    while _git_line_space(read(at)) { at+=1; }
+    let negative = read(at)==45;
+    if negative || read(at)==43 { at+=1; }
+    let (end,value) = _git_date_number(at,limit,read);
+    if end==at { return (start,0i64); }
+    let v = bit_cast::<i64>(value);
+    (end,if negative && v!=-9223372036854775808i64 { -v } else { v })
+}
+
+// An object header begins with @ and has its own four-column offset.
+// Retain Git's leading digit rule and permit an LF after the field.
+fn _git_date_header(int limit, fn(int) -> int read) -> option<(i64,i64)> {
+    if read(0)!=64 || read(1)<48 || read(1)>=57 { return none(); }
+    let (end,stamp) = _git_date_number(1,limit,read);
+    if stamp==limit || read(end)!=32 { return none(); }
+    let sign = read(end+1);
+    if sign!=43 && sign!=45 { return none(); }
+    let (next,number) = _git_date_signed(end+2,limit,read);
+    if next!=end+6 || (read(next)!=10 && read(next)!=0) { return none(); }
+    let offset = number/100i64*60i64+number%100i64;
+    some((bit_cast::<i64>(stamp),if sign==45 { -offset } else { offset }))
+}
+
+// A signed zone in an ordinary date may use HH, HHMM or HH:MM.
+// An invalid zone consumes its digits but keeps the previous offset.
+fn _git_date_zone(int start, i64 previous, int limit, fn(int) -> int read) -> (int,i64) {
+    let (digits,value) = _git_date_number(start+1,limit,read);
+    let mut end = digits;
+    let width = end-start-1;
+    let mut hour = bit_cast::<i64>(value);
+    let mut minute = 0i64;
+    if width==4 {
+        minute=hour%100i64;
+        hour/=100i64;
+    } else if width!=2 { return (end,previous); }
+    else if read(end)==58 {
+        let (next,part) = _git_date_signed(end+1,limit,read);
+        if next!=start+6 { return (next,previous); }
+        end=next;
+        minute=part;
+    }
+    if minute>=60i64 || hour>=24i64 { return (end,previous); }
+    let offset = hour*60i64+minute;
+    (end,if read(start)==45 { -offset } else { offset })
+}
+
+// Compare at most the longest English date word. Skip an unknown run in
+// one pass. A following digit prevents it from matching a name.
+fn _git_date_word(int start, fn(int) -> int read) -> (int,text) {
+    let alphabet = "abcdefghijklmnopqrstuvwxyz";
+    let mut word = "";
+    let mut at = start;
+    loop {
+        let c = _wild_fold(read(at),true);
+        if c<97 || c>122 {
+            if (c>=48 && c<=57) || at-start>10 { return (at,""); }
+            return (at,word);
+        }
+        if at-start<10 { word+=alphabet[c-97..c-96]; }
+        at+=1;
+    }
+}
+
+// Month and weekday names can be shortened to any prefix of three or
+// more letters. The plural weekday spelling covers both forms.
+fn _git_date_name(text word, bool week) -> i64 {
+    if text_byte_at(word,2)==256 { return -1i64; }
+    let names = if week {
+        ["sundays","mondays","tuesdays","wednesdays","thursdays","fridays","saturdays"]
+    } else {
+        ["january","february","march","april","may","june","july","august",
+         "september","october","november","december"]
+    };
+    let mut size = 3;
+    while text_byte_at(word,size)!=256 { size+=1; }
+    for i, name in names {
+        if text_byte_at(name,size-1)!=256 && name[0..size]==word { return bit_cast::<i64>(i); }
+    }
+    -1i64
+}
+
+// Git's absolute reader accepts spilling days, leap seconds and hour 24.
+// Count from the first day of the month so none of these is normalized
+// by local time-zone rules.
+fn _git_date_seconds(_GitCivil t, int limit) -> i64 {
+    if t.year<70i64 || t.year>199i64 || t.month<0i64 || t.month>11i64 ||
+       t.hour<0i64 || t.minute<0i64 || t.second<0i64 { return -1i64; }
+    let year = bit_cast::<int>(t.year)+1900;
+    let month = bit_cast::<int>(t.month)+1;
+    let first = option_unwrap_or(_day_number(year,month,1),0);
+    let days = bit_cast::<i64>(first-_year_start(1970))+t.day-1i64;
+    let stamp = days*86400i64+t.hour*3600i64+t.minute*60i64+t.second;
+    bit_cast::<i64>(bit_cast::<int>(stamp)&limit)
+}
+
+// Try one ordering for a numeric date. A missing year is used for the
+// ten-day lookahead only, leaving the existing year field intact.
+fn _git_date_order(mut _GitCivil t, i64 year, i64 month, i64 day, i64 now,
+                   option<_GitCivil> today, int limit) -> option<_GitCivil> {
+    if month<1i64 || month>12i64 || day<1i64 || day>31i64 { return none(); }
+    t.month=month-1i64;
+    t.day=day;
+    let original = t.year;
+    if year==-1i64 {
+        if let some(current) = today { t.year=current.year; }
+    } else if year>=1970i64 && year<2100i64 { t.year=year-1900i64; }
+    else if year>70i64 && year<100i64 { t.year=year; }
+    else if year<38i64 { t.year=year+100i64; }
+    else { return none(); }
+    if is_some(today) && _git_date_seconds(t,limit)>now+864000i64 { return none(); }
+    if year==-1i64 { t.year=original; }
+    some(t)
+}
+
+// Dots prefer day-month, dashes and slashes prefer month-day. A leading
+// year has priority for all three separators.
+fn _git_date_fields(mut _GitCivil t, int number, int at, i64 now, int limit,
+                    fn(int) -> int read, fn(i64,bool) -> option<_GitCivil> expand) -> option<(int,_GitCivil)> {
+    let sep = read(at);
+    if sep!=58 && sep!=45 && sep!=47 && sep!=46 { return none(); }
+    if read(at+1)<48 || read(at+1)>57 { return none(); }
+    let (digits,second) = _git_date_number(at+1,limit>>1,read);
+    let mut end = digits;
+    let mut third = -1i64;
+    if read(end)==sep && read(end+1)>=48 && read(end+1)<=57 {
+        let (next,v) = _git_date_number(end+1,limit>>1,read);
+        end=next;
+        third=bit_cast::<i64>(v);
+    }
+    if sep==58 {
+        if number>24 || second>59 || third>60i64 { return none(); }
+        t.hour=bit_cast::<i64>(number);
+        t.minute=bit_cast::<i64>(second);
+        t.second=if third<0i64 { 0i64 } else { third };
+        return some((end,t));
+    }
+    let today = expand(now,true);
+    let a = _git_date_int(number);
+    let b = _git_date_int(second);
+    let c = _git_date_int(bit_cast::<int>(third));
+    if number>70 {
+        if let some(date) = _git_date_order(t,a,b,c,now,today,limit) { return some((end,date)); }
+        if let some(date) = _git_date_order(t,a,c,b,now,today,limit) { return some((end,date)); }
+    }
+    if sep!=46 {
+        if let some(date) = _git_date_order(t,c,a,b,now,today,limit) { return some((end,date)); }
+    }
+    if let some(date) = _git_date_order(t,c,b,a,now,today,limit) { return some((end,date)); }
+    if sep==46 {
+        if let some(date) = _git_date_order(t,c,a,b,now,today,limit) { return some((end,date)); }
+    }
+    none()
+}
+
+// Convert a calendar field at the same width as the client's int.
+fn _git_date_int(int n) -> i64 {
+    let value = bit_cast::<i64>(n&0xffffffff);
+    if value>=2147483648i64 { return value-4294967296i64; }
+    value
+}
+
+// Unseparated numbers may be a zone, year, day or month. Their width
+// and the fields already read decide which interpretations remain open.
+fn _git_date_single(mut _GitCivil t, mut i64 offset, int n, int width) -> (_GitCivil,i64) {
+    let value = bit_cast::<i64>(n);
+    if width==4 {
+        if n<=1400 && offset==-1i64 { offset=value/100i64*60i64+value%100i64; }
+        else if n>1900 && n<2100 { t.year=value-1900i64; }
+    } else if width<=2 {
+        if n>0 && n<32 && t.day<0i64 { t.day=value; }
+        else if width==2 && t.year<0i64 && n<10 && t.day>=0i64 { t.year=value+100i64; }
+        else if width==2 && t.year<0i64 && n>=70 { t.year=value; }
+        else if n>0 && n<13 && t.month<0i64 { t.month=value-1i64; }
+    }
+    (t,offset)
+}
+
+// A named zone only fills an unset offset. An explicit signed zone can
+// replace it. The timestamp of a bare Unix time is already UTC.
+fn _git_date_absolute(i64 now, int limit, fn(int) -> int read,
+                      fn(i64,bool) -> option<_GitCivil> expand, fn(_GitCivil) -> (i64,_GitCivil) local) -> option<(i64,i64)> {
+    if let some(header) = _git_date_header(limit,read) { return some(header); }
+    let mut t = _GitCivil(-1i64,-1i64,-1i64,-1i64,-1i64,-1i64,0i64,-1i64);
+    let mut offset = -1i64;
+    let mut utc = false;
+    let mut at = 0;
+    loop {
+        let c = _wild_fold(read(at),true);
+        if c==0 || c==10 { break; }
+        if c>=97 && c<=122 {
+            let (end,word) = _git_date_word(at,read);
+            at=end;
+            let month = _git_date_name(word,false);
+            if month>=0i64 { t.month=month; }
+            else if word=="pm" { t.hour=t.hour%12i64+12i64; }
+            else if word=="am" { t.hour%=12i64; }
+            else if offset==-1i64 {
+                if let some((west,seconds)) = _git_date_abbreviation(word) {
+                    let minutes = bit_cast::<i64>(seconds/60);
+                    offset=if west { -minutes } else { minutes };
+                }
+            }
+        } else if c>=48 && c<=57 {
+            let (end,number) = _git_date_number(at,limit,read);
+            if number>=100000000 && t.year<0i64 && t.month<0i64 && t.day<0i64 &&
+               t.hour<0i64 && t.minute<0i64 && t.second<0i64 {
+                if let some(date) = expand(bit_cast::<i64>(number),true) {
+                    utc=true;
+                    t=date;
+                    at=end;
+                    continue;
+                }
+            }
+            if let some((next,date)) = _git_date_fields(t,number,end,now,limit,read,expand) {
+                t=date;
+                at=next;
+            } else {
+                let (date,zone) = _git_date_single(t,offset,number,end-at);
+                t=date;
+                offset=zone;
+                at=end;
+            }
+        } else if (c==45 || c==43) && read(at+1)>=48 && read(at+1)<=57 {
+            let (next,zone) = _git_date_zone(at,offset,limit,read);
+            offset=zone;
+            at=next;
+        } else { at+=1; }
+    }
+    let stamp = _git_date_seconds(t,limit);
+    if stamp==-1i64 { return none(); }
+    if offset==-1i64 {
+        let (epoch,normalized) = local(t);
+        offset=_git_date_int(bit_cast::<int>(stamp-epoch))/60i64;
+    }
+    if utc { return some((stamp,offset)); }
+    some((stamp-offset*60i64,offset))
+}
+
+// Resolve an unfinished date against the reference clock, taking the
+// last occurrence of a month if no year was specified. Convert through
+// local time again after subtracting a duration to refresh daylight rules.
+fn _git_date_adjust(mut _GitCivil t, _GitCivil current, i64 seconds,
+                    fn(i64,bool) -> option<_GitCivil> expand, fn(_GitCivil) -> (i64,_GitCivil) local) -> (_GitCivil,i64) {
+    if t.day<0i64 { t.day=current.day; }
+    if t.month<0i64 { t.month=current.month; }
+    if t.year<0i64 {
+        t.year=current.year;
+        if t.month>current.month { t.year-=1i64; }
+    }
+    // mktime also normalizes the wall fields. Preserve those fields
+    // if the adjusted instant falls outside the local clock's range.
+    let (epoch,normalized) = local(t);
+    let stamp = epoch-seconds;
+    (option_unwrap_or(expand(stamp,false),normalized),stamp)
+}
+
+// A count not followed by a unit can fill a missing day, month or year.
+fn _git_date_pending(mut _GitCivil t, i64 n) -> _GitCivil {
+    if n==0i64 { return t; }
+    if t.day<0i64 && n<32i64 { t.day=n; }
+    else if t.month<0i64 && n<13i64 { t.month=n-1i64; }
+    else if t.year<0i64 {
+        if n>=1970i64 && n<2100i64 { t.year=n-1900i64; }
+        else if n>=70i64 && n<100i64 { t.year=n; }
+        else if n<38i64 { t.year=n+100i64; }
+    }
+    t
+}
+
+// Named times and units follow Git's local-calendar rules. Keep elapsed
+// seconds distinct from moving to another calendar month or year.
+fn _git_date_relative_word(mut _GitCivil t, _GitCivil current, text word, i64 n, int limit,
+                           fn(i64,bool) -> option<_GitCivil> expand, fn(_GitCivil) -> (i64,_GitCivil) local) -> (_GitCivil,i64,bool) {
+    let month = _git_date_name(word,false);
+    if month>=0i64 {
+        t.month=month;
+        return (t,n,true);
+    }
+    if word=="now" || word=="yesterday" {
+        let delta = if word=="now" { 0i64 } else { 86400i64 };
+        let (date,stamp) = _git_date_adjust(t,current,delta,expand,local);
+        return (date,n,true);
+    }
+    if word=="never" { return (option_unwrap_or(expand(0i64,false),t),n,true); }
+    if word=="noon" || word=="midnight" || word=="tea" {
+        let hour = if word=="noon" { 12i64 } else if word=="tea" { 17i64 } else { 0i64 };
+        if t.hour<hour {
+            let (date,stamp) = _git_date_adjust(t,current,86400i64,expand,local);
+            t=date;
+        }
+        t.hour=hour;
+        t.minute=0i64;
+        t.second=0i64;
+        return (t,n,true);
+    }
+    if word=="am" || word=="pm" {
+        if n!=0i64 {
+            t.hour=n;
+            t.minute=0i64;
+            t.second=0i64;
+        }
+        t.hour%=12i64;
+        if word=="pm" { t.hour+=12i64; }
+        return (t,0i64,true);
+    }
+    if n==0i64 {
+        if let some(count) = _git_date_count(word) { return (t,bit_cast::<i64>(count),true); }
+        return (t,n,false);
+    }
+    if let some(seconds) = _log_duration(word) {
+        let delta = n*bit_cast::<i64>(seconds);
+        let elapsed = bit_cast::<i64>(bit_cast::<int>(delta)&limit);
+        let (date,stamp) = _git_date_adjust(t,current,elapsed,expand,local);
+        return (date,0i64,true);
+    }
+    let weekday = _git_date_name(word,true);
+    if weekday>=0i64 {
+        let mut days = t.weekday-weekday;
+        if days<=0i64 { days+=7i64; }
+        let delta = _git_date_int(bit_cast::<int>((days+(n-1i64)*7i64)*86400i64));
+        let elapsed = bit_cast::<i64>(bit_cast::<int>(delta)&limit);
+        let (date,stamp) = _git_date_adjust(t,current,elapsed,expand,local);
+        return (date,0i64,true);
+    }
+    if word=="month" || word=="months" || word=="year" || word=="years" {
+        let (date,stamp) = _git_date_adjust(t,current,0i64,expand,local);
+        t=date;
+        if word=="month" || word=="months" {
+            // Arithmetic keeps work bounded even for a large month count.
+            let index = t.month-n;
+            let years = if index<0i64 { (11i64-index)/12i64 } else { 0i64 };
+            t.month=index+12i64*years;
+            t.year-=years;
+        } else { t.year-=n; }
+        return (t,0i64,true);
+    }
+    (t,n,false)
+}
+
+// Relative dates keep the time of day of the reference instant. Resolve
+// a pending number only on the next number or at the end of the phrase.
+fn _git_date_relative(i64 now, int limit, fn(int) -> int read,
+                      fn(i64,bool) -> option<_GitCivil> expand, fn(_GitCivil) -> (i64,_GitCivil) local) -> (i64,bool) {
+    let current = option_unwrap_or(expand(now,false),_GitCivil(0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64));
+    let mut t = current;
+    t.year=-1i64;
+    t.month=-1i64;
+    t.day=-1i64;
+    let mut pending = 0i64;
+    let mut seen = false;
+    let mut at = 0;
+    while read(at)!=0 {
+        let c = _wild_fold(read(at),true);
+        if c>=48 && c<=57 {
+            t=_git_date_pending(t,pending);
+            pending=0i64;
+            seen=true;
+            let (end,value) = _git_date_number(at,limit,read);
+            if let some((next,date)) = _git_date_fields(t,value,end,now,limit,read,expand) {
+                t=date;
+                at=next;
+            } else {
+                if c!=48 || end-at<=2 { pending=_git_date_int(value); }
+                at=end;
+            }
+        } else if c>=97 && c<=122 {
+            let (end,word) = _git_date_word(at,read);
+            let (date,n,matched) = _git_date_relative_word(t,current,word,pending,limit,expand,local);
+            t=date;
+            pending=n;
+            seen=seen || matched;
+            at=end;
+        } else { at+=1; }
+    }
+    let (last,stamp) = _git_date_adjust(_git_date_pending(t,pending),current,0i64,expand,local);
+    (stamp,seen)
+}
+
+// A relative expression does not write the offset supplied by the caller.
+// Even an unrecognized phrase reports the instant reached by the scan.
+fn _git_date_parse(i64 now, int limit, fn(int) -> int read,
+                   fn(i64,bool) -> option<_GitCivil> expand, fn(_GitCivil) -> (i64,_GitCivil) local) -> option<(i64,option<i64>,bool)> {
+    if let some((stamp,offset)) = _git_date_absolute(now,limit,read,expand,local) {
+        return some((stamp,some(offset),true));
+    }
+    if now==-1i64 { return none(); }
+    let (stamp,seen) = _git_date_relative(now,limit,read,expand,local);
+    some((stamp,none(),seen))
+}
+
+// Decimal padding includes the sign. Git formats the hours and remaining
+// minutes of a signed offset as independent decimal fields.
+fn _git_date_pad(i64 value, int width) -> text {
+    let mut digits = i64_text(value);
+    if value<0i64 || width==0 { return digits; }
+    while text_byte_at(digits,width-1)==256 { digits="0"+digits; }
+    digits
+}
+
+// Render mail headers without depending on the process locale.
+fn _git_date_mail(_GitCivil t, i64 offset) -> text {
+    let weekdays = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+    let months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    let hours = offset/60i64;
+    let sign = if hours<0i64 { "-" } else { "+" };
+    let zone = if hours<0i64 { -hours } else { hours };
+    weekdays[bit_cast::<int>(t.weekday)]+", "+i64_text(t.day)+" "+months[bit_cast::<int>(t.month)]+" "+
+        _git_date_pad(t.year+1900i64,4)+" "+_git_date_pad(t.hour,2)+":"+_git_date_pad(t.minute,2)+":"+
+        _git_date_pad(t.second,2)+" "+sign+_git_date_pad(zone,2)+_git_date_pad(offset%60i64,2)
+}

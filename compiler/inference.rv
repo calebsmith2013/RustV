@@ -620,3 +620,137 @@ fn stored_requirements(bool synchronous, fn() -> (TypeKind,list<int>) inspect) -
     let (inputs,_,_) = callable_slots(kind,0,parts,|id| 0);
     inputs
 }
+
+// A parsed operand records one change to the solver. Keep the source
+// position, the result slot and any deferred work together. Constructors
+// use at most two arguments, so the common path needs no argument list.
+enum OperandEffect {
+    Term(text,TermClass,int,int,int),
+    Constraint(int,int,ConstraintEdit),
+    Project(int,int,Projection),
+    Demand(int,int,TypeDemand),
+    Check(int,int,OperandTest)
+}
+
+fn operand_effect(OperandAction action) -> OperandEffect {
+    match action {
+        OperandAction::Fresh { OperandEffect::Term("?",TermClass::Fresh,0,0,0) }
+        OperandAction::Optional(item) { OperandEffect::Term("option",TermClass::Fresh,1,item,0) }
+        OperandAction::ResultOf(value,error) { OperandEffect::Term("result",TermClass::Fresh,2,value,error) }
+        OperandAction::Future(value) { OperandEffect::Term("sdk.Future",TermClass::Fresh,1,value,0) }
+        OperandAction::StringType { OperandEffect::Term("text",TermClass::Atom,0,0,0) }
+        OperandAction::Boolean { OperandEffect::Term("bool",TermClass::Atom,0,0,0) }
+        OperandAction::Count { OperandEffect::Term("int",TermClass::Atom,0,0,0) }
+        OperandAction::Reserve(pos,id) { OperandEffect::Constraint(pos,id,ConstraintEdit::Reserve(id)) }
+        OperandAction::Expect(pos,left,right) {
+            OperandEffect::Constraint(pos,left,ConstraintEdit::Expect(left,right))
+        }
+        OperandAction::Failure(pos,id) { OperandEffect::Project(pos,id,Projection::Error) }
+        OperandAction::Payload(pos,id) { OperandEffect::Project(pos,id,Projection::Payload) }
+        OperandAction::IterValue(pos,id,integer,string) {
+            OperandEffect::Project(pos,id,Projection::IterValue(integer,string))
+        }
+        OperandAction::IterIndex(pos,id,integer) { OperandEffect::Project(pos,id,Projection::IterIndex(integer)) }
+        OperandAction::Element(pos,id,integer) { OperandEffect::Project(pos,id,Projection::Item(integer)) }
+        OperandAction::TupleField(pos,id,index) { OperandEffect::Project(pos,id,Projection::Tuple(index)) }
+        OperandAction::MarkEmpty(pos,slot,value) { OperandEffect::Demand(pos,value,TypeDemand::Empty(slot,value)) }
+        OperandAction::Infer(pos,slot,value) { OperandEffect::Demand(pos,value,TypeDemand::Slot(slot,value)) }
+        OperandAction::TakeEmpty(pos,value) { OperandEffect::Demand(pos,0,TypeDemand::Take(value)) }
+        OperandAction::ArrayIndex(pos,id,index) { OperandEffect::Check(pos,id,OperandTest::At(index)) }
+        OperandAction::Require(pos,id,bound) { OperandEffect::Check(pos,id,OperandTest::Bound(bound)) }
+        OperandAction::Propagate(pos,id,exit,local) {
+            OperandEffect::Check(pos,id,OperandTest::Propagate(exit,local))
+        }
+    }
+}
+
+// Allocate the edge table only on the first constraint. Updating a
+// reserved position must not change the site of a later projection.
+fn operand_edge(option<ConstraintTable> edges, int pos, ConstraintEdit edit) -> ConstraintTable {
+    let some(current)=edges else { return edit_constraints(constraint_table(),pos,edit).0; };
+    edit_constraints(current,pos,edit).0
+}
+
+// Project known receivers immediately. For a variable, record one new
+// slot even when its receiver was itself the result of another read.
+fn operand_projection(TermTable terms, option<ConstraintTable> edges, int pos, int source, Projection access)
+                      -> (TermTable,option<ConstraintTable>,int) {
+    if source==0 || source>=list_len(terms.nodes) { return (terms,edges,0); }
+    let node=terms.nodes[source];
+    if node.kind!=TypeKind::Variable {
+        let part=projected_type(node,terms.arguments,access);
+        return (terms,edges,part);
+    }
+    let variable="?";
+    let mode=TermClass::Fresh;
+    let unused=|i| 0;
+    let (next,target)=append_term(terms,variable,mode,0,unused);
+    let edit=ConstraintEdit::Project(target,source,access);
+    (next,some(operand_edge(edges,pos,edit)),target)
+}
+
+// The table already carries the spelling, arity and iterator kind. Only
+// parameter bounds live outside this table while parsing the declaration.
+fn operand_requirement(TermTable terms, int pos, int id, OperandTest request,
+                       bool parameter, bool inferred) -> option<OperandCheck> {
+    if id>=list_len(terms.nodes) { return none(); }
+    check_operand(pos,id,request,parameter,inferred,|slot| {
+        let node=terms.nodes[slot];
+        let label=terms.labels[slot];
+        (terms.symbols[label.symbol].name,node.arity,node.kind)
+    })
+}
+
+// Forward a term and its inferred slot without retaining a copy of the
+// previous graph while a constructor or a projection grows its lists.
+fn operand_result((TermTable,option<ConstraintTable>,int) update, option<TypeNeeds> needs)
+                  -> (TermTable,option<ConstraintTable>,option<TypeNeeds>,int,option<OperandCheck>) {
+    (update.0,update.1,needs,update.2,none())
+}
+
+// Bind the small argument reader before appending to the term table.
+fn operand_term(TermTable terms, option<ConstraintTable> edges, text name, TermClass mode,
+                int count, int first, int last) -> (TermTable,option<ConstraintTable>,int) {
+    let argument=|i| if i==0 { first } else { last };
+    let (next,id)=append_term(terms,name,mode,count,argument);
+    (next,edges,id)
+}
+
+// A demand can consume an empty literal only at the original token.
+fn operand_demand(TermTable terms, option<ConstraintTable> edges, option<TypeNeeds> needs,
+                  int pos, int value, TypeDemand demand)
+                  -> (TermTable,option<ConstraintTable>,option<TypeNeeds>,int,option<OperandCheck>) {
+    let nodes=terms.nodes;
+    let parts=terms.arguments;
+    let scalar=|slot| terms.symbols[terms.labels[slot].symbol].scalar;
+    let some(active)=needs else { return (terms,edges,none(),value,none()); };
+    let (pending,taken)=demand_type(active,nodes,parts,pos,demand,scalar);
+    let result=if taken==0 { value } else { taken };
+    (terms,edges,some(pending),result,none())
+}
+
+// Take ownership of the three table handles across each update. Return
+// the check separately so that the caller can append to its existing
+// requirement queue without copying earlier entries.
+fn apply_operand(TermTable terms, option<ConstraintTable> edges, option<TypeNeeds> needs,
+                 OperandAction action, fn(int) -> bool parameter)
+                 -> (TermTable,option<ConstraintTable>,option<TypeNeeds>,int,option<OperandCheck>) {
+    match operand_effect(action) {
+        OperandEffect::Term(name,mode,count,first,last) {
+            return operand_result(operand_term(terms,edges,name,mode,count,first,last),needs);
+        }
+        OperandEffect::Constraint(pos,id,edit) {
+            return (terms,some(operand_edge(edges,pos,edit)),needs,id,none());
+        }
+        OperandEffect::Project(pos,source,access) {
+            return operand_result(operand_projection(terms,edges,pos,source,access),needs);
+        }
+        OperandEffect::Demand(pos,value,demand) {
+            return operand_demand(terms,edges,needs,pos,value,demand);
+        }
+        OperandEffect::Check(pos,id,request) {
+            let check=operand_requirement(terms,pos,id,request,parameter(id),is_some(needs));
+            return (terms,edges,needs,id,check);
+        }
+    }
+}

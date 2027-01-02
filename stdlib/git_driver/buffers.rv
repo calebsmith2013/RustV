@@ -1,0 +1,298 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the client's allocator for any buffer it may keep or dispose.
+// Output and git_buf have the same three fields in the same order.
+use super::{git__allocator,git_error_set_oom,primitives};
+use super::super::buffers::Output;
+use std::ffi::{c_char,c_int,c_void,CStr};
+use std::mem::{size_of,offset_of,replace};
+use std::ptr;
+
+unsafe extern "C" {
+    static mut rustv_git_str__initstr: u8;
+    // Reserve zeroed slots, including a possible trailing null.
+    fn git__calloc(usize count, usize width) -> *mut c_void;
+    // Duplicate one terminated string with the configured allocator.
+    fn git__strdup(*const c_char raw) -> *mut c_char;
+}
+
+// Empty public buffers and scratch strings share one permanent byte.
+fn empty() -> Output {
+    Output { data: ptr::addr_of_mut!(rustv_git_str__initstr), capacity: 0, size: 0 }
+}
+
+// Return a caller's allocation for reuse without changing its capacity.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_buf_sanitize(*mut Output ptr) -> c_int {
+    let Some(out)=(unsafe { ptr.as_mut() }) else { return -1; };
+    if out.capacity==0 { *out=empty(); }
+    else {
+        if out.data.is_null() { return -1; }
+        unsafe { out.data.write(0); }
+        out.size=0;
+    }
+    0
+}
+
+// A scratch string takes ownership of the cleared public allocation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_buf_tostr(*mut Output dest, *mut Output src) -> c_int {
+    if dest.is_null() || unsafe { rustv_git_buf_sanitize(src) }!=0 { return -1; }
+    unsafe { rustv_git_buf_fromstr(dest,src) }
+}
+
+// Move bytes and capacity together and leave the source disposable.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_buf_fromstr(*mut Output dest, *mut Output src) -> c_int {
+    if dest.is_null() || src.is_null() { return -1; }
+    if dest==src { unsafe { src.write(empty()); } }
+    else { unsafe { dest.write(replace(&mut *src,empty())); } }
+    0
+}
+
+// The client accepts repeated disposal and a null pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_buf_dispose(*mut Output ptr) {
+    if let Some(out)=unsafe { ptr.as_mut() } {
+        let old=replace(out,empty());
+        if old.data!=out.data { unsafe { (git__allocator.free)(old.data.cast()); } }
+    }
+}
+
+// Keep legacy callers on the same allocator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_buf_free(*mut Output ptr) {
+    unsafe { rustv_git_buf_dispose(ptr); }
+}
+
+// A failed growth leaves both the allocation and its old length intact.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_buf_grow(*mut Output ptr, usize size) -> c_int {
+    use primitives::rv__GitBufferGrowth::*;
+    let Some(out)=(unsafe { ptr.as_mut() }) else { return -1; };
+    let action=primitives::rv__git_buffer_growth(out.capacity as u64,size as u64,out.data==empty().data);
+    let file=b"buffers.rv\0".as_ptr().cast();
+    let p=match action {
+        v_Keep => return 0,
+        v_Allocate => unsafe { (git__allocator.allocate)(size,file,line!() as c_int) },
+        v_Resize => unsafe { (git__allocator.resize)(out.data.cast(),size,file,line!() as c_int) },
+    };
+    if p.is_null() { return -1; }
+    out.data=p.cast();
+    out.capacity=size;
+    0
+}
+
+// The caller may set a buffer from an overlapping slice of itself.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_buf_set(*mut Output ptr, *const u8 data, usize n) -> c_int {
+    if ptr.is_null() || (n>0 && data.is_null()) { return -1; }
+    let Some(size)=primitives::rv__git_buffer_slots(n as u64,true,1,usize::MAX as u64)
+        else { unsafe { git_error_set_oom(); } return -1; };
+    let entire=unsafe { data==(*ptr).data && n==(*ptr).capacity };
+    if unsafe { rustv_git_buf_grow(ptr,size as usize) }!=0 { return -1; }
+    let out=unsafe { &mut *ptr };
+    unsafe {
+        if n>0 && !entire { ptr::copy(data,out.data,n); }
+        out.data.add(n).write(0);
+    }
+    out.size=n;
+    0
+}
+
+// Reuse the identity filter's printable-byte and byte-order-mark rules.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_buf_is_binary(*const Output ptr) -> c_int {
+    let Some(out)=(unsafe { ptr.as_ref() }) else { return 0; };
+    let n=out.size as u64;
+    let scan=primitives::rv__git_ident_feed(primitives::rv__git_ident_start(),n,n,
+        |i| unsafe { *out.data.add(i as usize) as u64 });
+    c_int::from(primitives::rv__git_ident_binary(scan))
+}
+
+// A trailing sentinel lies outside the public byte count.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_buf_contains_nul(*const Output ptr) -> c_int {
+    let Some(out)=(unsafe { ptr.as_ref() }) else { return 0; };
+    c_int::from(primitives::rv__git_buffer_nul(out.size as u64,
+        |i| unsafe { *out.data.add(i as usize) as u64 }))
+}
+
+#[repr(C)]
+pub struct Strings { *mut *mut c_char values, usize count }
+
+// Allocate the pointer list once and transfer it only after all copies.
+// RustV determines the output index and the rollback range.
+unsafe fn copy_strings(*const *const c_char input, usize count, bool terminated, bool sparse) -> Option<Strings> {
+    if count>0 && input.is_null() { return None; }
+    let width=size_of::<*mut c_char>();
+    let Some(n)=primitives::rv__git_buffer_slots(count as u64,terminated,width as u64,usize::MAX as u64)
+        else { unsafe { git_error_set_oom(); } return None; };
+    let values=unsafe { git__calloc(n as usize,width) }.cast::<*mut c_char>();
+    if values.is_null() { return None; }
+    let used=primitives::rv__git_copy_strings(count as u64,sparse,
+        |i| unsafe { !(*input.add(i as usize)).is_null() },
+        |i,j| unsafe {
+            let value=git__strdup(*input.add(i as usize));
+            values.add(j as usize).write(value);
+            !value.is_null()
+        },
+        |j| unsafe { (git__allocator.free)((*values.add(j as usize)).cast()); });
+    match used {
+        Some(size) => Some(Strings { values,count:size as usize }),
+        None => { unsafe { (git__allocator.free)(values.cast()); } None }
+    }
+}
+
+// A counted copy has no final pointer unless the client requests it.
+unsafe fn duplicate(*mut *mut *mut c_char out, *const *const c_char input, usize count, bool terminated) -> c_int {
+    if out.is_null() { return -1; }
+    let Some(list)=(unsafe { copy_strings(input,count,terminated,false) }) else { return -1; };
+    unsafe { out.write(list.values); }
+    0
+}
+
+// Copy exactly the given number of entries.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_strlist_copy(*mut *mut *mut c_char out, *const *const c_char input, usize count) -> c_int {
+    unsafe { duplicate(out,input,count,false) }
+}
+
+// Reserve the extra zeroed slot for a sentinel-terminated list.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_strlist_copy_with_null(*mut *mut *mut c_char out, *const *const c_char input, usize count) -> c_int {
+    unsafe { duplicate(out,input,count,true) }
+}
+
+// The caller guarantees each input has n bytes or an earlier NUL.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_strlist_contains_prefix(*const *const u8 input, usize count,
+                                                         *const u8 key, usize n) -> bool {
+    primitives::rv__git_has_prefix(count as u64,n as u64,
+        |i| unsafe { *key.add(i as usize) as u64 },
+        |i,j| unsafe { *(*input.add(i as usize)).add(j as usize) as u64 })
+}
+
+// Compare delimiter bytes as unsigned even on signed-char platforms.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_strlist_contains_key(*const *const u8 input, usize count,
+                                                      *const u8 key, c_char delimiter) -> bool {
+    primitives::rv__git_has_key(count as u64,delimiter as u8 as u64,
+        |i| unsafe { *key.add(i as usize) as u64 },
+        |i,j| unsafe { *(*input.add(i as usize)).add(j as usize) as u64 })
+}
+
+// Release each owned entry before returning the pointer block.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_strlist_free(*mut *mut c_char values, usize count) {
+    if values.is_null() { return; }
+    unsafe {
+        for i in 0..count { (git__allocator.free)((*values.add(i)).cast()); }
+        (git__allocator.free)(values.cast());
+    }
+}
+
+// A terminated copy must stop at its first empty slot.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_strlist_free_with_null(*mut *mut c_char values) {
+    if values.is_null() { return; }
+    let mut count=0;
+    unsafe {
+        while !(*values.add(count)).is_null() { count+=1; }
+        rustv_git_strlist_free(values,count);
+    }
+}
+
+// Public arrays omit absent entries and leave a zeroed header on error.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_strarray_copy(*mut Strings out, *const Strings src) -> c_int {
+    if out.is_null() || src.is_null() { return -1; }
+    unsafe { out.write(Strings { values:ptr::null_mut(),count:0 }); }
+    let array=unsafe { &*src };
+    if array.count==0 { return 0; }
+    let Some(copy)=(unsafe { copy_strings(array.values.cast(),array.count,false,true) }) else { return -1; };
+    unsafe { out.write(copy); }
+    0
+}
+
+// Clear both fields for safe reuse by the next public call.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_strarray_dispose(*mut Strings raw) {
+    if let Some(array)=unsafe { raw.as_mut() } {
+        unsafe { rustv_git_strlist_free(array.values,array.count); }
+        array.values=ptr::null_mut();
+        array.count=0;
+    }
+}
+
+// Keep the deprecated array release entry point available.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_strarray_free(*mut Strings raw) {
+    unsafe { rustv_git_strarray_dispose(raw); }
+}
+
+// Trailer keys and values point into one private, mutable copy of the
+// selected paragraph. The input message belongs to the caller.
+#[repr(C)]
+pub struct Trailer { *const u8 key, *const u8 value }
+
+#[repr(C)]
+pub struct TrailerArray { *mut Trailer trailers, usize count, *mut u8 _trailer_block }
+
+#[cfg(target_pointer_width="64")]
+const _: () = {
+    assert!(size_of::<Trailer>() == 16);
+    assert!(offset_of!(Trailer, value) == 8);
+    assert!(size_of::<TrailerArray>() == 24);
+    assert!(offset_of!(TrailerArray, count) == 8);
+    assert!(offset_of!(TrailerArray, _trailer_block) == 16);
+};
+
+// Count before allocating the pair array. Publish both allocations at
+// once, including the empty paragraph used for a message with no pairs.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_message_trailers(*mut TrailerArray dest, *const u8 msg) -> c_int {
+    if dest.is_null() || msg.is_null() { return -1; }
+    let size=unsafe { CStr::from_ptr(msg.cast()).to_bytes().len() };
+    let (first,end)=primitives::rv__git_trailer_block(size as u64,|i| unsafe { *msg.add(i as usize) as u64 });
+    let width=end-first;
+    let block=unsafe {
+        (git__allocator.allocate)(width as usize+1,b"buffers.rv\0".as_ptr().cast(),line!() as c_int)
+    }.cast::<u8>();
+    if block.is_null() { return -1; }
+    unsafe {
+        ptr::copy_nonoverlapping(msg.add(first as usize),block,width as usize);
+        block.add(width as usize).write(0);
+    }
+    let read=|i| unsafe { *block.add(i as usize) as u64 };
+    let count=primitives::rv__git_trailer_fields(width,read,|_| {},|_,_,_| {}) as usize;
+    let mut trailers=ptr::null_mut();
+    if count!=0 {
+        trailers=unsafe { git__calloc(count,size_of::<Trailer>()) }.cast::<Trailer>();
+        if trailers.is_null() {
+            unsafe { (git__allocator.free)(block.cast()); }
+            return -1;
+        }
+    }
+    // A final key without a value still consumes its separator.
+    primitives::rv__git_trailer_fields(width,read,
+        |at| unsafe { block.add(at as usize).write(0); },
+        |index,key,value| unsafe {
+            trailers.add(index as usize).write(Trailer {
+                key:block.add(key as usize),value:block.add(value as usize),
+            });
+        });
+    unsafe { dest.write(TrailerArray { trailers,count,_trailer_block:block }); }
+    0
+}
+
+// Individual entries are slices of the block, never separate allocations.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_message_trailer_array_free(*mut TrailerArray raw) {
+    if let Some(out)=unsafe { raw.as_ref() } {
+        unsafe {
+            (git__allocator.free)(out._trailer_block.cast());
+            (git__allocator.free)(out.trailers.cast());
+        }
+    }
+}

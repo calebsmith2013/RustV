@@ -73,6 +73,7 @@ fn test_preview_path() -> result<unit> {
         let host="\r\nhOsT:\t"+address+" ";
         let request="GET \t /tests?after="+int_text(n)+" HTTP/1.1";
         let header=request+host;
+        test.equal(preview_path("GET"+host,address),some(""));
         test.equal(preview_path(header,address),some("/tests"));
         test.equal(preview_path("GET / HTTP/1.0"+host,address),some("/"));
         test.equal(preview_path("GET /state"+host+"\r\norigin: http://"+address,address),some("/state"));

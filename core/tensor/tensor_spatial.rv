@@ -439,6 +439,40 @@ fn kernel3x3_f32(list<f32> weights, int inputs, int outputs, text layout) -> res
     ok(Kernel3x3(inputs,outputs,blocks))
 }
 
+// A one-column output has no neighboring lanes to compute. The
+// prepared row pitch is the output width plus five guard columns.
+fn _conv_column_f32(list<Image3x3> images, list<Kernel3x3> filters, list<f32> bias,
+                    int first, int end) -> result<list<f32>> {
+    let mut pixels = list<f32>();
+    for y in first..end {
+        for block in 0..((list_len(bias)+7)/8) {
+            let mut acc = array[0.0;8];
+            for i in 0..list_len(images) {
+                let stride = filters[i].inputs;
+                let data = images[i].samples;
+                let weights = filters[i].blocks;
+                for dy in 0..3 {
+                    let row = (y+dy)*6*stride;
+                    let kernel = (block*9+dy*3)*stride;
+                    for j in 0..(3*stride) {
+                        let coeff = weights[kernel+j];
+                        let sample = data[row+j];
+                        for lane in 0..8 { acc[lane] += sample*coeff[lane]; }
+                    }
+                }
+            }
+            for lane in 0..8 {
+                let channel = block*8+lane;
+                if channel>=list_len(bias) { break; }
+                let v = acc[lane]+bias[channel];
+                if !math.finite(v) { return err("nonfinite convolution result"); }
+                push(pixels,v);
+            }
+        }
+    }
+    ok(pixels)
+}
+
 // Sum the cross-correlations from parallel inputs, then add one channel
 // bias. All coordinates are relative to the full image, even at job edges.
 fn conv3x3_rows_f32(list<Image3x3> images, list<Kernel3x3> filters, list<f32> bias,
@@ -458,9 +492,15 @@ fn conv3x3_rows_f32(list<Image3x3> images, list<Kernel3x3> filters, list<f32> bi
         }
     }
     for v in bias { if !math.finite(v) { return err("nonfinite convolution bias"); } }
+    if width==1 { return _conv_column_f32(images,filters,bias,first,end); }
     let groups = (outputs+7)/8;
     let mut pixels = list<f32>();
     let mut parts = [array[0.0;8];4*groups];
+    // Publish one block per list update. Leave the conditional for
+    // a partial final block outside the arithmetic loop.
+    let mut pending = array[0.0;128];
+    let capacity = array_len(pending);
+    let mut written = 0;
     for y in first..end {
         for group in 0..((width+3)/4) {
             let x = group*4;
@@ -508,11 +548,21 @@ fn conv3x3_rows_f32(list<Image3x3> images, list<Kernel3x3> filters, list<f32> bi
                         if channel>=outputs { break; }
                         let v = values[lane]+bias[channel];
                         if !math.finite(v) { return err("nonfinite convolution result"); }
-                        push(pixels,v);
+                        pending[written] = v;
+                        written += 1;
+                        if written==capacity {
+                            list_extend(pixels,array_to_list(pending));
+                            written = 0;
+                        }
                     }
                 }
             }
         }
+    }
+    if written>=16 {
+        list_extend(pixels,array_to_list(pending)[..written]);
+    } else {
+        for i in 0..written { push(pixels,pending[i]); }
     }
     ok(pixels)
 }
@@ -613,24 +663,51 @@ fn channel_mean_f32(list<f32> samples, int channels) -> result<list<f32>> {
     if n==0 || n>16_777_216 || channels==0 || n%channels!=0 {
         return err("expected complete channel groups");
     }
-    let scale = 1.0/math.from_int(n/channels);
-    let mut mean = [0.0;channels];
-    for i in 0..(n/channels) {
-        for j in 0..channels { mean[j] += scale*samples[i*channels+j]; }
+    if n==channels {
+        // Preserve the positive zero of an accumulation starting at zero.
+        let mut result = samples;
+        for i in 0..n {
+            let v = result[i];
+            if !math.finite(v) { return err("nonfinite channel mean"); }
+            if v==0.0 && math.bits(v)!=0 { result[i] = 0.0; }
+        }
+        return ok(result);
     }
-    for x in mean { if !math.finite(x) { return err("nonfinite channel mean"); } }
+    let rows = n/channels;
+    let scale = 1.0/math.from_int(rows);
+    // Short reductions need only one accumulator. For longer ones,
+    // work through adjacent channels while keeping each sum in row order.
+    if rows<16 {
+        return ok([for j in 0..channels {
+            let mut sum = 0.0;
+            for i in 0..rows { sum += scale*samples[i*channels+j]; }
+            if !math.finite(sum) { return err("nonfinite channel mean"); }
+            sum
+        }]);
+    }
+    let mut mean = list<f32>();
+    let mut from = 0;
+    while from<channels {
+        let mut sums = array[0.0;128];
+        let count = if channels-from>128 { 128 } else { channels-from };
+        for i in 0..rows {
+            for j in 0..count { sums[j] += scale*samples[i*channels+from+j]; }
+        }
+        for j in 0..count {
+            if !math.finite(sums[j]) { return err("nonfinite channel mean"); }
+            push(mean,sums[j]);
+        }
+        from += count;
+    }
     ok(mean)
 }
 
-// Check complete sample rows and three finite knot slopes per channel.
-fn _spline_shape(int n, list<f32> slopes, f32 scale) -> result<int> {
-    let channels = list_len(slopes)/3;
-    if n==0 || n>16_777_216 || channels==0 || n%channels!=0 ||
-        list_len(slopes)%3!=0 || list_len(slopes)>16_777_216 || !math.finite(scale) {
-        return err("expected a finite scale and three slopes per channel");
-    }
-    for k in slopes { if !math.finite(k) { return err("nonfinite slope"); } }
-    ok(channels)
+// Check complete sample rows and three knots per channel. Pass
+// lengths so shape validation does not copy a slope list handle.
+fn _spline_dims(int n, int count) -> bool {
+    let channels = count/3;
+    n>0 && n<=16_777_216 && channels>0 && n%channels==0 &&
+        count%3==0 && count<=16_777_216
 }
 
 // Integrate the quadratic Lagrange basis through the three slopes. The
@@ -646,15 +723,34 @@ fn _spline_weights(f64 x) -> (f64,f64,f64) {
 // Apply a learned channel-wise cubic with affine tails outside [-1,1].
 // The three rows give the slope at -1, 0 and 1 in that order.
 fn channel_spline_f32(mut list<f32> samples, list<f32> slopes, f32 scale) -> result<list<f32>> {
-    let n = _spline_shape(list_len(samples),slopes,scale)?;
+    let count = list_len(slopes);
+    if !_spline_dims(list_len(samples),count) || !math.finite(scale) {
+        return err("expected a finite scale and three slopes per channel");
+    }
+    for k in slopes { if !math.finite(k) { return err("nonfinite slope"); } }
+    let n = count/3;
     let factor = math.widen(scale);
-    for i in 0..list_len(samples) {
-        let c = i%n;
-        let (a,b,d) = _spline_weights(math.widen(samples[i])*factor);
-        let value = math.narrow(a*math.widen(slopes[c])+b*math.widen(slopes[n+c])+
-            d*math.widen(slopes[2*n+c]));
-        if !math.finite(value) { return err("nonfinite spline value"); }
-        samples[i] = value;
+    // Hold one widened slope triple in locals. Revisit the next
+    // channel before the 64-row stripe leaves the cache.
+    let size = list_len(samples);
+    let mut start = 0;
+    while start<size {
+        let next = start+64*n;
+        let end = if next<size { next } else { size };
+        for c in 0..n {
+            let left = math.widen(slopes[c]);
+            let middle = math.widen(slopes[n+c]);
+            let right = math.widen(slopes[2*n+c]);
+            let mut i = start+c;
+            while i<end {
+                let (a,b,d) = _spline_weights(math.widen(samples[i])*factor);
+                let value = math.narrow(a*left+b*middle+d*right);
+                if !math.finite(value) { return err("nonfinite spline value"); }
+                samples[i] = value;
+                i += n;
+            }
+        }
+        start = end;
     }
     ok(samples)
 }
@@ -663,7 +759,12 @@ fn channel_spline_f32(mut list<f32> samples, list<f32> slopes, f32 scale) -> res
 // Accumulate each row before narrowing so opposite contributions can cancel.
 fn channel_spline_backward_f32(list<f32> samples, list<f32> slopes, f32 scale,
     mut list<f32> upstream) -> result<(list<f32>,list<f32>)> {
-    let n = _spline_shape(list_len(samples),slopes,scale)?;
+    let count = list_len(slopes);
+    if !_spline_dims(list_len(samples),count) || !math.finite(scale) {
+        return err("expected a finite scale and three slopes per channel");
+    }
+    for k in slopes { if !math.finite(k) { return err("nonfinite slope"); } }
+    let n = count/3;
     if list_len(upstream)!=list_len(samples) { return err("spline gradient length mismatch"); }
     let factor = math.widen(scale);
     let mut weights = [0f64;3*n];

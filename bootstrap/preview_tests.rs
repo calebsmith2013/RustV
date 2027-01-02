@@ -127,10 +127,8 @@ pub(super) fn bundle(args: &[OsString]) -> Result<Vec<u8>> {
         fixture_paths(&words, &mut assets);
         if extra {
             let name = relative(&root, &file)?;
-            for call in words.windows(3) {
-                if let Some(asset) = assets::embedded_path(call) {
-                    assets.insert(relative(&root, &file.with_file_name(asset))?);
-                }
+            for asset in assets::embedded_paths(words) {
+                assets.insert(relative(&root, &file.with_file_name(asset))?);
             }
             attachments.insert(name, data);
         }

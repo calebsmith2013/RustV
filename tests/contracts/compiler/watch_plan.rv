@@ -10,6 +10,8 @@ fn test_watch_arguments() -> result<unit> {
         for bad in ["","0","49","60001","-50","1_00","18446744073709551616"] {
             test.expect(is_err(watch_interval(some(bad))),"invalid interval");
         }
+        test.expect(is_err(watch_plan(["--interval",int_text(n%50)],"usage")),"invalid delay");
+        test.expect(is_err(watch_plan(["--incremental-dir"],"usage")),"missing cache path");
         let some(defaults)=watch_plan([],"usage")? else { return err("implicit check"); };
         test.equal((defaults.action,defaults.selection,defaults.interval),("check",[],300));
         let input=["--once","--interval",int_text(interval),"test","--locked","pond","--filter",
@@ -54,6 +56,10 @@ fn test_watch_cycles() -> result<unit> {
         test.equal(watch_run(once,||err("spawn"),stop,silent),err::<unit>("spawn"));
         test.equal(watch_run(once,||err("spawn"),stop,|_|err("pipe")),err::<unit>("pipe"));
         let some(watch)=watch_plan(["test","--interval","50"],"usage")? else { return err("watch plan"); };
+        test.equal(watch_run(watch,||ok(n%2==0),stop,|line| {
+            if line=="Running rustv test" { return ok(()); }
+            err("status pipe")
+        }),err::<unit>("status pipe"));
         let mut lines=list<text>();
         let mut passes=0;
         let mut polls=0;

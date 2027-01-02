@@ -1,0 +1,275 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The client owns registered filters and buffered streams. Keep source
+// and target pointers inside the apply call that borrowed them.
+use super::{Output,primitives,git_error_set_oom,git_error_set_str};
+use primitives::rv__GitEnding as Ending;
+use std::alloc::{alloc,dealloc,Layout};
+use std::ffi::{c_char,c_int,c_void,CStr};
+use std::mem::{size_of,align_of,offset_of};
+use std::ptr;
+
+type Payload = *mut *mut c_void;
+type Source = *const c_void;
+type Apply = unsafe extern "C" fn(*mut Filter,Payload,*mut Output,*const Output,Source) -> c_int;
+type Stream = unsafe extern "C" fn(*mut *mut c_void,*mut Filter,Payload,Source,*mut c_void) -> c_int;
+type Check = unsafe extern "C" fn(*mut Filter,Payload,Source,*const *const c_char) -> c_int;
+
+#[repr(C)]
+pub struct Filter {
+    u32 version,
+    *const c_char attributes,
+    Option<unsafe extern "C" fn(*mut Filter) -> c_int> initialize,
+    Option<unsafe extern "C" fn(*mut Filter)> shutdown,
+    Option<Check> check,
+    *mut c_void apply,
+    Option<Stream> stream,
+    Option<unsafe extern "C" fn(*mut Filter,*mut c_void)> cleanup,
+}
+
+pub const GIT_FILTER_VERSION: u32 = 1;
+pub const GIT_FILTER_SMUDGE: c_int = 0;
+pub const GIT_PASSTHROUGH: c_int = -30;
+
+#[cfg(target_pointer_width="64")]
+const _: () = {
+    assert!(size_of::<Filter>() == 64);
+    assert!(align_of::<Filter>() == 8);
+    assert!(offset_of!(Filter, attributes) == 8);
+    assert!(offset_of!(Filter, shutdown) == 24);
+    assert!(offset_of!(Filter, check) == 32);
+    assert!(offset_of!(Filter, stream) == 48);
+    assert!(offset_of!(Filter, cleanup) == 56);
+};
+
+unsafe extern "C" {
+    // Pair the configured allocator with the client's shutdown callback.
+    fn git__calloc(usize count, usize width) -> *mut c_void;
+    // Release the descriptor through the registered allocator.
+    fn git_filter_free(*mut Filter filter);
+    // Collect each stream before running the byte transformation.
+    fn git_filter_buffered_stream_new(*mut *mut c_void out, *mut Filter filter,
+        Apply apply, *mut Output scratch, Payload payload, Source source, *mut c_void next) -> c_int;
+    // Read the direction of the current conversion.
+    fn git_filter_source_mode(Source source) -> c_int;
+    // Borrow the object name for expansion on checkout.
+    fn git_filter_source_id(Source source) -> *const u8;
+    // Reserve the complete output before writing any bytes.
+    fn rustv_git_str_grow(*mut Output target, usize size) -> c_int;
+}
+
+// Return the client's pass-through code for an unmodified input.
+// A real edit always retains both dollar signs and the two letters.
+unsafe extern "C" fn ident_apply(*mut Filter _filter, Payload _payload, *mut Output out,
+                                   *const Output input, Source src) -> c_int {
+    let Some(data)=(unsafe { input.as_ref() }) else { return -1; };
+    if src.is_null() || out.is_null() || data.size>isize::MAX as usize { return -1; }
+    let expand=unsafe { git_filter_source_mode(src) }==GIT_FILTER_SMUDGE;
+    let oid=if expand { unsafe { git_filter_source_id(src) } } else { ptr::null() };
+    if expand && oid.is_null() { return GIT_PASSTHROUGH; }
+    let size=primitives::rv__git_ident_write(data.size as u64,expand,isize::MAX as u64,
+        |i| unsafe { *data.data.add(i as usize) as u64 },
+        |i| unsafe { *oid.add(i as usize) as u64 },
+        |room| unsafe { rustv_git_str_grow(out,room as usize)==0 },
+        |at,byte| unsafe { *(*out).data.add(at as usize)=byte as u8 });
+    match size {
+        None => GIT_PASSTHROUGH,
+        Some(0) => -1,
+        Some(n) => { unsafe { (*out).size=n as usize; } 0 }
+    }
+}
+
+// A marker can straddle any two incoming chunks.
+unsafe extern "C" fn ident_stream(*mut *mut c_void out, *mut Filter filter, Payload payload,
+                                    Source src, *mut c_void next) -> c_int {
+    unsafe { git_filter_buffered_stream_new(out,filter,ident_apply,ptr::null_mut(),payload,src,next) }
+}
+
+// The filter registry checks the +ident attribute before opening a stream.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_ident_filter_new() -> *mut Filter {
+    let raw=unsafe { git__calloc(1,size_of::<Filter>()) }.cast::<Filter>();
+    if let Some(filter)=unsafe { raw.as_mut() } {
+        filter.version=GIT_FILTER_VERSION;
+        filter.attributes=b"+ident\0".as_ptr().cast();
+        filter.shutdown=Some(git_filter_free);
+        filter.stream=Some(ident_stream);
+    }
+    raw
+}
+
+// Only the mode and object ID of a stage-zero (or stage-one) entry
+// are read. The complete layout keeps offsets checked against git2.h.
+#[repr(C)]
+struct IndexEntry {
+    [u32;6] stat,
+    u32 mode,
+    u32 uid,
+    u32 gid,
+    u32 file_size,
+    [u8;20] id,
+    u16 flags,
+    u16 flags_extended,
+    *const c_char path,
+}
+
+pub const GIT_FILTER_ALLOW_UNSAFE: u32 = 1;
+pub const GIT_ERROR_FILTER: c_int = 24;
+pub const GIT_ATTR_VALUE_STRING: c_int = 3;
+
+#[cfg(target_pointer_width="64")]
+const _: () = {
+    assert!(size_of::<IndexEntry>() == 72);
+    assert!(align_of::<IndexEntry>() == 8);
+    assert!(offset_of!(IndexEntry, mode) == 24);
+    assert!(offset_of!(IndexEntry, id) == 40);
+    assert!(offset_of!(IndexEntry, path) == 64);
+};
+
+unsafe extern "C" {
+    // The filter source lends the repository, path and attribute values.
+    fn git_filter_source_repo(Source source) -> *mut c_void;
+    // Borrow the repository-relative path for the index lookup.
+    fn git_filter_source_path(Source source) -> *const c_char;
+    // Read the filter options attached to this conversion.
+    fn git_filter_source_flags(Source source) -> u32;
+    // Distinguish attribute sentinels from literal strings.
+    fn git_attr_value(*const c_char value) -> c_int;
+    // Use the repository's cached newline settings.
+    fn git_repository__configmap_lookup(*mut c_int value, *mut c_void repo, c_int key) -> c_int;
+    // The repository owns the index. Only the returned blob needs a release.
+    fn git_repository_index__weakptr(*mut *mut c_void out, *mut c_void repo) -> c_int;
+    // Find the stage-zero entry for this exact path.
+    fn git_index_get_bypath(*mut c_void index, *const c_char path, c_int stage) -> *const IndexEntry;
+    // Open the object currently recorded in the index.
+    fn git_blob_lookup(*mut *mut c_void out, *mut c_void repo, *const u8 id) -> c_int;
+    // Read the number of bytes available for inspection.
+    fn git_blob_rawsize(*const c_void blob) -> u64;
+    // Borrow the object's bytes until the blob is freed.
+    fn git_blob_rawcontent(*const c_void blob) -> *const u8;
+    // Release the temporary blob on every inspection path.
+    fn git_blob_free(*mut c_void blob);
+    // Clear the error left by an optional lookup.
+    fn git_error_clear();
+}
+
+// During automatic clean, preserve a previously checked-in CR. Missing
+// stages have no prior content and non-regular files bypass conversion.
+fn indexed_cr(Source src) -> bool {
+    let path=unsafe { git_filter_source_path(src) };
+    if path.is_null() { return false; }
+    let repo=unsafe { git_filter_source_repo(src) };
+    let mut index=ptr::null_mut();
+    if unsafe { git_repository_index__weakptr(&mut index,repo) }<0 {
+        unsafe { git_error_clear(); }
+        return false;
+    }
+    let mut raw=unsafe { git_index_get_bypath(index,path,0) };
+    if raw.is_null() { raw=unsafe { git_index_get_bypath(index,path,1) }; }
+    let Some(entry)=(unsafe { raw.as_ref() }) else { return false; };
+    if entry.mode&0o170000!=0o100000 { return true; }
+    let mut blob=ptr::null_mut();
+    if unsafe { git_blob_lookup(&mut blob,repo,entry.id.as_ptr()) }<0 { return false; }
+    let size=unsafe { git_blob_rawsize(blob) };
+    let data=unsafe { git_blob_rawcontent(blob) };
+    let found=!data.is_null() && (size>isize::MAX as u64 ||
+        unsafe { std::slice::from_raw_parts(data,size as usize) }.contains(&13));
+    unsafe { git_blob_free(blob); }
+    found
+}
+
+// An attribute can be a sentinel. Only read literal attribute strings.
+unsafe extern "C" fn ending_check(*mut Filter _filter, Payload payload, Source src,
+                                    *const *const c_char attrs) -> c_int {
+    if src.is_null() || payload.is_null() { return -1; }
+    let repo=unsafe { git_filter_source_repo(src) };
+    let allow=unsafe { git_filter_source_flags(src) }&GIT_FILTER_ALLOW_UNSAFE!=0;
+    let mode=primitives::rv__git_filter_ending(cfg!(windows),allow,|key| {
+        let mut value=0;
+        if unsafe { git_repository__configmap_lookup(&mut value,repo,key as c_int) }<0 { return None; }
+        Some(value as u64)
+    },|index| {
+        if attrs.is_null() { return (0,String::new()); }
+        let p=unsafe { *attrs.add(index as usize) };
+        let kind=unsafe { git_attr_value(p) };
+        let value=if kind==GIT_ATTR_VALUE_STRING {
+            unsafe { CStr::from_ptr(p) }.to_str().unwrap_or_default().to_owned()
+        } else { String::new() };
+        (kind as u64,value)
+    });
+    let Some(mode)=mode else { return GIT_PASSTHROUGH; };
+    let value=unsafe { alloc(Layout::new::<Ending>()) }.cast::<Ending>();
+    if value.is_null() {
+        unsafe { git_error_set_oom(); }
+        return -1;
+    }
+    unsafe { value.write(mode); *payload=value.cast(); }
+    0
+}
+
+// The callback may run with no payload when the filter was added by hand.
+unsafe extern "C" fn ending_apply(*mut Filter filter, Payload payload, *mut Output out,
+                                    *const Output input, Source src) -> c_int {
+    let Some(data)=(unsafe { input.as_ref() }) else { return -1; };
+    if src.is_null() || payload.is_null() || out.is_null() || data.size>isize::MAX as usize { return -1; }
+    if unsafe { *payload }.is_null() {
+        let code=unsafe { ending_check(filter,payload,src,ptr::null()) };
+        if code!=0 { return code; }
+    }
+    let mode=unsafe { &*(*payload).cast::<Ending>() };
+    let checkout=unsafe { git_filter_source_mode(src) }==GIT_FILTER_SMUDGE;
+    let read=|i| unsafe { *data.data.add(i as usize) as u64 };
+    let length=primitives::rv__git_ending_size(mode.clone(),checkout,data.size as u64,
+        (isize::MAX-1) as u64,read,|| indexed_cr(src));
+    let count=match length {
+        Ok(0) => return GIT_PASSTHROUGH,
+        Ok(n) => n as usize,
+        Err(_) if checkout => {
+            unsafe { git_error_set_oom(); }
+            return -1;
+        }
+        Err(message) => {
+            let mut bytes=message.into_bytes();
+            let path=unsafe { git_filter_source_path(src) };
+            if !path.is_null() && unsafe { *path }!=0 {
+                bytes.extend_from_slice(b" in '");
+                bytes.extend_from_slice(unsafe { CStr::from_ptr(path) }.to_bytes());
+                bytes.push(39);
+            }
+            bytes.push(0);
+            unsafe { git_error_set_str(GIT_ERROR_FILTER,bytes.as_ptr().cast()); }
+            return -1;
+        }
+    };
+    if unsafe { rustv_git_str_grow(out,count+1) }<0 { return -1; }
+    primitives::rv__git_ending_copy(checkout,data.size as u64,read,
+        |i,byte| unsafe { *(*out).data.add(i as usize)=byte as u8 });
+    unsafe { (*out).size=count; *(*out).data.add(count)=0; }
+    0
+}
+
+// Release the policy once when its owning filter list is disposed.
+unsafe extern "C" fn ending_cleanup(*mut Filter _filter, *mut c_void payload) {
+    if !payload.is_null() { unsafe { dealloc(payload.cast(),Layout::new::<Ending>()); } }
+}
+
+// The buffered input keeps CRLF pairs intact across stream chunks.
+unsafe extern "C" fn ending_stream(*mut *mut c_void out, *mut Filter filter, Payload payload,
+                                     Source src, *mut c_void next) -> c_int {
+    unsafe { git_filter_buffered_stream_new(out,filter,ending_apply,ptr::null_mut(),payload,src,next) }
+}
+
+// Attribute positions must agree with the order used by _git_filter_ending.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_crlf_filter_new() -> *mut Filter {
+    let raw=unsafe { git__calloc(1,size_of::<Filter>()) }.cast::<Filter>();
+    if let Some(filter)=unsafe { raw.as_mut() } {
+        filter.version=GIT_FILTER_VERSION;
+        filter.attributes=b"crlf eol text\0".as_ptr().cast();
+        filter.shutdown=Some(git_filter_free);
+        filter.check=Some(ending_check);
+        filter.stream=Some(ending_stream);
+        filter.cleanup=Some(ending_cleanup);
+    }
+    raw
+}

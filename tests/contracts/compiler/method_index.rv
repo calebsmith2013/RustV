@@ -102,6 +102,11 @@ fn test_method_dispatch() -> result<unit> {
         let indirect=MethodDispatch::Call(key,false,false);
         let pending=MethodDispatch::Call(key,true,false);
         test.equal(check(site,false,true,some("wrong"),none()),ok(direct));
+        test.equal(method_dispatch(index,site,|| false,|| false,|| none(),
+            |ty| err("bad constraint"),|a,b| false,|name| false),err("bad constraint"));
+        site.base=some("?");
+        test.equal(check(site,false,false,some(owner),none()),ok(indirect));
+        site.base=some(owner);
         test.equal(check(site,true,false,none(),none()),ok(MethodDispatch::Field));
         site.direct=false;
         test.equal(check(site,true,true,none(),none()),ok(direct));
@@ -155,6 +160,10 @@ fn test_method_iteration() -> result<unit> {
         test.equal(iteration_method(index,"home",some("T"),none(),no_hint,|ty| ok(owner)),yes);
         test.equal(iteration_method(index,"home",none(),none(),hint,|ty| ok("opaque")),no);
         test.equal(iteration_method(index,"home",none(),some(owner),no_hint,|ty| err("ambiguous")),err("ambiguous"));
+        let missing=discover_source(method_index(),["struct",owner,";"],"home",true,false,[],
+            |a,b,c| false,|item,step| {});
+        test.expect(is_err(iteration_method(missing,"other",none(),some(owner),no_hint,same)),
+            "a declared receiver must have an accessible iterator");
         test.equal(deferred_method(index,"iter","home",owner,none(),|ty| err("unused")),ok(key));
         test.equal(deferred_method(index,"iter","home","int",some("T"),|ty| ok(owner)),ok(key));
         test.equal(deferred_method(index,"iter","home","int",some("T"),|ty| err("bounds")),err("bounds"));

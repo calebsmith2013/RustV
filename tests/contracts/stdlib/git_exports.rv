@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std env;
 use std git;
+use std text as utf8;
 use std test;
 
 // Ask the SDK about eligibility only. The checkout stays in the trial directory.
@@ -19,7 +20,13 @@ fn test_git_exports() -> result<unit> {
         let again = git.open(root)?;
         // A tree is a valid Git object, but not a commit. Reject it before
         // trying to start any history engine in this temporary directory.
-        let rev = if n%2==0 { "HEAD^{tree}" } else { tip+"^{tree}" };
+        // Beyond the direct reader's 4096-byte limit, let the bundled
+        // provider resolve a zero-depth ancestor and return its tree ID.
+        let rev = match n%3 {
+            0 { "HEAD^{tree}" }
+            1 { tip+"^{tree}" }
+            _ { "HEAD~"+utf8.repeat("0",4096+draw(n,1)%19)+"^{tree}" }
+        };
         let err(problem) = git.show_commit(root,root,rev,[]) else { return err("accepted a tree"); };
         test.equal(problem,"revision must refer to a commit");
         // Check the real origin as well as the early mismatch path.

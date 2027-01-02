@@ -81,6 +81,7 @@ fn test_update_selection() -> result<unit> {
         test.equal(help,"usage");
         for (args,issue) in [(["--check","--check"],"usage"),(["--no-path","--no-path"],"usage"),
                              (["--lantern","--lantern"],"usage"),(["extra"],"usage"),
+            (["--from"],"expected a value after --from"),
                              (["--from","x"],"missing SHA256SUMS in path-1"),
                              (["--version",current],"a development SDK needs --from DIRECTORY"),
                              (["--version"],"expected a value after --version"),
@@ -88,6 +89,15 @@ fn test_update_selection() -> result<unit> {
             let err(error)=update_plan(args,"usage",version,valid,|i| false,display,offline)
                 else { return err("invalid request"); };
             test.equal(error,issue);
+        }
+        for (installed,next,expected) in [(version,"","unexpected network"),
+                (version,"bad","expected a RustV version such as 0.0.8"),
+                ("bad",version,"expected a RustV version such as 0.0.8")] {
+            let err(problem)=update_plan([], "usage",installed,valid,valid,display,|| {
+                if next=="" { return offline(); }
+                ok(next)
+            }) else { return err("unexpected upgrade"); };
+            test.equal(problem,expected);
         }
         let err(invalid)=update_plan(["--version",""],"usage",version,|i| false,valid,display,offline)
             else { return err("native non-text version"); };

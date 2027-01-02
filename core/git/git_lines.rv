@@ -36,7 +36,12 @@ fn _git_line_expected(int size, int count, fn(int) -> int read, fn(int) -> int e
 // parser. The destination is signed. Keep a plain mismatch distinct
 // from a conversion failure, since only the latter sets a diagnostic.
 // The result holds bytes consumed, value and error (1 invalid, 2 overflow).
-fn _git_line_number(int size, mut int base, fn(int) -> int read) -> (int,int,int) {
+fn _git_line_number(int size, int base, fn(int) -> int read) -> (int,int,int) {
+    _git_line_digits(size,base,0x7fffffffffffffff,read)
+}
+
+// A signed field may have one more representable negative magnitude.
+fn _git_line_digits(int size, mut int base, int bound, fn(int) -> int read) -> (int,int,int) {
     if size==0 || read(0)<48 || read(0)>57 { return (0,0,0); }
     let leading = read(0)==48;
     let prefix = leading && size>2 && (read(1)==120 || read(1)==88);
@@ -54,7 +59,7 @@ fn _git_line_number(int size, mut int base, fn(int) -> int read) -> (int,int,int
             else if c>=97 && c<=122 { c-87 }
             else { break; };
         if digit>=base { break; }
-        if value>(0x7fffffffffffffff-digit)/base { return (0,0,2); }
+        if digit>bound || value>(bound-digit)/base { return (0,0,2); }
         value=value*base+digit;
         at+=1;
     }

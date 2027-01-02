@@ -5,7 +5,8 @@
 // Select platform files explicitly. The Git client calls the RustV
 // HTTP decoder, index codec, stable sort, vectors, priority queues, UTF-8 helpers,
 // wildcard matcher, compression windows, pack deltas, similarity scores,
-// line parsing and commit message cleanup.
+// patch and config lines, message trailers and cleanup, dates, signatures, filters,
+// object names and strings.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
@@ -17,7 +18,7 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
-    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c"];
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
             if !list_contains(supplied,file) {
@@ -86,12 +87,69 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
         "git_pqueue_pop=rustv_git_pqueue_pop",
         "SHA1DC_NO_STANDARD_INCLUDES=1","SHA1DC_CUSTOM_INCLUDE_SHA1_C=\"common.h\"",
         "SHA1DC_CUSTOM_INCLUDE_UBC_CHECK_C=\"common.h\""];
+    for name in ["_initstr","_oom","init","try_grow","grow",
+                 "grow_by","dispose","clear","set","sets",
+                 "putc","putcn","put","puts","encode_hexstr",
+                 "encode_base64","decode_base64","encode_base85","decode_base85","decode_percent",
+                 "vprintf","printf","copy_cstr","consume_bytes","consume",
+                 "truncate","shorten","truncate_at_char","rtruncate_at_char","swap",
+                 "detach","attach","attach_notowned","join_n","join",
+                 "join3","rtrim","cmp","splice","quote",
+                 "unquote","puts_escaped","unescape","crlf_to_lf","lf_to_crlf",
+                 "common_prefix","is_binary","contains_nul","detect_bom","gather_text_stats"] {
+        push(flags,"git_str_"+name+"=rustv_git_str_"+name);
+    }
+    for name in ["sanitize","tostr","fromstr","dispose","grow","set",
+                 "is_binary","contains_nul","free"] {
+        push(flags,"git_buf_"+name+"=rustv_git_buf_"+name);
+    }
+    for name in ["copy","dispose","free"] {
+        push(flags,"git_strarray_"+name+"=rustv_git_strarray_"+name);
+    }
+    for name in ["copy","copy_with_null","contains_prefix","contains_key","free","free_with_null"] {
+        push(flags,"git_strlist_"+name+"=rustv_git_strlist_"+name);
+    }
+    for name in ["_fromstrn","_fromstrp","_fromstr","fromstrn","fromstrp",
+                 "fromstr","nfmt","fmt","pathfmt","global_init",
+                 "tostr_s","allocfmt","tostr","_fromraw","fromraw",
+                 "cpy","cmp","equal","ncmp","strcmp",
+                 "streq","is_zero","iszero","shorten_new","shorten_free",
+                 "shorten_add","_empty_blob_sha1","_empty_tree_sha1"] {
+        push(flags,"git_oid_"+name+"=rustv_git_oid_"+name);
+    }
+    for name in ["dispose","free","_from_array","_to_array","_reverse",
+                 "_add","_remove"] {
+        push(flags,"git_oidarray_"+name+"=rustv_git_oidarray_"+name);
+    }
     for name in ["ctx_init","ctx_clear","advance_line","advance_chars",
                  "advance_expected","advance_ws","advance_nl","advance_digit",
                  "advance_oid","peek"] {
         push(flags,"git_parse_"+name+"=rustv_git_parse_"+name);
     }
+    push(flags,"git_config_parse=rustv_git_config_parse");
+    push(flags,"git_config_parser_init=rustv_git_config_parser_init");
+    push(flags,"git_config_parser_dispose=rustv_git_config_parser_dispose");
+    push(flags,"git_config_escaped=rustv_git_config_escaped");
+    push(flags,"git_config_escapes=rustv_git_config_escapes");
+    push(flags,"git_signature_free=rustv_git_signature_free");
+    push(flags,"git_signature_new=rustv_git_signature_new");
+    push(flags,"git_signature_dup=rustv_git_signature_dup");
+    push(flags,"git_signature__pdup=rustv_git_signature__pdup");
+    push(flags,"git_signature_now=rustv_git_signature_now");
+    push(flags,"git_signature_default=rustv_git_signature_default");
+    push(flags,"git_signature_default_from_env=rustv_git_signature_default_from_env");
+    push(flags,"git_signature__parse=rustv_git_signature__parse");
+    push(flags,"git_signature_from_buffer=rustv_git_signature_from_buffer");
+    push(flags,"git_signature__writebuf=rustv_git_signature__writebuf");
+    push(flags,"git_signature__equal=rustv_git_signature__equal");
+    push(flags,"git_date_parse=rustv_git_date_parse");
+    push(flags,"git_date_offset_parse=rustv_git_date_offset_parse");
+    push(flags,"git_date_rfc2822_fmt=rustv_git_date_rfc2822_fmt");
+    push(flags,"git_message_trailers=rustv_git_message_trailers");
+    push(flags,"git_message_trailer_array_free=rustv_git_message_trailer_array_free");
     push(flags,"git_message_prettify=rustv_git_message_prettify");
+    push(flags,"git_ident_filter_new=rustv_git_ident_filter_new");
+    push(flags,"git_crlf_filter_new=rustv_git_crlf_filter_new");
     for name in ["size_hint","dup","dispose","dispose_deep","init","detach",
                  "insert","insert_sorted","sort","bsearch2","search2","search",
                  "remove","pop","uniq","remove_matching","clear","swap",

@@ -217,6 +217,14 @@ No canvas or `use lantern` import is required.
 | Standalone HTML with compiled code | `rustv web --console report.rv -o report.html` | [Console or Lantern component](portable-sdk.md#compile-console-programs-for-the-web) |
 | WebAssembly module | `rustv web --console report.rv -o report.wasm` | [Console or Lantern component](portable-sdk.md#compile-console-programs-for-the-web) and a host for the module |
 
+For a release build with the standalone [console component](portable-sdk.md#compile-console-programs-for-the-web),
+use `rustv web --console -O report.rv -o report.wasm` or choose an `.html`
+output. This enables link-time optimization across your program and the
+console libraries. It takes longer to build and can reduce download size
+and execution time. The memory, stack and input limits stay the same.
+Omit `-O` for `--playground`, for programs using graphics or when only the
+Lantern component is installed.
+
 For HTML, arguments after `--` are the initial values. For instance,
 `rustv web --console --playground examples/word_count.rv -o words.html -- "pear apple pear"`
 preserves the phrase as one argument. The [word counter](../examples/word_count.rv)

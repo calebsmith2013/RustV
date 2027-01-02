@@ -70,6 +70,41 @@ the operation. Do not pass its session between threads.
   later page failures, duplicate identities or incomplete results return
   an error. A user scan reads at most 100,000 entries
   and 1,000 pages. Missing results are never instructions to delete users.
+* For an interactive review, use `review_users(cancelled)`,
+  `review_profiles(ids, fields)` or `review_affiliations(ids, include_policy)`.
+  Each returns an `AccountReview`. Only `entries` contains eligible results.
+  `unverified` lists GUIDs and account names with an `AccountIssue` for a
+  missing or invalid `userAccountControl` or `accountExpires`. Keep these
+  diagnostics private. Never use them as updates, removals or evidence of
+  access. Set `include_policy` only with permission to read policy evidence.
+  Resolve the reported field or its read permissions and repeat the review.
+  No missing date is treated as a never-expiring account. Cancellation,
+  duplicate identities, unexpected GUIDs, invalid scope and incomplete
+  pages fail the entire review. Identity checks include disabled and expired
+  accounts even though they appear in neither result list. Ordinary reads
+  and `replace` still require valid account status. All GUID lookups reject
+  a reply with a continuation cookie or more rows than requested before any
+  optional policy lookup.
+* To retry a missing status field during review, call
+  `directory.set_status_recheck_limit(64)` before the first review. The
+  default is zero. Each call sets a new budget of up to 256 extra searches
+  shared across subsequent reviews. After all initial identities pass
+  validation, each candidate gets at most one base-object search with the
+  same session, group filter, GUID and projection. The entire new row must
+  verify on its own and agree with the original identity, any known status
+  and update sequence number. Recovered entries may follow other results.
+  Match by GUID. A malformed status field disqualifies the row from a
+  retry, even when the other status field is missing. A principal that
+  cannot be decoded as a single text value prevents a retry. If it is
+  unreadable only on the second reply, the account stays unverified with
+  `StatusCheck::Invalid`. An absent optional principal can match an absent
+  principal. Call
+  `directory.status_recheck(id)` immediately after a successful review for
+  the optional `StatusCheck` of that GUID. `Verified` is the only successful
+  recovery. `Missing`, `Invalid`, `Denied`, `Unavailable`, `Changed` and
+  `Ineligible` leave the initial issue in `unverified`. A transport error,
+  unexpected identity or incomplete reply fails the review. A missing field
+  alone cannot establish that access was denied.
 * `Guid::parse` accepts a nonzero GUID in dashed form. Formatting the
   result returns the same identifier in lowercase. The library translates
   between this form and AD binary byte order.

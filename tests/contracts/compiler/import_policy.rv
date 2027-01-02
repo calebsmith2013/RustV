@@ -111,7 +111,15 @@ fn test_file_imports() -> result<unit> {
             false,false,sync,open,shared,yes,yes,missing) else { return err("nonlocal alias"); };
         test.equal(map_get(second.aliases,name),some("engine"));
         test.expect(set_contains(second.standard,"host") && second.lantern,"missing engine or host");
+        let compiled=file_imports(["use","std","math",";"],true,false,sync,open,shared,yes,yes,missing);
+        test.expect(is_ok(compiled),"synchronous math");
+        let kit=ImportMode(false,true,true);
+        let package=file_imports(["use","sdk",name,";"],false,false,kit,open,shared,yes,yes,missing);
+        test.expect(is_ok(package),"installed package in a frontend check");
         for (words,at,issue) in [
+            (["use"],1,"unexpected end of file"),
+            (["use","sdk"],2,"unexpected end of file"),
+            (["use","host",";"],2,"expected lantern, std, sdk or rust"),
             (["use","sdk","previous",";"],3,"previous cannot use both SDK and Cargo resolution"),
             (["use","std","other","as"],3,"unknown other"),
             (["use","std","math","as","math"],5,"duplicate or reserved module alias math"),
