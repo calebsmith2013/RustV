@@ -2,6 +2,8 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // The opaque mailmap contains one sorted Git vector. Each element owns
 // four independent strings so a failed replacement leaves the old key live.
+use super::allocation::rustv_git__calloc as git__calloc;
+use super::allocation::rustv_git__substrdup as git__substrdup;
 use super::{git__allocator,primitives,strings,vector,Vector};
 use super::super::buffers::Output;
 use super::super::engine::{git_object_free,git_revparse_single};
@@ -18,10 +20,6 @@ pub struct Entry {
 }
 
 unsafe extern "C" {
-    // Storage and string copies use the caller's configured allocator.
-    fn git__calloc(usize count, usize size) -> *mut c_void;
-    // Copy an unterminated span into storage owned by the map.
-    fn git__substrdup(*const u8 data, usize size) -> *mut u8;
     // The repository owns its work directory. Release the config handle.
     fn git_repository_is_bare(*const c_void repo) -> c_int;
     // Borrow the work tree root for the local mailmap.

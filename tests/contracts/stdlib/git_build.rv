@@ -4,17 +4,17 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
                                       ("windows","win32","win32")] {
             let sources = _git_build_sources("git",os,files);
-            test.equal(list_len(sources),12);
+            test.equal(list_len(sources),10);
             test.equal(sources[0],"libgit2/src/libgit2/"+file);
             test.equal(sources[5],"libgit2/src/util/"+folder+"/"+file);
-            test.equal(sources[8],"libgit2/src/util/hash/collisiondetect.c");
-            test.equal(sources[11],"libgit2/src/util/hash/"+provider+".c");
+            test.equal(sources[6],"libgit2/src/util/hash/collisiondetect.c");
+            test.equal(sources[9],"libgit2/src/util/hash/"+provider+".c");
         }
         test.equal(_git_build_includes("ssh"),["libssh2/include","libssh2/src"]);
         test.equal(list_contains(_git_build_includes("git"),"zlib"),false);
@@ -70,6 +70,15 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git__allocator=rustv_git__allocator",
+                     "git_allocator_global_init=rustv_git_allocator_global_init",
+                     "git_allocator_setup=rustv_git_allocator_setup",
+                     "git__calloc=rustv_git__calloc",
+                     "git__mallocarray=rustv_git__mallocarray",
+                     "git__reallocarray=rustv_git__reallocarray",
+                     "git__strdup=rustv_git__strdup",
+                     "git__strndup=rustv_git__strndup",
+                     "git__substrdup=rustv_git__substrdup",
                      "git_pool_global_init=rustv_git_pool_global_init",
                      "git_pool_init=rustv_git_pool_init",
                      "git_pool_clear=rustv_git_pool_clear",
@@ -1248,6 +1257,32 @@ fn test_git_build_pools() -> result<unit> {
         test.equal(_git_pool_string(~0,1,~0),none());
         test.equal(_git_pool_string(1,~0,~0),none());
         test.equal(_git_pool_string(0,0,1),some(1));
+        ok(())
+    })
+}
+
+fn test_git_build_allocations() -> result<unit> {
+    trials(|n| {
+        let count=draw(n,0)%129;
+        let width=draw(n,1)%65;
+        let limit=draw(n,2)%4097;
+        let extra=draw(n,3)%8;
+        let size=count*width+extra;
+        let expected=if size>limit { none::<int>() } else { some(size) };
+        test.equal(_git_allocation_size(count,width,extra,limit),expected);
+        let largest=18446744073709551615;
+        test.equal(_git_allocation_size(largest,1,0,largest),some(largest));
+        test.equal(_git_allocation_size(largest,1,1,largest),none::<int>());
+        test.equal(_git_allocation_size(largest,0,extra,largest),some(extra));
+        test.equal(_git_allocation_size(largest/2+1,2,0,largest),none::<int>());
+        test.equal(_git_allocation_size(0,0,1,0),none::<int>());
+        let bound=draw(n,4)%64;
+        let stop=draw(n,5)%64;
+        let end=_git_prefix_size(bound,|i| {
+            test.expect(i<bound && i<=stop,"the reader stays within the string");
+            i==stop
+        });
+        test.equal(end,if stop<bound { stop } else { bound });
         ok(())
     })
 }

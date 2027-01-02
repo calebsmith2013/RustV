@@ -190,6 +190,12 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_allocation.rv` checks array products and counted copies
+before `stdlib/git_driver/allocation.rv` calls the configured allocator.
+Startup keeps an existing table. A null setup restores the C runtime.
+The initial table refuses new requests. Exercise `stdlib.git_build` and
+`python3 tests/library/git_http.py` for overflow and ownership checks.
+
 `core/git/git_pool.rv` bounds the alignment, stride product, string
 terminator and page header before allocating. The client embeds the
 three-word pool handle. `stdlib/git_driver/pool.rv` owns its linked

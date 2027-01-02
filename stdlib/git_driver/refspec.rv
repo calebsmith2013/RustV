@@ -2,9 +2,11 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // The client owns the spec and all three strings. Keep shorthands and
 // captures in RustV and copy only the final bytes into Git allocations.
+use super::allocation::rustv_git__calloc as git__calloc;
+use super::allocation::rustv_git__substrdup as git__substrdup;
 use super::{git__allocator,primitives,rustv_git_wildmatch,storage,strings,vector,Vector};
 use super::super::buffers::Output;
-use std::ffi::{c_char,c_int,c_void,CStr};
+use std::ffi::{c_char,c_int,CStr};
 use std::mem::{offset_of,size_of};
 use std::ptr;
 use std::sync::Arc;
@@ -24,10 +26,6 @@ const _: () = {
 };
 
 unsafe extern "C" {
-    // Return a clean owner or null without publishing a partial spec.
-    fn git__calloc(usize count, usize size) -> *mut c_void;
-    // Copy a counted byte range and terminate it with a single zero.
-    fn git__substrdup(*const u8 data, usize size) -> *mut u8;
     // Store a temporary message in Git's per-thread error slot.
     fn git_error_set_str(c_int class, *const c_char message) -> c_int;
 }

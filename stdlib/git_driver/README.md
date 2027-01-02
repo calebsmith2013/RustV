@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Allocation sizes](../../core/git/git_allocation.rv) are checked before
+the [client callbacks](allocation.rv) run. Counted ranges keep embedded
+zero bytes. Bounded string copies stop at the first NUL. Startup preserves
+callbacks installed by the application.
+
 [Allocation pools](../../core/git/git_pool.rv) round byte requests and
 record strides to pointer alignment. The [page owner](pool.rv) uses the
 client allocator. Earlier pointers stay valid as the pool grows. Clearing

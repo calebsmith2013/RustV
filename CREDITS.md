@@ -71,7 +71,9 @@ of another. Check the lockfile and notices for the build you distribute.
   grammar, wildcard transforms and shorthand selection follow refspec.c
   and the corresponding reference checks in refs.c. The RustV mailmap
   reader and name resolution follow mailmap.c. The page ownership and
-  aligned allocation rules in the RustV Git pool follow pool.c.
+  aligned allocation rules in the RustV Git pool follow pool.c. The allocator
+  table, checked array sizes and string copies follow alloc.c,
+  allocators/failalloc.c and allocators/stdalloc.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

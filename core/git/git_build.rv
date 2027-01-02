@@ -6,7 +6,7 @@
 // HTTP decoder, index codec, stable sort, vectors, priority queues, UTF-8 helpers,
 // wildcard matcher, compression windows, pack deltas, similarity scores,
 // patch and config lines, message trailers and cleanup, dates, signatures, filters,
-// allocation pools, mailmaps, refspecs, object names and strings.
+// allocation callbacks and pools, mailmaps, refspecs, object names and strings.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
@@ -18,7 +18,7 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
-    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c"];
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
             if !list_contains(supplied,file) {
@@ -28,8 +28,6 @@ fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> 
     }
     if group=="git" {
         let util = "libgit2/src/util/";
-        push(selected,util+"allocators/failalloc.c");
-        push(selected,util+"allocators/stdalloc.c");
         push(selected,util+"hash/collisiondetect.c");
         push(selected,util+"hash/sha1dc/sha1.c");
         push(selected,util+"hash/sha1dc/ubc_check.c");
@@ -126,6 +124,15 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
                  "advance_oid","peek"] {
         push(flags,"git_parse_"+name+"=rustv_git_parse_"+name);
     }
+    push(flags,"git__allocator=rustv_git__allocator");
+    push(flags,"git_allocator_global_init=rustv_git_allocator_global_init");
+    push(flags,"git_allocator_setup=rustv_git_allocator_setup");
+    push(flags,"git__calloc=rustv_git__calloc");
+    push(flags,"git__mallocarray=rustv_git__mallocarray");
+    push(flags,"git__reallocarray=rustv_git__reallocarray");
+    push(flags,"git__strdup=rustv_git__strdup");
+    push(flags,"git__strndup=rustv_git__strndup");
+    push(flags,"git__substrdup=rustv_git__substrdup");
     push(flags,"git_pool_global_init=rustv_git_pool_global_init");
     push(flags,"git_pool_init=rustv_git_pool_init");
     push(flags,"git_pool_clear=rustv_git_pool_clear");

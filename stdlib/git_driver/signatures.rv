@@ -2,6 +2,8 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Keep the identity bytes with the allocator chosen by the Git caller.
 // Parsed signatures can be embedded in another object or owned outright.
+use super::allocation::rustv_git__calloc as git__calloc;
+use super::allocation::rustv_git__substrdup as git__substrdup;
 use super::{calendar,git__allocator,primitives};
 use super::strings::{rustv_git_str_init,rustv_git_str_dispose,rustv_git_str_put,rustv_git_str_puts};
 use super::super::buffers::Output;
@@ -30,10 +32,6 @@ const _: () = {
 };
 
 unsafe extern "C" {
-    // Reserve a zeroed signature with the client's allocator.
-    fn git__calloc(usize count, usize width) -> *mut c_void;
-    // Copy a possibly unterminated slice and append one NUL.
-    fn git__substrdup(*const u8 text, usize size) -> *mut u8;
     // Hold configuration strings steady while reading both keys.
     fn git_repository_config_snapshot(*mut *mut c_void out, *mut c_void repo) -> c_int;
     // Borrow a configuration value for the lifetime of the snapshot.

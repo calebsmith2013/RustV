@@ -2,6 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // The client owns registered filters and buffered streams. Keep source
 // and target pointers inside the apply call that borrowed them.
+use super::super::paths::allocation::rustv_git__calloc as git__calloc;
 use super::{Output,primitives,git_error_set_oom,git_error_set_str};
 use primitives::rv__GitEnding as Ending;
 use std::alloc::{alloc,dealloc,Layout};
@@ -43,8 +44,6 @@ const _: () = {
 };
 
 unsafe extern "C" {
-    // Pair the configured allocator with the client's shutdown callback.
-    fn git__calloc(usize count, usize width) -> *mut c_void;
     // Release the descriptor through the registered allocator.
     fn git_filter_free(*mut Filter filter);
     // Collect each stream before running the byte transformation.

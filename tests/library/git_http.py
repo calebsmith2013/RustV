@@ -381,6 +381,49 @@ extern "C" {
     fn rustv_git_config_parse(reader:*mut ConfigReader,section:*const c_void,entry:ConfigEntry,
         comment:*const c_void,end:*const c_void,payload:*mut c_void)->c_int;
 }
+unsafe fn check_allocations() {
+    #[repr(C)]
+    struct Allocator {
+        allocate:unsafe extern "C" fn(usize,*const c_char,c_int)->*mut c_void,
+        resize:unsafe extern "C" fn(*mut c_void,usize,*const c_char,c_int)->*mut c_void,
+        free:unsafe extern "C" fn(*mut c_void),
+    }
+    extern "C" {
+        static mut rustv_git__allocator: Allocator;
+        fn rustv_git_allocator_global_init()->c_int;
+        fn rustv_git__calloc(count:usize,width:usize)->*mut u8;
+        fn rustv_git__mallocarray(count:usize,width:usize)->*mut u8;
+        fn rustv_git__reallocarray(data:*mut u8,count:usize,width:usize)->*mut u8;
+        fn rustv_git__strdup(data:*const u8)->*mut u8;
+        fn rustv_git__strndup(data:*const u8,n:usize)->*mut u8;
+        fn rustv_git__substrdup(data:*const u8,n:usize)->*mut u8;
+    }
+    assert_eq!(rustv_git_allocator_global_init(),0);
+    let release=rustv_git__allocator.free;
+    assert!(rustv_git__calloc(usize::MAX,2).is_null());
+    assert!(rustv_git__mallocarray(2,usize::MAX).is_null());
+    let block=rustv_git__calloc(29,3);
+    assert!(!block.is_null());
+    assert_eq!(std::slice::from_raw_parts(block,87),&[0;87]);
+    *block=37;
+    assert!(rustv_git__reallocarray(block,2,usize::MAX).is_null());
+    let larger=rustv_git__reallocarray(block,32,4);
+    assert!(!larger.is_null());
+    assert_eq!(*larger,37);
+    release(larger.cast());
+    let src=b"a\xff\0bc\0";
+    for (p,n) in [(rustv_git__strdup(src.as_ptr()),2),
+                   (rustv_git__strndup(src.as_ptr(),1),1),
+                   (rustv_git__strndup(src.as_ptr(),usize::MAX),2),
+                   (rustv_git__substrdup(src.as_ptr(),5),5)] {
+        assert!(!p.is_null());
+        assert_eq!(std::slice::from_raw_parts(p,n),&src[..n]);
+        assert_eq!(*p.add(n),0);
+        release(p.cast());
+    }
+    assert!(rustv_git__substrdup(src.as_ptr(),usize::MAX).is_null());
+}
+
 unsafe fn check_pools() {
     #[repr(C)]
     struct Pool { pages:*mut c_void, item_size:usize, page_size:usize }
@@ -1016,6 +1059,7 @@ fn main() {
         check_strings();
         check_trailers();
         check_dates();
+        check_allocations();
         check_pools();
         check_signatures();
         check_config_parser();
@@ -1123,4 +1167,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git allocation pools, mailmaps, refspecs, configuration, signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git allocators, pools, mailmaps, refspecs, configuration, signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
