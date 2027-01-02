@@ -2773,6 +2773,7 @@ Integrity	compiler.deferred_reads	test_settle_reads	compiler.settle_reads compil
 Limits	compiler.inference	test_linked_type	compiler.linked_type	Follow borrowed type links with bounded invalid and cyclic lookups.
 Integrity	compiler.type_hints	test_binding_hint	compiler.solved_hint compiler.binding_hint	Hide incomplete bindings while preserving identifiers containing underscores.
 Limits	compiler.type_hints	test_type_rows	compiler.hint_byte compiler.type_rows compiler.type_report	Count source bytes and scalar columns separately in local type reports.
+Integrity	compiler.shapes	test_source_signature	compiler.source_signature	Resolve source arguments, return types and applied bounds in their original parameter scopes.
 Input	compiler.shapes	test_declared_record	compiler.declared_record compiler.possible_callback	Create record parameters in order and retain callback candidates for unresolved names
 Limits	compiler.shapes	test_signature_part	compiler.signature_part	Read tuple fields one based without treating unsupported shapes as scalar parameters
 Integrity	compiler.shapes	test_compiler_shape_scope	compiler.shape_scope compiler.type_views	Preserve view identities and declaration order while resolving imported types.

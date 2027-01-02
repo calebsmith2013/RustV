@@ -4268,6 +4268,9 @@ Run `python3 tools/contracts.py compiler.reference_index compiler.reference_page
 Use `compiler.catalog` for the assembly of SDK shapes and writable callback slots. Compare fields and calls with `python3 tests/stages/library_types.py` and `python3 tests/stages/standard_labels.py`. The catalog uses source lexer tokens and fully qualified SDK types.
 Run `python3 tools/contracts.py compiler.catalog --stage 2 --cases 64 --report build/contracts/catalogtypes39.json` and check both `unobserved` and `example_outcomes` per function.
 
+Use `compiler.shapes` for the order of local and enclosing parameters, receiver visibility and applied trait arguments in source signatures. Also run `python3 tests/stages/generic_traits.py` and `python3 tests/stages/receiver_types.py`.
+Run `python3 tools/contracts.py compiler.shapes compiler.generics --stage 2 --cases 64 --report build/contracts/sourcesignatures40.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block
