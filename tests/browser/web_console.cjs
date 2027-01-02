@@ -71,11 +71,56 @@ function runCases(file, cases) {
     }
 }
 
+// Supply arbitrary bytes directly after the console options. Check
+// leading whitespace, embedded NUL, malformed text and a reused instance.
+function checkBinaryInput(binary) {
+    const wasm = new WebAssembly.Instance(new WebAssembly.Module(binary)).exports;
+    function launch(input, mode = "input-bytes", stdin = {bytes: input.length}) {
+        const header = Buffer.from(JSON.stringify({stdin, args: [mode]}));
+        const offset = wasm.reserve(header.length + input.length);
+        assert.ok(offset);
+        new Uint8Array(wasm.memory.buffer, offset, header.length).set(header);
+        new Uint8Array(wasm.memory.buffer, offset + header.length, input.length).set(input);
+        const size = wasm.start();
+        const reply = JSON.parse(Buffer.from(wasm.memory.buffer, wasm.message(), size).toString());
+        if (reply.file) {
+            reply.data = Buffer.from(new Uint8Array(wasm.memory.buffer, wasm.file_bytes(), reply.file[1]));
+        }
+        return reply;
+    }
+    const empty = Buffer.alloc(0);
+    const file = Buffer.from([0x20, 0x0a, 0x00, 0xff, 0x7d, 0x7b, 0x09]);
+    for (const bytes of [empty, file, Buffer.alloc(8388608, 255)]) {
+        const reply = launch(bytes);
+        assert.equal(reply.status, 0, reply.error);
+        assert.deepEqual(reply.data, bytes);
+    }
+    assert.match(launch(Buffer.alloc(8388609)).error, /8 MiB/);
+    assert.match(launch(file, undefined, {bytes: 1}).error, /length/);
+    assert.match(launch(file, undefined, {bytes: 8}).error, /length/);
+    assert.match(launch(empty, undefined, {file: "", bytes: 0}).error, /either/);
+    assert.match(launch(file, undefined, "").error, /trailing/);
+    const first = launch(Buffer.from([0, 65, 13, 10, 255, 0, 10, 32]), "input-mixed");
+    assert.equal(first.stdout, "00\nA\n");
+    assert.deepEqual(first.data, Buffer.from([255, 0, 10]));
+    for (const request of [
+        launch(Buffer.from("λ\n1234"), "input-mixed"),
+        launch(empty, "input-mixed", "λ\n1234"),
+        launch(empty, "input-mixed", {file: "λ\n1234"}),
+    ]) {
+        assert.equal(request.stdout, "ce\ninvalid line\n");
+        assert.deepEqual(request.data, Buffer.from("123"));
+    }
+    assert.deepEqual(launch(file).data, file);
+}
+
 // Exercise the actual wasm buffers and the same instance after failures.
 function checkWorkerLimits() {
     const file = path.join(__dirname, "../programs/runtime/worker_limits.rv");
     driver("web", "--console", file, "-o", "limits.wasm");
-    const run = compiledProgram(fs.readFileSync(path.join(work, "limits.wasm")));
+    const bytes = fs.readFileSync(path.join(work, "limits.wasm"));
+    checkBinaryInput(bytes);
+    const run = compiledProgram(bytes);
     const start = (...args) => run({args, stdin: ""});
     const full = start("full");
     assert.equal(full.status, 0, full.error);
