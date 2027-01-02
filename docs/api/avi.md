@@ -1,6 +1,6 @@
 # Read and write AVI packets
 
-Use `use std avi;` for classic [RIFF AVI](https://learn.microsoft.com/en-us/windows/win32/directshow/avi-riff-file-reference) with one MJPEG or PNG video stream and optional interleaved integer PCM audio. The RustV module reads container metadata and constructs headers, packets and an index. It leaves file access and image decoding to the caller. Each video packet holds an independent image.
+Use `use std avi;` for classic [RIFF AVI](https://learn.microsoft.com/en-us/windows/win32/directshow/avi-riff-file-reference) with one MJPEG or PNG video stream and optional interleaved integer PCM audio. The RustV module reads container metadata and constructs headers, packets and an index. It leaves file access and image decoding to the caller. Each video packet holds an independent image. The parser rejects CorePNG `PNG1` streams because their packets can depend on earlier frames.
 
 ## Pack and locate a frame
 
@@ -43,7 +43,7 @@ Describe the codec, pixel width, height, rate and scale. The frame rate in frame
 
 Describe interleaved PCM by sample rate, channel count, storage bits per sample, significant bits and speaker mask. Each packet must hold whole sample frames. The maximum rate is 768000 Hz, with 1 to 32 channels. Use unsigned 8-bit samples or signed little-endian samples of 16, 24 or 32 bits.
 
-For ordinary stereo, use `avi.Pcm(48000,2,16,16,0)`. For 20-bit 5.1 surround stored in 24-bit slots, use `avi.Pcm(48000,6,24,20,63)`. Set the [speaker mask](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible) to zero for an unspecified layout or set one bit per channel. The reader and writer preserve both the mask and the significant bit count.
+For ordinary stereo, use `avi.Pcm(48000,2,16,16,0)`. For 20-bit 5.1 surround stored in 24-bit slots, use `avi.Pcm(48000,6,24,20,63)`. Set the [speaker mask](https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible) to zero for an unspecified layout or set one bit per channel. The reader and writer preserve both the mask and the significant bit count. The writer uses the extensible wave format for more than two channels, more than 16 bits per sample, a nonzero mask or reduced precision.
 
 ### `avi.Chunk`
 

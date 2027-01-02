@@ -121,7 +121,7 @@ Integrity	stdlib.tensor_sparse	test_sparse_features	tensor.sparse_matmul	Compare
 Input	stdlib.tensor_sparse	test_sparse_order	tensor.sparse tensor.sparse_matmul	Keep duplicate order stable and refuse nonfinite sums or products.
 Limits	stdlib.tensor_sparse	test_sparse_limits	tensor.sparse tensor.sparse_dense tensor.sparse_matmul	Reject invalid dimensions and coordinates before allocation while allowing bounded sparse results.
 Integrity	stdlib.avi	test_avi_read	avi.parse avi.packet	Read interleaved PNG and PCM with audio first, odd packet sizes and nested records
-Integrity	stdlib.avi	test_avi_write	avi.Video avi.Pcm avi.Chunk avi.chunk avi.envelope	Check frame timing, PCM alignment, RIFF boundaries and index offsets
+Integrity	stdlib.avi	test_avi_write	avi.chunk avi.envelope	Check frame timing, PCM alignment, RIFF boundaries and index offsets
 Limits	stdlib.avi	test_avi_limits	avi.parse avi.packet avi.envelope	Reject short prefixes, overflowing sizes, invalid formats and incomplete samples
 Integrity	stdlib.autodiff_sparse	test_graph_window	autodiff.view_slice autodiff.view_reverse autodiff.view_broadcast	Compare crops, reversals and repeated input slopes with direct indices and a single composed view
 Integrity	stdlib.autodiff_sparse	test_graph_sparse_linear	tensor.sparse_weights tensor.sparse_linear tensor.sparse_linear_backward autodiff.sparse_linear autodiff.sparse_matmul	Check output and gradients at shared inputs, empty rows and zero weights against explicit sums

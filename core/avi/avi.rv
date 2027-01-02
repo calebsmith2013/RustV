@@ -112,7 +112,7 @@ fn _image(_Track track) -> result<Video> {
     let id = data[16..20];
     let codec = if id==b"MJPG" || id==b"mjpg" || id==b"JPEG" {
         "mjpeg"
-    } else if id==b"MPNG" || id==b"PNG1" || id==b"png " {
+    } else if id==b"MPNG" || id==b"png " {
         "png"
     } else { return err("unsupported AVI video codec"); };
     let v = Video(codec,_num(data,4,4)?,_num(data,8,4)?,track.rate,track.scale);
@@ -301,9 +301,11 @@ fn _bitmap(Video v, bytes id, int frames, int largest) -> result<bytes> {
 fn _wave(Pcm audio, int length, int largest) -> result<bytes> {
     let align = _alignment(audio)?;
     let rate = audio.rate*align;
-    // Retain both speaker positions and precision when the source
-    // uses WAVEFORMATEXTENSIBLE, including zero (unspecified) fields.
-    let extended = audio.channel_mask!=0 || audio.valid_bits!=audio.bits;
+    // Legacy PCM describes mono or stereo at 8 or 16 bits. Wider
+    // formats, speaker positions and reduced precision need
+    // WAVEFORMATEXTENSIBLE, which also permits an unspecified mask.
+    let extended = audio.bits>16 || audio.channels>2 || audio.channel_mask!=0 ||
+        audio.valid_bits!=audio.bits;
     let tag = if extended { 65534 } else { 1 };
     let extra = if extended {
         buf.join([_short(22)?,_short(audio.valid_bits)?,_word(audio.channel_mask)?,
