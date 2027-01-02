@@ -1422,6 +1422,14 @@ hash	output	result<bytes>	hash.Blake3	int	int
 hash	pool	result<hash.Pool>	int
 hash	read	result<hash.Blake3>	hash.Blake3	io.Reader
 hash	update	hash.Blake3	hash.Blake3	bytes
+hdf5	entries	list<hdf5.Entry>	hdf5.Archive
+hdf5	parse	result<hdf5.Archive>	bytes
+hdf5	raw	result<bytes>	hdf5.Archive	text
+hdf5	raw_with	result<bytes>	hdf5.Archive	text	fn(bytes, int) -> result<bytes>
+hdf5	read_f32	result<list<f32>>	hdf5.Archive	text
+hdf5	read_f64	result<list<f64>>	hdf5.Archive	text
+hdf5	stat	option<hdf5.Entry>	hdf5.Archive	text
+hdf5	string_attribute	result<option<text>>	hdf5.Archive	text	text
 history	Timeline	<T>	history.Timeline<T>	list<T>	T	list<T>	int
 history	can_redo	<T>	bool	history.Timeline<T>
 history	can_undo	<T>	bool	history.Timeline<T>

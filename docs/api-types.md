@@ -1459,6 +1459,16 @@ A network, two Adam moment vectors and a step counter. Use [checkpoints](api/neu
 
 Per-feature training means and population standard deviations. Use `neural.fit_scaler` before processing held-out rows.
 
+### `hdf5.Archive`
+
+A classic [HDF5 file](api/hdf5.md) with a checked dataset directory. The fields are private. Use `hdf5.entries` or `hdf5.stat` for the public metadata.
+
+### `hdf5.Entry`
+
+One read-only dataset in an [HDF5 archive](api/hdf5.md). The name is its absolute path, `dtype` is an integer code such as `U32` or a floating-point code such as `F64`, and the offset and size count bytes. For chunked datasets the offset is zero and the size is the uncompressed byte count without padding.
+
+`text name` · `text dtype` · `list<int> shape` · `bool little_endian` · `int offset` · `int size`
+
 ### `safetensors.Source`
 
 One [model entry](api/safetensors.md) ready to write. Pass a shape and a little-endian payload or use `safetensors.source` for a floating-point tensor.

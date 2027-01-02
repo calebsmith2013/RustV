@@ -81,6 +81,7 @@ check-native-paths: compiler build/tests/storage/native_paths.rs
 check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 check-render-slices check-audio-device check-parquet-host check-watch-events check-native-paths
 	python3 tests/stages/seeded.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/compression.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/hdf5.rv
 	@set -eu; for stage in 0 1; do \
 		build/rustv$$stage build tests/programs/runtime/report_values.rv -o build/test-report-values; \
 		build/test-report-values; \

@@ -21,7 +21,7 @@ pub(super) const MODULES: &[&str] = &[
     "calendar", "case", "cbor", "collections", "color", "compression", "crc", "cron", "crypto",
     "csv", "datagrid", "decimal", "devices", "devicetree", "diff", "disk", "dsp", "editing", "elf",
     "encoding", "error", "fat", "firmware", "forms", "fuzzy", "geo", "graph", "grid", "hash",
-    "history", "html", "http_stream", "humanize", "initrd", "io", "iter", "json", "layout", "math",
+    "hdf5", "history", "html", "http_stream", "humanize", "initrd", "io", "iter", "json", "layout", "math",
     "matrix", "modbus", "mqtt", "multiboot", "multipart", "music", "navigation", "neural",
     "numeric", "option", "packed", "packet", "pcm", "pe", "physics", "plot", "psf", "random",
     "ranges", "raster", "resample", "result", "safetensors", "sdl", "semver", "sensors", "seq",

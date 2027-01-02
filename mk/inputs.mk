@@ -113,7 +113,7 @@ COMPILER_SOURCES += core/numeric/numeric.rv
 COMPILER_SOURCES += core/stats/stats.rv core/stats/stats_series.rv
 COMPILER_SOURCES += core/grid/grid.rv
 COMPILER_SOURCES += core/collections/collections.rv
-COMPILER_SOURCES += core/history/history.rv
+COMPILER_SOURCES += core/hdf5/hdf5.rv core/history/history.rv
 COMPILER_SOURCES += core/music/music.rv core/music/notes.rv
 COMPILER_SOURCES += core/geo/geo.rv core/pcm/pcm.rv
 COMPILER_SOURCES += core/resample/resample.rv
@@ -209,7 +209,7 @@ IMPORT_INPUTS += $(LIBRARY_CODEC) bootstrap/values/host_sha256_stream.rs
 # Modules built by the shared emit-module rule in mk/library.mk.
 CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff avi bigdecimal binary buffer calendar case cbor cli collections crc cron \
     crypto csv_file cuid datagrid db decimal devices devicetree diff disk docopt dotenv dsp editing elf encoding \
-    env error_context fat firmware forms fs fs_stream fuzzy geo git_exchange glob graph grid history html http http_client \
+    env error_context fat firmware forms fs fs_stream fuzzy geo git_exchange glob graph grid hdf5 history html http http_client \
     http_stream humanize ids initrd io iter json json_records layout log math matrix modbus mqtt mssql multiboot \
     multipart music mysql navigation net neural numeric object_id option packed packet parallel parquet pcm pe \
     physics plot postgres psf random random_native ranges regex resample result safetensors semver sensors seq \

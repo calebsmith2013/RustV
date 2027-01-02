@@ -200,6 +200,8 @@ record	graph.Routes	K start	list<K> order	map<K, K> previous	map<K, int> distanc
 record	grid.Cell	int x	int y
 record	grid.Grid	int width	int height	list<T> cells
 record	grid.Routes	grid.Cell goal	grid.Grid<int> distances
+record	hdf5.Archive
+record	hdf5.Entry	text name	text dtype	list<int> shape	bool little_endian	int offset	int size
 record	history.Timeline	list<T> past	T current	list<T> future	int limit
 record	host_metrics.Load	f64 one	f64 five	f64 fifteen
 record	host_metrics.Memory	int total	int available	option<int> swap_total	option<int> swap_available

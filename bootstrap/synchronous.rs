@@ -413,6 +413,7 @@ embedded_modules! {
     "bytes" => "",
     "binary",
     "collections",
+    "hdf5",
     "history",
     "iter" => include_str!("values/iter_types.rs"),
     "matrix",

@@ -12,7 +12,7 @@ TYPE_NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?")
 GROUPS = {
     "Language and tasks": ["core", "algorithms", "autodiff", "bigdecimal", "calendar", "collections", "cron", "error", "graph", "grid", "history", "iter", "log", "math", "matrix", "navigation", "neural", "numeric", "option", "parallel", "random", "ranges", "result", "safetensors",
                            "seq", "task", "tensor", "test", "time", "tokenizer", "tracing", "transformer", "tween"],
-    "Text and data": ["binary", "buffer", "bytes", "case", "cbor", "compression", "crc", "crypto", "csv", "decimal", "diff", "editing", "encoding", "forms", "fuzzy", "hash", "html", "humanize", "ids", "json", "packed", "parquet",
+    "Text and data": ["binary", "buffer", "bytes", "case", "cbor", "compression", "crc", "crypto", "csv", "decimal", "diff", "editing", "encoding", "forms", "fuzzy", "hash", "hdf5", "html", "humanize", "ids", "json", "packed", "parquet",
                       "regex", "semver", "sketch", "source", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "dotenv", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
     "Databases": ["db", "mssql", "mysql", "postgres"],
@@ -204,7 +204,7 @@ def type_links(page, api):
             if not re.fullmatch("[A-Z]", name)}
     # Types such as git.Entry are only returned inside a record's fields.
     for section in page["sections"]:
-        used.update(re.findall(r"\b[a-z_]+\.[A-Z]\w*", section["text"]))
+        used.update(re.findall(r"\b[a-z_][a-z0-9_]*\.[A-Z]\w*", section["text"]))
     missing = used - links.keys()
     if missing:
         raise ValueError(f"document the following types in api-types.md: {sorted(missing)}")

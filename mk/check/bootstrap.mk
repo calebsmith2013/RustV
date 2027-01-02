@@ -483,6 +483,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/test.rs build/test-stage2.rs
 	build/rustv2 emit-module --sdk-module grid core/grid/grid.rv -o build/grid-stage2.rs
 	cmp build/grid.rs build/grid-stage2.rs
+	build/rustv2 emit-module --sdk-module hdf5 core/hdf5/hdf5.rv -o build/hdf5-stage2.rs
+	cmp build/hdf5.rs build/hdf5-stage2.rs
 	build/rustv2 emit-module --sdk-module collections core/collections/collections.rv -o build/collections-stage2.rs
 	cmp build/collections.rs build/collections-stage2.rs
 	build/rustv2 emit-module --sdk-module history core/history/history.rv -o build/history-stage2.rs

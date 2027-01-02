@@ -34,7 +34,7 @@ fn test_operation_lookup() -> result<unit> {
         let header = [none::<bool>(),some(false),some(true)][n%3];
         for module in ["io","fs","terminal","seq","collections","algorithms","task","uefi","unicode",
                        "bigdecimal","calendar","case","cbor","crc","cron","devicetree","diff",
-                       "avi","fuzzy","humanize","multiboot","packet","psf","semver","sketch","tar"] {
+                       "avi","fuzzy","hdf5","humanize","multiboot","packet","psf","semver","sketch","tar"] {
             let mut count = 0;
             let mut requested = 0;
             let decision = library_operation(module,|| {

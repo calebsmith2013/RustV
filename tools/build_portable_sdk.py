@@ -33,7 +33,7 @@ CORE_MODULES = (
     "case", "cbor", "cli", "collections", "crc", "cron", "crypto", "csv_file", "cuid", "datagrid",
     "db", "decimal", "devices", "devicetree", "diff", "disk", "docopt", "dotenv", "dsp", "editing",
     "elf", "encoding", "env", "error_context", "fat", "firmware", "forms", "fs", "fs_stream",
-    "fuzzy", "geo", "git_exchange", "glob", "graph", "grid", "history", "html", "http_client", "http_stream",
+    "fuzzy", "geo", "git_exchange", "glob", "graph", "grid", "hdf5", "history", "html", "http_client", "http_stream",
     "humanize", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "log", "math",
     "matrix", "modbus", "mqtt", "multiboot", "multipart", "music", "mysql", "navigation", "net",
     "neural", "numeric", "object_id", "option", "packed", "packet", "parallel", "parquet", "pcm",
