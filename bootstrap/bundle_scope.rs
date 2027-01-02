@@ -44,6 +44,11 @@ pub(crate) fn open_under(root: &File, relative: &Path) -> io::Result<File> {
     regular(platform::open_child(&current, last, false)?)
 }
 
+/// Compare retained handles, never their potentially replaced pathnames.
+pub(crate) fn same_file(left: &File, right: &File) -> io::Result<bool> {
+    platform::same_file(left, right)
+}
+
 #[cfg(unix)]
 mod platform {
     use super::{directory, invalid};
@@ -54,6 +59,7 @@ mod platform {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::OpenOptionsExt;
     use std::path::{Component, Path};
+    use std::os::unix::fs::MetadataExt;
 
     unsafe extern "C" {
         #[cfg_attr(all(target_env = "gnu", target_pointer_width = "32"), link_name = "openat64")]
@@ -130,6 +136,12 @@ mod platform {
         if fd < 0 { return Err(io::Error::last_os_error()); }
         Ok(unsafe { File::from_raw_fd(fd) })
     }
+
+    pub(super) fn same_file(left: &File, right: &File) -> io::Result<bool> {
+        let left = left.metadata()?;
+        let right = right.metadata()?;
+        Ok(left.dev() == right.dev() && left.ino() == right.ino())
+    }
 }
 
 #[cfg(windows)]
@@ -168,6 +180,9 @@ mod platform {
     }
     #[repr(C)]
     struct IoStatusBlock { status: usize, information: usize }
+    // FILE_ID_INFO from winbase.h preserves ReFS's full 128-bit file ID.
+    #[repr(C)]
+    struct FileIdInfo { volume_serial: u64, file_id: [u8; 16] }
 
     #[link(name = "ntdll")]
     unsafe extern "system" {
@@ -177,6 +192,31 @@ mod platform {
             disposition: u32, options: u32, ea: *const c_void,
             ea_length: u32) -> i32;
         fn RtlNtStatusToDosError(status: i32) -> u32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandleEx(handle: *mut c_void, class: i32,
+            information: *mut c_void, length: u32) -> i32;
+    }
+
+    fn information(file: &File) -> io::Result<FileIdInfo> {
+        let mut result = std::mem::MaybeUninit::<FileIdInfo>::uninit();
+        // SAFETY: the output buffer matches FILE_ID_INFO, and the retained
+        // handle stays open throughout the call. FileIdInfo is class 0x12.
+        if unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), 0x12,
+            result.as_mut_ptr().cast(), std::mem::size_of::<FileIdInfo>() as u32) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(unsafe { result.assume_init() })
+    }
+
+    pub(super) fn same_file(left: &File, right: &File) -> io::Result<bool> {
+        let left = information(left)?;
+        let right = information(right)?;
+        // Some filesystems cannot provide a useful identifier. Keep those
+        // roots separate instead of accidentally reusing another asset.
+        Ok(left.file_id != [0; 16] && right.file_id != [0; 16]
+            && left.volume_serial == right.volume_serial && left.file_id == right.file_id)
     }
 
     fn checked(file: &File) -> io::Result<()> {
@@ -266,11 +306,14 @@ mod platform {
     pub(super) fn open_child(_: &File, _: &OsStr, _: bool) -> io::Result<File> {
         Err(io::ErrorKind::Unsupported.into())
     }
+    pub(super) fn same_file(_: &File, _: &File) -> io::Result<bool> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{open_root, open_under};
+    use super::{open_root, open_under, same_file};
     use std::{fs, io, path::Path};
 
     #[cfg(unix)]
@@ -309,6 +352,24 @@ mod tests {
         let root = open_root(&std::env::current_dir()?.canonicalize()?)?;
         assert!(open_under(&root, Path::new("../outside")).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn compares_retained_directory_handles() -> io::Result<()> {
+        let base = std::env::temp_dir().join(format!("rustv-scope-identity-{}", std::process::id()));
+        fs::create_dir(&base)?;
+        let result = (|| {
+            let first = base.join("first");
+            let second = base.join("second");
+            fs::create_dir(&first)?;
+            fs::create_dir(&second)?;
+            let root = open_root(&first.canonicalize()?)?;
+            assert!(same_file(&root, &open_root(&first.canonicalize()?)?)?);
+            assert!(!same_file(&root, &open_root(&second.canonicalize()?)?)?);
+            Ok::<(), io::Error>(())
+        })();
+        fs::remove_dir_all(&base)?;
+        result
     }
 
     #[cfg(windows)]

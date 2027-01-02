@@ -500,7 +500,12 @@ from the same Unit root. Explicit source files pin their resolved parent when
 the source text is read. An in-package source directory alias keeps its
 discovery-time resolved identity; embedded asset path links are rejected.
 The deterministic asset test replaces source and
-asset ancestors after capture; run `python3 tests/compiler/assets.py build/rustv0`
+asset ancestors after capture. `bundle_scope.rs::same_file` compares pinned
+directory handles on Unix and Windows when sharing asset cache roots; the
+Windows implementation uses `GetFileInformationByHandleEx` with the full
+128-bit `FileIdInfo` within the native
+FFI module so the stage-zero compiler builds with stable Rust 1.100.1. Run
+`python3 tests/compiler/assets.py build/rustv0`
 and `python3 tests/compiler/assets.py build/rustv1` for both drivers. Asset
 paths containing links now fail; see `docs/lantern-assets.md` for migration.
 SDK kit notices are still enumerated and reopened by pathname, and

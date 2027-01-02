@@ -75,21 +75,7 @@ impl SourceScope {
 
     fn same_root(&self, other: &Self) -> bool {
         if Arc::ptr_eq(&self.root, &other.root) { return true; }
-        let (Ok(left), Ok(right)) = (self.root.metadata(), other.root.metadata()) else { return false; };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            return left.dev() == right.dev() && left.ino() == right.ino();
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            return left.volume_serial_number().zip(left.file_index())
-                .zip(right.volume_serial_number().zip(right.file_index()))
-                .is_some_and(|(a, b)| a == b);
-        }
-        #[cfg(not(any(unix, windows)))]
-        { false }
+        super::bundle_scope::same_file(&self.root, &other.root).unwrap_or(false)
     }
 }
 
