@@ -638,7 +638,9 @@ assert {"Ipv4Addr.From.u8.4.from", "Ipv4Addr.From.net.Ipv4Addr.from",
 assert outputs["aws-lc-sys.rs"] == ["stdlib/aws_lc_driver/lib.rv"]
 assert outputs["aws-lc-sys_build.rs"] == ["tools/aws_lc_build.rv"]
 assert {"aws_lc_build.rs", "aws_lc_errors.rs", "aws-lc-sys.rs", "aws-lc-sys_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
-assert {"git_build.rs", "rustv_git.rs", "rustv_git_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert {"git_build.rs", "rustv_git_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
+assert "rustv_git.rs" not in contract_coverage.STANDALONE_OUTPUTS
+assert "rustv_git/contract-probes" in contract_coverage.PROBE_FEATURES
 assert {"native_archive.rs", "rustv_sqlite_build.rs", "sqlite_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["http_component.rs"] == ["stdlib/http_component.rv"]
 assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]

@@ -49,7 +49,7 @@ fn _append(mut _Store store, mut bytes part) -> _Store {
 }
 
 // Return the single buffered block directly or join the collected fragments.
-fn _collect(_Store store) -> bytes {
+fn _http_collect_blocks(_Store store) -> bytes {
     if list_len(store.blocks) == 1 { return store.blocks[0]; }
     buf.join(store.blocks,b"")
 }
@@ -66,7 +66,7 @@ fn _token(int c) -> bool {
 }
 
 // Validate the length and token characters of a header field name.
-fn _name(text name) -> bool {
+fn _http_field_name(text name) -> bool {
     let data = encoding.bytes(name);
     let n = buf.len(data);
     if n == 0 || n > 128 { return false; }
@@ -87,7 +87,7 @@ fn _value(text value) -> bool {
 }
 
 // Decode one hexadecimal digit, returning 16 for any other byte.
-fn _hex(int c) -> int {
+fn _http_hex_digit(int c) -> int {
     if c >= 48 && c <= 57 { return c-48; }
     if c >= 65 && c <= 70 { return c-55; }
     if c >= 97 && c <= 102 { return c-87; }
@@ -103,8 +103,8 @@ fn _target(text value) -> bool {
     while i < n {
         let c = data[i];
         if c == 37 {
-            if i+2 >= n || _hex(data[i+1]) == 16 ||
-                _hex(data[i+2]) == 16 { return false; }
+            if i+2 >= n || _http_hex_digit(data[i+1]) == 16 ||
+                _http_hex_digit(data[i+2]) == 16 { return false; }
             i += 3;
             continue;
         }
@@ -117,7 +117,7 @@ fn _target(text value) -> bool {
 // Keep the origin form so routing can decode one path component at a time.
 fn _start(text line, bool buffered) -> result<(Request,bool),int> {
     let parts = text_split(line," ");
-    if list_len(parts) != 3 || !_name(parts[0]) { return err(400); }
+    if list_len(parts) != 3 || !_http_field_name(parts[0]) { return err(400); }
     let legacy = buffered && parts[2] == "HTTP/1.0";
     if !legacy && parts[2] != "HTTP/1.1" { return err(505); }
     if parts[0] == "CONNECT" { return err(501); }
@@ -133,7 +133,7 @@ fn _start(text line, bool buffered) -> result<(Request,bool),int> {
 // Split and validate one header line and trim surrounding field whitespace.
 fn _field(text line) -> result<(text,text),int> {
     let ok(pair) = text.split_once(line,":") else { return err(400); };
-    if !_name(pair[0]) || !_value(pair[1]) { return err(400); }
+    if !_http_field_name(pair[0]) || !_value(pair[1]) { return err(400); }
     ok((text.ascii_lower(pair[0]),text.trim(pair[1])))
 }
 
@@ -199,7 +199,7 @@ fn _host(text host) -> bool {
 // Complete request decoding and assemble the buffered body when streaming is disabled.
 fn _complete(mut Decoder state) -> Decoder {
     if !state.streaming {
-        state.request.body = _collect(state.body);
+        state.request.body = _http_collect_blocks(state.body);
         state.body = _empty();
     }
     state.phase = _Phase::Done;
@@ -273,7 +273,7 @@ fn _spaces(bytes line, mut int i) -> int {
 }
 
 // Advance through a contiguous sequence of token characters.
-fn _word(bytes line, mut int i) -> int {
+fn _http_chunk_word(bytes line, mut int i) -> int {
     while _token(_peek(line,i)) { i += 1; }
     i
 }
@@ -285,14 +285,14 @@ fn _extensions(bytes line, mut int i) -> bool {
         i = _spaces(line,i);
         if _peek(line,i) != 59 { return false; }
         i = _spaces(line,i+1);
-        let name = _word(line,i);
+        let name = _http_chunk_word(line,i);
         if name == i { return false; }
         i = name;
         let equal = _spaces(line,i);
         if _peek(line,equal) != 61 { continue; }
         i = _spaces(line,equal+1);
         if _peek(line,i) != 34 {
-            let end = _word(line,i);
+            let end = _http_chunk_word(line,i);
             if end == i { return false; }
             i = end;
             continue;
@@ -315,7 +315,7 @@ fn _chunk_size(text raw, int limit) -> result<int,int> {
     let mut size = 0;
     let mut i = 0;
     while i < buf.len(line) {
-        let value = _hex(line[i]);
+        let value = _http_hex_digit(line[i]);
         if value == 16 { break; }
         if value>limit || size>(limit-value)/16 { return err(413); }
         size = size * 16 + value;
@@ -333,7 +333,7 @@ fn _informational(text name) -> bool {
 
 // Decode the accumulated request line and advance the framing state according to its phase.
 fn _consume(mut Decoder state) -> result<Decoder,int> {
-    let ok(line) = encoding.text(_collect(state.line)) else { return err(400); };
+    let ok(line) = encoding.text(_http_collect_blocks(state.line)) else { return err(400); };
     state.line = _empty();
     state.cr = false;
     if state.phase == _Phase::Start {
@@ -405,7 +405,7 @@ fn _waiting(Decoder d) -> bool {
 fn receive_request(Incoming input, bytes data) -> result<RequestBlock,int> {
     let before = input.cursor;
     let (next,blocks) = _decode_request(before,data)?;
-    let part = _collect(blocks);
+    let part = _http_collect_blocks(blocks);
     let mut head = none::<Request>();
     let complete = next.phase == _Phase::Done;
     let mut acknowledge = false;
@@ -554,7 +554,7 @@ fn streaming(Reply response) -> bool { response.streamed }
 
 // Append a response header in order with an ASCII token name and printable value.
 fn with_header(mut Reply response, text name, text value) -> result<Reply> {
-    if !_name(name) || !_value(value) { return err("invalid HTTP header"); }
+    if !_http_field_name(name) || !_value(value) { return err("invalid HTTP header"); }
     let key = text.ascii_lower(name);
     if set_contains(set["connection","keep-alive","upgrade","te","transfer-encoding",
         "content-length","content-type","trailer","proxy-connection","date"],key) {

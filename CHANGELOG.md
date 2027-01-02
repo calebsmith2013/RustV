@@ -593,7 +593,7 @@
 ### Fixed
 
 - Web exports now work in output directories with non-UTF-8 names when the system temporary directory is UTF-8. The backend previously panicked while reading the generated file path.
-- SDK coverage builds link the shared Git and regular expression engine to the test runtime so they can record function and branch hits. Ordinary Git builds keep their existing dependency graph.
+- SDK coverage builds link the shared Git and regular expression engine to the test runtime so they can record function and branch hits. Ordinary Git builds keep their existing dependency graph. The contract runner checks the bundled Git probes and can compile HTTP, Git, byte search and regex tests together without helper name collisions.
 - The command, service and developer SDKs can build and use `std regex` without linking the bundled Git library. A clean Linux developer SDK build also generates the Git HTTP exchange module.
 - PNG chunks and other IEEE CRC-32 users process one byte per step with two 16-entry arrays. The RGB PNG encoder rejects adjacent runs before checking candidate matches, using byte checks before reading words.
 - RGB PNG encoding samples pixel residuals for encoder selection, accounts for filter literals when building codes, and falls back to the shared match finder for repeated non-run patterns. A bounded sample of eight-byte sequences catches more distant motifs. RGB Paeth filtering reuses the previous pixel in both rows. This avoids wasted work on noise and oversized output for repeating colors or narrow images. For low-contrast images the sample now confirms longer matches and ignores repeated visits to the same position, reducing unnecessary match searches.

@@ -6776,7 +6776,7 @@ fn test_git_revision_absence() -> result<unit> {
         let refs = |key| ok(some(b"tip"));
         let empty = |id| some(list<bytes>());
         let reject = || { test.expect(false,"provider after complete miss"); none::<result<bytes>>() };
-        let find = |root,i,j| none::<(bytes,bool)>();
+        let find_tree_entry = |root,i,j| none::<(bytes,bool)>();
         test.equal(_revision_base(name,absent,short),_RevisionRead::Missing);
         test.equal(_revision_base("fabc",absent,short),_RevisionRead::Retry);
         test.equal(_revision_base("bad//branch",absent,short),_RevisionRead::Missing);
@@ -6784,11 +6784,11 @@ fn test_git_revision_absence() -> result<unit> {
         for spec in [name,name+"^2","refs/heads/"+name,name+"~99",name+"^{tree}"] {
             let resolve = |base| _revision_root(base,false,true,|id| false,absent,short,peel,empty);
             test.equal(resolve(spec),_RevisionRead::Missing);
-            test.equal(_revision_request(spec+":docs",false,resolve,find,peel,reject),none::<result<bytes>>());
+            test.equal(_revision_request(spec+":docs",false,resolve,find_tree_entry,peel,reject),none::<result<bytes>>());
         }
         let parent = |base| _revision_root(base,false,true,|id| false,refs,short,peel,empty);
         test.equal(parent("HEAD~3"),_RevisionRead::Missing);
-        test.equal(_revision_request("HEAD^2",true,parent,find,peel,reject),none::<result<bytes>>());
+        test.equal(_revision_request("HEAD^2",true,parent,find_tree_entry,peel,reject),none::<result<bytes>>());
         test.equal(_revision_root(name,false,true,|id| false,|key| err("access"),short,peel,empty),_RevisionRead::Retry);
         test.equal(_revision_root("HEAD^",false,true,|id| false,refs,short,peel,|id| none()),_RevisionRead::Retry);
         test.equal(_revision_root(name,false,true,|id| false,refs,short,|id| none(),empty),_RevisionRead::Retry);
@@ -6796,8 +6796,8 @@ fn test_git_revision_absence() -> result<unit> {
         // available. Unknown reflog selectors still go to the provider.
         for spec in ["a..b","a...b","a..","..b",name+"..HEAD","HEAD.."+name+"^{tree}"] {
             test.equal(parent(spec),_RevisionRead::Missing);
-            test.equal(_revision_request(spec,true,parent,find,peel,reject),none::<result<bytes>>());
-            test.equal(_revision_request(spec+":docs",false,parent,find,peel,reject),none::<result<bytes>>());
+            test.equal(_revision_request(spec,true,parent,find_tree_entry,peel,reject),none::<result<bytes>>());
+            test.equal(_revision_request(spec+":docs",false,parent,find_tree_entry,peel,reject),none::<result<bytes>>());
         }
         test.equal(parent("HEAD@{yesterday}"),_RevisionRead::Retry);
         test.equal(parent("a.b"),_RevisionRead::Found(_RevisionValue(1,b"tip",b"root")));
@@ -6813,7 +6813,7 @@ fn test_git_revision_mismatches() -> result<unit> {
         let lookup = |key| ok(some(b"origin"));
         let no_short = |dir,low,high| _RevisionRead::Retry;
         let parents = |id| { test.expect(false,"unexpected parent read"); none::<list<bytes>>() };
-        let find = |root,i,j| { test.expect(false,"unexpected tree read"); none::<(bytes,bool)>() };
+        let find_tree_entry = |root,i,j| { test.expect(false,"unexpected tree read"); none::<(bytes,bool)>() };
         let reject = || { test.expect(false,"retry after verified object kind"); none::<result<bytes>>() };
         for kind in [1,2,3] {
             let peel = |id| some(_RevisionValue(kind,id,b"root"));
@@ -6827,7 +6827,7 @@ fn test_git_revision_mismatches() -> result<unit> {
                 } else {
                     test.equal(resolve(spec),_RevisionRead::Missing);
                     for commit in [true,false] {
-                        test.equal(_revision_request(spec+":child",commit,resolve,find,peel,reject),none::<result<bytes>>());
+                        test.equal(_revision_request(spec+":child",commit,resolve,find_tree_entry,peel,reject),none::<result<bytes>>());
                     }
                 }
             }
@@ -7382,7 +7382,7 @@ fn test_git_at_lookup() -> result<unit> {
         let load = |oid| some(_RevisionValue(2,oid,oid));
         let key = "α-"+int_text(n);
         let spec = "@:"+key;
-        let find = |tree,i,j| {
+        let find_tree_entry = |tree,i,j| {
             test.equal((tree,spec[i..j]),(b"tree",key));
             some((b"member",true))
         };
@@ -7391,7 +7391,7 @@ fn test_git_at_lookup() -> result<unit> {
             let hit = _revision_request(source,false,|name| {
                 test.equal(name,base);
                 _RevisionRead::Found(item)
-            },find,load,reject);
+            },find_tree_entry,load,reject);
             test.equal(hit,some(ok(root)));
         }
         let read = |name| {

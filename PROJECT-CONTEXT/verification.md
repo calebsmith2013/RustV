@@ -4439,6 +4439,13 @@ fixture is lowered separately and links the SDK's own Git library.
 Run `python3 tools/contracts.py stdlib.git_exports --sdk-coverage --stage 2`
 and inspect `library.untouched` in the report.
 
+Run `python3 tests/contract_runner.py` to check the probe inventory and
+the names shared by suites linked into one program. HTTP stream helpers,
+byte search and regex share that namespace. Give private helpers distinct
+names and keep the Git revision callback `find_tree_entry` distinct from
+the regex function `find`. Check the combined program with
+`python3 tools/contracts.py stdlib.adapters stdlib.cert_policy stdlib.git stdlib.git_build stdlib.http_listener stdlib.http_retry stdlib.matching_bytes stdlib.regex_budget stdlib.time --stage 2 --cases 8 --timeout 3600`.
+
 In `test_git_local_fast_forward` copy the fixture for each input. Fetch
 changes the remote-tracking reference, so sharing a checkout would lose
 the first observation of a missing upstream. In `test_git_unborn_branch`

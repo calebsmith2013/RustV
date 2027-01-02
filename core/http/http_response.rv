@@ -29,7 +29,7 @@ fn _blank_status() -> ResponseHead {
 // Start a response decoder with the original case-sensitive HTTP method and a total body byte
 // budget.
 fn receiver(text method, int max_body) -> result<Receiver> {
-    if !_name(method) { return err("invalid response method"); }
+    if !_http_field_name(method) { return err("invalid response method"); }
     ok(Receiver(method,max_body,_Reading::Status,_empty(),false,0,0,0,_blank_status(),true,
         _Progress(0,0,0,false,false,false,false),list<ResponseHead>(),none(),0,list<(text,text)>(),false,false,false))
 }
@@ -80,7 +80,7 @@ fn _connection_words(ResponseHead head) -> result<set<text>> {
     for line in response_headers(head,"connection") {
         for piece in text_split(line,",") {
             let key = text.ascii_lower(text.trim(piece));
-            if !_name(key) { return err("invalid Connection token"); }
+            if !_http_field_name(key) { return err("invalid Connection token"); }
             set_insert(words,key);
         }
     }
@@ -179,7 +179,7 @@ fn _client_field(bytes raw) -> result<(text,text)> {
     }
     if colon==buf.len(raw) { return err("invalid response field"); }
     let name = text.ascii_lower(encoding.text(raw[..colon])?);
-    if !_name(name) || name=="content-length" || name=="connection" ||
+    if !_http_field_name(name) || name=="content-length" || name=="connection" ||
         name=="transfer-encoding" || name=="upgrade" {
         return err("invalid response field");
     }
@@ -303,7 +303,7 @@ fn _receive(mut Receiver state, bytes data, bool client, bool headers_only) -> r
                     if !rule.switched { state.overhead = 0; }
                 }
             } else {
-                let entry = _response_line(state.phase,_collect(state.line),client,
+                let entry = _response_line(state.phase,_http_collect_blocks(state.line),client,
                     list_len(state.current.fields),list_len(state.trailers),state.limit-state.received)?;
                 state.line = _empty();
                 state.cr = false;
@@ -342,7 +342,7 @@ fn _receive(mut Receiver state, bytes data, bool client, bool headers_only) -> r
         state.reusable = state.keep && !state.switched;
     }
     state.progress = _progress(state);
-    ok(Received(state,_collect(out),data[pos..]))
+    ok(Received(state,_http_collect_blocks(out),data[pos..]))
 }
 
 // Signal an orderly end of stream. This finishes a close-delimited body, rejects premature EOF

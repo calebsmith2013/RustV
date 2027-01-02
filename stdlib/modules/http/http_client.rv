@@ -58,7 +58,7 @@ mod requests {
 
         // Check an HTTP field name against the shared stream grammar.
         pub(super) async fn rv_valid_name(text name) -> bool {
-            await_rust(crate::http_stream::rv__name(name))
+            await_rust(crate::http_stream::rv__http_field_name(name))
         }
 
         // Apply the policy for caller-supplied sensitive headers.
