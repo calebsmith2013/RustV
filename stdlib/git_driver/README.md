@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Byte utilities](../../core/git/git_utility.rv) parse bounded integers,
+compare byte strings, split fields and search binary buffers. The
+[adapter](utility.rv) returns cursors in caller-owned storage. It reuses
+the vector search and stable sort for callbacks with a payload.
+
 [Revision history](../../core/git/git_divergence.rv) follows parents in
 generation or timestamp order. The [adapter](divergence.rv) borrows node
 identities and parent lists from a single walk. RustV tracks each side

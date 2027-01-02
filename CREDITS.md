@@ -80,7 +80,10 @@ of another. Check the lockfile and notices for the build you distribute.
   follow config_cache.c, proxy.c and trace.c. Configuration lists use the
   read, write and snapshot rules from config_list.c. Read-only backends
   follow config_mem.c and config_snapshot.c. Reachability and divergence
-  follow the parent marking rules in graph.c.
+  follow the parent marking rules in graph.c. The byte utilities
+  follow util.c, including Austin Appleby's public-domain MurmurHash3
+  table hash. The [driver notice](stdlib/git_driver/NOTICE.txt) includes
+  the University of California terms for binary search.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

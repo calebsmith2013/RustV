@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// Keep the position after a run of digits even if it no longer fits.
+// The 32-bit reader publishes neither the end nor the value on error.
+eq enum _GitInteger { Value(i64,int), Missing, Overflow(int), Narrow(int) }
+
+// Return a sentinel outside every supported radix.
+fn _git_digit(int c) -> int {
+    if c>=48 && c<=57 { return c-48; }
+    let lower=_wild_fold(c,true);
+    if lower>=97 && lower<=122 { lower-87 } else { 36 }
+}
+
+// A leading zero selects octal unless followed by a hex prefix with
+// room for a digit. A sign belongs to the number, even at INT64_MIN.
+fn _git_read_integer(int size, i32 radix, bool narrow, fn(int) -> int read) -> _GitInteger {
+    let mut cursor=0;
+    while cursor<size && _git_line_space(read(cursor)) { cursor+=1; }
+    if cursor==size || radix<0i32 || radix>36i32 { return _GitInteger::Missing; }
+    let negative=read(cursor)==45;
+    if negative || read(cursor)==43 { cursor+=1; }
+    if cursor==size { return _GitInteger::Missing; }
+    let zero=read(cursor)==48;
+    let hex=zero && size-cursor>2 && _wild_fold(read(cursor+1),true)==120;
+    let mut base=option_unwrap_or(to_int(radix),0);
+    if base==0 { base=if hex { 16 } else if zero { 8 } else { 10 }; }
+    if base==16 && hex { cursor+=2; }
+    let first=cursor;
+    let limit=if negative { 0x8000000000000000 } else { 0x7fffffffffffffff };
+    let mut magnitude=0;
+    let mut overflow=false;
+    while cursor<size {
+        let d=_git_digit(read(cursor));
+        if d>=base { break; }
+        if magnitude>(limit-d)/base { overflow=true; }
+        else { magnitude=magnitude*base+d; }
+        cursor+=1;
+    }
+    if cursor==first { return _GitInteger::Missing; }
+    if overflow { return _GitInteger::Overflow(cursor); }
+    let small=if negative { 2147483648 } else { 2147483647 };
+    if narrow && magnitude>small {
+        return _GitInteger::Narrow(cursor);
+    }
+    let bits=if negative && magnitude!=0 { (0xffffffffffffffff-magnitude)+1 } else { magnitude };
+    _GitInteger::Value(bit_cast::<i64>(bits),cursor)
+}
+
+// The lexical parser accepts a valueless setting as true. The higher
+// configuration layer can still try a numeric spelling after a miss.
+fn _git_word_bool(bool absent, fn(int) -> int read) -> option<i32> {
+    if absent { return some(1i32); }
+    if read(0)==0 { return some(0i32); }
+    for (word,value) in [(b"true",1i32),(b"yes",1i32),(b"on",1i32),
+                         (b"false",0i32),(b"no",0i32),(b"off",0i32)] {
+        let mut i=0;
+        while i<buf.len(word) && _wild_fold(read(i),true)==word[i] { i+=1; }
+        if i==buf.len(word) && read(i)==0 { return some(value); }
+    }
+    none()
+}
+
+// For paths that differ only in case, the first raw difference breaks
+// the tie. In prefix mode the second argument may finish first.
+fn _git_byte_order(int limit, bool fold, bool tie, bool prefix, bool signed,
+                   fn(int) -> int left, fn(int) -> int right) -> i32 {
+    let mut secondary=0i32;
+    for i in 0..limit {
+        let a=left(i);
+        let b=right(i);
+        if prefix && b==0 { return 0i32; }
+        let x=_wild_fold(a,fold);
+        let y=_wild_fold(b,fold);
+        if x!=y { return option_unwrap_or(to_i32(x),0i32)-option_unwrap_or(to_i32(y),0i32); }
+        if x==0 { return secondary; }
+        if tie && secondary==0i32 && a!=b {
+            secondary=option_unwrap_or(to_i32(a),0i32)-option_unwrap_or(to_i32(b),0i32);
+        }
+    }
+    if !prefix { return secondary; }
+    let c=option_unwrap_or(to_i32(right(limit)),0i32);
+    if signed && c>=128i32 { 256i32-c } else { -c }
+}
+
+// Skip leading separators for a token, but keep an empty field for
+// a delimited record. The latter must end with a separator.
+fn _git_token_span(bool skip, fn(int) -> int read, fn(int) -> bool delimiter)
+        -> option<(int,int,bool)> {
+    let mut pos=0;
+    if skip {
+        while read(pos)!=0 && delimiter(read(pos)) { pos+=1; }
+        if read(pos)==0 { return none(); }
+    }
+    let start=pos;
+    while read(pos)!=0 && !delimiter(read(pos)) { pos+=1; }
+    let split=read(pos)!=0;
+    if !split && !skip { return none(); }
+    some((start,pos,split))
+}
+
+// Strip the quoting byte before each escaped byte, retaining a trailing
+// backslash. Move the terminator only if the string got shorter.
+fn _git_quoted_bytes(fn(int) -> int read, mut fn(int,int) -> unit write) -> int {
+    let mut pos=0;
+    let mut out=0;
+    while read(pos)!=0 {
+        if read(pos)==92 && read(pos+1)!=0 { pos+=1; }
+        if pos!=out { write(out,read(pos)); }
+        pos+=1;
+        out+=1;
+    }
+    if out!=pos { write(out,0); }
+    out
+}
+
+// Search counted bytes, including zeros. When the second byte misses,
+// the first pair determines whether we can skip the next candidate.
+fn _git_memory_at(int size, int width, fn(int) -> int read, fn(int) -> int needle,
+                  fn(int) -> bool tail) -> option<int> {
+    if width==0 || width>size { return none(); }
+    let first=needle(0);
+    if width==1 {
+        for i in 0..size { if read(i)==first { return some(i); } }
+        return none();
+    }
+    let second=needle(1);
+    let mut pos=0;
+    while pos<=size-width {
+        if read(pos+1)!=second { pos+=if first==second { 2 } else { 1 }; }
+        else {
+            if read(pos)==first && tail(pos) { return some(pos); }
+            pos+=if first==second { 1 } else { 2 };
+        }
+    }
+    none()
+}
+
+// The pinned client's non-cryptographic table hash is Austin Appleby's
+// MurmurHash3 variant with evolving constants. Full words use native
+// byte order, and a final partial word always starts at the low byte.
+fn _git_bucket_hash(int length, int seed, bool little, fn(int) -> int byte) -> int {
+    let mask=0xffffffff;
+    let mut h=0x971e137b ^ seed;
+    let mut c=0x95543787;
+    let mut d=0x2ad7eb25;
+    let mut start=0;
+    while start<length {
+        let size=if length-start<4 { length-start } else { 4 };
+        let mut block=0;
+        for i in 0..size {
+            let offset=if little || size<4 { i } else { 3-i };
+            block=block|(byte(start+i)<<(offset*8));
+        }
+        let first=(block*c)&mask;
+        let rotated=((first<<11)|(first>>21))&mask;
+        h=((h ^ ((rotated*d)&mask))*3+0x52dce729)&mask;
+        c=(c*5+0x7b7d159c)&mask;
+        d=(d*5+0x6bce6396)&mask;
+        start+=size;
+    }
+    h=h ^ length;
+    h=((h ^ (h>>16))*0x85ebca6b)&mask;
+    h=((h ^ (h>>13))*0xc2b2ae35)&mask;
+    h ^ (h>>16)
+}
+
+// Render one diagnostic row without retaining the complete input.
+fn _git_display_row(int start, int size, fn(int) -> int byte) -> bytes {
+    let mut line=list<int>();
+    let mut digits=8;
+    while digits<16 && (start>>(digits*4))!=0 { digits+=1; }
+    while digits!=0 {
+        digits-=1;
+        push(line,_git_oid_hex((start>>(digits*4))&15));
+    }
+    push(line,32);
+    push(line,32);
+    for i in 0..16 {
+        if i<size {
+            let c=byte(i);
+            push(line,_git_oid_hex(c>>4));
+            push(line,_git_oid_hex(c&15));
+        } else {
+            push(line,32);
+            push(line,32);
+        }
+        push(line,32);
+        if i==8 && size!=8 { push(line,32); }
+    }
+    push(line,32);
+    push(line,124);
+    for i in 0..size {
+        let c=byte(i);
+        push(line,if c>=32 && c<=126 { c } else { 46 });
+    }
+    push(line,124);
+    push(line,10);
+    option_unwrap_or(buf.from_octets(line),b"")
+}

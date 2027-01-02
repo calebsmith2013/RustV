@@ -1,0 +1,306 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Paths and config values are byte strings. Borrow foreign storage only
+// during the call and return positions in the original buffer.
+use super::{primitives as rv,strings,Compare};
+use super::super::buffers::Output;
+use std::ffi::{c_char,c_int,c_void,CStr};
+use std::ptr::{null,null_mut};
+use std::slice::from_raw_parts;
+use std::io::Write;
+
+extern "C" {
+    // Record a conversion failure in the calling thread.
+    fn git_error_set_str(c_int class,*const c_char message) -> c_int;
+}
+
+// Invalid numbers leave the destination alone. A 64-bit overflow still
+// consumes all matching digits, but the narrowing wrapper hides that end.
+unsafe fn integer(*const u8 input,usize size,*mut *const u8 end,c_int radix,bool narrow) -> Option<i64> {
+    use rv::rv__GitInteger as Parsed;
+    unsafe {
+        match rv::rv__git_read_integer(size as u64,radix,narrow,|i| *input.add(i as usize) as u64) {
+            Parsed::v_Value(value,stop) => {
+                if !end.is_null() { *end=input.add(stop as usize); }
+                return Some(value);
+            }
+            Parsed::v_Overflow(stop) => {
+                if !narrow && !end.is_null() { *end=input.add(stop as usize); }
+                git_error_set_str(3,b"failed to convert string to long: overflow error\0".as_ptr().cast());
+            }
+            Parsed::v_Missing => {
+                git_error_set_str(3,b"failed to convert string to long: not a number\0".as_ptr().cast());
+            }
+            Parsed::v_Narrow(stop) => {
+                let mut message=b"failed to convert: '".to_vec();
+                message.extend_from_slice(from_raw_parts(input,stop as usize));
+                message.extend_from_slice(b"' is too large\0");
+                git_error_set_str(3,message.as_ptr().cast());
+            }
+        }
+    }
+    None
+}
+
+// Parse a bounded signed integer without requiring a terminator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strntol64(*mut i64 out,*const u8 input,usize size,
+    *mut *const u8 end,c_int radix) -> c_int {
+    unsafe {
+        let Some(number)=integer(input,size,end,radix,false) else { return -1; };
+        *out=number;
+        0
+    }
+}
+
+// Publish the value and the cursor only if both conversions succeed.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strntol32(*mut i32 out,*const u8 input,usize size,
+    *mut *const u8 end,c_int radix) -> c_int {
+    unsafe {
+        let Some(number)=integer(input,size,end,radix,true) else { return -1; };
+        *out=number as i32;
+        0
+    }
+}
+
+// Bounded prefix comparison reads only the prefix at the limit.
+unsafe fn order(*const u8 a,*const u8 b,usize size,bool fold,bool tie,bool prefix) -> c_int {
+    rv::rv__git_byte_order(size as u64,fold,tie,prefix,c_char::MIN<0,
+        |i| unsafe { *a.add(i as usize) as u64 },|i| unsafe { *b.add(i as usize) as u64 })
+}
+
+// Compare whole strings with ASCII case folding.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strcasecmp(*const u8 a,*const u8 b) -> c_int {
+    unsafe { order(a,b,usize::MAX,true,false,false) }
+}
+
+// Use the original bytes to resolve ties between equivalent spellings.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strcasesort_cmp(*const u8 a,*const u8 b) -> c_int {
+    unsafe { order(a,b,usize::MAX,true,true,false) }
+}
+
+// A zero-length comparison reads neither pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strncasecmp(*const u8 a,*const u8 b,usize size) -> c_int {
+    unsafe { order(a,b,size,true,false,false) }
+}
+
+// Counted conversion continues past embedded zeros.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strntolower(*mut u8 data,usize size) {
+    for i in 0..size {
+        unsafe {
+            let p=data.add(i);
+            *p=rv::rv__wild_fold(*p as u64,true) as u8;
+        }
+    }
+}
+
+// Leave the string terminator intact.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strtolower(*mut u8 data) {
+    unsafe { rustv_git__strntolower(data,CStr::from_ptr(data.cast()).to_bytes().len()); }
+}
+
+// The second operand is a complete prefix.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__prefixcmp(*const u8 text,*const u8 prefix) -> c_int {
+    unsafe { order(text,prefix,usize::MAX,false,false,true) }
+}
+
+// A counted path need not have a terminator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__prefixncmp(*const u8 text,usize size,*const u8 prefix) -> c_int {
+    unsafe { order(text,prefix,size,false,false,true) }
+}
+
+// Fold only ASCII letters in path prefixes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__prefixcmp_icase(*const u8 text,*const u8 prefix) -> c_int {
+    unsafe { order(text,prefix,usize::MAX,true,false,true) }
+}
+
+// Apply case folding within the caller's byte limit.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__prefixncmp_icase(*const u8 text,usize size,*const u8 prefix) -> c_int {
+    unsafe { order(text,prefix,size,true,false,true) }
+}
+
+// Align the two terminators without forming a pointer before the path.
+unsafe fn suffix_order(*const u8 text,*const u8 suffix,bool fold) -> c_int {
+    unsafe {
+        let size=CStr::from_ptr(text.cast()).to_bytes().len();
+        let len=CStr::from_ptr(suffix.cast()).to_bytes().len();
+        if len>size { return -1; }
+        order(text.add(size-len),suffix,len,fold,false,false)
+    }
+}
+
+// Match a complete trailing byte sequence.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__suffixcmp(*const u8 text,*const u8 suffix) -> c_int {
+    unsafe { suffix_order(text,suffix,false) }
+}
+
+// Match a complete trailing sequence with folded ASCII letters.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__suffixcmp_icase(*const u8 text,*const u8 suffix) -> c_int {
+    unsafe { suffix_order(text,suffix,true) }
+}
+
+// Absence of a field must preserve the input and the cursor.
+unsafe fn field(*mut *mut u8 cursor,*const u8 separators,bool skip) -> *mut u8 {
+    unsafe {
+        let p=*cursor;
+        let sep=CStr::from_ptr(separators.cast()).to_bytes();
+        let Some((start,end,split))=rv::rv__git_token_span(skip,
+            |i| *p.add(i as usize) as u64,|c| sep.contains(&(c as u8))) else { return null_mut(); };
+        let stop=p.add(end as usize);
+        if split { *stop=0; }
+        *cursor=stop.add(split as usize);
+        p.add(start as usize)
+    }
+}
+
+// Skip separators and accept the final unterminated token.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strtok(*mut *mut u8 cursor,*const u8 separators) -> *mut u8 {
+    unsafe { field(cursor,separators,true) }
+}
+
+// Empty fields count, but a separator must close each returned field.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strsep(*mut *mut u8 cursor,*const u8 separators) -> *mut u8 {
+    unsafe { field(cursor,separators,false) }
+}
+
+// Include the newline, even if a zero byte occurs earlier.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__linenlen(*const u8 data,usize size) -> usize {
+    rv::rv__git_line_end(0,size as u64,|i| unsafe { *data.add(i as usize) as u64 }) as usize
+}
+
+// Search foreign buffers without copying them or requiring valid text.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__memmem(*const u8 data,usize size,*const u8 needle,usize width) -> *const u8 {
+    unsafe {
+        rv::rv__git_memory_at(size as u64,width as u64,
+            |i| *data.add(i as usize) as u64,|i| *needle.add(i as usize) as u64,
+            |i| from_raw_parts(data.add(i as usize+2),width-2)==from_raw_parts(needle.add(2),width-2))
+            .map_or(null(),|i| data.add(i as usize))
+    }
+}
+
+// Write one row at a time. A closed diagnostic stream cannot unwind into C.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__hexdump(*const u8 data,usize size) {
+    let mut stream=std::io::stdout().lock();
+    for start in (0..size).step_by(16) {
+        let row=rv::rv__git_display_row(start as u64,(size-start).min(16) as u64,
+            |i| unsafe { *data.add(start+i as usize) as u64 });
+        if stream.write_all(row.as_ref()).is_err() { return; }
+    }
+    let _=stream.write_all(b"\n");
+}
+
+// Preserve the pinned table's native word order and unsigned seed.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__hash(*const u8 data,c_int size,u32 seed) -> u32 {
+    rv::rv__git_bucket_hash(size.max(0) as u64,seed as u64,cfg!(target_endian="little"),
+        |i| unsafe { *data.add(i as usize) as u64 }) as u32
+}
+
+type CompareWith = unsafe extern "C" fn(*const c_void,*const c_void,*mut c_void) -> c_int;
+
+// A missing key still has an insertion position.
+unsafe fn locate(*const *mut c_void table,usize count,*mut usize pos,
+    impl Fn(*mut c_void) -> c_int compare) -> c_int {
+    let (found,at)=rv::rv__git_vector_find(count as u64,true,|i| unsafe { compare(*table.add(i as usize)) });
+    if !pos.is_null() { unsafe { *pos=at as usize; } }
+    if found { 0 } else { -3 }
+}
+
+// Compare the search key with the entry in each pointer slot.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__bsearch(*const *mut c_void table,usize count,*const c_void key,
+    Compare compare,*mut usize pos) -> c_int {
+    unsafe { locate(table,count,pos,|item| compare(key,item)) }
+}
+
+// Pass the original context to each comparison.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__bsearch_r(*const *mut c_void table,usize count,*const c_void key,
+    CompareWith compare,*mut c_void context,*mut usize pos) -> c_int {
+    unsafe { locate(table,count,pos,|item| compare(key,item,context)) }
+}
+
+// Adapt a pointer comparator to byte ordering.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strcmp_cb(*const c_void a,*const c_void b) -> c_int {
+    unsafe { order(a.cast(),b.cast(),usize::MAX,false,false,false) }
+}
+
+// Adapt the folded comparator for pointer tables.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strcasecmp_cb(*const c_void a,*const c_void b) -> c_int {
+    unsafe { rustv_git__strcasecmp(a.cast(),b.cast()) }
+}
+
+// Preserve the output if the value needs another parser.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__parse_bool(*mut c_int out,*const u8 value) -> c_int {
+    let parsed=rv::rv__git_word_bool(value.is_null(),|i| unsafe { *value.add(i as usize) as u64 });
+    let Some(flag)=parsed else { return -1; };
+    unsafe { *out=flag; }
+    0
+}
+
+// Compact in place with separate read and write positions.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__unescape(*mut u8 data) -> usize {
+    if data.is_null() { return 0; }
+    unsafe {
+        rv::rv__git_quoted_bytes(|i| *data.add(i as usize) as u64,
+            |i,c| *data.add(i as usize)=c as u8) as usize
+    }
+}
+
+// Keep the comparator's pointers inside the caller's record array,
+// including for wide and unaligned records.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__qsort_r(*mut u8 base,usize count,usize width,
+    CompareWith compare,*mut c_void context) {
+    if count<2 || width==0 || count>isize::MAX as usize/width { return; }
+    let at=|i:u64| unsafe { base.add(i as usize*width) };
+    rv::rv__git_stable_sort(count as u64,
+        |a,b| unsafe { compare(at(a).cast(),at(b).cast(),context)<0 },
+        |a,b| unsafe { std::ptr::swap_nonoverlapping(at(a),at(b),width); });
+}
+
+// Unix accepts arbitrary name and value bytes. Windows uses Unicode
+// names and treats a variable with an empty value as missing.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__getenv(*mut Output out,*const u8 name) -> c_int {
+    unsafe { strings::rustv_git_str_clear(out); }
+    let key=unsafe { CStr::from_ptr(name.cast()) };
+    #[cfg(unix)]
+    let name=<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(key.to_bytes());
+    #[cfg(not(unix))]
+    let Ok(name)=key.to_str() else { return -1; };
+    let Some(value)=std::env::var_os(name) else { return -3; };
+    #[cfg(unix)]
+    let bytes=std::os::unix::ffi::OsStrExt::as_bytes(value.as_os_str());
+    #[cfg(not(unix))]
+    let Some(bytes)=value.to_str().map(str::as_bytes) else { return -1; };
+    if cfg!(windows) && bytes.is_empty() { return -3; }
+    unsafe { strings::rustv_git_str_set(out,bytes.as_ptr(),bytes.len()) }
+}
+
+// Keep index and pack jobs within the available CPU allocation.
+#[no_mangle]
+pub extern "C" fn rustv_git__online_cpus() -> c_int {
+    std::thread::available_parallelism().map_or(1,|n| n.get().min(c_int::MAX as usize) as c_int)
+}

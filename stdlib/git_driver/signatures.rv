@@ -7,6 +7,7 @@ use super::allocation::rustv_git__substrdup as git__substrdup;
 use super::{calendar,git__allocator,primitives};
 use super::strings::{rustv_git_str_init,rustv_git_str_dispose,rustv_git_str_put,rustv_git_str_puts};
 use super::super::buffers::Output;
+use super::utility::rustv_git__getenv as git__getenv;
 use std::ffi::{c_char,c_int,c_void,CStr};
 use std::mem::{offset_of,size_of};
 use std::ptr;
@@ -38,8 +39,6 @@ unsafe extern "C" {
     fn git_config_get_string(*mut *const u8 out, *const c_void config, *const u8 key) -> c_int;
     // Release the snapshot and its strings.
     fn git_config_free(*mut c_void config);
-    // Read a single environment variable into the supplied output.
-    fn git__getenv(*mut Output out, *const u8 key) -> c_int;
     // Record a parse failure in the client's error state.
     fn git_error_set_str(c_int class, *const c_char message) -> c_int;
     // Save the current error while checking the fallback email.

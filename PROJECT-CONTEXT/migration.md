@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_utility.rv` owns the counted number, token, case, byte
+search and table hash rules from `util.c`. Only the 64-bit reader
+publishes the end on overflow. The adapter in `stdlib/git_driver/utility.rv`
+also handles process environment bytes, output and CPU availability.
+`stdlib.git_build` checks both byte orders. `stdlib.git_exports` checks
+the linked entry points and pointer updates in `tests/contracts/git_calls.rv`.
+
 `core/git/git_divergence.rv` marks both sides of a revision walk, including
 revisits when an ancestor becomes shared. The ranking uses generation
 only when both nodes have it. The borrowed keys expire with the walk.

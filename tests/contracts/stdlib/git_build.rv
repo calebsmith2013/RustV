@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std bytes as buf;
 
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -96,6 +97,34 @@ fn test_git_build_options() -> result<unit> {
                      "git_graph_ahead_behind=rustv_git_graph_ahead_behind",
                      "git_graph_descendant_of=rustv_git_graph_descendant_of",
                      "git_graph_reachable_from_any=rustv_git_graph_reachable_from_any",
+                     "git__strntol64=rustv_git__strntol64",
+                     "git__strntol32=rustv_git__strntol32",
+                     "git__strcasecmp=rustv_git__strcasecmp",
+                     "git__strcasesort_cmp=rustv_git__strcasesort_cmp",
+                     "git__strncasecmp=rustv_git__strncasecmp",
+                     "git__strntolower=rustv_git__strntolower",
+                     "git__strtolower=rustv_git__strtolower",
+                     "git__prefixcmp=rustv_git__prefixcmp",
+                     "git__prefixncmp=rustv_git__prefixncmp",
+                     "git__prefixcmp_icase=rustv_git__prefixcmp_icase",
+                     "git__prefixncmp_icase=rustv_git__prefixncmp_icase",
+                     "git__suffixcmp=rustv_git__suffixcmp",
+                     "git__suffixcmp_icase=rustv_git__suffixcmp_icase",
+                     "git__strtok=rustv_git__strtok",
+                     "git__strsep=rustv_git__strsep",
+                     "git__linenlen=rustv_git__linenlen",
+                     "git__memmem=rustv_git__memmem",
+                     "git__hexdump=rustv_git__hexdump",
+                     "git__hash=rustv_git__hash",
+                     "git__bsearch=rustv_git__bsearch",
+                     "git__bsearch_r=rustv_git__bsearch_r",
+                     "git__strcmp_cb=rustv_git__strcmp_cb",
+                     "git__strcasecmp_cb=rustv_git__strcasecmp_cb",
+                     "git__parse_bool=rustv_git__parse_bool",
+                     "git__unescape=rustv_git__unescape",
+                     "git__qsort_r=rustv_git__qsort_r",
+                     "git__getenv=rustv_git__getenv",
+                     "git__online_cpus=rustv_git__online_cpus",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -1602,6 +1631,90 @@ fn test_git_build_history() -> result<unit> {
         test.equal(_git_history(1,[other,merge,merge],true,read),ok((0,0,true)));
         test.equal(_git_history(merge,[left,right],true,read),ok((0,0,false)));
         test.equal(_git_history(other,[right],true,read),ok((0,0,false)));
+        ok(())
+    })
+}
+
+fn test_git_build_utility() -> result<unit> {
+    let parse=|s:bytes,radix:i32,narrow:bool| _git_read_integer(buf.len(s),radix,narrow,|i| s[i]);
+    let missing=_GitInteger::Missing;
+    test.equal(parse(b" ",0i32,false),missing);
+    test.equal(parse(b" +",0i32,false),missing);
+    test.equal(parse(b"0xg",0i32,false),missing);
+    test.equal(parse(b"0x",16i32,false),_GitInteger::Value(0i64,1));
+    test.equal(parse(b"9",-1i32,false),missing);
+    test.equal(parse(b"1",37i32,false),missing);
+    test.equal(parse(b"0009",1i32,true),_GitInteger::Value(0i64,3));
+    test.equal(parse(b" \t-0X80z",0i32,true),_GitInteger::Value(-128i64,7));
+    test.equal(parse(b"+0779",0i32,true),_GitInteger::Value(63i64,4));
+    test.equal(parse(b"-0",10i32,false),_GitInteger::Value(0i64,2));
+    test.equal(parse(b"Z.",36i32,false),_GitInteger::Value(35i64,1));
+    test.equal(parse(b"2147483648",10i32,true),_GitInteger::Narrow(10));
+    test.equal(parse(b"-2147483648",0i32,true),_GitInteger::Value(-2147483648i64,11));
+    test.equal(parse(b"-2147483649",0i32,true),_GitInteger::Narrow(11));
+    test.equal(parse(b"9223372036854775807",0i32,false),_GitInteger::Value(9223372036854775807i64,19));
+    test.equal(parse(b"-9223372036854775808",0i32,false),
+               _GitInteger::Value(bit_cast::<i64>(0x8000000000000000),20));
+    test.equal(parse(b"9223372036854775808009!",0i32,false),_GitInteger::Overflow(22));
+    test.equal(parse(b"-9223372036854775809",0i32,false),_GitInteger::Overflow(20));
+    test.equal(_git_word_bool(true,|i| 0),some(1i32));
+    for s in [b"TRUE\0",b"Yes\0",b"on\0"] {
+        test.equal(_git_word_bool(false,|i| s[i]),some(1i32));
+    }
+    for s in [b"false\0",b"NO\0",b"oFF\0",b"\0"] {
+        test.equal(_git_word_bool(false,|i| s[i]),some(0i32));
+    }
+    for s in [b"true!\0",b"1\0",b"fa\0"] { test.equal(_git_word_bool(false,|i| s[i]),none::<i32>()); }
+    let compare=|a:bytes,b:bytes,fold:bool,tie:bool,prefix:bool,limit:int,signed:bool| {
+        _git_byte_order(limit,fold,tie,prefix,signed,|i| a[i],|i| b[i])
+    };
+    test.equal(compare(b"aB\0",b"Ab\0",true,true,false,3,true),32i32);
+    test.equal(compare(b"aX\0",b"Ay\0",true,true,false,3,true),-1i32);
+    test.equal(compare(b"b\0",b"B\0",false,false,false,2,true),32i32);
+    test.equal(compare(b"ABC",b"a\0",true,false,true,3,true),0i32);
+    test.equal(compare(b"ab",b"ABc",true,false,true,2,false),-99i32);
+    test.equal(compare(b"",hex"ff",false,false,true,0,true),1i32);
+    test.equal(compare(b"",hex"ff",false,false,true,0,false),-255i32);
+    test.equal(compare(b"a",b"a",false,false,false,1,true),0i32);
+    let span=|s:bytes,skip:bool| _git_token_span(skip,|i| s[i],|c| c==44);
+    test.equal(span(b",,a,b\0",true),some((2,3,true)));
+    test.equal(span(b",,a,b\0",false),some((0,0,true)));
+    test.equal(span(b",,a\0",true),some((2,3,false)));
+    test.equal(span(b",,\0",true),none());
+    test.equal(span(b"abc\0",false),none());
+    let raw=b"a\\b\\\0";
+    let mut changes=list<(int,int)>();
+    test.equal(_git_quoted_bytes(|i| raw[i],|i,c| { push(changes,(i,c)); }),3);
+    test.equal(changes,[(1,98),(2,92),(3,0)]);
+    test.equal(_git_quoted_bytes(|i| 0,|i,c| {}),0);
+    let known=[0xe6bc5bcb,0xe5ffbe26,0xc3b5d7b8,0x91bce7b3,0x543ba0f8,0xefad4e04,
+               0xbd23f674,0xa9821b3d,0x67cf4068,0x3c5db442];
+    for i in 0..list_len(known) { test.equal(_git_bucket_hash(i,17,true,|j| j),known[i]); }
+    test.equal(_git_bucket_hash(9,17,false,|i| i),0x2c636ca9);
+    let full=_git_display_row(0,16,|i| 32+i);
+    test.equal(full[..12],b"00000000  20");
+    test.equal(full[61..],b" !\"#$%&'()*+,-./|\n");
+    let partial=_git_display_row(0x100000000,8,|i| if i==0 { 255 } else { i });
+    test.equal(partial[..13],b"100000000  ff");
+    test.equal(partial[61..],b"........|\n");
+    trials(|n| {
+        let source=sample_bytes(n,36);
+        let find=|s:bytes,q:bytes| _git_memory_at(buf.len(s),buf.len(q),|i| s[i],|i| q[i],
+            |pos| s[pos+2..pos+buf.len(q)]==q[2..]);
+        test.equal(find(b"aaa",b"aa"),some(0));
+        test.equal(find(b"xaaabab",b"aab"),some(2));
+        test.equal(find(b"xaxy",b"xy"),some(2));
+        test.equal(find(b"xyz",b"z"),some(2));
+        test.equal(find(b"xy",b"z"),none());
+        test.equal(find(b"xy",b"xyx"),none());
+        test.equal(find(b"xx",b""),none());
+        test.equal(find(b"xzax",b"aa"),none());
+        let width=n%14+1;
+        let at=draw(n,0)%20;
+        let needle=source[at..at+width];
+        let mut expected=0;
+        while source[expected..expected+width]!=needle { expected+=1; }
+        test.equal(find(source,needle),some(expected));
         ok(())
     })
 }
