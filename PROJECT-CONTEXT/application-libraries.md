@@ -491,6 +491,9 @@ for exact ties when changing the conversion back to RGBA8.
 
 Run `python3 tools/contracts.py stdlib.resample stdlib.raster --stage 2` for the scalar
 comparison, cropped and whole-image equivalence, overflow and length checks.
+The zoom trials supply regions larger than the required support with nonzero
+origins for every filter, comparing against the same tile from the full source
+to exercise crop offsets and input-row stride together.
 `tests/programs/media/resample.rv` also checks a cropped half-rounding case in
 the playground, and `tests/browser/docs_worker.cjs` checks sharpened bytes and
 invalid strength through the worker bridge. Run `make docs` followed by

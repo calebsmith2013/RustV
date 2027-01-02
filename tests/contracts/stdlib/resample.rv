@@ -115,6 +115,27 @@ fn test_resample_zoom() -> result<unit> {
         let expected = reference_pixel(data, w, h, scale, method, x, y)?;
         let actual = r.zoom_pixels(plan, data, r.Region(0, 0, w, h), point)?;
         test.equal(actual, [expected]);
+        let wide = 14 + draw(n, 5) % 7;
+        let high = 14 + draw(n, 6) % 7;
+        let factor = 2 + draw(n, 7) % 3;
+        let tile = r.Region((6 + draw(n, 8) % (wide - 12)) * factor + draw(n, 9) % factor,
+                            (6 + draw(n, 10) % (high - 12)) * factor + draw(n, 11) % factor, 2, 2);
+        let source = sample_bytes(n, wide * high * 4);
+        for filter in filters {
+            let zoom = r.zoom(wide, high, factor, filter, 0.0)?;
+            let needed = r.zoom_source(zoom, tile)?;
+            let input = r.Region(needed.x - 1, needed.y - 1, needed.width + 2, needed.height + 2);
+            test.expect(input.x > 0 && input.y > 0 &&
+                        input.width > needed.width && input.height > needed.height &&
+                        input.x + input.width <= wide && input.y + input.height <= high,
+                        "larger input with nonzero origin");
+            let cropped = bytes.join([for j in input.y..input.y + input.height {
+                let start = 4 * (j * wide + input.x);
+                source[start..start + 4 * input.width]
+            }], b"");
+            let from_full = r.zoom_pixels(zoom, source, r.Region(0, 0, wide, high), tile)?;
+            test.equal(r.zoom_pixels(zoom, cropped, input, tile)?, from_full);
+        }
         ok(())
     })
 }
