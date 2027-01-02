@@ -193,6 +193,16 @@ fn test_hdf5_bounds() -> result<unit> {
     test.expect(is_err(h.parse(replaced(data, 6266, encoding.u64_le(8208)))), "overlap");
     test.expect(is_err(h.parse(replaced(data, 6240, hex"0700"))), "external file");
     test.expect(is_err(h.parse(replaced(data, 6265, hex"02"))), "invalid chunked layout");
+    // References into headers, free slots in indexes, continuation
+    // blocks or heaps must never expose metadata as a data array.
+    for offset in [88, 96, 112, 136, 256, 679, 680, 712, 815, 840, 1384, 1416, 1504, 1740,
+        1832, 1928, 2040, 2048, 4096, 6128, 6144, 6416, 6690, 7264] {
+        test.expect(is_err(h.parse(replaced(data, 6266, encoding.u64_le(offset)))), f"metadata at {offset}");
+    }
+    // A compact layout stores its own data in the object header.
+    let signal = data[8192..8208];
+    let compact = replaced(data, 6264, bytes.join([hex"03001000", signal], b""));
+    test.equal(h.raw(h.parse(compact)?, "/run/signal")?, signal);
     let uncached = h.parse(replaced(data, 72, hex"00000000"))?;
     test.equal(list_len(h.entries(uncached)), 3);
     test.equal(h.raw(uncached, "/counter")?, hex"78563412");
@@ -210,6 +220,8 @@ fn test_hdf5_bounds() -> result<unit> {
         }
     }
     trials(|n| {
+        let offset = 2048 + n % 4096;
+        test.expect(is_err(h.parse(replaced(data, 6266, encoding.u64_le(offset)))), "global heap overlap");
         let at = [64, 120, 128, 168, 688, 704, 1512, 1520, 1552, 1560, 6176, 6266, 6274][n % 13];
         let changed = replaced(data, at, encoding.u64_le(n | 0x8000000000000000));
         test.expect(is_err(h.parse(changed)), "oversized address or length");
@@ -304,6 +316,9 @@ fn test_hdf5_chunk_bounds() -> result<unit> {
         test.expect(is_err(h.parse(replaced(data, at, bad))), f"invalid chunk metadata at {at}");
     }
     trials(|n| {
+        // Include unused space in the raw data B-tree.
+        let offset = 1400 + n % 2616;
+        test.expect(is_err(h.parse(replaced(data, 1456, encoding.u64_le(offset)))), "chunk index overlap");
         let at = 4016 + n % 25;
         let mask = 1 << (n % 8);
         let bad = encoding.uint_le(data[at] ^ mask, 1)?;

@@ -593,6 +593,7 @@
 
 ### Fixed
 
+- The classic HDF5 reader rejects dataset offsets and chunks that overlap file metadata.
 - The classic HDF5 reader accepts uncached root symbol entries and dataset paths with components up to the documented 4,096-byte path limit.
 - Web exports now work in output directories with non-UTF-8 names when the system temporary directory is UTF-8. The backend previously panicked while reading the generated file path.
 - SDK coverage builds link the shared Git and regular expression engine to the test runtime so they can record function and branch hits. Ordinary Git builds keep their existing dependency graph.

@@ -42,7 +42,7 @@ fn _aligned(int size) -> int {
 
 // Version 1 object headers can continue in another chunk. Account for
 // every byte of each chunk, including unused message space, before use.
-fn _header(bytes data, int at, int budget) -> result<(list<_Message>, int)> {
+fn _header(bytes data, int at, int budget) -> result<(list<_Message>, int, list<_Span>)> {
     if !_fits(data, at, 16) || data[at] != 1 || _num(data, at + 4, 4)? != 1 {
         return err("invalid or shared HDF5 object header");
     }
@@ -92,7 +92,8 @@ fn _header(bytes data, int at, int budget) -> result<(list<_Message>, int)> {
     if found != count {
         return err("incomplete HDF5 object header");
     }
-    ok((messages, used))
+    push(chunks, _Span(at, 16));
+    ok((messages, used, chunks))
 }
 
 fn _symbol(bytes data, _Span heap, int offset) -> result<text> {
@@ -120,7 +121,7 @@ fn _symbol(bytes data, _Span heap, int offset) -> result<text> {
 // Follow the child pointers of old-style group B-trees only. Leaf
 // pointers select symbol table nodes, never another B-tree level.
 fn _children(bytes data, _Message symbols, _Object parent, int room, int budget)
--> result<(list<_Object>, int)> {
+-> result<(list<_Object>, int, list<_Span>)> {
     if symbols.size != 16 {
         return err("invalid HDF5 symbol table");
     }
@@ -134,6 +135,12 @@ fn _children(bytes data, _Message symbols, _Object parent, int room, int budget)
         !_fits(data, root, 24) || data[root + 5] > 16 {
         return err("invalid HDF5 group bounds");
     }
+    // Version 1 B-trees and symbol nodes reserve 2*K child slots,
+    // including space beyond the live entries in a partly filled node.
+    let branch = 2 * _num(data, 18, 2)?;
+    let leaf = 2 * _num(data, 16, 2)?;
+    if branch == 0 || leaf == 0 { return err("invalid HDF5 group capacity"); }
+    let mut spans = [_Span(at, 32), heap];
     let mut used = 32 + heap.size;
     let mut queue = [(root, data[root + 5])];
     let mut seen = map<int, bool>();
@@ -149,9 +156,12 @@ fn _children(bytes data, _Message symbols, _Object parent, int room, int budget)
         map_set(seen, node, true);
         let count = _num(data, node + 6, 2)?;
         let cost = 32 + 16 * count;
-        if cost > budget - used || !_fits(data, node, cost) || (count == 0 && (level != 0 || node != root)) {
+        let allocated = 32 + 16 * branch;
+        if cost > budget - used || count > branch || !_fits(data, node, allocated) ||
+            (count == 0 && (level != 0 || node != root)) {
             return err("invalid HDF5 group node");
         }
+        push(spans, _Span(node, allocated));
         used += cost;
         for j in 0..count {
             let child = _num(data, node + 32 + 16 * j, 8)?;
@@ -169,9 +179,12 @@ fn _children(bytes data, _Message symbols, _Object parent, int room, int budget)
             map_set(seen, child, true);
             let n = _num(data, child + 6, 2)?;
             let size = 8 + 40 * n;
-            if n == 0 || n > room - list_len(children) || size > budget - used || !_fits(data, child, size) {
+            let storage = 8 + 40 * leaf;
+            if n == 0 || n > leaf || n > room - list_len(children) || size > budget - used ||
+                !_fits(data, child, storage) {
                 return err("invalid HDF5 symbol count");
             }
+            push(spans, _Span(child, storage));
             used += size;
             for k in 0..n {
                 let entry = child + 8 + 40 * k;
@@ -191,7 +204,7 @@ fn _children(bytes data, _Message symbols, _Object parent, int room, int budget)
             }
         }
     }
-    ok((children, used))
+    ok((children, used, spans))
 }
 
 // Accept whole-width, two's-complement or unsigned integers and IEEE
@@ -360,7 +373,7 @@ fn _chunk_number(bytes data, int key, list<int> shape, list<int> dims) -> result
 // A leaf's children are raw storage addresses. Account for the final
 // boundary key in each node but never treat it as a data record.
 fn _chunk_tree(bytes data, map<int, _Message> fields, list<int> shape,
-    int width, int room, int budget) -> result<(_Chunks, int)> {
+    int width, int room, int budget) -> result<(_Chunks, int, list<_Span>)> {
     let layout = option_ok_or(map_get(fields, 8), "missing HDF5 chunk layout")?;
     let (dims, length, total) = _chunk_shape(data, layout, shape, width, room)?;
     let (shuffle, deflate, check) = _filters(data, map_get(fields, 11), width)?;
@@ -374,6 +387,9 @@ fn _chunk_tree(bytes data, map<int, _Message> fields, list<int> shape,
     let mut index = 0;
     let mut used = 0;
     let key_size = 16 + 8 * list_len(shape);
+    // Superblock version 0 uses the default indexed storage K of 32.
+    let allocated = 24 + key_size + (key_size + 8) * 64;
+    let mut spans = list<_Span>();
     while index < list_len(queue) {
         let (node, level) = queue[index];
         index += 1;
@@ -384,9 +400,10 @@ fn _chunk_tree(bytes data, map<int, _Message> fields, list<int> shape,
         set_insert(seen, node);
         let count = _num(data, node + 6, 2)?;
         let cost = 24 + key_size + (key_size + 8) * count;
-        if count == 0 || cost > budget - used || !_fits(data, node, cost) {
+        if count == 0 || count > 64 || cost > budget - used || !_fits(data, node, allocated) {
             return err("invalid HDF5 chunk node");
         }
+        push(spans, _Span(node, allocated));
         used += cost;
         for j in 0..count {
             let key = node + 24 + (key_size + 8) * j;
@@ -439,7 +456,7 @@ fn _chunk_tree(bytes data, map<int, _Message> fields, list<int> shape,
     let ordered = [for n in 0..total {
         option_ok_or(map_get(packets, n), "missing HDF5 chunk")?
     }];
-    ok((_Chunks(width, length, dims, ordered), used))
+    ok((_Chunks(width, length, dims, ordered), used, spans))
 }
 
 fn _dataset(bytes data, text name, map<int, _Message> fields) -> result<(Entry, int)> {
@@ -475,6 +492,25 @@ fn _dataset(bytes data, text name, map<int, _Message> fields) -> result<(Entry, 
     ok((Entry(name, kind, shape, little, start, size), width))
 }
 
+// Variable-length attributes can share a global heap collection. Include
+// each valid collection only once. Unsupported and damaged attributes
+// still report their own errors when requested by string_attribute.
+fn _attribute_heaps(bytes data, _Message field) -> result<list<_Span>> {
+    let mut spans = list<_Span>();
+    let layout = _attribute_layout(data, field)?;
+    if data[layout.ty] != 25 || _num(data, layout.ty + 4, 4)? != 16 { return ok(spans); }
+    let mut value = layout.value;
+    while value + 16 <= layout.end {
+        let base = _num(data, value + 4, 8)?;
+        if _fits(data, base, 16) && data[base..base + 5] == hex"47434f4c01" {
+            let size = _num(data, base + 8, 8)?;
+            if size >= 16 && _fits(data, base, size) { push(spans, _Span(base, size)); }
+        }
+        value += 16;
+    }
+    ok(spans)
+}
+
 // Parse a single classic file. Reject aliases, cycles and conflicting
 // data spans. Cap metadata work independently from the file size.
 fn parse(bytes data) -> result<Archive> {
@@ -490,7 +526,10 @@ fn parse(bytes data) -> result<Archive> {
     let mut items = list<Entry>();
     let mut chunks = map<text, _Chunks>();
     let mut remaining = _LIMIT;
+    // Headers, indexes, heaps and stand-alone payloads all share the
+    // same address space. Validate their extents together in file order.
     let mut regions = map<int, int>();
+    let mut heaps = set<int>();
     let mut budget = _METADATA;
     let mut index = 0;
     while index < list_len(queue) {
@@ -501,7 +540,8 @@ fn parse(bytes data) -> result<Archive> {
         }
         map_set(objects, object.name, object.address);
         map_set(seen, object.address, true);
-        let (messages, cost) = _header(data, object.address, budget)?;
+        let (messages, cost, headers) = _header(data, object.address, budget)?;
+        let mut spans = headers;
         budget -= cost;
         let mut fields = map<int, _Message>();
         for message in messages {
@@ -511,7 +551,16 @@ fn parse(bytes data) -> result<Archive> {
                     return err("conflicting HDF5 header messages");
                 }
                 map_set(fields, tag, message);
-            } else if tag != 4 && tag != 5 && tag != 12 && tag != 14 && tag != 18 && tag != 20 {
+            } else if tag == 12 {
+                if let ok(found) = _attribute_heaps(data, message) {
+                    for span in found {
+                        if !set_contains(heaps, span.at) {
+                            set_insert(heaps, span.at);
+                            push(spans, span);
+                        }
+                    }
+                }
+            } else if tag != 4 && tag != 5 && tag != 14 && tag != 18 && tag != 20 {
                 return err(f"unsupported HDF5 header message {tag}");
             }
         }
@@ -519,40 +568,46 @@ fn parse(bytes data) -> result<Archive> {
             if map_len(fields) != 1 {
                 return err("conflicting HDF5 group header");
             }
-            let (children, charge) = _children(data, symbols, object, _OBJECTS - list_len(queue), budget)?;
+            let (children, charge, tables) = _children(data, symbols, object, _OBJECTS - list_len(queue), budget)?;
             budget -= charge;
             list_extend(queue, children);
+            list_extend(spans, tables);
         } else {
             if object.depth == 0 {
                 return err("expected HDF5 root group");
             }
             let (entry, width) = _dataset(data, object.name, fields)?;
             if entry.offset == 0 {
-                let (plan, charge) = _chunk_tree(data, fields, entry.shape, width, remaining, budget)?;
+                let (plan, charge, nodes) = _chunk_tree(data, fields, entry.shape, width, remaining, budget)?;
                 budget -= charge;
                 remaining -= plan.size * list_len(plan.packets);
+                list_extend(spans, nodes);
                 for part in plan.packets {
-                    if map_contains(regions, part.at) {
-                        return err("duplicate HDF5 storage");
-                    }
-                    map_set(regions, part.at, part.at + part.size);
+                    push(spans, _Span(part.at, part.size));
                 }
                 map_set(chunks, entry.name, plan);
             } else {
-                if entry.size > remaining || map_contains(regions, entry.offset) {
-                    return err("duplicate or oversized HDF5 storage");
-                }
+                if entry.size > remaining { return err("oversized HDF5 storage"); }
                 remaining -= entry.size;
-                map_set(regions, entry.offset, entry.offset + entry.size);
+                // Compact data is already covered by its own message.
+                let layout = option_ok_or(map_get(fields, 8), "missing HDF5 layout")?;
+                if data[layout.at + 1] == 1 {
+                    push(spans, _Span(entry.offset, entry.size));
+                }
             }
             map_set(lookup, entry.name, list_len(items));
             push(items, entry);
+        }
+        for span in spans {
+            if span.size == 0 { continue; }
+            if map_contains(regions, span.at) { return err("duplicate HDF5 storage"); }
+            map_set(regions, span.at, span.at + span.size);
         }
     }
     let mut end = 96;
     for start in map_keys(regions) {
         if start < end {
-            return err("overlapping HDF5 datasets");
+            return err("overlapping HDF5 storage");
         }
         end = option_ok_or(map_get(regions, start), "missing HDF5 storage")?;
     }
@@ -841,7 +896,10 @@ fn _variable(bytes data, int at) -> result<text> {
     err("unknown HDF5 string object")
 }
 
-fn _attribute(bytes data, _Message field, text key) -> result<option<text>> {
+struct _Attribute(text name, int ty, int type_size, int space, int space_size, int value, int end);
+
+// Locate attribute values without reading their heap objects.
+fn _attribute_layout(bytes data, _Message field) -> result<_Attribute> {
     let at = field.at;
     let end = at + field.size;
     if field.size < 8 || data[at] < 1 || data[at] > 3 || data[at + 1] != 0 {
@@ -874,7 +932,18 @@ fn _attribute(bytes data, _Message field, text key) -> result<option<text>> {
     if n < 2 || n > 4097 || t < 8 || s < 4 || value > end || data[name + n - 1] != 0 {
         return err("invalid HDF5 attribute layout");
     }
-    if encoding.text(data[name..name + n - 1])? != key {
+    ok(_Attribute(encoding.text(data[name..name + n - 1])?, ty, t, space, s, value, end))
+}
+
+fn _attribute(bytes data, _Message field, text key) -> result<option<text>> {
+    let layout = _attribute_layout(data, field)?;
+    let ty = layout.ty;
+    let t = layout.type_size;
+    let space = layout.space;
+    let s = layout.space_size;
+    let value = layout.value;
+    let end = layout.end;
+    if layout.name != key {
         return ok(none());
     }
     if data[space + 1] != 0 || (data[space] != 1 && data[space] != 2) ||
@@ -917,7 +986,7 @@ fn _attribute(bytes data, _Message field, text key) -> result<option<text>> {
 // missing key is distinct from a present attribute with another type.
 fn string_attribute(Archive file, text owner, text key) -> result<option<text>> {
     let at = option_ok_or(map_get(file.objects, owner), "unknown HDF5 object")?;
-    let (messages, _) = _header(file.storage, at, _METADATA)?;
+    let (messages, _, _) = _header(file.storage, at, _METADATA)?;
     let mut found = none::<text>();
     for field in messages {
         if field.kind != 12 {

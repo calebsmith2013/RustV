@@ -48,7 +48,7 @@ First sample 0.25
 
 Parse one file of up to 256 MiB into an [Archive](../api-types.md#hdf5archive). Use a version 0 superblock at byte zero, eight-byte offsets and lengths, version 1 object headers and group symbol tables. This is the classic layout emitted by h5py with `libver="earliest"` for ordinary fixed-size datasets. The reader accepts version 1 dataspaces containing scalar or nonempty arrays and version 3 compact, contiguous or fully allocated chunked layouts.
 
-Numeric datasets can contain whole-width signed or unsigned integers of 8, 16, 32 or 64 bits or floating-point values in IEEE binary16, binary32, binary64 or bfloat16 format. The reader also accepts untagged, fixed-width opaque records. External storage, sparse chunk grids, symbolic links, multiple links to the same object, shared messages and newer group layouts return errors. The reader limits metadata to 32 MiB, objects to 16,384, nesting and rank to 32 and paths to 4,096 UTF-8 bytes. It checks dimensions and data extents before returning a directory.
+Numeric datasets can contain whole-width signed or unsigned integers of 8, 16, 32 or 64 bits or floating-point values in IEEE binary16, binary32, binary64 or bfloat16 format. The reader also accepts untagged, fixed-width opaque records. External storage, sparse chunk grids, symbolic links, multiple links to the same object, shared messages and newer group layouts return errors. The reader limits metadata to 32 MiB, objects to 16,384, nesting and rank to 32 and paths to 4,096 UTF-8 bytes. It rejects data that overlaps other datasets, file headers, indexes or heaps. Compact values occupy their own layout message. It checks dimensions and data extents before returning a directory.
 
 ### `hdf5.entries`
 
