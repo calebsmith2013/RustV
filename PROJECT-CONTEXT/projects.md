@@ -476,6 +476,28 @@ ZIP parsing, content, names, permissions and deterministic output.
 `bootstrap/bundle.rs` stages regular project assets, notices and native
 files in private directories before publishing either format. The helper
 reads the plan from a file so build paths never enter argument strings.
+`bootstrap/bundle_input.rs` opens explicit files once before checking their
+type and size, then copies through the handle. Unix opens reject a final
+link and cannot block on a substituted FIFO; Windows opens inspect the final
+reparse point. `bootstrap/workspace.rs::Unit` pins its canonical root during
+discovery. `bootstrap/bundle_scope.rs` opens each normal resource component
+relative to the retained directory handle, rejects Unix links and Windows
+reparse points, and requires a regular final file. Bundle project assets and
+notices and library archive source files use `Unit::open_resource` rather
+than reopening validated pathnames. Its Unix flag table mirrors
+`core/fs/unix_open.rv::_scoped_flags` and must change with that ABI table.
+The `bundle_scope.rs` unit test replaces nested paths and the bundle and
+library Rust tests exercise the caller wiring. `.github/workflows/check.yml`
+compiles the seed and runs a junction test on Windows. Windows in-place
+reparse conversion under concurrent writes is not proven race-free on older
+hosts by the public NtCreateFile contract; verify that case on a real host
+before claiming full containment. Source `embed_*` still reopens a validated
+asset pathname. `bootstrap/lockfile.rs` validates dependency asset containment
+before handing names to stage-one/two `file_digest` or stage-zero
+`rustv-import --hash-files`; both reopen names, so a changed alias may hash
+outside bytes into a lockfile. Those separate reads are outside this bundle
+fix; lockfile aliases are intentionally allowed when their targets stay in
+scope, so a blanket link rejection would change behavior.
 Build the private helper with optimization when supplying the Linux
 runtime or when the staged assets and notices already reach 8 MiB.
 The extra compiler work saves time on large checksums and can cost

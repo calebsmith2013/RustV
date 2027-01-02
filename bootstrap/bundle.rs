@@ -22,6 +22,9 @@ use std::{
     process::Command,
 };
 
+#[path = "bundle_input.rs"]
+mod input;
+
 const USAGE: &str = "usage: rustv bundle [PROJECT | SOURCE.rv] [--locked] [-O] -o DIRECTORY|APP.zip
     [--executable FILE] [--library FILE] [--host-library NAME] [--notice FILE]
     Supply --executable to package an existing native application.
@@ -140,6 +143,39 @@ pub(super) fn component(name: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(test, unix))]
+mod scoped_tests {
+    use super::{error, Stage};
+    use crate::workspace::Unit;
+    use std::{fs, path::Path};
+
+    #[test]
+    fn nested_project_asset_cannot_copy_from_swapped_ancestor() -> Result<(), String> {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("rustv-bundle-stage-{}", std::process::id()));
+        fs::create_dir(&base).map_err(error)?;
+        let result = (|| {
+            let package = base.join("package");
+            let outside = base.join("outside");
+            fs::create_dir_all(package.join("assets")).map_err(error)?;
+            fs::create_dir(&outside).map_err(error)?;
+            fs::write(package.join("assets/data"), b"public").map_err(error)?;
+            fs::write(outside.join("data"), b"secret").map_err(error)?;
+            let unit = Unit::for_resource_test(&package)?;
+            let mut stage = Stage::new(base.join("staged"))?;
+            stage.copy_resource(&unit, Path::new("assets/data"), Path::new("good"))?;
+            assert_eq!(fs::read(base.join("staged/good")).map_err(error)?, b"public");
+            fs::rename(package.join("assets"), package.join("saved")).map_err(error)?;
+            symlink(&outside, package.join("assets")).map_err(error)?;
+            assert!(stage.copy_resource(&unit, Path::new("assets/data"), Path::new("bad")).is_err());
+            assert!(!base.join("staged/bad").exists());
+            Ok(())
+        })();
+        fs::remove_dir_all(&base).map_err(error)?;
+        result
+    }
+}
+
 fn portable(relative: &Path) -> Result<String> {
     let mut names = vec![];
     for part in relative.components() {
@@ -160,17 +196,14 @@ fn portable(relative: &Path) -> Result<String> {
     Ok(name)
 }
 
-fn regular(source: &Path) -> Result<u64> {
-    let meta = source
-        .symlink_metadata()
-        .map_err(|e| format!("{}: {e}", source.display()))?;
-    if !meta.is_file() || meta.len() > 512 << 20 {
-        return Err(format!(
-            "expected a regular file up to 512 MiB: {}",
-            source.display()
-        ));
-    }
-    Ok(meta.len())
+fn regular(source: &Path) -> Result<input::RegularInput> {
+    input::RegularInput::open(source).map_err(|e| {
+        if e.kind() == io::ErrorKind::InvalidData {
+            format!("expected a regular file up to 512 MiB: {}", source.display())
+        } else {
+            format!("{}: {e}", source.display())
+        }
+    })
 }
 
 struct Stage {
@@ -225,8 +258,14 @@ impl Stage {
     }
 
     fn copy(&mut self, source: &Path, relative: &Path, run: bool) -> Result<String> {
-        let size = regular(source)?;
-        self.put(relative, fs::File::open(source).map_err(error)?, size, run)
+        let input = regular(source)?;
+        self.put(relative, input.file, input.size, run)
+    }
+
+    fn copy_resource(&mut self, unit: &workspace::Unit, source: &Path, target: &Path) -> Result<String> {
+        let input = input::RegularInput::from_file(unit.open_resource(source)?)
+            .map_err(|e| format!("{}: {e}", unit.root.join(source).display()))?;
+        self.put(target, input.file, input.size, false)
     }
 
     fn write(&mut self, name: &str, bytes: &[u8], run: bool) -> Result<()> {
@@ -379,10 +418,10 @@ impl Stage {
                 let unit = units[i as usize].1;
                 let mut assets = vec![];
                 for asset in &unit.resources.assets {
-                    assets.push(self.copy(&unit.resource(asset)?, &Path::new(&prefix).join(asset), false)?);
+                    assets.push(self.copy_resource(unit, asset, &Path::new(&prefix).join(asset))?);
                 }
                 for notice in library::notices(unit)? {
-                    self.copy(&unit.resource(&notice)?, &Path::new(&directory).join(notice), false)?;
+                    self.copy_resource(unit, &notice, &Path::new(&directory).join(notice))?;
                 }
                 Ok(super::scanner::RvList::new(assets))
             },
@@ -416,14 +455,10 @@ impl Stage {
                 } else {
                     Path::new("dependencies").join(&label).join(asset)
                 };
-                assets.push(self.copy(&unit.resource(asset)?, &target, false)?);
+                assets.push(self.copy_resource(unit, asset, &target)?);
             }
             for notice in library::notices(unit)? {
-                self.copy(
-                    &unit.resource(&notice)?,
-                    &Path::new("notices").join(&label).join(notice),
-                    false,
-                )?;
+                self.copy_resource(unit, &notice, &Path::new("notices").join(&label).join(&notice))?;
             }
         }
         Ok((assets, packages))
@@ -654,20 +689,20 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
         if provided.insert(name.clone(), file.clone()).is_some() || file.exists() {
             return Err(format!("duplicate library {name}"));
         }
-        regular(&path)?;
-        sizes.push(fs::copy(&path, &file).map_err(error)?);
+        let input = regular(&path)?;
+        sizes.push(input.copy_to(&file).map_err(error)?);
         extra.push(name);
     }
     let executable = match existing {
         Some(path) => {
-            regular(&path)?;
+            let input = regular(&path)?;
             let exe = work.0.join("prebuilt");
-            fs::copy(path, &exe).map_err(error)?;
+            input.copy_to(&exe).map_err(error)?;
             exe
         }
         None => program(&work.0, &source, locked, optimize)?,
     };
-    sizes.push(regular(&executable)?);
+    sizes.push(regular(&executable)?.size);
     let helper = tool(&work.0, runtime, sizes)?;
     #[cfg(rv_scanner)]
     let request = {

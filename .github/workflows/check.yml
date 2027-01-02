@@ -15,6 +15,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  bundle-windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check native package resource handles
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          New-Item -ItemType Directory -Force build | Out-Null
+          rustc --edition=2021 -D warnings --test bootstrap/bundle_scope.rs -o build/bundle-scope.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/bundle-scope.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --edition=2021 bootstrap/compiler.rs -o build/rustv0.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   frontend:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 mod abi;
 mod assets;
 mod constants;
@@ -27,6 +27,9 @@ mod check_options;
 mod game_host;
 #[cfg(not(target_arch = "wasm32"))]
 mod workspace;
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(unsafe_code)]
+mod bundle_scope;
 #[cfg(not(target_arch = "wasm32"))]
 mod frontend;
 #[cfg(not(target_arch = "wasm32"))]
