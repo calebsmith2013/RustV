@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Commit and tag signatures](../../core/git/git_signatures.rv) preserve
+the original name and email bytes and the sign of a zero time offset.
+Author and committer overrides share a clock reading and fall back to
+repository settings. The [adapter](signatures.rv) owns their allocations
+and hands both identities to the caller only after both succeed.
+
 [Git dates](../../core/git/git_date_parse.rv) accept object headers,
 numeric and named dates, and relative calendar expressions. The reflog
 reader shares [duration and zone names](../../core/git/git_date_words.rv).

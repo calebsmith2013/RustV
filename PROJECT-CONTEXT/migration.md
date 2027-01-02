@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_signatures.rv` reads byte ranges for Git identities and
+resolves individual environment fields before configuration. Only an
+absent `user.email` allows `EMAIL`. An approximate date keeps the shared
+local offset. `stdlib/git_driver/signatures.rv` owns heap and pool copies
+separately. Run `stdlib.git_build`, `python3 tests/sdk/git_layout.py` and
+`python3 tests/library/git_http.py` to check parsing, layout and linkage.
+
 `core/git/git_date_parse.rv` uses one time observation per query and
 shares `git_date_words.rv` and `civil_calendar.rv` with reflog selection.
 An approximate date leaves the caller's offset untouched. Only the clock

@@ -360,6 +360,43 @@ extern "C" {
     fn rustv_git_date_parse(out:*mut i64, date:*const u8) -> c_int;
     fn rustv_git_date_rfc2822_fmt(out:*mut StringBuf, stamp:i64, offset:c_int) -> c_int;
 }
+#[repr(C)]
+struct GitWhen { time:i64, offset:c_int, sign:c_char }
+#[repr(C)]
+struct Signature { name:*mut u8, email:*mut u8, when:GitWhen }
+extern "C" {
+    fn rustv_git_signature_new(out:*mut *mut Signature, name:*const u8, email:*const u8, time:i64, offset:c_int) -> c_int;
+    fn rustv_git_signature_dup(out:*mut *mut Signature, src:*const Signature) -> c_int;
+    fn rustv_git_signature_free(sig:*mut Signature);
+    fn rustv_git_signature_from_buffer(out:*mut *mut Signature, line:*const u8) -> c_int;
+    fn rustv_git_signature__writebuf(out:*mut StringBuf, header:*const u8, sig:*const Signature);
+    fn rustv_git_signature__equal(a:*const Signature,b:*const Signature) -> bool;
+}
+unsafe fn check_signatures() {
+    let (mut a,mut b)=(null_mut(),null_mut());
+    let mut out:StringBuf=std::mem::zeroed();
+    assert_eq!(rustv_git_str_init(&mut out,0),0);
+    assert_eq!(rustv_git_signature_from_buffer(&mut a,b"N\xff <x> -1 -0000\0".as_ptr()),0);
+    assert_eq!(rustv_git_signature_dup(&mut b,a),0);
+    assert!(rustv_git_signature__equal(a,b));
+    assert_ne!((*a).name,(*b).name);
+    (*a).when.sign=43;
+    assert!(!rustv_git_signature__equal(a,b));
+    rustv_git_signature_free(a);
+    rustv_git_signature__writebuf(&mut out,b"author \0".as_ptr(),b);
+    rustv_git_signature_free(b);
+    assert_eq!(std::slice::from_raw_parts(out.data,out.size),b"author N\xff <x> 4294967295 -0000\n");
+    rustv_git_str_dispose(&mut out);
+    assert_eq!(rustv_git_signature_from_buffer(&mut a,b"A <a> 9223372036854775808\0".as_ptr()),-21);
+    assert!(a.is_null());
+    assert_eq!(rustv_git_signature_new(&mut a,b"N \0".as_ptr(),b":x;\0".as_ptr(),3,-90),0);
+    assert_eq!(((*a).when.time,(*a).when.offset,(*a).when.sign),(3,-90,45));
+    rustv_git_signature__writebuf(&mut out,std::ptr::null(),a);
+    rustv_git_signature_free(a);
+    assert_eq!(std::slice::from_raw_parts(out.data,out.size),b"N <x> 3 -0130\n");
+    rustv_git_str_dispose(&mut out);
+}
+
 unsafe fn check_dates() {
     let mut stamp=0;
     let mut offset=-999;
@@ -756,6 +793,7 @@ fn main() {
         check_strings();
         check_trailers();
         check_dates();
+        check_signatures();
         check_zstream();
         check_delta();
         check_similarity(&args[1]);
@@ -857,4 +895,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

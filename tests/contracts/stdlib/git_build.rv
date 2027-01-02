@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,17 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_signature_free=rustv_git_signature_free",
+                     "git_signature_new=rustv_git_signature_new",
+                     "git_signature_dup=rustv_git_signature_dup",
+                     "git_signature__pdup=rustv_git_signature__pdup",
+                     "git_signature_now=rustv_git_signature_now",
+                     "git_signature_default=rustv_git_signature_default",
+                     "git_signature_default_from_env=rustv_git_signature_default_from_env",
+                     "git_signature__parse=rustv_git_signature__parse",
+                     "git_signature_from_buffer=rustv_git_signature_from_buffer",
+                     "git_signature__writebuf=rustv_git_signature__writebuf",
+                     "git_signature__equal=rustv_git_signature__equal",
                      "git_date_parse=rustv_git_date_parse",
                      "git_date_offset_parse=rustv_git_date_offset_parse",
                      "git_date_rfc2822_fmt=rustv_git_date_rfc2822_fmt",
@@ -937,6 +948,64 @@ fn test_git_build_relative_dates() -> result<unit> {
         let input = int_text(days)+".days.ago\0";
         let stamp = now-bit_cast::<i64>(days)*86400i64;
         test.equal(_git_date_parse(now,~0,|i| text_byte_at(input,i),expand,local),some((stamp,none::<i64>(),true)));
+        ok(())
+    })
+}
+
+fn test_git_build_signature_headers() -> result<unit> {
+    test.expect(_git_person_trim(92) && !_git_person_trim(255),"identity edges");
+    test.equal(_git_person_span(0,5,|i| text_byte_at(": a, ",i)),(2,3));
+    let input = |email,i| text_byte_at(if email { " a@b;" } else { " Name " },i);
+    let ok(fields) = _git_person_new(6,5,input) else { return err("trimmed identity"); };
+    test.equal((fields.first,fields.name_end,fields.email,fields.email_end),(1,5,1,4));
+    test.expect(is_err(_git_person_new(2,2,|email,i| if email { 60 } else { 65 })),"bracket");
+    test.expect(is_err(_git_person_new(0,5,input)),"empty");
+    test.equal(_git_line_digits(3,10,255,|i| text_byte_at("256",i)),(0,0,2));
+    test.equal(_git_person_number(0,20,false,|i| text_byte_at("-9223372036854775808",i)),
+        some((20,bit_cast::<i64>(0x8000000000000000))));
+    test.expect(is_none(_git_person_number(0,19,false,|i| text_byte_at("9223372036854775808",i))),"overflow");
+    test.equal(_git_person_zone(0,5,|i| text_byte_at("-0000",i)),(0i64,45));
+    test.equal(_git_person_zone(0,5,|i| text_byte_at("+1460",i)),(0i64,0));
+    test.equal(_git_person_zone(0,5,|i| text_byte_at("-0345",i)),(-225i64,45));
+    let length = |s| { let mut size=0; while text_byte_at(s,size)!=256 { size+=1; } size };
+    let header = "author ";
+    let line = header+"A <old> <x> 42 -0000\nrest";
+    let ok(person) = _git_person_parse(length(line),10,some(7),|i| text_byte_at(header,i),
+        |i| text_byte_at(line,i)) else { return err("counted header"); };
+    test.equal((person.first,person.name_end,person.email,person.email_end),(7,13,16,17));
+    test.equal((person.next,person.stamp,person.offset,person.sign),(length(line)-4,42i64,0i64,45));
+    test.equal(_git_person_suffix(-1i64,0i64,45),"> 4294967295 -0000\n");
+    test.equal(_git_person_suffix(0i64,-330i64,43),"> 0 -0530\n");
+    for line2 in ["bad","A <b> +","a >b<","a <b> 9223372036854775808"] {
+        test.expect(is_err(_git_person_parse(length(line2),0,none::<int>(),|i| 0,|i| text_byte_at(line2,i))),"bad header");
+    }
+    trials(|n| {
+        let stamp = draw(n,0)&0xffffffff;
+        let s = "a <b"+_git_person_suffix(bit_cast::<i64>(stamp),345i64,43);
+        let ok(parsed) = _git_person_parse(length(s),10,none::<int>(),|i| 0,|i| text_byte_at(s,i))
+            else { return err("identity round trip"); };
+        test.equal((parsed.next,parsed.stamp,parsed.offset,parsed.sign),(length(s),bit_cast::<i64>(stamp),345i64,43));
+        ok(())
+    })
+}
+
+fn test_git_build_signature_defaults() -> result<unit> {
+    let epoch = _GitCivil(70i64,0i64,1i64,0i64,0i64,0i64,4i64,0i64);
+    test.equal(_git_person_now(0i64,|stamp,utc| some(epoch),|t| (t.daylight*3600i64,t)),some(60i64));
+    test.expect(is_none(_git_person_now(0i64,|stamp,utc| none::<_GitCivil>(),|t| (0i64,t))),"utc range");
+    test.equal(_git_person_inputs(false,|i| 0i32,|i| -3i32),(-3i32,0));
+    test.equal(_git_person_inputs(true,|i| if i==1 { -3i32 } else { 0i32 },|i| -3i32),(0i32,7));
+    test.equal(_git_person_inputs(true,|i| if i==3 { 0i32 } else { -3i32 },
+        |i| if i==1 { -1i32 } else { 0i32 }),(-1i32,0));
+    test.equal(_git_person_pair(false,false,|c| 0i32),-1i32);
+    test.equal(_git_person_pair(true,true,|c| if c { 0i32 } else { -3i32 }),-3i32);
+    trials(|n| {
+        let bits = draw(n,0)&7;
+        let variable = |i| if i<3 && (bits&(1<<i))!=0 { 0i32 } else { -3i32 };
+        test.equal(_git_person_inputs(true,variable,|i| 0i32),(0i32,bits));
+        let mut calls = 0;
+        let status = _git_person_pair(true,true,|c| { calls=calls*10+if c { 2 } else { 1 }; 0i32 });
+        test.equal((status,calls),(0i32,12));
         ok(())
     })
 }

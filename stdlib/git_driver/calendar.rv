@@ -92,3 +92,10 @@ pub unsafe extern "C" fn rustv_git_date_rfc2822_fmt(*mut Output out, i64 stamp, 
     let text=primitives::rv__git_date_mail(t,offset.into());
     unsafe { rustv_git_str_put(out,text.as_ptr(),text.len()) }
 }
+
+// Sample both identity defaults against one instant.
+pub(super) fn signature_time() -> option<(i64,c_int)> {
+    let stamp=unsafe { time(ptr::null_mut()) } as i64;
+    let offset=primitives::rv__git_person_now(stamp,calendar,local)?;
+    some((stamp,offset as c_int))
+}
