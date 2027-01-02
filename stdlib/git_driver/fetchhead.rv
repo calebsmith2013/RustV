@@ -1,0 +1,226 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Hold the client's allocations until a record has been written or the
+// visitor returns. Names and URLs are byte strings on the Git boundary.
+use super::{allocation,git__allocator,oid,primitives,strings,vector,Vector};
+use super::super::buffers::Output;
+use super::super::engine::git_repository;
+use std::ffi::{c_char,c_int,c_void,CStr,CString};
+use std::mem::{offset_of,size_of};
+use std::ptr::{null,null_mut};
+use std::sync::Arc;
+
+#[repr(C)]
+pub struct FetchHead {
+    oid::Oid oid, u32 is_merge, *mut u8 ref_name, *mut u8 remote_url,
+}
+
+#[repr(C)]
+struct NetUrl {
+    *mut u8 scheme, *mut u8 host, *mut u8 port, *mut u8 path,
+    *mut u8 query, *mut u8 fragment, *mut u8 username, *mut u8 password,
+    u32 port_specified,
+}
+
+const _: () = {
+    assert!(size_of::<FetchHead>()==40);
+    assert!(offset_of!(FetchHead,is_merge)==20);
+    assert!(offset_of!(FetchHead,ref_name)==24);
+    assert!(offset_of!(FetchHead,remote_url)==32);
+    assert!(size_of::<NetUrl>()==72);
+    assert!(offset_of!(NetUrl,username)==48);
+    assert!(offset_of!(NetUrl,password)==56);
+    assert!(offset_of!(NetUrl,port_specified)==64);
+};
+
+#[cfg(any(windows,target_vendor="apple"))]
+type FileMode=u16;
+#[cfg(not(any(windows,target_vendor="apple")))]
+type FileMode=u32;
+
+type Visit=unsafe extern "C" fn(*const u8,*const u8,*const oid::Oid,u32,*mut c_void) -> c_int;
+
+unsafe extern "C" {
+    // The private buffer includes the target's hashing and zlib context.
+    static rustv_git_filebuf_size: usize;
+    // Borrow the Git directory, including the per-worktree directory.
+    fn git_repository_path(*const git_repository repo) -> *const c_char;
+    // Open an append transaction with the ordinary Git lock rules.
+    fn git_filebuf_open(*mut c_void file,*const u8 path,c_int flags,FileMode mode) -> c_int;
+    // Publish a complete line to the current lock file.
+    fn git_filebuf_write(*mut c_void file,*const c_void data,usize length) -> c_int;
+    // Atomically install a successfully written file.
+    fn git_filebuf_commit(*mut c_void file) -> c_int;
+    // Discard a partial file on a failed write.
+    fn git_filebuf_cleanup(*mut c_void file);
+    // Preserve Git's missing-file status and filesystem diagnostics.
+    fn git_futils_readbuffer(*mut Output out,*const u8 path) -> c_int;
+    // Reuse the same remote syntax as the client transport.
+    fn git_net_url_parse(*mut NetUrl url,*const u8 source) -> c_int;
+    // Format the URL after removing both user information fields.
+    fn git_net_url_fmt(*mut Output out,*const NetUrl url) -> c_int;
+    // Dispose of any components owned by the URL parser.
+    fn git_net_url_dispose(*mut NetUrl url);
+    // Retain an error supplied by the visitor.
+    fn git_error_exists() -> bool;
+    // Set a parse or callback diagnostic in the client's thread-local slot.
+    fn git_error_set_str(c_int class,*const c_char message) -> c_int;
+}
+
+// Relative paths can parse without a scheme or host. Preserve those
+// bytes as supplied. Strip user information before formatting URLs.
+unsafe fn clean_remote(*const u8 raw) -> *mut u8 {
+    unsafe {
+        let mut parsed:NetUrl=std::mem::zeroed();
+        let result=if git_net_url_parse(&mut parsed,raw)==0 &&
+                      !parsed.scheme.is_null() && !parsed.host.is_null() {
+            (git__allocator.free)(parsed.username.cast());
+            (git__allocator.free)(parsed.password.cast());
+            parsed.username=null_mut();
+            parsed.password=null_mut();
+            let mut output:Output=std::mem::zeroed();
+            strings::rustv_git_str_init(&mut output,0);
+            let clean=if git_net_url_fmt(&mut output,&parsed)<0 { null_mut() }
+                else { strings::rustv_git_str_detach(&mut output) };
+            strings::rustv_git_str_dispose(&mut output);
+            clean
+        } else {
+            allocation::rustv_git__strdup(raw.cast()).cast()
+        };
+        git_net_url_dispose(&mut parsed);
+        result
+    }
+}
+
+// Git's vector comparator receives entries directly, including on Windows.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_fetchhead_ref_cmp(*const c_void a,*const c_void b) -> c_int {
+    let (left,right)=unsafe { (&*a.cast::<FetchHead>(),&*b.cast::<FetchHead>()) };
+    primitives::rv__git_fetch_order(left.is_merge!=0,right.is_merge!=0,
+        !left.ref_name.is_null(),!right.ref_name.is_null(),|| unsafe {
+            let one=CStr::from_ptr(left.ref_name.cast());
+            let two=CStr::from_ptr(right.ref_name.cast());
+            one.to_bytes().cmp(two.to_bytes()) as c_int
+        })
+}
+
+// Release a fully or partly initialized record through the client allocator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_fetchhead_ref_free(*mut FetchHead entry) {
+    if entry.is_null() { return; }
+    unsafe {
+        (git__allocator.free)((*entry).remote_url.cast());
+        (git__allocator.free)((*entry).ref_name.cast());
+        (git__allocator.free)(entry.cast());
+    }
+}
+
+// Duplicate both optional strings before publishing the new record.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_fetchhead_ref_create(*mut *mut FetchHead out,
+    *const oid::Oid id,u32 merge,*const u8 name,*const u8 url) -> c_int {
+    if out.is_null() || id.is_null() { return -1; }
+    unsafe {
+        *out=null_mut();
+        let item=allocation::rustv_git__calloc(1,size_of::<FetchHead>()).cast::<FetchHead>();
+        if item.is_null() { return -1; }
+        (*item).oid=*id;
+        (*item).is_merge=merge;
+        if !name.is_null() {
+            (*item).ref_name=allocation::rustv_git__strdup(name.cast()).cast();
+            if (*item).ref_name.is_null() { rustv_git_fetchhead_ref_free(item); return -1; }
+        }
+        if !url.is_null() {
+            (*item).remote_url=clean_remote(url);
+            if (*item).remote_url.is_null() { rustv_git_fetchhead_ref_free(item); return -1; }
+        }
+        *out=item;
+    }
+    0
+}
+
+// Construct the path once and release it on both open and read errors.
+unsafe fn with_path(*const git_repository repo,impl FnOnce(*const u8) -> c_int action) -> c_int {
+    unsafe {
+        let mut path:Output=std::mem::zeroed();
+        strings::rustv_git_str_init(&mut path,0);
+        let status=if strings::rustv_git_str_join(&mut path,b'/' as c_char,git_repository_path(repo).cast(),
+                                                 b"FETCH_HEAD\0".as_ptr())<0 { -1 }
+            else { action(path.data) };
+        strings::rustv_git_str_dispose(&mut path);
+        status
+    }
+}
+
+// Format the twenty-byte name with the shared object codec.
+unsafe fn write_entry(*mut c_void file,*const FetchHead item) -> c_int {
+    let Some(row)=(unsafe { item.as_ref() }) else { return -1; };
+    if row.ref_name.is_null() || row.remote_url.is_null() { return -1; }
+    unsafe {
+        let mut hex=[0u8;41];
+        oid::rustv_git_oid_tostr(hex.as_mut_ptr(),hex.len(),&row.oid);
+        let name=CStr::from_ptr(row.ref_name.cast()).to_bytes();
+        let url=CStr::from_ptr(row.remote_url.cast()).to_bytes();
+        let line=primitives::rv__git_fetch_record(Arc::from(&hex[..40]),Arc::from(name),
+                                                  row.is_merge!=0,Arc::from(url));
+        git_filebuf_write(file,line.as_ptr().cast(),line.len())
+    }
+}
+
+// Open before sorting, then append every row to the same transaction.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_fetchhead_write(*mut git_repository repo,*mut Vector entries) -> c_int {
+    if repo.is_null() || entries.is_null() { return -1; }
+    unsafe {
+        let file=allocation::rustv_git__calloc(1,rustv_git_filebuf_size);
+        if file.is_null() { return -1; }
+        let status=with_path(repo,|path| git_filebuf_open(file,path,4,0o666));
+        if status<0 { (git__allocator.free)(file); return -1; }
+        vector::rustv_git_vector_sort(entries);
+        for i in 0..(*entries).size {
+            if write_entry(file,(*(*entries).slots.add(i)).cast())<0 {
+                git_filebuf_cleanup(file);
+                (git__allocator.free)(file);
+                return -1;
+            }
+        }
+        let result=git_filebuf_commit(file);
+        (git__allocator.free)(file);
+        result
+    }
+}
+
+// Each string and object ID remains valid during this callback only.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_repository_fetchhead_foreach(*mut git_repository repo,
+    option<Visit> callback,*mut c_void payload) -> c_int {
+    let Some(visit)=callback else { return -1; };
+    if repo.is_null() { return -1; }
+    unsafe {
+        let mut file:Output=std::mem::zeroed();
+        strings::rustv_git_str_init(&mut file,0);
+        let status=with_path(repo,|path| git_futils_readbuffer(&mut file,path));
+        if status<0 { strings::rustv_git_str_dispose(&mut file); return status; }
+        let input=Arc::from(std::slice::from_raw_parts(file.data,file.size));
+        strings::rustv_git_str_dispose(&mut file);
+        match primitives::rv__git_fetch_each(input,|entry| {
+            let name=entry.p_name.map(|s| CString::new(s.as_ref()).unwrap());
+            let url=entry.p_url.map(|s| CString::new(s.as_ref()).unwrap());
+            visit(name.as_ref().map_or(null(),|s| s.as_ptr().cast()),
+                  url.as_ref().map_or(null(),|s| s.as_ptr().cast()),
+                  entry.p_oid.as_ptr().cast(),entry.p_merge as u32,payload)
+        }) {
+            Err(message) => {
+                git_error_set_str(21,CString::new(message).unwrap().as_ptr());
+                -1
+            }
+            Ok(code) => {
+                if code!=0 && !git_error_exists() {
+                    let issue=format!("git_repository_fetchhead_foreach callback returned {}\0",code);
+                    git_error_set_str(26,issue.as_ptr().cast());
+                }
+                code
+            }
+        }
+    }
+}

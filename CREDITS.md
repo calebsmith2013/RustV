@@ -85,7 +85,7 @@ of another. Check the lockfile and notices for the build you distribute.
   table hash. The [driver notice](stdlib/git_driver/NOTICE.txt) includes
   the University of California terms for binary search. Reference log entries
   and backend operations follow reflog.c. Reference storage, resolution
-  limits and the logging policy follow refdb.c.
+  limits and the logging policy follow refdb.c. Fetch records follow fetchhead.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

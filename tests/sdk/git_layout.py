@@ -98,6 +98,12 @@ def main():
         node += ("typedef git_reference Reference;\ntypedef git_reference_iterator RefCursor;\n"
                  "typedef git_refcount RefCount;\n")
         source += (ROOT / "stdlib/git_driver/refdb.rv").read_text(encoding="utf-8")
+        node += declaration(private.with_name("fetchhead.h"), "typedef struct git_fetchhead_ref {",
+                            "} git_fetchhead_ref;")
+        node += declaration(util / "net.h", "typedef struct git_net_url {", "} git_net_url;")
+        node += "typedef git_fetchhead_ref FetchHead;\ntypedef git_net_url NetUrl;\n"
+        source += (ROOT / "stdlib/git_driver/fetchhead.rv").read_text(encoding="utf-8")
+
 
 
     checks = list(assertions(source))

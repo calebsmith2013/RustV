@@ -1703,6 +1703,80 @@ unsafe fn check_refdb(*mut git_repository repo) {
     }
 }
 
+// Verify the order on disk, the independent copies and early return from
+// the visitor against a disposable repository with a real Git directory.
+unsafe fn check_fetchhead(*mut git_repository repo) {
+    type Visitor=unsafe extern "C" fn(*const u8,*const u8,*const Oid,u32,*mut c_void) -> c_int;
+    extern "C" {
+        fn git_repository_path(*const git_repository repo) -> *const c_char;
+        fn rustv_git_fetchhead_ref_create(*mut *mut c_void out,*const Oid id,u32 merge,
+                                         *const u8 name,*const u8 url) -> c_int;
+        fn rustv_git_fetchhead_ref_cmp(*const c_void a,*const c_void b) -> c_int;
+        fn rustv_git_fetchhead_ref_free(*mut c_void row);
+        fn rustv_git_fetchhead_write(*mut git_repository repo,*mut Queue rows) -> c_int;
+        fn rustv_git_repository_fetchhead_foreach(*mut git_repository repo,
+                                                  option<Visitor> cb,*mut c_void payload) -> c_int;
+    }
+    unsafe extern "C" fn collect(*const u8 name,*const u8 url,*const Oid oid,u32 merge,
+                                 *mut c_void context) -> c_int {
+        unsafe {
+            if context.is_null() { return 15; }
+            let step=&mut *context.cast::<u32>();
+            let expected=(*step%2) as u8;
+            if name.is_null() || url.is_null() || oid.is_null() ||
+               *oid!=[expected;20] || merge!=1-expected as u32 ||
+               CStr::from_ptr(url.cast()).to_bytes()!=if expected==0 { b"https://example.invalid/repo".as_slice() }
+                   else { b"../local\xff".as_slice() } ||
+               CStr::from_ptr(name.cast()).to_bytes()!=if expected==0 { b"refs/heads/main".as_slice() }
+                   else { b"refs/tags/v1".as_slice() } { return -1; }
+            *step+=1;
+        }
+        0
+    }
+    unsafe {
+        let dir=CStr::from_ptr(git_repository_path(repo)).to_str().unwrap();
+        let path=std::path::Path::new(dir).join("FETCH_HEAD");
+        let old=std::fs::read(&path).ok();
+        std::fs::write(&path,b"").unwrap();
+        let mut rows:Queue=std::mem::zeroed();
+        assert_eq!(rustv_git_vector_init(&mut rows,2,Some(rustv_git_fetchhead_ref_cmp)),0);
+        let (mut first,mut last)=(null_mut(),null_mut());
+        let url=b"https://reader@example.invalid/repo\0".as_ptr();
+        assert_eq!(rustv_git_fetchhead_ref_create(&mut last,&[1;20],0,b"refs/tags/v1\0".as_ptr(),
+                                                b"../local\xff\0".as_ptr()),0);
+        assert_eq!(rustv_git_fetchhead_ref_create(&mut first,&[0;20],1,b"refs/heads/main\0".as_ptr(),url),0);
+        assert_eq!(rustv_git_vector_insert(&mut rows,last),0);
+        assert_eq!(rustv_git_vector_insert(&mut rows,first),0);
+        for _ in 0..2 { assert_eq!(rustv_git_fetchhead_write(repo,&mut rows),0); }
+        rustv_git_vector_dispose(&mut rows);
+        rustv_git_fetchhead_ref_free(first);
+        rustv_git_fetchhead_ref_free(last);
+        rustv_git_fetchhead_ref_free(null_mut());
+        let mut count=0u32;
+        assert_eq!(rustv_git_repository_fetchhead_foreach(repo,Some(collect),(&mut count as *mut u32).cast()),0);
+        assert_eq!(count,4);
+        git_error_clear();
+        assert_eq!(rustv_git_repository_fetchhead_foreach(repo,Some(collect),null_mut()),15);
+        assert_eq!((*git_error_last()).klass,26);
+        git_error_clear();
+        std::fs::write(&path,b"no newline").unwrap();
+        assert_eq!(rustv_git_repository_fetchhead_foreach(repo,Some(collect),null_mut()),-1);
+        let failure=git_error_last();
+        assert_eq!((*failure).klass,21);
+        assert_eq!(CStr::from_ptr((*failure).message).to_bytes(),b"no EOL at line 1");
+        git_error_clear();
+        std::fs::write(&path,b"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n").unwrap();
+        assert_eq!(rustv_git_repository_fetchhead_foreach(repo,Some(collect),null_mut()),-1);
+        let error=git_error_last();
+        assert_eq!((*error).klass,21);
+        assert_eq!(CStr::from_ptr((*error).message).to_bytes(),
+                   b"unable to parse OID - contains invalid characters in FETCH_HEAD line 1");
+        git_error_clear();
+        if let Some(data)=old { std::fs::write(&path,data).unwrap(); }
+        else { std::fs::remove_file(&path).unwrap(); }
+    }
+}
+
 unsafe fn check_values(&CStr dest) {
     unsafe {
         check_proxy_options();
@@ -1742,6 +1816,7 @@ unsafe fn check_worktree(*mut git_repository repo, &CStr dest) {
     unsafe {
         check_reflog(repo);
         check_refdb(repo);
+        check_fetchhead(repo);
         check_history(repo);
         check_mailmap(repo,dest);
         check_ident(repo);

@@ -19,7 +19,7 @@ PATCHES = ("libgit2-worktree-mode.patch", "libgit2-known-hosts.patch",
            "libgit2-rustv-http.patch", "libgit2-rustv-regex.patch",
            "libgit2-rustv-index.patch", "libgit2-rustv-zstream.patch",
            "libgit2-rustv-args.patch", "libgit2-rustv-options.patch")
-TREE = "3f54d31d1cbe16df455df8638638bc29b3bce981ebd2a9d2f81fbe1c598091fd"
+TREE = "3bfcdcaef7108bd618368c28afeacec24275fcf4cd3f9bc70a4e0afbc4b991d5"
 
 
 def digest(path):

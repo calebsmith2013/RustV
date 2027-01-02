@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// A loose object name has no description. An explicit empty URL
+// differs from an absent URL, including for legacy clients.
+eq struct _GitFetchHead(bytes oid, bool merge, option<bytes> name, option<bytes> url);
+
+// Put merge candidates first, with unnamed entries last in each group.
+fn _git_fetch_order(bool a, bool b, bool named, bool other, fn() -> i32 compare) -> i32 {
+    if a!=b { return if a { -1i32 } else { 1i32 }; }
+    if named!=other { return if named { -1i32 } else { 1i32 }; }
+    if !named { return 0i32; }
+    compare()
+}
+
+// A direct HEAD has just two tabs and the source URL. Preserve the raw
+// bytes of remote names, even when they are not UTF-8.
+fn _git_fetch_record(bytes oid, bytes name, bool merge, bytes url) -> bytes {
+    if name==b"HEAD" { return buf.join([oid,b"\t\t",url,b"\n"],b""); }
+    let (label,short) = if buf.starts_with(name,b"refs/heads/") {
+        (b"branch ",name[11..])
+    } else if buf.starts_with(name,b"refs/tags/") {
+        (b"tag ",name[10..])
+    } else { (b"",name) };
+    let flag = if merge { b"\t\t" } else { b"\tnot-for-merge\t" };
+    buf.join([oid,flag,label,b"'",short,b"' of ",url,b"\n"],b"")
+}
+
+// Match the first quote followed by a space. A lone quote inside a
+// name is ordinary data. Branch and tag prefixes own the separator.
+fn _git_fetch_description(bytes desc) -> result<(option<bytes>,bytes)> {
+    let (prefix,skip) = if buf.starts_with(desc,b"branch '") {
+        (b"refs/heads/",8)
+    } else if buf.starts_with(desc,b"tag '") {
+        (b"refs/tags/",5)
+    } else if buf.starts_with(desc,b"'") {
+        (b"",1)
+    } else { return ok((none(),desc)); };
+    let body=desc[skip..];
+    let some(end)=buf.find(body,b"' ") else { return err("invalid description"); };
+    if !buf.starts_with(body[end..],b"' of ") { return err("invalid description"); }
+    let mut first=0;
+    if prefix!=b"" {
+        while first<end && body[first]==47 { first+=1; }
+    }
+    let full=buf.concat(prefix,body[first..end]);
+    let name=if full==b"" { none::<bytes>() } else { some(full) };
+    ok((name,body[end+5..]))
+}
+
+// An old, loose-ref record is always a merge candidate. A single
+// trailing tab reuses the previous flag, as in the pinned Git reader.
+fn _git_fetch_entry(bytes row, bool previous) -> result<_GitFetchHead> {
+    let size=buf.len(row);
+    if size==0 { return err("empty line"); }
+    let first=option_unwrap_or(buf.find_byte(row,0,9),size);
+    if first!=40 { return err("invalid object ID"); }
+    let mut octets=list<int>();
+    for i in 0..20 { push(octets,0); }
+    if _git_oid_parse(1,40,|i| row[i],|i,value| { octets[i]=value; })!=0 {
+        return err("unable to parse OID - contains invalid characters");
+    }
+    let oid=option_unwrap_or(buf.from_octets(octets),b"");
+    if first==size { return ok(_GitFetchHead(oid,true,none(),none())); }
+    if first+1==size { return ok(_GitFetchHead(oid,previous,none(),none())); }
+    let some(second)=buf.find_byte(row,first+1,9) else { return err("invalid description data"); };
+    let merge=first+1==second;
+    if !merge && row[first+1..second]!=b"not-for-merge" {
+        return err("invalid for-merge entry");
+    }
+    let (name,url)=_git_fetch_description(row[second+1..])?;
+    ok(_GitFetchHead(oid,merge,name,some(url)))
+}
+
+// The client reads up to the first NUL. Require LF after every record
+// and stop immediately on a callback status, before parsing a later row.
+fn _git_fetch_each(bytes file, mut fn(_GitFetchHead) -> i32 visit) -> result<i32> {
+    let size=option_unwrap_or(buf.find_byte(file,0,0),buf.len(file));
+    let mut line=1;
+    let mut start=0;
+    let mut merge=false;
+    while start<size {
+        let end=option_unwrap_or(buf.find_byte(file,start,10),size);
+        if end>=size { return err("no EOL at line "+int_text(line)); }
+        match _git_fetch_entry(file[start..end],merge) {
+            err(issue) { return err(issue+" in FETCH_HEAD line "+int_text(line)); }
+            ok(entry) {
+                merge=entry.merge;
+                let status=visit(entry);
+                if status!=0i32 { return ok(status); }
+            }
+        }
+        start=end+1;
+        line+=1;
+    }
+    ok(0i32)
+}

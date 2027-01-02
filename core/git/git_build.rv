@@ -6,6 +6,7 @@
 // HTTP decoder, index codec, stable sort, vectors, priority queues, UTF-8 helpers,
 // wildcard matcher, compression windows, pack deltas, similarity scores,
 // patch and config lines, message trailers and cleanup, dates, signatures, filters,
+// fetch records,
 // reference database,
 // reference logs,
 // revision reachability and divergence,
@@ -24,7 +25,7 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
-    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c"];
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
             if !list_contains(supplied,file) {
@@ -222,6 +223,11 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
     push(flags,"git_refdb_init_backend=rustv_git_refdb_init_backend");
     push(flags,"git_refdb_lock=rustv_git_refdb_lock");
     push(flags,"git_refdb_unlock=rustv_git_refdb_unlock");
+    push(flags,"git_fetchhead_ref_cmp=rustv_git_fetchhead_ref_cmp");
+    push(flags,"git_fetchhead_ref_create=rustv_git_fetchhead_ref_create");
+    push(flags,"git_fetchhead_write=rustv_git_fetchhead_write");
+    push(flags,"git_fetchhead_ref_free=rustv_git_fetchhead_ref_free");
+    push(flags,"git_repository_fetchhead_foreach=rustv_git_repository_fetchhead_foreach");
     push(flags,"git_index_entrymap_get=rustv_git_index_entrymap_get");
     push(flags,"git_index_entrymap_put=rustv_git_index_entrymap_put");
     push(flags,"git_index_entrymap_remove=rustv_git_index_entrymap_remove");

@@ -1,9 +1,12 @@
 --- /dev/null
 +++ b/libgit2/src/libgit2/rustv_git_options.c
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,14 @@
 +/* SPDX-License-Identifier: GPL-3.0-only */
 +/* Keep the private repository layout with the target C headers. */
 +#include "repository.h"
++#include "filebuf.h"
++
++const size_t rustv_git_filebuf_size = sizeof(git_filebuf);
 +
 +typedef char check_slot_count[GIT_CONFIGMAP_CACHE_MAX == 15 ? 1 : -1];
 +typedef char check_sentinel[GIT_CONFIGMAP_NOT_CACHED == -1 ? 1 : -1];

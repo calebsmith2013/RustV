@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Fetch records](../../core/git/git_fetchhead.rv) retain raw reference
+names, branch and tag labels, and the merge flag in `FETCH_HEAD`.
+The [adapter](fetchhead.rv) removes URL user information and appends
+records under a single Git file lock. The target headers supply the
+size of the opaque lock buffer.
+
 [Reference resolution](../../core/git/git_refdb.rv) limits symbolic
 chains, keeps the last symbolic name of an unborn branch and decides
 when to log an update. The [adapter](refdb.rv) checks backend callbacks

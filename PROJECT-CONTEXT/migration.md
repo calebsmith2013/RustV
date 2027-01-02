@@ -196,6 +196,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_fetchhead.rv` orders, reads and formats `FETCH_HEAD`
+records. Keep absent URLs distinct from empty ones and return a
+visitor's status before examining the next row. The adapter uses the
+client's URL parser, allocator and append lock. The existing target
+patch exports `sizeof(git_filebuf)` because its private fields depend
+on the platform. Run `python3 tools/contracts.py stdlib.git_build
+stdlib.git_exports --sdk-coverage` and `python3 tests/sdk/git_layout.py`
+with the bundled SDK.
+
 `core/git/git_refdb.rv` follows symbolic references and chooses which
 updates to record. Zero hops returns the original reference. Negative
 limits use five hops and explicit limits stop at ten. A missing first

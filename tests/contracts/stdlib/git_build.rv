@@ -5,7 +5,7 @@ use std bytes as buf;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -163,6 +163,11 @@ fn test_git_build_options() -> result<unit> {
                      "git_refdb_init_backend=rustv_git_refdb_init_backend",
                      "git_refdb_lock=rustv_git_refdb_lock",
                      "git_refdb_unlock=rustv_git_refdb_unlock",
+                     "git_fetchhead_ref_cmp=rustv_git_fetchhead_ref_cmp",
+                     "git_fetchhead_ref_create=rustv_git_fetchhead_ref_create",
+                     "git_fetchhead_write=rustv_git_fetchhead_write",
+                     "git_fetchhead_ref_free=rustv_git_fetchhead_ref_free",
+                     "git_repository_fetchhead_foreach=rustv_git_repository_fetchhead_foreach",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -1843,6 +1848,70 @@ fn test_git_build_refdb() -> result<unit> {
             test.equal(list_len(seen),1+(if links<limit { links } else { limit }));
             for i in 0..list_len(seen) { test.equal(seen[i],i==0); }
         }
+        ok(())
+    })
+}
+
+// Cross-check byte-exact FETCH_HEAD records and legacy single-OID files.
+fn test_git_build_fetchhead() -> result<unit> {
+    let id=b"0123456789ABcdef0123456789ABcdef01234567";
+    let binary=hex"0123456789abcdef0123456789abcdef01234567";
+    let url=b"remote/path";
+    for a in [true,false] {
+        for b in [true,false] {
+            for left in [true,false] {
+                for right in [true,false] {
+                    let actual=_git_fetch_order(a,b,left,right,|| 12i32);
+                    let order=if a!=b { if a { -1i32 } else { 1i32 } }
+                        else if left!=right { if left { -1i32 } else { 1i32 } }
+                        else if left { 12i32 } else { 0i32 };
+                    test.equal(actual,order);
+                }
+            }
+        }
+    }
+    test.equal(_git_fetch_entry(b"",false),err("empty line"));
+    test.equal(_git_fetch_entry(b"deadbeef",false),err("invalid object ID"));
+    test.equal(_git_fetch_entry(buf.concat(id[..39],b"Z"),false),
+               err("unable to parse OID - contains invalid characters"));
+    test.equal(_git_fetch_entry(buf.concat(id,b"\tbad"),true),err("invalid description data"));
+    test.equal(_git_fetch_entry(buf.concat(id,b"\tbad\turl"),false),err("invalid for-merge entry"));
+    test.equal(_git_fetch_entry(id,false),ok(_GitFetchHead(binary,true,none(),none())));
+    for carry in [true,false] {
+        test.equal(_git_fetch_entry(buf.concat(id,b"\t"),carry),
+                   ok(_GitFetchHead(binary,carry,none(),none())));
+    }
+    for bad in [b"branch 'broken",b"tag 'bad' form",b"'bad' "] {
+        test.equal(_git_fetch_description(bad),err("invalid description"));
+    }
+    test.equal(_git_fetch_description(b"'' of "),ok((none::<bytes>(),b"")));
+    test.equal(_git_fetch_description(b"tag '///v1' of u"),ok((some(b"refs/tags/v1"),b"u")));
+    test.equal(_git_fetch_each(b"",|row| -1i32),ok(0i32));
+    test.equal(_git_fetch_each(b"missing",|row| -1i32),err("no EOL at line 1"));
+    test.equal(_git_fetch_each(b"cut\0\n",|row| -1i32),err("no EOL at line 1"));
+    let legacy=buf.concat(id,b"\n");
+    test.equal(_git_fetch_each(buf.concat(legacy,b"\n"),|row| 0i32),err("empty line in FETCH_HEAD line 2"));
+    test.equal(_git_fetch_each(buf.concat(legacy,id),|row| 0i32),err("no EOL at line 2"));
+    test.equal(_git_fetch_each(buf.concat(legacy,b"\n"),|row| 7i32),ok(7i32));
+    test.equal(_git_fetch_each(buf.concat(legacy,b"\0bad"),|row| 0i32),ok(0i32));
+    trials(|n| {
+        let mut rows=list<bytes>();
+        let mut expected=list<_GitFetchHead>();
+        let odd=hex"ff2701";
+        for (name,label) in [(b"HEAD",b""),(b"refs/heads/ready",b"branch 'ready' of "),
+                             (b"refs/tags/v1",b"tag 'v1' of "),(b"refs/other",b"'refs/other' of "),
+                             (odd,buf.join([b"'",odd,b"' of "],b""))] {
+            let merge=n%2==list_len(rows)%2;
+            let entry=_git_fetch_record(id,name,merge,url);
+            let flag=if merge || name==b"HEAD" { b"\t\t" } else { b"\tnot-for-merge\t" };
+            test.equal(entry,buf.join([id,flag,label,url,b"\n"],b""));
+            let key=if name==b"HEAD" { none::<bytes>() } else { some(name) };
+            push(rows,entry);
+            push(expected,_GitFetchHead(binary,merge || name==b"HEAD",key,some(url)));
+        }
+        let mut seen=list<_GitFetchHead>();
+        test.equal(_git_fetch_each(buf.join(rows,b""),|row| { push(seen,row); 0i32 }),ok(0i32));
+        test.equal(seen,expected);
         ok(())
     })
 }
