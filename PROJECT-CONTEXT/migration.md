@@ -190,6 +190,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_refspec.rv` validates both halves of a mapping on the
+original bytes. `git_reference.rv` and `stdlib/git_driver/refspec.rv`
+share the fetch/push distinction and destination expansion. A matching
+push (colon alone) has two empty names. A fetch with no target keeps a
+null pointer. For shorthands prefer branches, then tags, then `refs/`.
+Always start the destination independently, even when the last branch
+probe failed. Run `python3 tests/library/git_http.py` and
+`python3 tools/contracts.py stdlib.git_build stdlib.git --stage 2`.
+
 `core/git/git_settings.rv` is compiled into both Git readers. Keep its
 callbacks independent of the SDK. `git_config_events.rv` tracks original
 line spans for edits and preserves each key's spelling. The native

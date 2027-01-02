@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,26 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_refspec__parse=rustv_git_refspec__parse",
+                     "git_refspec__dispose=rustv_git_refspec__dispose",
+                     "git_refspec_parse=rustv_git_refspec_parse",
+                     "git_refspec_free=rustv_git_refspec_free",
+                     "git_refspec_src=rustv_git_refspec_src",
+                     "git_refspec_dst=rustv_git_refspec_dst",
+                     "git_refspec_string=rustv_git_refspec_string",
+                     "git_refspec_force=rustv_git_refspec_force",
+                     "git_refspec_src_matches_negative=rustv_git_refspec_src_matches_negative",
+                     "git_refspec_src_matches=rustv_git_refspec_src_matches",
+                     "git_refspec_dst_matches=rustv_git_refspec_dst_matches",
+                     "git_refspec_transform=rustv_git_refspec_transform",
+                     "git_refspec__transform=rustv_git_refspec__transform",
+                     "git_refspec_rtransform=rustv_git_refspec_rtransform",
+                     "git_refspec__rtransform=rustv_git_refspec__rtransform",
+                     "git_refspec__serialize=rustv_git_refspec__serialize",
+                     "git_refspec_is_wildcard=rustv_git_refspec_is_wildcard",
+                     "git_refspec_is_negative=rustv_git_refspec_is_negative",
+                     "git_refspec_direction=rustv_git_refspec_direction",
+                     "git_refspec__dwim_one=rustv_git_refspec__dwim_one",
                      "git_config_parse=rustv_git_config_parse",
                      "git_config_parser_init=rustv_git_config_parser_init",
                      "git_config_parser_dispose=rustv_git_config_parser_dispose",
@@ -1087,6 +1107,45 @@ fn test_git_build_config_callbacks() -> result<unit> {
         });
         test.equal(status,0i32);
         test.equal(events,[(0,3,1),(3,size,3),(size,size,4)]);
+        ok(())
+    })
+}
+
+fn test_git_build_refspec() -> result<unit> {
+    trials(|n| {
+        let read=|data: bytes, size: int, fetch: bool| _git_spec_parse(size,fetch,|i| byte_at(data,i));
+        test.equal(read(b"+:",2,false),some(_GitRefspec(1,1,some(2),false,true)));
+        test.equal(read(b":",1,true),some(_GitRefspec(0,0,none(),false,false)));
+        test.equal(read(b"+abc:",5,true),some(_GitRefspec(1,4,none(),false,false)));
+        test.equal(read(b"main",4,false),some(_GitRefspec(0,4,some(0),false,false)));
+        test.equal(read(b"HEAD~2:other",12,false),some(_GitRefspec(0,6,some(7),false,false)));
+        test.equal(read(b"HEAD~2:other",12,true),none());
+        test.equal(read(b"^a/*",4,true),some(_GitRefspec(0,4,none(),true,false)));
+        test.equal(read(b"+a/*:b/*",8,true),some(_GitRefspec(1,4,some(5),true,false)));
+        test.equal(read(b"a//*:b/*",8,true),none());
+        test.equal(read(b"a:*/b",5,true),none());
+        test.equal(read(b"*:a:b",5,false),none());
+        test.equal(read(b"^*:b/*",6,true),none());
+        test.equal(_git_spec_name(0,0,true,|i| 255),false);
+        let width=draw(n,0)%32;
+        let start=draw(n,1)%15;
+        let end=draw(n,2)%19;
+        let star=draw(n,3)%18;
+        let from=|i| if i==start { 42 } else { 97 };
+        let to=|i| if i==star { 42 } else { 98 };
+        let len=start+1+end;
+        test.equal(_git_spec_capture(len,star+1,len-1+width,from,to),some((start,width,star)));
+        test.equal(_git_spec_capture(len,star,len,from,to),none());
+        test.equal(_git_spec_capture(start,star+1,len,from,to),none());
+        if len>1 { test.equal(_git_spec_capture(len,star+1,len-2,from,to),none()); }
+        let unused=|name| { test.expect(false,"unnecessary lookup"); false };
+        test.equal(_git_spec_expand(b"refs/x",false,unused),b"refs/x");
+        test.equal(_git_spec_expand(b"remotes/x",true,unused),b"refs/remotes/x");
+        test.equal(_git_spec_expand(b"x",true,unused),b"refs/heads/x");
+        test.equal(_git_spec_expand(b"x",false,|_| true),b"refs/heads/x");
+        test.equal(_git_spec_expand(b"x",false,|s| s!=b"refs/heads/x"),b"refs/tags/x");
+        test.equal(_git_spec_expand(b"x",false,|s| s==b"refs/x"),b"refs/x");
+        test.equal(_git_spec_expand(b"x",false,|_| false),b"x");
         ok(())
     })
 }

@@ -1,0 +1,297 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The client owns the spec and all three strings. Keep shorthands and
+// captures in RustV and copy only the final bytes into Git allocations.
+use super::{git__allocator,primitives,rustv_git_wildmatch,storage,strings,vector,Vector};
+use super::super::buffers::Output;
+use std::ffi::{c_char,c_int,c_void,CStr};
+use std::mem::{offset_of,size_of};
+use std::ptr;
+use std::sync::Arc;
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Spec { *mut u8 original, *mut u8 source, *mut u8 target, u8 flags }
+
+#[repr(C)]
+#[derive(Default)]
+struct Head { c_int local, [u8;20] id, [u8;20] here, *const u8 name, *const u8 symbolic }
+
+#[cfg(target_pointer_width="64")]
+const _: () = {
+    assert!(size_of::<Spec>()==32 && offset_of!(Spec,flags)==24);
+    assert!(size_of::<Head>()==64 && offset_of!(Head,name)==48);
+};
+
+unsafe extern "C" {
+    // Return a clean owner or null without publishing a partial spec.
+    fn git__calloc(usize count, usize size) -> *mut c_void;
+    // Copy a counted byte range and terminate it with a single zero.
+    fn git__substrdup(*const u8 data, usize size) -> *mut u8;
+    // Store a temporary message in Git's per-thread error slot.
+    fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+}
+
+// The four unsigned bitfields occupy the first byte after the pointers.
+fn bits(u8 flags) -> u8 {
+    if cfg!(target_endian="big") { flags.reverse_bits() } else { flags }
+}
+
+// Display unmodified input including any non-Unicode bytes.
+fn problem(&[u8] prefix, &[u8] data, &[u8] suffix) {
+    let mut message=Vec::with_capacity(prefix.len()+data.len()+suffix.len()+1);
+    message.extend_from_slice(prefix);
+    message.extend_from_slice(data);
+    message.extend_from_slice(suffix);
+    message.push(0);
+    unsafe { git_error_set_str(3,message.as_ptr().cast()); }
+}
+
+// Dispose inline fields as well as partially initialized records.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec__dispose(*mut Spec raw) {
+    if let Some(spec)=unsafe { raw.as_mut() } {
+        for data in [spec.source,spec.target,spec.original] {
+            if !data.is_null() { unsafe { (git__allocator.free)(data.cast()); } }
+        }
+        *spec=Spec::default();
+    }
+}
+
+// Release the outer allocation only for an owning handle.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_free(*mut Spec raw) {
+    if !raw.is_null() {
+        unsafe {
+            rustv_git_refspec__dispose(raw);
+            (git__allocator.free)(raw.cast());
+        }
+    }
+}
+
+// Keep absent and explicitly empty destinations separate.
+unsafe fn assign(*mut Spec out, u8 flags, &[u8] input, &[u8] source, Option<&[u8]> target) -> c_int {
+    let mut next=Spec::default();
+    next.flags=flags;
+    unsafe {
+        next.original=git__substrdup(input.as_ptr(),input.len());
+        if next.original.is_null() { return -1; }
+        next.source=git__substrdup(source.as_ptr(),source.len());
+        if !next.source.is_null() {
+            if let Some(to)=target { next.target=git__substrdup(to.as_ptr(),to.len()); }
+            if target.is_none() || !next.target.is_null() {
+                out.write(next);
+                return 0;
+            }
+        }
+        rustv_git_refspec__dispose(&mut next);
+    }
+    -1
+}
+
+// Parse an inline record without exposing its strings on failure.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec__parse(*mut Spec out, *const u8 raw, bool fetch) -> c_int {
+    if out.is_null() || raw.is_null() { return -1; }
+    unsafe { out.write(Spec::default()); }
+    let data=unsafe { CStr::from_ptr(raw.cast()) }.to_bytes();
+    let Some(plan)=primitives::rv__git_spec_parse(data.len() as u64,fetch,|i| data[i as usize] as u64) else {
+        problem(b"'",data,b"' is not a valid refspec.");
+        return -12;
+    };
+    let flags=u8::from(plan.p_first!=0) | (u8::from(!fetch)<<1) |
+        (u8::from(plan.p_pattern)<<2) | (u8::from(plan.p_matching)<<3);
+    let source=&data[plan.p_first as usize..plan.p_last as usize];
+    let target=plan.p_target.map(|i| &data[i as usize..]);
+    unsafe { assign(out,bits(flags),data,source,target) }
+}
+
+// A malformed public spec returns the public error and leaves out alone.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_parse(*mut *mut Spec out, *const u8 input, c_int fetch) -> c_int {
+    if out.is_null() || input.is_null() { return -1; }
+    unsafe {
+        let raw=git__calloc(1,size_of::<Spec>()).cast::<Spec>();
+        if raw.is_null() { return -1; }
+        if rustv_git_refspec__parse(raw,input,fetch!=0)!=0 {
+            rustv_git_refspec_free(raw);
+            return -1;
+        }
+        out.write(raw);
+    }
+    0
+}
+
+// Source storage is borrowed for the lifetime of the spec.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_src(*const Spec raw) -> *const u8 {
+    unsafe { raw.as_ref() }.map_or(ptr::null(),|s| s.source)
+}
+
+// A fetch without a destination yields a null pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_dst(*const Spec raw) -> *const u8 {
+    unsafe { raw.as_ref() }.map_or(ptr::null(),|s| s.target)
+}
+
+// Preserve the caller's exact original spelling.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_string(*const Spec raw) -> *const u8 {
+    unsafe { raw.as_ref() }.map_or(ptr::null(),|s| s.original)
+}
+
+// Report the leading plus independently of the direction.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_force(*const Spec raw) -> c_int {
+    unsafe { raw.as_ref() }.map_or(-1,|s| c_int::from(bits(s.flags)&1))
+}
+
+// Git's direction enum uses zero for fetch and one for push.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_direction(*const Spec raw) -> c_int {
+    unsafe { raw.as_ref() }.map_or(-1,|s| c_int::from((bits(s.flags)>>1)&1))
+}
+
+// The legacy wildcard query asks specifically about a trailing star.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_is_wildcard(*const Spec raw) -> c_int {
+    let source=unsafe { rustv_git_refspec_src(raw) };
+    if source.is_null() { return -1; }
+    c_int::from(unsafe { CStr::from_ptr(source.cast()) }.to_bytes().last()==Some(&b'*'))
+}
+
+// Exclusions do not store a target.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_is_negative(*const Spec raw) -> c_int {
+    let source=unsafe { rustv_git_refspec_src(raw) };
+    if source.is_null() { return -1; }
+    c_int::from(unsafe { *source==b'^' && (*raw).target.is_null() })
+}
+
+// Skip the caret only when explicitly testing an exclusion.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_src_matches_negative(*const Spec raw, *const u8 name) -> c_int {
+    if unsafe { rustv_git_refspec_is_negative(raw) }!=1 { return 0; }
+    c_int::from(unsafe { rustv_git_wildmatch((*raw).source.add(1).cast(),name.cast(),0) }==0)
+}
+
+// Match a full source including branch separators.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_src_matches(*const Spec raw, *const u8 name) -> c_int {
+    c_int::from(unsafe { rustv_git_wildmatch(rustv_git_refspec_src(raw).cast(),name.cast(),0) }==0)
+}
+
+// A missing destination can never match.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_dst_matches(*const Spec raw, *const u8 name) -> c_int {
+    c_int::from(unsafe { rustv_git_wildmatch(rustv_git_refspec_dst(raw).cast(),name.cast(),0) }==0)
+}
+
+// A literal transformation appends to a scratch string. A pattern starts
+// a new one. Flush prefix, capture and suffix in order and stop on failure.
+unsafe fn transform(*mut Output out, *const Spec raw, *const u8 name, bool reverse) -> c_int {
+    let Some(spec)=(unsafe { raw.as_ref() }) else { return -1; };
+    if name.is_null() || out.is_null() { return -1; }
+    let (from,to)=if reverse { (spec.target,spec.source) } else { (spec.source,spec.target) };
+    let value=unsafe { CStr::from_ptr(name.cast()) }.to_bytes();
+    if unsafe { rustv_git_wildmatch(from.cast(),name.cast(),0) }!=0 {
+        if reverse { problem(b"ref '",value,b"' doesn't match the destination"); }
+        else { problem(b"ref '",value,b"' doesn't match the source"); }
+        return -1;
+    }
+    if bits(spec.flags)&4==0 {
+        return if to.is_null() { 0 } else { unsafe { strings::rustv_git_str_puts(out,to) } };
+    }
+    if to.is_null() { return -1; }
+    let a=unsafe { CStr::from_ptr(from.cast()) }.to_bytes();
+    let b=unsafe { CStr::from_ptr(to.cast()) }.to_bytes();
+    let Some((start,count,split))=primitives::rv__git_spec_capture(
+        a.len() as u64,b.len() as u64,value.len() as u64,
+        |i| a[i as usize] as u64, |i| b[i as usize] as u64) else { return -1; };
+    unsafe {
+        strings::rustv_git_str_clear(out);
+        if strings::rustv_git_str_put(out,to,split as usize)!=0 ||
+           strings::rustv_git_str_put(out,name.add(start as usize),count as usize)!=0 { return -1; }
+        strings::rustv_git_str_puts(out,to.add(split as usize+1))
+    }
+}
+
+// Convert a remote name to its local spelling in an internal buffer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec__transform(*mut Output out, *const Spec raw, *const u8 name) -> c_int {
+    unsafe { transform(out,raw,name,false) }
+}
+
+// Convert a local spelling to a remote name in an internal buffer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec__rtransform(*mut Output out, *const Spec raw, *const u8 name) -> c_int {
+    unsafe { transform(out,raw,name,true) }
+}
+
+// A failed transformation must not publish a partial public buffer.
+unsafe fn publish(*mut Output out, *const Spec raw, *const u8 name, bool reverse) -> c_int {
+    let mut scratch=Output { data: ptr::null_mut(), capacity: 0, size: 0 };
+    unsafe {
+        if storage::rustv_git_buf_tostr(&mut scratch,out)!=0 { return -1; }
+        let code=transform(&mut scratch,raw,name,reverse);
+        if code==0 { return storage::rustv_git_buf_fromstr(out,&mut scratch); }
+        strings::rustv_git_str_dispose(&mut scratch);
+        code
+    }
+}
+
+// Use a public buffer for forward mappings.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_transform(*mut Output out, *const Spec raw, *const u8 name) -> c_int {
+    unsafe { publish(out,raw,name,false) }
+}
+
+// Use a public buffer for reverse mappings.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec_rtransform(*mut Output out, *const Spec raw, *const u8 name) -> c_int {
+    unsafe { publish(out,raw,name,true) }
+}
+
+// This internal writer reports success as one.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec__serialize(*mut Output out, *const Spec raw) -> c_int {
+    let Some(spec)=(unsafe { raw.as_ref() }) else { return 0; };
+    if out.is_null() { return 0; }
+    unsafe {
+        c_int::from((bits(spec.flags)&1==0 || strings::rustv_git_str_putc(out,43)==0)
+            && (spec.source.is_null() || strings::rustv_git_str_puts(out,spec.source)==0)
+            && strings::rustv_git_str_putc(out,58)==0
+            && (spec.target.is_null() || strings::rustv_git_str_puts(out,spec.target)==0))
+    }
+}
+
+// Resolve shorthands against borrowed advertised heads. Keep the
+// destination independent from the last unsuccessful source candidate.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refspec__dwim_one(*mut Vector out, *const Spec raw, *const Vector refs) -> c_int {
+    let Some(spec)=(unsafe { raw.as_ref() }) else { return -1; };
+    if out.is_null() || refs.is_null() || spec.source.is_null() || spec.original.is_null() { return -1; }
+    let input=unsafe { CStr::from_ptr(spec.original.cast()) }.to_bytes();
+    let short=unsafe { CStr::from_ptr(spec.source.cast()) }.to_bytes();
+    let source=primitives::rv__git_spec_expand(Arc::from(short),false,|name| {
+        let mut terminated=name.to_vec();
+        terminated.push(0);
+        let key=Head { name: terminated.as_ptr(), ..Head::default() };
+        let mut pos=0;
+        unsafe { vector::rustv_git_vector_search(&mut pos,refs,ptr::from_ref(&key).cast())==0 }
+    });
+    let target=if spec.target.is_null() { None } else {
+        let name=unsafe { CStr::from_ptr(spec.target.cast()) }.to_bytes();
+        Some(primitives::rv__git_spec_expand(Arc::from(name),true,|_| false))
+    };
+    unsafe {
+        let next=git__calloc(1,size_of::<Spec>()).cast::<Spec>();
+        if next.is_null() { return -1; }
+        if assign(next,spec.flags,input,&source,target.as_deref())!=0 ||
+           vector::rustv_git_vector_insert(out,next.cast())!=0 {
+            rustv_git_refspec_free(next);
+            return -1;
+        }
+    }
+    0
+}

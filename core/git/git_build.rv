@@ -6,7 +6,7 @@
 // HTTP decoder, index codec, stable sort, vectors, priority queues, UTF-8 helpers,
 // wildcard matcher, compression windows, pack deltas, similarity scores,
 // patch and config lines, message trailers and cleanup, dates, signatures, filters,
-// object names and strings.
+// refspecs, object names and strings.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
@@ -18,7 +18,7 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
-    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c"];
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
             if !list_contains(supplied,file) {
@@ -126,6 +126,26 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
                  "advance_oid","peek"] {
         push(flags,"git_parse_"+name+"=rustv_git_parse_"+name);
     }
+    push(flags,"git_refspec__parse=rustv_git_refspec__parse");
+    push(flags,"git_refspec__dispose=rustv_git_refspec__dispose");
+    push(flags,"git_refspec_parse=rustv_git_refspec_parse");
+    push(flags,"git_refspec_free=rustv_git_refspec_free");
+    push(flags,"git_refspec_src=rustv_git_refspec_src");
+    push(flags,"git_refspec_dst=rustv_git_refspec_dst");
+    push(flags,"git_refspec_string=rustv_git_refspec_string");
+    push(flags,"git_refspec_force=rustv_git_refspec_force");
+    push(flags,"git_refspec_src_matches_negative=rustv_git_refspec_src_matches_negative");
+    push(flags,"git_refspec_src_matches=rustv_git_refspec_src_matches");
+    push(flags,"git_refspec_dst_matches=rustv_git_refspec_dst_matches");
+    push(flags,"git_refspec_transform=rustv_git_refspec_transform");
+    push(flags,"git_refspec__transform=rustv_git_refspec__transform");
+    push(flags,"git_refspec_rtransform=rustv_git_refspec_rtransform");
+    push(flags,"git_refspec__rtransform=rustv_git_refspec__rtransform");
+    push(flags,"git_refspec__serialize=rustv_git_refspec__serialize");
+    push(flags,"git_refspec_is_wildcard=rustv_git_refspec_is_wildcard");
+    push(flags,"git_refspec_is_negative=rustv_git_refspec_is_negative");
+    push(flags,"git_refspec_direction=rustv_git_refspec_direction");
+    push(flags,"git_refspec__dwim_one=rustv_git_refspec__dwim_one");
     push(flags,"git_config_parse=rustv_git_config_parse");
     push(flags,"git_config_parser_init=rustv_git_config_parser_init");
     push(flags,"git_config_parser_dispose=rustv_git_config_parser_dispose");

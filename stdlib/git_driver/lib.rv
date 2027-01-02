@@ -548,6 +548,10 @@ mod paths {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_calendar.rs"));
     }
 
+    mod refspec {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_refspec.rs"));
+    }
+
     mod strings {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_strings.rs"));
     }

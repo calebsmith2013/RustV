@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Refspec parsing](../../core/git/git_refspec.rv) shares the byte rules
+for remote configuration and network transfers. A push can copy its
+source name or select a revision. Fetch exclusions have no destination.
+The [client adapter](refspec.rv) owns the strings in each rule and
+resolves short names against the advertised reference list.
+
 [Configuration callbacks](../../core/git/git_config_events.rv) retain the
 physical byte ranges needed to edit a file, including continued lines.
 The [standalone settings reader](../../core/git/git_config.rv) uses the

@@ -381,6 +381,78 @@ extern "C" {
     fn rustv_git_config_parse(reader:*mut ConfigReader,section:*const c_void,entry:ConfigEntry,
         comment:*const c_void,end:*const c_void,payload:*mut c_void)->c_int;
 }
+unsafe fn check_refspecs() {
+    #[repr(C)]
+    struct Spec { original: *mut u8, source: *mut u8, target: *mut u8, flags: u8 }
+    extern "C" {
+        fn rustv_git_refspec_parse(out: *mut *mut Spec, input: *const u8, fetch: c_int) -> c_int;
+        fn rustv_git_refspec_free(raw: *mut Spec);
+        fn rustv_git_refspec_src(raw: *const Spec) -> *const u8;
+        fn rustv_git_refspec_dst(raw: *const Spec) -> *const u8;
+        fn rustv_git_refspec_string(raw: *const Spec) -> *const u8;
+        fn rustv_git_refspec_force(raw: *const Spec) -> c_int;
+        fn rustv_git_refspec_direction(raw: *const Spec) -> c_int;
+        fn rustv_git_refspec_src_matches(raw: *const Spec, name: *const u8) -> c_int;
+        fn rustv_git_refspec_src_matches_negative(raw: *const Spec, name: *const u8) -> c_int;
+        fn rustv_git_refspec_dst_matches(raw: *const Spec, name: *const u8) -> c_int;
+        fn rustv_git_refspec_is_negative(raw: *const Spec) -> c_int;
+        fn rustv_git_refspec_is_wildcard(raw: *const Spec) -> c_int;
+        fn rustv_git_refspec_transform(out: *mut StringBuf, raw: *const Spec, name: *const u8) -> c_int;
+        fn rustv_git_refspec_rtransform(out: *mut StringBuf, raw: *const Spec, name: *const u8) -> c_int;
+        fn rustv_git_refspec__serialize(out: *mut StringBuf, raw: *const Spec) -> c_int;
+        fn rustv_git_refspec__dwim_one(out: *mut Queue, raw: *const Spec, refs: *const Queue) -> c_int;
+    }
+    let mut spec = null_mut();
+    let mut out: StringBuf = std::mem::zeroed();
+    let input = b"+refs/heads/p*end:refs/remotes/o/h*x\0";
+    let source = b"refs/heads/pab/\xffend\0";
+    let dest = b"refs/remotes/o/hab/\xffx\0";
+    let value = |p: *const u8| CStr::from_ptr(p.cast()).to_bytes();
+    assert_eq!(rustv_git_refspec_parse(&mut spec,input.as_ptr(),1),0);
+    assert_eq!(value(rustv_git_refspec_string(spec)),&input[..input.len()-1]);
+    assert_eq!(value(rustv_git_refspec_src(spec)),b"refs/heads/p*end");
+    assert_eq!(value(rustv_git_refspec_dst(spec)),b"refs/remotes/o/h*x");
+    assert_eq!(rustv_git_refspec_force(spec),1);
+    assert_eq!(rustv_git_refspec_direction(spec),0);
+    assert_eq!(rustv_git_refspec_src_matches(spec,source.as_ptr()),1);
+    assert_eq!(rustv_git_refspec_dst_matches(spec,dest.as_ptr()),1);
+    assert_eq!(rustv_git_refspec_is_wildcard(spec),0);
+    assert_eq!(rustv_git_refspec__serialize(&mut out,spec),1);
+    assert_eq!(value(out.data),&input[..input.len()-1]);
+    assert_eq!(rustv_git_refspec_transform(&mut out,spec,source.as_ptr()),0);
+    assert_eq!(value(out.data),&dest[..dest.len()-1]);
+    assert_eq!(rustv_git_refspec_rtransform(&mut out,spec,dest.as_ptr()),0);
+    assert_eq!(value(out.data),&source[..source.len()-1]);
+    assert_eq!(rustv_git_refspec_transform(&mut out,spec,dest.as_ptr()),-1);
+    assert_eq!(out.size,0);
+    rustv_git_buf_dispose(&mut out);
+    rustv_git_refspec_free(spec);
+    assert_eq!(rustv_git_refspec_parse(&mut spec,b"^refs/heads/*\0".as_ptr(),1),0);
+    assert_eq!(rustv_git_refspec_is_negative(spec),1);
+    assert_eq!(rustv_git_refspec_is_wildcard(spec),1);
+    assert!(rustv_git_refspec_dst(spec).is_null());
+    assert_eq!(rustv_git_refspec_src_matches_negative(spec,source.as_ptr()),1);
+    rustv_git_refspec_free(spec);
+    spec=null_mut();
+    assert_eq!(rustv_git_refspec_parse(&mut spec,b"foo*:bar\0".as_ptr(),1),-1);
+    assert!(spec.is_null());
+    assert_eq!(rustv_git_refspec_parse(&mut spec,b"HEAD~1:remotes/o/x\0".as_ptr(),0),0);
+    assert_eq!(rustv_git_refspec_direction(spec),1);
+    let mut refs: Queue=std::mem::zeroed();
+    let mut result: Queue=std::mem::zeroed();
+    assert_eq!(rustv_git_vector_init(&mut refs,0,None),0);
+    assert_eq!(rustv_git_vector_init(&mut result,0,None),0);
+    assert_eq!(rustv_git_refspec__dwim_one(&mut result,spec,&refs),0);
+    assert_eq!(result.size,1);
+    let expanded=(*result.slots).cast::<Spec>();
+    assert_eq!(value(rustv_git_refspec_dst(expanded)),b"refs/remotes/o/x");
+    assert_eq!(value(rustv_git_refspec_src(expanded)),b"HEAD~1");
+    rustv_git_refspec_free(expanded);
+    rustv_git_refspec_free(spec);
+    rustv_git_vector_dispose(&mut refs);
+    rustv_git_vector_dispose(&mut result);
+}
+
 unsafe fn check_config_parser() {
     unsafe extern "C" fn entry(reader:*mut ConfigReader,section:*const u8,key:*const u8,value:*const u8,
         start:*const u8,size:usize,payload:*mut c_void)->c_int {
@@ -827,6 +899,7 @@ fn main() {
         check_dates();
         check_signatures();
         check_config_parser();
+        check_refspecs();
         check_zstream();
         check_delta();
         check_similarity(&args[1]);
@@ -928,4 +1001,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git configuration, signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git refspecs, configuration, signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
