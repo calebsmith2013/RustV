@@ -578,6 +578,7 @@ Limits	compiler.catalog	test_catalog_declaration_slots	compiler.catalog_comparis
 Integrity	compiler.catalog	test_editor_catalog_row	compiler.editor_catalog_row	Resolve editor parameters, awaited return types, record fields and borrowed enum and trait names from the generated tables
 Integrity	compiler.catalog	test_catalog_signature_order	compiler.catalog_signature	Visit free parameters in encounter order, ignoring letters inside identifiers and skipping empty input
 Input	compiler.catalog	test_catalog_arity_and_suggestions	compiler.catalog_arity compiler.catalog_missing	Check required and optional type counts, format qualified suggestions and skip name lookup on a valid call
+Integrity	compiler.catalog	test_catalog_types	compiler.catalog_types compiler.catalog_layout compiler.catalog_slot_lists	Join SDK signatures and field shapes with bounds, callback arities and mutable actions.
 Integrity	compiler.catalog	test_catalog_callback_positions	compiler.catalog_callbacks	Read each parameter once in order and keep its callback position, arity and write flag
 Limits	compiler.catalog	test_catalog_callback_bounds	compiler.catalog_callbacks compiler.catalog_constructor compiler.catalog_reference	Skip callback scans for constructors even at maximum size and distinguish constructor and missing function diagnostics
 Limits	compiler.catalog	test_catalog_targets	compiler.catalog_target	Check the target byte range and stop each truncated lookup before it reads the next byte

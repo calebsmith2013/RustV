@@ -4265,6 +4265,9 @@ Run `python3 tools/contracts.py compiler.editor_declarations compiler.editor_dia
 `compiler/reference_index.rv` joins visible declarations with the original document and definition positions. Compare both formats with `python3 tests/stages/project_docs.py` and the public snapshot with `python3 tests/stages/api_diff.py`. Test hidden and repeated edges alongside out-of-order rows.
 Run `python3 tools/contracts.py compiler.reference_index compiler.reference_page --stage 2 --cases 64 --report build/contracts/docmodel39.json` and check both `unobserved` and `example_outcomes` per function.
 
+Use `compiler.catalog` for the assembly of SDK shapes and writable callback slots. Compare fields and calls with `python3 tests/stages/library_types.py` and `python3 tests/stages/standard_labels.py`. The catalog uses source lexer tokens and fully qualified SDK types.
+Run `python3 tools/contracts.py compiler.catalog --stage 2 --cases 64 --report build/contracts/catalogtypes39.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block

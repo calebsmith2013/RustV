@@ -5,6 +5,21 @@
 use super::super::{inference::views, scanner::*};
 use super::{standard, Imports, Shape};
 
+// A signature can name its own record, so consult only the index of
+// exported type names. Never recurse into a cached field or call layout.
+pub(super) fn export(owner: String, member: String) -> rv_ShapeExport {
+    let path = Some((owner.as_str(), member.as_str()));
+    if let Some((_, item)) = views().iter().find(|(name, _)| name.split_once('.') == path) {
+        rv_ShapeExport::v_View((*item).to_owned())
+    } else if let Some(entry) = standard::library_type(&owner, &member) {
+        rv_ShapeExport::v_Record(RvList::new(
+            entry.defaults.iter().map(|&name| name.to_owned()).collect(),
+        ))
+    } else {
+        rv_ShapeExport::v_Hidden
+    }
+}
+
 struct Scope {
     words: RvList<String>,
     scope: rv_ShapeScope,
@@ -17,18 +32,7 @@ impl Scope {
         let scope = rv_shape_scope(
             words.clone(), RvList::new(parameters), imports.is_none(),
             |prefix| imports?.get(&prefix).cloned(),
-            |owner, member| {
-                let path = Some((owner.as_str(), member.as_str()));
-                if let Some((_, item)) = views().iter().find(|(name, _)| name.split_once('.') == path) {
-                    rv_ShapeExport::v_View((*item).to_owned())
-                } else if let Some(entry) = standard::library_type(&owner, &member) {
-                    rv_ShapeExport::v_Record(RvList::new(
-                        entry.defaults.iter().map(|&name| name.to_owned()).collect(),
-                    ))
-                } else {
-                    rv_ShapeExport::v_Hidden
-                }
-            },
+            export,
         );
         Self { words, scope }
     }
