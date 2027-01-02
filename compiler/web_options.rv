@@ -19,26 +19,39 @@ fn web_switches(int consoles, int playgrounds, bool raw, bool controls, bool rep
     ok((console,playgrounds==1))
 }
 
+// Keep the user's optimization switch and SIMD requirement together.
+// Both the standalone .wasm and the HTML export use this record.
+eq struct WebCodegen(text mode, bool simd);
+
 // Return positions so the host can retain native paths. A non-UTF-8
 // path appears here as an empty word and can never match a switch.
 fn web_sources(list<text> words, bool raw, bool controls, bool replay, bool arguments)
-        -> result<(bool,bool,bool,list<int>)> {
+        -> result<(bool,bool,WebCodegen,list<int>)> {
     let mut consoles=0;
     let mut playgrounds=0;
-    let mut optimized=0;
+    let mut compact=0;
+    let mut speed=0;
+    let mut simd=0;
     let mut files=list<int>();
     for i, word in words {
         if word=="--console" { consoles+=1; }
         else if word=="--playground" { playgrounds+=1; }
-        else if word=="-O" { optimized+=1; }
+        else if word=="-O" { compact+=1; }
+        else if word=="-O3" { speed+=1; }
+        else if word=="--simd" { simd+=1; }
         else { push(files,i); }
     }
     let (console,playground)=web_switches(consoles,playgrounds,raw,controls,replay,arguments)?;
-    if optimized>1 { return err("duplicate -O"); }
-    if optimized==1 && (!console || playground) {
-        return err("-O needs a compiled --console program");
+    if compact>1 { return err("duplicate -O"); }
+    if speed>1 { return err("duplicate -O3"); }
+    if simd>1 { return err("duplicate --simd"); }
+    if compact+speed>1 { return err("choose either -O or -O3"); }
+    let mode=if compact==1 { "-O" } else if speed==1 { "-O3" } else { "" };
+    if !console || playground {
+        if mode!="" { return err(mode+" needs a compiled --console program"); }
+        if simd==1 { return err("--simd needs a compiled --console program"); }
     }
-    ok((console,playground,optimized==1,files))
+    ok((console,playground,WebCodegen(mode,simd==1),files))
 }
 
 // The browser joins arguments with spaces for the playground and the
@@ -230,11 +243,13 @@ fn web_target(bool external, list<text> imports, list<text> supported,
 
 // Preserve option order and the fixed browser memory and stack bounds.
 // The driver appends native paths without converting them to UTF-8.
-fn web_backend(bool standalone, bool console, bool optimized) -> result<list<text>> {
+fn web_backend(bool standalone, bool console, WebCodegen settings) -> result<list<text>> {
     // Only the standalone console libraries ship the bitcode required
     // for cross-crate optimization. Preserve the regular Lantern fallback.
-    if optimized && (!standalone || !console) {
-        return err("-O requires the standalone console target and a text program without graphics. Run rustv sdk add console in a matching portable kit");
+    let optimized=settings.mode!="";
+    if (optimized || settings.simd) && (!standalone || !console) {
+        let flag=if optimized { settings.mode } else { "--simd" };
+        return err(flag+" requires the standalone console target and a text program without graphics. Run rustv sdk add console in a matching portable kit");
     }
     let mut args = list<text>();
     if standalone {
@@ -245,8 +260,9 @@ fn web_backend(bool standalone, bool console, bool optimized) -> result<list<tex
         push(args,"--cfg");
         push(args,"rustv_console");
     }
+    let level=if settings.mode=="-O3" { "-Copt-level=3" } else { "-Copt-level=s" };
     for arg in ["--target=wasm32-unknown-unknown","--edition=2021","--crate-name=rustv_game",
-                 "--crate-type=cdylib","-Aunused","-Anonstandard_style","-Copt-level=s",
+                 "--crate-type=cdylib","-Aunused","-Anonstandard_style",level,
                  "-Cpanic=abort","-Cstrip=symbols","-Coverflow-checks=yes",
                  "-Clink-arg=--max-memory=268435456","-Clink-arg=-zstack-size=4194304"] {
         push(args,arg);
@@ -255,5 +271,6 @@ fn web_backend(bool standalone, bool console, bool optimized) -> result<list<tex
         push(args,"-Clto=fat");
         push(args,"-Ccodegen-units=1");
     }
+    if settings.simd { push(args,"-Ctarget-feature=+simd128"); }
     ok(args)
 }

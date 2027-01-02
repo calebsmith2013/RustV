@@ -206,6 +206,10 @@ if __name__ == "__main__":
         subprocess.run(["rustc", "--edition=2021", "--test", source, "-o", tests],
                        cwd=tmp, check=True, timeout=120)
         subprocess.run([tests], cwd=tmp, check=True, timeout=30)
+        inputs = source.with_name("bundle_input.rs")
+        subprocess.run(["rustc", "--edition=2021", "--test", inputs, "-o", tests],
+                       cwd=tmp, check=True, timeout=120)
+        subprocess.run([tests], cwd=tmp, check=True, timeout=30)
         # Run the same real directory tests with the RustV selection policy.
         work = Path(tmp)
         emitted = work / "scanner.rs"
