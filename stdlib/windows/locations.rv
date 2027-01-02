@@ -1,0 +1,162 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Reuse one set of Shell path readings for application settings, document
+//! locations and isolated child environments. No directory is opened.
+
+use super::{Error, ordinal};
+use super::environment::{Binding, Layer, MAX_ENTRIES};
+use super::folders::{Folder, Source};
+use super::paths::Relative;
+use std::collections::BTreeSet;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+/// Opt in to both default path readings. The configured-only projection
+/// makes one Shell call for each explicitly selected folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Projection { Configured, WithDefaults }
+
+/// Exact native spelling, equal under Windows case folding, or different.
+/// This comparison does not follow links, normalize paths or infer policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spelling { Exact, EqualIgnoringCase, Different }
+
+/// Compare a location with the default under the current parent and with
+/// the default independent of parent redirection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Comparison {
+    pub at_current_parent: Spelling,
+    pub at_default_parent: Spelling,
+    pub between_defaults: Spelling,
+}
+
+/// One selected folder and the exact paths supplied by Windows.
+pub struct Location {
+    folder: Folder,
+    configured: PathBuf,
+    defaults: option<(PathBuf, PathBuf)>,
+}
+
+/// A bounded selection in request order. The Shell resolves individual
+/// names separately. Refresh in the same user and application context.
+pub struct Snapshot {
+    projection: Projection,
+    entries: Vec<Location>,
+}
+
+/// Names and kinds only, without copying any of the user's directory paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub folder: Folder,
+    pub source: Source,
+    pub spelling: Spelling,
+}
+
+// Compare the actual code units, including spelling differences that
+// Path::eq may normalize. No lossy Unicode conversion is involved.
+fn spelling(&Path left, &Path right) -> result<Spelling, Error> {
+    if left.as_os_str() == right.as_os_str() { return ok(Spelling::Exact); }
+    let a: Vec<_> = left.as_os_str().encode_wide().collect();
+    let b: Vec<_> = right.as_os_str().encode_wide().collect();
+    if ordinal(&a, &b)?.is_eq() { ok(Spelling::EqualIgnoringCase) }
+    else { ok(Spelling::Different) }
+}
+
+impl Location {
+    /// Read the chosen folder alone. Default locations are optional and
+    /// cannot replace an unavailable configured location.
+    pub fn read(Folder folder, Projection projection) -> result<Self, Error> {
+        let configured = folder.resolve(Source::Configured)?;
+        let defaults = match projection {
+            Projection::Configured => none(),
+            Projection::WithDefaults => some((folder.resolve(Source::DefaultAtCurrentParent)?,
+                folder.resolve(Source::DefaultAtDefaultParent)?)),
+        };
+        ok(Self { folder, configured, defaults })
+    }
+
+    /// Identify this known folder independently of the current path.
+    pub fn folder(&self) -> Folder { self.folder }
+
+    /// Borrow the captured configured location.
+    pub fn configured(&self) -> &Path { &self.configured }
+
+    /// An unrequested default path yields none.
+    pub fn path(&self, Source source) -> option<&Path> {
+        match source {
+            Source::Configured => some(self.configured()),
+            Source::DefaultAtCurrentParent => self.defaults.as_ref().map(|pair| pair.0.as_path()),
+            Source::DefaultAtDefaultParent => self.defaults.as_ref().map(|pair| pair.1.as_path()),
+        }
+    }
+
+    /// Compare all three spellings if the defaults were requested.
+    pub fn comparison(&self) -> result<option<Comparison>, Error> {
+        let Some((current, independent)) = &self.defaults else { return ok(none()); };
+        ok(some(Comparison {
+            at_current_parent: spelling(&self.configured, current)?,
+            at_default_parent: spelling(&self.configured, independent)?,
+            between_defaults: spelling(current, independent)?,
+        }))
+    }
+}
+
+impl Snapshot {
+    /// Validate the complete selection before making the first Shell call.
+    pub fn capture(&[Folder] folders, Projection projection) -> result<Self, Error> {
+        if folders.len() > 64 { return err(Error::Limit); }
+        let mut seen = BTreeSet::new();
+        for &folder in folders {
+            if !seen.insert(folder) { return err(Error::Invalid); }
+        }
+        let entries = folders.iter().map(|&folder| Location::read(folder, projection))
+            .collect::<result<_, _>>()?;
+        ok(Self { projection, entries })
+    }
+
+    /// Borrow the locations in the order requested.
+    pub fn entries(&self) -> &[Location] { &self.entries }
+
+    /// Require an explicitly selected folder. Never perform a fallback query.
+    pub fn get(&self, Folder folder) -> result<&Location, Error> {
+        self.entries.iter().find(|entry| entry.folder == folder).ok_or(Error::Invalid)
+    }
+
+    /// Join a validated relative path to the captured configured location.
+    pub fn join(&self, Folder folder, &Relative path) -> result<PathBuf, Error> {
+        path.under(self.get(folder)?.configured())
+    }
+
+    /// Bind only caller-named variables to selected configured paths.
+    /// Paths remain literal even when they contain percent signs. An
+    /// unpaired UTF-16 surrogate prevents using that path in a text layer.
+    pub fn layer<'a>(&'a self, &[(&'a str, Folder)] assignments) -> result<Layer<'a>, Error> {
+        if assignments.len() > MAX_ENTRIES { return err(Error::Limit); }
+        let mut values = Vec::with_capacity(assignments.len());
+        for &(name, folder) in assignments {
+            let value = self.get(folder)?.configured().to_str().ok_or(Error::Invalid)?;
+            values.push((name, Binding::Literal(value)));
+        }
+        Layer::new(&values)
+    }
+
+    /// Replace the snapshot only after every selected reading and comparison
+    /// succeeds. Report case-only changes independently of directory identity.
+    pub fn refresh(&mut self) -> result<Vec<Change>, Error> {
+        let folders: Vec<_> = self.entries.iter().map(Location::folder).collect();
+        let next = Self::capture(&folders, self.projection)?;
+        let mut changes = Vec::new();
+        for (old, new) in self.entries.iter().zip(&next.entries) {
+            for source in [Source::Configured, Source::DefaultAtCurrentParent, Source::DefaultAtDefaultParent] {
+                let Some(previous) = old.path(source) else { continue; };
+                let value = new.path(source).ok_or(Error::Malformed)?;
+                let spelling = spelling(previous, value)?;
+                if spelling != Spelling::Exact {
+                    changes.push(Change { folder: old.folder, source, spelling });
+                }
+            }
+        }
+        *self = next;
+        ok(changes)
+    }
+}

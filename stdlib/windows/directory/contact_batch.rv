@@ -1,0 +1,215 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Refresh previously loaded contacts in one bounded, scoped reading.
+//! Preserve the caller's order independently of LDAP result ordering.
+
+use super::{AccountIssue, ConflictChoice, ContactDetails, ContactRow, ContactSelection, DetailProperty,
+    Directory, Draft, Error, Field, Guid, ListChanges, LOOKUP, SelectionChanges, SelectionReview, distinguished};
+use std::collections::BTreeMap;
+
+/// An unavailable contact may have moved or become ineligible. Do not
+/// infer deletion or substitute a previously loaded profile for a fresh one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContactStatus { Refreshed, Unavailable, Unverified(AccountIssue) }
+
+/// Only an eligible reading can supply fresh contact data or draft choices.
+pub struct ContactRefresh<'a> {
+    before: &'a ContactDetails,
+    reading: result<(ContactDetails, SelectionChanges), ContactStatus>,
+}
+
+impl<'a> ContactRefresh<'a> {
+    /// Inspect the previous selection, even if the contact was unavailable.
+    pub fn before(&self) -> &'a ContactDetails { self.before }
+
+    /// A value-free status suitable for reporting by original row index.
+    pub fn status(&self) -> ContactStatus {
+        match &self.reading {
+            Ok(_) => ContactStatus::Refreshed,
+            Err(status) => *status,
+        }
+    }
+
+    /// Return only the freshly decoded contact, never an unverified entry.
+    pub fn current(&self) -> option<&ContactDetails> {
+        self.reading.as_ref().ok().map(|(current, _)| current)
+    }
+
+    /// Distinguish selection changes from actual differences in shared fields.
+    pub fn changes(&self) -> option<&SelectionChanges> {
+        self.reading.as_ref().ok().map(|(_, changes)| changes)
+    }
+
+    /// A list must be present in both selections. An ineligible row never
+    /// reports its previous values as removed.
+    pub fn list(&self, DetailProperty property) -> result<ListChanges<'_>, Error> {
+        let (current, _) = self.reading.as_ref().map_err(|status| status.error())?;
+        current.list_changes(self.before, property)
+    }
+
+    /// Explain name and path differences only for an eligible reading.
+    pub fn path_changes(&self) -> result<distinguished::Changes, Error> {
+        let (current, _) = self.reading.as_ref().map_err(|status| status.error())?;
+        current.profile().path_changes(self.before.profile())
+    }
+
+    /// Compare an earlier proposal against this exact row without querying
+    /// by account name, row number or any imported spreadsheet value.
+    pub fn draft(&self, &Draft draft) -> result<SelectionReview, Error> {
+        let (current, _) = self.reading.as_ref().map_err(|status| status.error())?;
+        draft.review_selection(self.before, current)
+    }
+}
+
+impl ContactStatus {
+    // Failed rows cannot be promoted by either of the complete-set helpers.
+    fn error(self) -> Error {
+        match self {
+            Self::Unverified(_) => Error::Account,
+            Self::Unavailable => Error::Changed,
+            Self::Refreshed => Error::Read,
+        }
+    }
+}
+
+/// One result per original contact, including unavailable rows. Only the
+/// caller's earlier contact objects supply identities to this operation.
+pub struct ContactBatch<'a> {
+    selection: ContactSelection,
+    rows: Vec<ContactRefresh<'a>>,
+}
+
+/// Choices for one reviewed identity. A row whose edits need no decisions
+/// still supplies its ID with two empty slices to acknowledge that row.
+pub struct DraftDecision<'a> {
+    pub id: Guid,
+    pub discard: &'a [Field],
+    pub conflicts: &'a [(Field, ConflictChoice)],
+}
+
+/// A complete review independent of the directory session. Drafts stay in
+/// the original row order even when a UI sorts decisions by display name.
+pub struct BatchReview {
+    rows: Vec<SelectionReview>,
+}
+
+impl BatchReview {
+    /// Read the exact changes, omissions and conflicts to present for each row.
+    pub fn rows(&self) -> &[SelectionReview] { &self.rows }
+
+    /// Prepare all replacement drafts together. Require one set of choices
+    /// per reviewed identity, with no duplicates, missing or unrelated IDs.
+    pub fn resolve(&self, &[DraftDecision<'_>] decisions) -> result<Vec<Draft>, Error> {
+        if decisions.len() != self.rows.len() { return err(Error::Invalid); }
+        let mut by_id = BTreeMap::new();
+        for decision in decisions {
+            if by_id.insert(decision.id, decision).is_some() { return err(Error::Invalid); }
+        }
+        self.rows.iter().map(|row| {
+            let decision = by_id.remove(&row.current().user().id).ok_or(Error::Invalid)?;
+            row.resolve(decision.discard, decision.conflicts)
+        }).collect()
+    }
+
+    /// Adopt the review only if all local drafts still match. Even a late
+    /// conflict or an intervening edit leaves the entire slice untouched.
+    /// This operation never submits a directory modification.
+    pub fn accept(&self, &mut [Draft] drafts, &[DraftDecision<'_>] decisions) -> result<(), Error> {
+        if drafts.len() != self.rows.len()
+            || drafts.iter().zip(&self.rows).any(|(draft, row)| draft != row.original()) {
+            return err(Error::Changed);
+        }
+        let next = self.resolve(decisions)?;
+        for (slot, draft) in drafts.iter_mut().zip(next) { *slot = draft; }
+        ok(())
+    }
+}
+
+impl<'a> ContactBatch<'a> {
+    /// The new selection requested uniformly for the entire batch.
+    pub fn selection(&self) -> &ContactSelection { &self.selection }
+
+    /// The same order and cardinality as the earlier application view.
+    pub fn rows(&self) -> &[ContactRefresh<'a>] { &self.rows }
+
+    /// Whether every row has a complete eligible reading.
+    pub fn complete(&self) -> bool { self.rows.iter().all(|row| row.reading.is_ok()) }
+
+    /// Review one matching draft per original contact, including empty
+    /// drafts. A missing reading or a mismatched baseline fails the batch.
+    pub fn review_drafts(&self, &[Draft] drafts) -> result<BatchReview, Error> {
+        if drafts.len() != self.rows.len() { return err(Error::Invalid); }
+        let rows = self.rows.iter().zip(drafts)
+            .map(|(row, draft)| row.draft(draft)).collect::<result<Vec<_>, Error>>()?;
+        ok(BatchReview { rows })
+    }
+
+    /// Prepare a worksheet or label preview only when all rows refreshed.
+    /// Draft edits are excluded until individually reviewed and accepted.
+    pub fn export_rows(&self) -> result<Vec<ContactRow<'_>>, Error> {
+        self.rows.iter().map(|row| {
+            let (contact, _) = row.reading.as_ref().map_err(|status| status.error())?;
+            ok(ContactRow { contact, draft: none() })
+        }).collect()
+    }
+
+    /// Take the complete set and its comparisons together. A failed row
+    /// prevents publishing a shorter set under the previous row positions.
+    pub fn into_current(self) -> result<Vec<(ContactDetails, SelectionChanges)>, Error> {
+        self.rows.into_iter().map(|row| row.reading.map_err(ContactStatus::error)).collect()
+    }
+}
+
+impl Directory {
+    /// Re-read 1 to 64 distinct previously loaded contacts. Require the
+    /// identical controller, base and group scope for every starting row.
+    /// A version regression or malformed detail invalidates the full read.
+    pub fn review_contacts<'a>(&mut self, &'a [ContactDetails] before, &ContactSelection selection)
+        -> result<ContactBatch<'a>, Error> {
+        if !(1..=LOOKUP).contains(&before.len()) { return err(Error::Invalid); }
+        let mut ids = Vec::with_capacity(before.len());
+        for contact in before {
+            if contact.profile().scope != self.scope { return err(Error::Scope); }
+            ids.push(contact.profile().user().id);
+        }
+        let request = selection.request();
+        let attributes = request.attributes()?;
+        let selected = self.lookup_accounts(&ids, &attributes, true)?;
+        let mut current = BTreeMap::new();
+        for (user, entry) in selected.entries {
+            let id = user.id;
+            let contact = self.selected_contact(user, entry, request)?;
+            let _ = current.insert(id, Ok(contact));
+        }
+        for issue in selected.unverified {
+            let _ = current.insert(issue.id, Err(ContactStatus::Unverified(issue.issue)));
+        }
+        let mut rows = Vec::with_capacity(before.len());
+        for (prior, id) in before.iter().zip(ids) {
+            let reading = match current.remove(&id) {
+                Some(Ok(contact)) => {
+                    let changes = contact.selection_changes(prior)?;
+                    ok((contact, changes))
+                }
+                Some(Err(status)) => err(status),
+                None => err(ContactStatus::Unavailable),
+            };
+            rows.push(ContactRefresh { before: prior, reading });
+        }
+        ok(ContactBatch { selection: selection.clone(), rows })
+    }
+
+    /// Replace an entire local contact view only after every row is ready.
+    /// No directory attributes are changed. Use review_contacts first when
+    /// the application needs to distinguish individual unavailable rows.
+    pub fn refresh_contacts(&mut self, &mut [ContactDetails] contacts, &ContactSelection selection)
+        -> result<Vec<SelectionChanges>, Error> {
+        let next = self.review_contacts(contacts, selection)?.into_current()?;
+        let mut changes = Vec::with_capacity(next.len());
+        for (slot, (contact, change)) in contacts.iter_mut().zip(next) {
+            *slot = contact;
+            changes.push(change);
+        }
+        ok(changes)
+    }
+}

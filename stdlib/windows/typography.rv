@@ -1,0 +1,317 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows UI fonts and GDI text measurements in pixels. The font mapper
+//! may substitute a different physical font when satisfying a request.
+
+use super::{Error, decoded, last_error, wide};
+use super::desktop::SystemParametersInfoW;
+use super::dpi::{Dpi, Size};
+use super::optional::{Library, Module};
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::ptr::null_mut;
+
+/// A Windows logical font request. Reading the request creates no GDI object.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Font {
+    face: text,
+    request: LogFont,
+}
+
+/// A single reading of the user's nonclient font preferences.
+#[derive(Clone, PartialEq, Eq)]
+pub struct UiFonts {
+    pub caption: Font,
+    pub small_caption: Font,
+    pub menu: Font,
+    pub status: Font,
+    pub message: Font,
+}
+
+/// The selected physical font's metrics in pixels. Height includes both the
+/// ascent and descent. External leading can separate adjacent lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Metrics {
+    pub height: u32,
+    pub ascent: u32,
+    pub descent: u32,
+    pub external_leading: u32,
+}
+
+// LOGFONTW has five LONGs, eight BYTEs and a 32-WCHAR face name.
+#[repr(C)]
+#[derive(Clone, Default, PartialEq, Eq)]
+struct LogFont {
+    height: i32,
+    width: i32,
+    escapement: i32,
+    orientation: i32,
+    weight: i32,
+    italic: u8,
+    underline: u8,
+    strikeout: u8,
+    charset: u8,
+    out_precision: u8,
+    clip_precision: u8,
+    quality: u8,
+    pitch_and_family: u8,
+    face: [u16; 32],
+}
+
+// The Vista and later NONCLIENTMETRICSW includes a final padded border.
+#[repr(C)]
+#[derive(Default)]
+struct NonClient {
+    size: u32,
+    border: i32,
+    scroll_width: i32,
+    scroll_height: i32,
+    caption_width: i32,
+    caption_height: i32,
+    caption: LogFont,
+    small_width: i32,
+    small_height: i32,
+    small_caption: LogFont,
+    menu_width: i32,
+    menu_height: i32,
+    menu: LogFont,
+    status: LogFont,
+    message: LogFont,
+    padded_border: i32,
+}
+
+type GetParameters = unsafe extern "system" fn(u32, u32, *mut c_void, u32, u32) -> i32;
+type Handle = *mut c_void;
+
+#[repr(C)]
+#[derive(Default)]
+struct Extent {
+    width: i32,
+    height: i32,
+}
+
+// TEXTMETRICW ends in six additional LONGs, four WCHARs and five BYTEs.
+#[repr(C)]
+#[derive(Default)]
+struct TextMetric {
+    height: i32,
+    ascent: i32,
+    descent: i32,
+    internal_leading: i32,
+    external_leading: i32,
+    widths_weight_overhang_aspect: [i32; 6],
+    characters: [u16; 4],
+    attributes: [u8; 5],
+}
+
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    // A null input selects a screen-compatible memory DC on this thread.
+    fn CreateCompatibleDC(Handle source) -> Handle;
+    // Release only a DC acquired through CreateCompatibleDC.
+    fn DeleteDC(Handle context) -> i32;
+    // Request a logical font with the specified Windows attributes.
+    fn CreateFontIndirectW(*const LogFont request) -> Handle;
+    // Release an owned font after removing it from its DC.
+    fn DeleteObject(Handle object) -> i32;
+    // Replace the selected font and borrow the previous font for restoration.
+    fn SelectObject(Handle context, Handle object) -> Handle;
+    // Read the physical font's line metrics after selection.
+    fn GetTextMetricsW(Handle context, *mut TextMetric metrics) -> i32;
+    // Measure a counted UTF-16 line using the selected font.
+    fn GetTextExtentPoint32W(Handle context, *const u16 input, i32 count, *mut Extent size) -> i32;
+    // Estimate the longest prefix that fits the requested logical width.
+    fn GetTextExtentExPointW(Handle context, *const u16 input, i32 count, i32 width,
+        *mut i32 fit, *mut i32 advances, *mut Extent size) -> i32;
+}
+
+struct Context {
+    dc: Handle,
+    font: Handle,
+    previous: Handle,
+}
+
+impl Drop for Context {
+    // Construction can stop after any acquisition. The original font is
+    // borrowed and must never be passed to DeleteObject.
+    fn drop(&mut self) {
+        // SAFETY: dc is owned by this thread. Each non-null field denotes a
+        // successful acquisition. DeleteDC also ends any remaining selection.
+        unsafe {
+            if !self.previous.is_null() { SelectObject(self.dc, self.previous); }
+            DeleteDC(self.dc);
+            if !self.font.is_null() { DeleteObject(self.font); }
+        }
+    }
+}
+
+/// A thread-bound memory DC holding a single selected font. Reuse this
+/// value for a set of measurements, then drop it on the creating thread.
+pub struct Measurer {
+    context: Context,
+    metrics: Metrics,
+}
+
+impl UiFonts {
+    /// Read the system fonts in the calling thread's desktop context.
+    pub fn current() -> result<Self, Error> { Self::read(none()) }
+
+    /// Request fonts for an explicit target DPI on Windows 10 version 1607
+    /// and later. Missing DPI support yields Error::Unavailable.
+    pub fn at(Dpi dpi) -> result<Self, Error> { Self::read(some(dpi)) }
+
+    // Both actions use the full NONCLIENTMETRICSW size in two places.
+    fn read(option<Dpi> dpi) -> result<Self, Error> {
+        const GET_NONCLIENT_METRICS: u32 = 0x0029;
+        let size = size_of::<NonClient>() as u32;
+        let mut fonts = NonClient { size, ..Default::default() };
+        let pointer = (&mut fonts as *mut NonClient).cast();
+        if let Some(target) = dpi {
+            let module = Module::open(Library::User)?;
+            let address = module.address(b"SystemParametersInfoForDpi\0")?;
+            // SAFETY: this is User32's five-argument DPI-aware signature.
+            let read = unsafe { std::mem::transmute::<*const c_void, GetParameters>(address) };
+            // SAFETY: the module and aligned output remain live for the entire call.
+            if unsafe { read(GET_NONCLIENT_METRICS, size, pointer, 0, target.get()) } == 0 {
+                return err(last_error());
+            }
+        } else {
+            // SAFETY: this read action fills exactly the initialized layout.
+            if unsafe { SystemParametersInfoW(GET_NONCLIENT_METRICS, size, pointer, 0) } == 0 {
+                return err(last_error());
+            }
+        }
+        ok(Self {
+            caption: Font::from_log(fonts.caption)?,
+            small_caption: Font::from_log(fonts.small_caption)?,
+            menu: Font::from_log(fonts.menu)?,
+            status: Font::from_log(fonts.status)?,
+            message: Font::from_log(fonts.message)?,
+        })
+    }
+}
+
+impl Font {
+    // Validate the fixed face name before passing it to another Windows API.
+    fn from_log(LogFont request) -> result<Self, Error> {
+        let count = request.face.iter().position(|&c| c == 0).ok_or(Error::Malformed)?;
+        let face = decoded(&request.face, count)?;
+        ok(Self { face, request })
+    }
+
+    /// The requested typeface. An empty string leaves the choice to Windows.
+    pub fn face(&self) -> &str { &self.face }
+
+    /// Negative values request character height, positive values request
+    /// cell height, and zero requests the font mapper's default.
+    pub fn height(&self) -> i32 { self.request.height }
+
+    /// Return the configured Windows weight, including zero for a default.
+    pub fn weight(&self) -> i32 { self.request.weight }
+
+    /// Return the requested italic style.
+    pub fn italic(&self) -> bool { self.request.italic != 0 }
+
+    /// Copy this style with a new character height in tenths of a point.
+    /// Let Windows pick a proportional width at the new size.
+    pub fn with_size(&self, u16 tenths, Dpi dpi) -> result<Self, Error> {
+        if tenths == 0 { return err(Error::Invalid); }
+        let pixels = (u64::from(tenths) * u64::from(dpi.get()) + 360) / 720;
+        if pixels > 16384 { return err(Error::Limit); }
+        let mut font = self.clone();
+        font.request.height = -(pixels.max(1) as i32);
+        font.request.width = 0;
+        ok(font)
+    }
+
+    /// Create a measuring context independent of any application window.
+    pub fn measurer(&self) -> result<Measurer, Error> {
+        // SAFETY: each returned handle is checked before use. The Context
+        // guard owns the new DC and font. Selection uses the validated
+        // LOGFONTW and the output is a full writable TEXTMETRICW.
+        unsafe {
+            let dc = CreateCompatibleDC(null_mut());
+            if dc.is_null() { return err(Error::Unavailable); }
+            let mut context = Context { dc, font: null_mut(), previous: null_mut() };
+            context.font = CreateFontIndirectW(&self.request);
+            if context.font.is_null() { return err(Error::Unavailable); }
+            context.previous = SelectObject(dc, context.font);
+            if context.previous.is_null() { return err(Error::Unavailable); }
+            let mut data = TextMetric::default();
+            if GetTextMetricsW(dc, &mut data) == 0 { return err(Error::Unavailable); }
+            if data.height <= 0 || data.ascent < 0 || data.descent < 0 || data.external_leading < 0
+                || data.ascent.checked_add(data.descent) != some(data.height) {
+                return err(Error::Malformed);
+            }
+            let metrics = Metrics { height: data.height as u32, ascent: data.ascent as u32,
+                descent: data.descent as u32, external_leading: data.external_leading as u32 };
+            ok(Measurer { context, metrics })
+        }
+    }
+}
+
+impl Measurer {
+    // The layout engine supplies a terminated suffix of a validated line.
+    // Treat the result as a hint, since shaping can change at the break.
+    pub(super) fn fit_units(&self, &[u16] suffix, u32 width) -> result<usize, Error> {
+        if suffix.last() != some(&0) || suffix.len() > 8193 { return err(Error::Invalid); }
+        if suffix.len() == 1 { return ok(0); }
+        let count = (suffix.len() - 1) as i32;
+        let limit = width.min(i32::MAX as u32) as i32;
+        let mut fit = 0;
+        let mut size = Extent::default();
+        // SAFETY: the counted input excludes its terminator. Both outputs
+        // have distinct storage and no partial advance array is requested.
+        if unsafe { GetTextExtentExPointW(self.context.dc, suffix.as_ptr(), count,
+            limit, &mut fit, null_mut(), &mut size) } == 0 {
+            return err(Error::Unavailable);
+        }
+        if fit < 0 || fit > count { return err(Error::Malformed); }
+        ok(fit as usize)
+    }
+
+    /// Return line metrics from the font that Windows actually selected.
+    pub fn metrics(&self) -> Metrics { self.metrics }
+
+    /// Measure one unwrapped line of up to 8192 UTF-16 units. GDI receives
+    /// the whole line so the font can apply kerning. Empty lines have zero
+    /// width and the selected font's normal height.
+    pub fn line(&self, &str value) -> result<Size, Error> {
+        if value.is_empty() { return ok(Size { width: 0, height: self.metrics.height }); }
+        let units = wide(value, 8192)?;
+        if value.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
+            return err(Error::Invalid);
+        }
+        let mut size = Extent::default();
+        // SAFETY: dc retains the selected font, count excludes the final
+        // NUL and Extent matches the pair of LONGs in a Windows SIZE.
+        if unsafe { GetTextExtentPoint32W(self.context.dc, units.as_ptr(),
+            (units.len() - 1) as i32, &mut size) } == 0 {
+            return err(Error::Unavailable);
+        }
+        if size.width < 0 || size.height <= 0 { return err(Error::Malformed); }
+        ok(Size { width: size.width as u32, height: size.height as u32 })
+    }
+
+    /// Measure up to 256 explicit LF or CRLF lines. Include blank and final
+    /// empty lines and place external leading only between adjacent lines.
+    /// No automatic wrapping, tab expansion or accelerator processing occurs.
+    pub fn block(&self, &str value) -> result<Size, Error> {
+        if value.len() > 256 * 1024 { return err(Error::Limit); }
+        let mut size = Size::default();
+        let mut lines = value.split('\n').peekable();
+        let mut count = 0;
+        while let Some(line) = lines.next() {
+            if count >= 256 { return err(Error::Limit); }
+            let line = if lines.peek().is_some() { line.strip_suffix('\r').unwrap_or(line) }
+                else { line };
+            let extent = self.line(line)?;
+            size.width = size.width.max(extent.width);
+            let gap = if count == 0 { 0 } else { self.metrics.external_leading };
+            size.height = size.height.checked_add(gap).and_then(|h| h.checked_add(extent.height))
+                .ok_or(Error::Limit)?;
+            count += 1;
+        }
+        ok(size)
+    }
+}

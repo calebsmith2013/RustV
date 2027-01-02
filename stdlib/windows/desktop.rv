@@ -1,0 +1,246 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Presentation preferences and window placement on the current Windows desktop.
+
+use super::{Error, last_error};
+use super::changes::Policy;
+use super::dpi::{Dpi, Size};
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::ptr::null_mut;
+
+/// Read these again when the desktop settings change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preferences {
+    pub high_contrast: bool,
+    pub animations: bool,
+    pub always_show_access_keys: bool,
+}
+
+/// Signed virtual-screen coordinates. Right and bottom are exclusive.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+/// Display and usable work area in the caller's DPI awareness context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Monitor {
+    pub bounds: Rect,
+    pub work: Rect,
+    pub primary: bool,
+}
+
+/// A WM_SETTINGCHANGE area. Applications can use these hints to decide which
+/// preferences to reread. Only the actual reads determine the effective values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsChange { Environment, Policy(Policy), Region, Other }
+
+/// Selected power broadcasts. Automatic resume can occur without a user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerChange { Suspend, AutomaticResume, InteractiveResume, Status }
+
+/// Desktop changes delivered to an application's own window. This decoder
+/// does not obtain messages, dereference lParam or send acknowledgments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notification {
+    Settings(SettingsChange),
+    SystemColors,
+    Fonts,
+    Clock,
+    InputLanguage,
+    Display { pixels: Size, bits_per_pixel: u32 },
+    Power(PowerChange),
+    Dpi(Dpi),
+    Theme,
+    Composition,
+    Colorization,
+}
+
+impl SettingsChange {
+    /// Supply the area text already decoded by the UI toolkit. The action
+    /// alone is ambiguous. Only a Policy area selects user or computer scope.
+    pub fn from_message(usize action, option<&str> area) -> Self {
+        match area {
+            Some(value) if value.eq_ignore_ascii_case("Environment") => Self::Environment,
+            Some(value) if value.eq_ignore_ascii_case("intl") => Self::Region,
+            Some(value) if value.eq_ignore_ascii_case("Policy") => match action {
+                0 => Self::Policy(Policy::User),
+                1 => Self::Policy(Policy::Computer),
+                _ => Self::Other,
+            },
+            _ => Self::Other,
+        }
+    }
+}
+
+impl Notification {
+    /// Decode scalar fields of a window message. Supply a copied area name
+    /// for WM_SETTINGCHANGE when available. Only WM_DISPLAYCHANGE reads the
+    /// bits of lParam. For WM_DPICHANGED the app owns the suggested bounds.
+    pub fn decode(u32 message, usize wparam, isize lparam, option<&str> area)
+        -> result<option<Self>, Error> {
+        let notification = match message {
+            0x0015 => Self::SystemColors,
+            0x001a => Self::Settings(SettingsChange::from_message(wparam, area)),
+            0x001d => Self::Fonts,
+            0x001e => Self::Clock,
+            0x0051 => Self::InputLanguage,
+            0x007e => {
+                let pixels = Size { width: u32::from(lparam as u16),
+                    height: u32::from((lparam >> 16) as u16) };
+                let bits_per_pixel = u32::try_from(wparam).map_err(|_| Error::Invalid)?;
+                Self::Display { pixels, bits_per_pixel }
+            }
+            0x0218 => Self::Power(match wparam {
+                0x04 => PowerChange::Suspend,
+                0x07 => PowerChange::InteractiveResume,
+                0x0a => PowerChange::Status,
+                0x12 => PowerChange::AutomaticResume,
+                _ => return ok(none()),
+            }),
+            0x02e0 => Self::Dpi(Dpi::from_message(wparam)?),
+            0x031a => Self::Theme,
+            0x031e => Self::Composition,
+            0x0320 => Self::Colorization,
+            _ => return ok(none()),
+        };
+        ok(some(notification))
+    }
+}
+
+#[repr(C)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct MonitorInfo {
+    size: u32,
+    bounds: Rect,
+    work: Rect,
+    flags: u32,
+}
+
+#[repr(C)]
+struct HighContrast {
+    size: u32,
+    flags: u32,
+    scheme: *mut u16,
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    // Each read action specifies its own output layout and size convention.
+    pub(super) fn SystemParametersInfoW(u32 action, u32 parameter, *mut c_void data, u32 flags) -> i32;
+    // Return a borrowed monitor handle for a point on the virtual desktop.
+    fn MonitorFromPoint(Point point, u32 flags) -> *mut c_void;
+    // Fill the MONITORINFO structure specified by the size field.
+    fn GetMonitorInfoW(*mut c_void monitor, *mut MonitorInfo info) -> i32;
+}
+
+// Every action here takes a zero parameter and writes one four-byte value.
+#[repr(u32)]
+pub(super) enum Parameter {
+    MenuAnimation = 0x1002,
+    ComboAnimation = 0x1004,
+    SmoothListScrolling = 0x1006,
+    MenuFade = 0x1012,
+    TooltipAnimation = 0x1016,
+    TooltipFade = 0x1018,
+    DropShadow = 0x1024,
+    Effects = 0x103e,
+    DisableOverlappedContent = 0x1040,
+    Animations = 0x1042,
+    AccessKeys = 0x100a,
+    CaretWidth = 0x2006,
+    CaretTimeout = 0x2022,
+    FocusWidth = 0x200e,
+    FocusHeight = 0x2010,
+    MessageDuration = 0x2016,
+    ShowSounds = 0x0038,
+    KeyboardPreference = 0x0044,
+    HoverWidth = 0x0062,
+    HoverHeight = 0x0064,
+    HoverTime = 0x0066,
+    WheelLines = 0x0068,
+    WheelChars = 0x006c,
+}
+
+// Read one user preference without sending notifications or making changes.
+pub(super) fn parameter(Parameter choice) -> result<u32, Error> {
+    let mut value = 0u32;
+    // SAFETY: the selected BOOL, UINT, ULONG and DWORD outputs all have
+    // four-byte size and alignment and require no variable-length storage.
+    if unsafe { SystemParametersInfoW(choice as u32, 0, (&mut value as *mut u32).cast(), 0) } == 0 {
+        return err(last_error());
+    }
+    ok(value)
+}
+
+/// Query high contrast, client animation and menu underline preferences.
+pub fn preferences() -> result<Preferences, Error> {
+    const SPI_GETHIGHCONTRAST: u32 = 0x0042;
+    let size = size_of::<HighContrast>() as u32;
+    let mut data = HighContrast { size, flags: 0, scheme: null_mut() };
+    // SAFETY: both size fields identify HIGHCONTRASTW. Only its flags are used.
+    if unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, size,
+        (&mut data as *mut HighContrast).cast(), 0) } == 0 {
+        return err(last_error());
+    }
+    ok(Preferences { high_contrast: data.flags & 1 != 0,
+        animations: parameter(Parameter::Animations)? != 0,
+        always_show_access_keys: parameter(Parameter::AccessKeys)? != 0 })
+}
+
+impl Rect {
+    // Reject empty and inverted rectangles before computing a placement.
+    pub(super) fn valid(self) -> bool {
+        self.right > self.left && self.bottom > self.top
+    }
+
+    /// Keep as much of a saved window's size and position as will fit in this
+    /// rectangle. Wider arithmetic covers negative origins and extreme inputs.
+    pub fn fit(self, Rect window) -> result<Rect, Error> {
+        if !self.valid() || !window.valid() { return err(Error::Invalid); }
+        let width = i64::from(window.right) - i64::from(window.left);
+        let height = i64::from(window.bottom) - i64::from(window.top);
+        let (left, right) = fit_axis(self.left, self.right, i64::from(window.left), width);
+        let (top, bottom) = fit_axis(self.top, self.bottom, i64::from(window.top), height);
+        ok(Rect { left, top, right, bottom })
+    }
+}
+
+// The result stays within the original i32 bounds on both ends.
+pub(super) fn fit_axis(i32 low, i32 high, i64 start, i64 length) -> (i32, i32) {
+    let low = i64::from(low);
+    let high = i64::from(high);
+    let span = length.min(high - low);
+    let at = start.clamp(low, high - span);
+    (at as i32, (at + span) as i32)
+}
+
+/// Find the display containing or nearest to a saved desktop point.
+/// A display can disappear between the two Windows calls.
+pub fn nearest(i32 x, i32 y) -> result<Monitor, Error> {
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    // SAFETY: the point is passed by value. The handle remains owned by Windows.
+    let monitor = unsafe { MonitorFromPoint(Point { x, y }, MONITOR_DEFAULTTONEAREST) };
+    information(monitor)
+}
+
+// Copy the geometry of a borrowed handle without taking ownership of it.
+pub(super) fn information(*mut c_void monitor) -> result<Monitor, Error> {
+    if monitor.is_null() { return err(Error::Unavailable); }
+    let mut info = MonitorInfo { size: size_of::<MonitorInfo>() as u32, ..Default::default() };
+    // SAFETY: the writable storage matches MONITORINFO, including its byte size.
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 { return err(Error::Unavailable); }
+    if !info.bounds.valid() || !info.work.valid() { return err(Error::Malformed); }
+    ok(Monitor { bounds: info.bounds, work: info.work, primary: info.flags & 1 != 0 })
+}

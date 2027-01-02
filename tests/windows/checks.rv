@@ -1,0 +1,53 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Link the public Win64 library as an application would. No desktop, domain
+//! server, registered account, or interaction with a user is required.
+
+use rustv_windows as windows;
+use std::fs::{File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+mod env;
+mod domains;
+mod settings;
+mod desktop;
+mod international;
+mod calendar;
+mod data;
+
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    // Only remove a file this test successfully created.
+    fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+}
+
+// Overwrite only the caller-owned test handle and leave a nonzero cursor.
+fn rewrite(&mut File file, &[u8] data) {
+    file.seek(SeekFrom::Start(0)).unwrap();
+    file.write_all(data).unwrap();
+    file.set_len(data.len() as u64).unwrap();
+    file.flush().unwrap();
+    file.seek(SeekFrom::Start(1)).unwrap();
+}
+
+// Keep each test isolated even under concurrent test harness workers.
+fn scratch(&[u8] data) -> (Scratch, File) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let directory = std::env::temp_dir();
+    loop {
+        let ordinal = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = directory.join(format!("rustv-win64-{}-{ordinal}.tmp", std::process::id()));
+        match OpenOptions::new().create_new(true).read(true).write(true).open(&path) {
+            Ok(mut file) => {
+                let owned = Scratch(path);
+                rewrite(&mut file, data);
+                return (owned, file);
+            }
+            Err(issue) if issue.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(issue) => panic!("cannot create isolated test file: {issue}"),
+        }
+    }
+}

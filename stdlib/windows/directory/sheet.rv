@@ -1,0 +1,264 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Named columns for a local contact worksheet. A row cannot select an AD
+//! account. Only caller-chosen editable columns can become draft proposals.
+
+use super::{CardAction, ContactColumn, ContactColumns, ContactDetails, Draft, Error, LOOKUP, Profile, tables};
+use super::tables::{Cell, Mode, Separator, Table, Writer};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Each row uses one existing, immutable contact reading. The draft, when
+/// present, must come from the identical profile and field projection.
+#[derive(Clone, Copy)]
+pub struct ContactRow<'a> {
+    pub contact: &'a ContactDetails,
+    pub draft: option<&'a Draft>,
+}
+
+/// Explicit application labels in the same order as the selected columns.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContactSheet {
+    columns: ContactColumns,
+    labels: Vec<text>,
+}
+
+/// Empty and absent cells cannot clear an attribute. ReadOnly includes
+/// visible organization data and all name and address components.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellState { Absent, Empty, ReadOnly, Invalid, Editable(CardAction) }
+
+/// A source cell alongside its loaded and pending values. Source column
+/// indices refer to the original file, independently of the sheet order.
+pub struct CellReview<'a> {
+    pub column: ContactColumn,
+    pub source_column: usize,
+    pub cell: &'a Cell,
+    pub original: option<&'a str>,
+    pub current: option<&'a str>,
+    pub state: CellState,
+}
+
+/// The compared profile and the original draft remain borrowed so that
+/// changes to either invalidate a pending review at the type boundary.
+pub struct RowReview<'a> {
+    row: usize,
+    profile: &'a Profile,
+    draft: option<&'a Draft>,
+    cells: Vec<CellReview<'a>>,
+}
+
+/// The data row is a zero-based source row. The column is a position in
+/// the declared sheet, independent of the file's current column order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SheetCell {
+    pub row: usize,
+    pub column: usize,
+}
+
+/// Correspondence between the caller's contacts and explicit file rows.
+/// Never derive that correspondence from a name, email address or index.
+pub struct SheetReview<'a> {
+    table: &'a Table,
+    rows: Vec<RowReview<'a>>,
+    by_row: BTreeMap<usize, usize>,
+}
+
+impl<'a> ContactRow<'a> {
+    // Apply the identical source and field checks to export and comparison.
+    pub(super) fn values(self, &ContactColumns columns) -> result<Vec<option<&'a str>>, Error> {
+        match self.draft {
+            Some(draft) => columns.draft_row(self.contact, draft),
+            None => columns.row(self.contact),
+        }
+    }
+}
+
+impl ContactColumns {
+    /// Bind each selected business column to its exact external heading.
+    pub fn sheet(&self, &[&str] labels) -> result<ContactSheet, Error> {
+        if labels.len() != self.columns().len() { return err(Error::Invalid); }
+        tables::headings(labels)?;
+        let labels = labels.iter().map(|name| (*name).to_owned()).collect();
+        ok(ContactSheet { columns: self.clone(), labels })
+    }
+}
+
+impl ContactSheet {
+    /// Select distinct columns and exact headings for a complete worksheet.
+    /// This constructor also supports sheets wider than eight display keys.
+    pub fn new(&[(ContactColumn, &str)] fields) -> result<Self, Error> {
+        if fields.len() > 64 { return err(Error::Limit); }
+        let (columns, labels): (Vec<_>, Vec<_>) = fields.iter().copied().unzip();
+        ContactColumns::project(&columns)?.sheet(&labels)
+    }
+
+    /// Access the typed projection needed for the sheet.
+    pub fn columns(&self) -> &ContactColumns { &self.columns }
+
+    /// The application's original headings, without dialect prefixes.
+    pub fn labels(&self) -> &[text] { &self.labels }
+
+    /// Render the supplied rows in order. No lookup, sorting, file access or
+    /// submission occurs. An invalid row discards the entire preview.
+    pub fn render(&self, &[ContactRow<'_>] rows, Separator separator, Mode mode) -> result<text, Error> {
+        let labels: Vec<_> = self.labels.iter().map(String::as_str).collect();
+        let mut writer = Writer::new(&labels, separator, mode)?;
+        for &row in rows { writer.push(&row.values(&self.columns)?)?; }
+        ok(writer.finish())
+    }
+
+    /// Compare one selected data row and one caller-selected contact.
+    /// A reordered header is valid. Additional source columns stay private.
+    pub fn review<'a>(&self, &'a Table table, usize row, ContactRow<'a> target)
+        -> result<RowReview<'a>, Error> {
+        let labels: Vec<_> = self.labels.iter().map(String::as_str).collect();
+        let indices = table.columns(&labels)?;
+        self.compare(table, row, target, &indices)
+    }
+
+    // Resolve the column positions once for every row in a worksheet.
+    fn compare<'a>(&self, &'a Table table, usize row, ContactRow<'a> target, &[usize] indices)
+        -> result<RowReview<'a>, Error> {
+        let profile = target.contact.profile();
+        let original = self.columns.row(target.contact)?;
+        let current = target.values(&self.columns)?;
+        let mut cells = Vec::with_capacity(indices.len());
+        for (index, &source_column) in indices.iter().enumerate() {
+            let cell = table.cell(row, source_column)?;
+            let column = self.columns.columns()[index];
+            let (original, current) = (original[index], current[index]);
+            let state = match (cell.value(), column) {
+                (None, _) => CellState::Absent,
+                (Some(""), _) => CellState::Empty,
+                (Some(value), ContactColumn::Contact(field)) => {
+                    if profile.validate(field, value).is_err() { CellState::Invalid }
+                    else { CellState::Editable(CardAction::classify(original, current, value)) }
+                }
+                _ => CellState::ReadOnly,
+            };
+            cells.push(CellReview { column, source_column, cell, original, current, state });
+        }
+        ok(RowReview { row, profile, draft: target.draft, cells })
+    }
+
+    /// Review up to 64 loaded contacts against explicitly assigned rows.
+    /// Reject duplicate rows and duplicate contacts before producing any
+    /// proposals. No account identifier is read from the supplied table.
+    pub fn review_rows<'a>(&self, &'a Table table, &[(usize, ContactRow<'a>)] targets)
+        -> result<SheetReview<'a>, Error> {
+        if targets.is_empty() { return err(Error::Invalid); }
+        if targets.len() > LOOKUP { return err(Error::Limit); }
+        let labels: Vec<_> = self.labels.iter().map(String::as_str).collect();
+        let indices = table.columns(&labels)?;
+        let mut contacts = BTreeSet::new();
+        let mut by_row = BTreeMap::new();
+        let mut rows = Vec::with_capacity(targets.len());
+        for &(row, target) in targets {
+            if by_row.insert(row, rows.len()).is_some() || !contacts.insert(target.contact.profile().user().id) {
+                return err(Error::Invalid);
+            }
+            rows.push(self.compare(table, row, target, &indices)?);
+        }
+        ok(SheetReview { table, rows, by_row })
+    }
+
+    /// Review exporting selected pending edits into an existing worksheet.
+    /// Use the loaded profile as the common value. A different value already
+    /// in the worksheet requires an explicit decision. No other columns or
+    /// rows are included and the contact's directory entry is untouched.
+    pub fn export_edits<'a>(&self, &'a tables::View<'_> view, usize row,
+        ContactRow<'a> target, &[usize] positions) -> result<tables::Review<'a>, Error> {
+        let reviewed = self.review(view.table(), row, target)?;
+        if positions.is_empty() || positions.len() > reviewed.cells.len() { return err(Error::Invalid); }
+        let mut edits = Vec::with_capacity(positions.len());
+        for &position in positions {
+            edits.push(reviewed.edit(view.table(), position)?);
+        }
+        view.review(&edits)
+    }
+}
+
+impl<'a> RowReview<'a> {
+    /// The zero-based data row that was selected for review.
+    pub fn row(&self) -> usize { self.row }
+
+    /// Borrow every compared column in the sheet's declared order.
+    pub fn cells(&self) -> &[CellReview<'a>] { &self.cells }
+
+    // Recover the heading from the original table. The selected draft
+    // value must represent an actual pending change, including on export.
+    fn edit(&self, &'a Table table, usize position) -> result<tables::Edit<'a>, Error> {
+        let cell = self.cells.get(position).ok_or(Error::Invalid)?;
+        if !matches!(cell.column, ContactColumn::Contact(_)) || cell.current == cell.original {
+            return err(Error::Invalid);
+        }
+        let column = table.header()[cell.source_column].value().ok_or(Error::Invalid)?;
+        ok(tables::Edit { row: self.row, column, common: cell.original, incoming: cell.current })
+    }
+
+    /// Stage only the selected zero-based sheet positions in a new draft.
+    /// Reject duplicate, empty, unreadable or display-only selections as a
+    /// group. Unselected fields keep their previous pending values.
+    pub fn propose(&self, &[usize] positions) -> result<Draft, Error> {
+        if positions.is_empty() || positions.len() > self.cells.len() { return err(Error::Invalid); }
+        let mut values = Vec::with_capacity(positions.len());
+        for &position in positions {
+            let cell = self.cells.get(position).ok_or(Error::Invalid)?;
+            let (ContactColumn::Contact(field), CellState::Editable(_)) = (cell.column, cell.state)
+                else { return err(Error::Invalid); };
+            values.push((field, cell.cell.value().ok_or(Error::Invalid)?.to_owned()));
+        }
+        let mut next = self.draft.cloned().unwrap_or_else(|| Draft::new(self.profile.clone()));
+        next.stage_all(&values)?;
+        ok(next)
+    }
+}
+
+impl<'a> SheetReview<'a> {
+    /// Comparisons follow the caller's mapping order, even for a sparse
+    /// or reordered set of data rows.
+    pub fn rows(&self) -> &[RowReview<'a>] { &self.rows }
+
+    /// Select a previously reviewed row by its original table position.
+    pub fn row(&self, usize source) -> option<&RowReview<'a>> {
+        self.by_row.get(&source).map(|&index| &self.rows[index])
+    }
+
+    // No schema can select more than 64 cells in one record.
+    fn check_count(&self, usize count) -> result<(), Error> {
+        if count == 0 || count > self.rows.len() * self.rows[0].cells.len() { return err(Error::Invalid); }
+        ok(())
+    }
+
+    /// Prepare one independent local draft for each selected row. Results
+    /// follow mapping order and retain the source row number. A repeated
+    /// cell or invalid selection discards every proposal in this call.
+    pub fn propose(&self, &[SheetCell] selected) -> result<Vec<(usize, Draft)>, Error> {
+        self.check_count(selected.len())?;
+        let mut columns = vec![Vec::new(); self.rows.len()];
+        for cell in selected {
+            let &index = self.by_row.get(&cell.row).ok_or(Error::Invalid)?;
+            columns[index].push(cell.column);
+        }
+        let mut drafts = Vec::new();
+        for (row, positions) in self.rows.iter().zip(columns) {
+            if !positions.is_empty() { drafts.push((row.row, row.propose(&positions)?)); }
+        }
+        ok(drafts)
+    }
+
+    /// Review exporting pending edits across the same source view.
+    /// Conflict indices refer to the original selected-cell order, even
+    /// if only a subset of those cells needs a decision.
+    pub fn export_edits(&self, &'a tables::View<'_> view, &[SheetCell] selected)
+        -> result<tables::Review<'a>, Error> {
+        if !std::ptr::eq(view.table(), self.table) { return err(Error::Invalid); }
+        self.check_count(selected.len())?;
+        let mut edits = Vec::with_capacity(selected.len());
+        for cell in selected {
+            let row = self.row(cell.row).ok_or(Error::Invalid)?;
+            edits.push(row.edit(self.table, cell.column)?);
+        }
+        view.review(&edits)
+    }
+}

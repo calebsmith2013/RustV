@@ -696,6 +696,25 @@ keys after decoding and the exact error for malformed input. The
 files the compiler requests when a lesson is missing or invalid, and when a
 spelling hint must be suppressed.
 
+### Measure native Windows applications
+
+Use `make check-windows-coverage` with the [native Win64 tools](portable-sdk.md#build-a-native-windows-application),
+MinGW resource compiler and Wine. This builds a separate instrumented copy
+of `rustv_windows`, links its [application tests](../tests/windows/README.md)
+and records function entries in `build/windows-coverage.json`.
+
+```sh
+make check-windows-coverage
+python3 tools/contracts.py --list --windows-report build/windows-coverage.json --report build/windows-catalog.json
+```
+
+The `windows_native` section lists public modules, all registered bodies
+and source files shared with the directory kit. Only the functions entered
+by this target appear in `proof.hits`. The report is tied to the sources,
+checks, resources, build recipe and instrumentation. Optional, interactive
+and machine-dependent functions can remain unmeasured. Attach a separate
+`--winldap-report` in the same invocation for the offline directory checks.
+
 ### Measure the Windows directory kit
 
 Use `make check-winldap-host-coverage` to test the [directory library](../stdlib/windows/directory/README.md)

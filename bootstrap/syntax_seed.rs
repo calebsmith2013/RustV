@@ -1746,6 +1746,26 @@ pub(super) fn rv_relay_parameter(name: String, ty: String, writable: bool) -> (S
 
 // Independent seed for compiler/call_values.rv. The parser supplies
 // resolved names and evaluated argument expressions to both stages.
+pub(super) enum rv_SortRead { v_Value(u64), v_Callback(u64) }
+
+pub(super) fn rv_sort_call(
+    target: String, types: String, synchronous: bool, inputs: u64, word: impl Fn(u64) -> String,
+    mut read: impl FnMut(rv_SortRead) -> Result<(String, bool, u64), String>,
+) -> Result<String, String> {
+    if inputs < 2 { return Err("missing sorting signature".into()); }
+    let (arity, by_key) = rv_sort_callback(target);
+    let (items, _, _) = read(rv_SortRead::v_Value(0))?;
+    let (key, stored, at) = read(rv_SortRead::v_Callback(arity))?;
+    let limit = if by_key && word(at) == "," && word(at + 1) != ")" {
+        let (value, _, _) = read(rv_SortRead::v_Value(2))?;
+        if inputs < 3 { return Err("missing sort limit type".into()); }
+        Some(value)
+    } else {
+        None
+    };
+    Ok(rv_sort_expression(by_key, types, items, key, limit, stored, synchronous))
+}
+
 pub(super) fn rv_sort_callback(target: String) -> (u64, bool) {
     if target == "rv_sorted_with" { (2, false) } else { (1, true) }
 }

@@ -1,0 +1,417 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Compare two snapshots of one profile without changing either snapshot.
+
+use super::{CardExport, CardExtra, CardField, CardSource, CardVersion, ContactDetails, Directory,
+    Draft, Error, Field, ListChanges, NamePart, OrganizationPart, PhoneKind, Profile, Replacement, distinguished};
+
+/// The fixed identity and job fields, followed by selected contact values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileProperty {
+    Account, Principal, DistinguishedName, DisplayName, JobTitle, Department, Office,
+    Contact(Field),
+}
+
+/// A visible change between two reads. Either side can be absent.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PropertyChange {
+    pub property: ProfileProperty,
+    pub before: option<text>,
+    pub after: option<text>,
+}
+
+/// An update number can change for reasons outside the selected projection.
+/// Account control and expiration changes are flagged separately from text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProfileChanges {
+    pub before_version: u64,
+    pub after_version: u64,
+    pub account_control_changed: bool,
+    pub expiration_changed: bool,
+    pub properties: Vec<PropertyChange>,
+}
+
+impl ProfileChanges {
+    /// Distinguish an update outside the projection from a visible change.
+    pub fn version_only(&self) -> bool {
+        self.before_version != self.after_version && !self.account_control_changed
+            && !self.expiration_changed && self.properties.is_empty()
+    }
+}
+
+/// Changes to a selected contact section. The office is already present in
+/// ProfileChanges. Primary phones and mail can appear in both projections
+/// when a caller requested the corresponding editable field as well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetailProperty {
+    GivenName, Initials, Surname, Company, Street, City, Region, PostalCode,
+    Country, CountryCode, PrimaryPhone(PhoneKind), AlternatePhones(PhoneKind),
+    Mail, PrimarySmtp, SmtpAliases, Language, Created, Changed,
+    Name(NamePart), Organization(OrganizationPart), PostOfficeBoxes,
+}
+
+/// Identify changed sections without copying entire phone and email lists.
+/// Read the original and current snapshots for the corresponding values.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContactChanges {
+    pub profile: ProfileChanges,
+    pub details: Vec<DetailProperty>,
+}
+
+impl ContactChanges {
+    /// Report a revision change with no visible differences in any section.
+    pub fn version_only(&self) -> bool {
+        self.profile.version_only() && self.details.is_empty()
+    }
+}
+
+/// What happened to a selected additional contact method on refresh. A new
+/// primary is shown for review but never replaces an older selection silently.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ExtraState<'a> {
+    Unchanged,
+    Moved(CardExtra),
+    NewPrimary(&'a str),
+    Removed,
+}
+
+/// The previous choice and its exact value. Matching stays within the same
+/// role and phone kind. An alias promoted to primary leaves the alias list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ExtraReview<'a> {
+    pub previous: CardExtra,
+    pub value: &'a str,
+    pub state: ExtraState<'a>,
+}
+
+impl ExtraReview<'_> {
+    /// Return a usable current selector only if it still names the same value.
+    pub fn retained(&self) -> option<CardExtra> {
+        match self.state {
+            ExtraState::Unchanged => some(self.previous),
+            ExtraState::Moved(choice) => some(choice),
+            ExtraState::NewPrimary(_) | ExtraState::Removed => none(),
+        }
+    }
+}
+
+/// A side-by-side preview of the same export after a refresh. Ordinary
+/// fields follow their selected property. Indexed choices must retain
+/// their exact value and role before a new card can be prepared.
+pub struct CardRefresh<'a> {
+    before: text,
+    extras: Vec<ExtraReview<'a>>,
+    proposed: option<(Vec<CardExtra>, text)>,
+}
+
+impl<'a> CardRefresh<'a> {
+    /// The original wire representation, with no unsaved draft overlaid.
+    pub fn before(&self) -> &str { &self.before }
+
+    /// Review every previous choice, even if some are no longer available.
+    pub fn extras(&self) -> &[ExtraReview<'a>] { &self.extras }
+
+    /// Return all corresponding current selectors, or none if any choice
+    /// has disappeared or changed. Never return a partially selected card.
+    pub fn retained(&self) -> option<&[CardExtra]> {
+        self.proposed.as_ref().map(|(choices, _)| choices.as_slice())
+    }
+
+    /// The new preview requires every extra choice to be retained.
+    pub fn proposed(&self) -> option<&str> {
+        self.proposed.as_ref().map(|(_, value)| value.as_str())
+    }
+
+    /// Compare actual exported content, ignoring unrelated directory
+    /// changes and index movement. An incomplete selection returns none.
+    pub fn changed(&self) -> option<bool> {
+        self.proposed().map(|value| value != self.before.as_str())
+    }
+}
+
+/// One fresh contact and its differences from the borrowed baseline. Check
+/// draft conflicts and previous card choices against this same reading.
+pub struct ContactReview<'a> {
+    before: &'a ContactDetails,
+    current: ContactDetails,
+    differences: ContactChanges,
+}
+
+impl Directory {
+    /// Refresh the prior projection once by GUID. Keep the old reading valid
+    /// for review and do not apply any edits.
+    pub fn review_contact<'a>(&mut self, &'a ContactDetails before)
+        -> result<ContactReview<'a>, Error> {
+        ContactReview::compare(before, self.refresh_details(before)?)
+    }
+}
+
+impl<'a> ContactReview<'a> {
+    /// Compare already loaded snapshots. Require the same scope, identity
+    /// and projection and a nondecreasing controller-local update number.
+    pub fn compare(&'a ContactDetails before, ContactDetails current) -> result<Self, Error> {
+        let differences = current.changes_since(before)?;
+        ok(Self { before, current, differences })
+    }
+
+    /// Borrow the full current snapshot while reviewing the changes.
+    pub fn current(&self) -> &ContactDetails { &self.current }
+
+    /// Borrow all profile and section differences.
+    pub fn differences(&self) -> &ContactChanges { &self.differences }
+
+    /// Follow added, removed and retained values on a selected list.
+    pub fn list(&self, DetailProperty property) -> result<ListChanges<'_>, Error> {
+        self.current.list_changes(self.before, property)
+    }
+
+    /// Compare the displayed name and containing path from these two reads.
+    pub fn path_changes(&self) -> result<distinguished::Changes, Error> {
+        self.current.profile().path_changes(self.before.profile())
+    }
+
+    /// Keep the refreshed snapshot when the caller has finished reviewing it.
+    pub fn into_current(self) -> ContactDetails { self.current }
+
+    /// Compute a conflict review for the baseline's nonempty draft without
+    /// another directory call. The result can be passed to accept_review.
+    pub fn draft(&self, &Draft draft) -> result<Review, Error> {
+        if draft.profile() != self.before.profile() { return err(Error::Changed); }
+        Review::compare(draft.profile(), self.current.profile(), draft.edits())
+    }
+
+    /// Preview an explicit selection before and after this contact refresh.
+    /// The caller can inspect changes to the underlying fields separately
+    /// in differences(). This operation performs no additional directory read.
+    pub fn card(&self, &[CardField] fields, &[CardExtra] previous, CardVersion version)
+        -> result<CardRefresh<'_>, Error> {
+        let source = CardSource::Details(self.before, previous);
+        let before = CardExport { source, fields, draft: none() }.render_as(version)?;
+        let extras: Vec<_> = previous.iter().map(|&choice| self.extra(choice))
+            .collect::<result<_, _>>()?;
+        let retained: option<Vec<_>> = extras.iter().map(ExtraReview::retained).collect();
+        let proposed = if let Some(choices) = retained {
+            let source = CardSource::Details(&self.current, &choices);
+            let value = CardExport { source, fields, draft: none() }.render_as(version)?;
+            some((choices, value))
+        } else { none() };
+        ok(CardRefresh { before, extras, proposed })
+    }
+
+    /// Track an original export choice by exact value. Insertions and
+    /// removals can move indices, even when the length of the list is stable.
+    /// A changed primary must be selected again by the application.
+    pub fn extra(&self, CardExtra previous) -> result<ExtraReview<'_>, Error> {
+        let value = self.before.extra_value(previous)?;
+        let state = match previous {
+            CardExtra::PrimaryPhone(_) | CardExtra::PrimarySmtp => {
+                match self.current.extra_value(previous) {
+                    Ok(found) if found == value => ExtraState::Unchanged,
+                    Ok(found) => ExtraState::NewPrimary(found),
+                    Err(Error::Invalid) => ExtraState::Removed,
+                    Err(error) => return err(error),
+                }
+            }
+            CardExtra::SmtpAlias(index) => {
+                let aliases = self.current.list(DetailProperty::SmtpAliases)?;
+                locate_extra(aliases, value, index, CardExtra::SmtpAlias)
+            }
+            CardExtra::PostOfficeBox(index) => {
+                let boxes = self.current.list(DetailProperty::PostOfficeBoxes)?;
+                locate_extra(boxes, value, index, CardExtra::PostOfficeBox)
+            }
+            CardExtra::AlternatePhone(kind, index) => {
+                let phones = self.current.list(DetailProperty::AlternatePhones(kind))?;
+                locate_extra(phones, value, index, |i| CardExtra::AlternatePhone(kind, i))
+            }
+        };
+        ok(ExtraReview { previous, value, state })
+    }
+}
+
+// A list has no ambiguous exact duplicates. If the original value was
+// removed, ignore any different value that now occupies the same position.
+fn locate_extra<'a>(&[text] values, &'a str value, usize previous, impl FnOnce(usize) -> CardExtra choice)
+    -> ExtraState<'a> {
+    match values.iter().position(|item| item == value) {
+        Some(index) if index == previous => ExtraState::Unchanged,
+        Some(index) => ExtraState::Moved(choice(index)),
+        None => ExtraState::Removed,
+    }
+}
+
+// A missing section on just one side is a different selection, never a
+// sign that the user removed all the section's values.
+fn pair<'a, T: ?Sized>(option<&'a T> old, option<&'a T> new) -> result<option<(&'a T, &'a T)>, Error> {
+    match (old, new) {
+        (Some(a), Some(b)) => ok(some((a, b))),
+        (None, None) => ok(none()),
+        _ => err(Error::Invalid),
+    }
+}
+
+impl ContactDetails {
+    /// Compare two reads of the same contact and selection. Phone kinds may
+    /// be requested in different orders. A changed list invalidates any old
+    /// export indices for that list, even when the list length is unchanged.
+    pub fn changes_since(&self, &ContactDetails before) -> result<ContactChanges, Error> {
+        let profile = self.profile().changes_since(before.profile())?;
+        let mut details = Vec::new();
+        if let Some((a, b)) = pair(before.address(), self.address())? {
+            for (property, old, new) in [
+                (DetailProperty::GivenName, &a.given_name, &b.given_name),
+                (DetailProperty::Initials, &a.initials, &b.initials),
+                (DetailProperty::Surname, &a.surname, &b.surname),
+                (DetailProperty::Company, &a.company, &b.company),
+                (DetailProperty::Street, &a.street, &b.street),
+                (DetailProperty::City, &a.city, &b.city),
+                (DetailProperty::Region, &a.region, &b.region),
+                (DetailProperty::PostalCode, &a.postal_code, &b.postal_code),
+                (DetailProperty::Country, &a.country, &b.country),
+                (DetailProperty::CountryCode, &a.country_code, &b.country_code),
+            ] {
+                if old != new { details.push(property); }
+            }
+        }
+        if let Some((a, b)) = pair(before.phones(), self.phones())? {
+            if a.lists.len() != b.lists.len() { return err(Error::Invalid); }
+            for current in &b.lists {
+                let kind = current.kind;
+                let old = a.lists.iter().find(|item| item.kind == kind).ok_or(Error::Invalid)?;
+                if old.primary != current.primary { details.push(DetailProperty::PrimaryPhone(kind)); }
+                if old.alternatives != current.alternatives {
+                    details.push(DetailProperty::AlternatePhones(kind));
+                }
+            }
+        }
+        if let Some((a, b)) = pair(before.email_addresses(), self.email_addresses())? {
+            if a.mail != b.mail { details.push(DetailProperty::Mail); }
+            if a.primary_smtp != b.primary_smtp { details.push(DetailProperty::PrimarySmtp); }
+            if a.smtp_aliases != b.smtp_aliases { details.push(DetailProperty::SmtpAliases); }
+        }
+        if let Some((a, b)) = pair(before.language(), self.language())? {
+            if a.value != b.value { details.push(DetailProperty::Language); }
+        }
+        if let Some((a, b)) = pair(before.dates(), self.dates())? {
+            if a.created != b.created { details.push(DetailProperty::Created); }
+            if a.changed != b.changed { details.push(DetailProperty::Changed); }
+        }
+        if let Some((a, b)) = pair(before.names(), self.names())? {
+            if a.parts().len() != b.parts().len() { return err(Error::Invalid); }
+            for (part, current) in b.parts() {
+                if a.value(*part)? != current.as_deref() { details.push(DetailProperty::Name(*part)); }
+            }
+        }
+        if let Some((a, b)) = pair(before.organization(), self.organization())? {
+            if a.parts().len() != b.parts().len() { return err(Error::Invalid); }
+            for (part, current) in b.parts() {
+                if a.values(*part)? != current.as_slice() {
+                    details.push(DetailProperty::Organization(*part));
+                }
+            }
+        }
+        if let Some((a, b)) = pair(before.post_office_boxes(), self.post_office_boxes())? {
+            if a != b { details.push(DetailProperty::PostOfficeBoxes); }
+        }
+        ok(ContactChanges { profile, details })
+    }
+}
+
+impl Profile {
+    // Shared lists can be compared independently of editable fields.
+    pub(super) fn check_previous(&self, &Self before) -> result<(), Error> {
+        if self.scope != before.scope { return err(Error::Scope); }
+        if self.user.id != before.user.id || self.version < before.version {
+            return err(Error::Changed);
+        }
+        ok(())
+    }
+
+    /// Compare matching projections in the same controller, base and group.
+    /// Reject a different identity or a version regression. Missing contact
+    /// values are meaningful only when both snapshots requested that field.
+    pub fn changes_since(&self, &Profile before) -> result<ProfileChanges, Error> {
+        self.check_previous(before)?;
+        if !self.fields.keys().eq(before.fields.keys()) { return err(Error::Invalid); }
+        let mut properties = Vec::new();
+        for (property, old, new) in [
+            (ProfileProperty::Account, &before.user.account, &self.user.account),
+            (ProfileProperty::Principal, &before.user.principal, &self.user.principal),
+            (ProfileProperty::DistinguishedName, &before.user.dn, &self.user.dn),
+            (ProfileProperty::DisplayName, &before.name, &self.name),
+            (ProfileProperty::JobTitle, &before.job_title, &self.job_title),
+            (ProfileProperty::Department, &before.department, &self.department),
+            (ProfileProperty::Office, &before.office, &self.office),
+        ] {
+            if old != new {
+                properties.push(PropertyChange {
+                    property,
+                    before: (!old.is_empty()).then(|| old.clone()),
+                    after: (!new.is_empty()).then(|| new.clone()),
+                });
+            }
+        }
+        for (&field, now) in &self.fields {
+            let old = &before.fields[&field];
+            if old != now {
+                properties.push(PropertyChange {
+                    property: ProfileProperty::Contact(field),
+                    before: old.clone(), after: now.clone(),
+                });
+            }
+        }
+        ok(ProfileChanges {
+            before_version: before.version,
+            after_version: self.version,
+            account_control_changed: before.user.account_control != self.user.account_control,
+            expiration_changed: before.user.expires != self.user.expires,
+            properties,
+        })
+    }
+}
+
+/// Current directory value compared with the old and proposed field values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditState { Original, AlreadyApplied, Conflict }
+
+impl EditState {
+    // A hidden or unselected field must be handled by the caller before
+    // comparing. A requested field with no visible value can be compared.
+    pub(super) fn classify(&Profile current, &Replacement change) -> Self {
+        let value = current.value(change.key);
+        if value == change.before.as_deref() { Self::Original }
+        else if value == some(change.after.as_str()) { Self::AlreadyApplied }
+        else { Self::Conflict }
+    }
+}
+
+/// A read-only comparison. Differences cover the whole visible profile,
+/// including changes unrelated to the proposed edits.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Review {
+    pub current: Profile,
+    pub snapshot_changed: bool,
+    pub differences: ProfileChanges,
+    pub edits: Vec<(Replacement, EditState)>,
+}
+
+impl Review {
+    /// Review proposed edits against an already refreshed snapshot. This
+    /// performs no directory operation and never rebases or merges edits.
+    pub fn compare(&Profile before, &Profile current, &[(Field, text)] edits) -> result<Self, Error> {
+        Self::from_changes(before, current.clone(), before.preview(edits)?)
+    }
+
+    // A directory review validates edits before making the read, then moves
+    // the resulting profile here. The cached comparison uses the same rules.
+    pub(super) fn from_changes(&Profile before, Profile current, Vec<Replacement> changes)
+        -> result<Self, Error> {
+        let differences = current.changes_since(before)?;
+        let snapshot_changed = &current != before;
+        let edits = changes.into_iter().map(|change| {
+            let state = EditState::classify(&current, &change);
+            (change, state)
+        }).collect();
+        ok(Self { current, snapshot_changed, differences, edits })
+    }
+}

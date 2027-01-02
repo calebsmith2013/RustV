@@ -1,0 +1,165 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Edit an ordered list of absolute Windows directories in an isolated
+//! environment. All checks are lexical. No directory is opened or searched.
+
+use super::{Error, NameIndex, paths, wide};
+use super::environment::{Block, MAX_ENTRIES, MAX_UNITS};
+use std::collections::BTreeMap;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf};
+
+/// Compare the original spelling, optionally ignoring case with the Windows
+/// ordinal comparison. Neither mode resolves links or rewrites separators.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Comparison { Exact, IgnoreCase }
+
+/// Zero-based positions before any entries are removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Duplicate {
+    pub first: usize,
+    pub repeat: usize,
+}
+
+/// A strict alternative for applications that require absolute directories.
+/// Use Block::paths for general values containing empty or relative entries.
+#[derive(Clone, Default)]
+pub struct PathList {
+    directories: Vec<PathBuf>,
+    units: usize,
+}
+
+// Check the original tail so normalization by Path::components cannot hide
+// dot segments. A single trailing separator is allowed, including at a root.
+fn validate(&str value) -> result<(), Error> {
+    let path = Path::new(value);
+    if let paths::Root::Share { server, name } = paths::root(path)? {
+        paths::component(server.to_str().ok_or(Error::Invalid)?)?;
+        paths::component(name.to_str().ok_or(Error::Invalid)?)?;
+    }
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return err(Error::Invalid);
+    };
+    let prefix = prefix.as_os_str().to_str().ok_or(Error::Invalid)?;
+    let tail = value.strip_prefix(prefix).ok_or(Error::Invalid)?;
+    if tail.is_empty() { return ok(()); }
+    let tail = tail.strip_prefix(['/', '\\']).ok_or(Error::Invalid)?;
+    if tail.is_empty() { return ok(()); }
+    let tail = tail.strip_suffix(['/', '\\']).unwrap_or(tail);
+    for part in tail.split(['/', '\\']) { paths::component(part)?; }
+    ok(())
+}
+
+// Include the extra pair of quotes used for semicolons by join_paths.
+fn encoded_size(&Path directory) -> usize {
+    let mut size = 0;
+    let mut quoted = false;
+    for unit in directory.as_os_str().encode_wide() {
+        size += 1;
+        quoted |= unit == b';' as u16;
+    }
+    if quoted { size + 2 } else { size }
+}
+
+impl PathList {
+    /// Start with no directories. Installing this list removes the variable.
+    pub fn new() -> Self { Self::default() }
+
+    /// Accept quoted whole paths, including paths containing semicolons.
+    /// Reject empty components, unmatched quotes and partial quoting.
+    pub fn parse(&str value) -> result<Self, Error> {
+        if value.len() > 3 * MAX_UNITS || value.encode_utf16().count() > MAX_UNITS {
+            return err(Error::Limit);
+        }
+        let mut list = Self::new();
+        let mut start = 0;
+        let mut quoted = false;
+        for (index, byte) in value.bytes().enumerate() {
+            if byte == b'\x22' { quoted = !quoted; }
+            if byte == b';' && !quoted {
+                list.append_part(&value[start..index])?;
+                start = index + 1;
+            }
+        }
+        if quoted { return err(Error::Invalid); }
+        list.append_part(&value[start..])?;
+        ok(list)
+    }
+
+    // Quotes remaining inside the value are invalid file-name characters.
+    fn append_part(&mut self, &str part) -> result<(), Error> {
+        let value = if let Some(rest) = part.strip_prefix('\x22') {
+            rest.strip_suffix('\x22').ok_or(Error::Invalid)?
+        } else { part };
+        self.push(Path::new(value))
+    }
+
+    /// Read only the named variable. A missing variable returns none.
+    pub fn from_block(&Block block, &str name) -> result<option<Self>, Error> {
+        block.get(name)?.map(Self::parse).transpose()
+    }
+
+    /// Borrow all directories in search order, including duplicates.
+    pub fn directories(&self) -> &[PathBuf] { &self.directories }
+
+    /// Append a directory without changing the precedence of prior entries.
+    pub fn push(&mut self, &Path directory) -> result<(), Error> {
+        self.insert(self.directories.len(), directory)
+    }
+
+    /// Insert at an explicit position, validating the complete encoded length
+    /// before changing the list. Environment blocks require Unicode paths.
+    pub fn insert(&mut self, usize index, &Path directory) -> result<(), Error> {
+        if index > self.directories.len() { return err(Error::Invalid); }
+        if self.directories.len() >= MAX_ENTRIES { return err(Error::Limit); }
+        let value = directory.to_str().ok_or(Error::Invalid)?;
+        if value.len() > 3 * MAX_UNITS { return err(Error::Limit); }
+        validate(value)?;
+        let units = self.units + encoded_size(directory) + usize::from(!self.directories.is_empty());
+        if units > MAX_UNITS { return err(Error::Limit); }
+        self.directories.insert(index, directory.to_owned());
+        self.units = units;
+        ok(())
+    }
+
+    /// Remove one entry and its separator, retaining the remaining order.
+    pub fn remove(&mut self, usize index) -> result<PathBuf, Error> {
+        if index >= self.directories.len() { return err(Error::Invalid); }
+        let value = self.directories.remove(index);
+        self.units -= encoded_size(&value) + usize::from(!self.directories.is_empty());
+        ok(value)
+    }
+
+    /// Report every occurrence beyond the first without copying paths into
+    /// the report. Case-sensitive directories can have distinct case variants.
+    pub fn duplicates(&self, Comparison comparison) -> result<Vec<Duplicate>, Error> {
+        let mut found = Vec::new();
+        let mut exact = BTreeMap::new();
+        let mut folded = NameIndex::default();
+        for (repeat, path) in self.directories.iter().enumerate() {
+            let first = match comparison {
+                Comparison::Exact => *exact.entry(path.as_os_str()).or_insert(repeat),
+                Comparison::IgnoreCase => {
+                    let key = wide(path.to_str().ok_or(Error::Invalid)?, MAX_UNITS)?;
+                    folded.insert(key, repeat)?.unwrap_or(repeat)
+                }
+            };
+            if first != repeat { found.push(Duplicate { first, repeat }); }
+        }
+        ok(found)
+    }
+
+    /// Keep the first spelling and position of each distinct path. All
+    /// comparisons finish before removal. Return the original positions.
+    pub fn deduplicate(&mut self, Comparison comparison) -> result<Vec<Duplicate>, Error> {
+        let duplicates = self.duplicates(comparison)?;
+        for duplicate in duplicates.iter().rev() { self.remove(duplicate.repeat)?; }
+        ok(duplicates)
+    }
+
+    /// Replace one variable in the supplied block using Windows quoting.
+    /// A failed update leaves the destination block unchanged.
+    pub fn install(&self, &mut Block block, &str name) -> result<(), Error> {
+        block.set_paths(name, &self.directories)
+    }
+}

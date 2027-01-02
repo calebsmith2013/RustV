@@ -1,0 +1,208 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Named INI sections in a caller-owned decoded document. No registry
+//! redirection, file lookup, command execution or implicit expansion occurs.
+
+use super::{Error, NameIndex, wide};
+use super::encoding::{Document, LIMIT};
+use super::environment::{Layer, MAX_ENTRIES, MAX_UNITS};
+use std::ops::Range;
+
+#[path = "ini_edits.rs"]
+mod editing;
+pub use editing::{Change, Mutation, Review};
+#[path = "ini_bindings.rs"]
+mod bindings;
+pub use bindings::{BindingReview, Bindings, Location, Mapping, Origin, Schema};
+
+/// A one-based physical line, or none for a document-level size error.
+/// Keep names and configuration contents out of parse diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseError {
+    pub line: option<usize>,
+    pub error: Error,
+}
+
+impl std::fmt::Display for ParseError {
+    // Expose the rejected position and ordinary Windows library error.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
+        match self.line {
+            Some(line) => write!(out, "INI line {line} ({})", self.error),
+            None => write!(out, "INI document ({})", self.error),
+        }
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// A borrowed key and its literal value, without a single enclosing pair
+/// of quotes. An empty assignment is distinct from a missing key.
+pub struct Entry<'a> {
+    pub line: usize,
+    pub name: &'a str,
+    pub value: &'a str,
+    span: Range<usize>,
+    quote: option<char>,
+}
+
+impl Entry<'_> {
+    /// Range of the decoded value in the original UTF-8 text. Exclude any
+    /// enclosing quote marks, leading indentation and padding after the token.
+    pub fn value_span(&self) -> Range<usize> {
+        let start = self.span.start + usize::from(self.quote.is_some());
+        start..start + self.value.len()
+    }
+}
+
+/// Keys retain source order. Lookup is case-insensitive by Windows ordinal
+/// rules. Repeated sections or keys are rejected during parsing.
+pub struct Section<'a> {
+    pub line: usize,
+    pub name: &'a str,
+    entries: Vec<Entry<'a>>,
+    index: NameIndex,
+}
+
+/// An immutable index over a document decoded with the Windows encoding API.
+pub struct Ini<'a> {
+    document: &'a Document,
+    sections: Vec<Section<'a>>,
+    index: NameIndex,
+}
+
+pub use super::environment::Interpretation as Mode;
+
+/// Replace one existing key in a named section. Each key may appear once.
+#[derive(Clone, Copy)]
+pub struct Edit<'a> {
+    pub section: &'a str,
+    pub key: &'a str,
+    pub value: &'a str,
+}
+
+// INI syntax recognizes only horizontal ASCII whitespace around delimiters.
+fn trim(&str value) -> &str { value.trim_matches([' ', '\t']) }
+
+// Use the same canonical spelling rules at parse, edit and lookup time.
+fn name(&str value) -> result<Vec<u16>, Error> {
+    let key = wide(value, 255)?;
+    if value.is_empty() || trim(value) != value || value.starts_with([';', '#'])
+        || value.contains(['[', ']', '=']) || value.chars().any(char::is_control) {
+        return err(Error::Invalid);
+    }
+    ok(key)
+}
+
+// Preserve literal backslashes and tabs. CR and LF are never allowed
+// inside a field, including when the surrounding value is quoted.
+fn check_line(&str line) -> result<(), Error> {
+    if line.len() > MAX_UNITS * 3 || line.encode_utf16().count() > MAX_UNITS {
+        return err(Error::Limit);
+    }
+    if line.chars().any(|c| c.is_control() && c != '\t') { return err(Error::Invalid); }
+    ok(())
+}
+
+impl<'a> Ini<'a> {
+    /// Accept CRLF or LF and full-line comments beginning with ; or #.
+    /// Require a named section before the first assignment. A value keeps
+    /// embedded semicolons, equals signs, number signs and backslashes.
+    pub fn parse(&'a Document document) -> result<Self, ParseError> {
+        if document.value.len() > LIMIT {
+            return err(ParseError { line: none(), error: Error::Limit });
+        }
+        let mut ini = Self { document, sections: Vec::new(), index: NameIndex::default() };
+        let mut offset = 0;
+        let mut count = 0;
+        for (index, raw) in document.value.split_inclusive('\n').enumerate() {
+            let line = index + 1;
+            if line > 65536 { return err(ParseError { line: some(line), error: Error::Limit }); }
+            let body = match raw.strip_suffix('\n') {
+                Some(value) => value.strip_suffix('\r').unwrap_or(value),
+                None => raw,
+            };
+            ini.read_line(line, offset, body, &mut count)
+                .map_err(|error| ParseError { line: some(line), error })?;
+            offset += raw.len();
+        }
+        ok(ini)
+    }
+
+    // Store byte spans in the original document to retain surrounding spaces,
+    // comments, line endings and key spelling during a later replacement.
+    fn read_line(&mut self, usize line, usize offset, &'a str raw, &mut usize count)
+        -> result<(), Error> {
+        check_line(raw)?;
+        let body = trim(raw);
+        if body.is_empty() || body.starts_with([';', '#']) { return ok(()); }
+        if let Some(header) = body.strip_prefix('[') {
+            if self.sections.len() >= 256 { return err(Error::Limit); }
+            let label = trim(header.strip_suffix(']').ok_or(Error::Invalid)?);
+            if self.index.insert(name(label)?, self.sections.len())?.is_some() {
+                return err(Error::Invalid);
+            }
+            self.sections.push(Section { line, name: label, entries: Vec::new(),
+                index: NameIndex::default() });
+            return ok(());
+        }
+        let section = self.sections.last_mut().ok_or(Error::Invalid)?;
+        if *count >= 4096 || section.entries.len() >= MAX_ENTRIES { return err(Error::Limit); }
+        let (key, rest) = raw.split_once('=').ok_or(Error::Invalid)?;
+        let key = trim(key);
+        if section.index.insert(name(key)?, section.entries.len())?.is_some() {
+            return err(Error::Invalid);
+        }
+        let tail = rest.trim_start_matches([' ', '\t']);
+        let start = offset + raw.len() - tail.len();
+        let token = tail.trim_end_matches([' ', '\t']);
+        let span = start..start + token.len();
+        let quote = token.chars().next().filter(|&c| c == '\x22' || c == '\'');
+        let value = match quote {
+            Some(mark) => token[1..].strip_suffix(mark).ok_or(Error::Invalid)?,
+            None => token,
+        };
+        section.entries.push(Entry { line, name: key, value, span, quote });
+        *count += 1;
+        ok(())
+    }
+
+    /// Borrow sections in source order, including empty sections.
+    pub fn sections(&self) -> &[Section<'a>] { &self.sections }
+
+    /// Look up a whole section name. The original letter case is preserved.
+    pub fn section(&self, &str label) -> result<option<&Section<'a>>, Error> {
+        ok(self.index.get(&name(label)?)?.map(|index| &self.sections[index]))
+    }
+
+    /// Replace existing values as one operation. Preserve comments, section
+    /// and key spelling, spacing, encoding, BOM and original line endings.
+    /// No file is written. Invalid requests leave the input document intact.
+    pub fn replace(&self, &[Edit<'_>] edits) -> result<Document, Error> {
+        if edits.len() > 4096 { return err(Error::Limit); }
+        let changes: Vec<_> = edits.iter().copied().map(Mutation::Replace).collect();
+        self.apply(&changes)
+    }
+}
+
+impl<'a> Section<'a> {
+    /// Borrow the original lines' assigned names and values.
+    pub fn entries(&self) -> &[Entry<'a>] { &self.entries }
+
+    /// Look up one value. Unknown keys yield none.
+    pub fn get(&self, &str key) -> result<option<&Entry<'a>>, Error> {
+        ok(self.index.get(&name(key)?)?.map(|index| &self.entries[index]))
+    }
+
+    /// Turn only selected keys into a reusable environment layer. Missing
+    /// keys return Unavailable. Use Layer::compose to choose an explicit
+    /// base and template expansion policy.
+    pub fn layer(&self, &[(&str, Mode)] keys) -> result<Layer<'a>, Error> {
+        if keys.len() > MAX_ENTRIES { return err(Error::Limit); }
+        let mut values = Vec::with_capacity(keys.len());
+        for &(key, mode) in keys {
+            let entry = self.get(key)?.ok_or(Error::Unavailable)?;
+            values.push((entry.name, mode.bind(entry.value)));
+        }
+        Layer::new(&values)
+    }
+}

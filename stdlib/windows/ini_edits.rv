@@ -1,0 +1,246 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Stage edits by physical line while keeping the original document borrowed.
+
+use super::{Document, Edit, Error, Ini, LIMIT, NameIndex, check_line, name, trim};
+use crate::{MergeChoice, MergeState, merge};
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+/// Each key can be targeted once. Inserting requires an absent key and
+/// creates the named section if necessary. Removal preserves empty sections.
+#[derive(Clone, Copy)]
+pub enum Mutation<'a> {
+    Insert(Edit<'a>),
+    Replace(Edit<'a>),
+    Remove { section: &'a str, key: &'a str },
+}
+
+impl<'a> Mutation<'a> {
+    // An absent incoming value denotes removal. A present empty value is
+    // still an assignment and remains distinguishable from a removed key.
+    fn parts(self) -> (&'a str, &'a str, option<&'a str>) {
+        match self {
+            Self::Insert(edit) | Self::Replace(edit) => (edit.section, edit.key, some(edit.value)),
+            Self::Remove { section, key } => (section, key, none()),
+        }
+    }
+}
+
+/// One requested key that differs on at least one side. Spelling, comments
+/// and spacing in the current document never count as value conflicts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Change<'a> {
+    pub section: &'a str,
+    pub key: &'a str,
+    pub common: option<&'a str>,
+    pub current: option<&'a str>,
+    pub incoming: option<&'a str>,
+    pub state: MergeState,
+}
+
+/// Review proposed edits to an older document against a fresh reading.
+pub struct Review<'a> {
+    current: &'a Ini<'a>,
+    changes: Vec<Change<'a>>,
+}
+
+enum Line<'a> {
+    Replace { span: Range<usize>, value: &'a str, quote: option<char> },
+    Remove,
+}
+
+#[derive(Default)]
+struct Plan<'a> {
+    lines: BTreeMap<usize, Line<'a>>,
+    after: BTreeMap<usize, Vec<Edit<'a>>>,
+    sections: Vec<(&'a str, Vec<Edit<'a>>)>,
+}
+
+impl<'a> Plan<'a> {
+    // Validate existence against the original document. Group inserts by
+    // first occurrence, applying Windows ordinal matching even to new keys.
+    fn new(&Ini<'_> ini, &[Mutation<'a>] edits) -> result<Self, Error> {
+        if edits.len() > 4096 { return err(Error::Limit); }
+        let mut plan = Self::default();
+        let mut new_sections = NameIndex::default();
+        let mut keys: Vec<_> = ini.sections.iter().map(|_| NameIndex::default()).collect();
+        let mut added = 0;
+        for &edit in edits {
+            let (section, key, value) = edit.parts();
+            let label = name(section)?;
+            let position = if let Some(index) = ini.index.get(&label)? {
+                index
+            } else if !matches!(edit, Mutation::Insert(_)) {
+                return err(Error::Unavailable);
+            } else if let Some(index) = new_sections.insert(label, keys.len())? {
+                index
+            } else {
+                if keys.len() >= 256 { return err(Error::Limit); }
+                keys.push(NameIndex::default());
+                plan.sections.push((section, Vec::new()));
+                keys.len() - 1
+            };
+            let identifier = name(key)?;
+            let existing = ini.sections.get(position);
+            let entry = match existing {
+                Some(group) => group.index.get(&identifier)?.map(|index| &group.entries[index]),
+                None => none(),
+            };
+            if keys[position].insert(identifier, 0)?.is_some() { return err(Error::Invalid); }
+            if let Some(value) = value {
+                check_line(value)?;
+                added += value.len();
+                if added > LIMIT { return err(Error::Limit); }
+            }
+            match (edit, entry) {
+                (Mutation::Replace(edit), Some(entry)) => {
+                    plan.lines.insert(entry.line, Line::Replace {
+                        span: entry.span.clone(), value: edit.value, quote: entry.quote,
+                    });
+                }
+                (Mutation::Remove { .. }, Some(entry)) => {
+                    plan.lines.insert(entry.line, Line::Remove);
+                }
+                (Mutation::Insert(edit), None) => {
+                    if let Some(group) = existing {
+                        let line = group.entries.last().map_or(group.line, |item| item.line);
+                        plan.after.entry(line).or_default().push(edit);
+                    } else {
+                        plan.sections[position - ini.sections.len()].1.push(edit);
+                    }
+                }
+                (Mutation::Insert(_), Some(_)) => return err(Error::Invalid),
+                _ => return err(Error::Unavailable),
+            }
+        }
+        ok(plan)
+    }
+
+    // Anchor insertions to a section's last key or header, independently of
+    // whether that last key is also removed. Preserve unrelated lines verbatim.
+    fn render(&self, &Document document) -> result<Document, Error> {
+        let input = document.value.as_str();
+        let ending = input.split_once('\n').map_or("\r\n", |(first, _)| {
+            if first.ends_with('\r') { "\r\n" } else { "\n" }
+        });
+        let mut output = String::with_capacity(input.len());
+        let mut offset = 0;
+        for (index, raw) in input.split_inclusive('\n').enumerate() {
+            let line = index + 1;
+            match self.lines.get(&line) {
+                Some(Line::Remove) => (),
+                Some(Line::Replace { span, value, quote }) => {
+                    output.push_str(&raw[..span.start - offset]);
+                    token(&mut output, value, *quote);
+                    output.push_str(&raw[span.end - offset..]);
+                }
+                None => output.push_str(raw),
+            }
+            if let Some(edits) = self.after.get(&line) {
+                let local = if raw.ends_with("\r\n") { "\r\n" }
+                    else if raw.ends_with('\n') { "\n" } else { ending };
+                assignments(&mut output, edits, local, raw.ends_with('\n'))?;
+            }
+            if output.len() > LIMIT { return err(Error::Limit); }
+            offset += raw.len();
+        }
+        let terminated = input.is_empty() || input.ends_with('\n');
+        for (section, edits) in &self.sections {
+            if !output.is_empty() && !output.ends_with('\n') { output.push_str(ending); }
+            output.push('[');
+            output.push_str(section);
+            output.push(']');
+            output.push_str(ending);
+            assignments(&mut output, edits, ending, terminated)?;
+        }
+        let updated = Document { value: output, encoding: document.encoding, bom: document.bom };
+        // Recheck aggregate entry and line bounds and code-page representability.
+        Ini::parse(&updated).map_err(|failure| failure.error)?;
+        let _ = updated.encode()?;
+        ok(updated)
+    }
+}
+
+// Preserve the previous pair of quotes, adding a pair only when the value
+// would otherwise lose leading or trailing characters in this INI dialect.
+fn token(&mut text output, &str value, option<char> previous) {
+    let quote = if previous.is_none() && (trim(value) != value || value.starts_with(['\x22', '\''])) {
+        some('\x22')
+    } else { previous };
+    if let Some(mark) = quote { output.push(mark); }
+    output.push_str(value);
+    if let Some(mark) = quote { output.push(mark); }
+}
+
+// Preserve an unterminated last line when appending to a nonempty document.
+fn assignments(&mut text output, &[Edit<'_>] edits, &str ending, bool terminated) -> result<(), Error> {
+    for (index, edit) in edits.iter().enumerate() {
+        if !output.is_empty() && !output.ends_with('\n') { output.push_str(ending); }
+        output.push_str(edit.key);
+        output.push('=');
+        token(output, edit.value, none());
+        if terminated || index + 1 < edits.len() { output.push_str(ending); }
+        if output.len() > LIMIT { return err(Error::Limit); }
+    }
+    ok(())
+}
+
+impl<'a> Ini<'a> {
+    /// Insert, replace or remove selected keys in memory. Repeated targets
+    /// and failed preconditions reject the entire set. New sections follow
+    /// the existing ones in first-insertion order. No file is opened or saved.
+    pub fn apply(&self, &[Mutation<'_>] edits) -> result<Document, Error> {
+        Plan::new(self, edits)?.render(self.document)
+    }
+
+    /// Borrow a key's literal value. An absent section or key yields none.
+    pub fn value(&self, &str section, &str key) -> result<option<&'a str>, Error> {
+        let identifier = name(key)?;
+        let Some(group) = self.section(section)? else { return ok(none()); };
+        ok(group.index.get(&identifier)?.map(|index| group.entries[index].value))
+    }
+
+    /// Compare edits proposed against common with this newer reading.
+    /// Only requested keys are considered. Compare decoded values exactly,
+    /// using Windows ordinal comparison for section and key names.
+    pub fn review<'b>(&'b self, &'b Ini<'b> common, &[Mutation<'b>] edits)
+        -> result<Review<'b>, Error> {
+        let _ = Plan::new(common, edits)?;
+        let mut changes = Vec::new();
+        for &edit in edits {
+            let (section, key, incoming) = edit.parts();
+            let before = common.value(section, key)?;
+            let current = self.value(section, key)?;
+            let Some(state) = MergeState::compare(&before, &current, &incoming) else { continue; };
+            changes.push(Change { section, key, common: before, current, incoming, state });
+        }
+        ok(Review { current: self, changes })
+    }
+}
+
+impl<'a> Review<'a> {
+    /// Borrow the changed rows in request order. Unrelated keys stay private.
+    pub fn changes(&self) -> &[Change<'a>] { &self.changes }
+
+    /// Resolve conflicts by zero-based row position. Apply independent edits
+    /// to the newer document and retain its encoding, BOM and line endings.
+    pub fn resolve(&self, &[(usize, MergeChoice)] choices) -> result<Document, Error> {
+        let rows = self.changes.iter().enumerate().map(|(i, item)| (i, item.state));
+        let decisions = merge::plan(rows, choices)?;
+        let mut edits = Vec::new();
+        for (change, choice) in self.changes.iter().zip(decisions) {
+            let selected = choice.select(change.common, change.current, change.incoming);
+            if selected == change.current { continue; }
+            let (section, key) = (change.section, change.key);
+            edits.push(match selected {
+                None => Mutation::Remove { section, key },
+                Some(value) => {
+                    let edit = Edit { section, key, value };
+                    if change.current.is_some() { Mutation::Replace(edit) } else { Mutation::Insert(edit) }
+                }
+            });
+        }
+        self.current.apply(&edits)
+    }
+}

@@ -10,10 +10,18 @@ import tempfile
 import contract_coverage as coverage
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIX = "stdlib/windows/directory/"
-SYNC = ("rules", "policy_rules")
-NATIVE = ("checks", "example", "lib", "policy", "winldap")
-SOURCES = frozenset(PREFIX + name + ".rv" for name in (*SYNC, *NATIVE))
+WINDOWS = "stdlib/windows/"
+PREFIX = WINDOWS + "directory/"
+CALENDAR = "core/time/civil_calendar.rv"
+SYNC = ("rules", "policy_rules", "card_rules")
+NATIVE = ("checks", "checks_contacts", "checks_exchange", "example", "lib", "policy", "winldap",
+          "base", "card", "card_details", "card_file", "card_import", "card_review", "columns", "contact_batch",
+          "details", "draft", "labels", "list_changes", "location", "names", "organization", "proposals", "review",
+          "selection", "sheet")
+SHARED = ("distinguished", "effective", "filetime", "language_priority", "merge", "tables", "text_index")
+MODULES = {name: PREFIX + name + ".rv" for name in (*SYNC, *NATIVE)}
+MODULES.update({name: WINDOWS + name + ".rv" for name in SHARED})
+SOURCES = frozenset(MODULES.values())
 
 
 # Offline checks exercise the full policy and contact logic through a
@@ -25,9 +33,12 @@ NATIVE_SESSION = {PREFIX + "winldap.rv/" + name for name in (
     "Session.end_of_values",
     "Session.configure", "Session.connect", "Session.continuation", "Session.drop",
     "Session.entry", "Session.modify", "Session.paging", "Session.query", "strings",
-)} | {PREFIX + "policy.rv/" + name for name in ("List.drop", "ids", "record")}
+)} | {PREFIX + "policy.rv/" + name for name in ("List.drop", "ids", "record")} | {
+    WINDOWS + "effective.rv/read",
+}
 WIN64 = {PREFIX + name for name in (
     "example.rv/main", "lib.rv/Directory.open", "winldap.rv/modify_error", "winldap.rv/wide",
+    "winldap.rv/multivalued",
 )}
 
 
@@ -59,6 +70,8 @@ def summary(plan):
 
 
 def inputs(root):
+    # The calendar is still owned and measured by the ordinary SDK.
+    yield root / CALENDAR
     for name in ("mk/winldap.mk", "mk/check/contracts.mk", "tools/contract_winldap.py", "tools/contract_coverage.py"):
         yield root / name
 
@@ -85,9 +98,9 @@ def instrument(work, markers):
             '.expect("WinLDAP coverage marker"); }); }' + "\n"
         )
 
-    for name in ("rules", *NATIVE):
+    for name in ("rules", *NATIVE, *SHARED):
         stems = SYNC if name == "rules" else (name,)
-        paths = [ROOT / PREFIX / (stem + ".rv") for stem in stems]
+        paths = [ROOT / MODULES[stem] for stem in stems]
         symbols = {}
         for path in paths:
             for symbol in coverage.definitions(path):
@@ -97,7 +110,7 @@ def instrument(work, markers):
         target = work / (name + ".rs")
         if name == "rules":
             subprocess.run([ROOT / "build/rustv0", "emit-sync", "--export-runtime",
-                            *paths, "-o", target], cwd=ROOT, check=True)
+                            *paths, ROOT / CALENDAR, "-o", target], cwd=ROOT, check=True)
             code = coverage.instrument(target.read_text(encoding="utf-8"), symbols, probe)
         else:
             raw = subprocess.check_output([ROOT / "build/rustv-native", *paths], cwd=ROOT, encoding="utf-8")
@@ -162,4 +175,4 @@ if __name__ == "__main__":
     plan = catalog()
     for target, hits in proof["targets"].items():
         print(f"WinLDAP {target}: {len(hits)}/{len(plan['bodies'])} functions reached")
-        print("Unmeasured", *(key[len(PREFIX):] for key in plan["bodies"] if key not in hits))
+        print("Unmeasured", *(key.removeprefix(WINDOWS) for key in plan["bodies"] if key not in hits))

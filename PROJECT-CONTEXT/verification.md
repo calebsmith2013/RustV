@@ -3996,6 +3996,30 @@ separate probes. Include future helper files in both the client builder
 and `tools/contract_services.py`. The source stamp covers the independent
 provider fixture, shared OpenSSL sources and package inputs.
 
+#### Native Windows application checks
+
+From a source checkout with the GNU Win64 target, MinGW-w64 including
+`windres` and Wine, run the independent application and directory checks.
+The [Windows notes](windows.md) explain their different coverage boundaries.
+
+```sh
+make check-windows-abi
+make check-windows check-windows-examples check-winldap
+make check-windows-coverage check-winldap-coverage
+python3 tools/contracts.py --list --strict --windows-report build/windows-coverage.json \
+  --winldap-report build/winldap-coverage.json --report build/windows-catalog.json
+```
+
+`make check-winldap-host` runs just the scripted directory cases on the host.
+On Windows run `windows-tests.exe --include-ignored` and
+`winldap-tests.exe --ignored --exact winldap::tests::native_session_options`.
+These extra tests check APIs unavailable under Wine. They do not establish
+live domain behavior. Each proof is valid only for the inputs used to
+collect it. Run `python3 tests/contract_runner.py` after changes to the
+catalog or report validation.
+
+#### Standalone HTTP inventories
+
 The standalone HTTP kit has two inventories. In `tools/contract_winhttp.py`
 `SOURCES` covers the shared builder, client, Win64 transport, example and
 checks. `ANDROID_SOURCES` adds the Android client, JNI and JVM fixture.
@@ -4276,6 +4300,10 @@ Run `python3 tools/contracts.py compiler.trait_binding compiler.shapes compiler.
 
 Use `compiler.editor_names` for duplicate keys and token positions, nested binding visibility and default methods inherited from other files. Run `python3 tests/compiler/lsp.py build/rustv2 --catalog` to exercise edits and package qualification.
 Run `python3 tools/contracts.py compiler.editor_names compiler.editor_traits --stage 2 --cases 64 --report build/contracts/editorindex41.json` and check both `unobserved` and `example_outcomes` per function.
+
+Run `python3 tools/contracts.py compiler.call_values --stage 2 --cases 64`
+to check callback arities, optional sorting limits, error order and
+trailing commas. Compare emitted code from all three compiler stages.
 
 Check target keys, trait and host visibility, synchronous bodies and default wrappers in `compiler.function_headers` and `tests/stages/{trait_defaults,default_arguments,host_functions}.py`.
 Run `python3 tools/contracts.py compiler.function_headers --stage 2 --cases 64 --report build/contracts/functionforms42.json` and check both `unobserved` and `example_outcomes` per function.

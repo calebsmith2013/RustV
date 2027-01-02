@@ -15,7 +15,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const USAGE: &str = "usage: rustv1 web [--playground] [--console [-O] | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console [-O]] PROJECT -o APP.wasm";
+const USAGE: &str = "usage: rustv1 web [--playground] [--console [-O | -O3] [--simd] | --controls TEXT] [--replay FILE.json] PROJECT -o APP.html [-- ARG...] | rustv1 web [--console [-O | -O3] [--simd]] PROJECT -o APP.wasm";
 pub(super) const MODULES: &[&str] = &[
     "algorithms", "arduino", "atlas", "autodiff", "avi", "bigdecimal", "binary", "buffer", "bytes",
     "calendar", "case", "cbor", "collections", "color", "compression", "crc", "cron", "crypto",
@@ -205,7 +205,7 @@ fn compile(
     work: &Work,
     out: &Path,
     options: &mut WebInputs,
-    #[cfg(rv_scanner)] optimized: bool,
+    #[cfg(rv_scanner)] codegen: scanner::rv_WebCodegen,
 ) -> Result<(Vec<u8>, PathBuf)> {
     let mut libraries = Libraries {
         ownership,
@@ -328,7 +328,7 @@ fn compile(
     };
     libraries.assets.stage(&work.0, &mut command)?;
     #[cfg(rv_scanner)]
-    command.args(scanner::rv_web_backend(standalone, options.console, optimized)?.as_slice());
+    command.args(scanner::rv_web_backend(standalone, options.console, codegen)?.as_slice());
     #[cfg(not(rv_scanner))]
     {
         if standalone {
@@ -397,13 +397,13 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     let controls = option(&mut args, "--controls")?;
     let replay = option(&mut args, "--replay")?.map(PathBuf::from);
     #[cfg(rv_scanner)]
-    let (console, playground, optimized) = {
+    let (console, playground, codegen) = {
         let words = args.iter().map(|arg| arg.to_str().unwrap_or("").to_owned()).collect();
-        let (console, playground, optimized, files) = scanner::rv_web_sources(
+        let (console, playground, codegen, files) = scanner::rv_web_sources(
             scanner::RvList::new(words), raw, controls.is_some(), replay.is_some(), !program_args.is_empty(),
         )?;
         args = files.as_slice().iter().map(|&i| args[i as usize].clone()).collect();
-        (console, playground, optimized)
+        (console, playground, codegen)
     };
     #[cfg(not(rv_scanner))]
     let (console, playground) = {
@@ -475,7 +475,7 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     let staging = Work::new(parent)?;
     let (wasm, target) = compile(
         &sources, ownership, project.as_ref(), kit, &sdk.with_file_name("backend"), &staging, &out, &mut extras,
-        #[cfg(rv_scanner)] optimized,
+        #[cfg(rv_scanner)] codegen,
     )?;
     let file = staging.0.join("output");
     let mut result = fs::File::create(&file).map_err(|e| e.to_string())?;

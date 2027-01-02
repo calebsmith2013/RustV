@@ -1,0 +1,37 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Storage capacity for a caller-selected application directory.
+
+use super::{Error, last_error, paths};
+use std::path::Path;
+
+/// Per-user quotas can make the capacity visible to the caller smaller
+/// than the free space on the whole volume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Space {
+    pub available_bytes: u64,
+    pub capacity_bytes: u64,
+    pub volume_free_bytes: u64,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // The first two outputs apply to the caller. The third covers the volume.
+    fn GetDiskFreeSpaceExW(*const u16 directory, *mut u64 available,
+        *mut u64 capacity, *mut u64 free) -> i32;
+}
+
+/// Query one existing, trusted absolute directory. A redirected folder or
+/// network share can block. Use available_bytes for allocation decisions.
+pub fn space(&Path directory) -> result<Space, Error> {
+    let name = paths::path_name(directory, true)?;
+    let mut available = 0;
+    let mut capacity = 0;
+    let mut free = 0;
+    // SAFETY: name is terminated. The three ULARGE_INTEGER outputs have
+    // distinct, aligned, eight-byte storage and live through the call.
+    if unsafe { GetDiskFreeSpaceExW(name.as_ptr(), &mut available, &mut capacity, &mut free) } == 0 {
+        return err(last_error());
+    }
+    ok(Space { available_bytes: available, capacity_bytes: capacity, volume_free_bytes: free })
+}

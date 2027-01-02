@@ -1,0 +1,279 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Compose selected environment layers and explain the definitions used by
+//! a setting. Inspection never expands values or reads the process or registry.
+
+use super::{Error, NameIndex};
+use super::environment::{Block, Composition, Layer, MAX_BLOCK_UNITS, MAX_ENTRIES, Missing,
+    Persistent, Template, UserPath, key};
+use super::text_index::ValueMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::ops::Range;
+
+#[path = "overlay_graph.rs"]
+mod graph;
+pub use graph::Diagnosis;
+
+const MAX_LAYERS: usize = 16;
+const MAX_NODES: usize = 4096;
+const MAX_EDGES: usize = 16384;
+
+/// Lower indices apply first. A layer can be constructed from an application
+/// INI section, captured folders, persistent readings or explicit bindings.
+#[derive(Default)]
+pub struct Plan<'a> {
+    layers: Vec<(Layer<'a>, Composition)>,
+}
+
+/// Indices identify zero-based layers in the original plan. Base includes
+/// present empty values. Missing is reported even for optional lookups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source { Base, Missing, Literal(usize), Template(usize) }
+
+/// One distinct binding. The same name can have several nodes when a
+/// template or PATH append uses a definition from an earlier layer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Node<'a> {
+    pub name: &'a str,
+    pub source: Source,
+}
+
+/// From and to index Trace::nodes. An explicit occurrence includes the
+/// original UTF-8 range, even for repeated references. An implicit PATH
+/// append has no range and permits a missing previous value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Dependency {
+    pub from: usize,
+    pub to: usize,
+    pub range: option<Range<usize>>,
+    pub required: bool,
+}
+
+/// Only the definitions reachable from the requested names. No values,
+/// templates or environment blocks are retained by the report.
+pub struct Trace<'a> {
+    roots: Vec<usize>,
+    nodes: Vec<Node<'a>>,
+    edges: Vec<Dependency>,
+}
+
+/// Absolute UTF-8 range in the source document. Implicit PATH appends
+/// have an assignment line but no reference token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Location {
+    pub mapping: usize,
+    pub line: usize,
+    pub range: option<Range<usize>>,
+}
+
+/// Trace roots index mappings. Edge positions index locations in the same
+/// order. Missing declarations are separate from unresolved references.
+pub struct BindingReview<'a> {
+    pub missing: Vec<usize>,
+    pub mappings: Vec<usize>,
+    pub trace: Trace<'a>,
+    pub diagnosis: Diagnosis,
+    pub locations: Vec<Location>,
+}
+
+impl<'a> BindingReview<'a> {
+    // A complete single-layer trace interns its roots in declaration order
+    // before external definitions. Only roots can have outgoing edges.
+    pub(super) fn mapped(Trace<'a> trace, Vec<usize> missing, &[(usize, ValueMap<'_>)] entries)
+        -> result<Self, Error> {
+        if !trace.roots().iter().copied().eq(0..entries.len()) { return err(Error::Malformed); }
+        let mut locations = Vec::with_capacity(trace.dependencies().len());
+        for edge in trace.dependencies() {
+            let (mapping, source) = entries.get(edge.from).ok_or(Error::Malformed)?;
+            let line = source.line_at(edge.range.as_ref().map_or(0, |range| range.start))?;
+            let range = edge.range.clone().map(|span| source.span(span)).transpose()?;
+            locations.push(Location { mapping: *mapping, line, range });
+        }
+        let diagnosis = trace.diagnose(Missing::Reject);
+        let mappings = entries.iter().map(|(index, _)| *index).collect();
+        ok(Self { missing, mappings, trace, diagnosis, locations })
+    }
+}
+
+impl<'a> Trace<'a> {
+    /// Node indices in request order. A repeated request shares a node.
+    pub fn roots(&self) -> &[usize] { &self.roots }
+
+    /// Definitions in first encounter order, including external inputs.
+    pub fn nodes(&self) -> &[Node<'a>] { &self.nodes }
+
+    /// Every reachable dependency, grouped by its referring node.
+    pub fn dependencies(&self) -> &[Dependency] { &self.edges }
+
+    /// Distinct names that would consult the original block. Spelling
+    /// follows the first use, even if Windows matched a different casing.
+    pub fn base_names(&self) -> Vec<&'a str> {
+        self.nodes.iter().filter(|node| matches!(node.source, Source::Base | Source::Missing))
+            .map(|node| node.name).collect()
+    }
+
+    /// Unresolved occurrences whose layer rejects missing references.
+    /// A missing requested root is separate from a failed substitution.
+    pub fn unresolved(&self) -> Vec<&Dependency> {
+        self.edges.iter().filter(|edge| edge.required && self.nodes[edge.to].source == Source::Missing)
+            .collect()
+    }
+}
+
+impl<'a> Plan<'a> {
+    /// Start with the caller's base only.
+    pub fn new() -> Self { Self::default() }
+
+    /// Start with the captured machine and user layers at indices 0 and 1.
+    /// Only the user layer applies the requested PATH append policy.
+    pub fn persistent(&'a Persistent readings, Composition options) -> result<Self, Error> {
+        let mut plan = Self::new();
+        plan.push(Layer::from_snapshot(readings.machine())?,
+            Composition { user_path: UserPath::Replace, ..options })?;
+        plan.push(Layer::from_snapshot(readings.user())?, options)?;
+        ok(plan)
+    }
+
+    /// Add a layer and return its index. Limit a single plan to 16 layers.
+    pub fn push(&mut self, Layer<'a> layer, Composition options) -> result<usize, Error> {
+        let index = self.layers.len();
+        if index == MAX_LAYERS { return err(Error::Limit); }
+        self.layers.push((layer, options));
+        ok(index)
+    }
+
+    /// Inspect individual policies or request a single layer's cycle report.
+    pub fn layers(&self) -> &[(Layer<'a>, Composition)] { &self.layers }
+
+    /// Evaluate all layers on private blocks. No partial result is published.
+    pub fn compose(&self, &Block base) -> result<Block, Error> {
+        let mut layers = self.layers.iter();
+        let Some((first, options)) = layers.next() else { return ok(base.clone()); };
+        let mut block = first.compose(base, *options)?;
+        for (layer, options) in layers { block = layer.compose(&block, *options)?; }
+        ok(block)
+    }
+
+    /// Inspect every definition in layer and declaration order, including
+    /// earlier definitions hidden by later assignments. Composition still
+    /// evaluates them and can fail even if the final view has no dependencies.
+    pub fn trace_all(&self, &Block base) -> result<Trace<'a>, Error> {
+        self.definitions(base, 0..self.layers.len())
+    }
+
+    /// Make the definitions of one layer the roots. Follow their inputs
+    /// into earlier layers, ignoring later layers and unrelated definitions.
+    pub fn trace_layer(&self, &Block base, usize level) -> result<Trace<'a>, Error> {
+        if level >= self.layers.len() { return err(Error::Invalid); }
+        self.definitions(base, level..level + 1)
+    }
+
+    // Intern all requested roots before following the first dependency.
+    // Only the original names and reference strings outlive the plan.
+    fn definitions(&self, &Block base, Range<usize> levels) -> result<Trace<'a>, Error> {
+        let mut builder = Builder::default();
+        let mut roots = Vec::new();
+        for level in levels {
+            for slot in 0..self.layers[level].0.count() {
+                roots.push(builder.intern(self, level, slot)?);
+            }
+        }
+        builder.finish(self, base, roots)
+    }
+
+    /// Trace each occurrence of a final template, including duplicates.
+    /// Roots correspond one-for-one with Template::references.
+    pub fn trace_template<'b>(&'b self, &Block base, &Template<'b> template)
+        -> result<Trace<'b>, Error> {
+        if template.references().len() > MAX_ENTRIES { return err(Error::Limit); }
+        let names: Vec<_> = template.references().iter().map(|reference| reference.name).collect();
+        self.trace(base, &names)
+    }
+
+    /// Inspect up to 1024 names before composing, including cyclic plans.
+    /// Limit the report to 4096 nodes and 16384 reference occurrences.
+    pub fn trace<'b>(&'b self, &Block base, &[&'b str] names) -> result<Trace<'b>, Error> {
+        if names.len() > MAX_ENTRIES { return err(Error::Limit); }
+        let mut builder = Builder::default();
+        let mut units = 0;
+        let mut roots = Vec::with_capacity(names.len());
+        for &name in names {
+            let identifier = key(name)?;
+            units += identifier.len();
+            if units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+            roots.push(builder.prior(self, base, self.layers.len(), name, identifier)?);
+        }
+        builder.finish(self, base, roots)
+    }
+}
+
+// Resolve each definition once. The queue is iterative so cycles or long
+// chains cannot exhaust the native stack. External names use Windows casing.
+#[derive(Default)]
+struct Builder<'a> {
+    definitions: BTreeMap<(usize, usize), usize>,
+    external: NameIndex,
+    external_units: usize,
+    pending: VecDeque<(usize, usize, usize)>,
+    nodes: Vec<Node<'a>>,
+    edges: Vec<Dependency>,
+}
+
+impl<'a> Builder<'a> {
+    // Intern a definition by its layer and position, independent of spelling.
+    fn intern(&mut self, &Plan<'a> plan, usize level, usize slot) -> result<usize, Error> {
+        if let Some(&index) = self.definitions.get(&(level, slot)) { return ok(index); }
+        let index = self.nodes.len();
+        if index == MAX_NODES { return err(Error::Limit); }
+        let (layer, options) = &plan.layers[level];
+        let (name, references, _) = layer.inputs(slot, *options);
+        let source = if references.is_some() { Source::Template(level) } else { Source::Literal(level) };
+        self.nodes.push(Node { name, source });
+        self.pending.push_back((index, level, slot));
+        let _ = self.definitions.insert((level, slot), index);
+        ok(index)
+    }
+
+    // Find the nearest earlier binding, falling through to the supplied base.
+    fn prior(&mut self, &Plan<'a> plan, &Block base, usize end, &'a str name, Vec<u16> identifier)
+        -> result<usize, Error> {
+        for level in (0..end).rev() {
+            if let Some(slot) = plan.layers[level].0.position(&identifier)? {
+                return self.intern(plan, level, slot);
+            }
+        }
+        if let Some(index) = self.external.get(&identifier)? { return ok(index); }
+        let index = self.nodes.len();
+        self.external_units += identifier.len();
+        if index == MAX_NODES || self.external_units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+        let source = if base.contains_key(&identifier)? { Source::Base } else { Source::Missing };
+        let _ = self.external.insert(identifier, index)?;
+        self.nodes.push(Node { name, source });
+        ok(index)
+    }
+
+    // Record repeated occurrences separately. An explicit self-reference
+    // reads the previous layer, just like the real composition algorithm.
+    fn finish(mut self, &Plan<'a> plan, &Block base, Vec<usize> roots) -> result<Trace<'a>, Error> {
+        while let Some((from, level, slot)) = self.pending.pop_front() {
+            let (layer, options) = &plan.layers[level];
+            let (name, references, append) = layer.inputs(slot, *options);
+            for reference in references.unwrap_or_default() {
+                if self.edges.len() == MAX_EDGES { return err(Error::Limit); }
+                let identifier = key(reference.name)?;
+                let to = match layer.target(slot, &identifier, options.expansion)? {
+                    Some(target) => self.intern(plan, level, target)?,
+                    None => self.prior(plan, base, level, reference.name, identifier)?,
+                };
+                self.edges.push(Dependency { from, to, range: some(reference.range.clone()),
+                    required: options.missing == Missing::Reject });
+            }
+            if append {
+                if self.edges.len() == MAX_EDGES { return err(Error::Limit); }
+                let to = self.prior(plan, base, level, name, key(name)?)?;
+                self.edges.push(Dependency { from, to, range: none(), required: false });
+            }
+        }
+        ok(Trace { roots, nodes: self.nodes, edges: self.edges })
+    }
+}

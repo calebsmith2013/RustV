@@ -1,0 +1,231 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Compare application configurations from explicitly selected table rows.
+//! A cell can supply a value, never the target variable name or its policy.
+
+use super::{Error, NameIndex, overlays, policy, tables};
+use super::configuration::{Context, Preview};
+use super::environment::{Binding, Block, Composition, Layer, MAX_BLOCK_UNITS, VariableChange, key};
+use super::tables::{Cell, Mode, Separator, Table, Writer};
+use std::borrow::Cow;
+
+/// An unquoted empty cell can preserve the base, hide the base, or fail
+/// the selection. A quoted empty string always assigns an empty value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Absent { Inherit, Remove, Reject }
+
+pub use super::environment::Interpretation;
+
+/// One externally named column, mapped to an application-selected name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Column<'a> {
+    pub label: &'a str,
+    pub variable: &'a str,
+    pub interpretation: Interpretation,
+    pub absent: Absent,
+}
+
+/// One to 64 unique headers and Windows variable names.
+#[derive(Clone)]
+pub struct Schema<'a> {
+    columns: Vec<Column<'a>>,
+}
+
+/// An exact column mapping. No data cells have been evaluated yet.
+pub struct Selection<'a> {
+    table: &'a Table,
+    columns: Vec<(Column<'a>, usize)>,
+}
+
+/// Assigned, removed and required-but-absent positions refer to the
+/// schema, independent of the source table's physical column order.
+pub struct Row<'a> {
+    index: usize,
+    cells: Vec<&'a Cell>,
+    assigned: Vec<usize>,
+    removed: Vec<(usize, &'a str)>,
+    missing: Vec<usize>,
+    values: Vec<(&'a str, Binding<'a>)>,
+}
+
+/// Policy decisions for one complete proposed environment.
+pub struct Assessment<'a> {
+    pub row: usize,
+    pub variables: Block,
+    pub changes: Vec<VariableChange>,
+    pub report: policy::Report<'a>,
+}
+
+impl<'a> Schema<'a> {
+    /// Check destinations before looking at any table data. Header matching
+    /// is exact. Variable names follow Windows ordinal case comparison.
+    pub fn new(&[Column<'a>] columns) -> result<Self, Error> {
+        if columns.len() > 64 { return err(Error::Limit); }
+        let labels: Vec<_> = columns.iter().map(|column| column.label).collect();
+        tables::headings(&labels)?;
+        let mut names = NameIndex::default();
+        let mut units = 1;
+        for (index, column) in columns.iter().enumerate() {
+            let identifier = key(column.variable)?;
+            units += identifier.len() + 1;
+            if units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+            if names.insert(identifier, index)?.is_some() { return err(Error::Invalid); }
+        }
+        ok(Self { columns: columns.to_vec() })
+    }
+
+    /// Return all declarations in application order.
+    pub fn columns(&self) -> &[Column<'a>] { &self.columns }
+
+    /// Resolve the headings once. Additional file columns stay unselected.
+    pub fn select<'b>(&'b self, &'b Table table) -> result<Selection<'b>, Error> {
+        let labels: Vec<_> = self.columns.iter().map(|column| column.label).collect();
+        let positions = table.columns(&labels)?;
+        let columns = self.columns.iter().copied().zip(positions).collect();
+        ok(Selection { table, columns })
+    }
+
+    /// Review changes to selected literal assignments for an existing row.
+    /// Supply the two assignment blocks before inheritance and expansion.
+    /// A computed value cannot overwrite a template or recreate its formula.
+    pub fn export_edits<'b>(&'b self, &'b tables::View<'_> view, usize row,
+        &'b Block before, &'b Block after, &[usize] positions) -> result<tables::Review<'b>, Error> {
+        if positions.is_empty() || positions.len() > self.columns.len() { return err(Error::Invalid); }
+        let mut edits = Vec::with_capacity(positions.len());
+        for &position in positions {
+            let column = self.columns.get(position).ok_or(Error::Invalid)?;
+            if column.interpretation != Interpretation::Literal { return err(Error::Invalid); }
+            let common = before.get(column.variable)?;
+            let incoming = after.get(column.variable)?;
+            if incoming.is_none() && column.absent == Absent::Reject { return err(Error::Unavailable); }
+            edits.push(tables::Edit { row, column: column.label, common, incoming });
+        }
+        view.review(&edits)
+    }
+
+    /// Export only the explicitly mapped literal values of supplied blocks.
+    /// Refuse template columns, since expanded values lose their formulas.
+    pub fn render(&self, &[&Block] blocks, Separator separator, Mode mode) -> result<text, Error> {
+        if self.columns.iter().any(|column| column.interpretation == Interpretation::Template) {
+            return err(Error::Invalid);
+        }
+        let labels: Vec<_> = self.columns.iter().map(|column| column.label).collect();
+        let mut writer = Writer::new(&labels, separator, mode)?;
+        for block in blocks {
+            let mut cells = Vec::with_capacity(self.columns.len());
+            for column in &self.columns {
+                let value = block.get(column.variable)?;
+                if value.is_none() && column.absent == Absent::Reject { return err(Error::Unavailable); }
+                cells.push(value);
+            }
+            writer.push(&cells)?;
+        }
+        ok(writer.finish())
+    }
+}
+
+impl<'a> Selection<'a> {
+    /// Resolve a schema position to its original zero-based file column.
+    pub fn source_column(&self, usize index) -> option<usize> {
+        self.columns.get(index).map(|(_, position)| *position)
+    }
+
+    /// Missing required cells remain visible for diagnosis without
+    /// publishing a partially composed environment.
+    pub fn row(&self, usize index) -> result<Row<'a>, Error> {
+        let mut row = Row { index, cells: Vec::with_capacity(self.columns.len()), assigned: Vec::new(), removed: Vec::new(),
+            missing: Vec::new(), values: Vec::new() };
+        for (slot, &(column, source)) in self.columns.iter().enumerate() {
+            let cell = self.table.cell(index, source)?;
+            row.cells.push(cell);
+            match cell.value() {
+                Some(value) => {
+                    row.assigned.push(slot);
+                    row.values.push((column.variable, column.interpretation.bind(value)));
+                }
+                None => match column.absent {
+                    Absent::Inherit => (),
+                    Absent::Remove => row.removed.push((slot, column.variable)),
+                    Absent::Reject => row.missing.push(slot),
+                },
+            }
+        }
+        ok(row)
+    }
+}
+
+impl<'a> Row<'a> {
+    /// The zero-based data record, excluding the header.
+    pub fn index(&self) -> usize { self.index }
+
+    /// Original table cells in schema order, including absent assignments.
+    pub fn cells(&self) -> &[&'a Cell] { &self.cells }
+
+    /// The assigned columns correspond one-for-one to trace roots.
+    pub fn assigned(&self) -> &[usize] { &self.assigned }
+
+    /// All destinations hidden before evaluating the other columns.
+    pub fn removed(&self) -> &[(usize, &'a str)] { &self.removed }
+
+    /// Required columns missing from this record.
+    pub fn missing(&self) -> &[usize] { &self.missing }
+
+    /// Copy only explicit, literal assignments for a later edit review.
+    /// Templates, absent cells and inherited values contribute nothing.
+    /// Quoted empty strings remain present even for a required variable.
+    pub fn literals(&self) -> result<Block, Error> {
+        let mut block = Block::new();
+        for &(name, binding) in &self.values {
+            if let Binding::Literal(value) = binding { block.set(name, value)?; }
+        }
+        ok(block)
+    }
+
+    // Removed values must also be hidden from templates and PATH appends.
+    fn base<'b>(&self, &'b Block base) -> result<Cow<'b, Block>, Error> {
+        if self.removed.is_empty() { return ok(Cow::Borrowed(base)); }
+        let mut next = base.clone();
+        for &(_, name) in &self.removed { next.remove(name)?; }
+        ok(Cow::Owned(next))
+    }
+
+    /// Follow present definitions even when another required cell is
+    /// missing. The result exposes only names, sources and positions.
+    pub fn trace(&self, &Block base, Composition options) -> result<overlays::Trace<'a>, Error> {
+        let mut plan = overlays::Plan::new();
+        plan.push(Layer::new(&self.values)?, options)?;
+        plan.trace_all(self.base(base)?.as_ref())
+    }
+
+    /// Map every dependency to the original physical table line and span,
+    /// including references on continuation lines within a quoted cell.
+    pub fn diagnose(&self, &Block base, Composition options) -> result<overlays::BindingReview<'a>, Error> {
+        let trace = self.trace(base, options)?;
+        let mut entries = Vec::with_capacity(self.assigned.len());
+        for &index in &self.assigned {
+            let source = self.cells[index].value_map().ok_or(Error::Malformed)?;
+            entries.push((index, source));
+        }
+        overlays::BindingReview::mapped(trace, self.missing.clone(), &entries)
+    }
+
+    /// Apply removals and assignments to the supplied base as a single unit.
+    pub fn compose(&self, &Block base, Composition options) -> result<Block, Error> {
+        if !self.missing.is_empty() { return err(Error::Unavailable); }
+        Layer::new(&self.values)?.compose(self.base(base)?.as_ref(), options)
+    }
+
+    /// Reuse the exact registry readings from an existing configuration.
+    pub fn preview<'b>(&self, &'b Context context, Composition options) -> result<Preview<'b>, Error> {
+        context.preview(self.compose(context.variables(), options)?)
+    }
+
+    /// Compare rows against one captured rule set without registry writes.
+    pub fn assess<'b>(&self, &'b policy::Review rules, &Block base, Composition options)
+        -> result<Assessment<'b>, Error> {
+        let variables = self.compose(base, options)?;
+        let changes = variables.changes_since(base)?;
+        let report = rules.evaluate(&variables);
+        ok(Assessment { row: self.index, variables, changes, report })
+    }
+}

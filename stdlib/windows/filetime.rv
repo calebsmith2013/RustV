@@ -1,0 +1,37 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Checked conversions for Windows timestamps. The directory and local
+//! Windows libraries both use the same 100-nanosecond UTC time scale.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const UNIX_OFFSET: u64 = 116_444_736_000_000_000;
+const PER_SECOND: u64 = 10_000_000;
+
+/// Convert an elapsed count of 100-nanosecond ticks, including CPU time.
+/// Splitting whole seconds first avoids multiplying a full-width tick count.
+pub fn duration(u64 ticks) -> Duration {
+    Duration::new(ticks / PER_SECOND, (ticks % PER_SECOND) as u32 * 100)
+}
+
+/// Count complete ticks since 1601-01-01 UTC, rounding down even before 1970.
+/// Return none outside the nonnegative signed FILETIME conversion range.
+pub fn from_system_time(SystemTime instant) -> option<u64> {
+    let ticks = match instant.duration_since(UNIX_EPOCH) {
+        Ok(delta) => UNIX_OFFSET.checked_add(u64::try_from(delta.as_nanos() / 100).ok()?)?,
+        Err(before) => {
+            let delta = before.duration().as_nanos().div_ceil(100);
+            UNIX_OFFSET.checked_sub(u64::try_from(delta).ok()?)?
+        }
+    };
+    (ticks <= i64::MAX as u64).then_some(ticks)
+}
+
+/// Decode a UTC tick count without losing subsecond precision. Handle any
+/// application-specific sentinel values before passing a timestamp here.
+pub fn to_system_time(u64 ticks) -> option<SystemTime> {
+    if ticks > i64::MAX as u64 { return none(); }
+    let delta = duration(ticks.abs_diff(UNIX_OFFSET));
+    if ticks < UNIX_OFFSET { UNIX_EPOCH.checked_sub(delta) }
+    else { UNIX_EPOCH.checked_add(delta) }
+}

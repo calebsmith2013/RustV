@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! WinLDAP boundary. Each allocation is released by its originating API.
 //! No system handles, raw LDAP expressions or credentials enter the public API.
-use super::{Entry, Error, Guid, PAGE_SIZE, Page, Replacement, Transport, Values};
+use super::{Entry, Error, Guid, PAGE_SIZE, Page, Replacement, Transport, Values, list_limits};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::slice;
@@ -91,6 +91,11 @@ unsafe extern "system" {
 
 const TIMEOUT: Timeout = Timeout { seconds: 15, micros: 0 };
 const DOMAIN_ONLY: &str = "1.2.840.113556.1.4.1339";
+
+// Check range options only for projections that request a multivalued field.
+fn multivalued(&str name) -> bool {
+    list_limits(name).is_some()
+}
 
 pub(super) struct Session(Raw);
 struct Message(Raw);
@@ -280,7 +285,7 @@ impl Session {
             let base = label.split(';').next().unwrap_or_default();
             if let Some(&key) = fields.iter().find(|f| f.eq_ignore_ascii_case(base)) {
                 if base != label {
-                    return err(if key == "memberOf" { Error::Range } else { Error::Read });
+                    return err(if multivalued(key) { Error::Range } else { Error::Read });
                 }
                 if keys.iter().any(|(field, _)| *field == key) { return err(Error::Incomplete); }
                 chars.push(0);
@@ -288,6 +293,7 @@ impl Session {
             }
             drop(name);
             name = Attribute(unsafe { ldap_next_attributeW(self.0, item, cursor.0) });
+            if name.0.is_null() { self.end_of_values()?; return ok(keys); }
         }
         err(Error::Limit)
     }
@@ -305,16 +311,26 @@ impl Session {
             }
             // SAFETY: the non-null array stays owned until after copying.
             let count = unsafe { ldap_count_values_len(array.0) } as usize;
-            if field == "memberOf" {
-                if count > 1500 { return err(Error::Range); }
-            } else if count > 128 { return err(Error::Limit); }
+            let byte_limit = match list_limits(field) {
+                Some((maximum, units)) => {
+                    if count > maximum { return err(Error::Range); }
+                    // One UTF-16 code unit needs at most three UTF-8 bytes.
+                    units * 3
+                }
+                None => {
+                    // Root DSE capability checks inspect more than one value.
+                    if count > 128 { return err(Error::Limit); }
+                    if count > 1 && field != "supportedCapabilities" { return err(Error::Read); }
+                    16384
+                }
+            };
             let mut values = Vec::with_capacity(count);
             for i in 0..count {
                 // SAFETY: count excludes the final sentinel. No borrowed
                 // pointer or buffer survives the owning array.
                 let data = unsafe { *array.0.add(i) };
                 if data.is_null() { return err(Error::Read); }
-                values.push(unsafe { (*data).copy(16384) }?);
+                values.push(unsafe { (*data).copy(byte_limit) }?);
             }
             row.insert(field, values);
         }
@@ -435,6 +451,8 @@ mod tests {
         for code in [16, 20, 32] { assert_eq!(modify_error(code), Error::Changed); }
         assert_eq!(modify_error(85), Error::Unconfirmed);
         assert_eq!(wide("ä"), [228, 0]);
+        assert!(multivalued("otherTelephone"));
+        assert!(!multivalued("telephoneNumber"));
     }
 
     // Check native WinLDAP option handling without opening a directory connection.

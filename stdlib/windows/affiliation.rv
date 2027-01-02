@@ -1,0 +1,101 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Compare a saved AD domain with existing machine and user readings.
+//! Only DNS spellings are normalized. No names or credentials are retained
+//! in the report. These labels are unsuitable for access decisions.
+
+use super::Error;
+use super::domain::{DomainComparison, DomainReference, PrimaryIdentity};
+use super::identity::{Authorities, DirectoryIdentity};
+use super::idn::{Name, Relation};
+use super::workplace::{Agreement, Device};
+
+/// A UPN can carry a sign-in suffix unrelated to the account's actual
+/// domain. A single-label suffix is outside the multi-label DNS model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Suffix {
+    NotRequested,
+    Unmapped,
+    NotDns,
+    Dns { reference: option<Relation>, account: option<Relation> },
+}
+
+/// Comparisons for a supplied account. Only the DNS-qualified account
+/// determines the relationship to the reference domain. The flat name is
+/// compared only to the machine's observed flat domain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub domain: option<Relation>,
+    pub machine: Authorities,
+    pub suffix: Suffix,
+}
+
+/// The account and the computer may legitimately point to different
+/// domains. A device join disagreement is separate from both comparisons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub machine: DomainComparison,
+    pub machine_domain: option<Relation>,
+    pub join: option<Agreement>,
+    pub account: option<Account>,
+}
+
+// Missing names never compare equal, even when both sides are unavailable.
+fn relation(option<&Name> name, option<&Name> reference) -> option<Relation> {
+    name.zip(reference).map(|(value, expected)| value.relation(expected))
+}
+
+impl Account {
+    // Do not consume an unrequested mapping, even from a record assembled
+    // by the application. Preserve unavailable and non-DNS sign-in suffixes.
+    fn compare(&DirectoryIdentity user, &PrimaryIdentity machine,
+        option<&Name> joined, option<&Name> reference) -> result<Self, Error> {
+        let requested = user.requested;
+        let account = user.dns_account.as_ref().filter(|_| requested.dns_account)
+            .map(|value| value.domain());
+        let flat_name = match user.sam.as_ref().filter(|_| requested.sam) {
+            Some(value) => machine.primary.matches_flat(value.authority())?,
+            None => none(),
+        };
+        let dns_name = relation(account, joined).map(|kind| kind == Relation::Same);
+        let suffix = match &user.principal {
+            _ if !requested.principal => Suffix::NotRequested,
+            None => Suffix::Unmapped,
+            Some(value) => match value.dns_suffix() {
+                Ok(name) => Suffix::Dns {
+                    reference: relation(some(&name), reference),
+                    account: relation(some(&name), account),
+                },
+                Err(Error::Invalid | Error::Limit) => Suffix::NotDns,
+                Err(error) => return err(error),
+            },
+        };
+        ok(Self { domain: relation(account, reference), machine: Authorities { flat_name, dns_name }, suffix })
+    }
+}
+
+impl Report {
+    /// Compare an optional effective identity and an existing primary
+    /// domain reading. No account, machine, controller or DNS query occurs.
+    pub fn compare(&DomainReference reference, &PrimaryIdentity machine, option<&DirectoryIdentity> user)
+        -> result<Self, Error> {
+        let compare_names = reference.name().is_some()
+            || user.is_some_and(|u| u.requested.dns_account && u.dns_account.is_some());
+        let joined = if compare_names { machine.primary.domain_name()? } else { none() };
+        let machine_domain = relation(joined.as_ref(), reference.name());
+        let comparison = reference.compare_parts(joined.as_ref(), machine.joined_id()?);
+        let account = user.map(|identity| Account::compare(identity, machine, joined.as_ref(), reference.name()))
+            .transpose()?;
+        ok(Self { machine: comparison, machine_domain, join: none(), account })
+    }
+
+    /// Retain the agreement of the independent Windows membership readings
+    /// when a workplace snapshot is available. Registration by itself never
+    /// establishes the identity of a directory domain or a user.
+    pub fn for_device(&DomainReference reference, &Device device, option<&DirectoryIdentity> user)
+        -> result<Self, Error> {
+        let mut report = Self::compare(reference, device.primary(), user)?;
+        report.join = some(device.agreement());
+        ok(report)
+    }
+}

@@ -1,0 +1,316 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! A literal, single-line .env dialect for Windows application settings.
+//! Names use ASCII letters, digits and underscores. Backslashes, dollars
+//! and percent signs are ordinary text. Double an enclosing quote to embed
+//! it. No shell syntax, command execution or process environment reads.
+
+use super::{Error, NameIndex, overlays};
+use super::encoding::{Document, LIMIT};
+use super::environment::{Block, Composition, Edit, EditReview, Interpretation, Layer,
+    MAX_BLOCK_UNITS, MAX_ENTRIES, MAX_UNITS, key};
+use super::text_index::ValueMap;
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+/// Diagnostics identify the physical line without retaining its contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub line: option<usize>,
+    pub error: Error,
+}
+
+impl std::fmt::Display for Problem {
+    // File-level limits need no line number.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> output) -> std::fmt::Result {
+        match self.line {
+            Some(line) => write!(output, "environment line {line} ({})", self.error),
+            None => write!(output, "environment document ({})", self.error),
+        }
+    }
+}
+
+impl std::error::Error for Problem {}
+
+/// The absolute UTF-8 token span includes enclosing and doubled quotes.
+/// Look up the decoded value in File::block using the original name.
+pub struct Assignment<'a> {
+    pub line: usize,
+    pub name: &'a str,
+    pub token: Range<usize>,
+    row: Range<usize>,
+    identifier: Range<usize>,
+    quote: option<char>,
+}
+
+/// An index over one decoded document and its private literal environment.
+pub struct File<'a> {
+    document: &'a Document,
+    assignments: Vec<Assignment<'a>>,
+    names: NameIndex,
+    block: Block,
+}
+
+/// Failed conditions or missing copy sources leave the proposed document
+/// absent. No file handle is opened, written or closed during a review.
+pub struct Review {
+    pub edits: EditReview,
+    pub document: option<Document>,
+}
+
+// Accept only identifiers that can be written back as one unquoted name.
+fn identifier(&str value) -> result<Vec<u16>, Error> {
+    if value.len() > MAX_UNITS { return err(Error::Limit); }
+    if value.is_empty() || value.as_bytes()[0].is_ascii_digit()
+        || !value.bytes().all(|ch| ch.is_ascii_alphanumeric() || ch == b'_') {
+        return err(Error::Invalid);
+    }
+    key(value)
+}
+
+// Reject bare CR, embedded NUL and line separators even in comments.
+fn single_line(&str value) -> result<(), Error> {
+    if value.chars().any(|ch| (ch.is_control() && ch != '\t') || matches!(ch, '\u{2028}' | '\u{2029}')) {
+        return err(Error::Invalid);
+    }
+    ok(())
+}
+
+// Recognize a hash after horizontal space only. This leaves embedded
+// hashes in unquoted paths or color values untouched.
+fn comment(&str value) -> option<usize> {
+    value.as_bytes().windows(2).position(|pair| matches!(pair[0], b' ' | b'\t') && pair[1] == b'#')
+}
+
+// Return a decoded value and its byte span relative to the equals sign's
+// successor. Quoting never changes how a backslash is interpreted.
+fn token(&str raw) -> result<(text, Range<usize>, option<char>), Error> {
+    let tail = raw.trim_start_matches([' ', '\t']);
+    let start = raw.len() - tail.len();
+    let quote = tail.chars().next().filter(|ch| matches!(*ch, '\'' | '\x22'));
+    if let Some(mark) = quote {
+        let mut value = String::new();
+        let mut offset = 1;
+        loop {
+            let next = tail[offset..].find(mark).ok_or(Error::Invalid)? + offset;
+            value.push_str(&tail[offset..next]);
+            offset = next + 1;
+            if tail[offset..].starts_with(mark) {
+                value.push(mark);
+                offset += 1;
+                continue;
+            }
+            let rest = &tail[offset..];
+            let extra = rest.trim_start_matches([' ', '\t']);
+            if !extra.is_empty() && (extra.len() == rest.len() || !extra.starts_with('#')) {
+                return err(Error::Invalid);
+            }
+            return ok((value, start..start + offset, quote));
+        }
+    }
+    let end = comment(raw).unwrap_or(raw.len());
+    let value = raw[..end].trim_matches([' ', '\t']);
+    let first = if value.is_empty() { 0 } else { start };
+    ok((value.to_owned(), first..first + value.len(), none()))
+}
+
+// Keep existing quote style. Add quotes only when the literal could change
+// meaning on the next parse, including a hash following original padding.
+fn formatted(&str value, option<char> quote) -> result<text, Error> {
+    single_line(value)?;
+    let needs = value.starts_with([' ', '\t', '#', '\'', '\x22']) || value.ends_with([' ', '\t'])
+        || comment(value).is_some();
+    if quote.is_none() && !needs { return ok(value.to_owned()); }
+    let mark = quote.unwrap_or('\x22');
+    let mut token = String::new();
+    token.push(mark);
+    for ch in value.chars() {
+        token.push(ch);
+        if ch == mark { token.push(mark); }
+    }
+    token.push(mark);
+    ok(token)
+}
+
+// Avoid a large intermediate allocation when many quote marks double.
+fn append(&mut text output, &str fragment) -> result<(), Error> {
+    if fragment.len() > LIMIT - output.len() { return err(Error::Limit); }
+    output.push_str(fragment);
+    ok(())
+}
+
+impl<'a> File<'a> {
+    /// Parse LF or CRLF, blank lines and hash comments. Reject repeated
+    /// names under Windows ordinal casing, including explicitly empty ones.
+    pub fn parse(&'a Document document) -> result<Self, Problem> {
+        if document.value.len() > LIMIT { return err(Problem { line: none(), error: Error::Limit }); }
+        let mut file = Self { document, assignments: Vec::new(), names: NameIndex::default(),
+            block: Block::new() };
+        let mut offset = 0;
+        for (i, raw) in document.value.split_inclusive('\n').enumerate() {
+            let line = i + 1;
+            if line > 65536 { return err(Problem { line: some(line), error: Error::Limit }); }
+            file.read_line(raw, offset, line).map_err(|error| Problem { line: some(line), error })?;
+            offset += raw.len();
+        }
+        ok(file)
+    }
+
+    // Record complete physical line ranges for later removal or replacement.
+    fn read_line(&mut self, &'a str raw, usize offset, usize line) -> result<(), Error> {
+        let content = raw.strip_suffix("\r\n").or_else(|| raw.strip_suffix('\n')).unwrap_or(raw);
+        if content.len() > 256 * 1024 { return err(Error::Limit); }
+        single_line(content)?;
+        let body = content.trim_start_matches([' ', '\t']);
+        if body.is_empty() || body.starts_with('#') { return ok(()); }
+        if self.assignments.len() == MAX_ENTRIES { return err(Error::Limit); }
+        let (left, right) = body.split_once('=').ok_or(Error::Invalid)?;
+        let name = left.trim_end_matches([' ', '\t']);
+        if self.names.insert(identifier(name)?, self.assignments.len())?.is_some() {
+            return err(Error::Invalid);
+        }
+        let (value, range, quote) = token(right)?;
+        self.block.set(name, &value)?;
+        let first = offset + content.len() - body.len();
+        let start = offset + content.len() - right.len();
+        self.assignments.push(Assignment {
+            line, name, token: start + range.start..start + range.end,
+            row: offset..offset + raw.len(), identifier: first..first + name.len(), quote,
+        });
+        ok(())
+    }
+
+    /// Inspect only the file's literal values, without inherited variables.
+    pub fn block(&self) -> &Block { &self.block }
+
+    /// Discard source locations and keep the validated literal assignments.
+    pub fn into_block(self) -> Block { self.block }
+
+    /// Borrow all assignment locations in file order.
+    pub fn assignments(&self) -> &[Assignment<'a>] { &self.assignments }
+
+    /// Find the original source location of a selected variable.
+    pub fn get(&self, &str name) -> result<option<&Assignment<'a>>, Error> {
+        ok(self.names.get(&identifier(name)?)?.map(|index| &self.assignments[index]))
+    }
+
+    // Decoded values come from this document's immutable literal block.
+    fn source(&self, &Assignment<'_> entry) -> result<ValueMap<'_>, Error> {
+        let value = self.block.get(entry.name)?.ok_or(Error::Malformed)?;
+        let start = entry.token.start + usize::from(entry.quote.is_some());
+        ok(ValueMap::new(value, start, entry.line, entry.quote))
+    }
+
+    /// Locate a range within a decoded value in the source text, accounting
+    /// for doubled delimiters and the original style of quote.
+    pub fn value_map(&self, &str name) -> result<option<ValueMap<'_>>, Error> {
+        self.get(name)?.map(|entry| self.source(entry)).transpose()
+    }
+
+    /// Report absent selected variables and dependency failures together.
+    /// The source positions refer to this document. Mapping indices refer
+    /// to the caller's explicit selection, including any absent names.
+    pub fn diagnose(&self, &[(&str, Interpretation)] selected, &Block base, Composition options)
+        -> result<overlays::BindingReview<'_>, Error> {
+        if selected.len() > MAX_ENTRIES { return err(Error::Limit); }
+        let mut seen = NameIndex::default();
+        let mut missing = Vec::new();
+        let mut entries = Vec::new();
+        let mut values = Vec::new();
+        let mut units = 1;
+        for (index, &(name, mode)) in selected.iter().enumerate() {
+            let key = identifier(name)?;
+            units += key.len() + 1;
+            if units > MAX_BLOCK_UNITS { return err(Error::Limit); }
+            if seen.insert(key, index)?.is_some() { return err(Error::Invalid); }
+            if let Some(entry) = self.get(name)? {
+                let source = self.source(entry)?;
+                values.push((entry.name, mode.bind(source.value())));
+                entries.push((index, source));
+            } else {
+                missing.push(index);
+            }
+        }
+        let mut plan = overlays::Plan::new();
+        plan.push(Layer::new(&values)?, options)?;
+        overlays::BindingReview::mapped(plan.trace_all(base)?, missing, &entries)
+    }
+
+    /// Bind explicitly chosen names. Template processing requires an
+    /// explicit declaration for each such entry, regardless of quote style.
+    pub fn layer(&self, &[(&str, Interpretation)] selected) -> result<Layer<'_>, Error> {
+        if selected.len() > MAX_ENTRIES { return err(Error::Limit); }
+        let mut values = Vec::with_capacity(selected.len());
+        for &(name, mode) in selected {
+            let entry = self.get(name)?.ok_or(Error::Unavailable)?;
+            let value = self.block.get(entry.name)?.ok_or(Error::Malformed)?;
+            values.push((entry.name, mode.bind(value)));
+        }
+        Layer::new(&values)
+    }
+
+    /// Evaluate a conditional edit batch against the original literal
+    /// assignments. An accepted no-op preserves the exact original text.
+    pub fn review(&self, &[Edit<'_>] edits) -> result<Review, Error> {
+        let edits = self.block.review(edits)?;
+        let document = edits.proposed().map(|target| self.render(target)).transpose()?;
+        ok(Review { edits, document })
+    }
+
+    /// Render a complete replacement block, including the result of a
+    /// three-way block merge. Missing names remove their assignment lines.
+    /// Preserve unchanged lines, inline comments, padding, BOM and encoding.
+    pub fn render(&self, &Block target) -> result<Document, Error> {
+        let changes = target.changes_since(&self.block)?;
+        let mut existing = BTreeMap::new();
+        let mut additions = Vec::new();
+        for change in &changes {
+            if let Some(name) = change.after_name.as_deref() { let _ = identifier(name)?; }
+            if let Some(name) = change.before_name.as_deref() {
+                let index = self.names.get(&identifier(name)?)?.ok_or(Error::Malformed)?;
+                existing.insert(index, change);
+            } else {
+                additions.push(change.after_name.as_deref().ok_or(Error::Malformed)?);
+            }
+        }
+        let source = &self.document.value;
+        let mut value = String::with_capacity(source.len());
+        let mut cursor = 0;
+        for (index, change) in existing {
+            let entry = &self.assignments[index];
+            append(&mut value, &source[cursor..entry.row.start])?;
+            if let Some(name) = change.after_name.as_deref() {
+                append(&mut value, &source[entry.row.start..entry.identifier.start])?;
+                append(&mut value, name)?;
+                append(&mut value, &source[entry.identifier.end..entry.token.start])?;
+                if change.value_changed {
+                    let next = target.get(name)?.ok_or(Error::Malformed)?;
+                    append(&mut value, &formatted(next, entry.quote)?)?;
+                } else {
+                    append(&mut value, &source[entry.token.clone()])?;
+                }
+                append(&mut value, &source[entry.token.end..entry.row.end])?;
+            }
+            cursor = entry.row.end;
+        }
+        append(&mut value, &source[cursor..])?;
+        let ending = match source.split_once('\n') {
+            Some((first, _)) if !first.ends_with('\r') => "\n",
+            _ => "\r\n",
+        };
+        let trailing = source.is_empty() || source.ends_with('\n');
+        for name in additions {
+            if !value.is_empty() && !value.ends_with('\n') { append(&mut value, ending)?; }
+            let next = target.get(name)?.ok_or(Error::Malformed)?;
+            append(&mut value, name)?;
+            append(&mut value, "=")?;
+            append(&mut value, &formatted(next, none())?)?;
+            if trailing { append(&mut value, ending)?; }
+        }
+        let document = self.document.with_value(value)?;
+        if File::parse(&document).map_err(|problem| problem.error)?.block() != target {
+            return err(Error::Invalid);
+        }
+        ok(document)
+    }
+}

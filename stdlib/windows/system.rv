@@ -1,0 +1,138 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Local Windows version, virtual memory geometry and current resource availability.
+
+use super::{Error, last_error};
+use std::mem::size_of;
+
+/// The operating system's product type, independent of its version number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Product { Workstation, DomainController, Server, Other(u8) }
+
+/// Numeric Windows version for display. Check features directly before use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub major: u32,
+    pub minor: u32,
+    pub build: u32,
+    pub product: Product,
+}
+
+/// Architecture reported by Windows to this application, including emulation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Architecture { X86, X64, Arm, Arm64, Itanium, Other(u16) }
+
+/// Both size fields are in bytes. Processor count spans all active groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Platform {
+    pub architecture: Architecture,
+    pub logical_processors: u32,
+    pub page_size: u32,
+    pub allocation_granularity: u32,
+}
+
+/// A snapshot of system-wide physical memory at the time of the call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Memory {
+    pub total_bytes: u64,
+    pub available_bytes: u64,
+    pub load_percent: u32,
+}
+
+// RTL_OSVERSIONINFOEXW includes a fixed service pack string before the product type.
+#[repr(C)]
+struct VersionInfo {
+    size: u32,
+    major: u32,
+    minor: u32,
+    build: u32,
+    platform: u32,
+    service_pack: [u16; 128],
+    service_major: u16,
+    service_minor: u16,
+    suite: u16,
+    product: u8,
+    reserved: u8,
+}
+
+// SYSTEM_INFO uses pointer-sized addresses and a pointer-sized affinity mask.
+#[repr(C)]
+#[derive(Default)]
+struct SystemInfo {
+    architecture: u16,
+    reserved: u16,
+    page_size: u32,
+    minimum_address: usize,
+    maximum_address: usize,
+    active_mask: usize,
+    processors_in_group: u32,
+    processor_type: u32,
+    granularity: u32,
+    level: u16,
+    revision: u16,
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    // Fill the version structure selected by the caller's size field.
+    fn RtlGetVersion(*mut VersionInfo info) -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Read the native system's page and allocation sizes.
+    fn GetNativeSystemInfo(*mut SystemInfo info);
+    // Query a single group or all groups with ALL_PROCESSOR_GROUPS.
+    fn GetActiveProcessorCount(u16 group) -> u32;
+    // Return elapsed milliseconds since Windows started.
+    fn GetTickCount64() -> u64;
+}
+
+/// Read Windows version numbers without guessing a marketing name from the build.
+pub fn version() -> result<Version, Error> {
+    // SAFETY: the structure consists entirely of integer fields and arrays.
+    let mut info: VersionInfo = unsafe { std::mem::zeroed() };
+    info.size = size_of::<VersionInfo>() as u32;
+    // SAFETY: the size describes this writable RTL_OSVERSIONINFOEXW exactly.
+    let status = unsafe { RtlGetVersion(&mut info) };
+    if status != 0 { return err(Error::NtStatus(status)); }
+    let product = match info.product {
+        1 => Product::Workstation,
+        2 => Product::DomainController,
+        3 => Product::Server,
+        code => Product::Other(code),
+    };
+    ok(Version { major: info.major, minor: info.minor, build: info.build, product })
+}
+
+/// Read the processor architecture, active processor count and memory geometry.
+pub fn platform() -> result<Platform, Error> {
+    let mut info = SystemInfo::default();
+    // SAFETY: the output buffer has the full SYSTEM_INFO layout.
+    unsafe { GetNativeSystemInfo(&mut info); }
+    // SAFETY: ALL_PROCESSOR_GROUPS requests the system-wide count.
+    let logical_processors = unsafe { GetActiveProcessorCount(0xffff) };
+    if logical_processors == 0 { return err(last_error()); }
+    if info.page_size == 0 || info.granularity == 0 { return err(Error::Malformed); }
+    let architecture = match info.architecture {
+        0 => Architecture::X86,
+        5 => Architecture::Arm,
+        6 => Architecture::Itanium,
+        9 => Architecture::X64,
+        12 => Architecture::Arm64,
+        code => Architecture::Other(code),
+    };
+    ok(Platform { architecture, logical_processors, page_size: info.page_size,
+        allocation_granularity: info.granularity })
+}
+
+/// Query physical memory without including page-file or virtual address capacity.
+pub fn memory() -> result<Memory, Error> {
+    ok(super::memory::capacity()?.physical)
+}
+
+/// Read the 64-bit uptime counter in milliseconds, including time asleep.
+pub fn uptime_ms() -> u64 {
+    // SAFETY: the system supplies the return value directly.
+    unsafe { GetTickCount64() }
+}

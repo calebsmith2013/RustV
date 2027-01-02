@@ -1,0 +1,195 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Edit one literal environment document locally. The caller owns all file
+//! handles and performs any save. No process or registry setting is changed.
+
+use super::{Error, MergeChoice, documents, env_file, env_schema};
+use super::documents::{ReadError, Replacement, Snapshot};
+use super::encoding::Document;
+use super::environment::{Block, BlockMerge, Edit, VariableChange};
+use std::collections::VecDeque;
+use std::fs::File;
+
+const HISTORY: usize = 8;
+
+/// A decoded baseline, its original bytes and a reversible local proposal.
+/// History belongs only to this baseline and contains no open file handles.
+pub struct Session {
+    snapshot: Snapshot,
+    original: Block,
+    draft: Block,
+    past: VecDeque<Block>,
+    future: Vec<Block>,
+}
+
+/// An exclusive review freezes the draft until the caller accepts or drops
+/// the review. Current is the new file and incoming is the unsaved draft.
+pub struct Reload<'a> {
+    editor: &'a mut Session,
+    fresh: Snapshot,
+    current: Block,
+}
+
+/// No values appear in the change list. Applied compares the two drafts,
+/// pending compares the accepted draft with the new file contents.
+pub struct Changes {
+    pub document: documents::Changes,
+    pub applied: Vec<VariableChange>,
+    pub pending: Vec<VariableChange>,
+}
+
+impl Session {
+    /// Reject malformed or duplicate assignments before creating a session.
+    pub fn new(Snapshot snapshot) -> result<Self, ReadError> {
+        let original = snapshot.environment().map_err(ReadError::Environment)?.into_block();
+        let draft = original.clone();
+        ok(Self { snapshot, original, draft, past: VecDeque::new(), future: Vec::new() })
+    }
+
+    /// The most recently accepted file reading, including unchanged comments.
+    pub fn snapshot(&self) -> &Snapshot { &self.snapshot }
+
+    /// The exact literal values and name spellings in that reading.
+    pub fn original(&self) -> &Block { &self.original }
+
+    /// The current proposal. Conditional edits always test this block.
+    pub fn draft(&self) -> &Block { &self.draft }
+
+    /// Detect deletions, additions and spelling changes, including empty values.
+    pub fn dirty(&self) -> bool { self.draft != self.original }
+
+    /// Show changes without copying any values out of the proposal.
+    pub fn pending(&self) -> result<Vec<VariableChange>, Error> {
+        self.draft.changes_since(&self.original)
+    }
+
+    // Rendering checks name syntax, literal quoting and representability
+    // in the baseline's encoding before a mutation becomes observable.
+    fn render(&self, &Block target) -> result<Document, ReadError> {
+        if target == &self.original { return ok(self.snapshot.document().clone()); }
+        let parsed = self.snapshot.environment().map_err(ReadError::Environment)?;
+        ok(parsed.render(target)?)
+    }
+
+    /// Materialize the draft over the original text, retaining its file format.
+    pub fn document(&self) -> result<Document, ReadError> { self.render(&self.draft) }
+
+    /// Return the original bytes for a clean proposal, even with a legacy
+    /// encoding whose decoded characters have more than one representation.
+    pub fn bytes(&self) -> result<Vec<u8>, ReadError> {
+        if !self.dirty() { return ok(self.snapshot.bytes().to_vec()); }
+        ok(self.document()?.encode()?)
+    }
+
+    /// Inspect every precondition and, if all pass, the complete next text.
+    /// This method neither adds a history entry nor invalidates redo.
+    pub fn preview(&self, &[Edit<'_>] batch) -> result<env_file::Review, ReadError> {
+        let edits = self.draft.review(batch)?;
+        let document = edits.proposed().map(|target| self.render(target)).transpose()?;
+        ok(env_file::Review { edits, document })
+    }
+
+    /// Adopt a complete conditional edit batch as one step. A rejected
+    /// condition returns Unavailable. Use preview for individual diagnostics.
+    pub fn edit(&mut self, &[Edit<'_>] batch) -> result<bool, ReadError> {
+        let preview = self.preview(batch)?;
+        let next = preview.edits.into_block().ok_or(Error::Unavailable)?;
+        if next == self.draft { return ok(false); }
+        self.future.clear();
+        if self.past.len() == HISTORY { let _ = self.past.pop_front(); }
+        self.past.push_back(std::mem::replace(&mut self.draft, next));
+        ok(true)
+    }
+
+    /// Undo and redo counts, bounded to eight steps in total.
+    pub fn available(&self) -> (usize, usize) { (self.past.len(), self.future.len()) }
+
+    /// Restore the complete proposal preceding the last successful batch.
+    pub fn undo(&mut self) -> bool {
+        let Some(previous) = self.past.pop_back() else { return false; };
+        self.future.push(std::mem::replace(&mut self.draft, previous));
+        true
+    }
+
+    /// Restore one undone batch until another edit or a reload intervenes.
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.future.pop() else { return false; };
+        self.past.push_back(std::mem::replace(&mut self.draft, next));
+        true
+    }
+
+    /// Review an external edit or replacement. Drop the review to retain
+    /// the previous file, unsaved assignments and all undo and redo steps.
+    pub fn reload(&mut self, &mut File file, Replacement policy) -> result<Reload<'_>, ReadError> {
+        let fresh = self.snapshot.reread(file, policy)?;
+        let current = fresh.environment().map_err(ReadError::Environment)?.into_block();
+        ok(Reload { editor: self, fresh, current })
+    }
+
+    /// After an application-owned save, acknowledge only an exact byte-for-byte
+    /// readback. Different contents require a separate reload and review.
+    pub fn confirm(&mut self, &mut File file, Replacement policy) -> result<documents::Changes, ReadError> {
+        let fresh = self.snapshot.reread(file, policy)?;
+        if fresh.bytes() != self.bytes()? { return err(ReadError::Changed); }
+        let changes = fresh.changes_since(&self.snapshot);
+        *self = Self::new(fresh)?;
+        ok(changes)
+    }
+}
+
+impl Reload<'_> {
+    /// Inspect metadata, comments and encoding on the new reading.
+    pub fn snapshot(&self) -> &Snapshot { &self.fresh }
+
+    /// Compare literal names and values, including an external deletion
+    /// against a local change. Choices use indices in this comparison.
+    pub fn comparison(&self) -> result<BlockMerge<'_>, Error> {
+        self.current.merge(&self.editor.original, &self.editor.draft)
+    }
+
+    // Resolve the entire selection and validate the rendered file in its
+    // new encoding, keeping external padding, quote style and comments.
+    fn resolve(&self, &[(usize, MergeChoice)] choices) -> result<(Block, Document), ReadError> {
+        let merged = self.comparison()?.resolve(choices)?;
+        let parsed = self.fresh.environment().map_err(ReadError::Environment)?;
+        let document = parsed.render(&merged)?;
+        ok((merged, document))
+    }
+
+    /// Preview without discarding the review or accepting any choices.
+    pub fn preview(&self, &[(usize, MergeChoice)] choices) -> result<Document, ReadError> {
+        ok(self.resolve(choices)?.1)
+    }
+
+    /// Re-read the reviewed handle and require the same identity and bytes.
+    /// This detects intervening saves without claiming to lock the file.
+    pub fn accept(self, &mut File file, &[(usize, MergeChoice)] choices) -> result<Changes, ReadError> {
+        let merged = self.resolve(choices)?.0;
+        self.publish(file, merged)
+    }
+
+    /// Require a valid typed projection before adopting anything. Defaults
+    /// remain in the projection and never turn into literal assignments.
+    pub fn accept_typed<'a>(self, &mut File file, &[(usize, MergeChoice)] choices,
+        &'a env_schema::Schema<'_> schema) -> result<(Changes, env_schema::Values<'a>), ReadError> {
+        let merged = self.resolve(choices)?.0;
+        let values = documents::validate(schema, &merged)?;
+        ok((self.publish(file, merged)?, values))
+    }
+
+    // Make all fallible checks before the first mutation. History for the
+    // former baseline cannot restore data from a different file revision.
+    fn publish(self, &mut File file, Block merged) -> result<Changes, ReadError> {
+        let applied = merged.changes_since(&self.editor.draft)?;
+        let pending = merged.changes_since(&self.current)?;
+        let verified = self.fresh.reread(file, Replacement::RequireSame)?;
+        if verified.bytes() != self.fresh.bytes() { return err(ReadError::Changed); }
+        let document = verified.changes_since(&self.editor.snapshot);
+        self.editor.snapshot = verified;
+        self.editor.original = self.current;
+        self.editor.draft = merged;
+        self.editor.past.clear();
+        self.editor.future.clear();
+        ok(Changes { document, applied, pending })
+    }
+}

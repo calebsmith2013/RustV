@@ -1,0 +1,107 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows display languages, independent of regional number and date formats.
+
+use super::{Error, decoded_list, last_error};
+pub use super::language_priority::{LanguagePriority, LanguageRange};
+use std::collections::BTreeMap;
+
+/// Thread and Process report explicit preferences and can be empty.
+/// Resources includes Windows' fallback and neutral languages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source { User, System, Process, Thread, Resources }
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Read the current user's ordered list of display languages.
+    fn GetUserPreferredUILanguages(u32 flags, *mut u32 count, *mut u16 list, *mut u32 size) -> i32;
+    // Read system display languages including the system default fallback.
+    fn GetSystemPreferredUILanguages(u32 flags, *mut u32 count, *mut u16 list, *mut u32 size) -> i32;
+    // Read the current process's explicit UI preferences.
+    fn GetProcessPreferredUILanguages(u32 flags, *mut u32 count, *mut u16 list, *mut u32 size) -> i32;
+    // Read thread preferences alone or the complete resource loader order.
+    fn GetThreadPreferredUILanguages(u32 flags, *mut u32 count, *mut u16 list, *mut u32 size) -> i32;
+}
+
+/// Preserve preference order and language names, including script and region.
+pub fn preferred(Source source) -> result<Vec<text>, Error> {
+    const LANGUAGE_NAME: u32 = 0x08;
+    const THREAD_ONLY: u32 = 0x40;
+    const UI_FALLBACK: u32 = 0x10 | 0x20;
+    let mut buffer = vec![0u16; 32768];
+    let mut size = buffer.len() as u32;
+    let mut count = 0;
+    let data = buffer.as_mut_ptr();
+    // SAFETY: all five selections use distinct output slots and the same
+    // buffer length in UTF-16 code units including both terminators.
+    let success = unsafe {
+        match source {
+            Source::User => GetUserPreferredUILanguages(LANGUAGE_NAME, &mut count, data, &mut size),
+            Source::System => GetSystemPreferredUILanguages(LANGUAGE_NAME, &mut count, data, &mut size),
+            Source::Process => GetProcessPreferredUILanguages(LANGUAGE_NAME, &mut count, data, &mut size),
+            Source::Thread => GetThreadPreferredUILanguages(LANGUAGE_NAME | THREAD_ONLY,
+                &mut count, data, &mut size),
+            Source::Resources => GetThreadPreferredUILanguages(LANGUAGE_NAME | UI_FALLBACK,
+                &mut count, data, &mut size),
+        }
+    };
+    if success == 0 {
+        return err(match last_error() {
+            Error::Win32(122) => Error::Limit,
+            other => other,
+        });
+    }
+    if size == 0 || size as usize > buffer.len() { return err(Error::Malformed); }
+    let names = decoded_list(&buffer[..size as usize])?;
+    if names.len() != count as usize { return err(Error::Malformed); }
+    ok(names)
+}
+
+// Validate the application catalog before querying the Windows preference list.
+fn catalog(&[&str] supported) -> result<BTreeMap<text, usize>, Error> {
+    if supported.len() > 1024 { return err(Error::Limit); }
+    let mut names = BTreeMap::new();
+    for (index, name) in supported.iter().enumerate() {
+        if name.len() > 84 || name.split('-').any(|part| part.is_empty()
+            || !part.bytes().all(|b| b.is_ascii_alphanumeric())) {
+            return err(Error::Invalid);
+        }
+        if names.insert(name.to_ascii_lowercase(), index).is_some() { return err(Error::Invalid); }
+    }
+    ok(names)
+}
+
+// Match each complete name once, even if a fallback occurs more than once.
+fn order(mut BTreeMap<text, usize> names, &[text] preferences) -> Vec<usize> {
+    let mut indices = Vec::new();
+    for name in preferences {
+        if let Some(index) = names.remove(&name.to_ascii_lowercase()) { indices.push(index); }
+    }
+    indices
+}
+
+/// Use a prior Windows preference reading without another system call.
+pub fn ranked_in(&[&str] supported, &[text] preferences) -> result<Vec<usize>, Error> {
+    if preferences.len() > 16384 { return err(Error::Limit); }
+    let mut units = 0;
+    for preference in preferences {
+        if preference.len() > 3 * 84 { return err(Error::Limit); }
+        units += preference.encode_utf16().count() + 1;
+        if units > 32768 { return err(Error::Limit); }
+    }
+    ok(order(catalog(supported)?, preferences))
+}
+
+/// Return supported language indices in Windows resource order. Match whole
+/// tags ignoring ASCII case, including an explicit script or region. Each
+/// index appears at most once, even if Windows repeats a fallback language.
+pub fn ranked(&[&str] supported) -> result<Vec<usize>, Error> {
+    let names = catalog(supported)?;
+    if names.is_empty() { return ok(Vec::new()); }
+    ok(order(names, &preferred(Source::Resources)?))
+}
+
+/// Choose the first supported language, leaving any other default to the app.
+pub fn choose(&[&str] supported) -> result<option<usize>, Error> {
+    ok(ranked(supported)?.first().copied())
+}

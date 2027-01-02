@@ -1,0 +1,518 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! In-memory vCard export of explicitly selected business contact data.
+
+use super::{BusinessAddress, CardComparison, CardRecord, Contact, ContactDetails, ContactNames,
+    ContactOptions, ContactOrganization, ContactRequest, ContactSelection, DetailProperty, Directory, Draft, Error,
+    Field, NamePart, OrganizationPart,
+    MAX_CONTACT_VALUES, PhoneKind, Profile, UserKey, clean, logic};
+use std::collections::BTreeSet;
+
+pub(super) const MAX_CARD: usize = 256 * 1024;
+pub(super) const MAX_METHODS: usize = 64;
+
+/// The wire format for one record or an entire file. The default entry
+/// points read and write 4.0. Version 3.0 requires a structured N property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardVersion { V3, V4 }
+
+impl CardVersion {
+    // Use the same marker for an explicit import and its corresponding export.
+    pub(super) fn marker(self) -> &'static str {
+        match self {
+            Self::V3 => "VERSION:3.0",
+            Self::V4 => "VERSION:4.0",
+        }
+    }
+}
+
+/// FN is always present. Directory identifiers, memberships, links and
+/// policy data have no card field and are never copied into the output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CardField {
+    /// Use surname, given name and initials from the address section.
+    NameParts,
+    /// Use the five selected NamePart::CARD components, including middle
+    /// name, prefix and suffix. Cannot be combined with NameParts.
+    FullNameParts,
+    /// Company and department, from the address or an explicit company reading.
+    Organization,
+    /// Company, division and department. Mutually exclusive with Organization.
+    OrganizationWithDivision,
+    Title, PostalAddress, Telephone, Mobile, Fax, Pager, IpPhone, Email,
+}
+
+/// Select an individual value from the current ContactDetails snapshot.
+/// Indices are zero-based within the requested phone, SMTP or postal list.
+/// Re-select after refreshing the snapshot because the order can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CardExtra {
+    PrimaryPhone(PhoneKind),
+    AlternatePhone(PhoneKind, usize),
+    PrimarySmtp,
+    SmtpAlias(usize),
+    /// Include just this box in an explicitly selected PostalAddress.
+    PostOfficeBox(usize),
+}
+
+/// A local source for one card. Extra methods can only be selected from a
+/// snapshot containing the corresponding phone lists or SMTP addresses.
+#[derive(Clone, Copy)]
+pub enum CardSource<'a> {
+    Profile(&'a Profile),
+    Contact(&'a Contact),
+    Details(&'a ContactDetails, &'a [CardExtra]),
+}
+
+/// One explicit selection for single or multi-contact export. Each record
+/// can use a different projection and an optional unsaved draft.
+#[derive(Clone, Copy)]
+pub struct CardExport<'a> {
+    pub source: CardSource<'a>,
+    pub fields: &'a [CardField],
+    pub draft: option<&'a Draft>,
+}
+
+impl CardExport<'_> {
+    /// Render a single record. A profile alone cannot supply a structured
+    /// name, organization or address. A draft must match the source exactly.
+    pub fn render(&self) -> result<text, Error> {
+        self.render_as(CardVersion::V4)
+    }
+
+    /// Select the wire format without changing the field selection. Version
+    /// 3.0 receives an empty N when NameParts was not requested.
+    pub fn render_as(&self, CardVersion version) -> result<text, Error> {
+        match self.source {
+            CardSource::Profile(profile) => {
+                profile.render(&selection(self.fields)?, self.draft, version, Supplement::default())
+            }
+            CardSource::Contact(contact) => contact.profile.render(&selection(self.fields)?,
+                self.draft, version, Supplement { address: some(&contact.address), ..Supplement::default() }),
+            CardSource::Details(details, extras) => details.export(self.fields, extras, self.draft, version),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Property {
+    NameParts,
+    FullNameParts,
+    Organization(bool),
+    Title,
+    PostalAddress,
+    Single(Field),
+}
+
+enum ExtraValue<'a> { Method(Field, &'a str), BoxNumber(&'a str) }
+
+#[derive(Default)]
+struct Supplement<'a> {
+    address: option<&'a BusinessAddress>,
+    names: option<&'a ContactNames>,
+    organization: option<&'a ContactOrganization>,
+    postal_box: option<&'a str>,
+    methods: Vec<(Field, &'a str)>,
+}
+
+impl Property {
+    // Both the preview and the import comparison use the exact same
+    // sequence of components. No whitespace or case folding happens here.
+    fn components<'a>(self, &'a Profile profile, &Supplement<'a> extra)
+        -> result<(&'static str, Vec<&'a str>), Error> {
+        match self {
+            Self::NameParts => {
+                let a = extra.address.ok_or(Error::Invalid)?;
+                ok(("N", vec![&a.surname, &a.given_name, &a.initials, "", ""]))
+            }
+            Self::FullNameParts => {
+                let names = extra.names.ok_or(Error::Invalid)?;
+                let mut parts = Vec::with_capacity(5);
+                for part in NamePart::CARD { parts.push(names.value(part)?.unwrap_or_default()); }
+                ok(("N", parts))
+            }
+            Self::Organization(division) => {
+                let company = match extra.address {
+                    Some(a) => a.company.as_str(),
+                    None => extra.organization.ok_or(Error::Invalid)?
+                        .scalar(OrganizationPart::Company)?.unwrap_or_default(),
+                };
+                let mut parts = vec![company];
+                if division {
+                    let label = extra.organization.ok_or(Error::Invalid)?
+                        .scalar(OrganizationPart::Division)?.unwrap_or_default();
+                    parts.push(label);
+                }
+                parts.push(&profile.department);
+                ok(("ORG", parts))
+            }
+            Self::Title => ok(("TITLE", vec![&profile.job_title])),
+            Self::PostalAddress => {
+                let a = extra.address.ok_or(Error::Invalid)?;
+                ok(("ADR;TYPE=work", vec![extra.postal_box.unwrap_or_default(), "",
+                    &a.street, &a.city, &a.region, &a.postal_code, &a.country]))
+            }
+            Self::Single(_) => err(Error::Invalid),
+        }
+    }
+}
+
+// Validate the entire selection before any search. The projection and the
+// encoder use the same mapping for each telephone and mail field.
+fn selection(&[CardField] selected) -> result<Vec<Property>, Error> {
+    let mut seen = BTreeSet::new();
+    let mut properties = Vec::new();
+    for &field in selected {
+        if !seen.insert(field) { return err(Error::Invalid); }
+        properties.push(match field {
+            CardField::NameParts => Property::NameParts,
+            CardField::FullNameParts => Property::FullNameParts,
+            CardField::Organization => Property::Organization(false),
+            CardField::OrganizationWithDivision => Property::Organization(true),
+            CardField::Title => Property::Title,
+            CardField::PostalAddress => Property::PostalAddress,
+            CardField::Telephone => Property::Single(Field::Telephone),
+            CardField::Mobile => Property::Single(Field::Mobile),
+            CardField::Fax => Property::Single(Field::Fax),
+            CardField::Pager => Property::Single(Field::Pager),
+            CardField::IpPhone => Property::Single(Field::IpPhone),
+            CardField::Email => Property::Single(Field::Mail),
+        });
+    }
+    if seen.contains(&CardField::NameParts) && seen.contains(&CardField::FullNameParts) {
+        return err(Error::Invalid);
+    }
+    if seen.contains(&CardField::Organization) && seen.contains(&CardField::OrganizationWithDivision) {
+        return err(Error::Invalid);
+    }
+    ok(properties)
+}
+
+// Validate additional selectors against the wire limits, before any
+// lookup. A particular reading may still have fewer than 128 list entries.
+fn extras(&[CardField] fields, &[CardExtra] choices) -> result<(), Error> {
+    if choices.len() > MAX_METHODS + 1 { return err(Error::Limit); }
+    let mut seen = BTreeSet::new();
+    let mut postal_box = false;
+    for &choice in choices {
+        if !seen.insert(choice) { return err(Error::Invalid); }
+        match choice {
+            CardExtra::PostOfficeBox(index) => {
+                if index >= MAX_CONTACT_VALUES || postal_box || !fields.contains(&CardField::PostalAddress) {
+                    return err(Error::Invalid);
+                }
+                postal_box = true;
+            }
+            CardExtra::AlternatePhone(_, index) | CardExtra::SmtpAlias(index) if index >= MAX_CONTACT_VALUES => {
+                return err(Error::Invalid);
+            }
+            _ => {}
+        }
+    }
+    if choices.len() > MAX_METHODS && !postal_box { return err(Error::Limit); }
+    ok(())
+}
+
+impl ContactSelection {
+    /// Derive the sections needed to preview a card from ContactDetails.
+    /// Extra phone numbers and aliases require read-only lists, never the
+    /// corresponding editable field. Confirm actual indices on the reading
+    /// before exporting. For a minimal direct export use find_vcard_as.
+    pub fn for_card(&[CardField] selected, &[CardExtra] additional) -> result<Self, Error> {
+        let properties = selection(selected)?;
+        extras(selected, additional)?;
+        let mut fields = Vec::new();
+        let mut address = false;
+        let mut names: &[NamePart] = &[];
+        let mut organization = Vec::new();
+        for item in properties {
+            match item {
+                Property::NameParts | Property::PostalAddress => address = true,
+                Property::FullNameParts => names = &NamePart::CARD,
+                Property::Organization(division) => {
+                    organization.push(OrganizationPart::Company);
+                    if division { organization.push(OrganizationPart::Division); }
+                }
+                Property::Single(field) => fields.push(field),
+                Property::Title => {}
+            }
+        }
+        let mut phones = Vec::new();
+        let mut email_addresses = false;
+        let mut post_office_boxes = false;
+        for &choice in additional {
+            match choice {
+                CardExtra::PrimaryPhone(kind) | CardExtra::AlternatePhone(kind, _) => {
+                    if !phones.contains(&kind) { phones.push(kind); }
+                }
+                CardExtra::PrimarySmtp | CardExtra::SmtpAlias(_) => email_addresses = true,
+                CardExtra::PostOfficeBox(_) => post_office_boxes = true,
+            }
+        }
+        let options = ContactOptions { fields: &fields, address, phones: &phones,
+            email_addresses, language: false };
+        Self::new(ContactRequest { options, names, organization: &organization, post_office_boxes,
+            ..ContactRequest::default() })
+    }
+}
+
+struct Writer {
+    version: CardVersion,
+    card: text,
+    emitted: BTreeSet<(&'static str, text)>,
+}
+
+impl Writer {
+    // Bind all output properties to the same version and byte budget.
+    fn new(CardVersion version) -> Self {
+        let card = format!("BEGIN:VCARD\r\n{}\r\n", version.marker());
+        Self { version, card, emitted: BTreeSet::new() }
+    }
+
+    // A fixed property name and separately escaped components prevent a value
+    // from introducing another property. Omit wholly absent optional properties.
+    fn property(&mut self, &'static str label, &[&str] parts) -> result<(), Error> {
+        let legacy = self.version == CardVersion::V3;
+        if !(legacy && label == "N") && parts.iter().all(|value| value.is_empty()) {
+            return ok(());
+        }
+        let mut line = label.to_owned();
+        line.push(':');
+        for (i, &value) in parts.iter().enumerate() {
+            if value.len() > 3 * 4096 { return err(Error::Limit); }
+            if i != 0 { line.push(';'); }
+            let street = label == "ADR;TYPE=work" && i == 2;
+            let escaped = logic::rv__card_value(value.into(), legacy || parts.len() > 1, street)
+                .ok_or(Error::Invalid)?;
+            line.push_str(&escaped);
+        }
+        self.card.push_str(&logic::rv__card_fold(line));
+        if self.card.len() > MAX_CARD { return err(Error::Limit); }
+        ok(())
+    }
+
+    // A proxy can repeat mail and an alternative can repeat a primary number.
+    // Keep the first occurrence of an identical output property.
+    fn method(&mut self, Field source, &str value) -> result<(), Error> {
+        let label = match (self.version, source) {
+            (CardVersion::V3, Field::Telephone | Field::IpPhone) => "TEL;TYPE=work,voice",
+            (CardVersion::V3, Field::Mobile) => "TEL;TYPE=work,cell",
+            (CardVersion::V3, Field::Fax) => "TEL;TYPE=work,fax",
+            (CardVersion::V3, Field::Pager) => "TEL;TYPE=work,pager",
+            (CardVersion::V4, Field::Telephone | Field::IpPhone) => r#"TEL;VALUE=text;TYPE="work,voice""#,
+            (CardVersion::V4, Field::Mobile) => r#"TEL;VALUE=text;TYPE="work,cell""#,
+            (CardVersion::V4, Field::Fax) => r#"TEL;VALUE=text;TYPE="work,fax""#,
+            (CardVersion::V4, Field::Pager) => r#"TEL;VALUE=text;TYPE="work,pager""#,
+            (_, Field::Mail) => "EMAIL;TYPE=work",
+            (_, Field::WebPage) => return err(Error::Invalid),
+        };
+        if value.encode_utf16().count() > source.capacity() { return err(Error::Limit); }
+        let key = if source == Field::Mail { value.to_ascii_lowercase() } else { value.to_owned() };
+        if !self.emitted.insert((label, key)) { return ok(()); }
+        if self.emitted.len() > MAX_METHODS { return err(Error::Limit); }
+        self.property(label, &[value])
+    }
+
+    // Include the closing marker in the complete card's size limit.
+    fn finish(self) -> result<text, Error> {
+        let mut card = self.card;
+        card.push_str("END:VCARD\r\n");
+        if card.len() > MAX_CARD { return err(Error::Limit); }
+        ok(card)
+    }
+}
+
+impl Contact {
+    /// Produce one UTF-8 vCard in the requested order, with a display name
+    /// and only the selected optional properties. Duplicate or unread fields
+    /// are errors. Missing values are omitted. No file or clipboard is used.
+    pub fn vcard(&self, &[CardField] selected) -> result<text, Error> {
+        CardExport { source: CardSource::Contact(self), fields: selected, draft: none() }.render()
+    }
+
+    /// Preview a card with unsaved edits from this exact contact snapshot.
+    /// A refreshed or unrelated draft cannot be combined with an old address.
+    /// Pending edits outside the explicit export selection stay private.
+    pub fn draft_vcard(&self, &Draft draft, &[CardField] selected) -> result<text, Error> {
+        CardExport { source: CardSource::Contact(self), fields: selected, draft: some(draft) }.render()
+    }
+}
+
+impl ContactDetails {
+    /// Borrow exactly the primary or indexed value selected for export.
+    /// A missing, unrequested or out-of-range choice has no substitute.
+    pub fn extra_value(&self, CardExtra choice) -> result<&str, Error> {
+        match self.extra(choice, none())? {
+            ExtraValue::Method(_, value) | ExtraValue::BoxNumber(value) => ok(value),
+        }
+    }
+
+    // Resolve the selection only against this record. A missing list,
+    // absent primary or out-of-bounds index cannot select a substitute.
+    fn extra<'a>(&'a self, CardExtra choice, option<&'a Draft> draft)
+        -> result<ExtraValue<'a>, Error> {
+        let (field, value) = match choice {
+            CardExtra::PostOfficeBox(index) => {
+                let value = self.list(DetailProperty::PostOfficeBoxes)?.get(index).ok_or(Error::Invalid)?;
+                return ok(ExtraValue::BoxNumber(value));
+            }
+            CardExtra::PrimarySmtp => (Field::Mail, self.email_addresses()
+                .and_then(|mail| mail.primary_smtp.as_deref())),
+            CardExtra::SmtpAlias(index) => (Field::Mail,
+                self.list(DetailProperty::SmtpAliases)?.get(index).map(String::as_str)),
+            CardExtra::AlternatePhone(kind, index) => (kind.attributes().0,
+                self.list(DetailProperty::AlternatePhones(kind))?.get(index).map(String::as_str)),
+            CardExtra::PrimaryPhone(kind) => {
+                let phones = self.phones().ok_or(Error::Invalid)?;
+                let list = phones.lists.iter().find(|list| list.kind == kind).ok_or(Error::Invalid)?;
+                let field = kind.attributes().0;
+                let value = if let Some(edits) = draft.filter(|d| d.profile().requested(field)) {
+                    edits.value(field)
+                } else {
+                    list.primary.as_deref()
+                };
+                (field, value)
+            }
+        };
+        ok(ExtraValue::Method(field, value.ok_or(Error::Invalid)?))
+    }
+
+    /// Export selected profile properties followed by individual additional
+    /// work methods. Organization accepts a separate company reading or
+    /// the address projection. No list is exported implicitly.
+    pub fn vcard(&self, &[CardField] selected, &[CardExtra] additional) -> result<text, Error> {
+        self.export(selected, additional, none(), CardVersion::V4)
+    }
+
+    /// Preview pending edits alongside selected methods from the same read.
+    /// A primary phone uses its pending value through either selection path.
+    /// Editing mail never changes the primary SMTP proxy or its aliases.
+    pub fn draft_vcard(&self, &Draft draft, &[CardField] selected, &[CardExtra] additional)
+        -> result<text, Error> {
+        self.export(selected, additional, some(draft), CardVersion::V4)
+    }
+
+    // Resolve all extra methods first. The shared renderer also checks that
+    // the draft and the address belong to this profile.
+    fn export(&self, &[CardField] selected, &[CardExtra] additional, option<&Draft> draft,
+        CardVersion version) -> result<text, Error> {
+        let properties = selection(selected)?;
+        extras(selected, additional)?;
+        let mut extra = Supplement { address: self.address(), names: self.names(),
+            organization: self.organization(), ..Supplement::default() };
+        for &choice in additional {
+            match self.extra(choice, draft)? {
+                ExtraValue::Method(field, value) => extra.methods.push((field, value)),
+                ExtraValue::BoxNumber(value) => extra.postal_box = some(value),
+            }
+        }
+        self.profile().render(&properties, draft, version, extra)
+    }
+}
+
+impl CardRecord {
+    /// Compare the formatted name and explicitly selected display fields.
+    /// Require WithDetails and an existing contact, with no identity lookup.
+    /// For telephone and email choices use ImportedCard::review instead.
+    pub fn compare_details<'a>(&self, &'a ContactDetails contact, &[CardField] selected,
+        option<usize> postal_box) -> result<CardComparison<'a>, Error> {
+        let details = self.details.as_ref().ok_or(Error::Invalid)?;
+        let properties = selection(selected)?;
+        if postal_box.is_some() && !selected.contains(&CardField::PostalAddress) {
+            return err(Error::Invalid);
+        }
+        let extra = Supplement {
+            address: contact.address(), names: contact.names(), organization: contact.organization(),
+            postal_box: postal_box.map(|index| contact.extra_value(CardExtra::PostOfficeBox(index))).transpose()?,
+            ..Supplement::default()
+        };
+        let profile = contact.profile();
+        let mut fields = Vec::with_capacity(selected.len());
+        for (&field, property) in selected.iter().zip(properties) {
+            let (_, components) = property.components(profile, &extra)?;
+            fields.push(details.compare(field, components)?);
+        }
+        ok(CardComparison { display_name_matches: profile.name == self.card.name(), fields })
+    }
+}
+
+impl Profile {
+    // A local export and an exact directory lookup share all value checks.
+    fn render(&self, &[Property] properties, option<&Draft> draft, CardVersion version,
+        Supplement<'_> extra) -> result<text, Error> {
+        let address = extra.address;
+        if draft.is_some_and(|edits| edits.profile() != self)
+            || extra.names.is_some_and(|n| self.user() != &n.user || self.version() != n.version)
+            || extra.organization.is_some_and(|o| self.user() != &o.user || self.version() != o.version)
+            || address.is_some_and(|a| self.user() != &a.user || self.version() != a.version) {
+            return err(Error::Changed);
+        }
+        if !clean(&self.name, 4096) || self.name.trim().is_empty() { return err(Error::Invalid); }
+        let mut output = Writer::new(version);
+        output.property("FN", &[&self.name])?;
+        let structured = properties.iter().any(|p| matches!(p, Property::NameParts | Property::FullNameParts));
+        if version == CardVersion::V3 && !structured {
+            output.property("N", &["", "", "", "", ""])?;
+        }
+        for &item in properties {
+            if let Property::Single(source) = item {
+                if !self.requested(source) { return err(Error::Invalid); }
+                let value = match draft {
+                    Some(pending) => pending.value(source),
+                    None => self.value(source),
+                };
+                if let Some(value) = value { output.method(source, value)?; }
+            } else {
+                let (label, parts) = item.components(self, &extra)?;
+                output.property(label, &parts)?;
+            }
+        }
+        for (field, value) in extra.methods { output.method(field, value)?; }
+        output.finish()
+    }
+}
+
+impl Directory {
+    /// Export one eligible contact in one exact lookup. Request only the
+    /// selected properties, the name, version and normal identity checks.
+    /// Matching by mail does not include that address unless Email is selected.
+    pub fn find_vcard(&mut self, UserKey<'_> key, &[CardField] selected) -> result<option<text>, Error> {
+        self.find_vcard_as(key, selected, CardVersion::V4)
+    }
+
+    /// Choose the card version for this one lookup. A mandatory empty N
+    /// does not cause a lookup of unselected name parts.
+    pub fn find_vcard_as(&mut self, UserKey<'_> key, &[CardField] selected, CardVersion version)
+        -> result<option<text>, Error> {
+        let properties = selection(selected)?;
+        let mut attributes = vec!["uSNChanged", "displayName", "cn"];
+        let mut fields = Vec::new();
+        for &item in &properties {
+            match item {
+                Property::NameParts => attributes.extend(["sn", "givenName", "initials"]),
+                Property::FullNameParts => ContactNames::include(&mut attributes, &NamePart::CARD)?,
+                Property::Organization(division) => {
+                    attributes.extend(["company", "department"]);
+                    if division { attributes.push("division"); }
+                }
+                Property::Title => attributes.push("title"),
+                Property::PostalAddress => attributes.extend(["streetAddress", "l", "st", "postalCode", "co"]),
+                Property::Single(field) => {
+                    attributes.push(field.attribute());
+                    fields.push(field);
+                }
+            }
+        }
+        let Some((user, row)) = self.find_row(key, &attributes)? else { return ok(none()); };
+        let profile = row.profile(&self.scope, user.clone(), &fields)?;
+        let names = selected.contains(&CardField::FullNameParts)
+            .then(|| ContactNames::from_entry(user.clone(), &row, &NamePart::CARD)).transpose()?;
+        let organization = selected.contains(&CardField::OrganizationWithDivision)
+            .then(|| ContactOrganization::from_entry(user.clone(), &row,
+                &[OrganizationPart::Company, OrganizationPart::Division])).transpose()?;
+        let address = row.address(user)?;
+        let extra = Supplement { address: some(&address), names: names.as_ref(),
+            organization: organization.as_ref(), ..Supplement::default() };
+        profile.render(&properties, none(), version, extra).map(Some)
+    }
+}

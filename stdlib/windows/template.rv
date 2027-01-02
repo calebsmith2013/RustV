@@ -1,0 +1,110 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Parse environment references once and resolve them against selected blocks.
+
+use super::Error;
+use super::environment::{Block, MAX_UNITS};
+use super::paths::Relative;
+use std::ops::Range;
+
+/// Preserve unresolved references literally or fail the entire expansion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing { Preserve, Reject }
+
+/// One occurrence in the original string. The byte range includes both
+/// percent signs and is always safe for slicing the original UTF-8 source.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Reference<'a> {
+    pub name: &'a str,
+    pub range: Range<usize>,
+}
+
+/// A borrowed template. Neither parsing nor expansion reads the process
+/// environment, the registry or the file system.
+pub struct Template<'a> {
+    source: &'a str,
+    references: Vec<Reference<'a>>,
+}
+
+// Enforce the output bound before extending the allocated string.
+fn append(&mut text output, &mut usize units, &str part) -> result<(), Error> {
+    *units += part.encode_utf16().count();
+    if *units > MAX_UNITS { return err(Error::Limit); }
+    output.push_str(part);
+    ok(())
+}
+
+impl<'a> Template<'a> {
+    /// Parse nonoverlapping %NAME% pairs. Empty pairs, names containing an
+    /// equals sign and an unmatched percent sign remain ordinary text.
+    pub fn parse(&'a str source) -> result<Self, Error> {
+        if source.len() > MAX_UNITS * 3 || source.encode_utf16().count() > MAX_UNITS {
+            return err(Error::Limit);
+        }
+        if source.contains('\0') { return err(Error::Invalid); }
+        let mut references = Vec::new();
+        let mut offset = 0;
+        while let Some(relative) = source[offset..].find('%') {
+            let open = offset + relative;
+            let start = open + 1;
+            let Some(length) = source[start..].find('%') else { break; };
+            let name = &source[start..start + length];
+            offset = start + length + 1;
+            if !name.is_empty() && !name.contains('=') {
+                references.push(Reference { name, range: open..offset });
+            }
+        }
+        ok(Self { source, references })
+    }
+
+    /// Return occurrences in source order, retaining duplicates and spelling.
+    pub fn references(&self) -> &[Reference<'a>] { &self.references }
+
+    /// Locate every unresolved occurrence without returning variable values.
+    /// Present empty strings count as resolved.
+    pub fn missing(&self, &Block variables) -> result<Vec<Reference<'a>>, Error> {
+        let mut missing = Vec::new();
+        for reference in &self.references {
+            if variables.get(reference.name)?.is_none() { missing.push(reference.clone()); }
+        }
+        ok(missing)
+    }
+
+    /// Require all references to resolve and validate the resulting relative
+    /// path, including any separators supplied by the replacement values.
+    pub fn relative(&self, &Block variables) -> result<Relative, Error> {
+        Relative::parse(&self.expand(variables, Missing::Reject)?)
+    }
+
+    /// Expand each occurrence once. Substitutions never introduce further
+    /// lookups. Reject mode reports Error::Unavailable for a missing value.
+    pub fn expand(&self, &Block variables, Missing missing) -> result<text, Error> {
+        self.expand_over(variables, none(), missing)
+    }
+
+    // Keep staged values separate from the prior layer. An explicitly
+    // empty value in the upper block still hides a lower definition.
+    pub(super) fn expand_over(&self, &Block variables, option<&Block> base, Missing missing)
+        -> result<text, Error> {
+        let mut output = String::new();
+        let mut units = 0;
+        let mut start = 0;
+        for reference in &self.references {
+            let span = &reference.range;
+            append(&mut output, &mut units, &self.source[start..span.start])?;
+            let found = match (variables.get(reference.name)?, base) {
+                (None, Some(lower)) => lower.get(reference.name)?,
+                (value, _) => value,
+            };
+            let replacement = match found {
+                Some(value) => value,
+                None if missing == Missing::Preserve => &self.source[span.start..span.end],
+                None => return err(Error::Unavailable),
+            };
+            append(&mut output, &mut units, replacement)?;
+            start = span.end;
+        }
+        append(&mut output, &mut units, &self.source[start..])?;
+        ok(output)
+    }
+}

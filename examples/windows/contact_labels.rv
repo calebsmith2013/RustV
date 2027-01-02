@@ -1,0 +1,45 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Preview a sheet from two in-memory business cards. No directory session,
+//! user data, printer connection or display window is required.
+
+use rustv_winldap::{CardProjection, CardRecord};
+use rustv_windows::Error;
+use rustv_windows::breaks::Direction;
+use rustv_windows::dpi::Dpi;
+use rustv_windows::layout::Wrap;
+use rustv_windows::paper::{Dimensions, Grid, Insets, Order, Paper};
+use rustv_windows::typography::UiFonts;
+
+const CONTACTS: &str = concat!(
+    "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:East Lab\r\nTITLE:Research\r\nEND:VCARD\r\n",
+    "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:West Lab\r\nTITLE:Operations\r\nEND:VCARD\r\n",
+);
+
+// Physical units are micrometres. The first label was already used.
+fn main() -> result<(), Error> {
+    let cards = CardRecord::parse_file(CONTACTS, CardProjection::WithDetails)
+        .map_err(|_| Error::Invalid)?;
+    let grid = Grid {
+        page: Paper::A4.dimensions().ok_or(Error::Unavailable)?,
+        rows: 4, columns: 2,
+        margins: Insets { left: 5000, right: 5000, top: 5000, bottom: 5000 },
+        label: Dimensions { width: 95000, height: 65000 },
+        padding: Insets { left: 2000, right: 2000, top: 2000, bottom: 2000 },
+        gap: Dimensions { width: 5000, height: 1000 },
+    };
+    let sheet = grid.plan(Dpi::LOGICAL, Order::Across, 1, cards.len())?;
+    let font = UiFonts::current()?.message.with_size(120, sheet.dpi())?;
+    let measure = font.measurer()?;
+    let mut overflow = 0;
+    for (row, record) in cards.iter().enumerate() {
+        let title = record.details.as_ref().and_then(|fields| fields.titles.first())
+            .ok_or(Error::Invalid)?;
+        let label = format!("{}\r\n{title}", record.card.name());
+        let preview = sheet.preview(row, &label, &measure, Direction::LeftToRight, Wrap::WordOrCharacter)?;
+        if preview.too_wide || preview.too_tall { overflow += 1; }
+    }
+    assert_eq!((sheet.pages(), sheet.slots().len()), (1, 2));
+    println!("Prepared {} labels, {overflow} need adjustment", cards.len());
+    ok(())
+}

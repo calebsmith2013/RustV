@@ -1,0 +1,718 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Read named application preferences under the existing policy precedence.
+//! Expand templates only against an explicit, isolated environment block.
+
+use super::{Error, NameIndex, environment, locations, ordinal, overlays, wide};
+use super::changes::{Change, Policy, Wake, Watch, WatchSet};
+use super::desktop::SettingsChange;
+use super::environment::{Block, Composition, Expansion, Layer, Missing, Persistent, PersistentChanges,
+    Scope, Template, UserPath, VariableChange};
+use super::paths::Relative;
+use super::profile::DataLocation;
+use super::settings::{Application, Inspection, Setting, Source, Value};
+use super::timers::Timer;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// A switch accepts only DWORD 0 or 1. TextOrTemplate allows both REG_SZ and
+/// REG_EXPAND_SZ. ResolvedText additionally rejects unresolved references.
+/// Text alone requires a literal string. RelativePath requires a validated
+/// relative file name or subpath after any template expansion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind { Switch, Unsigned, Text, TextOrTemplate, ResolvedText, Strings, RelativePath }
+
+/// Root positions in the diagnosis refer to byte ranges of the original
+/// percent-delimited references. Neither the resolved value nor the stored
+/// template is copied into this report.
+pub struct TemplateReview<'a> {
+    pub ranges: Vec<Range<usize>>,
+    pub trace: overlays::Trace<'a>,
+    pub diagnosis: overlays::Diagnosis,
+}
+
+impl Kind {
+    // Keep the missing-reference rules identical for review and resolution.
+    fn missing(self) -> result<Missing, Error> {
+        match self {
+            Self::TextOrTemplate => ok(Missing::Preserve),
+            Self::ResolvedText | Self::RelativePath => ok(Missing::Reject),
+            _ => err(Error::Malformed),
+        }
+    }
+
+    // The reference names in a trace borrow the original string, so the
+    // temporary parser and its occurrence table can both be discarded.
+    pub(super) fn diagnose<'a>(self, &'a str source, &'a overlays::Plan<'a> plan, &Block base)
+        -> result<TemplateReview<'a>, Error> {
+        let missing = self.missing()?;
+        let template = Template::parse(source)?;
+        let trace = plan.trace_template(base, &template)?;
+        let diagnosis = trace.diagnose(missing);
+        let ranges = template.references().iter().map(|reference| reference.range.clone()).collect();
+        ok(TemplateReview { ranges, trace, diagnosis })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Resolution { Stored, Expanded(text), Path(Relative) }
+
+/// A resolved application preference, including the original typed setting.
+/// A missing setting and an empty value have distinct representations.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Preference {
+    name: text,
+    key: Vec<u16>,
+    kind: Kind,
+    setting: option<Setting>,
+    resolution: Resolution,
+}
+
+/// Both sides retain the source, raw registry type and any expanded text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Difference {
+    pub before: Preference,
+    pub after: Preference,
+}
+
+/// A set of up to 64 application preferences in caller order. Windows reads
+/// each setting separately. Refresh replaces the collection as a whole.
+pub struct Snapshot {
+    application: Application,
+    entries: Vec<Preference>,
+}
+
+/// Application preferences and the exact block used for their expansions.
+/// Persistent reads and preference resolution use the current thread's
+/// user profile. Refresh from the same Windows user context as capture.
+pub struct Context {
+    persistent: Persistent,
+    variables: Block,
+    preferences: Snapshot,
+    composition: Composition,
+}
+
+/// A local alternative to a captured environment. Both sides use exactly
+/// the same registry settings, including their policy source and raw type.
+/// No watcher is consumed or rearmed by creating or inspecting a preview.
+pub struct Preview<'a> {
+    before: &'a Snapshot,
+    variables: Block,
+    variable_changes: Vec<VariableChange>,
+    preferences: Snapshot,
+}
+
+/// A reference affected by a proposed change, even when the final text
+/// remains equal. The indices refer to the preview's preference entries
+/// and variable changes. No preference or environment values are copied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Impact {
+    pub preference: usize,
+    pub variable_change: usize,
+    pub range: Range<usize>,
+    pub result_changed: bool,
+}
+
+/// A raw layer can change without affecting the block. Conversely, changing
+/// the caller-supplied base can change the block without a registry change.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Changes {
+    pub persistent: PersistentChanges,
+    pub variables_changed: bool,
+    pub variable_changes: Vec<VariableChange>,
+    pub preferences: Vec<Difference>,
+}
+
+/// A source that can cause an application to reload its configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    Setting(Source),
+    Environment(Scope),
+    Policy(Policy),
+    /// Retry missing registrations and reread settings periodically.
+    /// Use a positive whole-millisecond interval.
+    Recheck(Duration),
+}
+
+/// Events coalesced into one refresh. Recheck also covers a manual reload
+/// or a prior failure while rearming a signaled Windows handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger { Attached(Input), Signaled(Input, Change), Recheck }
+
+/// The inputs that prompted the read and the differences actually observed.
+/// A signal can describe an unrelated value and produce no differences.
+pub struct Update {
+    pub triggers: Vec<Trigger>,
+    pub changes: Changes,
+}
+
+/// Watch selected sources without creating registry keys. Each poll or wait
+/// also attempts to attach missing keys. Keep this in one Windows user context.
+pub struct Monitor {
+    context: Context,
+    sources: Vec<Input>,
+    active: WatchSet<Input>,
+    pending: Vec<Trigger>,
+}
+
+impl Input {
+    /// Arm a single source. Missing keys yield none. A process environment
+    /// has no persistent notification source.
+    pub fn watch(self, &Application app) -> result<option<Watch>, Error> {
+        match self {
+            Self::Setting(source) => app.watch(source),
+            Self::Environment(scope) => environment::watch(scope),
+            Self::Policy(target) => Watch::policy(target).map(Some),
+            Self::Recheck(period) => Timer::periodic(period).watch().map(Some),
+        }
+    }
+}
+
+/// Arm selected inputs before capturing values. Missing keys are absent from
+/// labels(). Call Input::watch again to attach a newly created key.
+pub fn watch(&Application app, &[Input] sources) -> result<WatchSet<Input>, Error> {
+    if sources.len() > 64 { return err(Error::Limit); }
+    for (index, source) in sources.iter().enumerate() {
+        if *source == Input::Environment(Scope::Process) || sources[..index].contains(source) {
+            return err(Error::Invalid);
+        }
+    }
+    let mut set = WatchSet::new();
+    for &source in sources {
+        if let Some(watch) = source.watch(app)? { set.insert(source, watch)?; }
+    }
+    ok(set)
+}
+
+// Apply the same name limit as the registry reader, before resolving any key.
+fn key(&str name) -> result<Vec<u16>, Error> {
+    if name.is_empty() { return err(Error::Invalid); }
+    wide(name, 16383)
+}
+
+impl Preference {
+    // Reuse the exact name and expected type without copying the last result.
+    fn unresolved(&self) -> Self {
+        Self { name: self.name.clone(), key: self.key.clone(), kind: self.kind,
+            setting: None, resolution: Resolution::Stored }
+    }
+
+    /// Interpret a previously inspected winner with exactly the same schema
+    /// and template rules as a snapshot. No registry source is read again.
+    pub fn from_inspection(&Inspection inspection, Kind kind, &Block variables) -> result<Self, Error> {
+        let name = inspection.name();
+        let mut item = Self { name: name.to_owned(), key: key(name)?, kind,
+            setting: None, resolution: Resolution::Stored };
+        item.interpret(inspection.effective()?.cloned(), variables)?;
+        ok(item)
+    }
+
+    /// Return the exact spelling supplied at capture time.
+    pub fn name(&self) -> &str { &self.name }
+
+    /// Return the expected type, even when no source has a value.
+    pub fn kind(&self) -> Kind { self.kind }
+
+    /// Borrow the winning setting with its original, unexpanded registry data.
+    pub fn setting(&self) -> option<&Setting> { self.setting.as_ref() }
+
+    /// Borrow the original expandable template if one was supplied.
+    /// Percent signs in ordinary string values always stay literal.
+    pub fn template(&self) -> result<option<Template<'_>>, Error> {
+        match self.setting.as_ref().map(|s| &s.value) {
+            Some(Value::Expandable(value)) => Template::parse(value).map(Some),
+            _ => ok(none()),
+        }
+    }
+
+    /// Inspect the inputs a stored template would use under a proposed
+    /// plan, even when a missing input or cycle would prevent expansion.
+    /// A literal or absent setting has no template and returns none.
+    pub fn trace<'a>(&'a self, &'a overlays::Plan<'a> plan, &Block base)
+        -> result<option<overlays::Trace<'a>>, Error> {
+        let Some(template) = self.template()? else { return ok(none()); };
+        plan.trace_template(base, &template).map(Some)
+    }
+
+    /// Explain a proposed environment's effect on the dependencies of the
+    /// stored template. Literal and absent values have no template to check.
+    pub fn diagnose<'a>(&'a self, &'a overlays::Plan<'a> plan, &Block base)
+        -> result<option<TemplateReview<'a>>, Error> {
+        match self.setting.as_ref().map(|setting| &setting.value) {
+            Some(Value::Expandable(source)) => self.kind.diagnose(source, plan, base).map(Some),
+            _ => ok(none()),
+        }
+    }
+
+    /// Read a boolean switch. A wrong accessor is an input error.
+    pub fn switch(&self) -> result<option<bool>, Error> {
+        if self.kind != Kind::Switch { return err(Error::Invalid); }
+        match self.setting.as_ref().map(|s| &s.value) {
+            None => ok(none()),
+            Some(Value::Dword(value)) => ok(some(*value != 0)),
+            _ => err(Error::Malformed),
+        }
+    }
+
+    /// Widen a DWORD or return a QWORD without truncating it.
+    pub fn unsigned(&self) -> result<option<u64>, Error> {
+        if self.kind != Kind::Unsigned { return err(Error::Invalid); }
+        match self.setting.as_ref().map(|s| &s.value) {
+            None => ok(none()),
+            Some(Value::Dword(value)) => ok(some(u64::from(*value))),
+            Some(Value::Qword(value)) => ok(some(*value)),
+            _ => err(Error::Malformed),
+        }
+    }
+
+    /// Borrow the effective text. Literal percent signs in REG_SZ stay literal.
+    pub fn string(&self) -> result<option<&str>, Error> {
+        if !matches!(self.kind, Kind::Text | Kind::TextOrTemplate | Kind::ResolvedText) {
+            return err(Error::Invalid);
+        }
+        match self.setting.as_ref().map(|s| &s.value) {
+            None => ok(none()),
+            Some(Value::String(value)) => ok(some(value.as_str())),
+            Some(Value::Expandable(_)) => match &self.resolution {
+                Resolution::Expanded(value) => ok(some(value.as_str())),
+                _ => err(Error::Malformed),
+            },
+            _ => err(Error::Malformed),
+        }
+    }
+
+    /// Borrow an ordered multi-string, preserving a present empty list.
+    pub fn strings(&self) -> result<option<&[text]>, Error> {
+        if self.kind != Kind::Strings { return err(Error::Invalid); }
+        match self.setting.as_ref().map(|s| &s.value) {
+            None => ok(none()),
+            Some(Value::Strings(items)) => ok(some(items.as_slice())),
+            _ => err(Error::Malformed),
+        }
+    }
+
+    /// Borrow a validated relative path. This performs no file system access.
+    pub fn path(&self) -> result<option<&Relative>, Error> {
+        if self.kind != Kind::RelativePath { return err(Error::Invalid); }
+        match &self.resolution {
+            Resolution::Stored if self.setting.is_none() => ok(none()),
+            Resolution::Path(path) => ok(some(path)),
+            _ => err(Error::Malformed),
+        }
+    }
+
+    // Resolve once and stop on malformed higher-precedence data. Falling
+    // through to a lower-precedence source would hide the configuration error.
+    fn load(&mut self, &Application app, &Block variables) -> result<(), Error> {
+        let setting = app.resolve(&self.name)?;
+        self.interpret(setting, variables)
+    }
+
+    // Stage both the stored and expanded values before publishing either.
+    fn interpret(&mut self, option<Setting> setting, &Block variables) -> result<(), Error> {
+        let resolution = match (self.kind, setting.as_ref().map(|s| &s.value)) {
+            (_, None) | (Kind::Switch, Some(Value::Dword(0 | 1)))
+                | (Kind::Unsigned, Some(Value::Dword(_) | Value::Qword(_)))
+                | (Kind::Text | Kind::TextOrTemplate | Kind::ResolvedText, Some(Value::String(_)))
+                | (Kind::Strings, Some(Value::Strings(_))) => Resolution::Stored,
+            (Kind::RelativePath, Some(Value::String(path))) => {
+                Resolution::Path(Relative::parse(path)?)
+            }
+            (kind, Some(Value::Expandable(template))) => {
+                let missing = kind.missing()?;
+                let expanded = Template::parse(template)?.expand(variables, missing)?;
+                if kind == Kind::RelativePath { Resolution::Path(Relative::parse(&expanded)?) }
+                else { Resolution::Expanded(expanded) }
+            }
+            _ => return err(Error::Malformed),
+        };
+        self.setting = setting;
+        self.resolution = resolution;
+        ok(())
+    }
+}
+
+impl Snapshot {
+    // Validate the complete selection before reading registry values.
+    pub(super) fn plan(&[(&str, Kind)] requests) -> result<Vec<Preference>, Error> {
+        if requests.len() > 64 { return err(Error::Limit); }
+        let mut entries: Vec<Preference> = Vec::with_capacity(requests.len());
+        let mut units = 0;
+        for &(name, kind) in requests {
+            let key = key(name)?;
+            units += key.len();
+            if units > 65536 { return err(Error::Limit); }
+            for item in &entries {
+                if ordinal(&item.key, &key)?.is_eq() { return err(Error::Invalid); }
+            }
+            entries.push(Preference { name: name.to_owned(), key, kind,
+                setting: None, resolution: Resolution::Stored });
+        }
+        ok(entries)
+    }
+
+    // Both ordinary capture and policy review prepare and validate the
+    // entire schema before installing its resolved entries in caller order.
+    pub(super) fn from_plan(&Application app, Vec<Preference> entries) -> Self {
+        Self { application: app.clone(), entries }
+    }
+
+    // Resolve the validated plan using a single supplied block.
+    fn resolve(&Application app, Vec<Preference> plan, &Block variables) -> result<Self, Error> {
+        let mut entries = plan;
+        for item in &mut entries { item.load(app, variables)?; }
+        ok(Self::from_plan(app, entries))
+    }
+
+    /// Validate all names and kinds before reading machine policy, user
+    /// policy, user preferences and machine preferences in that order.
+    pub fn capture(&Application app, &[(&str, Kind)] requests, &Block variables)
+        -> result<Self, Error> {
+        Self::resolve(app, Self::plan(requests)?, variables)
+    }
+
+    /// Borrow every requested entry, including those with no stored value.
+    pub fn entries(&self) -> &[Preference] { &self.entries }
+
+    /// Match a requested setting using Windows ordinal comparison. A name
+    /// outside the selection is an error, distinct from a missing value.
+    pub fn get(&self, &str name) -> result<&Preference, Error> {
+        let key = key(name)?;
+        for item in &self.entries {
+            if ordinal(&item.key, &key)?.is_eq() { return ok(item); }
+        }
+        err(Error::Invalid)
+    }
+
+    /// Find preferences whose original template directly references this
+    /// variable. Return each preference once, even for repeated occurrences
+    /// or missing variables. Literal registry strings have no dependencies.
+    pub fn dependents(&self, &str name) -> result<Vec<&Preference>, Error> {
+        let target = environment::key(name)?;
+        let mut matches = Vec::new();
+        for entry in &self.entries {
+            let Some(template) = entry.template()? else { continue; };
+            for reference in template.references() {
+                if ordinal(&target, &environment::key(reference.name)?)?.is_eq() {
+                    matches.push(entry);
+                    break;
+                }
+            }
+        }
+        ok(matches)
+    }
+
+    /// Return preferences that reach a named input of the original base,
+    /// including indirect references and optional PATH appends. A binding
+    /// that completely hides this input stops that dependency.
+    pub fn base_dependents(&self, &str name, &overlays::Plan<'_> plan, &Block base)
+        -> result<Vec<&Preference>, Error> {
+        let target = environment::key(name)?;
+        let mut matches = Vec::new();
+        for entry in &self.entries {
+            let Some(trace) = entry.trace(plan, base)? else { continue; };
+            for input in trace.base_names() {
+                if ordinal(&target, &environment::key(input)?)?.is_eq() {
+                    matches.push(entry);
+                    break;
+                }
+            }
+        }
+        ok(matches)
+    }
+
+    /// Resolve the stored settings against another isolated environment.
+    /// No source is read again. Reject the whole result if a required
+    /// placeholder becomes unavailable or a relative path becomes invalid.
+    pub fn with_variables(&self, &Block variables) -> result<Self, Error> {
+        let mut entries = Vec::with_capacity(self.entries.len());
+        for previous in &self.entries {
+            let mut item = previous.unresolved();
+            item.interpret(previous.setting.clone(), variables)?;
+            entries.push(item);
+        }
+        ok(Self { application: self.application.clone(), entries })
+    }
+
+    /// Resolve a relative-path setting below this application's selected
+    /// data directory. Missing settings return none without a folder lookup.
+    /// This does not create files or resolve links in existing directories.
+    pub fn data_path(&self, &str name, DataLocation location) -> result<option<PathBuf>, Error> {
+        let Some(relative) = self.get(name)?.path()? else { return ok(none()); };
+        relative.under(&self.application.data_directory(location)?).map(Some)
+    }
+
+    /// Reuse a configured path from a folder selection. Missing preferences
+    /// yield none before the folder selection is consulted.
+    pub fn data_path_in(&self, &str name, DataLocation location, &locations::Snapshot folders)
+        -> result<option<PathBuf>, Error> {
+        let Some(relative) = self.get(name)?.path()? else { return ok(none()); };
+        relative.under(&self.application.data_directory_in(folders, location)?).map(Some)
+    }
+
+    /// Re-evaluate all sources and templates. Source-only changes and
+    /// changes to expansion results are reported. On any failure the
+    /// previous snapshot remains available for inspection.
+    pub fn refresh(&mut self, &Block variables) -> result<Vec<Difference>, Error> {
+        let mut next = Vec::with_capacity(self.entries.len());
+        for previous in &self.entries {
+            let mut item = previous.unresolved();
+            item.load(&self.application, variables)?;
+            next.push(item);
+        }
+        let previous = std::mem::replace(&mut self.entries, next);
+        let mut changes = Vec::new();
+        for (before, after) in previous.into_iter().zip(&self.entries) {
+            if &before != after {
+                changes.push(Difference { before, after: after.clone() });
+            }
+        }
+        ok(changes)
+    }
+}
+
+impl Context {
+    /// Read selected persistent variables and resolve application settings
+    /// against their combined block. No process values are inherited. The
+    /// missing-name rule applies to environment templates. Each preference
+    /// uses its own Kind to determine whether unresolved references are valid.
+    pub fn capture(&Application app, &[(&str, Kind)] requests, &[&str] names,
+        &Block base, UserPath user_path, Missing missing) -> result<Self, Error> {
+        Self::capture_with(app, requests, names, base,
+            Composition { user_path, missing, expansion: Expansion::Once })
+    }
+
+    /// Select single-pass or dependency-aware expansion explicitly. Use
+    /// this same policy for both the initial read and every later refresh.
+    pub fn capture_with(&Application app, &[(&str, Kind)] requests, &[&str] names,
+        &Block base, Composition composition) -> result<Self, Error> {
+        let plan = Snapshot::plan(requests)?;
+        let persistent = Persistent::capture(names)?;
+        let variables = persistent.compose_with(base, composition)?;
+        let preferences = Snapshot::resolve(app, plan, &variables)?;
+        ok(Self { persistent, variables, preferences, composition })
+    }
+
+    /// Borrow the unexpanded registry readings for the selected names.
+    pub fn persistent(&self) -> &Persistent { &self.persistent }
+
+    /// Borrow the resolved block, including the explicit base.
+    pub fn variables(&self) -> &Block { &self.variables }
+
+    /// Borrow the preferences resolved against this same block.
+    pub fn preferences(&self) -> &Snapshot { &self.preferences }
+
+    /// Return the policy this context uses for subsequent persistent reads.
+    pub fn composition(&self) -> Composition { self.composition }
+
+    /// Reuse the original machine and user readings at the bottom of an
+    /// application plan. Additional layers can be pushed before previewing.
+    pub fn environment_plan(&self) -> result<overlays::Plan<'_>, Error> {
+        overlays::Plan::persistent(&self.persistent, self.composition)
+    }
+
+    /// Evaluate a complete plan over its own explicit base before resolving
+    /// preferences. Captured persistent values are included only if the plan
+    /// itself contains them, for example through environment_plan.
+    pub fn preview_plan(&self, &overlays::Plan<'_> plan, &Block base) -> result<Preview<'_>, Error> {
+        self.preview(plan.compose(base)?)
+    }
+
+    /// Preview an explicit final block using the captured preference values.
+    /// The block can include application edits or a revised path list.
+    pub fn preview(&self, Block variables) -> result<Preview<'_>, Error> {
+        let variable_changes = variables.changes_since(&self.variables)?;
+        let preferences = self.preferences.with_variables(&variables)?;
+        ok(Preview { before: &self.preferences, variables, variable_changes, preferences })
+    }
+
+    /// Evaluate simultaneous environment edits against this exact snapshot.
+    /// Return none for unmet conditions or absent copy sources. Invalid
+    /// names, malformed settings and expansion failures remain errors.
+    pub fn preview_edits(&self, &[environment::Edit<'_>] edits) -> result<option<Preview<'_>>, Error> {
+        self.variables.review(edits)?.into_block().map(|block| self.preview(block)).transpose()
+    }
+
+    /// Recompose both captured persistent layers on another base using
+    /// the supplied policy. No process or registry values are read.
+    pub fn preview_base(&self, &Block base, Composition options) -> result<Preview<'_>, Error> {
+        self.preview(self.persistent.compose_with(base, options)?)
+    }
+
+    /// Overlay selected application bindings, for example an INI section,
+    /// after the persistent values. The active context stays unchanged.
+    pub fn preview_layer(&self, &Layer<'_> layer, Composition options) -> result<Preview<'_>, Error> {
+        self.preview(layer.compose(&self.variables, options)?)
+    }
+
+    /// Re-read both layers and the original preferences with a supplied
+    /// base. Any failure preserves all three previous views. Individual
+    /// Windows reads can still observe changes between calls.
+    pub fn refresh(&mut self, &Block base) -> result<Changes, Error> {
+        let next = self.persistent.reread()?;
+        let variables = next.compose_with(base, self.composition)?;
+        let variable_changes = variables.changes_since(&self.variables)?;
+        let preferences = self.preferences.refresh(&variables)?;
+        let variables_changed = !variable_changes.is_empty();
+        let persistent = self.persistent.install(next);
+        self.variables = variables;
+        ok(Changes { persistent, variables_changed, variable_changes, preferences })
+    }
+}
+
+impl Preview<'_> {
+    /// Borrow the proposed final child environment.
+    pub fn variables(&self) -> &Block { &self.variables }
+
+    /// Inspect names and change kinds without exposing variable values.
+    pub fn variable_changes(&self) -> &[VariableChange] { &self.variable_changes }
+
+    /// Inspect the complete alternative application configuration.
+    pub fn preferences(&self) -> &Snapshot { &self.preferences }
+
+    /// Borrow only changed preferences, in selection order, with the
+    /// current result first and the proposed result second.
+    pub fn changed_preferences(&self) -> Vec<(&Preference, &Preference)> {
+        self.before.entries.iter().zip(&self.preferences.entries)
+            .filter(|(before, after)| before != after).collect()
+    }
+
+    /// Associate changed variables with every occurrence in the stored
+    /// preference templates. Keep case-only variable renames and repeated
+    /// placeholders visible, even if they resolve to unchanged values.
+    pub fn impacts(&self) -> result<Vec<Impact>, Error> {
+        let mut index = NameIndex::default();
+        for (row, change) in self.variable_changes.iter().enumerate() {
+            let name = change.after_name.as_deref().or(change.before_name.as_deref())
+                .ok_or(Error::Malformed)?;
+            if index.insert(environment::key(name)?, row)?.is_some() { return err(Error::Malformed); }
+        }
+        let mut impacts = Vec::new();
+        for (preference, item) in self.preferences.entries.iter().enumerate() {
+            let Some(template) = item.template()? else { continue; };
+            let result_changed = item != &self.before.entries[preference];
+            for reference in template.references() {
+                if let Some(variable_change) = index.get(&environment::key(reference.name)?)? {
+                    if impacts.len() == 16384 { return err(Error::Limit); }
+                    impacts.push(Impact { preference, variable_change,
+                        range: reference.range.clone(), result_changed });
+                }
+            }
+        }
+        ok(impacts)
+    }
+
+    /// Retain the proposed environment and its matching snapshot separately
+    /// from the original context. Neither is installed in the current process.
+    pub fn into_parts(self) -> (Block, Snapshot) { (self.variables, self.preferences) }
+}
+
+impl Monitor {
+    /// Register inputs before the first read. The application selects which
+    /// changes should prompt a reload independently of the requested values.
+    pub fn capture(&Application app, &[(&str, Kind)] requests, &[&str] names,
+        &Block base, Composition composition, &[Input] sources) -> result<Self, Error> {
+        let active = watch(app, sources)?;
+        let context = Context::capture_with(app, requests, names, base, composition)?;
+        ok(Self { context, sources: sources.to_vec(), active, pending: Vec::new() })
+    }
+
+    /// The last complete reading remains accessible after a failed refresh.
+    pub fn context(&self) -> &Context { &self.context }
+
+    /// Return selected inputs for which no live registration exists.
+    pub fn missing(&self) -> Vec<Input> {
+        self.sources.iter().copied().filter(|item| !self.active.labels().contains(item)).collect()
+    }
+
+    /// Inspect the reasons retained for a retry after an unsuccessful read.
+    pub fn pending(&self) -> &[Trigger] { &self.pending }
+
+    // Bound retries and duplicate notifications by the distinct input events.
+    fn remember(&mut self, Trigger trigger) {
+        if !self.pending.contains(&trigger) { self.pending.push(trigger); }
+    }
+
+    // Existing handles stay armed. A newly attached source may already have
+    // values, so enqueue a read even if no change event has arrived yet.
+    fn attach(&mut self) -> result<(), Error> {
+        for input in self.missing() {
+            if let Some(watch) = input.watch(&self.context.preferences.application)? {
+                self.active.insert(input, watch)?;
+                self.remember(Trigger::Attached(input));
+            }
+        }
+        ok(())
+    }
+
+    /// Ask for a refresh even without a notification, for example after
+    /// changing the explicit base. The request survives a failed read.
+    pub fn request_refresh(&mut self) { self.remember(Trigger::Recheck); }
+
+    /// Queue a reread for a matching WM_SETTINGCHANGE broadcast. This also
+    /// works when the configured key was absent at startup. No registry or
+    /// environment access occurs inside the window procedure.
+    pub fn settings_changed(&mut self, SettingsChange area) -> bool {
+        let relevant = self.sources.iter().any(|input| match (input, area) {
+            (Input::Environment(_), SettingsChange::Environment) => true,
+            (Input::Policy(watched), SettingsChange::Policy(applied)) => *watched == applied,
+            (Input::Setting(Source::MachinePolicy), SettingsChange::Policy(Policy::Computer))
+                | (Input::Setting(Source::UserPolicy), SettingsChange::Policy(Policy::User)) => true,
+            _ => false,
+        });
+        if relevant { self.request_refresh(); }
+        relevant
+    }
+
+    /// Reattach available keys and process pending events without waiting.
+    pub fn poll(&mut self, &Block base) -> result<option<Update>, Error> {
+        self.wait(base, Duration::ZERO)
+    }
+
+    /// Wait on a worker thread for one signal, then coalesce up to one pass
+    /// over the active handles. If all inputs are absent, return immediately
+    /// and let the app choose when to poll again. A failed read retains both
+    /// the prior context and the pending refresh for the next call.
+    pub fn wait(&mut self, &Block base, Duration timeout) -> result<option<Update>, Error> {
+        match self.next_update(base, timeout, false)? {
+            Wake::Ready(update) => ok(some(update)),
+            Wake::Timeout => ok(none()),
+            Wake::Messages => err(Error::Malformed),
+        }
+    }
+
+    /// Also wake when Windows needs the UI thread to service its message
+    /// queue. With no active keys this waits only for messages or the timeout.
+    /// The timeout bounds the wait itself. Registry reads remain synchronous.
+    pub fn wait_ui(&mut self, &Block base, Duration timeout) -> result<Wake<Update>, Error> {
+        self.next_update(base, timeout, true)
+    }
+
+    // Service a pending retry before waiting on the queue. After consuming
+    // one signal, coalesce other handles without inspecting or draining input.
+    fn next_update(&mut self, &Block base, Duration timeout, bool messages)
+        -> result<Wake<Update>, Error> {
+        self.attach()?;
+        let count = self.active.labels().len();
+        let queue = messages && self.pending.is_empty();
+        let attempts = if queue { count.max(1) } else { count };
+        for index in 0..attempts {
+            let delay = if index == 0 && self.pending.is_empty() { timeout } else { Duration::ZERO };
+            match self.active.next_event(delay, queue && index == 0) {
+                Ok(Wake::Ready((source, change))) => self.remember(Trigger::Signaled(source, change)),
+                Ok(Wake::Messages) => return ok(Wake::Messages),
+                Ok(Wake::Timeout) => break,
+                Err(error) => {
+                    self.request_refresh();
+                    return err(error);
+                }
+            }
+        }
+        // A key can reappear during the wait or immediately after deletion.
+        if attempts != 0 { self.attach()?; }
+        if self.pending.is_empty() { return ok(Wake::Timeout); }
+        let changes = self.context.refresh(base)?;
+        ok(Wake::Ready(Update { triggers: std::mem::take(&mut self.pending), changes }))
+    }
+}

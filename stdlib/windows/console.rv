@@ -1,0 +1,151 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Inspect the current process's standard streams without reading input,
+//! attaching a console or changing terminal modes.
+
+use super::{Error, clear_error, last_error};
+use std::ffi::c_void;
+
+/// Windows can redirect each standard stream independently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stream { Input, Output, Error }
+
+/// A character device may be a non-console device such as NUL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Endpoint {
+    Missing,
+    Disk,
+    Pipe,
+    CharacterDevice,
+    Unknown,
+    Input { line_mode: bool, echo: bool, virtual_terminal: bool },
+    Output { processed: bool, wrap: bool, virtual_terminal: bool },
+}
+
+/// Dimensions measured in character cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Size {
+    pub columns: u16,
+    pub rows: u16,
+}
+
+/// Visible dimensions can be smaller than the backing buffer. Cursor
+/// coordinates are zero-based positions within that buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Screen {
+    pub buffer: Size,
+    pub visible: Size,
+    pub cursor_column: u16,
+    pub cursor_row: u16,
+}
+
+/// Code pages used by the attached console's narrow character APIs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodePages {
+    pub input: u32,
+    pub output: u32,
+}
+
+type Handle = *mut c_void;
+
+// CONSOLE_SCREEN_BUFFER_INFO uses signed SHORT coordinates, an attribute WORD
+// and an inclusive rectangle ordered left, top, right, bottom.
+#[repr(C)]
+#[derive(Default)]
+struct ScreenInfo {
+    size: [i16; 2],
+    cursor: [i16; 2],
+    attributes: u16,
+    window: [i16; 4],
+    largest: [i16; 2],
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Borrow a standard handle from the process's current table.
+    fn GetStdHandle(u32 selector) -> Handle;
+    // Identify redirected files, pipes and other devices.
+    fn GetFileType(Handle handle) -> u32;
+    // Input and output have different flag meanings.
+    fn GetConsoleMode(Handle handle, *mut u32 flags) -> i32;
+    // Read dimensions for an output screen buffer.
+    fn GetConsoleScreenBufferInfo(Handle handle, *mut ScreenInfo info) -> i32;
+    // Read the input code page of the calling process's console.
+    fn GetConsoleCP() -> u32;
+    // Read the output code page independently of the input code page.
+    fn GetConsoleOutputCP() -> u32;
+}
+
+// Borrow a fresh handle for each operation. It can be null in a GUI process
+// and must never be closed or cached by this library.
+fn describe(Stream stream) -> result<(Endpoint, Handle), Error> {
+    let selector = match stream { Stream::Input => -10i32, Stream::Output => -11, Stream::Error => -12 };
+    // SAFETY: the selector is one of the three standard handle constants.
+    let handle = unsafe { GetStdHandle(selector as u32) };
+    if handle as isize == -1 { return err(last_error()); }
+    if handle.is_null() { return ok((Endpoint::Missing, handle)); }
+    let mut flags = 0;
+    // SAFETY: Windows validates the borrowed handle and writes one DWORD.
+    if unsafe { GetConsoleMode(handle, &mut flags) } != 0 {
+        let endpoint = match stream {
+            Stream::Input => Endpoint::Input { line_mode: flags & 2 != 0, echo: flags & 4 != 0,
+                virtual_terminal: flags & 0x0200 != 0 },
+            Stream::Output | Stream::Error => Endpoint::Output { processed: flags & 1 != 0,
+                wrap: flags & 2 != 0, virtual_terminal: flags & 4 != 0 },
+        };
+        return ok((endpoint, handle));
+    }
+    let mode_error = last_error();
+    clear_error();
+    // SAFETY: this call only inspects the borrowed handle. Preserve access
+    // failures for console-like devices and allow a successful unknown type.
+    let endpoint = match unsafe { GetFileType(handle) } {
+        1 => Endpoint::Disk,
+        2 if mode_error == Error::Win32(6) => Endpoint::CharacterDevice,
+        2 => return err(mode_error),
+        3 => Endpoint::Pipe,
+        0 => match last_error() {
+            Error::Win32(0) => Endpoint::Unknown,
+            error => return err(error),
+        },
+        _ => Endpoint::Unknown,
+    };
+    ok((endpoint, handle))
+}
+
+/// Read the destination and mode of a single standard stream.
+pub fn endpoint(Stream stream) -> result<Endpoint, Error> {
+    ok(describe(stream)?.0)
+}
+
+/// Read one output buffer. Redirection and missing handles yield none.
+pub fn screen(Stream stream) -> result<option<Screen>, Error> {
+    if stream == Stream::Input { return err(Error::Invalid); }
+    let (endpoint, handle) = describe(stream)?;
+    if !matches!(endpoint, Endpoint::Output { .. }) { return ok(none()); }
+    let mut info = ScreenInfo::default();
+    // SAFETY: info has the full layout required by the console API.
+    if unsafe { GetConsoleScreenBufferInfo(handle, &mut info) } == 0 { return err(last_error()); }
+    let [columns, rows] = info.size;
+    let [x, y] = info.cursor;
+    let [left, top, right, bottom] = info.window;
+    if !(0..columns).contains(&x) || !(0..rows).contains(&y)
+        || left < 0 || top < 0 || !(left..columns).contains(&right)
+        || !(top..rows).contains(&bottom) { return err(Error::Malformed); }
+    ok(some(Screen {
+        buffer: Size { columns: columns as u16, rows: rows as u16 },
+        visible: Size { columns: (right - left + 1) as u16, rows: (bottom - top + 1) as u16 },
+        cursor_column: x as u16,
+        cursor_row: y as u16,
+    }))
+}
+
+/// Query the attached console. A process with no console receives a Windows error.
+pub fn code_pages() -> result<CodePages, Error> {
+    // SAFETY: both APIs return scalar values and take no pointers.
+    let input = unsafe { GetConsoleCP() };
+    if input == 0 { return err(last_error()); }
+    let output = unsafe { GetConsoleOutputCP() };
+    if output == 0 { return err(last_error()); }
+    ok(CodePages { input, output })
+}

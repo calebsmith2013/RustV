@@ -1,0 +1,180 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Logical editing and line-break positions from Windows Uniscribe. Each
+//! analysis covers one complete paragraph in original storage order.
+
+use super::{Error, wide};
+use super::text_index::Selection;
+use std::ops::Range;
+
+/// Initial bidirectional embedding level for the entire paragraph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction { LeftToRight, RightToLeft }
+
+/// Logical navigation. Word positions are also required to be caret stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Movement { Character, Word }
+
+/// A scalar boundary and Windows attributes for the character that follows.
+/// Both ends of the paragraph are always available to the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Boundary {
+    pub byte: usize,
+    pub unit: usize,
+    pub caret: bool,
+    pub word: bool,
+    pub soft: bool,
+    pub whitespace: bool,
+    pub invalid: bool,
+    pub level: option<u8>,
+}
+
+impl Boundary {
+    // Include the two endpoints at either navigation granularity.
+    fn accepts(self, Movement movement) -> bool {
+        self.caret && (movement == Movement::Character || self.word)
+    }
+
+    // Form a range between two boundaries in original order.
+    pub(super) fn through(self, Self next) -> Selection {
+        Selection { bytes: self.byte..next.byte, units: self.unit..next.unit }
+    }
+}
+
+/// A bounded, immutable paragraph with one entry per Unicode scalar and a
+/// final insertion point. The native flags follow the installed script engines.
+pub struct Paragraph<'a> {
+    source: &'a str,
+    boundaries: Vec<Boundary>,
+}
+
+// SCRIPT_ANALYSIS consists of one WORD of script flags and a SCRIPT_STATE
+// WORD. Pass both words back to Uniscribe unchanged for the complete item.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Analysis {
+    flags: u16,
+    state: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Item {
+    start: i32,
+    analysis: Analysis,
+}
+
+#[link(name = "usp10")]
+unsafe extern "system" {
+    // Include room for the terminal SCRIPT_ITEM at index count.
+    fn ScriptItemize(*const u16 input, i32 length, i32 capacity, *const u32 control,
+        *const u16 state, *mut Item items, *mut i32 count) -> i32;
+    // Each UTF-16 unit has exactly one SCRIPT_LOGATTR byte.
+    fn ScriptBreak(*const u16 input, i32 length, *const Analysis analysis, *mut u8 attributes) -> i32;
+}
+
+// Validate every item before handing its buffer slice back to Windows.
+fn attributes(&[u16] units, Direction direction) -> result<(Vec<u8>, Vec<u8>), Error> {
+    let length = units.len();
+    let mut flags = vec![0u8; length];
+    let mut levels = vec![0u8; length];
+    if length == 0 { return ok((flags, levels)); }
+    let capacity = length + 1;
+    let mut items = vec![Item::default(); capacity + 1];
+    let mut count = 0;
+    let control = 0u32;
+    let state = match direction {
+        Direction::LeftToRight => 0u16,
+        Direction::RightToLeft => 1u16,
+    };
+    // SAFETY: nonempty input is bounded to 8192 units. The DWORD control,
+    // WORD initial state and item storage match the SDK layouts. Capacity
+    // is at least two and the buffer includes one more entry for the end.
+    let status = unsafe { ScriptItemize(units.as_ptr(), length as i32, capacity as i32,
+        &control, &state, items.as_mut_ptr(), &mut count) };
+    if status != 0 { return err(Error::HResult(status)); }
+    if count < 1 || count as usize > length || items[0].start != 0
+        || items[count as usize].start != length as i32 {
+        return err(Error::Malformed);
+    }
+    for pair in items[..=count as usize].windows(2) {
+        let first = pair[0].start as usize;
+        let last = pair[1].start as usize;
+        if first >= last || last > length || (0xdc00..=0xdfff).contains(&units[first]) {
+            return err(Error::Malformed);
+        }
+        let analysis = &pair[0].analysis;
+        levels[first..last].fill((analysis.state & 31) as u8);
+        // SAFETY: this is one whole, validated item and its corresponding
+        // analysis. The output slice has one byte for each input unit.
+        let status = unsafe { ScriptBreak(units[first..last].as_ptr(), (last - first) as i32,
+            analysis, flags[first..last].as_mut_ptr()) };
+        if status != 0 { return err(Error::HResult(status)); }
+    }
+    ok((flags, levels))
+}
+
+impl<'a> Paragraph<'a> {
+    /// Analyze a single line of display text up to 8192 UTF-16 units.
+    /// Exclude controls and paragraph separators before itemization.
+    pub fn analyze(&'a str source, Direction direction) -> result<Self, Error> {
+        let units = wide(source, 8192)?;
+        if source.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) {
+            return err(Error::Invalid);
+        }
+        let (flags, levels) = attributes(&units[..units.len() - 1], direction)?;
+        let mut boundaries = Vec::with_capacity(units.len());
+        let mut unit = 0;
+        for (byte, ch) in source.char_indices() {
+            let raw = flags[unit];
+            let next = unit + ch.len_utf16();
+            boundaries.push(Boundary {
+                byte, unit,
+                caret: byte == 0 || raw & 4 != 0,
+                word: byte == 0 || raw & 8 != 0,
+                soft: raw & 1 != 0,
+                whitespace: raw & 2 != 0,
+                invalid: flags[unit..next].iter().any(|&part| part & 16 != 0),
+                level: some(levels[unit]),
+            });
+            unit = next;
+        }
+        boundaries.push(Boundary { byte: source.len(), unit, caret: true, word: true,
+            soft: true, whitespace: false, invalid: false, level: none() });
+        ok(Self { source, boundaries })
+    }
+
+    /// The exact, unnormalized text used for analysis.
+    pub fn source(&self) -> &'a str { self.source }
+
+    /// Sorted scalar positions, including the terminal insertion point.
+    pub fn boundaries(&self) -> &[Boundary] { &self.boundaries }
+
+    // Reject an offset inside a UTF-16 surrogate pair.
+    fn index(&self, usize unit) -> result<usize, Error> {
+        self.boundaries.binary_search_by_key(&unit, |point| point.unit).map_err(|_| Error::Invalid)
+    }
+
+    /// Move toward the start in logical order, including across script runs.
+    pub fn previous(&self, usize unit, Movement movement) -> result<option<Boundary>, Error> {
+        let index = self.index(unit)?;
+        ok(self.boundaries[..index].iter().rev().copied().find(|point| point.accepts(movement)))
+    }
+
+    /// Move toward the end in logical order. At the end return none.
+    pub fn next(&self, usize unit, Movement movement) -> result<option<Boundary>, Error> {
+        let index = self.index(unit)?;
+        ok(self.boundaries[index + 1..].iter().copied().find(|point| point.accepts(movement)))
+    }
+
+    /// Round a match outward to the nearest permitted positions. An empty
+    /// selection at a valid stop remains empty.
+    pub fn expand(&self, Range<usize> units, Movement movement) -> result<Selection, Error> {
+        if units.start > units.end { return err(Error::Invalid); }
+        let mut first = self.index(units.start)?;
+        let mut last = self.index(units.end)?;
+        while !self.boundaries[first].accepts(movement) { first -= 1; }
+        while !self.boundaries[last].accepts(movement) { last += 1; }
+        ok(self.boundaries[first].through(self.boundaries[last]))
+    }
+}

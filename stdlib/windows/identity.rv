@@ -1,0 +1,207 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Structured names for the effective Windows account. Name comparisons
+//! help label an account in the UI and do not establish access rights.
+
+use super::{Error, domain, idn};
+use super::domain::{DnsAccount, Primary, UserName};
+use super::guid::Guid;
+
+/// A down-level logon name. The authority may be a machine, an AD domain
+/// or another Windows account provider.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Sam {
+    value: text,
+    separator: usize,
+}
+
+/// One UPN with the original spelling of both parts preserved. A UPN suffix
+/// can differ from the account's DNS domain and from the computer's domain.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Principal {
+    value: text,
+    separator: usize,
+}
+
+// Both separators are ASCII, so the returned byte offset and its successor
+// are UTF-8 boundaries. Reject ambiguous or empty components.
+fn split(&str value, char separator, usize limit) -> result<usize, Error> {
+    if value.len() > 3 * limit || value.encode_utf16().count() > limit {
+        return err(Error::Limit);
+    }
+    let (left, right) = value.split_once(separator).ok_or(Error::Invalid)?;
+    if left.is_empty() || right.is_empty() || left.trim() != left || right.trim() != right
+        || right.contains(separator) || value.chars().any(char::is_control) {
+        return err(Error::Invalid);
+    }
+    ok(left.len())
+}
+
+impl Sam {
+    /// Parse a qualified account. A domain-only name is incomplete.
+    pub fn parse(&str value) -> result<Self, Error> {
+        let separator = split(value, '\\', 513)?;
+        if value[..separator].encode_utf16().count() > 256
+            || value[separator + 1..].encode_utf16().count() > 256 {
+            return err(Error::Limit);
+        }
+        ok(Self { value: value.to_owned(), separator })
+    }
+
+    /// Read a local or domain account without requesting a directory GUID.
+    pub fn effective() -> result<option<Self>, Error> {
+        domain::user_name(UserName::Sam)?.as_deref().map(Self::parse).transpose()
+    }
+
+    /// Return the complete Windows name without translating the authority.
+    pub fn qualified(&self) -> &str { &self.value }
+
+    /// Return the exact authority as reported.
+    pub fn authority(&self) -> &str { &self.value[..self.separator] }
+
+    /// Borrow the account part, including any literal at signs.
+    pub fn account(&self) -> &str { &self.value[self.separator + 1..] }
+}
+
+impl Principal {
+    /// Require the same single separator and size bound as UserKey::Principal.
+    pub fn parse(&str value) -> result<Self, Error> {
+        let separator = split(value, '@', 1024)?;
+        if value.contains('\\') { return err(Error::Invalid); }
+        ok(Self { value: value.to_owned(), separator })
+    }
+
+    /// A missing principal mapping returns none.
+    pub fn effective() -> result<option<Self>, Error> {
+        domain::user_name(UserName::Principal)?.as_deref().map(Self::parse).transpose()
+    }
+
+    /// Borrow the original UPN for an exact directory lookup.
+    pub fn qualified(&self) -> &str { &self.value }
+
+    /// Borrow the sign-in name preceding the separator.
+    pub fn account(&self) -> &str { &self.value[..self.separator] }
+
+    /// Preserve the configured suffix, including internationalized labels.
+    pub fn suffix(&self) -> &str { &self.value[self.separator + 1..] }
+
+    /// Explicitly interpret this suffix as a multi-label DNS name.
+    pub fn dns_suffix(&self) -> result<idn::Name, Error> { idn::Name::parse(self.suffix()) }
+}
+
+/// Choose additional mappings. The default requests only the object GUID.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub sam: bool,
+    pub principal: bool,
+    pub dns_account: bool,
+    pub display: bool,
+    pub given_name: bool,
+    pub surname: bool,
+}
+
+/// A group of names read for the current thread. Each mapping is a separate
+/// Windows call and may require a domain connection. A requested field can
+/// still be absent when there is no mapping.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DirectoryIdentity {
+    pub id: Guid,
+    pub requested: Selection,
+    pub sam: option<Sam>,
+    pub principal: option<Principal>,
+    pub dns_account: option<DnsAccount>,
+    pub display: option<text>,
+    pub given_name: option<text>,
+    pub surname: option<text>,
+}
+
+/// The machine may be joined to a different domain from the signed-in
+/// account. Unrequested and unavailable mappings provide no comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Authorities {
+    pub flat_name: option<bool>,
+    pub dns_name: option<bool>,
+}
+
+/// Each flag includes changes in spelling and transitions to or from an
+/// unavailable mapping. There are no names in this report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub sam: bool,
+    pub principal: bool,
+    pub dns_account: bool,
+    pub display: bool,
+    pub given_name: bool,
+    pub surname: bool,
+}
+
+impl DirectoryIdentity {
+    /// Resolve only requested names. If the GUID is unmapped, return none.
+    /// Discard the readings if the effective object changed between calls.
+    pub fn effective(Selection requested) -> result<option<Self>, Error> {
+        Self::read(requested, none())
+    }
+
+    // Check the expected account before requesting additional display data.
+    fn read(Selection requested, option<Guid> expected) -> result<option<Self>, Error> {
+        let Some(id) = domain::effective_id()? else { return ok(none()); };
+        if expected.is_some_and(|previous| previous != id) { return err(Error::Unavailable); }
+        let identity = Self {
+            id, requested,
+            sam: if requested.sam { Sam::effective()? } else { none() },
+            principal: if requested.principal { Principal::effective()? } else { none() },
+            dns_account: if requested.dns_account { DnsAccount::effective()? } else { none() },
+            display: if requested.display { domain::user_name(UserName::Display)? } else { none() },
+            given_name: if requested.given_name { domain::user_name(UserName::GivenName)? } else { none() },
+            surname: if requested.surname { domain::user_name(UserName::Surname)? } else { none() },
+        };
+        if requested != Selection::default() && domain::effective_id()? != some(id) {
+            return err(Error::Unavailable);
+        }
+        ok(some(identity))
+    }
+
+    /// Compare the account's DNS authority with a previously read machine
+    /// domain. Return none if either side lacks a DNS name. A principal
+    /// suffix and a flat authority cannot fill in a missing DNS mapping.
+    pub fn matches_primary(&self, &Primary primary) -> result<option<bool>, Error> {
+        let Some(account) = self.dns_account.as_ref().filter(|_| self.requested.dns_account)
+            else { return ok(none()); };
+        let Some(joined) = primary.domain_name()? else { return ok(none()); };
+        ok(some(account.domain().ascii() == joined.ascii()))
+    }
+
+    /// Compare the two authorities independently. A sign-in suffix never
+    /// fills in a missing flat or DNS account mapping.
+    pub fn authorities(&self, &Primary primary) -> result<Authorities, Error> {
+        let flat_name = match self.sam.as_ref().filter(|_| self.requested.sam) {
+            Some(account) => primary.matches_flat(account.authority())?,
+            None => none(),
+        };
+        ok(Authorities { flat_name, dns_name: self.matches_primary(primary)? })
+    }
+
+    /// Compare only the same set of mappings on the same directory account.
+    pub fn changes_since(&self, &Self before) -> result<Changes, Error> {
+        if self.id != before.id || self.id == Guid::NIL || self.requested != before.requested {
+            return err(Error::Invalid);
+        }
+        ok(Changes {
+            sam: self.sam != before.sam,
+            principal: self.principal != before.principal,
+            dns_account: self.dns_account != before.dns_account,
+            display: self.display != before.display,
+            given_name: self.given_name != before.given_name,
+            surname: self.surname != before.surname,
+        })
+    }
+
+    /// Refresh without following an impersonation or sign-in change to a
+    /// different user. Keep the original readings on failure or lost mapping.
+    pub fn refresh(&mut self) -> result<Changes, Error> {
+        let current = Self::read(self.requested, some(self.id))?.ok_or(Error::Unavailable)?;
+        let changes = current.changes_since(self)?;
+        *self = current;
+        ok(changes)
+    }
+}

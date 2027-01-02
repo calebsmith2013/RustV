@@ -1,0 +1,235 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Read selected idle settings for the current Windows power plan. These
+//! values describe configuration, not a prediction of the next sleep time.
+
+use super::{Error, decoded, wide};
+use super::guid::Guid;
+use super::power::Ac;
+use std::ffi::c_void;
+use std::ptr::{null, null_mut};
+use std::time::Duration;
+
+/// Power settings whose stored unit is seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timer { Display, Disk, Sleep, Hibernate }
+
+/// The value zero has a distinct meaning in the scheme. Keep it separate
+/// from a missing or unsupported setting and from a positive duration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Timeout { Zero, After(Duration) }
+
+/// Paired AC and DC indices come from the same active scheme GUID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Setting {
+    pub timer: Timer,
+    pub plugged_in: Timeout,
+    pub battery: Timeout,
+}
+
+impl Setting {
+    /// Select an observed source explicitly. An unknown AC state yields
+    /// none even when both configured values happen to be equal.
+    pub fn for_source(self, Ac source) -> option<Timeout> {
+        match source {
+            Ac::Online => some(self.plugged_in),
+            Ac::Offline => some(self.battery),
+            Ac::Unknown => none(),
+        }
+    }
+}
+
+/// A single plan and the selected timer values, in caller order.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Plan {
+    id: Guid,
+    name: text,
+    settings: Vec<Setting>,
+    simulated: bool,
+}
+
+/// An active scheme change can leave every selected timeout unchanged.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub scheme: bool,
+    pub name: bool,
+    pub plugged_in: Vec<Timer>,
+    pub battery: Vec<Timer>,
+}
+
+#[link(name = "powrprof")]
+unsafe extern "system" {
+    // Obtain an allocated GUID for the current user's active scheme.
+    fn PowerGetActiveScheme(*mut c_void root, *mut *mut Guid output) -> u32;
+    // With both subordinate GUIDs null, return the plan's display name.
+    fn PowerReadFriendlyName(*mut c_void root, *const Guid scheme, *const Guid subgroup,
+        *const Guid setting, *mut u8 buffer, *mut u32 size) -> u32;
+    // Read the AC setting in its native integer unit.
+    fn PowerReadACValueIndex(*mut c_void root, *const Guid scheme, *const Guid subgroup,
+        *const Guid setting, *mut u32 index) -> u32;
+    // Read the DC setting independently of the machine's current AC status.
+    fn PowerReadDCValueIndex(*mut c_void root, *const Guid scheme, *const Guid subgroup,
+        *const Guid setting, *mut u32 index) -> u32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Free the allocation obtained from PowerGetActiveScheme.
+    fn LocalFree(*mut c_void value) -> *mut c_void;
+}
+
+/// Read just the active scheme identifier without requesting settings.
+pub fn active() -> result<Guid, Error> {
+    let mut raw = null_mut();
+    // SAFETY: null selects the current user, raw is a writable pointer slot.
+    let status = unsafe { PowerGetActiveScheme(null_mut(), &mut raw) };
+    if status != 0 { return err(Error::Win32(status)); }
+    if raw.is_null() { return err(Error::Malformed); }
+    // SAFETY: copy the complete GUID before releasing its sole allocation.
+    let id = unsafe {
+        let id = *raw;
+        LocalFree(raw.cast());
+        id
+    };
+    if id == Guid::NIL { return err(Error::Malformed); }
+    ok(id)
+}
+
+// Use a bounded, WCHAR-aligned buffer. The API takes a capacity in bytes.
+fn label(&Guid id) -> result<text, Error> {
+    let mut buffer = [u16::MAX; 4096];
+    let mut bytes = (buffer.len() * 2) as u32;
+    // SAFETY: only the scheme is requested. The two writable outputs
+    // are disjoint and valid through this synchronous call.
+    let status = unsafe { PowerReadFriendlyName(null_mut(), id, null(), null(),
+        buffer.as_mut_ptr().cast(), &mut bytes) };
+    match status {
+        0 => (),
+        234 => return err(Error::Limit),
+        other => return err(Error::Win32(other)),
+    }
+    let count = bytes as usize / 2;
+    if bytes % 2 != 0 || count < 2 || count > buffer.len() { return err(Error::Malformed); }
+    decoded(&buffer, count - 1)
+}
+
+// Power profiles store timeout values as unsigned seconds. The meaning
+// of zero can depend on the timer and the machine's power model.
+fn timeout(u32 seconds) -> Timeout {
+    if seconds == 0 { Timeout::Zero } else { Timeout::After(Duration::from_secs(u64::from(seconds))) }
+}
+
+impl Timer {
+    // Fixed SDK subgroup and setting identifiers. No arbitrary scheme
+    // selection, registry path or policy write is exposed.
+    fn identifiers(self) -> (Guid, Guid) {
+        const SLEEP: u128 = 0x238c9fa8_0aad_41ed_83f4_97be242c8f20;
+        let (group, setting) = match self {
+            Self::Display => (0x7516b95f_f776_4464_8c53_06167f40cc99, 0x3c0bc021_c8a8_4e07_a973_6b14cbcb2b7e),
+            Self::Disk => (0x0012ee47_9041_4b5d_9b77_535fba8b1442, 0x6738e2c4_e8a5_4a42_b16a_e040e769756e),
+            Self::Sleep => (SLEEP, 0x29f6c1db_86da_48c5_9fdb_f2b67b1f44da),
+            Self::Hibernate => (SLEEP, 0x9d7815a6_7ee4_497e_8888_515a05f02364),
+        };
+        (Guid::from_u128(group), Guid::from_u128(setting))
+    }
+
+    // Never substitute the default plan if a selected property cannot be read.
+    fn read(self, &Guid scheme) -> result<Setting, Error> {
+        let (group, setting) = self.identifiers();
+        let (mut ac, mut dc) = (0, 0);
+        // SAFETY: all three GUIDs are initialized and each call receives a
+        // separate writable DWORD. The default power policy root is null.
+        unsafe {
+            let first = PowerReadACValueIndex(null_mut(), scheme, &group, &setting, &mut ac);
+            if first != 0 { return err(Error::Win32(first)); }
+            let second = PowerReadDCValueIndex(null_mut(), scheme, &group, &setting, &mut dc);
+            if second != 0 { return err(Error::Win32(second)); }
+        }
+        ok(Setting { timer: self, plugged_in: timeout(ac), battery: timeout(dc) })
+    }
+}
+
+impl Plan {
+    /// Preview settings without opening a Windows scheme. Match the
+    /// units and size limits of the native settings and display label.
+    /// A simulated plan cannot refresh from the active scheme.
+    pub fn simulate(Guid id, &str name, &[Setting] settings) -> result<Self, Error> {
+        if id == Guid::NIL || name.is_empty() || settings.len() > 4 { return err(Error::Invalid); }
+        wide(name, 4095)?;
+        for (index, setting) in settings.iter().enumerate() {
+            if settings[..index].iter().any(|old| old.timer == setting.timer) {
+                return err(Error::Invalid);
+            }
+            for value in [setting.plugged_in, setting.battery] {
+                if let Timeout::After(delay) = value {
+                    if delay.is_zero() || delay.subsec_nanos() != 0 || delay.as_secs() > u64::from(u32::MAX) {
+                        return err(Error::Invalid);
+                    }
+                }
+            }
+        }
+        ok(Self { id, name: name.to_owned(), settings: settings.to_vec(), simulated: true })
+    }
+
+    /// Identify readings that were supplied directly by the application.
+    pub fn simulated(&self) -> bool { self.simulated }
+
+    /// Capture only the requested settings. An empty selection reads the
+    /// active plan and its display name. Detect a switch between the two
+    /// observations, without assuming settings within a plan are locked.
+    pub fn capture(&[Timer] timers) -> result<Self, Error> {
+        for (index, timer) in timers.iter().enumerate() {
+            if timers[..index].contains(timer) { return err(Error::Invalid); }
+        }
+        let id = active()?;
+        let name = label(&id)?;
+        let mut settings = Vec::with_capacity(timers.len());
+        for &timer in timers { settings.push(timer.read(&id)?); }
+        if active()? != id { return err(Error::Unavailable); }
+        ok(Self { id, name, settings, simulated: false })
+    }
+
+    /// Return the actual scheme GUID. Its personality can be shared by
+    /// several active schemes with different timeouts.
+    pub fn id(&self) -> Guid { self.id }
+
+    /// The current plan's Windows display label.
+    pub fn name(&self) -> &str { &self.name }
+
+    /// All requested timer pairs, in original order.
+    pub fn settings(&self) -> &[Setting] { &self.settings }
+
+    /// Only selected timers have a reading. Zero remains an explicit value.
+    pub fn get(&self, Timer timer) -> option<Setting> {
+        self.settings.iter().find(|setting| setting.timer == timer).copied()
+    }
+
+    /// Compare the same selection in any order. Return changes in the
+    /// earlier plan's order. An unselected timer has no implied value.
+    pub fn changes_since(&self, &Self before) -> result<Changes, Error> {
+        if self.settings.len() != before.settings.len() { return err(Error::Invalid); }
+        let mut changes = Changes { scheme: self.id != before.id, name: self.name != before.name,
+            ..Changes::default() };
+        for old in &before.settings {
+            let current = self.get(old.timer).ok_or(Error::Invalid)?;
+            if old.plugged_in != current.plugged_in { changes.plugged_in.push(old.timer); }
+            if old.battery != current.battery { changes.battery.push(old.timer); }
+        }
+        ok(changes)
+    }
+
+    // Stage the same selection for either a plan or a full power snapshot.
+    pub(super) fn reread(&self) -> result<Self, Error> {
+        if self.simulated { return err(Error::Invalid); }
+        let timers: Vec<_> = self.settings.iter().map(|setting| setting.timer).collect();
+        Self::capture(&timers)
+    }
+
+    /// Install the complete next reading or leave all previous values intact.
+    pub fn refresh(&mut self) -> result<Changes, Error> {
+        let next = self.reread()?;
+        let changes = next.changes_since(self)?;
+        *self = next;
+        ok(changes)
+    }
+}

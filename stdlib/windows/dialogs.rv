@@ -1,0 +1,409 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Choose a native file-system path with the Windows Common Item Dialog.
+//! Selection does not open, save or grant access to a file.
+
+use super::{Error, paths, wide};
+use super::folders::{Folder, ShellPath};
+use super::guid::Guid;
+use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
+use std::path::PathBuf;
+use std::ptr::{null, null_mut};
+
+/// Choose existing files, a destination file, or existing folders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode { Open, Save, Folder }
+
+/// The selected filter is zero-based in the order added to the picker.
+/// It is a UI preference and does not guarantee a matching file type.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Selection {
+    pub path: PathBuf,
+    pub filter_index: option<usize>,
+}
+
+/// One complete, nonempty selection in Shell order. All paths share the
+/// zero-based filter index chosen in the dialog, if filters were provided.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Selections {
+    pub paths: Vec<PathBuf>,
+    pub filter_index: option<usize>,
+}
+
+struct Filter {
+    label: Vec<u16>,
+    pattern: Vec<u16>,
+    first_extension: Vec<u16>,
+}
+
+/// Reusable configuration. Each call to show creates a fresh dialog.
+pub struct Picker {
+    mode: Mode,
+    title: option<Vec<u16>>,
+    suggested: option<Vec<u16>>,
+    client: option<Guid>,
+    default_folder: option<Folder>,
+    accept: option<Vec<u16>>,
+    initial_filter: option<usize>,
+    filters: Vec<Filter>,
+}
+
+type Raw = *mut c_void;
+type SetWide = unsafe extern "system" fn(Raw, *const u16) -> i32;
+
+#[link(name = "uuid", kind = "static", modifiers = "-bundle")]
+unsafe extern "C" {
+    static CLSID_FileOpenDialog: Guid;
+    static CLSID_FileSaveDialog: Guid;
+    static IID_IFileDialog: Guid;
+    static IID_IFileOpenDialog: Guid;
+    static IID_IShellItem: Guid;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    // Resolve a known folder as a Shell item without converting it to text.
+    fn SHGetKnownFolderItem(*const Guid folder, u32 flags, Raw token, *const Guid interface,
+        *mut Raw item) -> i32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    // Request a single-threaded COM apartment on this UI thread.
+    fn CoInitializeEx(*const c_void reserved, u32 model) -> i32;
+    // Balance a successful call after releasing the dialog and the item.
+    fn CoUninitialize();
+    // Acquire the requested IFileDialog implementation.
+    fn CoCreateInstance(*const Guid class, Raw outer, u32 context, *const Guid interface,
+        *mut Raw object) -> i32;
+}
+
+#[repr(C)]
+struct FilterSpec {
+    name: *const u16,
+    pattern: *const u16,
+}
+
+// Preserve the SDK vtable slots through the last method used on each interface.
+#[repr(C)]
+struct Unknown {
+    query_and_add_ref: [usize; 2],
+    release: unsafe extern "system" fn(Raw) -> u32,
+}
+
+#[repr(C)]
+struct DialogTable {
+    base: Unknown,
+    show: unsafe extern "system" fn(Raw, Raw) -> i32,
+    set_types: unsafe extern "system" fn(Raw, u32, *const FilterSpec) -> i32,
+    set_type_index: unsafe extern "system" fn(Raw, u32) -> i32,
+    get_type_index: unsafe extern "system" fn(Raw, *mut u32) -> i32,
+    advise_and_unadvise: [usize; 2],
+    set_options: unsafe extern "system" fn(Raw, u32) -> i32,
+    get_options: unsafe extern "system" fn(Raw, *mut u32) -> i32,
+    set_default_folder: unsafe extern "system" fn(Raw, Raw) -> i32,
+    folder_and_selection: [usize; 3],
+    set_file_name: SetWide,
+    get_file_name: usize,
+    set_title: SetWide,
+    set_ok_button_label: SetWide,
+    set_file_name_label: usize,
+    get_result: unsafe extern "system" fn(Raw, *mut Raw) -> i32,
+    add_place: usize,
+    set_default_extension: SetWide,
+    close: usize,
+    set_client_guid: unsafe extern "system" fn(Raw, *const Guid) -> i32,
+    clear_client_data_and_set_filter: [usize; 2],
+}
+
+// IFileOpenDialog inherits the complete IFileDialog vtable.
+// Never apply this layout to Save.
+#[repr(C)]
+struct OpenTable {
+    base: DialogTable,
+    get_results: unsafe extern "system" fn(Raw, *mut Raw) -> i32,
+}
+
+#[repr(C)]
+struct ItemsTable {
+    base: Unknown,
+    bind_properties_and_attributes: [usize; 4],
+    get_count: unsafe extern "system" fn(Raw, *mut u32) -> i32,
+    get_item_at: unsafe extern "system" fn(Raw, u32, *mut Raw) -> i32,
+}
+
+#[repr(C)]
+struct ItemTable {
+    base: Unknown,
+    bind_and_parent: [usize; 2],
+    get_display_name: unsafe extern "system" fn(Raw, i32, *mut *mut u16) -> i32,
+}
+
+// Capture the original HRESULT before COM releases any object.
+fn status(i32 code) -> result<(), Error> {
+    if code < 0 { return err(Error::HResult(code)); }
+    ok(())
+}
+
+struct Apartment;
+
+impl Drop for Apartment {
+    // Also balance S_FALSE when the caller already initialized the thread.
+    fn drop(&mut self) {
+        // SAFETY: the guard follows a successful CoInitializeEx on this thread.
+        unsafe { CoUninitialize(); }
+    }
+}
+
+struct Interface(Raw);
+
+impl Drop for Interface {
+    // Each acquired interface owns one reference until this scope ends.
+    fn drop(&mut self) {
+        // SAFETY: all acquired pointers are non-null and begin with IUnknown.
+        unsafe {
+            let table = *self.0.cast::<*const Unknown>();
+            ((*table).release)(self.0);
+        }
+    }
+}
+
+// The caller transfers a successful, owned IShellItem reference.
+unsafe fn selected_path(Interface item) -> result<PathBuf, Error> {
+    const SIGDN_FILESYSPATH: i32 = 0x80058000u32 as i32;
+    let mut output = ShellPath::new();
+    // SAFETY: the owner keeps IShellItem live. ShellPath receives any
+    // allocation and releases it even on a failed HRESULT or invalid path.
+    let code = unsafe {
+        let table = &**item.0.cast::<*const ItemTable>();
+        (table.get_display_name)(item.0, SIGDN_FILESYSPATH, output.output())
+    };
+    output.finish(code)
+}
+
+// The caller requested IFileOpenDialog and successfully showed the dialog.
+unsafe fn selected_paths(&Interface dialog, usize limit) -> result<Vec<PathBuf>, Error> {
+    // SAFETY: each output slot is distinct, initialized to null and checked
+    // before use. The array owns its members and GetItemAt gives an additional
+    // reference released after copying that member's native path.
+    unsafe {
+        let open = &**dialog.0.cast::<*const OpenTable>();
+        let mut raw = null_mut();
+        status((open.get_results)(dialog.0, &mut raw))?;
+        if raw.is_null() { return err(Error::Malformed); }
+        let items = Interface(raw);
+        let table = &**items.0.cast::<*const ItemsTable>();
+        let mut count = 0;
+        status((table.get_count)(items.0, &mut count))?;
+        if count == 0 { return err(Error::Malformed); }
+        if count as usize > limit { return err(Error::Limit); }
+        let mut paths = Vec::with_capacity(count as usize);
+        let mut units = 0;
+        for index in 0..count {
+            let mut raw = null_mut();
+            status((table.get_item_at)(items.0, index, &mut raw))?;
+            if raw.is_null() { return err(Error::Malformed); }
+            let path = selected_path(Interface(raw))?;
+            units += path.as_os_str().encode_wide().count() + 1;
+            if units > 1 << 20 { return err(Error::Limit); }
+            paths.push(path);
+        }
+        ok(paths)
+    }
+}
+
+// Reject hidden line breaks and empty captions before handing them to the Shell.
+fn caption(&str value) -> result<Vec<u16>, Error> {
+    let units = wide(value, 256)?;
+    if value.trim().is_empty() || value.chars().any(char::is_control) {
+        return err(Error::Invalid);
+    }
+    ok(units)
+}
+
+impl Picker {
+    /// Use the Shell's localized defaults until a caption or filter is supplied.
+    pub fn new(Mode mode) -> Self {
+        Self { mode, title: None, suggested: None, client: None, default_folder: None,
+            accept: None, initial_filter: None, filters: Vec::new() }
+    }
+
+    /// Use a stable application-defined GUID to keep the Shell's remembered
+    /// location and size separate for different operations in the same app.
+    pub fn client_id(&mut self, Guid id) -> result<(), Error> {
+        if id == Guid::NIL { return err(Error::Invalid); }
+        self.client = some(id);
+        ok(())
+    }
+
+    /// Set a single-line window title.
+    pub fn title(&mut self, &str title) -> result<(), Error> {
+        self.title = some(caption(title)?);
+        ok(())
+    }
+
+    /// Set a known folder to use when the Shell has no recent location.
+    /// This does not create the folder or change the working directory.
+    pub fn default_folder(&mut self, Folder folder) { self.default_folder = some(folder); }
+
+    /// Supply a localized action such as "Import" for the confirmation button.
+    pub fn accept_label(&mut self, &str label) -> result<(), Error> {
+        self.accept = some(caption(label)?);
+        ok(())
+    }
+
+    /// Supply one literal leaf name for a save dialog.
+    pub fn suggest_name(&mut self, &str name) -> result<(), Error> {
+        if self.mode != Mode::Save { return err(Error::Invalid); }
+        paths::component(name)?;
+        self.suggested = some(wide(name, 255)?);
+        ok(())
+    }
+
+    /// Add a group of plain alphanumeric extensions without dots or wildcards.
+    /// The initial filter's first extension is the default for saving.
+    pub fn filter(&mut self, &str label, &[&str] extensions) -> result<(), Error> {
+        if self.mode == Mode::Folder || extensions.is_empty() { return err(Error::Invalid); }
+        if self.filters.len() >= 16 || extensions.len() > 16 { return err(Error::Limit); }
+        let label = caption(label)?;
+        let mut pattern = String::new();
+        for extension in extensions {
+            if extension.len() > 32 { return err(Error::Limit); }
+            if extension.is_empty() || !extension.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return err(Error::Invalid);
+            }
+            if !pattern.is_empty() { pattern.push(';'); }
+            pattern.push_str("*.");
+            pattern.push_str(extension);
+        }
+        self.filters.push(Filter {
+            label, pattern: wide(&pattern, 560)?, first_extension: wide(extensions[0], 32)?,
+        });
+        ok(())
+    }
+
+    /// Select an existing filter by its zero-based index before showing.
+    pub fn select_filter(&mut self, usize index) -> result<(), Error> {
+        if index >= self.filters.len() { return err(Error::Invalid); }
+        self.initial_filter = some(index);
+        ok(())
+    }
+
+    // Retain Shell defaults for this mode and request only file-system paths.
+    fn options(&self) -> u32 {
+        const OVERWRITE_PROMPT: u32 = 0x2;
+        const NO_CHANGE_DIR: u32 = 0x8;
+        const PICK_FOLDERS: u32 = 0x20;
+        const FORCE_FILE_SYSTEM: u32 = 0x40;
+        const PATH_MUST_EXIST: u32 = 0x800;
+        const FILE_MUST_EXIST: u32 = 0x1000;
+        const NO_TEST_FILE_CREATE: u32 = 0x10000;
+        const DONT_ADD_TO_RECENT: u32 = 0x02000000;
+        let extra = match self.mode {
+            Mode::Open => FILE_MUST_EXIST,
+            Mode::Save => OVERWRITE_PROMPT | NO_TEST_FILE_CREATE,
+            Mode::Folder => PICK_FOLDERS,
+        };
+        NO_CHANGE_DIR | FORCE_FILE_SYSTEM | PATH_MUST_EXIST | DONT_ADD_TO_RECENT | extra
+    }
+
+    /// Show on a UI thread that can enter a single-threaded apartment. Cancel
+    /// returns none. COM mode conflicts and Shell failures retain their HRESULT.
+    pub fn show(&self) -> result<option<Selection>, Error> {
+        let Some(mut selection) = self.choose(none())? else { return ok(none()); };
+        let path = selection.paths.pop().ok_or(Error::Malformed)?;
+        ok(some(Selection { path, filter_index: selection.filter_index }))
+    }
+
+    /// Select up to 128 files or folders, with a lower application limit if
+    /// desired. An oversized selection fails in full. Save is single-only.
+    pub fn show_many(&self, usize limit) -> result<option<Selections>, Error> {
+        if self.mode == Mode::Save || limit == 0 { return err(Error::Invalid); }
+        if limit > 128 { return err(Error::Limit); }
+        self.choose(some(limit))
+    }
+
+    // Request IFileOpenDialog only for operations that need GetResults.
+    fn choose(&self, option<usize> multiple) -> result<option<Selections>, Error> {
+        const COINIT_APARTMENTTHREADED: u32 = 2;
+        const CLSCTX_INPROC_SERVER: u32 = 1;
+        const CANCELLED: i32 = 0x800704c7u32 as i32;
+        const ALLOW_MULTI_SELECT: u32 = 0x200;
+        let specs: Vec<_> = self.filters.iter().map(|f| FilterSpec {
+            name: f.label.as_ptr(), pattern: f.pattern.as_ptr(),
+        }).collect();
+        // SAFETY: both SDK classes implement IFileDialog. All borrowed UTF-16
+        // strings and filter specs outlive the dialog. Output slots are valid
+        // for the call and acquired interfaces drop before the apartment.
+        unsafe {
+            status(CoInitializeEx(null(), COINIT_APARTMENTTHREADED))?;
+            let _apartment = Apartment;
+            let class = match self.mode {
+                Mode::Open | Mode::Folder => &CLSID_FileOpenDialog,
+                Mode::Save => &CLSID_FileSaveDialog,
+            };
+            let interface = if multiple.is_some() { &IID_IFileOpenDialog } else { &IID_IFileDialog };
+            let mut raw = null_mut();
+            status(CoCreateInstance(class, null_mut(), CLSCTX_INPROC_SERVER, interface, &mut raw))?;
+            if raw.is_null() { return err(Error::Malformed); }
+            let dialog = Interface(raw);
+            let table = &**dialog.0.cast::<*const DialogTable>();
+            if let Some(id) = &self.client {
+                status((table.set_client_guid)(dialog.0, id))?;
+            }
+            let mut defaults = 0;
+            status((table.get_options)(dialog.0, &mut defaults))?;
+            let mut options = defaults | self.options();
+            if multiple.is_some() { options |= ALLOW_MULTI_SELECT; }
+            status((table.set_options)(dialog.0, options))?;
+            if let Some(folder) = self.default_folder {
+                let mut raw = null_mut();
+                status(SHGetKnownFolderItem(folder.id(), 0, null_mut(), &IID_IShellItem, &mut raw))?;
+                if raw.is_null() { return err(Error::Malformed); }
+                let item = Interface(raw);
+                status((table.set_default_folder)(dialog.0, item.0))?;
+            }
+            if let Some(title) = &self.title {
+                status((table.set_title)(dialog.0, title.as_ptr()))?;
+            }
+            if let Some(label) = &self.accept {
+                status((table.set_ok_button_label)(dialog.0, label.as_ptr()))?;
+            }
+            if !self.filters.is_empty() {
+                status((table.set_types)(dialog.0, specs.len() as u32, specs.as_ptr()))?;
+                if let Some(index) = self.initial_filter {
+                    status((table.set_type_index)(dialog.0, index as u32 + 1))?;
+                }
+                if self.mode == Mode::Save {
+                    let filter = &self.filters[self.initial_filter.unwrap_or(0)];
+                    status((table.set_default_extension)(dialog.0, filter.first_extension.as_ptr()))?;
+                }
+            }
+            if let Some(name) = &self.suggested {
+                status((table.set_file_name)(dialog.0, name.as_ptr()))?;
+            }
+            let code = (table.show)(dialog.0, null_mut());
+            if code == CANCELLED { return ok(none()); }
+            status(code)?;
+            let filter_index = if specs.is_empty() {
+                None
+            } else {
+                let mut index = 0;
+                status((table.get_type_index)(dialog.0, &mut index))?;
+                if index == 0 || index as usize > specs.len() { return err(Error::Malformed); }
+                some(index as usize - 1)
+            };
+            let paths = if let Some(limit) = multiple {
+                selected_paths(&dialog, limit)?
+            } else {
+                let mut raw = null_mut();
+                status((table.get_result)(dialog.0, &mut raw))?;
+                if raw.is_null() { return err(Error::Malformed); }
+                let path = selected_path(Interface(raw))?;
+                vec![path]
+            };
+            ok(some(Selections { paths, filter_index }))
+        }
+    }
+}

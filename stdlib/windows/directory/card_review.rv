@@ -1,0 +1,113 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Compare an imported business card with a caller-selected profile or draft.
+//! All choices stay local. A card never determines the directory identity.
+
+use super::{Draft, Error, Field, ImportedCard, Profile};
+
+/// Effect of choosing a candidate against the current draft value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardAction { NoChange, Add, Replace, RestoreOriginal, ReviseProposal }
+
+impl CardAction {
+    // A restoration must be recognized before a revision of an earlier
+    // proposal. Business card and table imports use the same classification.
+    pub(super) fn classify(option<&str> original, option<&str> current, &str value) -> Self {
+        if current == some(value) { Self::NoChange }
+        else if original == some(value) { Self::RestoreOriginal }
+        else if current != original { Self::ReviseProposal }
+        else if original.is_none() { Self::Add }
+        else { Self::Replace }
+    }
+}
+
+/// A distinct value with its best-ranked original method index. Exact
+/// duplicates are retained by index for review, including lower preferences.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CardCandidate<'a> {
+    pub index: usize,
+    pub value: &'a str,
+    pub preference: option<u8>,
+    pub duplicates: Vec<usize>,
+    pub action: CardAction,
+}
+
+/// All compatible choices for one requested field, in preference order.
+/// An absent original is distinct from an unread field.
+pub struct FieldReview<'a> {
+    pub field: Field,
+    pub original: option<&'a str>,
+    pub current: option<&'a str>,
+    candidates: Vec<CardCandidate<'a>>,
+}
+
+impl<'a> FieldReview<'a> {
+    /// Return the distinct values in order of PREF, then card position.
+    pub fn candidates(&self) -> &[CardCandidate<'a>] { &self.candidates }
+
+    /// Return all candidates tied for first place. With no PREF parameters,
+    /// every distinct value is tied. A tie never makes an implicit choice.
+    pub fn preferred(&self) -> &[CardCandidate<'a>] {
+        let Some(first) = self.candidates.first() else { return &[]; };
+        let end = self.candidates.partition_point(|item| item.preference == first.preference);
+        &self.candidates[..end]
+    }
+}
+
+/// Borrow both sides for the lifetime of a local import review.
+pub struct CardReview<'a> {
+    card: &'a ImportedCard,
+    profile: &'a Profile,
+    draft: option<&'a Draft>,
+}
+
+impl ImportedCard {
+    /// Review this card against an explicitly selected directory snapshot.
+    pub fn review<'a>(&'a self, &'a Profile profile) -> CardReview<'a> {
+        CardReview { card: self, profile, draft: none() }
+    }
+}
+
+impl Draft {
+    /// Include unsaved edits when classifying the card's proposed values.
+    pub fn review_card<'a>(&'a self, &'a ImportedCard card) -> CardReview<'a> {
+        CardReview { card, profile: self.profile(), draft: some(self) }
+    }
+}
+
+impl<'a> CardReview<'a> {
+    /// Review only a field that was requested in the original profile.
+    /// Preserve case, punctuation and whitespace for value comparisons.
+    pub fn field(&self, Field field) -> result<FieldReview<'a>, Error> {
+        if !self.profile.requested(field) { return err(Error::Invalid); }
+        let original = self.profile.value(field);
+        let current = match self.draft {
+            Some(draft) => draft.value(field),
+            None => original,
+        };
+        let mut methods: Vec<_> = self.card.methods().iter().enumerate()
+            .filter(|(_, method)| method.supports(field)).collect();
+        methods.sort_unstable_by_key(|(index, method)| (method.preference.unwrap_or(u8::MAX), *index));
+        let mut candidates: Vec<CardCandidate<'a>> = Vec::new();
+        for (index, method) in methods {
+            let value = method.value.as_str();
+            if let Some(existing) = candidates.iter_mut().find(|item| item.value == value) {
+                existing.duplicates.push(index);
+                continue;
+            }
+            let action = CardAction::classify(original, current, value);
+            candidates.push(CardCandidate {
+                index, value, preference: method.preference, duplicates: Vec::new(), action,
+            });
+        }
+        ok(FieldReview { field, original, current, candidates })
+    }
+
+    /// Produce a separate draft after validating every explicit choice.
+    /// A single method index cannot be assigned to two destinations.
+    pub fn propose(&self, &[(usize, Field)] choices) -> result<Draft, Error> {
+        let mut next = self.draft.cloned().unwrap_or_else(|| Draft::new(self.profile.clone()));
+        next.stage_card(self.card, choices)?;
+        ok(next)
+    }
+}

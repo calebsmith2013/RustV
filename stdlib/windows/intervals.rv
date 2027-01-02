@@ -1,0 +1,191 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Bounded sets of absolute time intervals for comparing availability
+//! across Windows time zones. No local clock arithmetic is performed here.
+
+use super::Error;
+use std::time::{Duration, SystemTime};
+
+pub(super) const LIMIT: usize = 8192;
+
+// Restrict elapsed values to the granularity of Windows system time.
+pub(super) fn exact(Duration value) -> bool { value.subsec_nanos() % 100 == 0 }
+
+/// Start is included, end is excluded. Empty intervals are never stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Interval {
+    start: SystemTime,
+    end: SystemTime,
+}
+
+impl Interval {
+    /// Construct an ordered interval from two absolute instants.
+    pub fn new(SystemTime start, SystemTime end) -> result<Self, Error> {
+        if start >= end { return err(Error::Invalid); }
+        ok(Self { start, end })
+    }
+
+    /// Return the first included instant.
+    pub fn start(self) -> SystemTime { self.start }
+
+    /// Return the first excluded instant.
+    pub fn end(self) -> SystemTime { self.end }
+
+    /// Return the actual elapsed time, including any time-zone transition.
+    pub fn duration(self) -> Duration {
+        self.end.duration_since(self.start).expect("ordered interval")
+    }
+
+    /// A boundary shared by adjacent intervals belongs to the second one.
+    pub fn contains(self, SystemTime instant) -> bool {
+        self.start <= instant && instant < self.end
+    }
+
+    /// Touching intervals have no positive-length overlap.
+    pub fn intersection(self, Self other) -> option<Self> {
+        let start = self.start.max(other.start);
+        let end = self.end.min(other.end);
+        (start < end).then_some(Self { start, end })
+    }
+
+    /// Reserve elapsed preparation and cleanup time around a busy interval.
+    pub fn buffered(self, Duration before, Duration after) -> result<Self, Error> {
+        if !exact(before) || !exact(after) { return err(Error::Invalid); }
+        let start = self.start.checked_sub(before).ok_or(Error::Limit)?;
+        let end = self.end.checked_add(after).ok_or(Error::Limit)?;
+        Self::new(start, end)
+    }
+}
+
+/// A sorted, disjoint set of at most 8192 intervals. Adjacent openings
+/// coalesce so an uninterrupted appointment may cross their boundary.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Availability {
+    intervals: Vec<Interval>,
+}
+
+impl Availability {
+    /// Normalize overlapping or unsorted input without modifying it.
+    pub fn new(&[Interval] intervals) -> result<Self, Error> {
+        if intervals.len() > LIMIT { return err(Error::Limit); }
+        let mut sorted = intervals.to_vec();
+        sorted.sort_unstable();
+        let mut output = Self::default();
+        for interval in sorted { output.append(interval)?; }
+        ok(output)
+    }
+
+    // Incoming starts are nondecreasing in all set operations.
+    fn append(&mut self, Interval interval) -> result<(), Error> {
+        if let Some(last) = self.intervals.last_mut() {
+            if interval.start <= last.end {
+                last.end = last.end.max(interval.end);
+                return ok(());
+            }
+        }
+        if self.intervals.len() == LIMIT { return err(Error::Limit); }
+        self.intervals.push(interval);
+        ok(())
+    }
+
+    /// Borrow the normalized intervals in chronological order.
+    pub fn intervals(&self) -> &[Interval] { &self.intervals }
+
+    /// Find the interval containing an instant by its exclusive end.
+    pub fn at(&self, SystemTime instant) -> option<Interval> {
+        let index = self.intervals.partition_point(|item| item.end <= instant);
+        self.intervals.get(index).copied().filter(|item| item.contains(instant))
+    }
+
+    /// Require uninterrupted availability through the entire appointment.
+    pub fn covers(&self, Interval appointment) -> bool {
+        self.at(appointment.start).is_some_and(|opening| appointment.end <= opening.end)
+    }
+
+    /// Clip this set to a single absolute search window.
+    pub fn within(&self, Interval window) -> Self {
+        let first = self.intervals.partition_point(|item| item.end <= window.start);
+        let intervals = self.intervals[first..].iter().take_while(|item| item.start < window.end)
+            .filter_map(|item| item.intersection(window)).collect();
+        Self { intervals }
+    }
+
+    /// Combine two sets in chronological order. Charge the bound against
+    /// the normalized result even when both inputs contain many overlaps.
+    pub fn union(&self, &Self other) -> result<Self, Error> {
+        let mut result = Self::default();
+        let mut left = self.intervals.iter().copied().peekable();
+        let mut right = other.intervals.iter().copied().peekable();
+        while let (Some(a), Some(b)) = (left.peek(), right.peek()) {
+            let next = if a <= b { left.next() } else { right.next() };
+            result.append(next.ok_or(Error::Malformed)?)?;
+        }
+        for interval in left.chain(right) { result.append(interval)?; }
+        ok(result)
+    }
+
+    /// Expand busy windows by elapsed time and merge overlapping buffers.
+    pub fn buffered(&self, Duration before, Duration after) -> result<Self, Error> {
+        if !exact(before) || !exact(after) { return err(Error::Invalid); }
+        let mut output = Self::default();
+        for &interval in &self.intervals { output.append(interval.buffered(before, after)?)?; }
+        ok(output)
+    }
+
+    /// Accumulate disjoint elapsed lengths without counting overlaps twice.
+    pub fn total(&self) -> result<Duration, Error> {
+        let mut total = Duration::ZERO;
+        for interval in &self.intervals {
+            total = total.checked_add(interval.duration()).ok_or(Error::Limit)?;
+        }
+        ok(total)
+    }
+
+    /// Find the common openings of two schedules in one forward pass.
+    pub fn intersection(&self, &Self other) -> result<Self, Error> {
+        let mut output = Self::default();
+        let (mut left, mut right) = (0, 0);
+        while left < self.intervals.len() && right < other.intervals.len() {
+            let a = self.intervals[left];
+            let b = other.intervals[right];
+            if let Some(common) = a.intersection(b) { output.append(common)?; }
+            if a.end <= b.end { left += 1; }
+            if b.end <= a.end { right += 1; }
+        }
+        ok(output)
+    }
+
+    /// Subtract existing appointments or closures. One long closure can
+    /// span several disjoint openings and may need to be retained across them.
+    pub fn excluding(&self, &Self busy) -> result<Self, Error> {
+        let mut output = Self::default();
+        let mut next = 0;
+        for opening in &self.intervals {
+            let mut start = opening.start;
+            while let Some(closed) = busy.intervals.get(next) {
+                if closed.start >= opening.end { break; }
+                if closed.start > start {
+                    output.append(Interval { start, end: closed.start })?;
+                }
+                start = start.max(closed.end);
+                if closed.end >= opening.end { break; }
+                next += 1;
+            }
+            if start < opening.end { output.append(Interval { start, end: opening.end })?; }
+        }
+        ok(output)
+    }
+
+    /// Find the first continuous opening at or after the requested instant.
+    /// Reject a duration that the platform's SystemTime cannot represent exactly.
+    pub fn first_fit(&self, SystemTime earliest, Duration length) -> result<option<Interval>, Error> {
+        if length.is_zero() || !exact(length) { return err(Error::Invalid); }
+        let next = self.intervals.partition_point(|item| item.end <= earliest);
+        for opening in &self.intervals[next..] {
+            let start = earliest.max(opening.start);
+            let Some(end) = start.checked_add(length) else { return ok(none()); };
+            if end <= opening.end { return Interval::new(start, end).map(Some); }
+        }
+        ok(none())
+    }
+}

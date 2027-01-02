@@ -1,0 +1,374 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::{rewrite, scratch, windows};
+use windows::{Error, calendar, clock, filetime, icalendar, timezone, zone_ids};
+use windows::calendar::{Date, DayStyle, MonthEnd, MonthStyle, Names, Week, WeekRules};
+use windows::clock::Basis;
+use windows::documents::{ReadError, Replacement, Snapshot};
+use windows::encoding::Encoding;
+use windows::guid::Guid;
+use windows::icalendar::{Event, FreeBusy, Kind, Period, Revision, Span};
+use windows::intervals::{Availability, Interval};
+use windows::locale::{Locale, Weekday};
+use windows::meetings::{Participant, Request};
+use windows::recurrence::{Monthly, Ordinal, Series, ShortMonth};
+use windows::schedule::{Gap, Hours, Occurrence, Policy, Schedule, Window};
+use windows::timezone::Resolution;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+// Use integral minutes on the Unix epoch for absolute comparisons.
+fn minute(u64 value) -> SystemTime { UNIX_EPOCH + Duration::from_secs(60 * value) }
+
+// Half-open test interval with no dependence on installed time zones.
+fn span(u64 start, u64 end) -> Interval { Interval::new(minute(start), minute(end)).unwrap() }
+
+// Gregorian leap rules, month-end handling, ISO week years and localized headings.
+#[test]
+fn date_arithmetic_and_week_grids() {
+    let date = Date::new(2024, 2, 29).unwrap();
+    assert_eq!(date.weekday(), Weekday::Thursday);
+    assert_eq!(date.ordinal(), 60);
+    assert_eq!(date.add_days(1).unwrap().parts(), (2024, 3, 1));
+    assert_eq!(date.add_months(12, MonthEnd::Clamp).unwrap().parts(), (2025, 2, 28));
+    assert!(date.add_months(12, MonthEnd::Reject).is_err());
+    assert!(Date::new(1601, 1, 1).unwrap().add_days(-1).is_err());
+    assert_eq!(calendar::month_length(2100, 2).unwrap(), 28);
+    assert_eq!(calendar::month_length(2000, 2).unwrap(), 29);
+    assert_eq!(WeekRules::ISO.week(Date::new(2021, 1, 1).unwrap()), Week { year: 2020, number: 53 });
+    let grid = WeekRules::ISO.grid(2024, 2).unwrap();
+    assert_eq!(grid.iter().flatten().filter(|d| d.is_some()).count(), 29);
+    assert_eq!(grid[0][3], Some(Date::new(2024, 2, 1).unwrap()));
+    let locale = Locale::new("en-US").unwrap();
+    let rules = WeekRules::for_locale(&locale).unwrap();
+    let names = Names::for_locale(&locale);
+    assert_eq!(names.weekday(Weekday::Thursday, DayStyle::Full).unwrap(), "Thursday");
+    assert_eq!(names.month(2, MonthStyle::Full).unwrap(), "February");
+    assert_eq!(names.headings(rules, DayStyle::Abbreviated).unwrap().len(), 7);
+    let local = WeekRules::user().unwrap();
+    assert!(!Names::user().weekday(local.first_day, DayStyle::Full).unwrap().is_empty());
+    let mut current = Date::new(1999, 12, 29).unwrap();
+    for index in 1..=800 {
+        let prior = current;
+        current = prior.add_days(1).unwrap();
+        let (year, month, day) = current.parts();
+        assert_eq!(current, Date::new(year, month, day).unwrap());
+        assert_eq!(current.days_since(prior), 1);
+        assert_eq!(current.days_since(Date::new(1999, 12, 29).unwrap()), index);
+        assert!((1..=53).contains(&WeekRules::ISO.week(current).number));
+    }
+}
+
+// A series can override one date at a time or be applied to a whole schedule.
+#[test]
+fn recurrence_and_workday_shifts_respect_exceptions() {
+    let monday = Date::new(2024, 1, 1).unwrap();
+    let friday = monday.add_days(4).unwrap();
+    let last = monday.add_days(13).unwrap();
+    let mut schedule = Schedule::new();
+    let hours = Hours::new(540, 1020).unwrap();
+    assert_eq!(hours.minutes(), (540, 1020));
+    for day in [Weekday::Monday, Weekday::Tuesday, Weekday::Wednesday, Weekday::Thursday, Weekday::Friday] {
+        schedule.set_weekday(day, &[hours]).unwrap();
+    }
+    assert_eq!(schedule.workdays(monday, last).unwrap(), 10);
+    assert_eq!(schedule.shift(friday, 1).unwrap(), Some(monday.add_days(7).unwrap()));
+    schedule.set_date(monday, &[]).unwrap();
+    assert!(schedule.hours(monday).is_empty());
+    assert_eq!(schedule.shift(friday, -4).unwrap(), Some(monday.add_days(-3).unwrap()));
+    assert!(schedule.reset_date(monday));
+    let closed = Series::weekly(monday, 1, Weekday::Monday, &[Weekday::Friday]).unwrap();
+    assert_eq!(closed.apply(&mut schedule, monday, last, &[]).unwrap(), [friday, friday.add_days(7).unwrap()]);
+    assert_eq!(schedule.workdays(monday, last).unwrap(), 8);
+    let before = schedule.clone();
+    assert!(schedule.replace_dates(&[monday, monday], &[]).is_err());
+    assert_eq!(schedule, before);
+    let mut every = Series::daily(monday, 2).unwrap();
+    every.set_date(monday, false).unwrap();
+    every.set_date(monday.add_days(1).unwrap(), true).unwrap();
+    assert_eq!(every.dates(monday, friday).unwrap().len(), 3);
+    assert!(every.reset_date(monday));
+    let start = Date::new(2024, 1, 31).unwrap();
+    let end = Date::new(2024, 4, 30).unwrap();
+    let skipped = Series::monthly(start, 1, Monthly::Anchor(ShortMonth::Skip)).unwrap();
+    let clamped = Series::monthly(start, 1, Monthly::Anchor(ShortMonth::Clamp)).unwrap();
+    assert_eq!(skipped.dates(start, end).unwrap().len(), 2);
+    assert_eq!(clamped.dates(start, end).unwrap()[1].parts(), (2024, 2, 29));
+    let pay = Series::monthly(monday, 1, Monthly::Weekday(Ordinal::Last, Weekday::Friday)).unwrap();
+    assert_eq!(pay.dates(monday, end).unwrap()[1].parts(), (2024, 2, 23));
+    let yearly = Series::yearly(start, 1, Monthly::LastDay).unwrap();
+    assert_eq!(yearly.dates(start, Date::new(2026, 2, 1).unwrap()).unwrap().len(), 3);
+}
+
+// Compare set operations against membership at each minute, including
+// touching endpoints and buffers that turn two openings into one.
+#[test]
+fn absolute_openings_and_meeting_suggestions() {
+    let available = Availability::new(&[span(30, 60), span(0, 15), span(15, 20)]).unwrap();
+    assert_eq!(available.intervals(), [span(0, 20), span(30, 60)]);
+    let optional = Availability::new(&[span(10, 40), span(45, 60)]).unwrap();
+    let both = available.intersection(&optional).unwrap();
+    let any = available.union(&optional).unwrap();
+    let difference = available.excluding(&optional).unwrap();
+    assert_eq!(available.total().unwrap(), Duration::from_secs(3000));
+    for offset in 0..=60 {
+        let t = minute(offset);
+        let a = available.at(t).is_some();
+        let b = optional.at(t).is_some();
+        assert_eq!(both.at(t).is_some(), a && b);
+        assert_eq!(any.at(t).is_some(), a || b);
+        assert_eq!(difference.at(t).is_some(), a && !b);
+    }
+    let length = Duration::from_secs(600);
+    assert_eq!(available.first_fit(minute(12), length).unwrap(), Some(span(30, 40)));
+    assert!(available.buffered(Duration::ZERO, length).unwrap().covers(span(0, 70)));
+    assert!(span(0, 10).contains(minute(0)) && !span(0, 10).contains(minute(10)));
+    let people = [Participant { available: &available, required: true },
+        Participant { available: &optional, required: false }];
+    let request = Request { window: span(0, 60), length, minimum: 1, step: some(Duration::from_secs(300)) };
+    let suggestions = request.suggest(&people).unwrap().unwrap();
+    assert_eq!(suggestions.earliest.meeting, span(0, 10));
+    assert_eq!(suggestions.most_available.meeting, span(10, 20));
+    assert_eq!(suggestions.most_available.available, [0, 1]);
+    assert!(!request.review(&people, minute(20)).unwrap().eligible());
+    assert!(request.review(&people, minute(2)).is_err());
+    let zone = timezone::Zone::fixed(345).unwrap();
+    let (first, last) = suggestions.earliest.local(&zone).unwrap();
+    assert_eq!((first.hour, first.minute), (5, 45));
+    assert_eq!(first.instant().unwrap(), minute(0));
+    assert_eq!(last.instant().unwrap(), minute(10));
+}
+
+// Check absolute conversions independently of the current local time zone.
+#[test]
+fn time_conversion_and_schedule_endpoints() {
+    let epoch = 116_444_736_000_000_000;
+    assert_eq!(filetime::from_system_time(UNIX_EPOCH), Some(epoch));
+    for ticks in [0, 1, epoch - 1, epoch, epoch + 1, epoch + 100_000_000] {
+        assert_eq!(filetime::from_system_time(filetime::to_system_time(ticks).unwrap()), Some(ticks));
+    }
+    assert!(filetime::to_system_time(u64::MAX).is_none());
+    let utc = timezone::utc(minute(100)).unwrap();
+    assert_eq!(utc.instant().unwrap(), minute(100));
+    assert_eq!(utc.date().unwrap().parts(), (1970, 1, 1));
+    let date = Date::new(2024, 3, 12).unwrap();
+    let hours = Hours::new(540, 1020).unwrap();
+    let repeated = Resolution::Repeated { earlier: minute(10), later: minute(20) };
+    let window = Window { date, hours, start: repeated, end: Resolution::Unique(minute(80)) };
+    assert!(window.interval(Policy::default()).is_err());
+    assert_eq!(window.interval(Policy { start: Occurrence::Later, ..Policy::default() }).unwrap(), Some(span(20, 80)));
+    assert_eq!(Occurrence::Earlier.select(repeated).unwrap(), Some(minute(10)));
+    let gap = Window { start: Resolution::Skipped, ..window };
+    assert!(gap.interval(Policy::default()).is_err());
+    assert_eq!(gap.interval(Policy { gap: Gap::OmitInterval, ..Policy::default() }).unwrap(), None);
+    assert!(timezone::local().unwrap().fixed_offset().is_none());
+    assert_eq!(timezone::named("UTC").unwrap().unwrap().info().key, "UTC");
+    let zone = timezone::Zone::fixed(0).unwrap();
+    let at = zone.on_date(UNIX_EPOCH, date).unwrap();
+    assert_eq!(at, zone.resolve(date.at(0, 0, 0, 0).unwrap()).unwrap());
+    let open = hours.resolve(date, &zone).unwrap().interval(Policy::default()).unwrap().unwrap();
+    assert_eq!(open.duration(), Duration::from_secs(8 * 3600));
+    let last = date.add_days(4).unwrap();
+    let mut week = Schedule::new();
+    let series = Series::daily(date, 1).unwrap();
+    series.apply(&mut week, date, last, &[hours]).unwrap();
+    assert_eq!(week.windows(date, &zone).unwrap().len(), 1);
+    let available = week.availability(date, last, &zone, Policy::default()).unwrap();
+    assert_eq!(series.windows(date, last, hours, &zone).unwrap().len(), 5);
+    assert_eq!(series.intervals(date, last, hours, &zone, Policy::default()).unwrap(), available);
+    assert_eq!(available.total().unwrap(), Duration::from_secs(40 * 3600));
+    assert!(timezone::named("RustV/No Such Zone").unwrap().is_none());
+}
+
+// Fixed offsets include both sides of midnight and quarter-hour choices.
+#[test]
+fn fixed_zones_round_trip_without_a_named_zone() {
+    for minutes in [-1439, -330, -1, 0, 1, 345, 1439] {
+        let zone = timezone::Zone::fixed(minutes).unwrap();
+        assert!(zone.info().key.is_empty());
+        assert_eq!(zone.fixed_offset(), Some(minutes));
+        for instant in [UNIX_EPOCH, minute(1380), minute(31_000_000)] {
+            let local = zone.at(instant).unwrap();
+            assert_eq!(local.offset_minutes, minutes);
+            assert_eq!(local.instant().unwrap(), instant);
+            assert_eq!(zone.resolve(local.local_time()).unwrap(), Resolution::Unique(instant));
+        }
+    }
+    for invalid in [i32::MIN, -1440, 1440, i32::MAX] {
+        assert!(timezone::Zone::fixed(invalid).is_err());
+    }
+    let west = timezone::Zone::fixed(-1).unwrap();
+    assert_eq!(Date::in_zone(&west, UNIX_EPOCH).unwrap().parts(), (1969, 12, 31));
+    assert!(west.at(filetime::to_system_time(0).unwrap()).is_err());
+}
+
+// Wine exposes the dynamic-zone API as an aborting stub. Run this case
+// with --ignored on Windows with the standard US time-zone database.
+#[test]
+#[ignore = "requires Windows dynamic time-zone rules"]
+fn native_daylight_transitions() {
+    let zone = timezone::named("Pacific Standard Time").unwrap().unwrap();
+    let spring = Date::new(2024, 3, 10).unwrap().at(2, 30, 0, 0).unwrap();
+    assert_eq!(zone.resolve(spring).unwrap(), Resolution::Skipped);
+    let autumn = Date::new(2024, 11, 3).unwrap().at(1, 30, 0, 0).unwrap();
+    let Resolution::Repeated { earlier, later } = zone.resolve(autumn).unwrap() else {
+        panic!("expected two occurrences");
+    };
+    assert_eq!(later.duration_since(earlier).unwrap(), Duration::from_secs(3600));
+    assert_eq!(zone.at(earlier).unwrap().local_time(), autumn);
+    assert_eq!(zone.at(later).unwrap().local_time(), autumn);
+}
+
+// On older Windows systems the optional system ICU may be absent.
+#[test]
+fn zone_identifiers_preserve_the_selected_region() {
+    let converter = match zone_ids::Converter::open() {
+        Ok(value) => value,
+        Err(Error::Unavailable) => return,
+        Err(error) => panic!("system ICU error: {error}"),
+    };
+    let region = windows::regions::Code::parse("US").unwrap();
+    let mapping = converter.compare("America/New_York", some(&region)).unwrap().unwrap();
+    assert_eq!(mapping.windows, "Eastern Standard Time");
+    assert_eq!(mapping.round_trips(), Some(true));
+    let zone = mapping.installed().unwrap().unwrap();
+    assert_eq!(zone.iana(&converter, Some(&region)).unwrap(), mapping.representative);
+    assert!(converter.windows("RustV/Invalid").unwrap().is_none());
+    assert!(converter.iana(" invalid", None).is_err());
+}
+
+// Export a folded UTF-8 property and escaped text. Do not allow a summary
+// to insert a new property or a second event with the same identity.
+#[test]
+fn event_export_and_free_busy_round_trip() {
+    let revision = Revision { id: Guid::from_u128(1), modified: minute(1) };
+    let long = "🧪".repeat(50);
+    let day = Event { revision, span: Span::day(Date::new(2024, 2, 29).unwrap()).unwrap(),
+        summary: "Review, A;B\nUID:other", location: some("Room A"), description: some(&long),
+        transparent: true };
+    let appointment = Event { revision: Revision { id: Guid::from_u128(2), ..revision },
+        span: Span::Timed(span(120, 180)), transparent: false, ..day };
+    let exported = icalendar::events(&[day, appointment]).unwrap();
+    assert!(exported.contains("SUMMARY:Review\\, A\\;B\\nUID:other\r\n"));
+    assert!(exported.contains("DTEND;VALUE=DATE:20240301\r\n"));
+    assert!(exported.contains("DTSTART:19700101T020000Z\r\n"));
+    assert_eq!(exported.matches("\r\nUID:").count(), 2);
+    assert!(exported.split("\r\n").all(|line| line.len() <= 75));
+    assert!(exported.replace("\r\n ", "").contains(&long));
+    assert!(icalendar::events(&[day, day]).is_err());
+    let periods = [
+        Period { interval: span(20, 30), kind: Kind::Busy },
+        Period { interval: span(10, 60), kind: Kind::Free },
+        Period { interval: span(40, 50), kind: Kind::Tentative },
+        Period { interval: span(55, 60), kind: Kind::Unavailable },
+    ];
+    let window = span(0, 60);
+    let report = FreeBusy::new(revision, window, &periods).unwrap();
+    assert_eq!(report.window(), window);
+    assert_eq!(report.periods().len(), 4);
+    let hours = Availability::new(&[span(0, 120)]).unwrap();
+    let openings = report.available(&hours, true).unwrap();
+    assert_eq!(openings.intervals(), [span(10, 20), span(30, 40), span(50, 55)]);
+    assert_eq!(report.available(&hours, false).unwrap().intervals(), [span(10, 20), span(30, 55)]);
+    let rendered = report.render().unwrap();
+    assert!(FreeBusy::parse(&rendered).unwrap() == report);
+    assert!(FreeBusy::parse(&rendered.replace("END:VFREEBUSY", "END:VEVENT")).is_err());
+    let (_guard, mut file) = scratch(rendered.as_bytes());
+    let mut snapshot = Snapshot::capture(&mut file, Encoding::UTF8).unwrap();
+    for bad in [appointment.revision, Revision { modified: minute(0), ..revision }] {
+        let other = FreeBusy::openings(bad, window, &openings).unwrap().render().unwrap();
+        rewrite(&mut file, other.as_bytes());
+        assert!(matches!(snapshot.refresh_free_busy(&mut file, Replacement::Allow), Err(ReadError::ReportMismatch)));
+        assert_eq!(snapshot.bytes(), rendered.as_bytes());
+    }
+    let updated = FreeBusy::openings(Revision { modified: minute(9), ..revision }, window, &openings).unwrap();
+    rewrite(&mut file, updated.render().unwrap().as_bytes());
+    let (changes, next) = snapshot.refresh_free_busy(&mut file, Replacement::RequireSame).unwrap();
+    assert!(changes.content && next == updated && snapshot.free_busy().unwrap() == next);
+}
+
+// Replaying bracketed readings exercises both clock bases on systems
+// without the Windows 10 precise interrupt-time exports.
+#[test]
+fn recorded_clock_shifts_and_suspension() {
+    use windows::clock::{Adjustment, Bounds, Reading};
+    let origin = filetime::from_system_time(UNIX_EPOCH).unwrap();
+    let second = 10_000_000u64;
+    let ticks = |low: u64, high: u64| [low * second, high * second];
+    let bounds = |low, high| Bounds {
+        minimum: Duration::from_secs(low), maximum: Duration::from_secs(high),
+    };
+    let start = Reading::from_ticks(origin, ticks(100, 102), ticks(80, 81)).unwrap();
+    let later = |stamp| Reading::from_ticks(stamp, ticks(130, 132), ticks(90, 92)).unwrap();
+    let end = later(origin + 30 * second);
+    assert_eq!(start.utc(), UNIX_EPOCH);
+    assert_eq!(start.bounds(Basis::Awake), bounds(80, 81));
+    let delta = end.since(start).unwrap();
+    assert_eq!(delta.elapsed, bounds(28, 32));
+    assert_eq!(delta.awake, bounds(9, 12));
+    assert_eq!(delta.suspended, bounds(16, 23));
+    assert_eq!(delta.adjustment, Adjustment::WithinBounds);
+    assert_eq!(later(origin + 33 * second).since(start).unwrap().adjustment,
+        Adjustment::Ahead(Duration::from_secs(1)));
+    assert_eq!(later(origin + 27 * second).since(start).unwrap().adjustment,
+        Adjustment::Behind(Duration::from_secs(1)));
+    let back = later(origin - 3 * second);
+    assert_eq!(back.since(start).unwrap().adjustment, Adjustment::Behind(Duration::from_secs(31)));
+    let delay = Duration::from_secs(30);
+    let elapsed = start.after(Basis::Elapsed, delay).unwrap();
+    let awake = start.after(Basis::Awake, delay).unwrap();
+    assert_eq!(awake.basis(), Basis::Awake);
+    assert_eq!(elapsed.remaining_at(start).unwrap(), bounds(30, 30));
+    assert_eq!(elapsed.remaining_at(end).unwrap(), bounds(0, 2));
+    assert_eq!(elapsed.remaining_at(back).unwrap(), bounds(0, 2));
+    assert_eq!(awake.remaining_at(end).unwrap(), bounds(19, 21));
+    assert_eq!(start.after(Basis::Elapsed, Duration::ZERO).unwrap().remaining_at(end).unwrap(),
+        bounds(0, 0));
+    assert_eq!(end.after(Basis::Awake, delay).unwrap().remaining_at(start), Err(Error::Invalid));
+    assert_eq!(start.after(Basis::Elapsed, Duration::MAX), Err(Error::Limit));
+    assert_eq!(start.since(end), Err(Error::Invalid));
+    let impossible = Reading::from_ticks(origin, ticks(105, 106), ticks(90, 91)).unwrap();
+    assert_eq!(impossible.since(start), Err(Error::Invalid));
+    assert!(Reading::from_ticks(u64::MAX, [0, 0], [0, 0]).is_err());
+    assert!(Reading::from_ticks(origin, [2, 1], [0, 0]).is_err());
+    assert!(Reading::from_ticks(origin, [2, 3], [0, 2]).is_err());
+    assert!(Reading::from_ticks(origin, [2, 3], [3, 4]).is_err());
+}
+
+// These waits use a private waitable timer and bounded timeouts.
+#[test]
+fn timer_and_clock_deadlines() {
+    use windows::changes::{Change, WatchSet};
+    use windows::timers::{Due, Timer};
+    let delay = Duration::from_millis(2);
+    let limit = Duration::from_secs(5);
+    let mut alarm = Timer::once(Due::After(delay)).watch().unwrap();
+    assert!(alarm.active());
+    assert_eq!(alarm.wait(limit).unwrap(), Change::Timer);
+    assert!(!alarm.active());
+    assert!(Timer::periodic(Duration::ZERO).watch().is_err());
+    let mut set = WatchSet::new();
+    set.insert(1, Timer::periodic(delay).watch().unwrap()).unwrap();
+    assert_eq!(set.labels(), [1]);
+    assert_eq!(set.wait(limit).unwrap(), Some((1, Change::Timer)));
+    assert!(set.remove(&1));
+    let reminder = Timer::reminder(span(10, 15), Duration::from_secs(60)).unwrap();
+    assert_eq!(reminder.due, Due::At(minute(9)));
+    assert!(clock::utc_now().unwrap() > UNIX_EPOCH);
+    let clock = match clock::Clock::open() {
+        Ok(value) => value,
+        Err(Error::Unavailable) => return,
+        Err(error) => panic!("clock error: {error}"),
+    };
+    let before = clock.sample().unwrap();
+    assert!(before.utc() > UNIX_EPOCH);
+    for basis in [Basis::Awake, Basis::Elapsed] {
+        let deadline = clock.after(basis, delay).unwrap();
+        assert_eq!(deadline.basis(), basis);
+        assert!(deadline.wait_slice(&clock, delay).unwrap() <= delay);
+        assert_eq!(deadline.watch(&clock, delay).unwrap().wait(limit).unwrap(), Change::Timer);
+    }
+    let elapsed = clock.sample().unwrap().since(before).unwrap();
+    assert!(elapsed.elapsed.minimum <= elapsed.elapsed.maximum);
+    assert!(elapsed.awake.minimum <= elapsed.awake.maximum);
+}

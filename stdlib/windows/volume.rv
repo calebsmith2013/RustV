@@ -1,0 +1,125 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! File-system capabilities and storage geometry for an existing file handle.
+//! No path lookup, volume enumeration or device access is needed.
+
+use super::{Error, decoded, files, last_error};
+use super::paths::Relative;
+use std::ffi::c_void;
+use std::fs::File;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::AsRawHandle;
+use std::ptr::null_mut;
+
+/// Volume-level flags. A supported feature may be disabled on a particular
+/// file or directory, or unavailable to the calling application.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Feature {
+    CaseSensitiveSearch = 0x00000001,
+    PreservesCase = 0x00000002,
+    UnicodeNames = 0x00000004,
+    PersistentAcls = 0x00000008,
+    FileCompression = 0x00000010,
+    Quotas = 0x00000020,
+    SparseFiles = 0x00000040,
+    ReparsePoints = 0x00000080,
+    PosixUnlinkRename = 0x00000400,
+    CaseSensitiveDirectories = 0x00002000,
+    VolumeCompressed = 0x00008000,
+    NamedStreams = 0x00040000,
+    ReadOnly = 0x00080000,
+    HardLinks = 0x00400000,
+    ExtendedAttributes = 0x00800000,
+    BlockCloning = 0x08000000,
+}
+
+/// A single Windows reading, excluding the label and serial number.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Capabilities {
+    pub file_system: text,
+    pub max_component_units: u32,
+    flags: u32,
+}
+
+impl Capabilities {
+    /// Check one reported file-system flag.
+    pub fn has(&self, Feature feature) -> bool { self.flags & feature as u32 != 0 }
+
+    /// Check the length of every validated component, counting UTF-16 units.
+    /// This does not check the full destination path or attempt a write.
+    pub fn fits(&self, &Relative path) -> bool {
+        path.as_path().iter().all(|part| part.encode_wide().count() <= self.max_component_units as usize)
+    }
+}
+
+/// Physical and logical storage information reported for a file. A zero
+/// physical size or an unknown offset is represented by none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sectors {
+    pub logical_bytes: u32,
+    pub physical_atomic_bytes: option<u32>,
+    pub physical_performance_bytes: option<u32>,
+    pub effective_atomic_bytes: option<u32>,
+    pub device_aligned: bool,
+    pub partition_aligned: bool,
+    pub sector_offset_bytes: option<u32>,
+    pub partition_offset_bytes: option<u32>,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct StorageInfo {
+    logical: u32,
+    physical_atomic: u32,
+    physical_performance: u32,
+    effective_atomic: u32,
+    flags: u32,
+    sector_offset: u32,
+    partition_offset: u32,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Get the file-system name, component limit and flags in one call.
+    fn GetVolumeInformationByHandleW(*mut c_void file, *mut u16 label, u32 label_size,
+        *mut u32 serial, *mut u32 max_component, *mut u32 flags, *mut u16 name, u32 size) -> i32;
+}
+
+/// Ask about the volume holding an already-open file or directory.
+/// Unsupported providers return the original Windows error.
+pub fn capabilities(&File file) -> result<Capabilities, Error> {
+    let mut name = [0u16; 261];
+    let mut max_component_units = 0;
+    let mut flags = 0;
+    // SAFETY: file keeps the handle open. The optional label and serial
+    // pointers are null. All other outputs are disjoint and the system name
+    // has MAX_PATH + 1 writable WCHARs, including room for its terminator.
+    if unsafe { GetVolumeInformationByHandleW(file.as_raw_handle(), null_mut(), 0, null_mut(),
+        &mut max_component_units, &mut flags, name.as_mut_ptr(), name.len() as u32) } == 0 {
+        return err(last_error());
+    }
+    let length = name.iter().position(|&unit| unit == 0).ok_or(Error::Malformed)?;
+    if length == 0 || max_component_units == 0 { return err(Error::Malformed); }
+    ok(Capabilities { file_system: decoded(&name, length)?, max_component_units, flags })
+}
+
+/// Read FileStorageInfo on supported Windows 8 and later file systems.
+/// Known offsets of zero remain distinct from unknown alignment.
+pub fn sectors(&File file) -> result<Sectors, Error> {
+    const FILE_STORAGE_INFO: i32 = 16;
+    let mut data = StorageInfo::default();
+    // SAFETY: StorageInfo is the seven-ULONG record for FileStorageInfo.
+    unsafe { files::information(file, FILE_STORAGE_INFO, &mut data) }?;
+    if data.logical == 0 { return err(Error::Malformed); }
+    ok(Sectors {
+        logical_bytes: data.logical,
+        physical_atomic_bytes: (data.physical_atomic != 0).then_some(data.physical_atomic),
+        physical_performance_bytes: (data.physical_performance != 0).then_some(data.physical_performance),
+        effective_atomic_bytes: (data.effective_atomic != 0).then_some(data.effective_atomic),
+        device_aligned: data.flags & 1 != 0,
+        partition_aligned: data.flags & 2 != 0,
+        sector_offset_bytes: (data.sector_offset != u32::MAX).then_some(data.sector_offset),
+        partition_offset_bytes: (data.partition_offset != u32::MAX).then_some(data.partition_offset),
+    })
+}

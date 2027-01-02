@@ -1,0 +1,228 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows regional paper preferences and in-memory label sheet previews.
+//! All physical dimensions use micrometres. No printer is opened.
+
+use super::{Error, layout, locale};
+use super::breaks::Direction;
+use super::desktop::Rect;
+use super::dpi::{Dpi, Size};
+use super::locale::Locale;
+use super::typography::Measurer;
+
+/// The Windows paper code, including unrecognized driver-defined values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Paper(u32);
+
+/// A physical page or label. The same pair specifies horizontal and
+/// vertical spacing when used as a grid's gap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Dimensions {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Space reserved for unprinted edges or padding inside each label.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Insets {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+/// Assign consecutive records across rows or down columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order { Across, Down }
+
+/// A caller-selected label stock. Margins are minimum clearances from
+/// the page edges. The first cell begins at the top and left margins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grid {
+    pub page: Dimensions,
+    pub margins: Insets,
+    pub label: Dimensions,
+    pub padding: Insets,
+    pub gap: Dimensions,
+    pub rows: u16,
+    pub columns: u16,
+}
+
+/// One zero-based record and its assigned page and cell. The two pixel
+/// rectangles are relative to the top left of the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub record: usize,
+    pub page: usize,
+    pub row: usize,
+    pub column: usize,
+    pub bounds: Rect,
+    pub content: Rect,
+}
+
+/// Sheet positions without contact information. Empty records still
+/// occupy a slot, preserving the caller's correspondence with source rows.
+pub struct Plan {
+    dpi: Dpi,
+    page: Size,
+    slots: Vec<Slot>,
+}
+
+/// Inspect the full measured content before drawing. Keep overflowing
+/// lines visible to the caller instead of truncating or resizing text.
+pub struct Preview<'a> {
+    pub slot: Slot,
+    pub block: layout::Block<'a>,
+    pub too_wide: bool,
+    pub too_tall: bool,
+}
+
+impl Paper {
+    pub const LETTER: Self = Self(1);
+    pub const LEGAL: Self = Self(5);
+    pub const A3: Self = Self(8);
+    pub const A4: Self = Self(9);
+
+    /// Effective user preference, independent of a particular printer.
+    pub fn user() -> result<Self, Error> { locale::paper_code(none()).map(Self) }
+
+    /// Locale default with user customization suppressed.
+    pub fn for_locale(&Locale locale) -> result<Self, Error> {
+        locale::paper_code(some(locale)).map(Self)
+    }
+
+    /// Preserve the Windows value even for an unknown sheet size.
+    pub fn code(self) -> u32 { self.0 }
+
+    /// Standard portrait dimensions. Supply custom dimensions explicitly
+    /// for a paper code the application recognizes independently.
+    pub fn dimensions(self) -> option<Dimensions> {
+        match self {
+            Self::LETTER => some(Dimensions { width: 215900, height: 279400 }),
+            Self::LEGAL => some(Dimensions { width: 215900, height: 355600 }),
+            Self::A3 => some(Dimensions { width: 297000, height: 420000 }),
+            Self::A4 => some(Dimensions { width: 210000, height: 297000 }),
+            _ => none(),
+        }
+    }
+}
+
+impl Dimensions {
+    /// Exchange page axes without changing the cell grid or its order.
+    pub fn rotated(self) -> Self { Self { width: self.height, height: self.width } }
+
+    /// Convert an entire physical size to the selected display DPI.
+    pub fn pixels(self, Dpi dpi) -> result<Size, Error> {
+        let width = pixel(u64::from(self.width), dpi)?;
+        let height = pixel(u64::from(self.height), dpi)?;
+        if width == 0 || height == 0 { return err(Error::Invalid); }
+        ok(Size { width: width as u32, height: height as u32 })
+    }
+}
+
+// A single conversion always starts with the absolute physical edge. This
+// avoids accumulating rounding errors across several columns or rows.
+fn pixel(u64 distance, Dpi dpi) -> result<i32, Error> {
+    let scaled = distance.checked_mul(u64::from(dpi.get())).and_then(|v| v.checked_add(12700))
+        .ok_or(Error::Limit)?;
+    i32::try_from(scaled / 25400).map_err(|_| Error::Limit)
+}
+
+// Nonzero row and column counts have been established by the caller.
+// A 16-bit count times a 32-bit distance is representable in u64.
+fn extent(u32 before, u16 count, u32 length, u32 gap, u32 after) -> u64 {
+    u64::from(before) + u64::from(length) * u64::from(count)
+        + u64::from(gap) * u64::from(count - 1) + u64::from(after)
+}
+
+impl Grid {
+    /// Check physical fit and return the number of cells on a full page.
+    pub fn capacity(&self) -> result<usize, Error> {
+        let pad = self.padding;
+        if self.rows == 0 || self.columns == 0
+            || u64::from(pad.left) + u64::from(pad.right) >= u64::from(self.label.width)
+            || u64::from(pad.top) + u64::from(pad.bottom) >= u64::from(self.label.height) {
+            return err(Error::Invalid);
+        }
+        let width = extent(self.margins.left, self.columns, self.label.width, self.gap.width, self.margins.right);
+        let height = extent(self.margins.top, self.rows, self.label.height, self.gap.height, self.margins.bottom);
+        if width > u64::from(self.page.width) || height > u64::from(self.page.height) {
+            return err(Error::Invalid);
+        }
+        ok(usize::from(self.rows) * usize::from(self.columns))
+    }
+
+    // Every edge is bounded by the validated physical page. Keep the
+    // absolute positions in u64 even if a gap would overflow u32 alone.
+    fn slot(&self, usize record, usize page, usize row, usize column, Dpi dpi) -> result<Slot, Error> {
+        let x = u64::from(self.margins.left) + column as u64 * (u64::from(self.label.width) + u64::from(self.gap.width));
+        let y = u64::from(self.margins.top) + row as u64 * (u64::from(self.label.height) + u64::from(self.gap.height));
+        let right = x + u64::from(self.label.width);
+        let bottom = y + u64::from(self.label.height);
+        let bounds = Rect { left: pixel(x, dpi)?, top: pixel(y, dpi)?,
+            right: pixel(right, dpi)?, bottom: pixel(bottom, dpi)? };
+        let content = Rect { left: pixel(x + u64::from(self.padding.left), dpi)?,
+            top: pixel(y + u64::from(self.padding.top), dpi)?,
+            right: pixel(right - u64::from(self.padding.right), dpi)?,
+            bottom: pixel(bottom - u64::from(self.padding.bottom), dpi)? };
+        if !content.valid() { return err(Error::Invalid); }
+        ok(Slot { record, page, row, column, bounds, content })
+    }
+
+    /// Start at an unused position on a partially filled first page.
+    /// Later pages always start at the first cell. Limit each batch to
+    /// 8192 labels and reject positions that round to empty rectangles.
+    pub fn plan(&self, Dpi dpi, Order order, usize first, usize count) -> result<Plan, Error> {
+        let capacity = self.capacity()?;
+        if first >= capacity { return err(Error::Invalid); }
+        if count > 8192 { return err(Error::Limit); }
+        let page = self.page.pixels(dpi)?;
+        let mut slots = Vec::with_capacity(count);
+        let rows = usize::from(self.rows);
+        let columns = usize::from(self.columns);
+        for record in 0..count {
+            let index = first.checked_add(record).ok_or(Error::Limit)?;
+            let cell = index % capacity;
+            let (row, column) = match order {
+                Order::Across => (cell / columns, cell % columns),
+                Order::Down => (cell % rows, cell / rows),
+            };
+            slots.push(self.slot(record, index / capacity, row, column, dpi)?);
+        }
+        ok(Plan { dpi, page, slots })
+    }
+}
+
+impl Plan {
+    /// Use this scale when requesting the Windows font for the preview.
+    pub fn dpi(&self) -> Dpi { self.dpi }
+
+    /// Pixel dimensions of the complete page including its margins.
+    pub fn size(&self) -> Size { self.page }
+
+    /// Only pages containing at least one selected position count.
+    pub fn pages(&self) -> usize { self.slots.last().map_or(0, |slot| slot.page + 1) }
+
+    /// All occupied cells in the original contact order.
+    pub fn slots(&self) -> &[Slot] { &self.slots }
+
+    /// Restrict a preview to a single visible page.
+    pub fn page(&self, usize index) -> option<&[Slot]> {
+        if index >= self.pages() { return none(); }
+        let first = self.slots.partition_point(|slot| slot.page < index);
+        let end = self.slots.partition_point(|slot| slot.page <= index);
+        some(&self.slots[first..end])
+    }
+
+    /// Measure one chosen record at its actual rounded cell width. Use
+    /// block.fragments() to locate the original label's UTF-16 fields.
+    pub fn preview<'a>(&self, usize record, &'a str value, &Measurer measurer,
+        Direction direction, layout::Wrap policy) -> result<Preview<'a>, Error> {
+        let slot = *self.slots.get(record).ok_or(Error::Invalid)?;
+        let width = (slot.content.right - slot.content.left) as u32;
+        let height = (slot.content.bottom - slot.content.top) as u32;
+        let block = measurer.wrap_block(value, direction, width, policy)?;
+        let size = block.layout().size;
+        ok(Preview { slot, block, too_wide: size.width > width, too_tall: size.height > height })
+    }
+}

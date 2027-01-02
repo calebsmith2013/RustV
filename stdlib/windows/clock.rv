@@ -1,0 +1,240 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Precise Windows clocks for timestamps, elapsed time and application
+//! timeouts. Keep monotonic counts within the same machine and boot.
+
+use super::{Error, FileTime, filetime};
+use super::optional::{Library, Module};
+use std::ffi::c_void;
+use std::time::{Duration, SystemTime};
+
+type ReadCount = unsafe extern "system" fn(*mut u64);
+type ReadUtc = unsafe extern "system" fn(*mut FileTime);
+
+/// Elapsed includes suspension. Awake excludes sleep and hibernation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Basis { Elapsed, Awake }
+
+/// A range derived from readings on both sides of a clock query. It
+/// describes sampling order, without estimating hardware clock error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    pub minimum: Duration,
+    pub maximum: Duration,
+}
+
+/// Direction and minimum size of the observed wall-clock discrepancy.
+/// WithinBounds means that the readings alone cannot distinguish a shift.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Adjustment { WithinBounds, Ahead(Duration), Behind(Duration) }
+
+/// A wall timestamp bracketed by both interrupt-time counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reading {
+    utc: SystemTime,
+    elapsed: Bounds,
+    awake: Bounds,
+}
+
+/// Differences between observations. Suspended is conservatively derived
+/// from the two counter ranges and can include zero for short intervals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Interval {
+    pub elapsed: Bounds,
+    pub awake: Bounds,
+    pub suspended: Bounds,
+    pub adjustment: Adjustment,
+}
+
+/// Retains the system module for all subsequent precise counter calls.
+pub struct Clock {
+    _module: Module,
+    elapsed: ReadCount,
+    awake: ReadCount,
+    utc: ReadUtc,
+}
+
+/// A timeout on one monotonic basis. System clock changes do not move it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Deadline {
+    basis: Basis,
+    start: Duration,
+    end: Duration,
+}
+
+// Resolve the UTC entry point separately for Windows versions that lack
+// the two precise monotonic exports.
+fn utc_export(&Module module) -> result<ReadUtc, Error> {
+    let address = module.address(b"GetSystemTimePreciseAsFileTime\0")?;
+    // SAFETY: the named SDK function accepts exactly one writable FILETIME.
+    ok(unsafe { std::mem::transmute::<*const c_void, ReadUtc>(address) })
+}
+
+// The module must stay loaded through this call. FileTime has DWORD alignment.
+unsafe fn read_utc(ReadUtc read) -> result<SystemTime, Error> {
+    let mut value = FileTime::default();
+    // SAFETY: the caller holds the module and value is a complete FILETIME.
+    unsafe { read(&mut value); }
+    filetime::to_system_time(value.ticks()).ok_or(Error::Malformed)
+}
+
+/// Read a precise absolute timestamp on Windows 8 or later. Its value
+/// can move in either direction after a system clock adjustment.
+pub fn utc_now() -> result<SystemTime, Error> {
+    let module = Module::open(Library::Kernel)?;
+    let read = utc_export(&module)?;
+    // SAFETY: module stays live through the call to its UTC export.
+    unsafe { read_utc(read) }
+}
+
+impl Clock {
+    /// Open all three precise Windows 10 clock APIs. A missing entry point
+    /// returns Unavailable without changing the application's timer resolution.
+    pub fn open() -> result<Self, Error> {
+        let module = Module::open(Library::Kernel)?;
+        let utc = utc_export(&module)?;
+        let elapsed = module.address(b"QueryInterruptTimePrecise\0")?;
+        let awake = module.address(b"QueryUnbiasedInterruptTimePrecise\0")?;
+        // SAFETY: both SDK exports return void and fill one ULONGLONG.
+        // The private owner keeps the functions live for all subsequent reads.
+        let (elapsed, awake) = unsafe {
+            (std::mem::transmute::<*const c_void, ReadCount>(elapsed),
+                std::mem::transmute::<*const c_void, ReadCount>(awake))
+        };
+        ok(Self { _module: module, elapsed, awake, utc })
+    }
+
+    /// Sample one counter in 100 ns units converted to a duration. Use
+    /// differences rather than deriving an absolute boot date from a count.
+    pub fn count(&self, Basis basis) -> Duration {
+        let read = match basis { Basis::Elapsed => self.elapsed, Basis::Awake => self.awake };
+        let mut ticks = 0u64;
+        // SAFETY: the system module is retained and ticks is writable and aligned.
+        unsafe { read(&mut ticks); }
+        filetime::duration(ticks)
+    }
+
+    /// Sample UTC between two readings of each monotonic counter.
+    pub fn sample(&self) -> result<Reading, Error> {
+        let elapsed_start = self.count(Basis::Elapsed);
+        let awake_start = self.count(Basis::Awake);
+        // SAFETY: the borrowed Clock retains the UTC export's module.
+        let utc = unsafe { read_utc(self.utc) }?;
+        let awake_end = self.count(Basis::Awake);
+        let elapsed_end = self.count(Basis::Elapsed);
+        if elapsed_end < elapsed_start || awake_end < awake_start { return err(Error::Malformed); }
+        ok(Reading { utc, elapsed: Bounds { minimum: elapsed_start, maximum: elapsed_end },
+            awake: Bounds { minimum: awake_start, maximum: awake_end } })
+    }
+
+    /// Set a monotonic deadline. Zero is valid for a nonblocking poll.
+    pub fn after(&self, Basis basis, Duration delay) -> result<Deadline, Error> {
+        Deadline::new(basis, self.count(basis), delay)
+    }
+}
+
+impl Bounds {
+    // Recover an ordered pair of Windows interrupt-time readings.
+    fn from_ticks([u64; 2] pair) -> result<Self, Error> {
+        if pair[0] > pair[1] { return err(Error::Invalid); }
+        ok(Self { minimum: filetime::duration(pair[0]), maximum: filetime::duration(pair[1]) })
+    }
+
+    // Compare ordered readings, permitting overlapping sampling windows.
+    fn since(self, Self before) -> result<Self, Error> {
+        if self.minimum < before.minimum || self.maximum < before.maximum {
+            return err(Error::Invalid);
+        }
+        ok(Self { minimum: self.minimum.saturating_sub(before.maximum),
+            maximum: self.maximum - before.minimum })
+    }
+}
+
+impl Reading {
+    /// Restore an observation from UTC FILETIME and two pairs of 100 ns
+    /// interrupt counters. As in sample(), read elapsed first and last.
+    /// Use readings from the same machine and boot for every comparison.
+    pub fn from_ticks(u64 utc, [u64; 2] elapsed, [u64; 2] awake) -> result<Self, Error> {
+        let utc = filetime::to_system_time(utc).ok_or(Error::Invalid)?;
+        let elapsed = Bounds::from_ticks(elapsed)?;
+        let awake = Bounds::from_ticks(awake)?;
+        if awake.maximum > elapsed.maximum
+            || awake.maximum - awake.minimum > elapsed.maximum - elapsed.minimum {
+            return err(Error::Invalid);
+        }
+        ok(Self { utc, elapsed, awake })
+    }
+
+    /// Return the original absolute observation for display or time-zone conversion.
+    pub fn utc(self) -> SystemTime { self.utc }
+
+    /// Return the monotonic range enclosing the UTC query.
+    pub fn bounds(self, Basis basis) -> Bounds {
+        match basis { Basis::Elapsed => self.elapsed, Basis::Awake => self.awake }
+    }
+
+    /// Start a timeout at the end of this counter's sampling window.
+    /// This keeps time spent taking the reading out of the delay.
+    pub fn after(self, Basis basis, Duration delay) -> result<Deadline, Error> {
+        Deadline::new(basis, self.bounds(basis).maximum, delay)
+    }
+
+    /// Compare sequential readings. Clock adjustments affect only the
+    /// discrepancy calculation, including when UTC moved backwards.
+    pub fn since(self, Self before) -> result<Interval, Error> {
+        let elapsed = self.elapsed.since(before.elapsed)?;
+        let awake = self.awake.since(before.awake)?;
+        if awake.minimum > elapsed.maximum { return err(Error::Invalid); }
+        let suspended = Bounds {
+            minimum: elapsed.minimum.saturating_sub(awake.maximum),
+            maximum: elapsed.maximum.saturating_sub(awake.minimum),
+        };
+        let adjustment = match self.utc.duration_since(before.utc) {
+            Err(back) => Adjustment::Behind(back.duration().checked_add(elapsed.minimum)
+                .ok_or(Error::Limit)?),
+            Ok(wall) if wall > elapsed.maximum => Adjustment::Ahead(wall - elapsed.maximum),
+            Ok(wall) if wall < elapsed.minimum => Adjustment::Behind(elapsed.minimum - wall),
+            Ok(_) => Adjustment::WithinBounds,
+        };
+        ok(Interval { elapsed, awake, suspended, adjustment })
+    }
+}
+
+impl Deadline {
+    // Both live and recorded deadlines use the same overflow boundary.
+    fn new(Basis basis, Duration start, Duration delay) -> result<Self, Error> {
+        let end = start.checked_add(delay).ok_or(Error::Limit)?;
+        ok(Self { basis, start, end })
+    }
+
+    /// The counter used by this deadline.
+    pub fn basis(self) -> Basis { self.basis }
+
+    /// Bound the time left during a subsequent observation. Clip an
+    /// overlapping sample to the start and reject a wholly earlier one.
+    /// Only the counter corresponding to this deadline affects the result.
+    pub fn remaining_at(self, Reading reading) -> result<Bounds, Error> {
+        let now = reading.bounds(self.basis);
+        if now.maximum < self.start { return err(Error::Invalid); }
+        ok(Bounds {
+            minimum: self.end.saturating_sub(now.maximum),
+            maximum: self.end.saturating_sub(now.minimum.max(self.start)),
+        })
+    }
+
+    /// Read the same clock basis on every call. An expired deadline has
+    /// zero time left, independent of how late the application resumed.
+    pub fn remaining(self, &Clock clock) -> result<Duration, Error> {
+        let now = clock.count(self.basis);
+        if now < self.start { return err(Error::Invalid); }
+        ok(self.end.saturating_sub(now))
+    }
+
+    /// Bound a single Windows wait below the reserved INFINITE value.
+    /// Recompute after wakeups. Windows 8+ waits pause in low-power states,
+    /// so use a short limit or handle resume messages for Elapsed deadlines.
+    pub fn wait_slice(self, &Clock clock, Duration limit) -> result<Duration, Error> {
+        let maximum = Duration::from_millis(u64::from(u32::MAX - 1));
+        ok(self.remaining(clock)?.min(limit).min(maximum))
+    }
+}

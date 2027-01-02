@@ -1,0 +1,208 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Civil recurrence rules for Windows calendars. Periods are counted from
+//! the original anchor, independently of skipped dates and time-zone rules.
+
+use super::{Error, intervals};
+use super::calendar::{Date, month_length};
+use super::intervals::Availability;
+use super::locale::Weekday;
+use super::schedule::{Hours, Policy, Schedule, Window};
+use super::timezone::Zone;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How to handle the anchor day in a shorter month, including February 29.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShortMonth { Skip, Clamp }
+
+/// A missing fifth occurrence is skipped. Last always chooses an actual day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ordinal { First, Second, Third, Fourth, Fifth, Last }
+
+/// Use the anchor's original day, the last day, or an ordinal weekday.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Monthly { Anchor(ShortMonth), LastDay, Weekday(Ordinal, Weekday) }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pattern {
+    Days,
+    Weeks { lead: i32, days: [bool; 7] },
+    Months(Monthly),
+}
+
+/// The anchor is the earliest possible date. Weekly and ordinal rules
+/// may select a later first occurrence. Date overrides never shift phase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Series {
+    anchor: Date,
+    step: i32,
+    pattern: Pattern,
+    overrides: BTreeMap<Date, bool>,
+}
+
+// Use a zero-based month index to jump into a requested range.
+fn month_index(Date date) -> i32 {
+    let (year, month, _) = date.parts();
+    i32::from(year) * 12 + i32::from(month) - 1
+}
+
+impl Monthly {
+    // Resolve the day directly in the destination month. A February clamp
+    // never becomes the new anchor for a subsequent March occurrence.
+    fn resolve(self, i32 index, u16 anchor_day) -> result<option<Date>, Error> {
+        let year = (index / 12) as u16;
+        let month = (index % 12 + 1) as u16;
+        let last = month_length(year, month)?;
+        let day = match self {
+            Self::Anchor(ShortMonth::Skip) if anchor_day > last => return ok(none()),
+            Self::Anchor(_) => anchor_day.min(last),
+            Self::LastDay => last,
+            Self::Weekday(Ordinal::Last, weekday) => {
+                let end = Date::new(year, month, last)?.weekday() as u16;
+                last - (end + 7 - weekday as u16) % 7
+            }
+            Self::Weekday(ordinal, weekday) => {
+                let first = Date::new(year, month, 1)?.weekday() as u16;
+                let day = 1 + (weekday as u16 + 7 - first) % 7 + 7 * ordinal as u16;
+                if day > last { return ok(none()); }
+                day
+            }
+        };
+        Date::new(year, month, day).map(Some)
+    }
+}
+
+impl Series {
+    // All strides are positive. The largest stride is 65535 years in
+    // months, which fits i32 together with any Windows calendar index.
+    fn new(Date anchor, i32 step, Pattern pattern) -> result<Self, Error> {
+        if step <= 0 { return err(Error::Invalid); }
+        ok(Self { anchor, step, pattern, overrides: BTreeMap::new() })
+    }
+
+    /// Repeat every selected number of civil days.
+    pub fn daily(Date anchor, u16 every) -> result<Self, Error> {
+        Self::new(anchor, i32::from(every), Pattern::Days)
+    }
+
+    /// Pick distinct weekdays in every selected week. Count week zero from
+    /// the supplied first weekday on or before the anchor.
+    pub fn weekly(Date anchor, u16 every, Weekday first, &[Weekday] weekdays) -> result<Self, Error> {
+        if weekdays.is_empty() || weekdays.len() > 7 { return err(Error::Invalid); }
+        let mut days = [false; 7];
+        for &weekday in weekdays {
+            let offset = (weekday as usize + 7 - first as usize) % 7;
+            if days[offset] { return err(Error::Invalid); }
+            days[offset] = true;
+        }
+        let lead = (anchor.weekday() as i32 + 7 - first as i32) % 7;
+        Self::new(anchor, 7 * i32::from(every), Pattern::Weeks { lead, days })
+    }
+
+    /// Start counting months in the anchor month.
+    pub fn monthly(Date anchor, u16 every, Monthly rule) -> result<Self, Error> {
+        Self::new(anchor, i32::from(every), Pattern::Months(rule))
+    }
+
+    /// Apply the month rule in the anchor month of each selected year.
+    pub fn yearly(Date anchor, u16 every, Monthly rule) -> result<Self, Error> {
+        Self::new(anchor, 12 * i32::from(every), Pattern::Months(rule))
+    }
+
+    /// Force one date in or out. Include and exclude are independent of
+    /// ordinary schedule closures and replace any previous override.
+    pub fn set_date(&mut self, Date date, bool include) -> result<(), Error> {
+        if date < self.anchor { return err(Error::Invalid); }
+        if self.overrides.len() == 4096 && !self.overrides.contains_key(&date) {
+            return err(Error::Limit);
+        }
+        let _ = self.overrides.insert(date, include);
+        ok(())
+    }
+
+    /// Restore the underlying rule for one calendar date.
+    pub fn reset_date(&mut self, Date date) -> bool { self.overrides.remove(&date).is_some() }
+
+    // Apply exclusions before charging the output budget. Explicit
+    // inclusions are unioned with the nominal dates in the final step.
+    fn collect(&self, &mut BTreeSet<Date> output, Date date) -> result<(), Error> {
+        if self.overrides.get(&date) != some(&false) {
+            output.insert(date);
+            if output.len() > intervals::LIMIT { return err(Error::Limit); }
+        }
+        ok(())
+    }
+
+    /// Return up to 8192 distinct dates in an inclusive window. A late
+    /// query starts in the requested period without replaying earlier years.
+    pub fn dates(&self, Date first, Date last) -> result<Vec<Date>, Error> {
+        if first > last { return err(Error::Invalid); }
+        let first = first.max(self.anchor);
+        if first > last { return ok(Vec::new()); }
+        let mut output = BTreeSet::new();
+        let low = first.days_since(self.anchor);
+        let high = last.days_since(self.anchor);
+        match self.pattern {
+            Pattern::Days => {
+                let mut offset = (low + self.step - 1) / self.step * self.step;
+                while offset <= high {
+                    self.collect(&mut output, self.anchor.add_days(offset)?)?;
+                    offset += self.step;
+                }
+            }
+            Pattern::Weeks { lead, days } => {
+                let mut week = (low + lead) / self.step * self.step - lead;
+                while week <= high {
+                    for (day, &selected) in days.iter().enumerate() {
+                        let offset = week + day as i32;
+                        if selected && offset >= low && offset <= high {
+                            self.collect(&mut output, self.anchor.add_days(offset)?)?;
+                        }
+                    }
+                    week += self.step;
+                }
+            }
+            Pattern::Months(rule) => {
+                let base = month_index(self.anchor);
+                let mut index = base + (month_index(first) - base) / self.step * self.step;
+                let end = month_index(last);
+                while index <= end {
+                    if let Some(date) = rule.resolve(index, self.anchor.parts().2)? {
+                        if first <= date && date <= last { self.collect(&mut output, date)?; }
+                    }
+                    index += self.step;
+                }
+            }
+        }
+        for (&date, &include) in self.overrides.range(first..=last) {
+            if include { self.collect(&mut output, date)?; }
+        }
+        ok(output.into_iter().collect())
+    }
+
+    /// Preserve both endpoint resolutions for review before selecting a
+    /// daylight-saving policy. The same local hours apply on each date.
+    pub fn windows(&self, Date first, Date last, Hours hours, &Zone zone) -> result<Vec<Window>, Error> {
+        self.dates(first, last)?.into_iter().map(|date| hours.resolve(date, zone)).collect()
+    }
+
+    /// Build a normalized set of absolute appointments. Skipped readings
+    /// require the same explicit policy as ordinary scheduled office hours.
+    pub fn intervals(&self, Date first, Date last, Hours hours, &Zone zone, Policy policy)
+        -> result<Availability, Error> {
+        let mut intervals = Vec::new();
+        for date in self.dates(first, last)? {
+            if let Some(interval) = hours.resolve(date, zone)?.interval(policy)? {
+                intervals.push(interval);
+            }
+        }
+        Availability::new(&intervals)
+    }
+
+    /// Replace the selected dates' hours as one operation. An empty list
+    /// models recurring closures. Preserve exceptions on all other dates.
+    pub fn apply(&self, &mut Schedule schedule, Date first, Date last, &[Hours] hours)
+        -> result<Vec<Date>, Error> {
+        schedule.replace_dates(&self.dates(first, last)?, hours)
+    }
+}

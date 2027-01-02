@@ -112,6 +112,141 @@ Try `rustv run fetch.rv -- https://example.org/`. Check the installed kit
 with `rustv check --for installed fetch.rv`. The `portable` check profile
 describes a base kit without optional components.
 
+### Build a native Windows application
+
+The [Windows source library](../stdlib/windows/README.md) supplies native
+RustV modules for desktop applications, local settings, domain identity
+and scheduling. Build it from a checkout with GNU Make, a backend with
+`x86_64-pc-windows-gnu` installed and MinGW-w64. The library has no
+dependency on the HTTP or directory clients. For example, on Linux run
+
+```sh
+make compiler-windows
+make build/windows/environment.exe
+wine build/windows/environment.exe
+```
+
+For your own `use rust native;` entry file, translate it with the same
+`build/rustv-native` and link the resulting program with the target backend.
+The examples use the following flags.
+
+```sh
+build/rustv-native examples/windows/environment.rv > build/windows/app.rs
+rustc --edition=2024 --target=x86_64-pc-windows-gnu -Clinker=x86_64-w64-mingw32-gcc \
+  --extern rustv_windows=build/windows/librustv_windows.rlib \
+  build/windows/app.rs -o build/windows/app.exe
+```
+
+Set `WINDOWS_NATIVE`, `WINDOWS_BACKEND` or `WINDOWS_LINKER` to override the
+tools used by [Make](../mk/windows.mk). Use the same backend for the
+application and its libraries. Run `make check-windows-examples` to build
+and execute [both examples](../examples/windows/README.md). Run
+`make check-windows` for the [application tests](../tests/windows/README.md).
+The tests also need the MinGW resource compiler. Set `WINDOWS_WINDRES` and
+`WINDOWS_RUNNER` to select it and the Win64 launcher.
+
+Without a Win64 launcher, run `make check-windows-abi` to compare both
+libraries with the installed headers. This check uses the MinGW-w64
+compiler and `objcopy`. Set `WINDOWS_OBJCOPY` for an alternate path.
+
+#### Choose settings for a domain
+
+The [profile example](../examples/windows/environment.rv) parses a literal
+environment document and selects one row of a CSV file. It needs no domain
+connection. To adapt it to your own application, follow the same steps.
+
+1. Choose the source of the domain observation. Use `domain::DomainReference`
+   for a DNS name, a domain GUID or both. `from_primary` returns no domain
+   for a standalone machine. For a directory bookmark use its domain ID
+   when available. A user or container GUID identifies a different object.
+2. Declare the primary DNS, alias and GUID columns in `domain_profiles::Columns`.
+   `Catalog::compare` reports a split match, an unlisted spelling or a
+   conflicting identity. `Requirement::Both` requires a name and GUID on
+   the same row. Keep device registration, principal suffixes and directory
+   membership separate. These observations cannot grant access.
+3. Map only the intended columns to variables with `scenarios::Schema`.
+   Mark each as a literal or template, choose how to handle absent cells
+   and provide a private base block. Use `env_schema::Schema` to validate
+   the complete result before giving it to the application.
+4. For an open profile file, use `domain_profiles::Layout::load` and
+   `Settings::refresh_typed`. A mismatch or invalid field leaves the prior
+   view intact. `Catalog::changes_since` follows stable domain GUIDs across
+   a reorder or rename. Only two rows without GUIDs can match solely on
+   their primary DNS name. An alias alone cannot transfer a pending edit.
+
+#### Preview environment and policy changes
+
+`environment::Block::new` starts empty. Add explicit values or copy named
+variables with `Block::from_process`. `Block::apply` replaces a command
+builder's environment. Include `SystemRoot` and other values required by
+the child. The caller controls whether the command is ever started.
+
+For persistent values, `Persistent::capture` reads the same selection
+from the machine and user scopes. `Persistent::simulate` accepts proposed
+readings in that order. Return `none()` for a missing value and a
+`Variable` containing empty text for a present empty value. Simulated
+readings reject live refresh. Compare them with `impact` to see both
+changed source positions and effective variable changes. The latter include
+dependent templates and omit changes hidden by a later override.
+
+Select `Expansion::Dependencies` to resolve references within a layer.
+An explicit self-reference reads the preceding layer. `UserPath::Append`
+avoids adding the old search path twice when a user template already
+references `%PATH%`. A template can be inspected with `env_file::File::diagnose`
+before composition. Source positions refer to the original quoted tokens.
+
+`settings::Inspection::simulate` and `policy::Review::simulate` apply the
+application's source precedence to proposed registry readings. They
+distinguish a missing value, a read error and an explicit override.
+The library does not install these proposals in the registry.
+
+#### Keep local edits during a reload
+
+Capture a caller-opened file with `documents::Snapshot::capture` and
+construct an `env_session::Session` from it. Use `preview` and `edit`
+for conditional edit batches. Undo and redo keep up to eight local steps.
+When a file notification arrives, open the current document and call
+`reload`. Use `Replacement::RequireSame` to reject a new file identity
+or `Replacement::Allow` for an application that saves by rename.
+
+Inspect `comparison` and resolve conflicts explicitly. `Current` means
+the newly read file and `Incoming` means the unsaved draft. Dropping
+the review makes no changes. `accept_typed` checks the selected values
+and rechecks the file's identity and bytes before accepting a new baseline.
+To save, write `session.bytes()` using the application's own save procedure
+and call `confirm` on the resulting handle. A different readback requires
+another review. These checks do not lock the file against other writers.
+
+#### Schedule and display work
+
+Use `timezone::named` for installed Windows rules or `Zone::fixed` for
+an explicit offset in minutes east of UTC. A repeated or missing local
+time requires a decision in `schedule::Policy`. Resolve schedules and
+recurrences into half-open intervals before comparing availability with
+`meetings::Request`. The iCalendar exporter writes explicit events or
+free/busy periods. `refresh_free_busy` checks the report identity and
+revision independently of the file identity.
+
+Choose `clock::Basis::Awake` for work that pauses during sleep or
+`Basis::Elapsed` to include suspended time. Use `Clock::sample` for
+live readings and `Reading::from_ticks` to replay UTC and both pairs
+of interrupt counts from one boot. `Reading::since` bounds the time
+spent suspended and reports any wall-clock shift outside the sampling
+window. `Reading::after` and `Deadline::remaining_at` use the selected
+counter even when the wall clock moves backward.
+
+To preview a switch to battery power, construct an `energy::Plan` with
+`Plan::simulate` and pass it to `power::Snapshot::simulate` with the
+proposed status. Compare with `changes_since` using the same set of
+timers. The report separates AC and battery setting changes from changes
+to the timeout that now applies. Simulated plans reject live refresh.
+
+UI applications can preserve a window position across monitor or DPI
+changes, map original UTF-8 spans to UTF-16 selections and measure a
+wrapped block before previewing a sheet. Optional components such as
+system ICU can return `Error::Unavailable`. Handle each optional result
+before relying on a local formatting or time-zone conversion.
+
 ### Read and update directory contacts on Win64
 
 The [Active Directory source library](../stdlib/windows/directory/README.md)

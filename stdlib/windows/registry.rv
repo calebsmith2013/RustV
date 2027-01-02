@@ -1,0 +1,184 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Private, read-only registry boundary for local settings and environment values.
+
+use super::{Error, decoded, decoded_list, wide};
+use std::ffi::c_void;
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::ptr::null_mut;
+
+type Key = *mut c_void;
+const REG_SZ: u32 = 1;
+const REG_EXPAND_SZ: u32 = 2;
+const REG_DWORD: u32 = 4;
+const REG_MULTI_SZ: u32 = 7;
+const REG_QWORD: u32 = 11;
+const STRINGS: u32 = 0x02 | 0x04;
+const SETTINGS: u32 = STRINGS | 0x10 | 0x20 | 0x40;
+const RRF_NOEXPAND: u32 = 0x10000000;
+
+/// Registry values retain their stored type and never expand environment references.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Value {
+    String(text),
+    Expandable(text),
+    Strings(Vec<text>),
+    Dword(u32),
+    Qword(u64),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Hive { User, Machine }
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    // Resolve the calling thread's user hive without a cached process-wide HKCU.
+    fn RegOpenCurrentUser(u32 access, *mut Key key) -> i32;
+    // Open an existing key with only the requested access.
+    fn RegOpenKeyExW(Key root, *const u16 path, u32 options, u32 access, *mut Key key) -> i32;
+    // Signal the supplied event after a change to a value at this exact key.
+    fn RegNotifyChangeKeyValue(Key key, i32 subtree, u32 filter, *mut c_void event,
+        i32 asynchronous) -> i32;
+    // Read the type and data of one named value together. Size is in bytes.
+    fn RegGetValueW(Key root, *const u16 path, *const u16 name, u32 flags,
+        *mut u32 kind, *mut c_void output, *mut u32 bytes) -> i32;
+    // Release an acquired registry key.
+    fn RegCloseKey(Key key) -> i32;
+}
+
+pub(super) struct OpenKey(Key);
+enum Root { Machine, User(OpenKey) }
+
+impl Drop for OpenKey {
+    // Closing the key also completes any outstanding change registration.
+    fn drop(&mut self) {
+        // SAFETY: the guard uniquely owns a successfully opened registry key.
+        unsafe { RegCloseKey(self.0); }
+    }
+}
+
+impl Root {
+    // Keep the predefined machine root out of the owning key wrapper.
+    fn raw(&self) -> Key {
+        match self {
+            // HKEY_LOCAL_MACHINE sign-extends a 32-bit LONG to pointer width.
+            Self::Machine => 0x80000002u32 as i32 as isize as Key,
+            Self::User(key) => key.0,
+        }
+    }
+}
+
+impl Hive {
+    // Open the thread's current user root or borrow the predefined machine key.
+    fn root(self, u32 access) -> result<Root, Error> {
+        if matches!(self, Self::Machine) { return ok(Root::Machine); }
+        let mut key = null_mut();
+        // SAFETY: Windows receives a valid, distinct key output slot.
+        let status = unsafe { RegOpenCurrentUser(access, &mut key) };
+        if status != 0 { return err(Error::Win32(status as u32)); }
+        if key.is_null() { return err(Error::Malformed); }
+        ok(Root::User(OpenKey(key)))
+    }
+
+    // Reads and notifications must select the same persistent environment.
+    pub(super) fn environment_path(self) -> &'static str {
+        match self {
+            Self::User => "Environment",
+            Self::Machine => r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        }
+    }
+}
+
+impl OpenKey {
+    // No subkeys are watched and no query, creation or write access is requested.
+    pub(super) fn notifications(Hive hive, &str path) -> result<option<Self>, Error> {
+        const KEY_NOTIFY: u32 = 0x0010;
+        if path.is_empty() { return err(Error::Invalid); }
+        let path = wide(path, 255)?;
+        let root = hive.root(KEY_NOTIFY)?;
+        let mut key = null_mut();
+        // SAFETY: root and the terminated path outlive the call. A successful
+        // open of a nonempty path gives this code a distinct owned key.
+        let status = unsafe { RegOpenKeyExW(root.raw(), path.as_ptr(), 0, KEY_NOTIFY, &mut key) };
+        match status {
+            0 if key.is_null() => err(Error::Malformed),
+            0 => ok(some(Self(key))),
+            2 | 3 => ok(none()),
+            code => err(Error::Win32(code as u32)),
+        }
+    }
+
+    // Register a single asynchronous notification on Windows 8 and later.
+    pub(super) fn arm(&self, &OwnedHandle event) -> result<(), Error> {
+        const LAST_SET: u32 = 0x00000004;
+        const THREAD_AGNOSTIC: u32 = 0x10000000;
+        // SAFETY: the watcher keeps the key and event open through completion
+        // and closes the key first on cancellation.
+        let status = unsafe { RegNotifyChangeKeyValue(self.0, 0, LAST_SET | THREAD_AGNOSTIC,
+            event.as_raw_handle(), 1) };
+        if status != 0 { return err(Error::Win32(status as u32)); }
+        ok(())
+    }
+}
+
+// Interpret the little-endian DWORD or QWORD without casting a UTF-16
+// pointer to a type with a stricter alignment requirement.
+fn integer(&[u16] words) -> u64 {
+    words.iter().rev().fold(0u64, |n, word| (n << 16) | u64::from(*word))
+}
+
+// Reject unsupported types, invalid lengths and malformed strings before use.
+fn decode(u32 kind, &[u16] units) -> result<Value, Error> {
+    match kind {
+        REG_SZ | REG_EXPAND_SZ => {
+            let count = units.len().checked_sub(1).ok_or(Error::Malformed)?;
+            let value = decoded(units, count)?;
+            if kind == REG_SZ { ok(Value::String(value)) } else { ok(Value::Expandable(value)) }
+        }
+        REG_MULTI_SZ => decoded_list(units).map(Value::Strings),
+        REG_DWORD if units.len() == 2 => ok(Value::Dword(integer(units) as u32)),
+        REG_QWORD if units.len() == 4 => ok(Value::Qword(integer(units))),
+        _ => err(Error::Malformed),
+    }
+}
+
+// A single bounded read avoids races between sizing and copying a value.
+fn read(Hive hive, &str path, &str name, u32 allowed) -> result<option<Value>, Error> {
+    const ERROR_MORE_DATA: i32 = 234;
+    const KEY_QUERY_VALUE: u32 = 1;
+    if name.is_empty() { return err(Error::Invalid); }
+    let path = wide(path, 255)?;
+    let name = wide(name, 16383)?;
+    let root = hive.root(KEY_QUERY_VALUE)?;
+    let mut output = vec![0u16; 32768];
+    let mut bytes = std::mem::size_of_val(output.as_slice()) as u32;
+    let mut kind = 0;
+    // SAFETY: root stays live and the two names are terminated. The distinct
+    // output slots include the full byte capacity of the data buffer.
+    let status = unsafe { RegGetValueW(root.raw(), path.as_ptr(), name.as_ptr(), allowed | RRF_NOEXPAND,
+        &mut kind, output.as_mut_ptr().cast(), &mut bytes) };
+    match status {
+        0 => (),
+        2 | 3 => return ok(none()), // Missing value or key.
+        ERROR_MORE_DATA => return err(Error::Limit),
+        code => return err(Error::Win32(code as u32)),
+    }
+    if bytes % 2 != 0 { return err(Error::Malformed); }
+    let units = output.get(..bytes as usize / 2).ok_or(Error::Malformed)?;
+    decode(kind, units).map(Some)
+}
+
+// Limit environment reads to the two standard locations and string types.
+pub(super) fn environment(Hive hive, &str name) -> result<option<(text, bool)>, Error> {
+    match read(hive, hive.environment_path(), name, STRINGS)? {
+        None => ok(none()),
+        Some(Value::String(value)) => ok(some((value, false))),
+        Some(Value::Expandable(value)) => ok(some((value, true))),
+        _ => err(Error::Malformed),
+    }
+}
+
+// Application paths are constructed from validated components by settings.
+pub(super) fn setting(Hive hive, &str path, &str name) -> result<option<Value>, Error> {
+    read(hive, path, name, SETTINGS)
+}

@@ -1,0 +1,270 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Executable version resources for an application's About dialog. Numeric
+//! versions and localized strings are separate, independent declarations.
+
+use super::{Error, resources};
+use super::locale::Locale;
+use super::resources::MessageLanguages;
+use std::collections::BTreeMap;
+
+/// The four WORD fields of a fixed Windows version, in comparison order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Number {
+    pub major: u16,
+    pub minor: u16,
+    pub build: u16,
+    pub revision: u16,
+}
+
+impl std::fmt::Display for Number {
+    // Keep all four fields even when the last ones are zero.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
+        write!(out, "{}.{}.{}.{}", self.major, self.minor, self.build, self.revision)
+    }
+}
+
+/// Build flags whose validity is controlled by the file's flag mask.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flag { Debug = 1, Prerelease = 2, Patched = 4, Private = 8, Inferred = 16, Special = 32 }
+
+/// Language-independent fields of VS_FIXEDFILEINFO.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fixed {
+    pub file: Number,
+    pub product: Number,
+    flags: u32,
+    mask: u32,
+}
+
+impl Fixed {
+    /// A flag outside the declared mask has unknown status.
+    pub fn flag(self, Flag flag) -> option<bool> {
+        let bit = flag as u32;
+        (self.mask & bit != 0).then_some(self.flags & bit != 0)
+    }
+
+    // Read little-endian DWORDs by value. Avoid alignment assumptions about
+    // the original resource buffer or a caller-supplied subslice.
+    fn parse(&[u8] bytes) -> result<Self, Error> {
+        if bytes.len() != 52 { return err(Error::Malformed); }
+        let mut fields = [0u32; 13];
+        for (field, word) in fields.iter_mut().zip(bytes.chunks_exact(4)) {
+            *field = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        if fields[0] != 0xfeef04bd { return err(Error::Malformed); }
+        let number = |high: u32, low: u32| Number {
+            major: (high >> 16) as u16, minor: high as u16,
+            build: (low >> 16) as u16, revision: low as u16,
+        };
+        ok(Self { file: number(fields[2], fields[3]), product: number(fields[4], fields[5]),
+            mask: fields[6], flags: fields[7] })
+    }
+}
+
+/// Identifies one string table. Its contents are always decoded as UTF-16.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Translation {
+    pub language_id: u16,
+    pub code_page: u16,
+}
+
+/// Strings for a single language and code-page pair.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Table {
+    pub translation: Translation,
+    strings: BTreeMap<text, text>,
+}
+
+impl Table {
+    /// Borrow a named value such as ProductName, FileDescription, CompanyName
+    /// or FileVersion. Keep missing and explicitly empty strings distinct.
+    pub fn get(&self, &str key) -> option<&str> {
+        self.strings.get(key).map(String::as_str)
+    }
+
+    /// Borrow all embedded strings, including application-defined names.
+    pub fn strings(&self) -> &BTreeMap<text, text> { &self.strings }
+
+    // The eight-digit hexadecimal key puts the language first, followed by
+    // the code page. Keep exact key spelling for application-defined strings.
+    fn read(&Block<'_> block) -> result<Self, Error> {
+        if !block.value.is_empty() || block.key.len() != 8
+            || !block.key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return err(Error::Malformed);
+        }
+        let pair = u32::from_str_radix(&block.key, 16).map_err(|_| Error::Malformed)?;
+        let translation = Translation { language_id: (pair >> 16) as u16, code_page: pair as u16 };
+        let mut strings = BTreeMap::new();
+        for child in block.children()? {
+            if !child.string || !child.nested.is_empty() { return err(Error::Malformed); }
+            let value = if child.value.is_empty() {
+                String::new()
+            } else {
+                // Resource compilers may include explicit trailing NULs in
+                // addition to the one they supply. Keep interior NULs invalid.
+                let mut raw = child.value.strip_suffix(&[0, 0]).ok_or(Error::Malformed)?;
+                while let Some(shorter) = raw.strip_suffix(&[0, 0]) { raw = shorter; }
+                let value = string(raw)?;
+                if value.contains('\0') { return err(Error::Malformed); }
+                value
+            };
+            if strings.insert(child.key, value).is_some() { return err(Error::Malformed); }
+        }
+        ok(Self { translation, strings })
+    }
+}
+
+/// The embedded translations and actual string tables can differ. Preserve
+/// their original order and let the caller select an available table.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Info {
+    pub fixed: option<Fixed>,
+    translations: Vec<Translation>,
+    tables: Vec<Table>,
+}
+
+impl Info {
+    /// Read the running executable's VERSIONINFO in Windows resource fallback
+    /// order. An executable without the resource returns none.
+    pub fn application() -> result<option<Self>, Error> {
+        resources::version()?.map(|bytes| Self::parse(&bytes)).transpose()
+    }
+
+    /// Decode one complete RT_VERSION payload of at most 64 KiB. This
+    /// accepts the resource itself, without a PE image or resource directory.
+    pub fn parse(&[u8] bytes) -> result<Self, Error> {
+        if bytes.len() > 65536 { return err(Error::Limit); }
+        let (root, trailing) = Block::read(bytes)?;
+        if root.key != "VS_VERSION_INFO" || root.string || !trailing.is_empty() {
+            return err(Error::Malformed);
+        }
+        let fixed = if root.value.is_empty() { none() } else { some(Fixed::parse(root.value)?) };
+        let mut info = Self { fixed, translations: Vec::new(), tables: Vec::new() };
+        for section in root.children()? {
+            match section.key.as_str() {
+                "StringFileInfo" => {
+                    if !section.value.is_empty() { return err(Error::Malformed); }
+                    for child in section.children()? {
+                        if info.tables.len() >= 256 { return err(Error::Limit); }
+                        let table = Table::read(&child)?;
+                        if info.table(table.translation).is_some() { return err(Error::Malformed); }
+                        info.tables.push(table);
+                    }
+                }
+                "VarFileInfo" => {
+                    if !section.value.is_empty() { return err(Error::Malformed); }
+                    for child in section.children()? {
+                        if child.key != "Translation" { continue; }
+                        if child.string || !child.nested.is_empty() || child.value.len() % 4 != 0 {
+                            return err(Error::Malformed);
+                        }
+                        for pair in child.value.chunks_exact(4) {
+                            if info.translations.len() >= 256 { return err(Error::Limit); }
+                            let translation = Translation {
+                                language_id: u16::from_le_bytes([pair[0], pair[1]]),
+                                code_page: u16::from_le_bytes([pair[2], pair[3]]),
+                            };
+                            info.translations.push(translation);
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+        ok(info)
+    }
+
+    /// Borrow the declared VarFileInfo translations, including pairs whose
+    /// string table is absent from this particular resource.
+    pub fn translations(&self) -> &[Translation] { &self.translations }
+
+    /// Borrow every available string table in resource order.
+    pub fn tables(&self) -> &[Table] { &self.tables }
+
+    /// Find an exact language ID and code-page pair.
+    pub fn table(&self, Translation id) -> option<&Table> {
+        self.tables.iter().find(|table| table.translation == id)
+    }
+
+    // Prefer a Unicode table, then the first table in resource order.
+    fn language(&self, u16 language_id) -> option<&Table> {
+        self.tables.iter().filter(|t| t.translation.language_id == language_id)
+            .min_by_key(|t| t.translation.code_page != 1200)
+    }
+
+    /// Look up the exact Windows language ID of a named locale.
+    pub fn for_locale(&self, &Locale locale) -> result<option<&Table>, Error> {
+        ok(locale.language_id()?.and_then(|id| self.language(id)))
+    }
+
+    /// Pick an available translation in application preference order.
+    /// Return the original supported-language index alongside the table.
+    pub fn preferred(&self, &MessageLanguages languages) -> option<(usize, &Table)> {
+        languages.entries().iter().find_map(|&(index, id)| self.language(id).map(|t| (index, t)))
+    }
+}
+
+// A version block has a six-byte header, a terminated UTF-16 key, an
+// optional DWORD-aligned value and a sequence of DWORD-aligned children.
+struct Block<'a> {
+    key: text,
+    string: bool,
+    value: &'a [u8],
+    nested: &'a [u8],
+}
+
+// Consume only padding within the enclosing block. Final padding can be
+// omitted because the parent's length excludes alignment of its next sibling.
+fn aligned(&[u8] bytes, usize consumed) -> result<&[u8], Error> {
+    let rest = bytes.get(consumed..).ok_or(Error::Malformed)?;
+    let skip = ((4 - consumed % 4) % 4).min(rest.len());
+    if rest[..skip].iter().any(|&b| b != 0) { return err(Error::Malformed); }
+    ok(&rest[skip..])
+}
+
+// Decode an even number of bytes, rejecting malformed surrogate pairs.
+fn string(&[u8] bytes) -> result<text, Error> {
+    if bytes.len() % 2 != 0 { return err(Error::Malformed); }
+    let units: Vec<_> = bytes.chunks_exact(2).map(|w| u16::from_le_bytes([w[0], w[1]])).collect();
+    String::from_utf16(&units).map_err(|_| Error::Malformed)
+}
+
+impl<'a> Block<'a> {
+    // All lengths are relative to the current bounded slice. Text lengths
+    // count WCHARs and binary lengths count bytes.
+    fn read(&'a [u8] bytes) -> result<(Self, &'a [u8]), Error> {
+        if bytes.len() < 8 { return err(Error::Malformed); }
+        let length = usize::from(u16::from_le_bytes([bytes[0], bytes[1]]));
+        let units = usize::from(u16::from_le_bytes([bytes[2], bytes[3]]));
+        let is_text = match u16::from_le_bytes([bytes[4], bytes[5]]) {
+            0 => false,
+            1 => true,
+            _ => return err(Error::Malformed),
+        };
+        let body = bytes.get(6..length).ok_or(Error::Malformed)?;
+        let end = body.chunks_exact(2).position(|w| w == [0, 0]).ok_or(Error::Malformed)? * 2;
+        if end == 0 { return err(Error::Malformed); }
+        let key = string(&body[..end])?;
+        let data = aligned(&bytes[..length], 6 + end + 2)?;
+        let count = if is_text { units * 2 } else { units };
+        let value = data.get(..count).ok_or(Error::Malformed)?;
+        let nested = aligned(data, count)?;
+        let block = Self { key, string: is_text, value, nested };
+        ok((block, aligned(bytes, length)?))
+    }
+
+    // The caller chooses the fixed depth at which children are meaningful.
+    fn children(&self) -> result<Vec<Self>, Error> {
+        let mut rest = self.nested;
+        let mut children = Vec::new();
+        while !rest.is_empty() {
+            if children.len() == 256 { return err(Error::Limit); }
+            let (child, next) = Self::read(rest)?;
+            children.push(child);
+            rest = next;
+        }
+        ok(children)
+    }
+}

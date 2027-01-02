@@ -56,6 +56,45 @@ fn _directory_controller(text name) -> bool {
     dots>0 && length>0 && !hyphen && !(ipv4 && dots==3)
 }
 
+// Only validated DNS labels can become DC components. No DN escape or
+// extra attribute can enter the generated naming context through a label.
+fn _directory_domain_dn(text name) -> option<text> {
+    if !_directory_controller(name) { return none(); }
+    some("DC="+text_replace(utf8.ascii_lower(name),".",",DC="))
+}
+
+// Only reverse canonical DC components. The round trip rejects an embedded
+// dot in a single component, an escaped separator or an OU prefix.
+fn _directory_dns_domain(text dn) -> option<text> {
+    let lower = utf8.ascii_lower(dn);
+    let some(tail) = utf8.strip_prefix(lower,"dc=") else { return none(); };
+    let name = text_replace(tail,",dc=",".");
+    let some(canonical) = _directory_domain_dn(name) else { return none(); };
+    if utf8.ascii_lower(canonical)!=lower { return none(); }
+    some(name)
+}
+
+// Escape exactly one organizational unit value for an RFC 4514 DN.
+// These are different delimiters from an RFC 4515 search assertion.
+fn _directory_child_ou(text base, text name) -> option<text> {
+    if !_directory_clean(name,64) { return none(); }
+    let chars = utf8.codepoints(name);
+    let size = list_len(chars);
+    let mut dn = "OU=";
+    for i in 0..size {
+        let c = chars[i];
+        if (i==0 && c==35) || (c==32 && (i==0 || i+1==size))
+            || c==34 || c==43 || c==44 || c==59 || c==60 || c==62 || c==92 {
+            text_push_codepoint(dn,92);
+        }
+        text_push_codepoint(dn,c);
+    }
+    text_append(dn,",");
+    text_append(dn,base);
+    if !_directory_clean(dn,2048) { return none(); }
+    some(dn)
+}
+
 // A distinguished name only folds ASCII case. Preserve the spelling of
 // non-ASCII components and compare whole UTF-8 sequences.
 fn _directory_lower(int b) -> int {
@@ -103,8 +142,34 @@ fn _directory_escape(text name) -> text {
     text_replace(stars,"\0","\\00")
 }
 
-// Only the optional group name is supplied by the caller. The selector
-// is a presence check or a disjunction of locally encoded GUIDs.
+// Require an unqualified account or a complete principal. Never infer
+// the principal's suffix from the controller or the computer's domain.
+fn _directory_login(text value, bool principal) -> bool {
+    let limit = if principal { 1024 } else { 256 };
+    if !_directory_clean(value,limit) || utf8.trim(value)!=value || text_contains(value,"\\") {
+        return false;
+    }
+    if !principal { return true; }
+    let parts = text_split(value,"@");
+    list_len(parts)==2 && parts[0]!="" && parts[1]!=""
+        && utf8.trim(parts[0])==parts[0] && utf8.trim(parts[1])==parts[1]
+}
+
+// Count both units in CRLF against each attribute's own input limit
+// before normalizing line endings for display.
+fn _directory_multiline_limited(text value, int limit) -> option<text> {
+    let single = text_replace(text_replace(value,"\r"," "),"\n"," ");
+    if !_directory_clean(single,limit) { return none(); }
+    some(text_replace(text_replace(value,"\r\n","\n"),"\r","\n"))
+}
+
+// Keep the original street and vCard component budget.
+fn _directory_multiline(text value) -> option<text> {
+    _directory_multiline_limited(value,1024)
+}
+
+// Selectors are built locally from a presence check, encoded GUIDs or
+// a single escaped equality assertion. Escape the group DN separately.
 fn _directory_filter(option<text> group, text selector) -> text {
     let mut value = "(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2))";
     if let some(dn) = group {
@@ -132,6 +197,36 @@ fn _directory_number(text digits) -> option<int> {
     some(value)
 }
 
+// Decode the UTC Generalized-Time returned by AD. Require seconds and
+// an explicit Z. Preserve up to seven fractional digits as FILETIME ticks.
+// Zoned local input and partial civil dates are outside this projection.
+fn _directory_timestamp(text value) -> option<int> {
+    let size = utf8.byte_len(value);
+    if size<15 || size>23 || text_byte_at(value,size-1)!=90 { return none(); }
+    let mut fields = array[0;6];
+    for i in 0..14 {
+        let b = text_byte_at(value,i);
+        if b<48 || b>57 { return none(); }
+        let at = if i<4 { 0 } else { 1+(i-4)/2 };
+        fields[at] = fields[at]*10+(b-48);
+    }
+    let some(days) = _day_number(fields[0],fields[1],fields[2]) else { return none(); };
+    if fields[0]<1601 || fields[3]>=24 || fields[4]>=60 || fields[5]>=60 { return none(); }
+    let mut fraction = 0;
+    if size!=15 {
+        if size<17 || text_byte_at(value,14)!=46 { return none(); }
+        let mut place = 1000000;
+        for i in 15..size-1 {
+            let b = text_byte_at(value,i);
+            if b<48 || b>57 { return none(); }
+            fraction += (b-48)*place;
+            place = place/10;
+        }
+    }
+    let seconds = (days-_year_start(1601))*86400+fields[3]*3600+fields[4]*60+fields[5];
+    some(seconds*10000000+fraction)
+}
+
 // A normal user must be enabled and have no trust-account flags or
 // machine-account suffix. Filter these before requesting expiration.
 fn _directory_person(int flags, text name) -> bool {
@@ -140,8 +235,14 @@ fn _directory_person(int flags, text name) -> bool {
 }
 
 // The zero and maximum signed FILETIME values represent no scheduled expiry.
+fn _directory_indefinite(int expires) -> bool {
+    expires==0 || expires==9223372036854775807
+}
+
+// Ignore the clock for both permanent account spellings. An actual deadline
+// must be a valid signed FILETIME strictly later than the current time.
 fn _directory_current(int expires, int now) -> bool {
-    expires==0 || (expires<=9223372036854775807 && expires>now)
+    _directory_indefinite(expires) || (expires<9223372036854775807 && expires>now)
 }
 
 // Decode an ASCII hexadecimal digit in either case.

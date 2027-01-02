@@ -25,6 +25,53 @@ fn test_compiler_sort_calls() -> result<unit> {
     })
 }
 
+fn test_compiler_sort_reader() -> result<unit> {
+    let mut events=list<SortRead>();
+    test.equal(sort_call("rv_sorted_by","",true,1,|i| "",|step| {
+        push(events,step);
+        err("unexpected read")
+    }),err("missing sorting signature"));
+    test.equal(list_len(events),0);
+    for stop in [SortRead::Value(0),SortRead::Callback(1),SortRead::Value(2)] {
+        let mut order=list<SortRead>();
+        let value=sort_call("rv_sorted_by","",true,3,|i| ",",|step| {
+            push(order,step);
+            if step==stop { return err("cursor"); }
+            ok(("item",false,3))
+        });
+        test.equal(value,err("cursor"));
+        test.equal(order[list_len(order)-1],stop);
+    }
+    test.equal(sort_call("rv_sorted_by","",true,2,|i| ",",|step| ok(("ok",false,5))),
+               err("missing sort limit type"));
+    trials(|n| {
+        let stored=n%2==0;
+        let sync=n%3==0;
+        let at=1+draw(n,2)%100;
+        for (target,arity) in [("rv_sorted_by",1),("rv_sorted_with",2)] {
+            for (separator,next) in [(")",""),(",",")"),(",","count"),(",","")] {
+                let mut seen=list<SortRead>();
+                let actual=sort_call(target,"::<u64>",sync,3,|i| if i==at { separator } else { next },|step| {
+                    push(seen,step);
+                    match step {
+                        SortRead::Value(index) { ok((if index==0 { "rows" } else { "count" },false,0)) }
+                        SortRead::Callback(_) { ok(("key",stored,at)) }
+                    }
+                });
+                let mut expected=[SortRead::Value(0),SortRead::Callback(arity)];
+                let mut limit=none::<text>();
+                if arity==1 && separator=="," && next!=")" {
+                    push(expected,SortRead::Value(2));
+                    limit=some("count");
+                }
+                test.equal(seen,expected);
+                test.equal(actual,ok(sort_expression(arity==1,"::<u64>","rows","key",limit,stored,sync)));
+            }
+        }
+        ok(())
+    })
+}
+
 fn test_compiler_value_constructors() -> result<unit> {
     trials(|n| {
         let ty = "Item"+int_text(n);

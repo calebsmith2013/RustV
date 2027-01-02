@@ -1,0 +1,275 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Match an application-supplied settings table to a supplied domain.
+//! Exact DNS aliases and domain GUIDs are independent display evidence.
+//! This module performs no discovery and makes no authorization decision.
+
+use super::{Error, scenarios, tables};
+use super::domain::{DomainReference, PrimaryIdentity};
+use super::environment::Block;
+use super::guid::Guid;
+use super::idn::Name;
+use super::tables::Table;
+use std::collections::BTreeMap;
+
+#[path = "domain_profile_file.rs"]
+mod file;
+pub use file::{Changes, Layout, Origin, Settings};
+#[path = "domain_profile_changes.rs"]
+mod history;
+pub use history::{CatalogChanges, MatchKey, ProfileMatch};
+
+/// Each row must provide a primary DNS name, a domain GUID or both.
+/// Aliases are optional separate columns and require a primary DNS name.
+#[derive(Clone, Copy)]
+pub struct Columns<'a> {
+    pub dns: option<&'a str>,
+    pub guid: option<&'a str>,
+    pub aliases: &'a [&'a str],
+}
+
+/// Zero-based data row and physical column if known. Duplicate identities
+/// retain the first row index without copying either identity into an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub row: option<usize>,
+    pub column: option<usize>,
+    pub duplicate_of: option<usize>,
+    pub error: Error,
+}
+
+impl Problem {
+    // A column is absent when the problem applies to the complete row.
+    fn at(usize row, option<usize> column, Error error) -> Self {
+        Self { row: some(row), column, duplicate_of: none(), error }
+    }
+
+    // Record both positions of an ambiguous identifier, even in one row.
+    fn duplicate(usize row, usize column, usize first) -> Self {
+        Self { row: some(row), column: some(column), duplicate_of: some(first), error: Error::Invalid }
+    }
+}
+
+impl From<Error> for Problem {
+    // Table shape and size errors have no row or column.
+    fn from(Error error) -> Self {
+        Self { row: none(), column: none(), duplicate_of: none(), error }
+    }
+}
+
+impl std::fmt::Display for Problem {
+    // Use the same zero-based coordinates as the public source table API.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> output) -> std::fmt::Result {
+        write!(output, "domain profiles ({})", self.error)?;
+        if let Some(row) = self.row { write!(output, " at row {row}")?; }
+        if let Some(column) = self.column { write!(output, " column {column}")?; }
+        if let Some(first) = self.duplicate_of { write!(output, " duplicates row {first}")?; }
+        ok(())
+    }
+}
+
+impl std::error::Error for Problem {}
+
+/// An exact match after Windows IDN conversion. No implicit child domains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameMatch {
+    pub row: usize,
+    pub column: usize,
+    pub alias: bool,
+}
+
+/// Conflicts are distinct from a missing identifier on either side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evidence {
+    Unknown, NameOnly, GuidOnly, Both, UnlistedName, UnlistedGuid, DifferentRows,
+}
+
+/// Require an unambiguous match of the specified strength for a preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Requirement { Either, Guid, Both }
+
+/// Independent lookup results. A contradictory name or GUID always stops
+/// row selection, even when the other identifier matches exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub name: option<NameMatch>,
+    pub guid_row: option<usize>,
+    pub evidence: Evidence,
+}
+
+impl Report {
+    /// Never prefer one side when two names or identifiers disagree.
+    pub fn row(self, Requirement requirement) -> option<usize> {
+        match self.evidence {
+            Evidence::Both => self.guid_row,
+            Evidence::GuidOnly if requirement != Requirement::Both => self.guid_row,
+            Evidence::NameOnly if requirement == Requirement::Either => self.name.map(|hit| hit.row),
+            _ => none(),
+        }
+    }
+}
+
+/// Index the identity columns once. Other columns remain uninterpreted until
+/// the caller supplies a separate scenario schema for the same table.
+pub struct Catalog<'a> {
+    table: &'a Table,
+    identities: Vec<usize>,
+    references: Vec<DomainReference>,
+    names: BTreeMap<text, NameMatch>,
+    ids: BTreeMap<u128, usize>,
+}
+
+impl<'a> Catalog<'a> {
+    /// Validate up to 1024 rows with at most 16 alias columns. A quoted
+    /// empty identifier is invalid. Use an absent cell for unknown data.
+    pub fn new(&'a Table table, Columns<'_> columns) -> result<Self, Problem> {
+        if table.rows().len() > 1024 || columns.aliases.len() > 16 {
+            return err(Problem::from(Error::Limit));
+        }
+        if columns.dns.is_none() && (columns.guid.is_none() || !columns.aliases.is_empty()) {
+            return err(Problem::from(Error::Invalid));
+        }
+        let mut labels = Vec::new();
+        labels.extend(columns.dns);
+        labels.extend(columns.guid);
+        labels.extend_from_slice(columns.aliases);
+        let identities = table.columns(&labels)?;
+        let mut indices = identities.iter();
+        let dns = columns.dns.and_then(|_| indices.next().copied());
+        let guid = columns.guid.and_then(|_| indices.next().copied());
+        let aliases = indices.as_slice();
+        let mut names = BTreeMap::new();
+        let mut ids = BTreeMap::new();
+        let mut references = Vec::with_capacity(table.rows().len());
+        for (row, cells) in table.rows().iter().enumerate() {
+            let primary = dns.and_then(|column| cells[column].value()).map(Name::parse)
+                .transpose().map_err(|error| Problem::at(row, dns, error))?;
+            let id = guid.and_then(|column| cells[column].value()).map(|raw| {
+                if raw.starts_with('{') { Guid::parse_windows(raw) } else { Guid::parse(raw) }
+            }).transpose().map_err(|error| Problem::at(row, guid, error))?;
+            if id == some(Guid::NIL) { return err(Problem::at(row, guid, Error::Invalid)); }
+            if let (Some(value), Some(column)) = (id, guid) {
+                if let Some(first) = ids.insert(value.to_u128(), row) {
+                    return err(Problem::duplicate(row, column, first));
+                }
+            }
+            if let (Some(value), Some(column)) = (&primary, dns) {
+                let hit = NameMatch { row, column, alias: false };
+                if let Some(first) = names.insert(value.ascii().to_owned(), hit) {
+                    return err(Problem::duplicate(row, column, first.row));
+                }
+            }
+            for &column in aliases {
+                let Some(raw) = cells[column].value() else { continue; };
+                if primary.is_none() { return err(Problem::at(row, some(column), Error::Invalid)); }
+                let name = Name::parse(raw).map_err(|error| Problem::at(row, some(column), error))?;
+                let hit = NameMatch { row, column, alias: true };
+                if let Some(first) = names.insert(name.ascii().to_owned(), hit) {
+                    return err(Problem::duplicate(row, column, first.row));
+                }
+            }
+            references.push(DomainReference::new(primary, id)
+                .map_err(|error| Problem::at(row, none(), error))?);
+        }
+        ok(Self { table, identities, references, names, ids })
+    }
+
+    /// Borrow a row's primary reference, without substituting an alias.
+    pub fn reference(&self, usize row) -> option<&DomainReference> { self.references.get(row) }
+
+    /// Compare a previously captured reading, bookmark or configured domain.
+    pub fn compare(&self, &DomainReference observed) -> Report {
+        let name = observed.name().and_then(|value| self.names.get(value.ascii())).copied();
+        let guid_row = observed.id().and_then(|id| self.ids.get(&id.to_u128())).copied();
+        let evidence = match (name, guid_row) {
+            (None, None) => Evidence::Unknown,
+            (Some(hit), Some(row)) if hit.row == row => Evidence::Both,
+            (Some(_), Some(_)) => Evidence::DifferentRows,
+            (Some(hit), None) if observed.id().is_some() && self.references[hit.row].id().is_some()
+                => Evidence::UnlistedGuid,
+            (None, Some(row)) if observed.name().is_some() && self.references[row].name().is_some()
+                => Evidence::UnlistedName,
+            (Some(_), None) => Evidence::NameOnly,
+            (None, Some(_)) => Evidence::GuidOnly,
+        };
+        Report { name, guid_row, evidence }
+    }
+
+    /// Standalone machines and joined machines without either identifier
+    /// produce no reading. A malformed DNS name remains an explicit error.
+    pub fn machine(&self, &PrimaryIdentity machine) -> result<option<Report>, Error> {
+        ok(DomainReference::from_primary(machine)?.as_ref().map(|reference| self.compare(reference)))
+    }
+
+    /// Select only the caller's mapped environment values. Recompute the
+    /// comparison against this catalog so another table's row cannot leak in.
+    pub fn scenario<'b>(&'b self, &DomainReference observed, Requirement requirement,
+        &'b scenarios::Schema<'_> schema) -> result<option<scenarios::Row<'b>>, Error> {
+        let selection = schema.select(self.table)?;
+        self.compare(observed).row(requirement).map(|row| selection.row(row)).transpose()
+    }
+
+    // Reject overlap on both the original and refreshed layouts. Reordering
+    // columns cannot turn an identity into a writable assignment.
+    fn editable<'b>(&'b self, &'b scenarios::Schema<'_> schema)
+        -> result<scenarios::Selection<'b>, Error> {
+        let selection = schema.select(self.table)?;
+        for index in 0..schema.columns().len() {
+            let column = selection.source_column(index).ok_or(Error::Invalid)?;
+            if self.identities.contains(&column) { return err(Error::Invalid); }
+        }
+        ok(selection)
+    }
+
+    /// Capture literal assignments by domain, independent of the file's
+    /// current row order. The draft can outlive the original table and view.
+    pub fn draft<'b>(&self, &DomainReference observed, Requirement requirement,
+        &scenarios::Schema<'b> schema) -> result<option<Draft<'b>>, Error> {
+        let selection = self.editable(schema)?;
+        let Some(row) = self.compare(observed).row(requirement) else { return ok(none()); };
+        let before = selection.row(row)?.literals()?;
+        ok(some(Draft { observed: observed.clone(), requirement,
+            original: self.references[row].clone(), schema: schema.clone(), before }))
+    }
+}
+
+/// A local editing baseline for one domain. No row number is persisted.
+/// The observed domain may have matched an alias in the original file.
+pub struct Draft<'a> {
+    observed: DomainReference,
+    requirement: Requirement,
+    original: DomainReference,
+    schema: scenarios::Schema<'a>,
+    before: Block,
+}
+
+impl Draft<'_> {
+    /// Clone this block to edit selected literal values. It contains neither
+    /// expanded templates nor settings inherited from the machine.
+    pub fn before(&self) -> &Block { &self.before }
+
+    /// Require both the original row's identifiers and the application's
+    /// observation to identify the same row again. If a previously known
+    /// GUID disappears, a name-only match cannot replace it.
+    pub fn locate(&self, &Catalog<'_> current) -> option<usize> {
+        let row = current.compare(&self.observed).row(self.requirement)?;
+        let required = match (self.original.name(), self.original.id()) {
+            (Some(_), Some(_)) => Requirement::Both,
+            (_, Some(_)) => Requirement::Guid,
+            _ => Requirement::Either,
+        };
+        let original = current.compare(&self.original).row(required)?;
+        (row == original).then_some(row)
+    }
+
+    /// Review changes to specific schema positions against the latest
+    /// document. A stale catalog cannot supply coordinates for another view.
+    /// The returned review keeps unrelated cells and formatting intact.
+    pub fn review<'a>(&'a self, &Catalog<'_> current, &'a tables::View<'_> view,
+        &'a Block after, &[usize] positions) -> result<tables::Review<'a>, Error> {
+        if !std::ptr::eq(current.table, view.table()) { return err(Error::Invalid); }
+        let row = self.locate(current).ok_or(Error::Unavailable)?;
+        current.editable(&self.schema)?;
+        self.schema.export_edits(view, row, &self.before, after, positions)
+    }
+}

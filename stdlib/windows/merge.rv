@@ -1,0 +1,61 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Local three-way comparisons shared by directory drafts and Windows
+//! settings. Neither the comparison nor the decision plan needs stored values.
+
+use super::Error;
+use std::collections::BTreeMap;
+
+/// A change relative to a common starting point. Converged means that both
+/// sides made the same change, including removing the same optional value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeState { CurrentOnly, IncomingOnly, Converged, Conflict }
+
+/// Select a side for a conflict, or restore the shared starting value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeChoice { Current, Incoming, Common }
+
+impl MergeState {
+    /// Return none for a field left unchanged by both sides. Compare all
+    /// three values exactly, including the distinction between absent and empty.
+    pub fn compare<T: Eq>(&T common, &T current, &T incoming) -> option<Self> {
+        if current == incoming {
+            return (current != common).then_some(Self::Converged);
+        }
+        if current == common { return some(Self::IncomingOnly); }
+        if incoming == common { return some(Self::CurrentOnly); }
+        some(Self::Conflict)
+    }
+}
+
+impl MergeChoice {
+    /// Select one of three values without interpreting or copying it.
+    pub fn select<T>(self, T common, T current, T incoming) -> T {
+        match self {
+            Self::Common => common,
+            Self::Current => current,
+            Self::Incoming => incoming,
+        }
+    }
+}
+
+// The caller supplies distinct keys in display order. Validate the entire
+// selection before constructing a result, including extraneous decisions.
+pub(super) fn plan<K: Ord + Copy>(impl ExactSizeIterator<Item = (K, MergeState)> rows,
+    &[(K, MergeChoice)] choices) -> result<Vec<MergeChoice>, Error> {
+    if choices.len() > rows.len() { return err(Error::Invalid); }
+    let mut pending = BTreeMap::new();
+    for &(key, choice) in choices {
+        if pending.insert(key, choice).is_some() { return err(Error::Invalid); }
+    }
+    let mut result = Vec::with_capacity(rows.len());
+    for (key, state) in rows {
+        result.push(match state {
+            MergeState::CurrentOnly | MergeState::Converged => MergeChoice::Current,
+            MergeState::IncomingOnly => MergeChoice::Incoming,
+            MergeState::Conflict => pending.remove(&key).ok_or(Error::Invalid)?,
+        });
+    }
+    if !pending.is_empty() { return err(Error::Invalid); }
+    ok(result)
+}

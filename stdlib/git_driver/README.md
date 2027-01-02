@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Reference logs](../../core/git/git_reflog.rv) expose the newest entry
+first. The [adapter](reflog.rv) copies each message and signature, selects
+the repository's reference backend and releases each entry once.
+Removing a record can also reconnect its neighbors.
+
 [Byte utilities](../../core/git/git_utility.rv) parse bounded integers,
 compare byte strings, split fields and search binary buffers. The
 [adapter](utility.rv) returns cursors in caller-owned storage. It reuses

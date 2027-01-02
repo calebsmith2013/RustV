@@ -1,0 +1,203 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Optional display-only fields from a business vCard. Keep structured
+//! values separate from proposed edits and preserve their original order.
+
+use super::{CardField, Error, logic};
+
+/// A structured name. A component can hold more than one name part.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct CardName {
+    pub family: Vec<text>,
+    pub given: Vec<text>,
+    pub additional: Vec<text>,
+    pub prefixes: Vec<text>,
+    pub suffixes: Vec<text>,
+}
+
+/// Company followed by the successive organizational units, if supplied.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct CardOrganization {
+    pub company: text,
+    pub units: Vec<text>,
+}
+
+/// One work address. Each street value may contain LF line separators.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct CardAddress {
+    pub post_office_box: Vec<text>,
+    pub extended: Vec<text>,
+    pub street: Vec<text>,
+    pub locality: Vec<text>,
+    pub region: Vec<text>,
+    pub postal_code: Vec<text>,
+    pub country: Vec<text>,
+}
+
+/// Details for comparison with an existing contact. No detail selects an
+/// account or participates in the directory's editable field mapping.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct CardDetails {
+    pub names: Vec<CardName>,
+    pub organizations: Vec<CardOrganization>,
+    pub titles: Vec<text>,
+    pub addresses: Vec<CardAddress>,
+}
+
+/// Local comparison only. Equal display text never establishes identity.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CardComparison<'a> {
+    pub display_name_matches: bool,
+    pub fields: Vec<CardDetailComparison<'a>>,
+}
+
+/// Directory values are borrowed in wire order. Each item of differences
+/// corresponds to the same zero-based entry in CardDetails. An empty outer
+/// list means the card lacks the property. An empty inner list means that
+/// entry matches. Other inner lists contain differing component positions.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CardDetailComparison<'a> {
+    pub field: CardField,
+    pub directory: Vec<&'a str>,
+    pub differences: Vec<Vec<usize>>,
+}
+
+// An absent component corresponds to an empty exported slot. Preserve
+// multiple values as a difference, even if one item matches the directory.
+fn differences(&[&str] expected, &[&[text]] actual) -> Vec<usize> {
+    let mut different = Vec::new();
+    for (index, values) in actual.iter().enumerate() {
+        let equal = match *values {
+            [] => expected[index].is_empty(),
+            [value] => expected[index] == value.as_str(),
+            _ => false,
+        };
+        if !equal { different.push(index); }
+    }
+    different
+}
+
+// Split only on unescaped ASCII delimiters. Preserve the backslashes for
+// a later list split and for validation by the portable component decoder.
+fn split(&str raw, u8 separator) -> result<Vec<&str>, Error> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut escaped = false;
+    for (at, byte) in raw.bytes().enumerate() {
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == separator {
+            if parts.len() >= 31 { return err(Error::Limit); }
+            parts.push(&raw[start..at]);
+            start = at + 1;
+        }
+    }
+    if escaped { return err(Error::Invalid); }
+    parts.push(&raw[start..]);
+    ok(parts)
+}
+
+// An empty structured component is allowed, including an absent company
+// followed by a nonempty department in a directory-generated card.
+fn component(&str raw, bool street) -> result<text, Error> {
+    let limit = if street { 1024 } else { 4096 };
+    if raw.len() > limit * 3 { return err(Error::Limit); }
+    logic::rv__card_component(raw.into(), limit as u64, street).ok_or(Error::Invalid)
+}
+
+// Distinguish a missing component from multiple comma-separated values.
+fn values(&str raw, bool street) -> result<Vec<text>, Error> {
+    if raw.is_empty() { return ok(Vec::new()); }
+    split(raw, b',')?.into_iter().map(|part| component(part, street)).collect()
+}
+
+impl CardDetails {
+    // The export projection fixes name and address arity. Organization
+    // depth is variable. Missing trailing empty units are equivalent.
+    pub(super) fn compare<'a>(&self, CardField field, Vec<&'a str> directory)
+        -> result<CardDetailComparison<'a>, Error> {
+        let mut rows = Vec::new();
+        match field {
+            CardField::NameParts | CardField::FullNameParts if directory.len() == 5 => {
+                for name in &self.names {
+                    rows.push(differences(&directory, &[&name.family, &name.given, &name.additional,
+                        &name.prefixes, &name.suffixes]));
+                }
+            }
+            CardField::PostalAddress if directory.len() == 7 => {
+                for address in &self.addresses {
+                    rows.push(differences(&directory, &[&address.post_office_box, &address.extended,
+                        &address.street, &address.locality, &address.region, &address.postal_code,
+                        &address.country]));
+                }
+            }
+            CardField::Organization | CardField::OrganizationWithDivision => {
+                for org in &self.organizations {
+                    let mut changed = Vec::new();
+                    for (index, actual) in std::iter::once(&org.company).chain(&org.units).enumerate() {
+                        if actual.as_str() != directory.get(index).copied().unwrap_or_default() {
+                            changed.push(index);
+                        }
+                    }
+                    for (index, value) in directory.iter().enumerate().skip(1 + org.units.len()) {
+                        if !value.is_empty() { changed.push(index); }
+                    }
+                    rows.push(changed);
+                }
+            }
+            CardField::Title if directory.len() == 1 => {
+                for title in &self.titles {
+                    rows.push(if title.as_str() == directory[0] { Vec::new() } else { vec![0] });
+                }
+            }
+            _ => return err(Error::Invalid),
+        }
+        ok(CardDetailComparison { field, directory, differences: rows })
+    }
+
+    // A name has exactly five structured components, an address seven.
+    // Only the previously selected, text-valued properties reach this point.
+    pub(super) fn add(&mut self, &str property, &str raw) -> result<(), Error> {
+        match property {
+            "N" => {
+                let parts = split(raw, b';')?;
+                let [family, given, additional, prefixes, suffixes] = parts.as_slice()
+                    else { return err(Error::Invalid); };
+                self.names.push(CardName {
+                    family: values(family, false)?,
+                    given: values(given, false)?,
+                    additional: values(additional, false)?,
+                    prefixes: values(prefixes, false)?,
+                    suffixes: values(suffixes, false)?,
+                });
+            }
+            "ORG" => {
+                let parts = split(raw, b';')?;
+                let (company, units) = parts.split_first().ok_or(Error::Invalid)?;
+                self.organizations.push(CardOrganization {
+                    company: component(company, false)?,
+                    units: units.iter().map(|unit| component(unit, false)).collect::<result<_, _>>()?,
+                });
+            }
+            "TITLE" => self.titles.push(component(raw, false)?),
+            "ADR" => {
+                let parts = split(raw, b';')?;
+                let [box_number, extended, street, locality, region, postal_code, country] =
+                    parts.as_slice() else { return err(Error::Invalid); };
+                self.addresses.push(CardAddress {
+                    post_office_box: values(box_number, false)?,
+                    extended: values(extended, false)?,
+                    street: values(street, true)?,
+                    locality: values(locality, false)?,
+                    region: values(region, false)?,
+                    postal_code: values(postal_code, false)?,
+                    country: values(country, false)?,
+                });
+            }
+            _ => return err(Error::Invalid),
+        }
+        ok(())
+    }
+}

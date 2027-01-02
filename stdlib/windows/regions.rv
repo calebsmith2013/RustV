@@ -1,0 +1,174 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Windows regional labels and codes for business addresses and locale
+//! pickers. Region preferences do not identify a person's physical location.
+
+use super::{Error, decoded, last_error, wide};
+use super::optional::{Library, Module};
+use std::collections::BTreeSet;
+use std::ffi::c_void;
+
+/// An ISO 3166-1 alpha-2 code or a three-digit UN M.49 code. Parsing
+/// validates the spelling. Windows determines which codes it recognizes.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Code(text);
+
+/// String fields of GetGeoInfoEx. Keep dialing prefixes as display data,
+/// without changing contact numbers or inferring an address from a number.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Field {
+    Iso2 = 4,
+    Iso3 = 5,
+    FriendlyName = 8,
+    OfficialName = 9,
+    Numeric = 12,
+    DialingCode = 14,
+    CurrencyCode = 15,
+    CurrencySymbol = 16,
+}
+
+/// One explicitly requested region. Windows may have a preferred spelling
+/// different from the original numeric or alphabetic code.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Region {
+    requested: Code,
+    resolved: Code,
+    fields: Vec<(Field, option<text>)>,
+}
+
+type GetDefault = unsafe extern "system" fn(*mut u16, i32) -> i32;
+type GetInfo = unsafe extern "system" fn(*mut u16, u32, *mut u16, i32) -> i32;
+
+// Both functions produce a single terminated string. Locate the terminator
+// in a nonzero-filled buffer rather than using a byte count as a WCHAR index.
+fn output(&[u16] buffer, i32 count) -> result<text, Error> {
+    if count == 0 {
+        return err(match last_error() {
+            Error::Win32(122) => Error::Limit,
+            other => other,
+        });
+    }
+    if count < 0 { return err(Error::Malformed); }
+    let end = buffer.iter().position(|&unit| unit == 0).ok_or(Error::Malformed)?;
+    decoded(buffer, end)
+}
+
+// Keep the function pointer tied to its owning system library.
+struct Reader {
+    _module: Module,
+    get: GetInfo,
+}
+
+impl Reader {
+    // This export is optional on Windows installations before 10 version 1709.
+    fn open() -> result<Self, Error> {
+        let module = Module::open(Library::Kernel)?;
+        let address = module.address(b"GetGeoInfoEx\0")?;
+        // SAFETY: the export has the GetGeoInfoEx system ABI. The module
+        // remains loaded until this reader and its function pointer are gone.
+        let get = unsafe { std::mem::transmute::<*const c_void, GetInfo>(address) };
+        ok(Self { _module: module, get })
+    }
+
+    // Restrict callers to a validated location name and a string selector.
+    fn read(&self, &Code code, u32 field) -> result<text, Error> {
+        let mut input = wide(code.as_str(), 3)?;
+        let mut buffer = [u16::MAX; 512];
+        // SAFETY: input is a terminated, writable copy. The output buffer
+        // has the specified capacity in UTF-16 code units and is disjoint.
+        let count = unsafe { (self.get)(input.as_mut_ptr(), field, buffer.as_mut_ptr(), buffer.len() as i32) };
+        output(&buffer, count)
+    }
+
+    // Some implementations support the ISO and UN fields but leave
+    // GEO_NAME unimplemented. Ask for an actual assigned code in that case.
+    // Never treat an arbitrary spelling supplied by the caller as resolved.
+    fn name(&self, &Code code) -> result<text, Error> {
+        const GEO_NAME: u32 = 17;
+        match self.read(code, GEO_NAME) {
+            Err(Error::Win32(120 | 1004)) => {
+                let alpha = self.read(code, Field::Iso2 as u32)?;
+                if alpha.is_empty() || alpha.eq_ignore_ascii_case("XX") {
+                    self.read(code, Field::Numeric as u32)
+                } else { ok(alpha) }
+            }
+            result => result,
+        }
+    }
+}
+
+impl Code {
+    /// Parse a country code, including the country_code of a business
+    /// address. Keep leading zeroes on numeric codes. XX is unassigned.
+    pub fn parse(&str value) -> result<Self, Error> {
+        if value.len() == 2 && value.bytes().all(|b| b.is_ascii_alphabetic())
+            && !value.eq_ignore_ascii_case("XX") {
+            return ok(Self(value.to_ascii_uppercase()));
+        }
+        if (1..=3).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit()) {
+            let number = value.parse::<u16>().map_err(|_| Error::Invalid)?;
+            if number != 0 { return ok(Self(format!("{number:03}"))); }
+        }
+        err(Error::Invalid)
+    }
+
+    /// Return the uppercase or zero-padded spelling.
+    pub fn as_str(&self) -> &str { &self.0 }
+
+    /// Read the regional preference separately from system language or
+    /// locale. No location sensor is involved. An unassigned code yields none.
+    pub fn user() -> result<option<Self>, Error> {
+        let module = Module::open(Library::Kernel)?;
+        let address = module.address(b"GetUserDefaultGeoName\0")?;
+        // SAFETY: the export matches GetUserDefaultGeoName and the module
+        // remains live through the call.
+        let get = unsafe { std::mem::transmute::<*const c_void, GetDefault>(address) };
+        let mut buffer = [u16::MAX; 16];
+        // SAFETY: the buffer holds the indicated number of writable WCHARs.
+        let count = unsafe { get(buffer.as_mut_ptr(), buffer.len() as i32) };
+        let value = output(&buffer, count)?;
+        if value.eq_ignore_ascii_case("XX") { return ok(none()); }
+        Self::parse(&value).map(Some).map_err(|_| Error::Malformed)
+    }
+
+    /// Resolve this code and read only the selected properties, in caller
+    /// order. Unknown codes yield none. Field errors fail the entire request.
+    pub fn query(&self, &[Field] requested) -> result<option<Region>, Error> {
+        let mut seen = BTreeSet::new();
+        for &field in requested {
+            if !seen.insert(field) { return err(Error::Invalid); }
+        }
+        let reader = Reader::open()?;
+        let name = match reader.name(self) {
+            Ok(value) => value,
+            Err(Error::Win32(87)) => return ok(none()),
+            Err(error) => return err(error),
+        };
+        let resolved = Self::parse(&name).map_err(|_| Error::Malformed)?;
+        let mut fields = Vec::with_capacity(requested.len());
+        for &field in requested {
+            let value = reader.read(self, field as u32)?;
+            let assigned = !value.is_empty() && !(field == Field::Iso2 && value.eq_ignore_ascii_case("XX"));
+            fields.push((field, assigned.then_some(value)));
+        }
+        ok(some(Region { requested: self.clone(), resolved, fields }))
+    }
+}
+
+impl Region {
+    /// Borrow the selected code.
+    pub fn requested(&self) -> &Code { &self.requested }
+
+    /// Borrow Windows' geographic name for the region.
+    pub fn resolved(&self) -> &Code { &self.resolved }
+
+    /// Inspect the selected values in caller order.
+    pub fn fields(&self) -> &[(Field, option<text>)] { &self.fields }
+
+    /// Return none for an empty reading and reject unrequested fields.
+    pub fn value(&self, Field field) -> result<option<&str>, Error> {
+        let (_, value) = self.fields.iter().find(|(kind, _)| *kind == field).ok_or(Error::Invalid)?;
+        ok(value.as_deref())
+    }
+}

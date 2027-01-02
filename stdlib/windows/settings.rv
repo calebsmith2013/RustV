@@ -1,0 +1,243 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Local application preferences and administrative policy. A stored value
+//! describes the registry at read time and does not identify a particular GPO.
+
+use super::{Error, locations, ordinal, profile, wide};
+use super::changes::Watch;
+use super::paths::Relative;
+use super::registry::{self, Hive};
+pub use super::registry::Value;
+use std::path::PathBuf;
+
+/// Policy settings use Software\Policies. Preferences use Software.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source { MachinePolicy, UserPolicy, User, Machine }
+
+impl Source {
+    /// Highest precedence first. A stored value is final even when empty.
+    pub const ORDER: [Self; 4] = [Self::MachinePolicy, Self::UserPolicy, Self::User, Self::Machine];
+
+    /// Whether this location is under the administrative policy key.
+    pub fn is_policy(self) -> bool { matches!(self, Self::MachinePolicy | Self::UserPolicy) }
+}
+
+/// Registry type for a setting, independent of its application-level meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoredType { String, Expandable, Strings, Dword, Qword }
+
+impl Value {
+    /// Describe a value without including its contents in a diagnostic.
+    pub fn stored_type(&self) -> StoredType {
+        match self {
+            Self::String(_) => StoredType::String,
+            Self::Expandable(_) => StoredType::Expandable,
+            Self::Strings(_) => StoredType::Strings,
+            Self::Dword(_) => StoredType::Dword,
+            Self::Qword(_) => StoredType::Qword,
+        }
+    }
+
+    // Apply the same 64 KiB read limit to a simulated value, including
+    // string terminators and the extra NUL following a list of strings.
+    fn checked(self) -> result<Self, Error> {
+        match &self {
+            Self::String(value) | Self::Expandable(value) => { let _ = wide(value, 32767)?; }
+            Self::Strings(values) => {
+                let mut available = 32767usize;
+                for value in values {
+                    if value.is_empty() { return err(Error::Invalid); }
+                    let units = wide(value, available)?.len();
+                    available = available.checked_sub(units).ok_or(Error::Limit)?;
+                }
+            }
+            Self::Dword(_) | Self::Qword(_) => (),
+        }
+        ok(self)
+    }
+}
+
+/// The reason a source did or did not contribute the effective setting.
+/// Same compares the exact registry type and contents before expansion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Observation {
+    Absent,
+    Effective(StoredType),
+    Same(StoredType),
+    Overridden(StoredType),
+    BlockedByError(StoredType),
+    Failed(Error),
+}
+
+/// One requested setting and a value-free explanation of its four layers.
+/// Only the effective value is retained. Each source is read separately.
+pub struct Inspection {
+    name: text,
+    simulated: bool,
+    effective: result<option<Setting>, Error>,
+    sources: Vec<(Source, Observation)>,
+}
+
+impl Inspection {
+    /// Model one application's precedence rules without reading the registry.
+    /// A failed higher-priority source blocks lower ones just as in inspect().
+    /// These observations are caller-supplied and establish no system policy.
+    pub fn simulate(&str name, mut impl FnMut(Source) -> result<option<Value>, Error> read)
+        -> result<Self, Error> {
+        Self::collect(name, true, |source| read(source)?.map(Value::checked).transpose())
+    }
+
+    /// Distinguish proposed readings from a local registry inspection.
+    pub fn simulated(&self) -> bool { self.simulated }
+
+    /// Return the name supplied at inspection time.
+    pub fn name(&self) -> &str { &self.name }
+
+    /// Return every observation in precedence order, including missing keys.
+    pub fn sources(&self) -> &[(Source, Observation)] { &self.sources }
+
+    /// Return the same first value or failure that normal resolution would
+    /// select from these observations. Errors below a winner remain visible
+    /// in sources() and do not affect its value.
+    pub fn effective(&self) -> result<option<&Setting>, Error> {
+        match &self.effective {
+            Ok(value) => ok(value.as_ref()),
+            Err(error) => err(*error),
+        }
+    }
+}
+
+/// A value and the exact source selected by the application lookup.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Setting {
+    pub source: Source,
+    pub value: Value,
+}
+
+/// A single vendor and application for registry and data directory lookups.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Application {
+    vendor: text,
+    product: text,
+}
+
+// Each argument must be one literal registry key component.
+fn component(&str name) -> bool {
+    !name.is_empty() && name.len() <= 3 * 255 && name.trim() == name
+        && !matches!(name, "." | "..")
+        && !name.chars().any(|c| c.is_control() || matches!(c, '\\' | '/'))
+}
+
+impl Application {
+    /// Bind subsequent reads to Software\Vendor\Product and its policy counterpart.
+    pub fn new(&str vendor, &str product) -> result<Self, Error> {
+        if !component(vendor) || !component(product)
+            || ordinal(&wide(vendor, 255)?, &wide("Policies", 255)?)?.is_eq() {
+            return err(Error::Invalid);
+        }
+        let policy = format!(r"Software\Policies\{vendor}\{product}");
+        if policy.encode_utf16().count() > 255 { return err(Error::Limit); }
+        ok(Self { vendor: vendor.to_owned(), product: product.to_owned() })
+    }
+
+    /// Resolve the same vendor and product under the chosen data directory.
+    /// Windows file name restrictions also apply to this operation.
+    pub fn data_directory(&self, profile::DataLocation location) -> result<PathBuf, Error> {
+        profile::data_directory(location, &self.vendor, &self.product)
+    }
+
+    /// Use a previously captured folder selection without another Shell call.
+    pub fn data_directory_in(&self, &locations::Snapshot folders, profile::DataLocation location)
+        -> result<PathBuf, Error> {
+        let relative = Relative::from_components(&[&self.vendor, &self.product])?;
+        folders.join(location.folder(), &relative)
+    }
+
+    /// Subscribe to the application's existing data directory without
+    /// creating it. Missing directories yield none and other errors propagate.
+    pub fn watch_data(&self, profile::DataLocation location) -> result<option<Watch>, Error> {
+        let directory = self.data_directory(location)?;
+        match Watch::directory(&directory) {
+            Err(Error::Win32(2 | 3)) => ok(none()),
+            other => other.map(Some),
+        }
+    }
+
+    // Resolve the same registry location for reads and notifications.
+    fn location(&self, Source source) -> (Hive, text) {
+        let (hive, prefix) = match source {
+            Source::MachinePolicy => (Hive::Machine, r"Software\Policies"),
+            Source::UserPolicy => (Hive::User, r"Software\Policies"),
+            Source::User => (Hive::User, "Software"),
+            Source::Machine => (Hive::Machine, "Software"),
+        };
+        (hive, format!(r"{prefix}\{}\{}", self.vendor, self.product))
+    }
+
+    /// Watch changes to values in one application key on Windows 8 or later.
+    /// A missing key yields none. This never creates the key or watches its parent.
+    pub fn watch(&self, Source source) -> result<option<Watch>, Error> {
+        let (hive, path) = self.location(source);
+        Watch::open(hive, &path)
+    }
+
+    /// Read from exactly one source in the process's registry view. Preserve
+    /// an empty string, empty list or zero. Only a missing key or value gives none.
+    pub fn read(&self, Source source, &str name) -> result<option<Value>, Error> {
+        let (hive, path) = self.location(source);
+        registry::setting(hive, &path, name)
+    }
+
+    /// Use this library's default order of machine policy, user policy, user
+    /// preference and machine preference. Stop on errors, including access denial.
+    pub fn resolve(&self, &str name) -> result<option<Setting>, Error> {
+        for source in Source::ORDER {
+            if let Some(value) = self.read(source, name)? {
+                return ok(some(Setting { source, value }));
+            }
+        }
+        ok(none())
+    }
+
+    /// Read all four sources for one explicit name, even after finding a
+    /// value or a registry error. An unreadable higher layer still prevents
+    /// fallback. Normal resolve() stops early and skips these extra reads.
+    pub fn inspect(&self, &str name) -> result<Inspection, Error> {
+        Inspection::collect(name, false, |source| self.read(source, name))
+    }
+}
+
+impl Inspection {
+    // Keep selection, error precedence and redacted explanations identical
+    // for the live and offline paths.
+    fn collect(&str name, bool simulated, mut impl FnMut(Source) -> result<option<Value>, Error> read)
+        -> result<Self, Error> {
+        if name.is_empty() { return err(Error::Invalid); }
+        let _ = wide(name, 16383)?;
+        let mut effective: result<option<Setting>, Error> = ok(none());
+        let mut sources = Vec::with_capacity(Source::ORDER.len());
+        for source in Source::ORDER {
+            let state = match read(source) {
+                Ok(None) => Observation::Absent,
+                Err(error) => {
+                    if matches!(&effective, Ok(None)) { effective = err(error); }
+                    Observation::Failed(error)
+                }
+                Ok(Some(value)) => {
+                    let kind = value.stored_type();
+                    match &effective {
+                        Ok(None) => {
+                            effective = ok(some(Setting { source, value }));
+                            Observation::Effective(kind)
+                        }
+                        Ok(Some(winner)) if winner.value == value => Observation::Same(kind),
+                        Ok(Some(_)) => Observation::Overridden(kind),
+                        Err(_) => Observation::BlockedByError(kind),
+                    }
+                }
+            };
+            sources.push((source, state));
+        }
+        ok(Inspection { name: name.to_owned(), simulated, effective, sources })
+    }
+}

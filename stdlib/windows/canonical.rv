@@ -1,0 +1,146 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Display a distinguished name in the Windows canonical form. Conversion
+//! is purely syntactical. Keep the original DN or GUID for directory reads.
+
+use super::{Error, copy_wide, domain, idn, wide};
+use std::ffi::c_void;
+use std::ptr::null_mut;
+
+/// The DNS authority, canonical spelling and final component boundary.
+/// Windows marks the actual final separator in its extended representation.
+/// Neither embedded punctuation nor escaped slashes are split by the caller.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Name {
+    value: text,
+    domain: idn::Name,
+    root: usize,
+    separator: usize,
+}
+
+#[repr(C)]
+struct Item {
+    status: u32,
+    domain: *const u16,
+    name: *const u16,
+}
+
+#[repr(C)]
+struct Names {
+    count: u32,
+    items: *const Item,
+}
+
+struct Owner(*mut Names);
+
+#[link(name = "ntdsapi")]
+unsafe extern "system" {
+    // Convert exactly one supplied DN using the client-side syntax mapping.
+    fn DsCrackNamesW(*mut c_void session, u32 flags, i32 offered, i32 desired, u32 count,
+        *const *const u16 input, *mut *mut Names output) -> u32;
+    // Release the result, including the item array and its strings.
+    fn DsFreeNameResultW(*mut Names output);
+}
+
+impl Drop for Owner {
+    // Release even if the individual item could not be mapped.
+    fn drop(&mut self) {
+        // SAFETY: successful conversion returned this owned non-null result.
+        unsafe { DsFreeNameResultW(self.0); }
+    }
+}
+
+impl Name {
+    /// Convert an existing DN, such as Directory::base(), Bookmark::dn()
+    /// or the dn of a selected User. No server handle is opened. A name
+    /// with no local mapping yields none, without retrying over the network.
+    pub fn from_dn(&str dn) -> result<option<Self>, Error> {
+        const SYNTACTICAL_ONLY: u32 = 1;
+        const FQDN_1779: i32 = 1;
+        const CANONICAL_EX: i32 = 9;
+        let value = wide(dn, 4096)?;
+        if dn.is_empty() || dn.chars().any(char::is_control) { return err(Error::Invalid); }
+        let input = [value.as_ptr()];
+        let mut output = null_mut();
+        // SAFETY: the fixed syntax-only mapping permits a null session.
+        // The array and its one terminated string remain live through the call.
+        let code = unsafe { DsCrackNamesW(null_mut(), SYNTACTICAL_ONLY, FQDN_1779,
+            CANONICAL_EX, 1, input.as_ptr(), &mut output) };
+        if code != 0 { return err(Error::Win32(code)); }
+        if output.is_null() { return err(Error::Malformed); }
+        let owner = Owner(output);
+        // SAFETY: the non-null DS_NAME_RESULTW remains alive through owner.
+        let names = unsafe { &*owner.0 };
+        if names.count != 1 || names.items.is_null() { return err(Error::Malformed); }
+        // SAFETY: the result contains exactly one DS_NAME_RESULT_ITEMW.
+        let item = unsafe { &*names.items };
+        match item.status {
+            0 => (),
+            2 | 4 | 5 | 6 => return ok(none()),
+            _ => return err(Error::Malformed),
+        }
+        // SAFETY: the successful item owns a terminated name until owner drops.
+        let units = unsafe { copy_wide(item.name, 8192) }?;
+        let spelling = String::from_utf16(&units).map_err(|_| Error::Malformed)?;
+        Self::from_extended(&spelling).map(Some).map_err(|error| match error {
+            Error::Invalid => Error::Malformed,
+            other => other,
+        })
+    }
+
+    /// Parse an extended canonical name with one LF in place of the final
+    /// separator. Require a multi-label DNS name. Keep the remaining path
+    /// exactly as supplied, including any Windows escape sequences.
+    pub fn from_extended(&str value) -> result<Self, Error> {
+        if value.len() > 3 * 8192 || value.encode_utf16().count() > 8192 {
+            return err(Error::Limit);
+        }
+        let (parent, leaf) = value.split_once('\n').ok_or(Error::Invalid)?;
+        if parent.chars().chain(leaf.chars()).any(char::is_control) {
+            return err(Error::Invalid);
+        }
+        let root = parent.find('/').unwrap_or(parent.len());
+        if leaf.is_empty() && root != parent.len() { return err(Error::Invalid); }
+        let domain = idn::Name::parse(&parent[..root])?;
+        let separator = parent.len();
+        let value = format!("{parent}/{leaf}");
+        ok(Self { value, domain, root, separator })
+    }
+
+    /// Read the effective user's extended canonical name. Windows may need
+    /// to contact the domain to obtain it. An unmapped account yields none.
+    pub fn effective() -> result<option<Self>, Error> {
+        domain::user_name(domain::UserName::CanonicalExtended)?.as_deref()
+            .map(Self::from_extended).transpose()
+    }
+
+    /// Borrow the canonical spelling. A domain by itself ends in a slash.
+    pub fn as_str(&self) -> &str { &self.value }
+
+    /// Reproduce the extended spelling using the original component boundary.
+    pub fn extended(&self) -> text {
+        let mut value = self.value.clone();
+        value.replace_range(self.separator..self.separator + 1, "\n");
+        value
+    }
+
+    /// Borrow the parsed DNS authority for comparison or localized display.
+    pub fn domain(&self) -> &idn::Name { &self.domain }
+
+    /// The original path after the DNS authority. Empty for a domain root.
+    pub fn relative(&self) -> &str { &self.value[self.root + 1..] }
+
+    /// Borrow the last Windows component. Domain roots have no leaf.
+    pub fn leaf(&self) -> option<&str> {
+        let leaf = &self.value[self.separator + 1..];
+        (!leaf.is_empty()).then_some(leaf)
+    }
+
+    /// Borrow the parent's display name, preserving the slash on a domain
+    /// root. A domain root itself has no parent in this representation.
+    pub fn parent(&self) -> option<&str> {
+        self.leaf()?;
+        let end = if self.root == self.separator { self.root + 1 } else { self.separator };
+        some(&self.value[..end])
+    }
+}

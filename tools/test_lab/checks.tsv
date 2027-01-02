@@ -546,6 +546,7 @@ Integrity	compiler.assignments	test_compiler_assignment_methods	compiler.assignm
 Integrity	compiler.mutations	test_compiler_mutation_operands	compiler.mutation_call compiler.mutation_expression	Preserve every collection method, argument count, evaluation order and failure
 Integrity	compiler.mutations	test_compiler_text_append	compiler.append_input compiler.append_expression	Snapshot same-root reads and resolve independent indexed text before borrowing a destination
 Integrity	compiler.mutations	test_compiler_counter_update	compiler.counter_update	Preserve explicit branches when instrumented, using a computed target or carrying an else arm
+Integrity	compiler.call_values	test_compiler_sort_reader	compiler.sort_call	Read sorting arguments in source order and distinguish limits from trailing commas
 Integrity	compiler.call_values	test_compiler_sort_calls	compiler.sort_callback compiler.sort_expression	Order stored keys before limits and delay inline key borrows until after the limit expression
 Integrity	compiler.call_values	test_compiler_value_constructors	compiler.value_constructor compiler.value_expression	Place generic constructor inputs in the correct type slot and preserve the default text error
 Integrity	compiler.call_values	test_compiler_retry_calls	compiler.retry_expression	Call named retry functions through the SDK and keep borrowed callbacks in their submitting task
