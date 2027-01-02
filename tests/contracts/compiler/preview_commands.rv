@@ -54,6 +54,7 @@ fn test_play_failures() -> result<unit> {
         for name in ["--no-open","--port","--once","--interval","-o","--controls"] {
             test.expect(is_err(preview_plan(["--native",name],false,"usage")),"unexpected native option");
         }
+        test.expect(is_err(preview_plan(["--interval"],false,"usage")),"missing delay");
         test.expect(is_err(preview_plan(["--interval","49"],false,"usage")),"short delay");
         test.expect(is_err(preview_plan(["--port","1","--port","2"],false,"usage")),"duplicate port");
         test.expect(is_err(preview_plan(["-o","a"],false,"usage")),"output needs --once");

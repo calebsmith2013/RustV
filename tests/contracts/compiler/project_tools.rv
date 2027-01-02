@@ -21,6 +21,7 @@ fn test_project_tool() -> result<unit> {
                    ok(some([0,3])));
         test.equal(selected,[some(1),none(),some(2)]);
         let current = |p: option<int>| if is_some(p) { err("bad root") } else { ok(()) };
+        test.equal(project_tool(true,[],"usage",|p| err("discovery"),|| true),err("discovery"));
         test.equal(project_tool(false,["bad","--project",key],"usage",current,|| true),err("bad root"));
         for mode in ["--check","--line","--list","--example"] {
             test.equal(project_tool(false,[mode],"usage",current,|| false),ok(some([0])));

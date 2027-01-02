@@ -4247,6 +4247,9 @@ and command copying to available suites and hide both actions for an
 empty set, since an empty run plan would launch every suite. Exercise
 with `python3 tests/test_lab.py --browser`.
 
+Exercise missing operands, nested host failures, selection order, cache collisions and retry limits inside generated driver trials. In `compiler/test_cases.rv` keys and values have the same ascending order. Pair them before filtering and listing.
+Run `python3 tools/contracts.py compiler.watch_plan compiler.bundle_plans compiler.portable_export compiler.preview_commands compiler.preview_files compiler.project_graph compiler.project_tools compiler.sdk_update compiler.driver_work compiler.test_cases --stage 2 --cases 64 --report build/contracts/watchproof37.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block
