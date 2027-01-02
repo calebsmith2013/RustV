@@ -93,6 +93,12 @@ def main():
         node += ("typedef git_reflog Log;\ntypedef git_reflog_entry LogEntry;\n"
                  "typedef git_refdb RefStore;\ntypedef git_refdb_backend LogBackend;\n")
         source += (ROOT / "stdlib/git_driver/reflog.rv").read_text(encoding="utf-8")
+        node += "#ifndef GIT_FLEX_ARRAY\n#define GIT_FLEX_ARRAY\n#endif\n"
+        node += declaration(private.with_name("refs.h"), "struct git_reference {", "\n};")
+        node += ("typedef git_reference Reference;\ntypedef git_reference_iterator RefCursor;\n"
+                 "typedef git_refcount RefCount;\n")
+        source += (ROOT / "stdlib/git_driver/refdb.rv").read_text(encoding="utf-8")
+
 
     checks = list(assertions(source))
     if len(checks) < 60:

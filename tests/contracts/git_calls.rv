@@ -1601,6 +1601,108 @@ unsafe fn check_reflog(*mut git_repository repo) {
     }
 }
 
+// Use a separate backend against the disposable repository. Names and
+// outstanding references must still work after the original handle closes.
+unsafe fn check_refdb(*mut git_repository repo) {
+    use std::ptr::null;
+    extern "C" {
+        fn rustv_git_refdb_init_backend(*mut c_void backend,u32 version) -> c_int;
+        fn rustv_git_refdb_new(*mut *mut c_void out,*mut git_repository repo) -> c_int;
+        fn rustv_git_refdb_open(*mut *mut c_void out,*mut git_repository repo) -> c_int;
+        fn rustv_git_refdb_set_backend(*mut c_void db,*mut c_void backend) -> c_int;
+        fn rustv_git_refdb_free(*mut c_void db);
+        fn rustv_git_refdb_compress(*mut c_void db) -> c_int;
+        fn rustv_git_refdb_exists(*mut c_int out,*mut c_void db,*const u8 name) -> c_int;
+        fn rustv_git_refdb_lookup(*mut *mut c_void out,*mut c_void db,*const u8 name) -> c_int;
+        fn rustv_git_refdb_resolve(*mut *mut c_void out,*mut c_void db,*const u8 name,c_int limit) -> c_int;
+        fn rustv_git_refdb_iterator(*mut *mut c_void out,*mut c_void db,*const u8 glob) -> c_int;
+        fn rustv_git_refdb_iterator_next(*mut *mut c_void out,*mut c_void cursor) -> c_int;
+        fn rustv_git_refdb_iterator_next_name(*mut *const u8 out,*mut c_void cursor) -> c_int;
+        fn rustv_git_refdb_iterator_free(*mut c_void cursor);
+        fn rustv_git_refdb_write(*mut c_void db,*mut c_void value,c_int force,*const Signature who,
+            *const u8 message,*const Oid old,*const u8 target) -> c_int;
+        fn rustv_git_refdb_rename(*mut *mut c_void out,*mut c_void db,*const u8 old,*const u8 name,
+            c_int force,*const Signature who,*const u8 message) -> c_int;
+        fn rustv_git_refdb_delete(*mut c_void db,*const u8 name,*const Oid old,*const u8 target) -> c_int;
+        fn rustv_git_refdb_should_write_reflog(*mut c_int out,*mut c_void db,*const c_void value) -> c_int;
+        fn rustv_git_refdb_should_write_head_reflog(*mut c_int out,*mut c_void db,*const c_void value) -> c_int;
+        fn rustv_git_refdb_has_log(*mut c_void db,*const u8 name) -> c_int;
+        fn rustv_git_refdb_ensure_log(*mut c_void db,*const u8 name) -> c_int;
+        fn rustv_git_refdb_lock(*mut *mut c_void lock,*mut c_void db,*const u8 name) -> c_int;
+        fn rustv_git_refdb_unlock(*mut c_void db,*mut c_void lock,c_int success,c_int log,
+            *const c_void value,*const Signature who,*const u8 msg) -> c_int;
+        fn git_refdb_backend_fs(*mut *mut c_void out,*mut git_repository repo) -> c_int;
+        fn git_reference__alloc(*const u8 name,*const Oid oid,*const Oid peeled) -> *mut c_void;
+        fn git_reference__alloc_symbolic(*const u8 name,*const u8 target) -> *mut c_void;
+        fn git_reference_free(*mut c_void value);
+        fn git_reference_name(*const c_void value) -> *const u8;
+        fn git_reference_target(*const c_void value) -> *const Oid;
+    }
+    unsafe {
+        let (mut db,mut fs,mut value)=(null_mut(),null_mut(),null_mut());
+        let mut table=[0usize;17];
+        let slots=table.as_mut_ptr().cast::<c_void>();
+        assert_eq!(rustv_git_refdb_new(&mut db,repo),0);
+        assert_eq!(rustv_git_refdb_init_backend(slots,0),-1);
+        assert_eq!(rustv_git_refdb_init_backend(slots,1),0);
+        assert_eq!(rustv_git_refdb_set_backend(db,slots),-21);
+        assert_eq!(git_refdb_backend_fs(&mut fs,repo),0);
+        assert_eq!(rustv_git_refdb_set_backend(db,fs),0);
+        assert_eq!(rustv_git_refdb_compress(db),0);
+        rustv_git_refdb_free(db);
+        assert_eq!(rustv_git_refdb_open(&mut db,repo),0);
+        let key=b"refs/rustv-db/source\0".as_ptr();
+        let alias=b"refs/rustv-db/alias\0".as_ptr();
+        let moved=b"refs/rustv-db/moved\0".as_ptr();
+        let message=b"reference exercise\0".as_ptr();
+        let mut lock=null_mut();
+        assert_eq!(rustv_git_refdb_lock(&mut lock,db,key),0);
+        assert_eq!(rustv_git_refdb_unlock(db,lock,0,0,null(),null(),null()),0);
+        assert_eq!(rustv_git_refdb_lookup(&mut value,db,key),-3);
+        let mut signature=null_mut();
+        assert_eq!(rustv_git_signature_new(&mut signature,b"DB\0".as_ptr(),b"db@example.invalid\0".as_ptr(),42,0),0);
+        let id=[53u8;20];
+        let direct=git_reference__alloc(key,&id,null());
+        assert!(!direct.is_null());
+        let mut found=0;
+        assert_eq!(rustv_git_refdb_ensure_log(db,key),0);
+        assert_eq!(rustv_git_refdb_has_log(db,key),1);
+        assert_eq!(rustv_git_refdb_should_write_reflog(&mut found,db,direct),0);
+        assert_eq!(rustv_git_refdb_should_write_head_reflog(&mut found,db,direct),0);
+        assert_eq!(found,0);
+        assert_eq!(rustv_git_refdb_write(db,direct,0,signature,message,null(),null()),0);
+        git_reference_free(direct);
+        let symbolic=git_reference__alloc_symbolic(alias,key);
+        assert!(!symbolic.is_null());
+        assert_eq!(rustv_git_refdb_write(db,symbolic,0,signature,message,null(),null()),0);
+        git_reference_free(symbolic);
+        assert_eq!(rustv_git_refdb_exists(&mut found,db,alias),0);
+        assert_eq!(found,1);
+        assert_eq!(rustv_git_refdb_resolve(&mut value,db,alias,-1),0);
+        assert_eq!(*git_reference_target(value),id);
+        git_reference_free(value);
+        let mut cursor=null_mut();
+        let mut name=null();
+        assert_eq!(rustv_git_refdb_iterator(&mut cursor,db,b"refs/rustv-db/*\0".as_ptr()),0);
+        assert_eq!(rustv_git_refdb_iterator_next_name(&mut name,cursor),0);
+        assert_eq!(rustv_git_refdb_iterator_next(&mut value,cursor),0);
+        rustv_git_refdb_iterator_free(cursor);
+        assert!(!git_reference_name(value).is_null());
+        git_reference_free(value);
+        assert_eq!(rustv_git_refdb_rename(&mut value,db,key,moved,0,signature,message),0);
+        rustv_git_signature_free(signature);
+        git_reference_free(value);
+        assert_eq!(rustv_git_refdb_resolve(&mut value,db,alias,2),0);
+        assert!(git_reference_target(value).is_null());
+        assert_eq!(rustv_git_refdb_delete(db,alias,null(),key),0);
+        assert_eq!(rustv_git_refdb_delete(db,moved,&id,null()),0);
+        rustv_git_refdb_free(db);
+        assert_eq!(CStr::from_ptr(git_reference_name(value).cast()).to_bytes(),b"refs/rustv-db/alias");
+        git_reference_free(value);
+        rustv_git_refdb_free(null_mut());
+    }
+}
+
 unsafe fn check_values(&CStr dest) {
     unsafe {
         check_proxy_options();
@@ -1639,6 +1741,7 @@ unsafe fn check_values(&CStr dest) {
 unsafe fn check_worktree(*mut git_repository repo, &CStr dest) {
     unsafe {
         check_reflog(repo);
+        check_refdb(repo);
         check_history(repo);
         check_mailmap(repo,dest);
         check_ident(repo);

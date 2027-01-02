@@ -5,7 +5,7 @@ use std bytes as buf;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -139,6 +139,30 @@ fn test_git_build_options() -> result<unit> {
                      "git_reflog_entry_committer=rustv_git_reflog_entry_committer",
                      "git_reflog_entry_message=rustv_git_reflog_entry_message",
                      "git_reflog_drop=rustv_git_reflog_drop",
+                     "git_refdb_new=rustv_git_refdb_new",
+                     "git_refdb_open=rustv_git_refdb_open",
+                     "git_refdb_set_backend=rustv_git_refdb_set_backend",
+                     "git_refdb_compress=rustv_git_refdb_compress",
+                     "git_refdb__free=rustv_git_refdb__free",
+                     "git_refdb_free=rustv_git_refdb_free",
+                     "git_refdb_exists=rustv_git_refdb_exists",
+                     "git_refdb_lookup=rustv_git_refdb_lookup",
+                     "git_refdb_resolve=rustv_git_refdb_resolve",
+                     "git_refdb_iterator=rustv_git_refdb_iterator",
+                     "git_refdb_iterator_next=rustv_git_refdb_iterator_next",
+                     "git_refdb_iterator_next_name=rustv_git_refdb_iterator_next_name",
+                     "git_refdb_iterator_free=rustv_git_refdb_iterator_free",
+                     "git_refdb_write=rustv_git_refdb_write",
+                     "git_refdb_rename=rustv_git_refdb_rename",
+                     "git_refdb_delete=rustv_git_refdb_delete",
+                     "git_refdb_reflog_read=rustv_git_refdb_reflog_read",
+                     "git_refdb_should_write_reflog=rustv_git_refdb_should_write_reflog",
+                     "git_refdb_should_write_head_reflog=rustv_git_refdb_should_write_head_reflog",
+                     "git_refdb_has_log=rustv_git_refdb_has_log",
+                     "git_refdb_ensure_log=rustv_git_refdb_ensure_log",
+                     "git_refdb_init_backend=rustv_git_refdb_init_backend",
+                     "git_refdb_lock=rustv_git_refdb_lock",
+                     "git_refdb_unlock=rustv_git_refdb_unlock",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -1768,6 +1792,56 @@ fn test_git_build_reflog() -> result<unit> {
                     }
                 }
             }
+        }
+        ok(())
+    })
+}
+
+// Cover direct, symbolic, missing and circular paths at every depth.
+fn test_git_build_refdb() -> result<unit> {
+    test.equal(_git_ref_limit(-9i32),5i32);
+    test.equal(_git_ref_limit(11i32),10i32);
+    test.equal(_git_ref_limit(0i32),0i32);
+    test.equal(_git_ref_resolve(0i32,|first| (-3i32,false)),(-3i32,0i32));
+    test.equal(_git_ref_resolve(-1i32,|first| (if first { 0i32 } else { -3i32 },false)),(0i32,0i32));
+    test.equal(_git_ref_resolve(1i32,|first| (if first { 0i32 } else { -4i32 },false)),(-4i32,0i32));
+    for attached in [true,false] {
+        for same in [true,false] {
+            test.equal(_git_ref_head(true,|| (-8i32,false),|| (-5i32,false),|| same),(0i32,false));
+            test.equal(_git_ref_head(false,|| (-8i32,attached),|| (0i32,same),|| same),(-8i32,false));
+            for code in [0i32,-3i32,-4i32] {
+                let status=if attached && code == -4i32 { code } else { 0i32 };
+                test.equal(_git_ref_head(false,|| (0i32,attached),|| (code,same),|| !same),
+                    (status,attached && ((code==0i32 && same) || (code == -3i32 && !same))));
+            }
+        }
+    }
+    for (name,ordinary) in [(b"HEAD",true),(b"HEADx",false),(b"",false),(b"refs/heads",false),
+        (b"refs/heads/dev",true),(b"refs/remotes/upstream/tip",true),(b"refs/notes/x",true),
+        (b"refs/tags/v1",false),(b"refs/Heads/dev",false),(hex"726566732f68656164732fff",true)] {
+        let raw=buf.concat(name,b"\0");
+        for mode in [-1i32,0i32,1i32,2i32,3i32] {
+            for bare in [true,false] {
+                for prior in [true,false] {
+                    let log=(mode==1i32 || (mode==2i32 && !bare)) && (prior || ordinary);
+                    test.equal(_git_ref_log(mode,|| bare,|| prior,|i| raw[i]),mode==3i32 || log);
+                }
+            }
+        }
+    }
+    trials(|n| {
+        let links=n%13;
+        for (requested,limit) in [(-1i32,5),(0i32,0),(1i32,1),(5i32,5),(10i32,10),(40i32,10)] {
+            let mut seen=list<bool>();
+            let answer=_git_ref_resolve(requested,|first| {
+                let direct=list_len(seen)==links;
+                push(seen,first);
+                (0i32,direct)
+            });
+            let expected=if links<=limit || limit==0 { (0i32,0i32) } else { (-1i32,_git_ref_limit(requested)) };
+            test.equal(answer,expected);
+            test.equal(list_len(seen),1+(if links<limit { links } else { limit }));
+            for i in 0..list_len(seen) { test.equal(seen[i],i==0); }
         }
         ok(())
     })

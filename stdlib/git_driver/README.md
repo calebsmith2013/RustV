@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Reference resolution](../../core/git/git_refdb.rv) limits symbolic
+chains, keeps the last symbolic name of an unborn branch and decides
+when to log an update. The [adapter](refdb.rv) checks backend callbacks
+and holds one database reference for each live log, reference and cursor.
+
 [Reference logs](../../core/git/git_reflog.rv) expose the newest entry
 first. The [adapter](reflog.rv) copies each message and signature, selects
 the repository's reference backend and releases each entry once.

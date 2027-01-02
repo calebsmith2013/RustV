@@ -5,6 +5,7 @@ use rust native;
 use super::{allocation,git__allocator,primitives,signatures,vector,Vector};
 use super::super::engine::git_repository;
 use signatures::Signature;
+use super::refdb::{RefStore,rustv_git_refdb_reflog_read as git_refdb_reflog_read,rustv_git_refdb_free as git_refdb_free};
 use std::ffi::{c_char,c_int,CStr};
 use std::mem::{offset_of,size_of};
 use std::ptr::{null,null_mut};
@@ -16,21 +17,7 @@ pub struct LogEntry {
 }
 #[repr(C)]
 pub struct Log {
-    *mut RefStore db, *mut u8 ref_name, c_int oid_type, Vector entries,
-}
-#[repr(C)]
-struct RefStore {
-    [usize;2] rc, *mut git_repository repo, *mut LogBackend backend,
-}
-
-// The public backend ABI has generic reference operations before the
-// log callbacks. Leave the later transaction fields opaque.
-#[repr(C)]
-struct LogBackend {
-    [usize;12] prefix,
-    unsafe extern "C" fn(*mut LogBackend,*mut Log) -> c_int reflog_write,
-    unsafe extern "C" fn(*mut LogBackend,*const u8,*const u8) -> c_int reflog_rename,
-    unsafe extern "C" fn(*mut LogBackend,*const u8) -> c_int reflog_delete,
+    pub *mut RefStore db, *mut u8 ref_name, c_int oid_type, Vector entries,
 }
 
 const _: () = {
@@ -42,19 +29,11 @@ const _: () = {
     assert!(offset_of!(LogEntry, oid_cur) == 20);
     assert!(offset_of!(LogEntry, committer) == 40);
     assert!(offset_of!(LogEntry, msg) == 48);
-    assert!(offset_of!(RefStore, backend) == 24);
-    assert!(offset_of!(LogBackend, reflog_write) == 96);
-    assert!(offset_of!(LogBackend, reflog_rename) == 104);
-    assert!(offset_of!(LogBackend, reflog_delete) == 112);
 };
 
 unsafe extern "C" {
     // Borrow the configured database while the repository is alive.
     fn git_repository_refdb__weakptr(*mut *mut RefStore out,*mut git_repository repo) -> c_int;
-    // Attach one strong database reference to a successful read.
-    fn git_refdb_reflog_read(*mut *mut Log out,*mut RefStore db,*const u8 name) -> c_int;
-    // Balance the strong reference acquired by the reader.
-    fn git_refdb_free(*mut RefStore db);
     // Set the reference diagnostic on this caller's thread.
     fn git_error_set_str(c_int class,*const c_char message) -> c_int;
 }
@@ -102,7 +81,7 @@ pub unsafe extern "C" fn rustv_git_reflog_write(*mut Log log) -> c_int {
     unsafe {
         if log.is_null() || (*log).db.is_null() { return -1; }
         let backend=(*(*log).db).backend;
-        ((*backend).reflog_write)(backend,log)
+        ((*backend).reflog_write.unwrap())(backend,log)
     }
 }
 
@@ -149,7 +128,7 @@ pub unsafe extern "C" fn rustv_git_reflog_rename(*mut git_repository repo,*const
         let mut db=null_mut();
         if git_repository_refdb__weakptr(&mut db,repo)<0 { return -1; }
         let backend=(*db).backend;
-        ((*backend).reflog_rename)(backend,old,new)
+        ((*backend).reflog_rename.unwrap())(backend,old,new)
     }
 }
 
@@ -161,7 +140,7 @@ pub unsafe extern "C" fn rustv_git_reflog_delete(*mut git_repository repo,*const
         let mut db=null_mut();
         if git_repository_refdb__weakptr(&mut db,repo)<0 { return -1; }
         let backend=(*db).backend;
-        ((*backend).reflog_delete)(backend,name)
+        ((*backend).reflog_delete.unwrap())(backend,name)
     }
 }
 

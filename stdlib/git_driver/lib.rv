@@ -565,6 +565,10 @@ mod paths {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_reflog.rs"));
     }
 
+    mod refdb {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_refdb.rs"));
+    }
+
     mod lifetime {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_lifetime.rs"));
     }

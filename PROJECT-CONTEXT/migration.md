@@ -196,6 +196,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_refdb.rv` follows symbolic references and chooses which
+updates to record. Zero hops returns the original reference. Negative
+limits use five hops and explicit limits stop at ten. A missing first
+name is an error, while a missing target keeps the last symbolic name.
+`stdlib/git_driver/refdb.rv` dispatches to the selected backend. Its
+reference count can reach zero while a repository still owns the store.
+Check `tests/sdk/git_layout.py` against the pinned headers and run
+`stdlib.git_build` and `stdlib.git_exports` for policy and storage.
+
 `core/git/git_reflog.rv` indexes reference logs from the newest update.
 Rewrites repair the newer neighbor after vector removal. The adapter
 in `stdlib/git_driver/reflog.rv` owns messages and signatures, retains

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// Negative limits request the five-hop default. Zero asks for the
+// reference itself. Even a caller-supplied limit cannot exceed ten.
+fn _git_ref_limit(i32 limit) -> i32 {
+    if limit<0i32 { return 5i32; }
+    if limit>10i32 { return 10i32; }
+    limit
+}
+
+// Each successful lookup replaces the held reference. A missing first
+// name is an error, but an unborn branch leaves its symbolic parent
+// usable. Only a depth error returns a nonzero diagnostic limit.
+fn _git_ref_resolve(i32 requested, mut fn(bool) -> (i32,bool) lookup) -> (i32,i32) {
+    let limit=_git_ref_limit(requested);
+    let mut depth=0i32;
+    while depth<=limit {
+        let (status,direct)=lookup(depth==0i32);
+        if status<0i32 {
+            if status == -3i32 && depth!=0i32 { return (0i32,0i32); }
+            return (status,0i32);
+        }
+        if direct || limit==0i32 { return (0i32,0i32); }
+        depth+=1i32;
+    }
+    (-1i32,limit)
+}
+
+// Compare the proposed direct update with the branch attached to HEAD.
+// A detached HEAD and a symbolic update never produce a second entry.
+// A missing branch uses its parent's target when no name was resolved.
+fn _git_ref_head(bool symbolic, mut fn() -> (i32,bool) read_head,
+                 mut fn() -> (i32,bool) resolve, fn() -> bool matches) -> (i32,bool) {
+    if symbolic { return (0i32,false); }
+    let (status,attached)=read_head();
+    if status<0i32 || !attached { return (status,false); }
+    let (found,same)=resolve();
+    if found == -3i32 { return (0i32,matches()); }
+    if found<0i32 { return (found,false); }
+    (0i32,same)
+}
+
+// The default follows the repository kind. With ordinary logging
+// enabled, preserve any existing log and automatically start logs for
+// HEAD, local branches, remote tracking branches and notes.
+fn _git_ref_log(i32 mode, fn() -> bool bare, fn() -> bool existing, fn(int) -> int read) -> bool {
+    if mode==3i32 { return true; }
+    if mode==2i32 {
+        if bare() { return false; }
+    } else if mode!=1i32 { return false; }
+    if existing() { return true; }
+    for prefix in [b"HEAD\0",b"refs/heads/",b"refs/remotes/",b"refs/notes/"] {
+        let mut i=0;
+        while i<buf.len(prefix) && read(i)==prefix[i] { i+=1; }
+        if i==buf.len(prefix) { return true; }
+    }
+    false
+}

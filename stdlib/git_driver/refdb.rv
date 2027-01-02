@@ -1,0 +1,494 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The repository can retain a database without an outstanding handle.
+// Each reference, log and cursor returned to a caller holds one count.
+use super::super::engine::git_repository;
+use super::{allocation,git__allocator,options,primitives,reflog::Log,signatures::Signature};
+use std::ffi::{c_char,c_int,c_uint,c_void,CStr};
+use std::mem::{offset_of,size_of};
+use std::ptr::{null_mut,write_bytes};
+use std::sync::atomic::{AtomicI32,AtomicPtr,Ordering};
+
+type Oid = [u8;20];
+#[repr(C)]
+struct RefCount { AtomicI32 refcount, AtomicPtr<c_void> owner }
+
+#[repr(C)]
+pub struct RefStore { RefCount rc, *mut git_repository repo, pub *mut LogBackend backend }
+
+// Only the first field belongs to the reference database. Read the
+// variable-size payload through the public reference accessors.
+#[repr(C)]
+pub struct Reference { *mut RefStore db }
+
+#[repr(C)]
+pub struct RefCursor {
+    *mut RefStore db,
+    unsafe extern "C" fn(*mut *mut Reference,*mut RefCursor) -> c_int next,
+    unsafe extern "C" fn(*mut *const u8,*mut RefCursor) -> c_int next_name,
+    unsafe extern "C" fn(*mut RefCursor) free,
+}
+
+type Exists = unsafe extern "C" fn(*mut c_int,*mut LogBackend,*const u8) -> c_int;
+type Lookup = unsafe extern "C" fn(*mut *mut Reference,*mut LogBackend,*const u8) -> c_int;
+type Iterator = unsafe extern "C" fn(*mut *mut RefCursor,*mut LogBackend,*const u8) -> c_int;
+type Write = unsafe extern "C" fn(*mut LogBackend,*const Reference,c_int,*const Signature,*const u8,*const Oid,*const u8) -> c_int;
+type Rename = unsafe extern "C" fn(*mut *mut Reference,*mut LogBackend,*const u8,*const u8,c_int,*const Signature,*const u8) -> c_int;
+type Del = unsafe extern "C" fn(*mut LogBackend,*const u8,*const Oid,*const u8) -> c_int;
+type Compress = unsafe extern "C" fn(*mut LogBackend) -> c_int;
+type HasLog = unsafe extern "C" fn(*mut LogBackend,*const u8) -> c_int;
+type EnsureLog = unsafe extern "C" fn(*mut LogBackend,*const u8) -> c_int;
+type Free = unsafe extern "C" fn(*mut LogBackend);
+type ReflogRead = unsafe extern "C" fn(*mut *mut Log,*mut LogBackend,*const u8) -> c_int;
+type ReflogWrite = unsafe extern "C" fn(*mut LogBackend,*mut Log) -> c_int;
+type ReflogRename = unsafe extern "C" fn(*mut LogBackend,*const u8,*const u8) -> c_int;
+type ReflogDelete = unsafe extern "C" fn(*mut LogBackend,*const u8) -> c_int;
+type Lock = unsafe extern "C" fn(*mut *mut c_void,*mut LogBackend,*const u8) -> c_int;
+type Unlock = unsafe extern "C" fn(*mut LogBackend,*mut c_void,c_int,c_int,*const Reference,*const Signature,*const u8) -> c_int;
+
+// The template is initially empty. Validate all required callbacks
+// before replacing the current backend. Compression and locks are optional.
+#[repr(C)]
+#[derive(Default)]
+pub struct LogBackend {
+    c_uint version,
+    Option<Exists> exists,
+    Option<Lookup> lookup,
+    Option<Iterator> iterator,
+    Option<Write> write,
+    Option<Rename> rename,
+    Option<Del> del,
+    Option<Compress> compress,
+    Option<HasLog> has_log,
+    Option<EnsureLog> ensure_log,
+    Option<Free> free,
+    Option<ReflogRead> reflog_read,
+    pub Option<ReflogWrite> reflog_write,
+    pub Option<ReflogRename> reflog_rename,
+    pub Option<ReflogDelete> reflog_delete,
+    Option<Lock> lock,
+    Option<Unlock> unlock,
+}
+
+const _: () = {
+    assert!(size_of::<RefCount>() == 16);
+    assert!(offset_of!(RefCount, refcount) == 0);
+    assert!(offset_of!(RefCount, owner) == 8);
+    assert!(size_of::<RefStore>() == 32);
+    assert!(offset_of!(RefStore, rc) == 0);
+    assert!(offset_of!(RefStore, repo) == 16);
+    assert!(offset_of!(RefStore, backend) == 24);
+    assert!(offset_of!(Reference, db) == 0);
+    assert!(size_of::<RefCursor>() == 32);
+    assert!(offset_of!(RefCursor, db) == 0);
+    assert!(offset_of!(RefCursor, next) == 8);
+    assert!(offset_of!(RefCursor, next_name) == 16);
+    assert!(offset_of!(RefCursor, free) == 24);
+    assert!(size_of::<LogBackend>() == 136);
+    assert!(offset_of!(LogBackend, version) == 0);
+    assert!(offset_of!(LogBackend, exists) == 8);
+    assert!(offset_of!(LogBackend, lookup) == 16);
+    assert!(offset_of!(LogBackend, iterator) == 24);
+    assert!(offset_of!(LogBackend, write) == 32);
+    assert!(offset_of!(LogBackend, rename) == 40);
+    assert!(offset_of!(LogBackend, del) == 48);
+    assert!(offset_of!(LogBackend, compress) == 56);
+    assert!(offset_of!(LogBackend, has_log) == 64);
+    assert!(offset_of!(LogBackend, ensure_log) == 72);
+    assert!(offset_of!(LogBackend, free) == 80);
+    assert!(offset_of!(LogBackend, reflog_read) == 88);
+    assert!(offset_of!(LogBackend, reflog_write) == 96);
+    assert!(offset_of!(LogBackend, reflog_rename) == 104);
+    assert!(offset_of!(LogBackend, reflog_delete) == 112);
+    assert!(offset_of!(LogBackend, lock) == 120);
+    assert!(offset_of!(LogBackend, unlock) == 128);
+};
+
+unsafe extern "C" {
+    // Create and populate the repository's default storage driver.
+    fn git_refdb_backend_fs(*mut *mut LogBackend out,*mut git_repository repo) -> c_int;
+    // Let references balance their own database counts.
+    fn git_reference_free(*mut Reference value);
+    // Distinguish symbolic references from object IDs.
+    fn git_reference_type(*const Reference value) -> c_int;
+    // Borrow the exact spelling of a reference.
+    fn git_reference_name(*const Reference value) -> *const u8;
+    // Borrow the next name until the current reference is freed.
+    fn git_reference_symbolic_target(*const Reference value) -> *const u8;
+    // Select the default logging policy when the setting is absent.
+    fn git_repository_is_bare(*const c_void repo) -> c_int;
+    // Keep the last failure local to the calling thread.
+    fn git_error_set_str(c_int class,*const c_char message) -> c_int;
+}
+
+// The reference error class is distinct from a malformed ABI version.
+fn failure(&[u8] message) -> c_int {
+    unsafe { git_error_set_str(4,message.as_ptr().cast()); }
+    -1
+}
+
+// Both the initializer and an externally supplied table use version 1.
+fn valid_version(c_uint version) -> bool {
+    if version==1 { return true; }
+    let error=format!("invalid version {} on git_refdb_backend\0",version as i32);
+    unsafe { git_error_set_str(3,error.as_ptr().cast()); }
+    false
+}
+
+// Write the empty backend only after accepting the caller's version.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_init_backend(*mut LogBackend out,c_uint version) -> c_int {
+    if out.is_null() || !valid_version(version) { return -1; }
+    unsafe {
+        write_bytes(out,0,1);
+        (*out).version=version;
+    }
+    0
+}
+
+// References and cursors can outlive the caller that opened the store.
+unsafe fn retain(*mut RefStore db) {
+    unsafe { (*db).rc.refcount.fetch_add(1,Ordering::Relaxed); }
+}
+
+// Detach before invoking the destructor. This also handles partial opens.
+unsafe fn discard_backend(*mut RefStore db) {
+    unsafe {
+        let prior=(*db).backend;
+        (*db).backend=null_mut();
+        if !prior.is_null() { ((*prior).free.unwrap())(prior); }
+    }
+}
+
+// Release the unowned final instance through the active Git allocator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb__free(*mut RefStore db) {
+    if db.is_null() { return; }
+    unsafe {
+        discard_backend(db);
+        write_bytes(db,0,1);
+        (git__allocator.free)(db.cast());
+    }
+}
+
+// A repository can keep its store alive at reference count zero.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_free(*mut RefStore db) {
+    if db.is_null() { return; }
+    unsafe {
+        if (*db).rc.refcount.fetch_sub(1,Ordering::AcqRel)<=1
+            && (*db).rc.owner.load(Ordering::Acquire).is_null() {
+            rustv_git_refdb__free(db);
+        }
+    }
+}
+
+// New stores have one external reference and no repository ownership.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_new(*mut *mut RefStore out,*mut git_repository repo) -> c_int {
+    if out.is_null() || repo.is_null() { return -1; }
+    unsafe {
+        let db=allocation::rustv_git__calloc(1,size_of::<RefStore>()).cast::<RefStore>();
+        if db.is_null() { return -1; }
+        db.write(RefStore { rc: RefCount { refcount: AtomicI32::new(1), owner: AtomicPtr::new(null_mut()) },
+                            repo,backend:null_mut() });
+        *out=db;
+    }
+    0
+}
+
+// Publish the store only after the filesystem backend opens successfully.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_open(*mut *mut RefStore out,*mut git_repository repo) -> c_int {
+    if out.is_null() || repo.is_null() { return -1; }
+    unsafe {
+        *out=null_mut();
+        let mut db=null_mut();
+        if rustv_git_refdb_new(&mut db,repo)<0 { return -1; }
+        let mut backend=null_mut();
+        if git_refdb_backend_fs(&mut backend,repo)<0 {
+            rustv_git_refdb_free(db);
+            return -1;
+        }
+        (*db).backend=backend;
+        *out=db;
+    }
+    0
+}
+
+// Reject partial callbacks before taking ownership or dropping the old store.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_set_backend(*mut RefStore db,*mut LogBackend backend) -> c_int {
+    if db.is_null() || backend.is_null() { return -1; }
+    unsafe {
+        let b=&*backend;
+        if !valid_version(b.version) { return -1; }
+        if b.exists.is_none() || b.lookup.is_none() || b.iterator.is_none()
+            || b.write.is_none() || b.rename.is_none() || b.del.is_none()
+            || b.has_log.is_none() || b.ensure_log.is_none() || b.free.is_none()
+            || b.reflog_read.is_none() || b.reflog_write.is_none()
+            || b.reflog_rename.is_none() || b.reflog_delete.is_none()
+            || b.lock.is_some() && b.unlock.is_none() {
+            failure(b"incomplete refdb backend implementation\0");
+            return -21;
+        }
+        if (*db).backend!=backend {
+            discard_backend(db);
+            (*db).backend=backend;
+        }
+    }
+    0
+}
+
+// Unconfigured stores have no callbacks to invoke.
+unsafe fn storage(*mut RefStore db) -> Option<*mut LogBackend> {
+    if db.is_null() { return None; }
+    let b=unsafe { (*db).backend };
+    (!b.is_null()).then_some(b)
+}
+
+// Some backends never need to consolidate loose references.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_compress(*mut RefStore db) -> c_int {
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        if let Some(pack)=(*b).compress { pack(b) } else { 0 }
+    }
+}
+
+// The callback distinguishes a missing name from a lookup failure.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_exists(*mut c_int out,*mut RefStore db,*const u8 name) -> c_int {
+    if out.is_null() || name.is_null() { return -1; }
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        ((*b).exists.unwrap())(out,b,name)
+    }
+}
+
+// Attach the database to every reference returned from a backend.
+unsafe fn attach(*mut Reference value,*mut RefStore db) {
+    unsafe {
+        retain(db);
+        (*value).db=db;
+    }
+}
+
+// A failed lookup leaves the caller's output untouched.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_lookup(*mut *mut Reference out,*mut RefStore db,*const u8 name) -> c_int {
+    if out.is_null() || name.is_null() { return -1; }
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        let mut value=null_mut();
+        let code=((*b).lookup.unwrap())(&mut value,b,name);
+        if code<0 { return code; }
+        attach(value,db);
+        *out=value;
+    }
+    0
+}
+
+// Each next name is borrowed from the preceding object until lookup ends.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_resolve(*mut *mut Reference out,*mut RefStore db,
+    *const u8 name,c_int limit) -> c_int {
+    if out.is_null() { return -1; }
+    unsafe {
+        *out=null_mut();
+        let mut current=null_mut();
+        let (code,depth)=primitives::rv__git_ref_resolve(limit,|first| {
+            let key=if first { name } else { git_reference_symbolic_target(current) };
+            let mut next=null_mut();
+            let status=rustv_git_refdb_lookup(&mut next,db,key);
+            if status<0 { return (status,false); }
+            git_reference_free(current);
+            current=next;
+            (0,git_reference_type(next)==1)
+        });
+        if code<0 { git_reference_free(current); } else { *out=current; }
+        if depth!=0 {
+            return failure(format!("cannot resolve reference (>{} levels deep)\0",depth).as_bytes());
+        }
+        code
+    }
+}
+
+// A cursor can keep the database alive independently of its creator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_iterator(*mut *mut RefCursor out,*mut RefStore db,*const u8 glob) -> c_int {
+    if out.is_null() { return -1; }
+    unsafe {
+        let Some(b)=storage(db) else { return failure(b"this backend doesn't support iterators\0"); };
+        let code=((*b).iterator.unwrap())(out,b,glob);
+        if code<0 { return code; }
+        retain(db);
+        (**out).db=db;
+    }
+    0
+}
+
+// References can survive their iterator. End-of-iteration acquires no count.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_iterator_next(*mut *mut Reference out,*mut RefCursor iter) -> c_int {
+    unsafe {
+        let code=((*iter).next)(out,iter);
+        if code<0 { return code; }
+        attach(*out,(*iter).db);
+    }
+    0
+}
+
+// A name is borrowed only until the next operation on the cursor.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_iterator_next_name(*mut *const u8 out,*mut RefCursor iter) -> c_int {
+    unsafe { ((*iter).next_name)(out,iter) }
+}
+
+// The cursor belongs to the backend that created it.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_iterator_free(*mut RefCursor iter) {
+    if iter.is_null() { return; }
+    unsafe {
+        rustv_git_refdb_free((*iter).db);
+        ((*iter).free)(iter);
+    }
+}
+
+// The caller releases the new reference even when storage rejects a write.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_write(*mut RefStore db,*mut Reference value,c_int force,
+    *const Signature who,*const u8 message,*const Oid old_id,*const u8 old_target) -> c_int {
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        attach(value,db);
+        ((*b).write.unwrap())(b,value,force,who,message,old_id,old_target)
+    }
+}
+
+// A caller can rename without asking for an owned result.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_rename(*mut *mut Reference out,*mut RefStore db,*const u8 old,
+    *const u8 name,c_int force,*const Signature who,*const u8 message) -> c_int {
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        let code=((*b).rename.unwrap())(out,b,old,name,force,who,message);
+        if code<0 { return code; }
+        if !out.is_null() { attach(*out,db); }
+    }
+    0
+}
+
+// The backend verifies an expected object ID or symbolic target if supplied.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_delete(*mut RefStore db,*const u8 name,
+    *const Oid old_id,*const u8 old_target) -> c_int {
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        ((*b).del.unwrap())(b,name,old_id,old_target)
+    }
+}
+
+// The loaded log retains a store until its entries have been released.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_reflog_read(*mut *mut Log out,*mut RefStore db,*const u8 name) -> c_int {
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        let code=((*b).reflog_read.unwrap())(out,b,name);
+        if code<0 { return code; }
+        retain(db);
+        (**out).db=db;
+    }
+    0
+}
+
+// Query storage only when the logging policy needs an existing log.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_has_log(*mut RefStore db,*const u8 name) -> c_int {
+    if name.is_null() { return -1; }
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        ((*b).has_log.unwrap())(b,name)
+    }
+}
+
+// Ensure a log exists even for a namespace without automatic logging.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_ensure_log(*mut RefStore db,*const u8 name) -> c_int {
+    if name.is_null() { return -1; }
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        ((*b).ensure_log.unwrap())(b,name)
+    }
+}
+
+// Read core.logallrefupdates from its repository cache slot.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_should_write_reflog(*mut c_int out,*mut RefStore db,
+    *const Reference value) -> c_int {
+    unsafe {
+        let repo=(*db).repo;
+        let mut mode=0;
+        let code=options::rustv_git_repository__configmap_lookup(&mut mode,repo,10);
+        if code<0 { return code; }
+        let name=git_reference_name(value);
+        *out=primitives::rv__git_ref_log(mode,|| git_repository_is_bare(repo.cast())!=0,
+            || rustv_git_refdb_has_log(db,name)!=0,|i| *name.add(i as usize) as u64) as c_int;
+    }
+    0
+}
+
+// Compare names as bytes, including repository-specific non-UTF8 names.
+unsafe fn same(*const u8 left,*const u8 right) -> bool {
+    unsafe { CStr::from_ptr(left.cast())==CStr::from_ptr(right.cast()) }
+}
+
+// Distinguish an unborn branch from a failed HEAD lookup. Both handles
+// stay live through the last comparison, including on an error path.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_should_write_head_reflog(*mut c_int out,*mut RefStore db,
+    *const Reference value) -> c_int {
+    unsafe {
+        let mut head=null_mut();
+        let mut target=null_mut();
+        let slot=&mut head as *mut *mut Reference;
+        let name=git_reference_name(value);
+        let (status,write)=primitives::rv__git_ref_head(git_reference_type(value)==2,|| {
+            let code=rustv_git_refdb_lookup(slot,db,b"HEAD\0".as_ptr());
+            (code,code==0 && git_reference_type(*slot)!=1)
+        },|| {
+            let code=rustv_git_refdb_resolve(&mut target,db,git_reference_symbolic_target(*slot),-1);
+            if code<0 { return (code,false); }
+            let key=if git_reference_type(target)==2 {
+                git_reference_symbolic_target(target)
+            } else { git_reference_name(target) };
+            (0,same(name,key))
+        },|| same(name,git_reference_symbolic_target(*slot)));
+        git_reference_free(target);
+        git_reference_free(head);
+        *out=write as c_int;
+        status
+    }
+}
+
+// The optional transaction pair must be installed together.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_lock(*mut *mut c_void payload,*mut RefStore db,*const u8 name) -> c_int {
+    if payload.is_null() || name.is_null() { return -1; }
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        let Some(lock)=(*b).lock else { return failure(b"backend does not support locking\0"); };
+        lock(payload,b,name)
+    }
+}
+
+// Return the lock payload to the owning backend for commit or rollback.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_refdb_unlock(*mut RefStore db,*mut c_void payload,c_int success,c_int log,
+    *const Reference value,*const Signature who,*const u8 message) -> c_int {
+    unsafe {
+        let Some(b)=storage(db) else { return -1; };
+        let Some(unlock)=(*b).unlock else { return failure(b"backend does not support locking\0"); };
+        unlock(b,payload,success,log,value,who,message)
+    }
+}
