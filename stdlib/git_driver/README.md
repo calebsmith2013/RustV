@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Index lookup](../../core/git/git_index_map.rv) folds raw path bytes
+for the hash and compares the stage before consulting the case mode.
+The [entry table](index_map.rv) borrows the index's entries. Its arrays
+go back to the configured allocator when the index is released.
+
 [Runtime ownership](../../core/git/git_runtime.rv) starts the engine
 on the first acquisition and drains callbacks in reverse order on the
 last shutdown. The [callback table](lifetime.rv) has a separate lock

@@ -10,14 +10,14 @@ archive, including libgit2's bundled components. The build scripts and
 Rust language bindings of the earlier Cargo packages are excluded.
 The build uses RustV for zlib streams, pack CRCs, HTTP response framing,
 pack deltas, rename scoring, path text, wildcards, index varints, queues,
-startup, shutdown, allocation callbacks and pools, vector operations, stable sorting, line parsing, dates, signatures, configuration, refspecs, mailmaps, message cleanup and trailers,
+index entry maps, startup, shutdown, allocation callbacks and pools, vector operations, stable sorting, line parsing, dates, signatures, configuration, refspecs, mailmaps, message cleanup and trailers,
 identity expansion, line endings, object names, abbreviations, object
 arrays, public buffers, string lists, path quoting, byte encodings and
 regular expressions. It skips the bundled compression,
 utf8.c, varint.c, tsort.c, pqueue.c, zstream.c, delta.c, hashsig.c, vector.c,
 parse.c, message.c, ident.c, crlf.c, oid.c, oidarray.c, buf.c, strlist.c,
 strarray.c, str.c, trailer.c, date.c, signature.c, config_parse.c, refspec.c, mailmap.c, pool.c, alloc.c, allocators/failalloc.c,
-allocators/stdalloc.c, runtime.c, wildmatch.c, llhttp and PCRE2 sources.
+allocators/stdalloc.c, runtime.c, index_map.c, wildmatch.c, llhttp and PCRE2 sources.
 
 Each archive below comes from a previously locked local source archive.
 The SHA-256 on the first line of each pair identifies that input and the
@@ -38,3 +38,30 @@ with uid, gid and mtime zero, empty owner names, regular file mode 0644
 or 0755 for an executable, no directory records and Python tarfile's
 default blocking. Compress with XZ preset 6. Verify every resulting
 archive and the patched source tree with tools/prepare_libgit2.py.
+
+Index map probing and rehashing follow the khash variant in libgit2's
+src/util/hashmap.h. Its original notice follows.
+
+The MIT License
+
+Copyright (c) 2008, 2009, 2011 by Attractive Chaos <attractor@live.co.uk>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

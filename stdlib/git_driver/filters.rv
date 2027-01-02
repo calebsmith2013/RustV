@@ -97,20 +97,8 @@ pub unsafe extern "C" fn rustv_git_ident_filter_new() -> *mut Filter {
     raw
 }
 
-// Only the mode and object ID of a stage-zero (or stage-one) entry
-// are read. The complete layout keeps offsets checked against git2.h.
-#[repr(C)]
-struct IndexEntry {
-    [u32;6] stat,
-    u32 mode,
-    u32 uid,
-    u32 gid,
-    u32 file_size,
-    [u8;20] id,
-    u16 flags,
-    u16 flags_extended,
-    *const c_char path,
-}
+// Checkout reads the same C index entries that the table stores.
+use super::super::paths::index_map::IndexEntry;
 
 pub const GIT_FILTER_ALLOW_UNSAFE: u32 = 1;
 pub const GIT_ERROR_FILTER: c_int = 24;
@@ -122,6 +110,7 @@ const _: () = {
     assert!(align_of::<IndexEntry>() == 8);
     assert!(offset_of!(IndexEntry, mode) == 24);
     assert!(offset_of!(IndexEntry, id) == 40);
+    assert!(offset_of!(IndexEntry, flags) == 60);
     assert!(offset_of!(IndexEntry, path) == 64);
 };
 

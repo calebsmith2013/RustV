@@ -222,7 +222,7 @@ TARGET_SOURCES = {
     "stdlib.library_archive": ("library_archive",),
     # The engine recipe runs before the SDK exists. Its direct trials
     # exercise the same source as the native build adapter.
-    "stdlib.git_build": ("git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_runtime"),
+    "stdlib.git_build": ("git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_runtime", "git_index_map"),
     "stdlib.aws_lc_build": ("aws_lc_build", "aws_lc_errors"),
     "stdlib.input_cursor": ("input_cursor",),
     "stdlib.record_derive": ("record_derive",),

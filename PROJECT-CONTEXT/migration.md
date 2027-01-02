@@ -190,6 +190,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_index_map.rv` searches by path bytes and merge stage.
+Retain the most recent tombstone while probing past it for a live key.
+The index owns the entries. `stdlib/git_driver/index_map.rv` holds only
+the two-bit states and borrowed key and value pointers in Git-allocated
+arrays. Rehash one displaced pair at a time. Reject rounded capacities
+above 2^31 instead of wrapping a 32-bit bucket count. A failed shrink
+keeps the larger allocation. Exercise this in `stdlib.git_build` and
+the linked `stdlib.git_exports` fixture.
+
 `core/git/git_runtime.rv` keeps the first reference even on partial
 startup failure. Balance it with shutdown to run registered cleanup.
 The callback table in `stdlib/git_driver/lifetime.rv` must be accessible

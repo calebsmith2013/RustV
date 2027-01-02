@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,13 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_index_entrymap_get=rustv_git_index_entrymap_get",
+                     "git_index_entrymap_put=rustv_git_index_entrymap_put",
+                     "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
+                     "git_index_entrymap_resize=rustv_git_index_entrymap_resize",
+                     "git_index_entrymap_swap=rustv_git_index_entrymap_swap",
+                     "git_index_entrymap_clear=rustv_git_index_entrymap_clear",
+                     "git_index_entrymap_dispose=rustv_git_index_entrymap_dispose",
                      "git_runtime_init=rustv_git_runtime_init",
                      "git_runtime_shutdown=rustv_git_runtime_shutdown",
                      "git_runtime_init_count=rustv_git_runtime_init_count",
@@ -1320,6 +1327,50 @@ fn test_git_build_lifetime() -> result<unit> {
         test.equal(_git_runtime_end(0i32,1,|i| { started+=1; }),-1i32);
         test.equal(_git_runtime_begin(2147483647i32,1,|i| -1i32),(2147483647i32,-1i32));
         test.equal(started,0);
+        ok(())
+    })
+}
+
+fn test_git_build_index_map() -> result<unit> {
+    trials(|n| {
+        let stage=n%4;
+        let flags=stage<<12;
+        let lower=97+draw(n,0)%26;
+        let key=[lower-32,255,0];
+        let read=|i: int| key[i];
+        test.equal(_git_index_hash(flags,false,read),lower*31+255+stage);
+        test.equal(_git_index_hash(flags,true,read),lower*31-1+stage);
+        test.equal(_git_index_hash(flags,true,|i| 0),stage);
+        let pair=|i: int| (key[i],if i==0 { lower } else { key[i] });
+        test.equal(_git_index_same(flags,flags+31,true,pair),true);
+        test.equal(_git_index_same(flags,flags,false,pair),false);
+        test.equal(_git_index_same(flags,((stage+1)%4)<<12,true,pair),false);
+        test.equal(_git_table_size(0,0),some((4,3,1)));
+        test.equal(_git_table_size(5,6),some((0,0,0)));
+        test.equal(_git_table_size(17,6),some((32,25,2)));
+        test.equal(_git_table_size(2147483648,0),some((2147483648,1653562409,134217728)));
+        test.equal(_git_table_size(2147483649,0),none::<(int,int,int)>());
+        test.equal(_git_table_growth(0,0,0,0),1);
+        test.equal(_git_table_growth(8,2,5,6),0);
+        test.equal(_git_table_growth(8,2,6,6),8);
+        test.equal(_git_table_growth(8,4,6,6),9);
+        let start=draw(n,1)%8;
+        let next=(start+1)%8;
+        let third=(start+3)%8;
+        let state=|i: int| if i==start { 1 } else if i==next { 0 } else { 2 };
+        test.equal(_git_table_probe(8,start,state,|i| i==next),(next,0));
+        test.equal(_git_table_probe(8,start,state,|i| false),(start,1));
+        test.equal(_git_table_probe(8,third,state,|i| false),(third,2));
+        test.equal(_git_table_probe(0,0,|i| 0,|i| true),(0,1));
+        test.equal(_git_table_probe(8,start,|i| 0,|i| false),(8,1));
+        let mut visits=list<(int,bool)>();
+        _git_table_rehash(2,8,|i| i!=start,|i,writing| {
+            push(visits,(i,writing));
+            if !writing && i==0 { return some(start); }
+            if writing && i==next { return some(third); }
+            none::<int>()
+        });
+        test.equal(visits,[(0,false),(next,true),(third,true),(1,false)]);
         ok(())
     })
 }

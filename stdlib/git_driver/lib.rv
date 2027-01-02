@@ -537,6 +537,10 @@ mod paths {
         fn git_error_set_oom();
     }
 
+    pub(super) mod index_map {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_index_map.rs"));
+    }
+
     mod lifetime {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_lifetime.rs"));
     }

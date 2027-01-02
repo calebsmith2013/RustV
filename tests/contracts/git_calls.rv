@@ -1146,8 +1146,54 @@ unsafe fn check_lifetime() {
     }
 }
 
+// Keep a conflicting stage separate and verify borrowed addresses across
+// deletion, a case-insensitive replacement, resizing and a swap.
+unsafe fn check_index_map() {
+    #[repr(C)]
+    struct IndexKey { [u32;10] stat, [u8;20] id, u16 flags, u16 extended, *const u8 path }
+    #[repr(C)]
+    struct IndexMap { u32 folded, u32 count, u32 size, u32 occupied, u32 limit,
+                      *mut u32 states, *mut *mut IndexKey keys, *mut *mut IndexKey values }
+    extern "C" {
+        fn rustv_git_index_entrymap_resize(*mut IndexMap table, usize count) -> c_int;
+        fn rustv_git_index_entrymap_get(*mut *mut IndexKey out, *mut IndexMap table, *mut IndexKey key) -> c_int;
+        fn rustv_git_index_entrymap_put(*mut IndexMap table, *mut IndexKey key) -> c_int;
+        fn rustv_git_index_entrymap_remove(*mut IndexMap table, *mut IndexKey key) -> c_int;
+        fn rustv_git_index_entrymap_clear(*mut IndexMap table);
+        fn rustv_git_index_entrymap_swap(*mut IndexMap a, *mut IndexMap b);
+        fn rustv_git_index_entrymap_dispose(*mut IndexMap table);
+    }
+    unsafe {
+        let mut a: IndexMap=std::mem::zeroed();
+        let mut b: IndexMap=std::mem::zeroed();
+        a.folded=1;
+        let key=|path: *const u8,flags: u16| IndexKey { stat: [0;10], id: [0;20], flags, extended: 0, path };
+        let mut one=key(b"Folder/\xff\0".as_ptr(),0);
+        let mut two=key(b"folder/\xff\0".as_ptr(),0);
+        let mut other=key(two.path,4096);
+        let mut out=null_mut();
+        assert_eq!(rustv_git_index_entrymap_get(&mut out,&mut a,&mut one),-3);
+        assert_eq!(rustv_git_index_entrymap_put(&mut a,&mut one),0);
+        assert_eq!(rustv_git_index_entrymap_put(&mut a,&mut other),0);
+        assert_eq!(rustv_git_index_entrymap_put(&mut a,&mut two),0);
+        assert_eq!(a.size,2);
+        assert_eq!(rustv_git_index_entrymap_resize(&mut a,53),0);
+        assert_eq!(rustv_git_index_entrymap_remove(&mut a,&mut other),0);
+        assert_eq!(rustv_git_index_entrymap_remove(&mut a,&mut other),-3);
+        rustv_git_index_entrymap_swap(&mut a,&mut b);
+        assert_eq!(rustv_git_index_entrymap_get(&mut out,&mut b,&mut one),0);
+        assert!(std::ptr::eq(out,&two));
+        assert_eq!(rustv_git_index_entrymap_resize(&mut b,4),0);
+        rustv_git_index_entrymap_clear(&mut b);
+        assert_eq!(b.size,0);
+        rustv_git_index_entrymap_dispose(&mut a);
+        rustv_git_index_entrymap_dispose(&mut b);
+    }
+}
+
 unsafe fn check_values(&CStr dest) {
     unsafe {
+        check_index_map();
         check_lifetime();
         check_patterns();
         check_buffer_storage();

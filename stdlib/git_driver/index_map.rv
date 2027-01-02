@@ -1,0 +1,218 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The client borrows all index entries and owns three parallel arrays.
+// The bundled ABI uses two 32-bit fields per timestamp and SHA-1 IDs.
+use super::{git__allocator,git__reallocarray,primitives};
+use std::ffi::{c_char,c_int};
+use std::mem::size_of;
+use std::ptr;
+
+#[repr(C)]
+pub struct IndexEntry {
+    [u32;6] stat,
+    pub u32 mode,
+    u32 uid,
+    u32 gid,
+    u32 file_size,
+    pub [u8;20] id,
+    pub u16 flags,
+    u16 flags_extended,
+    pub *const u8 path,
+}
+
+#[repr(C)]
+pub struct Table {
+    u32 folded,
+    u32 count,
+    u32 size,
+    u32 occupied,
+    u32 limit,
+    *mut u32 states,
+    *mut *mut IndexEntry keys,
+    *mut *mut IndexEntry values,
+}
+
+unsafe extern "C" {
+    // Preserve the error class used for oversized index maps.
+    fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+}
+
+// The caller provides a NUL-terminated path and keeps it alive until removal.
+unsafe fn hash(*const IndexEntry key) -> u64 {
+    unsafe {
+        primitives::rv__git_index_hash((*key).flags as u64,cfg!(windows) && c_char::MIN!=0,
+            |i| *(*key).path.add(i as usize) as u64)
+    }
+}
+
+// Read the two status bits without loading pointers from an unused slot.
+unsafe fn state(*const u32 flags, usize i) -> u64 {
+    unsafe { ((*flags.add(i/16)>>((i%16)*2))&3) as u64 }
+}
+
+// Update just one slot, preserving the fifteen neighboring states.
+unsafe fn mark(*mut u32 flags, usize i, u32 value) {
+    let offset=(i%16)*2;
+    unsafe {
+        let word=flags.add(i/16);
+        *word=(*word & !(3u32<<offset)) | (value<<offset);
+    }
+}
+
+// A failed resize leaves the old block owned by the table, including
+// when key allocation succeeded before value allocation failed.
+unsafe fn resize_array(&mut *mut *mut IndexEntry block, usize count) -> bool {
+    let result=unsafe { git__reallocarray((*block).cast(),count,size_of::<*mut IndexEntry>()) };
+    if result.is_null() { return false; }
+    *block=result.cast();
+    true
+}
+
+// Find a live entry or the insertion point for this path and stage.
+unsafe fn probe(&Table table, *const IndexEntry key) -> (usize,u64) {
+    unsafe {
+        let (i,status)=primitives::rv__git_table_probe(table.count as u64,hash(key),
+            |slot| state(table.states,slot as usize),
+            |slot| {
+                let old=*table.keys.add(slot as usize);
+                primitives::rv__git_index_same((*key).flags as u64,(*old).flags as u64,table.folded!=0,|offset| {
+                    let pos=offset as usize;
+                    (*(*key).path.add(pos) as u64,*(*old).path.add(pos) as u64)
+                })
+            });
+        (i as usize,status)
+    }
+}
+
+// Move a borrowed pair through the old table using the RustV probe order.
+unsafe fn rehash(&mut Table table, *mut u32 flags, u64 count) {
+    let mut pair=(ptr::null_mut(),ptr::null_mut());
+    unsafe {
+        primitives::rv__git_table_rehash(table.count as u64,count,
+            |i| state(flags,i as usize)==2,|slot,writing| {
+                let i=slot as usize;
+                let displaced=if i<(table.count as usize) && state(table.states,i)==0 {
+                    mark(table.states,i,1);
+                    Some((*table.keys.add(i),*table.values.add(i)))
+                } else { None };
+                if writing {
+                    *table.keys.add(i)=pair.0;
+                    *table.values.add(i)=pair.1;
+                    mark(flags,i,0);
+                }
+                if let Some(old)=displaced {
+                    pair=old;
+                    Some(hash(old.0))
+                } else { None }
+            });
+    }
+}
+
+// Grow before relocating entries. Shrinking the pointer blocks is optional,
+// so a refused shrink can never discard a live pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_index_entrymap_resize(*mut Table raw, usize request) -> c_int {
+    let table=unsafe { &mut *raw };
+    let Some((count,limit,words))=primitives::rv__git_table_size(request as u64,table.size as u64) else {
+        unsafe { git_error_set_str(10,b"index map is out of bounds\0".as_ptr().cast()); }
+        return -1;
+    };
+    if count==0 { return 0; }
+    unsafe {
+        let flags=git__reallocarray(ptr::null_mut(),words as usize,size_of::<u32>()).cast::<u32>();
+        if flags.is_null() { return -1; }
+        ptr::write_bytes(flags,0xaa,words as usize);
+        if count>table.count as u64 && (!resize_array(&mut table.keys,count as usize) ||
+                                       !resize_array(&mut table.values,count as usize)) {
+            (git__allocator.free)(flags.cast());
+            return -1;
+        }
+        rehash(table,flags,count);
+        if count<(table.count as u64) {
+            resize_array(&mut table.keys,count as usize);
+            resize_array(&mut table.values,count as usize);
+        }
+        (git__allocator.free)(table.states.cast());
+        table.states=flags;
+        table.count=count as u32;
+        table.limit=limit as u32;
+        table.occupied=table.size;
+    }
+    0
+}
+
+// Leave the output untouched on a miss.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_index_entrymap_get(*mut *mut IndexEntry out, *mut Table raw, *mut IndexEntry key) -> c_int {
+    unsafe {
+        let table=&*raw;
+        let (i,status)=probe(table,key);
+        if status!=0 { return -3; }
+        *out=*table.values.add(i);
+    }
+    0
+}
+
+// Replace both pointers together. The original entry may be released
+// immediately after replacement even if the spelling did not change.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_index_entrymap_put(*mut Table raw, *mut IndexEntry key) -> c_int {
+    unsafe {
+        let table=&*raw;
+        let growth=primitives::rv__git_table_growth(table.count as u64,table.size as u64,
+            table.occupied as u64,table.limit as u64);
+        if growth!=0 && rustv_git_index_entrymap_resize(raw,growth as usize)<0 { return -1; }
+        let table=&mut *raw;
+        let (i,status)=probe(table,key);
+        if i>=table.count as usize { return -1; }
+        if status!=0 {
+            mark(table.states,i,0);
+            table.size+=1;
+            if status==2 { table.occupied+=1; }
+        }
+        *table.keys.add(i)=key;
+        *table.values.add(i)=key;
+    }
+    0
+}
+
+// A deleted slot stays in the search chain until reuse or rehash.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_index_entrymap_remove(*mut Table raw, *mut IndexEntry key) -> c_int {
+    unsafe {
+        let table=&mut *raw;
+        let (i,status)=probe(table,key);
+        if status!=0 { return -3; }
+        mark(table.states,i,1);
+        table.size-=1;
+    }
+    0
+}
+
+// The case mode travels with the borrowed entries.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_index_entrymap_swap(*mut Table a, *mut Table b) {
+    if a!=b { unsafe { ptr::swap(a,b); } }
+}
+
+// Retain capacity when reloading an index.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_index_entrymap_clear(*mut Table raw) {
+    let Some(table)=(unsafe { raw.as_mut() }) else { return; };
+    if !table.states.is_null() {
+        unsafe { ptr::write_bytes(table.states,0xaa,(table.count as usize).div_ceil(16)); }
+        table.size=0;
+        table.occupied=0;
+    }
+}
+
+// Return all blocks through the configured allocator, never the entries.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_index_entrymap_dispose(*mut Table raw) {
+    unsafe {
+        (git__allocator.free)((*raw).states.cast());
+        (git__allocator.free)((*raw).keys.cast());
+        (git__allocator.free)((*raw).values.cast());
+        ptr::write_bytes(raw,0,1);
+    }
+}

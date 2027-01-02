@@ -74,7 +74,9 @@ of another. Check the lockfile and notices for the build you distribute.
   aligned allocation rules in the RustV Git pool follow pool.c. The allocator
   table, checked array sizes and string copies follow alloc.c,
   allocators/failalloc.c and allocators/stdalloc.c. Startup, shutdown
-  and registration follow runtime.c.
+  and registration follow runtime.c. Index entry lookup follows index_map.c
+  and the probing and resize behavior in util/hashmap.h, derived from khash by Attractive Chaos. See
+  the [MIT notice](stdlib/git_driver/NOTICE.txt).
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their
