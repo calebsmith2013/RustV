@@ -6,7 +6,7 @@
 // HTTP decoder, index codec, stable sort, vectors, priority queues, UTF-8 helpers,
 // wildcard matcher, compression windows, pack deltas, similarity scores,
 // patch and config lines, message trailers and cleanup, dates, signatures, filters,
-// refspecs, object names and strings.
+// mailmaps, refspecs, object names and strings.
 fn _git_build_directories(text group, bool windows) -> list<text> {
     if group=="ssh" { return ["libssh2/src"]; }
     ["libgit2/src/libgit2","libgit2/src/util","libgit2/src/libgit2/transports",
@@ -18,7 +18,7 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
-    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c"];
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
             if !list_contains(supplied,file) {
@@ -126,6 +126,14 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
                  "advance_oid","peek"] {
         push(flags,"git_parse_"+name+"=rustv_git_parse_"+name);
     }
+    push(flags,"git_mailmap_new=rustv_git_mailmap_new");
+    push(flags,"git_mailmap_free=rustv_git_mailmap_free");
+    push(flags,"git_mailmap_add_entry=rustv_git_mailmap_add_entry");
+    push(flags,"git_mailmap_from_buffer=rustv_git_mailmap_from_buffer");
+    push(flags,"git_mailmap_from_repository=rustv_git_mailmap_from_repository");
+    push(flags,"git_mailmap_entry_lookup=rustv_git_mailmap_entry_lookup");
+    push(flags,"git_mailmap_resolve=rustv_git_mailmap_resolve");
+    push(flags,"git_mailmap_resolve_signature=rustv_git_mailmap_resolve_signature");
     push(flags,"git_refspec__parse=rustv_git_refspec__parse");
     push(flags,"git_refspec__dispose=rustv_git_refspec__dispose");
     push(flags,"git_refspec_parse=rustv_git_refspec_parse");

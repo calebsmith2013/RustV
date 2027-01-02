@@ -540,6 +540,10 @@ mod paths {
         fn git_error_set_oom();
     }
 
+    mod mailmap {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_mailmap.rs"));
+    }
+
     mod signatures {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_signatures.rs"));
     }

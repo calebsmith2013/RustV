@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,14 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_mailmap_new=rustv_git_mailmap_new",
+                     "git_mailmap_free=rustv_git_mailmap_free",
+                     "git_mailmap_add_entry=rustv_git_mailmap_add_entry",
+                     "git_mailmap_from_buffer=rustv_git_mailmap_from_buffer",
+                     "git_mailmap_from_repository=rustv_git_mailmap_from_repository",
+                     "git_mailmap_entry_lookup=rustv_git_mailmap_entry_lookup",
+                     "git_mailmap_resolve=rustv_git_mailmap_resolve",
+                     "git_mailmap_resolve_signature=rustv_git_mailmap_resolve_signature",
                      "git_refspec__parse=rustv_git_refspec__parse",
                      "git_refspec__dispose=rustv_git_refspec__dispose",
                      "git_refspec_parse=rustv_git_refspec_parse",
@@ -1146,6 +1154,54 @@ fn test_git_build_refspec() -> result<unit> {
         test.equal(_git_spec_expand(b"x",false,|s| s!=b"refs/heads/x"),b"refs/tags/x");
         test.equal(_git_spec_expand(b"x",false,|s| s==b"refs/x"),b"refs/x");
         test.equal(_git_spec_expand(b"x",false,|_| false),b"x");
+        ok(())
+    })
+}
+
+fn test_git_build_mailmap() -> result<unit> {
+    trials(|n| {
+        let width=1+draw(n,0)%64;
+        let gap=draw(n,1)%7;
+        let start=width+gap+4;
+        let read=|i| {
+            if i<width { 128+draw(n,2+i)%128 }
+            else if i<width+gap { 9 }
+            else if i==width+gap || i==start+1 { 60 }
+            else if i==start-2 || i==start+4 { 62 }
+            else if i==start-1 { 32 }
+            else if i==start+5 { 35 }
+            else { 120 }
+        };
+        let canonical=_GitMailPair(0,width,start-3,start-2);
+        let alias=_GitMailPair(start,start+1,start+2,start+4);
+        test.equal(_git_mail_pair(0,start+5,read),some(canonical));
+        test.equal(_git_mail_line(0,start+7,read),some((canonical,alias)));
+        test.equal(_git_mail_line(0,start,read),some((_GitMailPair(0,width,0,0),_GitMailPair(0,0,start-3,start-2))));
+        test.equal(_git_mail_line(0,start+4,read),none());
+        test.equal(_git_mail_line(0,start+6,|i| if i==start+5 { 64 } else { read(i) }),none());
+        let mut pairs=list<(_GitMailPair,_GitMailPair)>();
+        test.equal(_git_mail_read(start+7,read,|a,b| { push(pairs,(a,b)); 0i32 }),0i32);
+        test.equal(pairs,[(canonical,alias)]);
+        test.equal(_git_mail_read(start+7,read,|a,b| -9i32),-9i32);
+        test.equal(_git_mail_read(start+7,|i| if i==start+6 { 0 } else { read(i) },|a,b| -9i32),-1i32);
+        test.equal(_git_mail_read(5,|i| byte_at(b"x\n#\nx",i),|a,b| -9i32),0i32);
+
+        test.equal(_git_mail_read(4,|i| byte_at(b"x <>",i),|a,b| -9i32),-1i32);
+        test.equal(_git_mail_read(6,|i| byte_at(b"<> <a>",i),|a,b| 0i32),0i32);
+
+        let size=width+4;
+        let address=|i| if i<width { 1i32 } else if i>=width+3 { -1i32 } else { 0i32 };
+        let named=|i| i!=width;
+        let target=width+1+draw(n,1)%2;
+        let exact=|i| if i<target { 1i32 } else if i>target { -1i32 } else { 0i32 };
+        test.equal(_git_mail_find(size,true,address,named,exact),some(target));
+        test.equal(_git_mail_find(size,true,address,named,|i| 1i32),some(width));
+        test.equal(_git_mail_find(size,false,address,named,exact),some(width+1));
+        test.equal(_git_mail_find(size,false,address,|i| true,exact),some(width));
+        test.equal(_git_mail_find(size,true,address,|i| true,|i| -1i32),none());
+        test.equal(_git_mail_find(size,false,|i| 1i32,named,exact),none());
+        test.equal(_git_mail_find(size,false,|i| -1i32,named,exact),none());
+        test.equal(_git_mail_find(width+1,false,address,named,exact),some(width));
         ok(())
     })
 }

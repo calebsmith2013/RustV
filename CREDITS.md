@@ -69,7 +69,8 @@ of another. Check the lockfile and notices for the build you distribute.
   environment overrides and header formatting follow signature.c. Configuration
   callbacks and source extents follow config_parse.c. The RustV refspec
   grammar, wildcard transforms and shorthand selection follow refspec.c
-  and the corresponding reference checks in refs.c.
+  and the corresponding reference checks in refs.c. The RustV mailmap
+  reader and name resolution follow mailmap.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

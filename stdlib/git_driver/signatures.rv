@@ -287,3 +287,18 @@ pub unsafe extern "C" fn rustv_git_signature_default_from_env(*mut *mut Signatur
     }
     status
 }
+
+
+// Resolve only the identity and retain the original sign, including -0000.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_mailmap_resolve_signature(*mut *mut Signature out,
+        *const super::Vector map, *const Signature source) -> c_int {
+    let Some(sig)=(unsafe { source.as_ref() }) else { return 0; };
+    let mut name=ptr::null();
+    let mut email=ptr::null();
+    let status=unsafe { super::mailmap::rustv_git_mailmap_resolve(&mut name,&mut email,map,sig.name,sig.email) };
+    if status<0 { return status; }
+    let result=unsafe { rustv_git_signature_new(out,name,email,sig.when.time,sig.when.offset) };
+    if result==0 { unsafe { (**out).when.sign=sig.when.sign; } }
+    result
+}

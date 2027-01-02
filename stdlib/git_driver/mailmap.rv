@@ -1,0 +1,261 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The opaque mailmap contains one sorted Git vector. Each element owns
+// four independent strings so a failed replacement leaves the old key live.
+use super::{git__allocator,primitives,strings,vector,Vector};
+use super::super::buffers::Output;
+use std::ffi::{c_int,c_void,CStr};
+use std::mem::size_of;
+use std::ptr;
+
+#[repr(C)]
+pub struct Entry {
+    *mut u8 canonical,
+    *mut u8 address,
+    *mut u8 name,
+    *mut u8 email,
+}
+
+unsafe extern "C" {
+    // Storage and string copies use the caller's configured allocator.
+    fn git__calloc(usize count, usize size) -> *mut c_void;
+    // Copy an unterminated span into storage owned by the map.
+    fn git__substrdup(*const u8 data, usize size) -> *mut u8;
+    // The repository owns its work directory. Release the config handle.
+    fn git_repository_is_bare(*const c_void repo) -> c_int;
+    // Borrow the work tree root for the local mailmap.
+    fn git_repository_workdir(*const c_void repo) -> *const u8;
+    // Acquire the repository settings used to locate additional entries.
+    fn git_repository_config(*mut *mut c_void out, *mut c_void repo) -> c_int;
+    // Read the configured mailmap revision into an owned buffer.
+    fn git_config__get_string_buf(*mut Output out, *const c_void config, *const u8 name) -> c_int;
+    // Expand the path of the last mailmap file.
+    fn git_config__get_path(*mut Output out, *const c_void config, *const u8 name) -> c_int;
+    // Release the settings handle after reading both keys.
+    fn git_config_free(*mut c_void config);
+    // Preserve the client's path limits, path expansion and file errors.
+    fn git_fs_path_join_unrooted(*mut Output out, *const u8 path, *const u8 base, *mut isize root) -> c_int;
+    // Apply the client path rules before opening a work tree file.
+    fn git_path_str_is_valid(*mut c_void repo, *const Output path, u16 mode, u32 flags) -> bool;
+    // Read the entire file into a client string.
+    fn git_futils_readbuffer(*mut Output content, *const u8 path) -> c_int;
+    // Both revision lookup and peeling return an owned reference.
+    fn git_revparse_single(*mut *mut c_void out, *mut c_void repo, *const u8 rev) -> c_int;
+    // Follow an annotated tag to its underlying blob.
+    fn git_object_peel(*mut *mut c_void out, *const c_void object, c_int kind) -> c_int;
+    // Borrow the raw object bytes for the duration of parsing.
+    fn git_blob__getbuf(*mut Output content, *mut c_void blob) -> c_int;
+    // Drop the peeled blob after consuming its text.
+    fn git_blob_free(*mut c_void blob);
+    // Release the revision lookup result.
+    fn git_object_free(*mut c_void object);
+}
+
+// Missing names sort before every name. Git compares the bytes exactly.
+unsafe fn order(*const u8 a, *const u8 b) -> c_int {
+    if a.is_null() || b.is_null() { return (b.is_null() as c_int)-(a.is_null() as c_int); }
+    let left=unsafe { CStr::from_ptr(a.cast()).to_bytes() };
+    let right=unsafe { CStr::from_ptr(b.cast()).to_bytes() };
+    left.cmp(right) as c_int
+}
+
+// Sort by address, using the original name to break a tie.
+unsafe extern "C" fn compare(*const c_void a, *const c_void b) -> c_int {
+    let x=unsafe { &*a.cast::<Entry>() };
+    let y=unsafe { &*b.cast::<Entry>() };
+    let by_address=unsafe { order(x.email,y.email) };
+    if by_address!=0 { by_address } else { unsafe { order(x.name,y.name) } }
+}
+
+// Release every owned string before returning the entry itself.
+unsafe fn release(*mut Entry row) {
+    unsafe {
+        (git__allocator.free)((*row).canonical.cast());
+        (git__allocator.free)((*row).address.cast());
+        (git__allocator.free)((*row).name.cast());
+        (git__allocator.free)((*row).email.cast());
+        (git__allocator.free)(row.cast());
+    }
+}
+
+// Signal GIT_EEXISTS to suppress a second insertion at the same key.
+unsafe extern "C" fn replace(*mut *mut c_void slot, *mut c_void value) -> c_int {
+    unsafe { release(slot.replace(value).cast()); }
+    -4
+}
+
+// Construction transfers the header only after the first allocation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_mailmap_new(*mut *mut Vector out) -> c_int {
+    if out.is_null() { return -1; }
+    let map=unsafe { git__calloc(1,size_of::<Vector>()).cast::<Vector>() };
+    if map.is_null() { return -1; }
+    let status=unsafe { vector::rustv_git_vector_init(map,0,Some(compare)) };
+    if status<0 { unsafe { (git__allocator.free)(map.cast()); } }
+    else { unsafe { out.write(map); } }
+    status
+}
+
+// Dispose each full or partial string owner before the vector slots.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_mailmap_free(*mut Vector map) {
+    let Some(rows)=(unsafe { map.as_ref() }) else { return; };
+    for i in 0..rows.size {
+        unsafe { release((*rows.slots.add(i)).cast()); }
+    }
+    unsafe {
+        vector::rustv_git_vector_dispose(map);
+        (git__allocator.free)(map.cast());
+    }
+}
+
+// Build an owned entry and replace the earlier mapping on an exact match.
+unsafe fn insert(*mut Vector map, &[u8] canonical, &[u8] address,
+                 &[u8] name, &[u8] email) -> c_int {
+    let row=unsafe { git__calloc(1,size_of::<Entry>()).cast::<Entry>() };
+    if row.is_null() { return -1; }
+    let entry=unsafe { &mut *row };
+    for (data,slot) in [(canonical,&mut entry.canonical),(address,&mut entry.address),(name,&mut entry.name)] {
+        if !data.is_empty() {
+            *slot=unsafe { git__substrdup(data.as_ptr(),data.len()) };
+            if slot.is_null() {
+                unsafe { release(row); }
+                return -1;
+            }
+        }
+    }
+    entry.email=unsafe { git__substrdup(email.as_ptr(),email.len()) };
+    if entry.email.is_null() {
+        unsafe { release(row); }
+        return -1;
+    }
+    let status=unsafe { vector::rustv_git_vector_insert_sorted(map,row.cast(),Some(replace)) };
+    if status== -4 { return 0; }
+    if status<0 { unsafe { release(row); } }
+    status
+}
+
+// Public additions borrow terminated strings. Empty optional fields
+// keep the corresponding part of the identity unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_mailmap_add_entry(*mut Vector map,
+        *const u8 canonical, *const u8 address, *const u8 name, *const u8 email) -> c_int {
+    if map.is_null() || email.is_null() || unsafe { *email }==0 { return -1; }
+    let read=|p: *const u8| if p.is_null() { &[][..] } else { unsafe { CStr::from_ptr(p.cast()).to_bytes() } };
+    unsafe { insert(map,read(canonical),read(address),read(name),read(email)) }
+}
+
+// Parse the supplied bytes and insert entries in source order.
+unsafe fn append(*mut Vector map, *const u8 data, usize size) -> c_int {
+    if size==0 { return 0; }
+    if data.is_null() || size>isize::MAX as usize { return -1; }
+    let bytes=unsafe { std::slice::from_raw_parts(data,size) };
+    let span=|i: u64,j: u64| &bytes[i as usize..j as usize];
+    primitives::rv__git_mail_read(size as u64,|i| bytes[i as usize] as u64,|a,b| unsafe {
+        insert(map,span(a.p_first,a.p_last),span(a.p_address,a.p_end),
+                   span(b.p_first,b.p_last),span(b.p_address,b.p_end))
+    })
+}
+
+// A failed standalone load publishes no partial entries.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_mailmap_from_buffer(*mut *mut Vector out, *const u8 data, usize size) -> c_int {
+    let status=unsafe { rustv_git_mailmap_new(out) };
+    if status<0 { return status; }
+    let result=unsafe { append(*out,data,size) };
+    if result<0 { unsafe { rustv_git_mailmap_free(out.replace(ptr::null_mut())); } }
+    result
+}
+
+// Prepare an empty output buffer for a repository lookup.
+fn empty() -> Output {
+    Output { data: ptr::null_mut(), capacity: 0, size: 0 }
+}
+
+// File and blob sources are optional. Consume borrowed content while
+// its owner is live and keep earlier mappings on lookup failure.
+unsafe fn file(*mut Vector map, *mut c_void repo, *const u8 path) {
+    let mut absolute=empty();
+    let mut content=empty();
+    unsafe {
+        let base=git_repository_workdir(repo);
+        if git_fs_path_join_unrooted(&mut absolute,path,base,ptr::null_mut())>=0 &&
+           git_path_str_is_valid(repo,&absolute,0,1<<9) &&
+           git_futils_readbuffer(&mut content,absolute.data)>=0 {
+            append(map,content.data,content.size);
+        }
+        strings::rustv_git_str_dispose(&mut content);
+        strings::rustv_git_str_dispose(&mut absolute);
+    }
+}
+
+// Read an optional mapping from the named revision.
+unsafe fn blob(*mut Vector map, *mut c_void repo, *const u8 rev) {
+    let mut object=ptr::null_mut();
+    let mut value=ptr::null_mut();
+    let mut content=empty();
+    unsafe {
+        if git_revparse_single(&mut object,repo,rev)>=0 &&
+           git_object_peel(&mut value,object,3)>=0 &&
+           git_blob__getbuf(&mut content,value)>=0 {
+            append(map,content.data,content.size);
+        }
+        strings::rustv_git_str_dispose(&mut content);
+        git_blob_free(value);
+        git_object_free(object);
+    }
+}
+
+// Layer a worktree file, then the configured blob, then an extra file.
+// Bare repositories start with HEAD:.mailmap in place of a worktree.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_mailmap_from_repository(*mut *mut Vector out, *mut c_void repo) -> c_int {
+    if repo.is_null() { return -1; }
+    let status=unsafe { rustv_git_mailmap_new(out) };
+    if status<0 { return status; }
+    let mut config=ptr::null_mut();
+    let mut revision=empty();
+    let mut path=empty();
+    let bare=unsafe { git_repository_is_bare(repo) }!=0;
+    let mut rev=if bare { b"HEAD:.mailmap\0".as_ptr() } else { ptr::null() };
+    let mut extra=ptr::null();
+    unsafe {
+        if git_repository_config(&mut config,repo)==0 {
+            if git_config__get_string_buf(&mut revision,config,b"mailmap.blob\0".as_ptr())==0 { rev=revision.data; }
+            if git_config__get_path(&mut path,config,b"mailmap.file\0".as_ptr())==0 { extra=path.data; }
+        }
+        if !bare { file(*out,repo,b".mailmap\0".as_ptr()); }
+        if !rev.is_null() { blob(*out,repo,rev); }
+        if !extra.is_null() { file(*out,repo,extra); }
+        strings::rustv_git_str_dispose(&mut revision);
+        strings::rustv_git_str_dispose(&mut path);
+        git_config_free(config);
+    }
+    0
+}
+
+// A lookup never rearranges the vector or borrows it mutably.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_mailmap_entry_lookup(*const Vector map,
+        *const u8 name, *const u8 email) -> *const Entry {
+    let Some(rows)=(unsafe { map.as_ref() }) else { return ptr::null(); };
+    if email.is_null() { return ptr::null(); }
+    let entry=|i: u64| unsafe { &*(*rows.slots.add(i as usize)).cast::<Entry>() };
+    let index=primitives::rv__git_mail_find(rows.size as u64,!name.is_null(),
+        |i| unsafe { order(email,entry(i).email) }, |i| !entry(i).name.is_null(),
+        |i| unsafe { order(name,entry(i).name) });
+    index.map_or(ptr::null(),|i| entry(i) as *const Entry)
+}
+
+// The returned fields live in either the original identity or the map.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_mailmap_resolve(*mut *const u8 canonical, *mut *const u8 address,
+        *const Vector map, *const u8 name, *const u8 email) -> c_int {
+    if name.is_null() || email.is_null() || canonical.is_null() || address.is_null() { return -1; }
+    let row=unsafe { rustv_git_mailmap_entry_lookup(map,name,email) };
+    unsafe {
+        canonical.write(if row.is_null() || (*row).canonical.is_null() { name } else { (*row).canonical });
+        address.write(if row.is_null() || (*row).address.is_null() { email } else { (*row).address });
+    }
+    0
+}

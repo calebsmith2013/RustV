@@ -381,6 +381,62 @@ extern "C" {
     fn rustv_git_config_parse(reader:*mut ConfigReader,section:*const c_void,entry:ConfigEntry,
         comment:*const c_void,end:*const c_void,payload:*mut c_void)->c_int;
 }
+unsafe fn check_mailmap(repo:*mut git_repository, dest:&CStr) {
+    extern "C" {
+        fn rustv_git_mailmap_from_buffer(out:*mut *mut c_void, data:*const u8, size:usize) -> c_int;
+        fn rustv_git_mailmap_from_repository(out:*mut *mut c_void, repo:*mut git_repository) -> c_int;
+        fn rustv_git_mailmap_free(map:*mut c_void);
+        fn rustv_git_mailmap_add_entry(map:*mut c_void,name:*const u8,address:*const u8,
+            alias:*const u8,email:*const u8) -> c_int;
+        fn rustv_git_mailmap_entry_lookup(map:*const c_void,name:*const u8,email:*const u8) -> *const c_void;
+        fn rustv_git_mailmap_resolve(name:*mut *const u8,email:*mut *const u8,map:*const c_void,
+            author:*const u8,source:*const u8) -> c_int;
+        fn rustv_git_mailmap_resolve_signature(out:*mut *mut Signature,map:*const c_void,sig:*const Signature) -> c_int;
+        fn git_config_set_string(config:*mut c_void,key:*const c_char,value:*const c_char) -> c_int;
+    }
+    let path=std::path::Path::new(dest.to_str().unwrap());
+    let old=b"old\0".as_ptr();
+    let check=|map:*mut c_void, input:&[u8], expect:&[u8], mail:&[u8]| {
+        let mut a=std::ptr::null();
+        let mut b=std::ptr::null();
+        assert_eq!(rustv_git_mailmap_resolve(&mut a,&mut b,map,input.as_ptr(),old),0);
+        assert_eq!(CStr::from_ptr(a.cast()).to_bytes(),expect);
+        assert_eq!(CStr::from_ptr(b.cast()).to_bytes(),mail);
+    };
+    let mut map=null_mut();
+    let lines=b"Fallback <old>\nBad\nFirst <1> Old <old> # comment\r\nN\xff <2> Old <old>";
+    assert_eq!(rustv_git_mailmap_from_buffer(&mut map,lines.as_ptr(),lines.len()),0);
+    check(map,b"Old\0",b"N\xff",b"2");
+    check(map,b"OLD\0",b"Fallback",b"old");
+    assert_eq!(rustv_git_mailmap_entry_lookup(map,std::ptr::null(),old),
+               rustv_git_mailmap_entry_lookup(map,b"Old\0".as_ptr(),old));
+    assert_eq!(rustv_git_mailmap_add_entry(map,b"Last\0".as_ptr(),std::ptr::null(),b"Old\0".as_ptr(),old),0);
+    check(map,b"Old\0",b"Last",b"old");
+    rustv_git_mailmap_free(map);
+    assert!(rustv_git_mailmap_from_buffer(&mut map,b"x\0y".as_ptr(),3)<0 && map.is_null());
+
+    assert!(rustv_git_mailmap_from_buffer(&mut map,b"X <>".as_ptr(),4)<0 && map.is_null());
+    std::fs::write(path.join(".mailmap"),b"Work <old>\nWork <x> Old <old>\n").unwrap();
+    let mut cfg=null_mut();
+    assert_eq!(git_repository_config(&mut cfg,repo),0);
+    assert_eq!(git_config_set_string(cfg,b"mailmap.blob\0".as_ptr().cast(),b"HEAD:.mailmap\0".as_ptr().cast()),0);
+    assert_eq!(git_config_set_string(cfg,b"mailmap.file\0".as_ptr().cast(),b"extra\0".as_ptr().cast()),0);
+    git_config_free(cfg);
+    std::fs::write(path.join("extra"),b"Extra <old>\n").unwrap();
+    assert_eq!(rustv_git_mailmap_from_repository(&mut map,repo),0);
+    check(map,b"Old\0",b"Blob",b"new");
+    check(map,b"Other\0",b"Extra",b"old");
+    let (mut a,mut b)=(null_mut(),null_mut());
+    assert_eq!(rustv_git_signature_from_buffer(&mut a,b"Old <old> -1 -0000\0".as_ptr()),0);
+    assert_eq!(rustv_git_mailmap_resolve_signature(&mut b,map,a),0);
+    rustv_git_mailmap_free(map);
+    rustv_git_signature_free(a);
+    assert_eq!(CStr::from_ptr((*b).name.cast()).to_bytes(),b"Blob");
+    assert_eq!(CStr::from_ptr((*b).email.cast()).to_bytes(),b"new");
+    assert_eq!(((*b).when.time,(*b).when.offset,(*b).when.sign),(-1,0,45));
+    rustv_git_signature_free(b);
+}
+
 unsafe fn check_refspecs() {
     #[repr(C)]
     struct Spec { original: *mut u8, source: *mut u8, target: *mut u8, flags: u8 }
@@ -911,6 +967,7 @@ fn main() {
             }
             std::process::exit(1);
         }
+        check_mailmap(repo,&args[1]);
         check_ident(repo);
         check_newlines(repo);
         git_repository_free(repo);
@@ -936,7 +993,8 @@ def exercise(folder):
     git("init", "-q", "-b", "main")
     payload = bytes(range(256)) * 543
     (repo / "payload").write_bytes(payload)
-    git("add", "payload")
+    (repo / ".mailmap").write_bytes(b"Blob <new> Old <old>\nBlob fallback <old>\n")
+    git("add", "payload", ".mailmap")
     git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
     calls = []
 
@@ -1001,4 +1059,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git refspecs, configuration, signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git mailmaps, refspecs, configuration, signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")

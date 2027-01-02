@@ -190,6 +190,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_mailmap.rv` reads counted byte ranges and finds canonical
+identities in the client's sorted vector. Keep an address-only entry
+alongside named overrides. Reject a binary source before changing the
+map. `stdlib/git_driver/mailmap.rv` releases partial replacements on
+allocation failure. `signatures.rv` preserves a negative zero offset.
+Run `python3 tools/contracts.py stdlib.git_build --stage 2` and
+`python3 tests/library/git_http.py` for file and blob precedence.
+
 `core/git/git_refspec.rv` validates both halves of a mapping on the
 original bytes. `git_reference.rv` and `stdlib/git_driver/refspec.rv`
 share the fetch/push distinction and destination expansion. A matching

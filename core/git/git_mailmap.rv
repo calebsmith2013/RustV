@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Count bytes in the input. Names can have internal spaces and the
+// inside of an address, even its leading whitespace, is significant.
+eq struct _GitMailPair(int first, int last, int address, int end);
+
+// Locate one optional name and its bracketed address within a single line.
+fn _git_mail_pair(int start, int end, fn(int) -> int read) -> option<_GitMailPair> {
+    let mut left=start;
+    while left<end && read(left)!=60 { left+=1; }
+    if left==end { return none(); }
+    let mut stop=left+1;
+    while stop<end && read(stop)!=62 { stop+=1; }
+    if stop==end { return none(); }
+    let size=_git_string_trim(left-start,|i| read(start+i));
+    some(_GitMailPair(start,start+size,left+1,stop))
+}
+
+// A single pair replaces just a name. A second pair supplies the
+// lookup key. Ignore incomplete lines and stop before any comment.
+fn _git_mail_line(int start, int stop, fn(int) -> int read) -> option<(_GitMailPair,_GitMailPair)> {
+    let mut end=start;
+    while end<stop && read(end)!=35 { end+=1; }
+    while end>start && _git_line_space(read(end-1)) { end-=1; }
+    let begin=start+_git_line_skip(end-start,true,|i| read(start+i));
+    let some(first)=_git_mail_pair(begin,end,read) else { return none(); };
+    let next=first.end+1;
+    if next==end {
+        return some((_GitMailPair(first.first,first.last,0,0),_GitMailPair(0,0,first.address,first.end)));
+    }
+    let source=next+_git_line_skip(end-next,true,|i| read(next+i));
+    let some(second)=_git_mail_pair(source,end,read) else { return none(); };
+    if second.end+1!=end { return none(); }
+    some((first,second))
+}
+
+// Reject a binary source before it can change an earlier layer.
+fn _git_mail_read(int size, fn(int) -> int read,
+        mut fn(_GitMailPair,_GitMailPair) -> i32 add) -> i32 {
+    for i in 0..size { if read(i)==0 { return -1i32; } }
+    let mut start=0;
+    while start<size {
+        let end=_git_line_end(start,size,read);
+        if let some((canonical,alias))=_git_mail_line(start,end,read) {
+            if alias.address==alias.end { return -1i32; }
+            let status=add(canonical,alias);
+            if status<0i32 { return status; }
+        }
+        start=end;
+    }
+    0i32
+}
+
+// Entries sort first by address, then by optional name. With a name,
+// prefer the exact match. Without one, take the first named entry.
+// In either case the address alone is the fallback.
+fn _git_mail_find(int size, bool named, fn(int) -> i32 address,
+                  fn(int) -> bool specific, fn(int) -> i32 name) -> option<int> {
+    let (fallback,first)=_git_vector_find(size,true,|i| {
+        let order=address(i);
+        if order!=0i32 || !specific(i) { order } else { -1i32 }
+    });
+    if named {
+        let (found,at)=_git_vector_find(size,true,|i| {
+            let order=address(i);
+            if order!=0i32 { order } else if specific(i) { name(i) } else { 1i32 }
+        });
+        if found { return some(at); }
+    } else {
+        let at=if fallback { first+1 } else { first };
+        if at<size && address(at)==0i32 { return some(at); }
+    }
+    if fallback { some(first) } else { none() }
+}

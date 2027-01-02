@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Mailmaps](../../core/git/git_mailmap.rv) match identities by address
+and optional name. Later sources replace a matching key. The
+[client adapter](mailmap.rv) reads the working file, a configured blob
+and an extra file in that order. A bare repository uses the blob at
+HEAD by default.
+
 [Refspec parsing](../../core/git/git_refspec.rv) shares the byte rules
 for remote configuration and network transfers. A push can copy its
 source name or select a revision. Fetch exclusions have no destination.
