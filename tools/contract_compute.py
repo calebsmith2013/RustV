@@ -19,7 +19,7 @@ DEVICES = {"vulkan": "vulkan", "opencl": "opencl", "opencl-cpu": "opencl"}
 # These functions are shared by both device backends.
 DEVICE_ONLY = {"stdlib/compute/geometry.rv/dispatch_grid", "stdlib/compute/lib.rv/grid",
                "stdlib/compute/geometry.rv/buffer_sizes",
-               "stdlib/compute/lib.rv/buffers"}
+               "stdlib/compute/lib.rv/buffers", "stdlib/compute/lib.rv/pair"}
 
 
 def inputs(root):
@@ -27,7 +27,8 @@ def inputs(root):
     for name in ("stdlib/compute/kernels/compute.comp", "stdlib/sdl.lock",
                  "tools/build_compute_sdk.py", "tools/contract_compute.py",
                  "tools/contract_coverage.py", "tests/sdk/compute.py",
-                 "tests/programs/compute/buffers.rv",
+                 "tests/programs/compute/buffers.rv", "tests/programs/compute/resident.rv",
+                 "examples/ai/compute_resident.rv",
                  "tests/programs/compute/tensors.rv", "tests/programs/compute/chains.rv",
                  "examples/ai/compute.rv", "examples/ai/compute_marks.rv", "examples/ai/ink.rv",
                  "examples/ai/compute_loupe.rv", "examples/ai/loupe.rv", "examples/ai/loupe_samples.rv",

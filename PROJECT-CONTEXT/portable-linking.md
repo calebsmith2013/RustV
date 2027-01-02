@@ -207,7 +207,26 @@ allocation lifetimes in `winldap.rv`. Container discovery stays within the
 chosen base. Separate affiliation reads preserve the original contact
 projection. Reject ranged memberships before interpreting a missing attribute.
 Only a first-page control failure permits a fresh, limited search. Never
-combine a partial page with this result. `make check-winldap-host` substitutes
+combine a partial page with this result. The optional `review_users`,
+`review_profiles` and `review_affiliations` reads in `lib.rv` retain
+eligibility issues in a separate list only after validating the complete
+response. `Entry::checked_user` checks GUIDs and case-insensitive names on
+every review row, including filtered accounts. Keep the identity sets for
+the whole scan or lookup, and validate a batch before reading policy
+evidence. Keep ordinary reads and `replace` strict. The opt-in
+`Directory::set_status_recheck_limit` budgets one base-object read per
+account with missing status per review. Check any supplied expiration
+before deferring a missing control. Check principal decoding for both
+kinds of missing status. A malformed expiration or unreadable principal
+must not consume the next account's retry. An unreadable principal on a
+second reply yields `StatusCheck::Invalid` after identity and scope checks.
+`read_again` uses the same session, group,
+GUID and projection, accepts only a complete matching record and reports
+outcomes through `status_recheck`. The tests in `checks.rv` enforce
+cancellation, scope and the shared budget. `Session::returned_fields`
+matches returned labels case-insensitively and rejects partial or duplicate
+attributes. `end_of_values` checks the native session error before treating
+a null result as absence. `make check-winldap-host` substitutes
 an in-memory session. `make check-winldap` links a read-only example and
 runs the target tests in Wine. `tools/contract_winldap.py` instruments
 the kit separately. `make check-winldap-coverage` runs both sets of
@@ -319,10 +338,13 @@ That path runs the client and reference examples against its installed
 component. Its source was compiled under `build/portable-generated/<host>`
 by `tools/build_http_component.py` and needs no local stage artifacts.
 
-The separate full-SDK Lantern host manifest lists `serde`, `serde_json`
-and `url`. `bootstrap/synchronous.rs` also links `rustv_std` and
-`rustv_modules` from the same SDK. Never inject those libraries into
-the smaller portable game component. Run `python3 tests/sdk/lantern_host.py build`.
+`lantern_link` in `compiler/targets.rv` selects the exact SDL library and
+orders host arguments. `bootstrap/synchronous.rs` keeps the native paths
+and an independent seed. Portable games stop after the engine and SDL.
+Command and full kits also link `rustv_std` and `rustv_modules`. Only the
+full SDK reads the manifest for `url` and, unless marked `records direct`,
+`serde` and `serde_json`. Check `compiler.dispatch` and run
+`python3 tests/sdk/lantern_host.py build` with an installed engine.
 
 ## Portable archives
 

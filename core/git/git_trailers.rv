@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Commit trailers are counted bytes. A message may have an encoding
+// other than UTF-8, including in a continuation line.
+fn _git_trailer_prefix(int start, int end, text prefix, fn(int) -> int read) -> bool {
+    let mut i = 0;
+    while text_byte_at(prefix,i)!=256 {
+        if i>=end-start || read(start+i)!=text_byte_at(prefix,i) { return false; }
+        i+=1;
+    }
+    true
+}
+
+// Recognize a title boundary even when the empty line contains spaces.
+fn _git_trailer_blank(int start, int end, fn(int) -> int read) -> bool {
+    for i in start..end {
+        if read(i)==10 { break; }
+        if !_git_line_space(read(i)) { return false; }
+    }
+    true
+}
+
+// Do not include an attached patch, a final run of comments or an
+// old-style conflicts list. A later ordinary line cancels the cutoff.
+fn _git_trailer_region(int size, fn(int) -> int read) -> (int,int) {
+    let mut first = size;
+    let mut tail = 0;
+    let mut conflicts = false;
+    let mut at = 0;
+    while at<size {
+        let c = read(at);
+        if c==45 && size-at>3 && _git_trailer_prefix(at,size,"---",read) && _git_line_space(read(at+3)) {
+            break;
+        }
+        let next = _git_line_end(at,size,read);
+        if first==size && c!=35 && _git_trailer_blank(at,next,read) { first=at; }
+        if c==35 || c==10 {
+            if tail==0 { tail=at; }
+        } else if c==67 && _git_trailer_prefix(at,next,"Conflicts:\n",read) {
+            conflicts=true;
+            if tail==0 { tail=at; }
+        } else if tail!=0 && !(conflicts && c==9) {
+            tail=0;
+            conflicts=false;
+        }
+        at=next;
+    }
+    (first,if tail==0 { at } else { tail })
+}
+
+// Token names allow ASCII letters, digits and hyphens. A space or tab
+// may separate the name from its colon but never split a name.
+fn _git_trailer_token(mut int at, int end, fn(int) -> int read) -> int {
+    while at<end {
+        let c = read(at);
+        if c!=45 && !(c>=48 && c<=57) && !(c>=65 && c<=90) && !(c>=97 && c<=122) { break; }
+        at+=1;
+    }
+    at
+}
+
+// Skip horizontal spacing around a separator without crossing the line.
+fn _git_trailer_gap(mut int at, int end, fn(int) -> int read) -> int {
+    while at<end && (read(at)==32 || read(at)==9) { at+=1; }
+    at
+}
+
+// Inspect the last paragraph in reverse. A generated sign-off or
+// cherry-pick marker permits up to three ordinary lines per trailer.
+// Indented lines belong to the preceding token until a comment or
+// ordinary paragraph text interrupts the continuation.
+fn _git_trailer_block(int size, fn(int) -> int read) -> (int,int) {
+    let (title,end) = _git_trailer_region(size,read);
+    let mut next = end;
+    let mut seen = false;
+    let mut generated = false;
+    let mut good = 0;
+    let mut other = 0;
+    let mut pending = 0;
+    while next>title {
+        let mut at = next-1;
+        while at>1 && read(at-1)!=10 { at-=1; }
+        if at==1 { at=0; }
+        if at<title { break; }
+        let c = read(at);
+        if c==35 { other+=pending; pending=0; }
+        else if _git_trailer_blank(at,next,read) {
+            if seen {
+                other+=pending;
+                if good>0 && (other==0 || (generated && good>=(other+2)/3)) {
+                    // A message starting with two newlines shares one
+                    // reverse-scan boundary. Advance by just one line.
+                    return (_git_line_end(at,next,read),end);
+                }
+                break;
+            }
+        } else {
+            seen=true;
+            if (c==83 && _git_trailer_prefix(at,next,"Signed-off-by: ",read)) ||
+               (c==40 && _git_trailer_prefix(at,next,"(cherry picked from commit ",read)) {
+                generated=true;
+                good+=1;
+                pending=0;
+            } else if _git_line_space(c) { pending+=1; }
+            else {
+                let key = _git_trailer_token(at,next,read);
+                let sep = _git_trailer_gap(key,next,read);
+                if key>at && sep<next && read(sep)==58 { good+=1; }
+                else { other+=1+pending; }
+                pending=0;
+            }
+        }
+        next=at;
+    }
+    (end,end)
+}
+
+// Scan once to count the pairs and once to populate the exact output.
+// The second pass may terminate strings in place after reading each
+// delimiter. Only a leading space continues a value across a newline.
+fn _git_trailer_fields(int size, fn(int) -> int read, mut fn(int) -> unit cut,
+                       mut fn(int,int,int) -> unit pair) -> int {
+    let mut at = 0;
+    let mut count = 0;
+    while at<size {
+        let key = at;
+        at=_git_trailer_token(at,size,read);
+        let sep = _git_trailer_gap(at,size,read);
+        let found = sep<size && read(sep)==58;
+        if sep!=at || found { cut(at); }
+        if !found {
+            at=_git_line_end(sep,size,read);
+            continue;
+        }
+        at=_git_trailer_gap(sep+1,size,read);
+        if at==size { break; }
+        let value = at;
+        // The first byte belongs to the value even for an empty line.
+        at+=1;
+        while at<size {
+            let c = read(at);
+            at+=1;
+            if c!=10 { continue; }
+            if at==size || read(at)!=32 { cut(at-1); break; }
+            at+=1;
+        }
+        pair(count,key,value);
+        count+=1;
+    }
+    count
+}

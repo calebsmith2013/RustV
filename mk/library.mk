@@ -254,7 +254,7 @@ COMPRESSION_SOURCES := core/compression/checksum.rv core/compression/deflate.rv 
 build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(COMPRESSION_SOURCES))
 
-GIT_BYTES := core/bytes/utf8_decode.rv core/git/git_wildmatch.rv core/git/git_text.rv core/git/git_varint.rv core/git/git_sort.rv core/git/git_queue.rv core/git/git_zstream.rv core/git/git_delta.rv core/git/git_delta_write.rv
+GIT_BYTES := core/bytes/utf8_decode.rv core/git/git_wildmatch.rv core/git/git_text.rv core/git/git_varint.rv core/git/git_sort.rv core/git/git_queue.rv core/git/git_zstream.rv core/git/git_delta.rv core/git/git_delta_write.rv core/git/git_runs.rv core/git/git_vector.rv core/git/git_lines.rv core/git/git_filters.rv core/git/git_oid.rv core/git/git_buffers.rv core/git/git_strings.rv core/git/git_codecs.rv core/git/git_escape.rv core/git/git_trailers.rv core/time/civil_calendar.rv core/git/git_date_words.rv core/git/git_date_parse.rv core/git/git_signatures.rv core/git/git_settings.rv core/git/git_config_events.rv
 build/git_bytes.rs: $(GIT_BYTES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(GIT_BYTES))
 
@@ -354,8 +354,16 @@ build/entry_stamp.rs: stdlib/packages/file_metadata/stamp.rv
 build/read_prefix.rs: stdlib/modules/io/read_prefix.rv
 build/sqlite_binding.rs: stdlib/packages/sqlite/binding.rv
 build/rustv_git.rs: stdlib/git_driver/lib.rv
+build/git_vector.rs: stdlib/git_driver/vector.rv
+build/git_lines.rs: stdlib/git_driver/lines.rv
+build/git_filters.rs: stdlib/git_driver/filters.rv
+build/git_oid.rs: stdlib/git_driver/oid.rv
+build/git_buffers.rs: stdlib/git_driver/buffers.rv
+build/git_strings.rs: stdlib/git_driver/strings.rv
+build/git_calendar.rs: stdlib/git_driver/calendar.rv
+build/git_signatures.rs: stdlib/git_driver/signatures.rv
 build/rustv_git_build.rs: tools/git_build.rv
-PACKAGE_ADAPTERS += build/rustv_git.rs build/rustv_git_build.rs
+PACKAGE_ADAPTERS += build/rustv_git.rs build/git_vector.rs build/git_lines.rs build/git_filters.rs build/git_oid.rs build/git_buffers.rs build/git_strings.rs build/git_calendar.rs build/git_signatures.rs build/rustv_git_build.rs
 build/rustv_sqlite.rs: stdlib/sqlite_driver/lib.rv
 build/sqlite_system.rs: stdlib/sqlite_driver/system.rv
 build/rustv_sqlite_build.rs: tools/sqlite_build.rv
@@ -767,7 +775,7 @@ build/audio.rs: core/audio/audio.rv core/audio/audio_device.rv build/rustv0 $(GE
 NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_lexical.rs build/fs_paths.rs build/fs_write.rs \
     build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/system.rs build/vault.rs build/wav.rs \
     build/watch_queue.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
-GIT_TREE := core/git/git_tree.rv core/git/git_worktrees.rv core/git/git_transport.rv core/git/git_route.rv core/git/git_smart.rv core/git/git_update.rv core/git/git_publish.rv core/git/git_clone.rv core/git/git_pack_write.rv core/git/git_receive.rv core/git/git_fetch.rv core/git/git_backup.rv core/git/git_push.rv core/git/git_install.rv core/git/git_status.rv core/git/git_changes.rv core/git/git_similarity.rv core/git/git_submodules.rv core/git/git_attributes.rv core/git/git_ancestry.rv core/git/git_commit.rv core/git/git_varint.rv core/git/git_index.rv core/git/git_ignore.rv core/git/git_tag.rv core/git/git_wildmatch.rv core/git/git_config.rv core/git/git_locations.rv core/git/git_reference.rv core/git/git_revision.rv core/git/git_messages.rv core/time/civil_calendar.rv core/git/git_dates.rv core/git/git_storage.rv core/git/git_delta.rv core/git/git_pack.rv
+GIT_TREE := core/git/git_tree.rv core/git/git_worktrees.rv core/git/git_transport.rv core/git/git_route.rv core/git/git_smart.rv core/git/git_update.rv core/git/git_publish.rv core/git/git_clone.rv core/git/git_pack_write.rv core/git/git_receive.rv core/git/git_fetch.rv core/git/git_backup.rv core/git/git_push.rv core/git/git_install.rv core/git/git_status.rv core/git/git_oid.rv core/git/git_filters.rv core/git/git_changes.rv core/git/git_runs.rv core/git/git_similarity.rv core/git/git_submodules.rv core/git/git_attributes.rv core/git/git_ancestry.rv core/git/git_commit.rv core/git/git_varint.rv core/git/git_index.rv core/git/git_ignore.rv core/git/git_tag.rv core/git/git_wildmatch.rv core/git/git_settings.rv core/git/git_config.rv core/git/git_locations.rv core/git/git_reference.rv core/git/git_revision.rv core/git/git_messages.rv core/time/civil_calendar.rv core/git/git_date_words.rv core/git/git_dates.rv core/git/git_storage.rv core/git/git_delta.rv core/git/git_pack.rv
 build/git_tree.rs: $(GIT_TREE) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GIT_TREE))
 

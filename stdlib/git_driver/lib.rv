@@ -22,6 +22,10 @@ mod buffers {
     use std::ffi::{c_char, c_int};
     use std::ptr;
 
+    mod filters {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_filters.rs"));
+    }
+
     // Match the pinned zstream.h. Pack readers inspect the remaining
     // byte count to locate the next object in their mapped window.
     #[repr(C)]
@@ -35,11 +39,11 @@ mod buffers {
 
     // The client may replace the allocation whenever the buffer grows.
     #[repr(C)]
-    pub struct Output { *mut u8 data, usize capacity, usize size }
+    pub struct Output { pub *mut u8 data, pub usize capacity, pub usize size }
 
     unsafe extern "C" {
         // Reserve room relative to the current output length.
-        fn git_str_grow_by(*mut Output out, usize extra) -> c_int;
+        fn rustv_git_str_grow_by(*mut Output out, usize extra) -> c_int;
         // Set libgit2's thread-local compression error.
         fn git_error_set_str(c_int class, *const c_char message) -> c_int;
         // Report allocation failures without another allocation.
@@ -50,7 +54,7 @@ mod buffers {
         // The indexer exposes a user-configurable limit on decoded objects.
         static mut git_indexer__max_object_size: usize;
         // Release storage using the same allocator that grew the buffer.
-        fn git_str_dispose(*mut Output out);
+        fn rustv_git_str_dispose(*mut Output out);
         // Read uncompressed header bytes from the current mapped window.
         fn git_packfile_stream_read(*mut std::ffi::c_void stream, *mut u8 bytes, usize size) -> isize;
     }
@@ -116,7 +120,7 @@ mod buffers {
             |i| unsafe { *target.add(i as usize) as u64 },
             |value,count| {
                 let n = (count as usize).max(1);
-                if n>data.capacity-data.size && unsafe { git_str_grow_by(&mut data,n) }!=0 { return false; }
+                if n>data.capacity-data.size && unsafe { rustv_git_str_grow_by(&mut data,n) }!=0 { return false; }
                 unsafe {
                     let dest=data.data.add(data.size);
                     if count==0 { dest.write(value as u8); }
@@ -129,7 +133,7 @@ mod buffers {
             unsafe { *out=data.data; *len=data.size; }
             return 0;
         }
-        unsafe { git_str_dispose(&mut data); }
+        unsafe { rustv_git_str_dispose(&mut data); }
         match status {
             Status::v_Limit => {
                 unsafe { git_error_set_str(1,b"delta would be larger than maximum size\0".as_ptr().cast()); }
@@ -184,13 +188,13 @@ mod buffers {
             return invalid(b"failed to apply delta: overly large object\0");
         }
         let mut data: Output = unsafe { std::mem::zeroed() };
-        if unsafe { git_str_grow_by(&mut data,to as usize+1) }!=0 { return -1; }
+        if unsafe { rustv_git_str_grow_by(&mut data,to as usize+1) }!=0 { return -1; }
         let valid=primitives::rv__git_delta_replay(from,to,start,width as u64,read,|source,at,pos,n| unsafe {
             let bytes=if source { base } else { patch };
             ptr::copy_nonoverlapping(bytes.add(at as usize),data.data.add(pos as usize),n as usize);
         });
         if !valid {
-            unsafe { git_str_dispose(&mut data); }
+            unsafe { rustv_git_str_dispose(&mut data); }
             return invalid(b"failed to apply delta\0");
         }
         unsafe { data.data.add(to as usize).write(0); *out=data.data; *len=to as usize; }
@@ -318,7 +322,7 @@ mod buffers {
         unsafe { rustv_git_zstream_set_input(&mut state,data,size); }
         let mut code = 0;
         let status = primitives::rv__git_z_collect(size as u64,|extra| {
-            code=unsafe { git_str_grow_by(out,extra as usize) };
+            code=unsafe { rustv_git_str_grow_by(out,extra as usize) };
             if code!=0 { return (2,0,0); }
             let target = unsafe { &mut *out };
             let mut written=target.capacity-target.size;
@@ -346,6 +350,94 @@ mod buffers {
     pub unsafe extern "C" fn rustv_git_zstream_inflatebuf(*mut Output out, *const u8 data, usize size) -> c_int {
         unsafe { collect(out,data,size,0) }
     }
+}
+
+// The similarity callbacks keep the client's path handling and short
+// file policy. Both buffers and working tree files use the same samples.
+#[cfg(not(rustv_system_git))]
+mod similarity {
+    use super::paths::primitives;
+    use std::ffi::{c_char, c_int};
+
+    unsafe extern "C" {
+        // Open a UTF-8 path with the platform-specific client flags.
+        fn git_futils_open_ro(*const c_char path) -> c_int;
+        // The portable reader retries interrupted calls and fills a window.
+        fn p_read(c_int fd, *mut u8 storage, usize capacity) -> isize;
+        // Match the client's p_close macro on each target.
+        #[cfg_attr(windows, link_name="_close")]
+        #[cfg_attr(not(windows), link_name="close")]
+        fn close_fd(c_int fd) -> c_int;
+        // Store a diagnostic on the calling thread.
+        fn git_error_set_str(c_int class, *const c_char message) -> c_int;
+    }
+
+    // The client treats signatures as opaque handles.
+    pub struct Sample {
+        primitives::rv__RenameSignature signature,
+        bool ignore,
+    }
+
+    // GIT_HASHSIG_ALLOW_SMALL_FILES waives the four-run minimum.
+    fn finish(*mut *mut Sample out, primitives::rv__RenameSamples state) -> c_int {
+        if state.p_mode&4==0 && state.p_signature.p_low.as_slice().len()<4 {
+            unsafe { git_error_set_str(3,b"file too small for similarity signature calculation\0".as_ptr().cast()); }
+            return -6;
+        }
+        let ignore=state.p_mode&1!=0;
+        let signature=primitives::rv__rename_finish(state);
+        unsafe { *out=Box::into_raw(Box::new(Sample { signature, ignore })); }
+        0
+    }
+
+    // The two whitespace flags are mutually exclusive.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_hashsig_create(*mut *mut Sample out, *const u8 data, usize size, c_int flags) -> c_int {
+        if out.is_null() || flags&3==3 || (size!=0 && data.is_null()) || size>isize::MAX as usize { return -1; }
+        let state=primitives::rv__rename_start(flags as u64);
+        finish(out,primitives::rv__rename_window(state,size as u64,|i| unsafe { *data.add(i as usize) as u64 }))
+    }
+
+    // Preserve the sampling windows used by git_hashsig_create_fromfile.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_hashsig_create_fromfile(*mut *mut Sample out, *const c_char path, c_int flags) -> c_int {
+        if out.is_null() || path.is_null() || flags&3==3 { return -1; }
+        let fd=unsafe { git_futils_open_ro(path) };
+        if fd<0 { return fd; }
+        let mut state=primitives::rv__rename_start(flags as u64);
+        let mut storage=[0u8;4096];
+        loop {
+            let count=unsafe { p_read(fd,storage.as_mut_ptr(),storage.len()) };
+            if count<=0 {
+                unsafe { close_fd(fd); }
+                if count<0 {
+                    unsafe { git_error_set_str(2,b"read error calculating similarity hashes\0".as_ptr().cast()); }
+                    return count as c_int;
+                }
+                return finish(out,state);
+            }
+            state=primitives::rv__rename_window(state,count as u64,|i| storage[i as usize] as u64);
+        }
+    }
+
+    // The left operand selects the treatment of blank files.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_hashsig_compare(*const Sample a, *const Sample b) -> c_int {
+        let (left,right)=unsafe { (&*a,&*b) };
+        primitives::rv__rename_compare(left.signature.clone(),right.signature.clone(),left.ignore) as c_int
+    }
+
+    // Null is valid when creation failed.
+    #[no_mangle]
+    pub unsafe extern "C" fn rustv_git_hashsig_free(*mut Sample sig) {
+        if !sig.is_null() { unsafe { drop(Box::from_raw(sig)); } }
+    }
+}
+
+// Keep the line cursor and git_buf transfers at the native boundary.
+#[cfg(not(rustv_system_git))]
+mod lines {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/git_lines.rs"));
 }
 
 // The full SDK links this engine once for Git and std regex. Other SDKs
@@ -423,7 +515,7 @@ mod paths {
     // The client owns the git_vector storage. Its allocation callbacks
     // can move the slot array on insert, so read the base after growth.
     #[repr(C)]
-    pub struct Queue {
+    pub struct Vector {
         usize capacity,
         Option<Compare> cmp,
         *mut *mut c_void slots,
@@ -431,19 +523,53 @@ mod paths {
         u32 flags,
     }
 
+    // Both vectors and object arrays return memory to the allocator
+    // that the client configured before initialization.
+    #[repr(C)]
+    struct Allocator {
+        unsafe extern "C" fn(usize,*const c_char,c_int) -> *mut c_void allocate,
+        unsafe extern "C" fn(*mut c_void,usize,*const c_char,c_int) -> *mut c_void resize,
+        unsafe extern "C" fn(*mut c_void) free,
+    }
+
     unsafe extern "C" {
-        // Initialize the backing store and register its comparison function.
-        fn git_vector_init(*mut Queue q, usize size, Option<Compare> cmp) -> c_int;
-        // Append one pointer, growing the vector if its slots are full.
-        fn git_vector_insert(*mut Queue q, *mut c_void item) -> c_int;
+        static mut git__allocator: Allocator;
+        // Resize a counted array with the client's checked allocator.
+        fn git__reallocarray(*mut c_void old, usize count, usize width) -> *mut c_void;
+        // Record the configured allocator's out-of-memory error.
+        fn git_error_set_oom();
+    }
+
+    mod signatures {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_signatures.rs"));
+    }
+
+    mod calendar {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_calendar.rs"));
+    }
+
+    mod strings {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_strings.rs"));
+    }
+
+    mod storage {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_buffers.rs"));
+    }
+
+    mod oid {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_oid.rs"));
+    }
+
+    mod vector {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_vector.rs"));
     }
 
     // Keep allocation and disposal paired with the client's allocator.
     #[no_mangle]
-    pub unsafe extern "C" fn rustv_git_pqueue_init(*mut Queue q, u32 flags, usize size,
+    pub unsafe extern "C" fn rustv_git_pqueue_init(*mut Vector q, u32 flags, usize size,
                                                    Option<Compare> cmp) -> c_int {
         if q.is_null() { return -1; }
-        let code = unsafe { git_vector_init(q,size,cmp) };
+        let code = unsafe { vector::rustv_git_vector_init(q,size,cmp) };
         if code==0 {
             let vector = unsafe { &mut *q };
             vector.flags |= flags;
@@ -454,7 +580,7 @@ mod paths {
 
     // Read and move borrowed pointers only within the live slot range.
     #[no_mangle]
-    pub unsafe extern "C" fn rustv_git_pqueue_pop(*mut Queue q) -> *mut c_void {
+    pub unsafe extern "C" fn rustv_git_pqueue_pop(*mut Vector q) -> *mut c_void {
         let some(vector) = (unsafe { q.as_mut() }) else { return std::ptr::null_mut(); };
         let slots = vector.slots;
         let cmp = vector.cmp;
@@ -470,7 +596,7 @@ mod paths {
     // Read the comparison function before an insertion and reacquire the
     // slot array only once the client confirms a successful allocation.
     #[no_mangle]
-    pub unsafe extern "C" fn rustv_git_pqueue_insert(*mut Queue q, *mut c_void item) -> c_int {
+    pub unsafe extern "C" fn rustv_git_pqueue_insert(*mut Vector q, *mut c_void item) -> c_int {
         use primitives::rv__GitQueueInsert as Action;
         let some(vector) = (unsafe { q.as_ref() }) else { return -1; };
         let cmp = vector.cmp;
@@ -481,7 +607,7 @@ mod paths {
             Action::v_Replace => { unsafe { rustv_git_pqueue_pop(q); } },
             Action::v_Append => (),
         }
-        let code = unsafe { git_vector_insert(q,item) };
+        let code = unsafe { vector::rustv_git_vector_insert(q,item) };
         if code!=0 { return code; }
         if let some(compare) = cmp {
             let slots = unsafe { (*q).slots };

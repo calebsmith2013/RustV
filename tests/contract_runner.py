@@ -59,12 +59,16 @@ for devices in ([], ["opencl-cpu"], ["vulkan"], ["opencl", "vulkan"]):
     proof = dict(source_id=compute["source_id"], devices=devices, hits=hits)
     assert contract_compute.validate(proof, compute) == proof
     assert ("stdlib/compute/geometry.rv/dispatch_grid" in hits) == bool(devices)
-    assert ("stdlib/compute/lib.rv/buffers" in hits) == bool(devices)
+    for name in ("buffers", "pair"):
+        assert (f"stdlib/compute/lib.rv/{name}" in hits) == bool(devices)
+    for name in ("upload_f32", "apply_f32", "download_f32", "shape", "reshape", "Allocation.drop"):
+        assert f"stdlib/compute/lib.rv/{name}" in hits
     assert ("stdlib/compute/geometry.rv/buffer_sizes" in hits) == bool(devices)
     assert "stdlib/compute/geometry.rv/plan" in hits
     assert "stdlib/compute/cpu_rows.rv/cpu_finish" in hits
-    assert ("stdlib/compute/vulkan.rv/Gpu.run" in hits) == ("vulkan" in devices)
-    assert ("stdlib/compute/opencl.rv/Device.run" in hits) == any(d.startswith("opencl") for d in devices)
+    for name in ("run", "upload", "download", "retire"):
+        assert (f"stdlib/compute/vulkan.rv/Gpu.{name}" in hits) == ("vulkan" in devices)
+        assert (f"stdlib/compute/opencl.rv/Device.{name}" in hits) == any(d.startswith("opencl") for d in devices)
     assert "stdlib/compute/cpu_rows.rv/cpu_rows" in hits
     for name in ("providers", "select_provider", "transfer_f32"):
         assert f"stdlib/compute/execution.rv/{name}" in hits
@@ -2929,8 +2933,10 @@ impl<T: Writer> Writer for Buffer<T> {
     board_helpers = {"core/arduino/avr_settings.rv/" + name
                      for name in contract_coverage.definitions(frozen / "core/arduino/avr_settings.rv")}
     assert archive_helpers and len(board_helpers) == 9
-    git_helpers = {"core/git/git_build.rv/" + name
-                   for name in contract_coverage.definitions(frozen / "core/git/git_build.rv")}
+    git_targets = contracts.TARGET_SOURCES["stdlib.git_build"]
+    assert {"git_build", "git_text", "git_sort", "git_queue", "git_zstream"} <= set(git_targets)
+    git_helpers = {f"core/git/{stem}.rv/{name}" for stem in git_targets
+                   for name in contract_coverage.definitions(frozen / f"core/git/{stem}.rv")}
     assert git_helpers and git_helpers <= set(adapters["sources"]["missing"])
     lc_helpers = {f"core/system/{stem}.rv/{name}" for stem in ("aws_lc_build", "aws_lc_errors")
                   for name in contract_coverage.definitions(frozen / f"core/system/{stem}.rv")}

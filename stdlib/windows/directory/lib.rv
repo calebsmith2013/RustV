@@ -94,6 +94,27 @@ pub struct User {
     pub expires: u64,
 }
 
+/// Why a review could not establish account eligibility. No raw values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountIssue { MissingControl, InvalidControl, MissingExpiration, InvalidExpiration }
+
+/// Result of a scoped, single-object read after a missing status field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusCheck { Verified, Missing, Invalid, Denied, Unavailable, Changed, Ineligible }
+
+/// Diagnostic identity only. A rejected row never becomes a User or Profile.
+pub struct UnverifiedAccount {
+    pub id: Guid,
+    pub account: text,
+    pub issue: AccountIssue,
+}
+
+/// Complete, scoped results split by eligibility. Treat both lists as private.
+pub struct AccountReview<T> {
+    pub entries: Vec<T>,
+    pub unverified: Vec<UnverifiedAccount>,
+}
+
 /// A selectable organizational unit or default Users container. The caller
 /// can pass the complete DN to a new Directory::open on the same controller.
 #[derive(Clone, PartialEq, Eq)]
@@ -210,18 +231,62 @@ impl Entry {
     fn has(&self, &str key, &str value) -> bool {
         self.0.get(key).is_some_and(|values| values.iter().any(|v| v == value.as_bytes()))
     }
+    // A filtered or unverified account still occupies one identity in a review.
+    fn identity(&self) -> result<(Guid, text), Error> {
+        let account = self.string("sAMAccountName")?;
+        if account.is_empty() { return err(Error::Read); }
+        let id = Guid::from_directory(self.scalar("objectGUID")?.ok_or(Error::Read)?)?;
+        ok((id, account))
+    }
+    // Preserve the original fail-fast behavior unless a caller explicitly
+    // requested a review. Even rejected rows must have a distinct identity.
+    fn reject(&self, &mut option<Vec<UnverifiedAccount>> issues, &str field) -> result<option<User>, Error> {
+        let rejected = issues.as_mut().ok_or(Error::Account)?;
+        let (id, account) = self.identity()?;
+        let absent = matches!(self.scalar(field), Ok(None));
+        let issue = match (field, absent) {
+            ("userAccountControl", true) => AccountIssue::MissingControl,
+            ("userAccountControl", false) => AccountIssue::InvalidControl,
+            ("accountExpires", true) => AccountIssue::MissingExpiration,
+            ("accountExpires", false) => AccountIssue::InvalidExpiration,
+            _ => return err(Error::Read),
+        };
+        rejected.push(UnverifiedAccount { id, account, issue });
+        ok(none())
+    }
+    // Validate every review row, including those excluded by eligibility.
+    // Ordinary reads still check only users that passed the status filter.
+    fn checked_user(&self, &Scope scope, &mut option<Vec<UnverifiedAccount>> issues,
+        impl FnOnce(Guid, &str) -> bool accept) -> result<option<User>, Error> {
+        let user = self.user(scope, issues)?;
+        let valid = match &user {
+            Some(row) => accept(row.id, &row.account),
+            None if issues.is_some() => {
+                let (id, account) = self.identity()?;
+                accept(id, &account)
+            }
+            None => true,
+        };
+        if !valid { return err(Error::Incomplete); }
+        ok(user)
+    }
     // Discard disabled, non-user and expired accounts after checking the naming context.
-    fn user(&self, &Scope scope) -> result<option<User>, Error> {
+    fn user(&self, &Scope scope, &mut option<Vec<UnverifiedAccount>> issues) -> result<option<User>, Error> {
         let dn = self.string("distinguishedName")?;
         if dn.len() <= scope.base.len() || !inside(&dn, &scope.base) { return err(Error::Scope); }
-        let flags = u32::try_from(self.number("userAccountControl").map_err(|_| Error::Account)?)
-            .map_err(|_| Error::Account)?;
+        let Some(flags) = self.number("userAccountControl").ok().and_then(|n| u32::try_from(n).ok())
+            else { return self.reject(issues, "userAccountControl"); };
         let account = self.string("sAMAccountName")?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| Error::Read)?;
         let filetime = (now.as_nanos() / 100) + 116_444_736_000_000_000;
         if !logic::rv__directory_person(u64::from(flags), account.clone()) { return ok(none()); }
         // Do not require unrelated attributes of an ineligible account.
-        let expires = self.number("accountExpires").map_err(|_| Error::Account)?;
+        let Ok(expires) = self.number("accountExpires") else {
+            return self.reject(issues, "accountExpires");
+        };
+        if expires > i64::MAX as u64 && issues.is_some() {
+            return self.reject(issues, "accountExpires");
+        }
         if !logic::rv__directory_current(expires, u64::try_from(filetime).unwrap_or(u64::MAX)) {
             return ok(none());
         }
@@ -297,6 +362,8 @@ pub struct Directory {
     domain: text,
     scope: Scope,
     writable: bool,
+    rechecks_left: usize,
+    rechecks: BTreeMap<Guid, StatusCheck>,
 }
 
 impl Directory {
@@ -333,7 +400,8 @@ impl Directory {
             !check.entries[0].string("distinguishedName")?.eq_ignore_ascii_case(base) {
             return err(Error::Scope);
         }
-        ok(Self { session, writable, domain: domain.clone(), scope: Scope { server: controller.to_ascii_lowercase(),
+        ok(Self { session, writable, rechecks_left: 0, rechecks: BTreeMap::new(),
+            domain: domain.clone(), scope: Scope { server: controller.to_ascii_lowercase(),
             base: base.to_owned(), group: group.map(str::to_owned) } })
     }
 
@@ -343,6 +411,116 @@ impl Directory {
     pub fn base(&self) -> &str { &self.scope.base }
     /// Report whether the controller permits writes. Directory permissions still apply.
     pub fn writable(&self) -> bool { self.writable }
+
+    /// Allow at most 256 single-object status checks across subsequent reviews.
+    /// Zero (the default) disables them. Strict reads and updates ignore this budget.
+    pub fn set_status_recheck_limit(&mut self, usize limit) {
+        self.rechecks_left = limit.min(256);
+    }
+
+    /// Get the result of a second read in the last user scan or GUID lookup.
+    /// No entry means that the SDK did not retry that identity.
+    pub fn status_recheck(&self, Guid id) -> option<StatusCheck> {
+        self.rechecks.get(&id).copied()
+    }
+
+    // Retain only missing statuses, never filtered or malformed records. Do
+    // not issue further queries until all initial identities have been checked.
+    fn defer(&self, &mut BTreeMap<Guid, Entry> pending, &option<Vec<UnverifiedAccount>> issues,
+        Entry row) -> result<(), Error> {
+        if pending.len() >= self.rechecks_left { return ok(()); }
+        if let Some(last) = issues.as_ref().and_then(|list| list.last()) {
+            if matches!(last.issue, AccountIssue::MissingControl | AccountIssue::MissingExpiration)
+                && last.id == row.identity()?.0 {
+                // A missing control stops the first status check before
+                // expiration is read. A malformed expiration must not use
+                // a retry that another identity could still benefit from.
+                if last.issue == AccountIssue::MissingControl {
+                    match row.scalar("accountExpires") {
+                        Ok(None) => (),
+                        Ok(Some(_)) if matches!(row.number("accountExpires"), Ok(v) if v <= i64::MAX as u64) => (),
+                        _ => return ok(()),
+                    }
+                }
+                // The exact-object reply must agree with the original
+                // principal. An unreadable one cannot be compared safely.
+                if row.string("userPrincipalName").is_err() { return ok(()); }
+                pending.insert(last.id, row);
+            }
+        }
+        ok(())
+    }
+
+    // Ask for the entire original projection on the same connection and
+    // base object. Enforce the group and GUID in the filter. Never combine
+    // individual fields from two replies or accept a replacement identity.
+    fn read_again(&mut self, &UnverifiedAccount issue, &Entry original, &[&'static str] fields)
+        -> result<(StatusCheck, option<(User, Entry)>), Error> {
+        let dn = original.string("distinguishedName")?;
+        let predicate = self.scope.predicate(&issue.id.predicate());
+        let page = match self.session.query(&dn, &predicate, fields, false, none(), 1) {
+            Err(Error::Denied) => return ok((StatusCheck::Denied, none())),
+            Err(Error::MissingBase) => return ok((StatusCheck::Unavailable, none())),
+            other => other?,
+        };
+        if !page.next.is_empty() || page.entries.len() > 1 { return err(Error::Incomplete); }
+        let Some(entry) = page.entries.into_iter().next() else {
+            return ok((StatusCheck::Unavailable, none()));
+        };
+        let (id, account) = entry.identity()?;
+        if id != issue.id { return err(Error::Incomplete); }
+        let path = entry.string("distinguishedName")?;
+        if !inside(&path, &self.scope.base) { return err(Error::Scope); }
+        if path != dn || account != issue.account {
+            return ok((StatusCheck::Changed, none()));
+        }
+        let Ok(principal) = entry.string("userPrincipalName") else {
+            return ok((StatusCheck::Invalid, none()));
+        };
+        if principal != original.string("userPrincipalName")? {
+            return ok((StatusCheck::Changed, none()));
+        }
+        let mut problems = some(Vec::new());
+        let Some(user) = entry.user(&self.scope, &mut problems)? else {
+            let status = match problems.as_ref().and_then(|p| p.first()).map(|p| p.issue) {
+                Some(AccountIssue::MissingControl | AccountIssue::MissingExpiration) => StatusCheck::Missing,
+                Some(_) => StatusCheck::Invalid,
+                None => StatusCheck::Ineligible,
+            };
+            return ok((status, none()));
+        };
+        for key in ["userAccountControl", "accountExpires", "uSNChanged"] {
+            if let Some(old) = original.0.get(key).filter(|v| !v.is_empty()) {
+                if entry.0.get(key) != some(old) { return ok((StatusCheck::Changed, none())); }
+            }
+        }
+        ok((StatusCheck::Verified, some((user, entry))))
+    }
+
+    // One attempt per candidate per review. A failed transport or ambiguous
+    // reply still invalidates the entire operation. A denial holds just that row.
+    fn recheck(&mut self, &mut Vec<UnverifiedAccount> issues, BTreeMap<Guid, Entry> pending,
+        &[&'static str] fields, &mut impl FnMut() -> bool stop)
+        -> result<Vec<(User, Entry)>, Error> {
+        let mut verified = Vec::new();
+        if pending.is_empty() { return ok(verified); }
+        let mut held = Vec::new();
+        for issue in issues.drain(..) {
+            if let Some(original) = pending.get(&issue.id) {
+                if stop() { return err(Error::Cancelled); }
+                self.rechecks_left -= 1;
+                let (status, record) = self.read_again(&issue, original, fields)?;
+                self.rechecks.insert(issue.id, status);
+                if let Some(item) = record {
+                    verified.push(item);
+                    continue;
+                }
+            }
+            held.push(issue);
+        }
+        *issues = held;
+        ok(verified)
+    }
 
     // Some servers reject a critical paging control. For a small scope only,
     // start a separate bounded search from scratch on the same connection.
@@ -390,50 +568,91 @@ impl Directory {
         err(Error::Limit)
     }
 
+    // Validate the entire unpaged GUID batch before reading details or policy.
+    // An account may leave scope between calls, so absent rows are permitted.
+    fn lookup_accounts(&mut self, &[Guid] ids, &[&'static str] extra, bool review)
+        -> result<AccountReview<(User, Entry)>, Error> {
+        self.rechecks.clear();
+        let mut pending = BTreeMap::new();
+        if !(1..=LOOKUP).contains(&ids.len()) { return err(Error::Invalid); }
+        let mut wanted: BTreeSet<_> = ids.iter().copied().collect();
+        if wanted.len() != ids.len() { return err(Error::Invalid); }
+        let selector: text = ids.iter().map(|id| id.predicate()).collect();
+        let predicate = self.scope.predicate(&format!("(|{selector})"));
+        let mut attributes = IDENTITY.to_vec();
+        attributes.extend_from_slice(extra);
+        let page = self.session.query(&self.scope.base, &predicate, &attributes, true,
+            none(), ids.len())?;
+        if !page.next.is_empty() || page.entries.len() > ids.len() { return err(Error::Incomplete); }
+        let mut issues = review.then(Vec::new);
+        let mut accounts = BTreeSet::new();
+        let mut entries = Vec::new();
+        for entry in page.entries {
+            let user = entry.checked_user(&self.scope, &mut issues, |id, name| {
+                wanted.remove(&id) && (!review || accounts.insert(name.to_lowercase()))
+            })?;
+            if let Some(user) = user { entries.push((user, entry)); }
+            else { self.defer(&mut pending, &issues, entry)?; }
+        }
+        let mut unverified = issues.unwrap_or_default();
+        entries.extend(self.recheck(&mut unverified, pending, &attributes, &mut || false)?);
+        ok(AccountReview { entries, unverified })
+    }
+
     /// Fetch direct group names and organization details only on request.
     /// No contact fields are read or writable through this operation.
     pub fn affiliations(&mut self, &[Guid] ids) -> result<Vec<Affiliation>, Error> {
-        self.read_affiliations(ids, false)
+        ok(self.read_affiliations(ids, false, false)?.entries)
     }
 
     /// Include same-domain group descriptions, domain and OU user policy
     /// links and matching local user policy evidence. This extra projection
     /// never authorizes access or changes any directory value.
     pub fn policy_affiliations(&mut self, &[Guid] ids) -> result<Vec<Affiliation>, Error> {
-        self.read_affiliations(ids, true)
+        ok(self.read_affiliations(ids, true, false)?.entries)
+    }
+
+    /// Separate unverified accounts during a read-only affiliation review.
+    /// Request policy evidence only with explicit permission.
+    pub fn review_affiliations(&mut self, &[Guid] ids, bool include_policy) -> result<AccountReview<Affiliation>, Error> {
+        self.read_affiliations(ids, include_policy, true)
     }
 
     // Resolve only requested GUIDs and collect optional policy evidence per batch.
-    fn read_affiliations(&mut self, &[Guid] ids, bool include_policy) -> result<Vec<Affiliation>, Error> {
-        let mut wanted: BTreeSet<_> = ids.iter().copied().collect();
-        if !(1..=LOOKUP).contains(&ids.len()) || wanted.len() != ids.len() {
-            return err(Error::Invalid);
-        }
-        let selector: text = ids.iter().map(|id| id.predicate()).collect();
-        let predicate = self.scope.predicate(&format!("(|{selector})"));
-        let mut attributes = IDENTITY.to_vec();
-        attributes.extend(ORGANIZATION);
+    fn read_affiliations(&mut self, &[Guid] ids, bool include_policy, bool review)
+        -> result<AccountReview<Affiliation>, Error> {
+        let mut attributes = ORGANIZATION.to_vec();
         if include_policy { attributes.push("objectSid"); }
+        let selected = self.lookup_accounts(ids, &attributes, review)?;
         let mut lookup = policy::Lookup::default();
-        let page = self.session.query(&self.scope.base, &predicate, &attributes, true,
-            none(), ids.len())?;
         let mut output = Vec::new();
-        for entry in page.entries {
-            if let Some(user) = entry.user(&self.scope)? {
-                if !wanted.remove(&user.id) { return err(Error::Incomplete); }
-                let mut data = entry.affiliation(user)?;
-                if include_policy {
-                    data.policy = some(lookup.read(self.session.as_mut(), &self.domain, &data,
-                        entry.scalar("objectSid")?));
-                }
-                output.push(data);
+        for (user, entry) in selected.entries {
+            let mut data = entry.affiliation(user)?;
+            if include_policy {
+                data.policy = some(lookup.read(self.session.as_mut(), &self.domain, &data,
+                    entry.scalar("objectSid")?));
             }
+            output.push(data);
         }
-        ok(output)
+        ok(AccountReview { entries: output, unverified: selected.unverified })
     }
 
     /// Return a complete listing or an error. Poll for cancellation between pages.
     pub fn users(&mut self, impl FnMut() -> bool stop) -> result<Vec<User>, Error> {
+        ok(self.read_users(stop, false)?.entries)
+    }
+
+    /// Identify rows with unreadable account status without treating them
+    /// as users. An incomplete scan never returns either result list.
+    pub fn review_users(&mut self, impl FnMut() -> bool stop) -> result<AccountReview<User>, Error> {
+        self.read_users(stop, true)
+    }
+
+    // Both paths require complete pages and unique identities across the entire scan.
+    fn read_users(&mut self, impl FnMut() -> bool stop, bool review) -> result<AccountReview<User>, Error> {
+        self.rechecks.clear();
+        let mut pending = BTreeMap::new();
+        let mut issues = review.then(Vec::new);
         let mut cancelled = stop;
         let mut users = Vec::new();
         let mut ids = BTreeSet::new();
@@ -448,14 +667,18 @@ impl Directory {
             if count > 100_000 { return err(Error::Limit); }
             if page.entries.is_empty() && !page.next.is_empty() { return err(Error::Incomplete); }
             for row in page.entries {
-                if let Some(user) = row.user(&self.scope)? {
-                    if !ids.insert(user.id) || !accounts.insert(user.account.to_lowercase()) {
-                        return err(Error::Incomplete);
-                    }
-                    users.push(user);
-                }
+                let user = row.checked_user(&self.scope, &mut issues, |id, name| {
+                    ids.insert(id) && accounts.insert(name.to_lowercase())
+                })?;
+                if let Some(user) = user { users.push(user); }
+                else { self.defer(&mut pending, &issues, row)?; }
             }
-            if page.next.is_empty() { return ok(users); }
+            if page.next.is_empty() {
+                let mut unverified = issues.unwrap_or_default();
+                let checked = self.recheck(&mut unverified, pending, &IDENTITY, &mut cancelled)?;
+                users.extend(checked.into_iter().map(|(user, _)| user));
+                return ok(AccountReview { entries: users, unverified });
+            }
             cookie = page.next;
         }
         err(Error::Limit)
@@ -464,26 +687,25 @@ impl Directory {
     /// Read the requested attributes for up to 64 unique users. Accounts that
     /// left the scope or are no longer eligible do not appear in the result.
     pub fn profiles(&mut self, &[Guid] ids, &[Field] fields) -> result<Vec<Profile>, Error> {
-        let mut wanted: BTreeSet<_> = ids.iter().copied().collect();
-        if !(1..=LOOKUP).contains(&ids.len()) || wanted.len() != ids.len()
-            || fields.iter().collect::<BTreeSet<_>>().len() != fields.len() {
-            return err(Error::Invalid);
-        }
-        let selector: text = ids.iter().map(|id| id.predicate()).collect();
-        let predicate = self.scope.predicate(&format!("(|{selector})"));
-        let mut attributes = IDENTITY.to_vec();
-        attributes.extend(JOB);
+        ok(self.read_profiles(ids, fields, false)?.entries)
+    }
+
+    /// Review profiles and report any unreadable account status separately.
+    pub fn review_profiles(&mut self, &[Guid] ids, &[Field] fields) -> result<AccountReview<Profile>, Error> {
+        self.read_profiles(ids, fields, true)
+    }
+
+    // Keep update preflight and read-back strict. Only review calls collect issues.
+    fn read_profiles(&mut self, &[Guid] ids, &[Field] fields, bool review) -> result<AccountReview<Profile>, Error> {
+        if fields.iter().collect::<BTreeSet<_>>().len() != fields.len() { return err(Error::Invalid); }
+        let mut attributes = JOB.to_vec();
         attributes.extend(fields.iter().map(|f| f.attribute()));
-        let result = self.session.query(&self.scope.base, &predicate, &attributes, true,
-            none(), ids.len())?;
+        let selected = self.lookup_accounts(ids, &attributes, review)?;
         let mut output = Vec::new();
-        for entry in result.entries {
-            if let Some(user) = entry.user(&self.scope)? {
-                if !wanted.remove(&user.id) { return err(Error::Incomplete); }
-                output.push(entry.profile(&self.scope, user, fields)?);
-            }
+        for (user, entry) in selected.entries {
+            output.push(entry.profile(&self.scope, user, fields)?);
         }
-        ok(output)
+        ok(AccountReview { entries: output, unverified: selected.unverified })
     }
 
     /// Apply one non-empty, explicit set of contact replacements to an existing

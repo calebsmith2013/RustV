@@ -7,8 +7,7 @@ struct ModuleHeader(text namespace, map<text,(text,int)> imports, set<text> exte
                     set<int> omit, int body);
 struct ModuleMembers(map<text,bool> items, set<int> omit, set<int> literals);
 struct ModuleScope(ModuleHeader header, set<int> omit, set<int> literals);
-struct ModuleEdit(int first, int last, list<text> words);
-struct ModulePlan(text imports, list<list<ModuleEdit>> edits);
+struct ModulePlan(text imports, list<list<SourcePart>> edits);
 
 fn module_header(list<text> words, list<text> interfaces,
                  mut fn(text) -> text namespace,
@@ -162,26 +161,27 @@ fn module_collect(list<text> words, ModuleHeader header, mut map<text,bool> item
     ok(ModuleMembers(items, omit, literals))
 }
 
-// Keep the source of each edit alongside it. The last word of a
-// qualified reference is the member that diagnostics should underline.
+// Keep unchanged ranges in source order. A qualified reference points
+// at the member, while all words in a shorthand expansion share its site.
 fn module_edits(list<text> words, ModuleScope scope, map<text,map<text,bool>> modules)
-        -> result<list<ModuleEdit>,(int,text)> {
+        -> result<list<SourcePart>,(int,text)> {
     let h = scope.header;
     for (name, pos) in map_values(h.imports) {
         if !map_contains(modules, name) {
             return err((pos, spelling_unknown("local module", name, map_keys(modules))));
         }
     }
-    let mut edits = list<ModuleEdit>();
+    let mut edits = list<SourcePart>();
     let own = option_unwrap_or(map_get(modules, h.namespace), map<text,bool>());
     if map_len(own) == 0 && map_len(h.imports) == 0 && set_len(scope.omit) == 0 { return ok(edits); }
     let mut braces = list<bool>();
+    let mut cursor = 0;
     let mut i = 0;
     while i < list_len(words) {
         if set_contains(scope.omit, i) {
-            let start = i;
+            if cursor<i { push(edits, SourcePart::Original(cursor,i)); }
             while i < list_len(words) && set_contains(scope.omit, i) { i += 1; }
-            push(edits, ModuleEdit(start, i-1, list<text>()));
+            cursor=i;
             continue;
         }
         let name = words[i];
@@ -213,8 +213,10 @@ fn module_edits(list<text> words, ModuleScope scope, map<text,map<text,bool>> mo
                     if !public && owner != h.namespace {
                         return err((i+2, owner + "." + member + " is private\n  = add `pub` to its declaration to share it"));
                     }
-                    push(edits, ModuleEdit(i, i+2, [module_symbol(owner, member)]));
+                    if cursor<i { push(edits, SourcePart::Original(cursor,i)); }
+                    push(edits, SourcePart::Token(i+2,module_symbol(owner,member)));
                     i += 3;
+                    cursor=i;
                     continue;
                 }
             }
@@ -224,12 +226,22 @@ fn module_edits(list<text> words, ModuleScope scope, map<text,map<text,bool>> mo
                 let external = next == "." && set_contains(h.external, name);
                 if !label && !external {
                     let value = module_symbol(h.namespace, name);
-                    let expanded = if named && (next == "," || next == "}") { [name, ":", value] } else { [value] };
-                    push(edits, ModuleEdit(i, i, expanded));
+                    if cursor<i { push(edits, SourcePart::Original(cursor,i)); }
+                    if named && (next == "," || next == "}") {
+                        push(edits, SourcePart::Token(i,name));
+                        push(edits, SourcePart::Token(i,":"));
+                    }
+                    push(edits, SourcePart::Token(i,value));
+                    cursor=i+1;
                 }
             }
         }
         i += 1;
+    }
+    // An empty layout means unchanged. A header-only file needs an
+    // explicit empty range to remove every token.
+    if cursor>0 && (cursor<list_len(words) || list_len(edits)==0) {
+        push(edits, SourcePart::Original(cursor,list_len(words)));
     }
     ok(edits)
 }
@@ -281,7 +293,7 @@ fn module_bind(list<list<text>> files, list<text> interfaces,
         put(modules, owner, members);
         push(scopes, ModuleScope(header, declarations.omit, declarations.literals));
     }
-    let mut edits = list<list<ModuleEdit>>();
+    let mut edits = list<list<SourcePart>>();
     for file, scope in scopes {
         match module_edits(files[file], scope, modules) {
             ok(changes) { push(edits, changes); }

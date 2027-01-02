@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The bundled client stores a twenty-byte object name. Its parser accepts
+// a prefix with an odd final digit and clears the unfilled low half.
+fn _git_oid_digit(int c) -> int {
+    if c>=48 && c<=57 { return c-48; }
+    if c>=65 && c<=70 { return c-55; }
+    if c>=97 && c<=102 { return c-87; }
+    16
+}
+
+// Render the same lowercase alphabet in paths and expanded identity markers.
+fn _git_oid_hex(int digit) -> int {
+    if digit<10 { 48+digit } else { 87+digit }
+}
+
+// An invalid length leaves the output alone. A malformed digit leaves
+// the prefix decoded so far with zeros in the rest of the destination.
+fn _git_oid_parse(int kind, int size, fn(int) -> int read, mut fn(int,int) -> unit put_byte) -> int {
+    if kind!=1 { return 1; }
+    if size==0 { return 2; }
+    if size>40 { return 3; }
+    for i in 0..20 { put_byte(i,0); }
+    let mut upper = 0;
+    for i in 0..size {
+        let v = _git_oid_digit(read(i));
+        if v>15 { return 4; }
+        if (i&1)==0 { upper=v<<4; put_byte(i/2,upper); }
+        else { put_byte(i/2,upper|v); }
+    }
+    0
+}
+
+// Fixed-width formatting pads with NUL. A loose object path has a
+// directory separator after the first byte. No terminator is implicit.
+fn _git_oid_format(int size, bool path, bool present, fn(int) -> int read,
+                   mut fn(int,int) -> unit write) -> unit {
+    for i in 0..size {
+        if !present { write(i,0); continue; }
+        if path && i==2 { write(i,47); continue; }
+        let at = if path && i>2 { i-1 } else { i };
+        if at>=40 { write(i,0); continue; }
+        let value = read(at/2);
+        let digit = if (at&1)==0 { value>>4 } else { value&15 };
+        write(i,_git_oid_hex(digit));
+    }
+}
+
+// Binary prefix comparisons ignore an unrequested low nibble.
+fn _git_oid_compare(int count, fn(int) -> int a, fn(int) -> int b) -> i32 {
+    let digits = if count>40 { 40 } else { count };
+    for i in 0..(digits/2) {
+        let x = a(i);
+        let y = b(i);
+        if x!=y { return option_unwrap_or(to_i32(x),0i32)-option_unwrap_or(to_i32(y),0i32); }
+    }
+    if (digits&1)!=0 {
+        let i = digits/2;
+        return option_unwrap_or(to_i32(a(i)&240),0i32)-option_unwrap_or(to_i32(b(i)&240),0i32);
+    }
+    0i32
+}
+
+// String comparisons treat the low half of a final unmatched digit
+// as zero. A complete ID ignores later characters in the string.
+fn _git_oid_string(fn(int) -> int read, fn(int) -> int string) -> i32 {
+    for i in 0..20 {
+        let first = string(i*2);
+        if first==0 { return 0i32; }
+        let upper = _git_oid_digit(first);
+        if upper>15 { return -1i32; }
+        let next = string(i*2+1);
+        let low = if next==0 { 0 } else { _git_oid_digit(next) };
+        if low>15 { return -1i32; }
+        let byte = upper*16+low;
+        let actual = read(i);
+        if actual!=byte { return option_unwrap_or(to_i32(actual),0i32)-option_unwrap_or(to_i32(byte),0i32); }
+        if next==0 { return 0i32; }
+    }
+    0i32
+}
+
+// One branch occupies sixteen slots. Each link uses its top bit for a
+// leaf. The leaf owns the original ID packed into ten of the same slots,
+// so the native caller can reuse its input buffer immediately.
+struct _GitShort(int minimum, bool full, list<u16> cells);
+// Start with one empty root node and the requested minimum width.
+fn _git_short_start(int minimum) -> _GitShort {
+    let mut cells = list<u16>();
+    for i in 0..16 { push(cells,0u16); }
+    _GitShort(minimum,false,cells)
+}
+
+// Four digits fit in each cell. Reject a malformed ID before changing
+// the trie. The shortener accepts complete object names only.
+fn _git_short_key(fn(int) -> int read) -> option<list<u16>> {
+    let mut key = list<u16>();
+    for i in 0..10 {
+        let mut value = 0;
+        for j in 0..4 {
+            let digit = _git_oid_digit(read(i*4+j));
+            if digit>15 { return none(); }
+            value=value*16+digit;
+        }
+        push(key,to_u16(value)?);
+    }
+    some(key)
+}
+
+// Split a leaf only when another ID shares its prefix. Relocating one
+// old tail and adding one new tail each use exactly one node. At the
+// client's signed-short limit even subsequent queries report a full set.
+fn _git_short_insert(int initial, mut list<u16> cells, list<u16> key) -> _GitShort {
+    let mut node = 0;
+    let mut leaf = false;
+    for depth in 0..40 {
+        let group = depth/4;
+        let shift = 12-(depth%4)*4;
+        let digit = (option_unwrap_or(to_int(key[group]),0)>>shift)&15;
+        if leaf {
+            if list_len(cells)/16>=32766 { return _GitShort(initial,true,cells); }
+            let existing = (option_unwrap_or(to_int(cells[node+group]),0)>>shift)&15;
+            let moved = list_len(cells)/16;
+            for j in 0..16 {
+                let value = cells[node+j];
+                push(cells,value);
+                cells[node+j]=0u16;
+            }
+            cells[node+existing]=option_unwrap_or(to_u16(32768+moved),0u16);
+        }
+        let link = option_unwrap_or(to_int(cells[node+digit]),0);
+        if link==0 {
+            let next = list_len(cells)/16;
+            if next>=32766 { return _GitShort(initial,true,cells); }
+            cells[node+digit]=option_unwrap_or(to_u16(32768+next),0u16);
+            for j in 0..10 { push(cells,key[j]); }
+            for j in 10..16 { push(cells,0u16); }
+            let minimum = if depth>=initial { depth+1 } else { initial };
+            return _GitShort(minimum,false,cells);
+        }
+        leaf=link>=32768;
+        if leaf { cells[node+digit]=option_unwrap_or(to_u16(link-32768),0u16); }
+        node=(link&32767)*16;
+    }
+    // The established result for a duplicate is one past the full width.
+    _GitShort(if initial<41 { 41 } else { initial },false,cells)
+}
+
+// Dynamic arrays start with eight elements and grow by half. Check
+// the intermediate multiplication as well as the allocation width.
+fn _git_oid_capacity(int used, int capacity, int limit) -> option<int> {
+    if used<capacity { return some(capacity); }
+    if used>capacity { return none(); }
+    if used<8 { return some(8); }
+    if capacity>limit/3 { return none(); }
+    let next = capacity*3/2;
+    if next>limit/20 { return none(); }
+    some(next)
+}

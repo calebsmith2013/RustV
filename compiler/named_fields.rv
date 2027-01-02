@@ -6,12 +6,23 @@ eq enum NamedRead {
     Skip,
     Expression,
     Short(text,int),
-    Expect(text,int)
+    Expect(option<int>,int)
 }
 
-// Use an empty label only for a record base. Both explicit and shorthand
-// entries need a constraint at the beginning of the value expression.
-fn named_entry(text name, int start, bool explicit,
+// Build one lookup for the entire literal. A duplicate declaration is
+// diagnosed separately. Preserve the first input while checking its use.
+fn named_slots(list<text> labels) -> map<text,int> {
+    let mut slots = map<text,int>();
+    for i in 0..list_len(labels) {
+        let label = labels[i];
+        if !map_contains(slots,label) { put(slots,label,i); }
+    }
+    slots
+}
+
+// Both explicit and shorthand entries constrain the beginning of the
+// value expression. Leave unknown fields to the declaration checker.
+fn named_entry(text name, int start, bool explicit, map<text,int> slots,
                mut fn(NamedRead) -> result<(int,text)> read) -> result<(int,text)> {
     let label = "p_"+name;
     let mut at = start;
@@ -21,16 +32,17 @@ fn named_entry(text name, int start, bool explicit,
     }
     let kind = if explicit { NamedRead::Expression } else { NamedRead::Short(name,start) };
     let (end,value) = read(kind)?;
-    read(NamedRead::Expect(label,at))?;
+    if let some(slot) = map_get(slots,label) { read(NamedRead::Expect(some(slot),at))?; }
     ok((end,label+": "+value))
 }
 
 // Track only supplied names, in source order, until the declaration
 // checker has the target record. A duplicate fails before its expression
 // is evaluated. Leave the closing brace for the shared delimiter check.
-fn named_fields(bool variant, mut int pos, fn(int) -> text word,
+fn named_fields(bool variant, mut int pos, list<text> labels, fn(int) -> text word,
                 mut fn(NamedRead) -> result<(int,text)> read)
                 -> result<(text,list<(text,int)>,bool)> {
+    let slots = named_slots(labels);
     let mut seen = set<text>();
     let mut names = list<(text,int)>();
     let mut fields = list<text>();
@@ -40,7 +52,7 @@ fn named_fields(bool variant, mut int pos, fn(int) -> text word,
             let start = read(NamedRead::Skip)?;
             if variant { return err("only records support a base value"); }
             let (end,value) = read(NamedRead::Expression)?;
-            read(NamedRead::Expect("",start.0))?;
+            read(NamedRead::Expect(none(),start.0))?;
             if word(end)!="}" { return err("the base value must be last in a record"); }
             push(fields,"..("+value+")");
             rest=true;
@@ -49,7 +61,7 @@ fn named_fields(bool variant, mut int pos, fn(int) -> text word,
         let (next,name) = read(NamedRead::Name)?;
         if !set_insert(seen,name) { return err("duplicate field "+name); }
         push(names,(name,pos));
-        let (end,field) = named_entry(name,pos,word(next)==":",|kind| read(kind))?;
+        let (end,field) = named_entry(name,pos,word(next)==":",slots,|kind| read(kind))?;
         push(fields,field);
         if word(end)!="," { break; }
         let comma = read(NamedRead::Skip)?;

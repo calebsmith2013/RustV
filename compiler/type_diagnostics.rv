@@ -71,6 +71,46 @@ fn conflict_labels((int,int) outer, (int,int) inner,
     (left,right)
 }
 
+// All diagnostic reads use the same interned table as the solver.
+// A parameter has a local spelling. Built-in views hide their element
+// type, but the ordinary iter.Iter<T> spelling includes it.
+fn term_display(TermTable table, int id, fn(int) -> int resolve,
+                fn(int) -> option<text> parameter) -> option<text> {
+    display_type(id,192,resolve,|i| {
+        if let some(name)=parameter(i) { return (name,0); }
+        let node=table.nodes[i];
+        let name=table.symbols[table.labels[i].symbol].name;
+        if let TypeKind::Iterator(view)=node.kind && view!=0 { return (name,0); }
+        (name,node.arity)
+    },|i,k| table.arguments[table.nodes[i].start+k])
+}
+
+// An incomplete rendering can still name the outermost constructor.
+fn term_outline(TermTable table, int id) -> text {
+    type_outline(table.symbols[table.labels[id].symbol].name,table.nodes[id].arity)
+}
+
+// Two symbols can have the same kind without the same spelling. Check
+// symbol identities, including both names of a nominal record, before
+// following their argument ranges. Parameter names affect display only.
+fn term_difference(TermTable table, int left, int right, bool strict, fn(int) -> int resolve)
+        -> option<(int,int)> {
+    type_difference(left,right,strict,resolve,|a,b| {
+        let node=table.nodes[a];
+        let variable=if let TypeKind::Variable=node.kind { true } else { false };
+        (table.labels[a].symbol==table.labels[b].symbol,variable,node.arity,table.nodes[b].arity)
+    },|i,k| table.arguments[table.nodes[i].start+k])
+}
+
+// Compare declared types before trying to display them. This path has
+// no substitution list and can encounter opaque leaves from the SDK.
+fn term_mismatch(TermTable table, int left, int right, fn(int) -> option<text> parameter)
+        -> option<(text,text)> {
+    let some(pair)=term_difference(table,left,right,false,|i| i) else { return none(); };
+    some(conflict_labels((left,right),pair,|id| term_display(table,id,|i| i,parameter),
+                         |id| term_outline(table,id)))
+}
+
 // An edit suggestion needs proof of agreement at every leaf. Ordinary
 // declaration checking ignores opaque host leaves. Keep the established
 // right-to-left order for the first conflicting field of a composite.

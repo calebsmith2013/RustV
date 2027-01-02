@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Public Git buffers hold counted bytes with a spare NUL. A terminated
+// string list needs a spare pointer. Validate both additions and the
+// final allocation width before asking the host to allocate.
+fn _git_buffer_slots(int count, bool terminated, int width, int limit) -> option<int> {
+    if width==0 { return none(); }
+    let max = limit/width;
+    if count>max || (terminated && count==max) { return none(); }
+    some(if terminated { count+1 } else { count })
+}
+
+// Existing storage stays in place if it is large enough. The empty
+// sentinel belongs to the client and must never reach its reallocator.
+eq enum _GitBufferGrowth { Keep, Allocate, Resize }
+
+// A null pointer can be resized, while the shared empty byte cannot.
+fn _git_buffer_growth(int capacity, int requested, bool sentinel) -> _GitBufferGrowth {
+    if requested<=capacity { return _GitBufferGrowth::Keep; }
+    if sentinel { _GitBufferGrowth::Allocate } else { _GitBufferGrowth::Resize }
+}
+
+// A counted buffer may contain a NUL long before its trailing sentinel.
+fn _git_buffer_nul(int count, fn(int) -> int read) -> bool {
+    for i in 0..count { if read(i)==0 { return true; } }
+    false
+}
+
+// Public arrays can have holes, while internal string lists cannot.
+// Publish the count only after the last copy succeeds. Roll back each
+// completed allocation on failure, including in a terminated list.
+fn _git_copy_strings(int count, bool sparse, fn(int) -> bool present,
+                     mut fn(int,int) -> bool duplicate, mut fn(int) -> unit release)
+                     -> option<int> {
+    let mut used = 0;
+    for i in 0..count {
+        let exists = present(i);
+        if !exists && sparse { continue; }
+        if !exists || !duplicate(i,used) {
+            for j in 0..used { release(j); }
+            return none();
+        }
+        used+=1;
+    }
+    some(used)
+}
+
+// Compare byte prefixes up to the first shared terminator. A zero-width
+// prefix matches the first entry of a nonempty list, including an empty one.
+fn _git_has_prefix(int count, int width, fn(int) -> int key,
+                   fn(int,int) -> int read) -> bool {
+    for i in 0..count {
+        let mut equal = true;
+        for j in 0..width {
+            let c = key(j);
+            if c!=read(i,j) { equal=false; break; }
+            if c==0 { break; }
+        }
+        if equal { return true; }
+    }
+    false
+}
+
+// Key matching requires a delimiter. Only bytes before its first
+// occurrence participate in the prefix test.
+fn _git_has_key(int count, int delimiter, fn(int) -> int key,
+                fn(int,int) -> int read) -> bool {
+    let mut i = 0;
+    loop {
+        let c = key(i);
+        if c==0 { return false; }
+        if c==delimiter { return _git_has_prefix(count,i,key,read); }
+        i+=1;
+    }
+}

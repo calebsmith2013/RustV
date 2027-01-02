@@ -108,18 +108,51 @@ fn test_module_declarations() -> result<unit> {
     })
 }
 
-// Expand the plan like the bridge, asserting that no two ranges overlap.
-fn edit_example(list<text> input, list<ModuleEdit> edits) -> result<list<text>> {
+// Expand a source layout independently. Replacements can share a
+// location but may never refer to a previously consumed input span.
+fn edit_example(list<text> input, list<SourcePart> edits) -> result<list<text>> {
+    if list_len(edits)==0 { return ok(input); }
     let mut out = list<text>();
-    let mut i = 0;
+    let mut cursor = 0;
+    let mut token = false;
     for edit in edits {
-        if edit.first < i || edit.last < edit.first || edit.last >= list_len(input) { return err("bad range"); }
-        while i < edit.first { push(out, input[i]); i += 1; }
-        for word in edit.words { push(out, word); }
-        i = edit.last + 1;
+        match edit {
+            SourcePart::Original(first,end) {
+                if first<cursor || first>end || end>list_len(input) { return err("bad range"); }
+                for i in first..end { push(out,input[i]); }
+                cursor=end;
+                token=false;
+            }
+            SourcePart::Token(at,word) {
+                if (at<cursor && (!token || at+1!=cursor)) || at>=list_len(input) { return err("bad site"); }
+                push(out,word);
+                cursor=at+1;
+                token=true;
+            }
+        }
     }
-    while i < list_len(input) { push(out, input[i]); i += 1; }
     ok(out)
+}
+
+fn test_module_layouts() -> result<unit> {
+    trials(|n| {
+        let label = "Q"+int_text(n);
+        let file = ["module","m",";"];
+        let ok(only) = bind_example([file]) else { return err("empty module"); };
+        test.equal(only.edits[0],[SourcePart::Original(3,3)]);
+        test.equal(edit_example(file,only.edits[0])?,list<text>());
+        let plain = ["fn",label,"(",")","{","}"];
+        let ok(keep) = bind_example([plain]) else { return err("main"); };
+        test.equal(keep.edits[0],list<SourcePart>());
+        test.equal(edit_example(plain,keep.edits[0])?,plain);
+        let local = ["module","m",";","fn",label,"(",")","{","X",".","{",label,"}","}"];
+        let ok(plan) = bind_example([local]) else { return err("shorthand"); };
+        let member = module_symbol("m",label);
+        test.equal(plan.edits[0],[SourcePart::Original(3,4),SourcePart::Token(4,member),
+                   SourcePart::Original(5,11),SourcePart::Token(11,label),SourcePart::Token(11,":"),
+                   SourcePart::Token(11,member),SourcePart::Original(12,14)]);
+        ok(())
+    })
 }
 
 fn test_module_binding() -> result<unit> {
@@ -139,7 +172,7 @@ fn test_module_binding() -> result<unit> {
         let member = module_symbol(name, x);
         let row = module_symbol(name, "Row");
         test.equal(edit_example(call, plan.edits[0])?, [member, "(", x, ":", x, ")"]);
-        test.equal(plan.edits[0][1].last, 8);
+        test.equal(plan.edits[0], [SourcePart::Token(8,member),SourcePart::Original(9,14)]);
         test.equal(edit_example(definition, plan.edits[1])?,
                    ["fn", member, "(", ")", "{", "}", "struct", row, "(", "int", x, ")", ";"]);
         test.equal(edit_example(shared, plan.edits[2])?,
@@ -170,7 +203,7 @@ fn test_module_visibility() -> result<unit> {
         let ok(private) = bind_example([kit, ["module", "kit", ";", "use", "local", "kit", ";", "kit", ".", secret]]) else {
             return err("private member visible inside module");
         };
-        test.equal(private.edits[1][1].words, [module_symbol("kit", secret)]);
+        test.equal(private.edits[1], [SourcePart::Token(9,module_symbol("kit",secret))]);
         let h = ModuleHeader("", map<text,(text,int)>(), set<text>(), set<int>(), 0);
         let ok(empty) = module_edits([], ModuleScope(h, h.omit, set<int>()), map<text,map<text,bool>>()) else {
             return err("no edits expected");
@@ -251,6 +284,12 @@ fn test_module_edit_limits() -> result<unit> {
         let ok(plan) = module_edits(words, scope, map<text,map<text,bool>>()) else {
             return err("omitted file");
         };
+        let mut tail=set<int>();
+        set_insert(tail,list_len(words)-1);
+        let trimmed=ModuleHeader("",map<text,(text,int)>(),set<text>(),tail,0);
+        let ok(kept)=module_edits(words,ModuleScope(trimmed,tail,set<int>()),map<text,map<text,bool>>())
+            else { return err("omitted tail"); };
+        test.equal(edit_example(words,kept)?,words[..list_len(words)-1]);
         test.equal(edit_example(words, plan)?, list<text>());
         ok(())
     })

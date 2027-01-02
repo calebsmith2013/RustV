@@ -79,7 +79,7 @@ fn shape_and_accessors() {
     let left = a.field("n").unwrap().list().unwrap();
     let right = b.field("n").unwrap().list().unwrap();
     for (x, y) in left.iter().zip(right) {
-        assert_eq!(x.uint(), y.uint());
+        assert_eq!(x.uint(), scanner::rv_driver_number(y.clone(),usize::MAX as u64).map(|v| v as usize));
         assert_eq!(x.optional("a").err(), y.optional("a").err());
     }
     for n in 126..132 {

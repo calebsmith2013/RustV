@@ -90,9 +90,9 @@ fn filters(compute.Session session) -> result<unit> {
     let mask = tensor.with_value(tensor.filled([5, 3], 9f64)?, [2, 1], 3f64)?;
     let centers = await_rust(compute.filter_f32(session, planes, mask))?;
     close(centers.value, tensor.create([3, 1, 1], [3f64, -6f64, 12f64])?)?;
-    // The last workgroup wraps to the second dispatch row. Mark its
-    // last element so missing, duplicated and truncated stores show up.
-    let width = 65535 * 8 + 3;
+    // Cross the 65,535-group limit and check the partial last group
+    // on the second dispatch row with a distinct final sample.
+    let width = 65535 * 64 + 3;
     let wide = tensor.with_value(tensor.filled([1, width], 2f64)?, [0, width - 1], 9f64)?;
     let identity = tensor.filled([1, 1], 1f64)?;
     let spanning = await_rust(compute.filter_f32(session, wide, identity))?;

@@ -20,7 +20,9 @@ fn studio_actions(Studio s) -> list<(text,text,text)> {
         ("toggle-explorer","Toggle explorer","Ctrl+backslash"),("dock-toggle","Toggle side panel","Ctrl+J")];
     for field in setting_fields(s.view.saved) {
         let title="Settings   ·   "+field.name+"   ·   "+setting_title(field.page);
-        let hint=field.group+"   ·   "+setting_text(field);
+        let hint=if field.key=="timeshifting" { "Automatic theme   ·   "+setting_text(field) }
+            else if field.key=="theme" && time_shifting(s.view.saved) { "TimeShifting   ·   "+theme_title(active_theme()) }
+            else { field.group+"   ·   "+setting_text(field) };
         push(commands,("prefs:field:"+field.key,title,hint));
     }
     if w.project.target!="" {

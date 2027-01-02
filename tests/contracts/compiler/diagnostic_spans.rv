@@ -65,3 +65,59 @@ fn test_compiler_diagnostic_json() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_diagnostic_ranges() -> result<unit> {
+    trials(|n| {
+        let pad = text.repeat(" ",n%20);
+        let source = pad+"3e-4+雪 .";
+        let first = text.byte_len(pad);
+        let positions = [first,first+4,first+4,first+5,first+9];
+        let size = text.byte_len(source);
+        let read = |i| text_byte_at(source,i);
+        let spans = diagnostic_ranges(list_len(positions),size,|i| positions[i],|i,at| {
+            if i==2 || i==4 { some(1) } else { none::<int>() }
+        },read);
+        test.equal(spans,[(first,first+4),(first+4,first+5),(first+5,first+8),(first+9,size)]);
+        for (at,stop) in spans {
+            test.equal(diagnostic_stop(spans,at,read),stop);
+        }
+        test.equal(diagnostic_stop(spans,first+8,read),first+9);
+        test.equal(diagnostic_stop(spans,size,read),size);
+        test.equal(diagnostic_stop(list<(int,int)>(),first+5,read),first+8);
+        let count = n%257;
+        let long = diagnostic_ranges(count,count*2,|i| i*2,|i,at| some(1),|i| 97);
+        if count!=0 {
+            let index = draw(n,0)%count;
+            test.equal(diagnostic_stop(long,index*2,|i| 97),index*2+1);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_diagnostic_members() -> result<unit> {
+    let quote = |s| "\""+s+"\"";
+    let empty = list<text>();
+    test.equal(diagnostic_rows(empty,none(),none(),quote),"");
+    test.equal(diagnostic_rows(["1","2"],some("a"),some("ignored"),quote),"1,2");
+    test.equal(diagnostic_rows(empty,some("b"),some("error\n  = detail"),quote),
+        "{\"package\":\"b\",\"severity\":\"error\",\"code\":null,\"message\":\"error\","+
+        "\"location\":null,\"help\":[\"detail\"],\"related\":[]}");
+    test.equal(diagnostic_report(true,false,""),"{\"format\":\"rustv-check-v1\",\"ok\":true,\"diagnostics\":[]}");
+    let (required,entries,checked) = diagnostic_members(0,|i| (false,true,"bad"));
+    test.expect(!required && entries=="" && is_ok(checked),"empty workspace");
+    trials(|n| {
+        let count = 2+draw(n,0)%37;
+        let mut visits = list<int>();
+        let (host,rows,status) = diagnostic_members(count,|i| {
+            push(visits,i);
+            (i%2==1,i==1,int_text(i))
+        });
+        test.equal(visits,[for i in 0..count { i }]);
+        test.expect(host && is_err(status),"successful member requires host");
+        let want = text_join([for i in 0..count if i%2==0 { int_text(i) }],",");
+        test.equal(rows,want);
+        test.equal(diagnostic_report(false,host,rows),
+            "{\"format\":\"rustv-check-v1\",\"ok\":false,\"diagnostics\":["+want+"],\"requires\":[\"host\"]}");
+        ok(())
+    })
+}

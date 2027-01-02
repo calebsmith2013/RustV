@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Two different operations use the same smoothed signal. Only the final
+// signals are needed on the host.
+use sdk compute;
+use std tensor;
+
+fn main() -> result<unit> {
+    let backend = if list_len(args()) == 0 { "cpu" } else { path_text(args()[0])? };
+    let session = compute.open(backend)?;
+    let device = compute.info(session);
+    let input = tensor.create([1, 5], [0f64, 0f64, 16f64, 0f64, 0f64])?;
+    let kernel = tensor.create([1, 3], [0.25f64, 0.5f64, 0.25f64])?;
+    let smooth = [compute.filter(kernel)];
+    let threshold = [compute.bias(tensor.filled([], -3f64)?), compute.relu()];
+
+    let signal = await_rust(compute.upload_f32(session, input))?;
+    let once = await_rust(compute.apply_f32(signal, smooth))?;
+    let twice = await_rust(compute.apply_f32(once, smooth))?;
+    let peaks = await_rust(compute.apply_f32(compute.reshape(once, [5])?, threshold))?;
+
+    let a = await_rust(compute.download_f32(twice))?;
+    let b = await_rust(compute.download_f32(peaks))?;
+    let x = tensor.data(a.value);
+    let y = tensor.data(b.value);
+    if x != [1f64, 4f64, 6f64, 4f64, 1f64] || y != [0f64, 1f64, 5f64, 1f64, 0f64] {
+        return err("unexpected signal");
+    }
+    let up = signal.uploaded_bytes + once.uploaded_bytes + twice.uploaded_bytes + peaks.uploaded_bytes;
+    let down = a.downloaded_bytes + b.downloaded_bytes;
+    print(f"{device.backend} on {device.name}");
+    print(f"smoothed twice {x[0]} {x[1]} {x[2]} {x[3]} {x[4]}");
+    print(f"peaks after one pass {y[0]} {y[1]} {y[2]} {y[3]} {y[4]}");
+    print(f"reused {twice.reused_weights}, uploaded {up} bytes, downloaded {down} bytes");
+    ok(())
+}

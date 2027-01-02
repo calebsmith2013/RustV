@@ -30,6 +30,38 @@ fn settings_preview(Settings panel, text page) {
     }
 }
 
+fn preview_theme(text selected, text hint, bool shifting) {
+    set_value("theme-hint",hint);
+    for (name,title) in theme_choices() {
+        let chosen=selected==name;
+        let mode=if light_theme(name) { "light" } else { "dark" };
+        let id="settings-theme:"+name;
+        let description=title+" "+mode+" theme"+if name==DEFAULT_THEME { ", default" } else { "" };
+        class(id,"selected",chosen);
+        tip(id,if shifting { "Turn off TimeShifting and use "+title } else { "Preview "+description });
+        control_name(id,description+if chosen { ", selected" } else { "" });
+    }
+    for (_,name,_) in theme_schedule() {
+        class("theme-period:"+name,"current",shifting && name==selected);
+    }
+    if let err(why)=display_theme(selected) {
+        set_value("settings-error",why);
+        show("settings-error",true);
+    }
+}
+
+fn preview_period(text name, int until) {
+    preview_theme(name,theme_title(name)+" until "+theme_time(until)+" local time",true);
+}
+
+// Only update theme controls at a boundary, leaving focus and edits alone.
+fn shift_theme(int hour, bool preview) {
+    let (name,until)=theme_period(hour);
+    if active_theme()==name { return; }
+    if preview { preview_period(name,until); }
+    else if let err(why)=display_theme(name) { status(why,true); }
+}
+
 fn settings_controls(Studio s, Settings panel, text page="", bool restore=true) {
     for field in panel.fields {
         if page!="" && field.page!=page { continue; }
@@ -37,20 +69,22 @@ fn settings_controls(Studio s, Settings panel, text page="", bool restore=true) 
         class("settings-row:"+field.key,"changed",field.initial!=field.current);
         show("settings-restore:"+field.key,field.initial!=field.current);
         if field.key=="theme" {
-            set_value("theme-hint",if field.initial==field.current { "Select to preview" } else { "Apply to keep this theme" });
-            for (name,title) in field.items {
-                let chosen=field.current==name;
-                let mode=if light_theme(name) { "light" } else { "dark" };
-                class("settings-theme:"+name,"selected",chosen);
-                control_name("settings-theme:"+name,title+" "+mode+" theme"+if chosen { ", selected" } else { "" });
-            }
-            if let err(why)=display_theme(field.current) {
-                set_value("settings-error",why);
-                show("settings-error",true);
+            if setting_value(panel,"timeshifting")=="1" {
+                let (name,until)=theme_period(local_hour());
+                preview_period(name,until);
+            } else {
+                let hint=if field.initial==field.current { "Select to preview" } else { "Apply to keep this theme" };
+                preview_theme(field.current,hint,false);
             }
             continue;
         }
-        if restore && field.kind=="check" { restore_value(id,field.current); }
+        if field.key=="timeshifting" {
+            // A sample click can also turn the switch off.
+            restore_value(id,field.current);
+            set_value("settings-row:timeshifting#hint",if field.current=="1" {
+                "Turn off to restore "+theme_title(setting_value(panel,"theme"))+" or pick a fixed theme."
+            } else { field.hint });
+        } else if restore && field.kind=="check" { restore_value(id,field.current); }
         if restore && field.kind=="menu" { restore_value(id,int_text(setting_index(field))); }
         if field.kind=="size" {
             set_value(id,setting_text(field));
@@ -103,7 +137,8 @@ fn focus_setting(Settings panel) {
         class(row,"located",true);
         reveal_item("settings-view:"+panel.page,row);
     }
-    focus(control);
+    if panel.spot=="theme" { focus("settings-theme:"+active_theme()); }
+    else { focus(control); }
 }
 
 fn open_settings(mut Studio s, text selected) -> Studio {
@@ -136,7 +171,7 @@ fn close_settings(mut Studio s) -> Studio {
         s.settings=none();
         // Apply has already committed the new preference. Every other
         // close, including Discard, returns to the window's saved theme.
-        if let err(why)=display_theme(workspace_theme(s.view.saved)) { status(why,true); }
+        if let err(why)=display_saved_theme(s.view.saved) { status(why,true); }
     }
     s
 }
@@ -145,7 +180,7 @@ fn apply_settings(mut Studio s, Settings panel) -> Studio {
     if settings_count(panel)==0 { return close_settings(s); }
     let previous=s.view.saved;
     let changes=merge_settings(previous,panel);
-    if let err(why)=display_theme(workspace_theme(changes)) {
+    if let err(why)=display_saved_theme(changes) {
         set_value("settings-error",why);
         show("settings-error",true);
         return s;
@@ -197,7 +232,8 @@ fn apply_settings(mut Studio s, Settings panel) -> Studio {
 
 fn setting_event(Settings panel, text action) -> Settings {
     if let some(theme)=text.strip_prefix(action,"settings-theme:") {
-        return change_setting(panel,"theme",theme);
+        if theme_title(theme)=="" { return panel; }
+        return change_setting(change_setting(panel,"timeshifting","0"),"theme",theme);
     }
     for field in panel.fields {
         let key=field.key;

@@ -2,13 +2,13 @@
 // An alias expansion failure stops solving before any other diagnostics.
 // Point at its first token, using the start of the input if it is absent.
 fn alias_limit(text name, int size, fn(int) -> bool matches, fn(int) -> option<int> start)
-               -> (int,text) {
+               -> TypeProblem {
     let mut first = 0;
     for i in 0..size {
         if matches(i) { first=i; break; }
     }
     let message = "type alias `"+name+"` is too complex to expand\n  = split the expansion into named record types";
-    (option_unwrap_or(start(first),0),message)
+    TypeProblem(option_unwrap_or(start(first),0),"E0275",message,none(),ConflictEdit::Keep)
 }
 
 // Revisit bit casts after the solver has determined the type of a local
@@ -107,4 +107,52 @@ fn privacy_problems(list<TypeProblem> issues) -> list<TypeProblem> {
         if item.code=="E0451" || item.code=="E0616" { push(retained,item); }
     }
     retained
+}
+
+// A graph can contain only private bookkeeping. A retained binding by
+// itself is useful only if it has a non-opaque type to show the editor.
+copy struct InferenceWork(int casts, int operands, int bounds, int notes);
+
+fn inference_checks(InferenceWork work) -> bool {
+    work.casts!=0 || work.operands!=0 || work.bounds!=0
+}
+
+// An unused binding can record a type without requesting its resolution.
+// A pending empty literal may still require a diagnostic.
+fn inference_pending(option<TypeNeeds> needs) -> option<TypeNeeds> {
+    let items = needs?;
+    if list_len(items.requests)==0 && map_len(items.literals)==0 { return none(); }
+    some(items)
+}
+
+// The local type table can be large. Scan it only if every other source
+// of useful work is empty.
+fn inference_required(InferenceWork work, option<ConstraintTable> graph, option<TypeNeeds> needs,
+                      bool limited, int discarded, fn() -> bool bindings) -> bool {
+    if inference_checks(work) || work.notes!=0 || limited || discarded!=0 { return true; }
+    if let some(edges) = graph { if list_len(edges.edges)!=0 { return true; } }
+    is_some(inference_pending(needs)) || bindings()
+}
+
+// Give conflicts and explicit checks priority over incomplete types.
+// A missing-type request can be expensive and can rely on an otherwise
+// consistent solution. Earlier notes also suppress this fallback.
+fn solved_problems(InferenceWork work, int conflicts, option<TypeNeeds> needs,
+                   fn() -> list<TypeProblem> mismatches,
+                   fn(list<TypeProblem>) -> list<TypeProblem> checks,
+                   fn(TypeNeeds,int) -> list<(int,text)> incomplete,
+                   fn(int) -> (int,text,text) note, fn(int) -> option<int> start,
+                   fn(text) -> text display) -> list<TypeProblem> {
+    let mut issues = list<TypeProblem>();
+    if conflicts!=0 { issues=mismatches(); }
+    if inference_checks(work) { issues=checks(issues); }
+    if work.notes==0 && list_len(issues)==0 {
+        let some(requests) = inference_pending(needs) else { return issues; };
+        for (pos,title) in incomplete(requests,64) {
+            let some(offset) = start(pos) else { continue; };
+            push(issues,TypeProblem(offset,"E0282",title,none(),ConflictEdit::Keep));
+        }
+        if list_len(issues)==0 { return issues; }
+    }
+    finish_problems(issues,work.notes,note,start,display)
 }

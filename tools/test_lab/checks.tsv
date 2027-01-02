@@ -274,6 +274,8 @@ Input	kernel.png	test_kernel_png_stream	kernel.native.png_layout kernel.native.p
 Integrity	kernel.png	test_kernel_png_aliases	kernel.native.png_encode kernel.native.png_decode	Reject all source, pixel and scratch overlaps before changing any byte.
 Limits	kernel.canvas	test_kernel_canvas_bounds	kernel.native.canvas_at kernel.native.canvas_region	Check surface coordinates and drawing boundaries
 Input	kernel.fat	test_kernel_fat_stream_errors	kernel.native.fat_stream_feed kernel.native.fat_stream_next	Reject invalid streaming filesystem reads
+Integrity	compiler.inference	test_compiler_operand_effects	compiler.operand_term compiler.operand_result compiler.operand_effect compiler.apply_operand compiler.operand_requirement	Intern scalar operands and preserve constructor arguments, propagated exits and literal checks
+Limits	compiler.inference	test_compiler_operand_edges	compiler.operand_projection compiler.operand_edge compiler.operand_demand compiler.apply_operand	Replay projections in order while preserving reserved slots, source positions and empty-option markers
 Integrity	compiler.inference	test_compiler_type_demands	compiler.type_needs compiler.need_shape compiler.demand_type compiler.missing_types	Match generic holes to solved initializer bindings and require only direct open closure inputs
 Limits	compiler.inference	test_compiler_option_demand	compiler.type_needs compiler.demand_type compiler.missing_types	Keep literal sites through exact parentheses and consume the outer occurrence once without wrapping at the largest position
 Integrity	compiler.inference	test_compiler_constraint_sites	compiler.constraint_table compiler.edit_constraints compiler.constraint_slot	Keep a reserved slot at the original expression and attach a discarded value only to the matching constraint
@@ -284,6 +286,7 @@ Limits	compiler.inference	test_compiler_term_ranges	compiler.append_term compile
 Limits	compiler.inference	test_compiler_open_variables	compiler.required_variables compiler.inference_binding	Visit each open slot once across repeated paths and cycles and restrict hints to the binding interior
 Limits	compiler.inference	test_compiler_inference_budget	compiler.inference_holes compiler.inference_message	Order and deduplicate unresolved slots, cap diagnostics and format the largest argument number without overflow
 Limits	compiler.type_diagnostics	test_compiler_type_render_budget	compiler.display_type compiler.type_spelling compiler.type_outline	Respect the exact type expansion budget and render unknown types, callbacks, tuples and results
+Integrity	compiler.type_diagnostics	test_compiler_term_diagnostics	compiler.term_display compiler.term_outline compiler.term_difference compiler.term_mismatch	Render aliases from interned terms, distinguish hidden view arguments and check both sides of the diagnostic budget
 Integrity	compiler.type_diagnostics	test_compiler_conflict_bounds	compiler.conflict_labels compiler.type_difference	Compare shared and cyclic types without reading unknown parts and report the rightmost conflict
 Input	compiler.abi	test_native_layout_rejection	compiler.native_header	Reject a recursive or empty native interface
 Limits	compiler.control	test_compiler_nested_pattern_budget	compiler.pattern_gap	Bound nested pattern analysis
@@ -295,6 +298,8 @@ Input	compiler.dispatch	test_capability_queries	compiler.capability_issue compil
 Input	compiler.dispatch	test_command_capabilities	compiler.command_access compiler.target_problem	Check provider-dependent calls, missing modules, engine and package availability against the command SDK
 Integrity	compiler.dispatch	test_compiler_embedded_build	compiler.embedded_build	Build embedded modules once in registry passes and stop at the first failed import
 Integrity	compiler.dispatch	test_compiler_embedded_imports	compiler.embedded_imports	Resolve overlapping imports and cycles once per reachable module.
+Integrity	compiler.dispatch	test_lantern_binding	compiler.lantern_binding	Select one exact SDL archive and stop at the first duplicate or read error.
+Integrity	compiler.dispatch	test_lantern_link	compiler.lantern_link	Check ordered engine flags, SDK roots and host libraries for each kit.
 Integrity	compiler.dispatch	test_native_host_libraries	compiler.native_artifact compiler.host_libraries	Validate complete artifact names and each explicit native record profile before linking
 Input	stdlib.bytes	test_mutated_utf8	bytes.utf8_prefix bytes.utf8_range bytes.valid_utf8 bytes.plain_utf8 bytes.utf8_lossy	Check scalar boundaries, invalid prefixes and the exact number of replacements after byte mutations
 Integrity	stdlib.initrd	test_initrd_roundtrip	initrd.file initrd.build initrd.parse initrd.stat initrd.read_range	Compute archive alignment from header, path and data sizes and reassemble the file at a random split
@@ -617,6 +622,7 @@ Limits	compiler.constructors	test_compiler_closest_spelling	compiler.spelling_hi
 Integrity	compiler.module_binding	test_module_headers	compiler.module_header compiler.module_standard	Match module aliases, namespace, body offset and omitted tokens to the parsed header
 Input	compiler.module_binding	test_module_header_errors	compiler.module_bind	Check the file, token and diagnostic when a module header fails to bind
 Integrity	compiler.module_binding	test_module_declarations	compiler.module_bind compiler.module_collect compiler.module_labels	Match declared names, labels and visibility and leave unmatched delimiters for the parser
+Integrity	compiler.module_binding	test_module_layouts	compiler.module_bind compiler.module_symbol	Keep shorthand locations and distinguish an untouched file from one containing only a module header.
 Integrity	compiler.module_binding	test_module_binding	compiler.module_bind compiler.module_symbol	Match the expanded tokens and ensure generated name edits preserve the surrounding code
 Input	compiler.module_binding	test_module_visibility	compiler.module_bind compiler.module_edits compiler.module_symbol compiler.spelling_unknown compiler.spelling_width	Keep private names in scope and withhold suggestions for ambiguous or non-ASCII spellings
 Integrity	compiler.module_binding	test_module_interfaces	compiler.module_bind compiler.module_standard compiler.module_symbol	Preserve standard module aliases and point a missing member diagnostic at its use
@@ -640,7 +646,7 @@ Integrity	compiler.graphs	test_edit_session	compiler.edit_state compiler.edit_se
 Integrity	compiler.graphs	test_edit_snapshot	compiler.edit_snapshot compiler.edit_interface	Preserve original header offsets, hidden dependencies, empty methods and external inputs across snapshots
 Integrity	compiler.graphs	test_edit_declarations	compiler.edit_definition compiler.edit_declarations compiler.edit_changes	Keep modifiers and delimiters stable, follow generic record members and reject changes to declaration sets
 Input	compiler.graphs	test_edit_headers	compiler.edit_headers	Match top-level functions and owned methods without assuming source order or accepting duplicates
-Integrity	compiler.graphs	test_edit_reuse	compiler.edit_reuse	Invalidate transitive callers across snapshots, including old members and implicit iteration
+Integrity	compiler.graphs	test_edit_reuse	compiler.edit_names compiler.edit_reuse	Invalidate transitive callers across snapshots, including old members and implicit iteration
 Limits	compiler.graphs	test_compiler_stale_dependencies	compiler.dependent_bodies	Reconsider every body if a changed node or a reachable dependency is out of range
 Integrity	compiler.graphs	test_layout_index	compiler.layout_site compiler.layout_index	Assign declaration-order slots to records, variants and aliases and reject duplicate names
 Input	compiler.graphs	test_layout_rules	compiler.layout_rules compiler.layout_index	Propagate inline and indirect use independently through generic fields and unknown declarations
@@ -681,6 +687,7 @@ Limits	compiler.test_cases	test_case_publication	compiler.case_sequence compiler
 Limits	compiler.test_reports	test_report_limits	compiler.report_minimum compiler.report_below compiler.report_intervals compiler.report_arm_label	Check percentages at full integer width, merge ordered line runs and label branch outcomes
 Integrity	compiler.test_reports	test_report_file	compiler.report_coverage_file	Emit per-file hits, trial outcomes, examples, missed decisions and LCOV source records
 Integrity	compiler.test_reports	test_report_probes	compiler.report_bitmap compiler.report_probe	Validate the entire hit map and count one test per source line or branch even with multiple probes
+Integrity	compiler.test_reports	test_report_counters	compiler.report_source compiler.report_register compiler.report_locations compiler.report_collect compiler.report_counts	Group repeated line and branch probes across cases while preserving source and arm order
 Integrity	compiler.test_reports	test_report_trace	compiler.report_case_hits	Separate trial hits from example execution in per-test source ranges
 Integrity	compiler.test_reports	test_report_totals	compiler.report_coverage_totals	Print and save complete coverage before enforcing branch and line thresholds in order
 Limits	compiler.test_clock	test_clock_options	compiler.clock_options	Check repeat limits and require exactly one recording or replay file for traced tests
@@ -699,6 +706,8 @@ Integrity	compiler.task_report	test_compiler_task_identity	compiler.task_summary
 Integrity	compiler.task_report	test_compiler_task_wait	compiler.task_wait	Report elapsed wait time and show occupancy only for bounded queues.
 Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_end compiler.diagnostic_fallback	Keep the end of a diagnostic within the source and respect the next token boundary
 Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnostic_position	Match line and column results across checkpoint boundaries and long input lines
+Limits	compiler.diagnostic_spans	test_compiler_diagnostic_ranges	compiler.diagnostic_ranges compiler.diagnostic_stop	Find normalized tokens, repeated starts and multibyte notes in sorted source ranges
+Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_members	compiler.diagnostic_rows compiler.diagnostic_members compiler.diagnostic_report	Keep workspace member order and host requirements while emitting fallback errors exactly once
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes
 Input	compiler.entrypoints	test_compiler_program_mode	compiler.native_program compiler.native_source compiler.native_headers	Check standalone sources with and without a main, library tests and hosted entry points
 Input	compiler.entrypoints	test_compiler_native_imports	compiler.command_module compiler.native_headers	Check worker selection in both kits, partial imports and SDK path detection
@@ -2552,6 +2561,8 @@ Limits	compiler.project_manifest	test_program_group_limits	compiler._manifest_de
 Input	compiler.project_manifest	test_program_host_limits	compiler._manifest_host compiler._manifest_source_key compiler.program_manifest	Require a host before host-only settings, validate source arrays and retain the original relative path
 Integrity	compiler.project_manifest	test_project_manifest_archive	compiler.archived_manifest	Accept numbered archive folders and reject a second dependency with a changed prefix, suffix or length
 Limits	compiler.project_manifest	test_archived_manifest_limits	compiler.archived_manifest	Check required package fields, ordinary manifest errors and all four ASCII digits of an archived dependency
+Integrity	compiler.project_lock	test_lock_inputs	compiler.lock_inputs	Deduplicate dependency names, preserve literal aliases and omit root resources and fixtures
+Limits	compiler.project_lock	test_lock_input_errors	compiler.lock_inputs	Stop on the first path, source, token or embedded file error in declaration order
 Limits	compiler.project_lock	test_lock_path_limits	compiler.lock_relative compiler.lock_existing	Check the first invalid path element, preserve interior spaces and reject every truncated lock header
 Integrity	compiler.project_lock	test_lock_contents	compiler.lock_contents compiler.lock_existing	Keep binding and file rows in order and normalize a recognized CRLF lock
 Limits	compiler.project_lock	test_lock_read_limits	compiler.lock_contents compiler._lock_first compiler.lock_change	Stop at the first read error and distinguish replacements, ordering changes and missing final newlines
@@ -2721,6 +2732,8 @@ Integrity	compiler.bound_diagnostics	test_bound_reports	compiler.bound_reports	P
 Integrity	compiler.inference_issues	test_conflict_problems	compiler.conflict_problems	Preserve solver positions and payload edits across direct, discarded and projected expressions
 Limits	compiler.inference_issues	test_check_problems	compiler.check_problems compiler.operand_code	Share the remaining diagnostic limit across bit casts, operand checks and bound proofs in order
 Integrity	compiler.inference_issues	test_finish_problems	compiler.finish_problems compiler.privacy_problems	Merge notes into the first 64 distinct positions and keep raw-mode visibility errors
+Integrity	compiler.inference_issues	test_inference_work	compiler.inference_pending compiler.inference_checks compiler.inference_required	Skip graphs with only bookkeeping and query bindings last.
+Integrity	compiler.inference_issues	test_solved_problems	compiler.solved_problems	Report missing types only after solving, explicit checks and prior notes.
 Integrity	compiler.inference_issues	test_alias_limit	compiler.alias_limit	Point an alias expansion failure at the first matching token or the input start.
 Integrity	compiler.inference_issues	test_cast_reports	compiler.cast_reports	Check resolved bit casts within the remaining diagnostic limit and defer opaque values.
 Integrity	compiler.inference_issues	test_diagnostic_order	compiler.diagnostic_order	Keep the first report for each of the earliest 64 distinct source offsets.
@@ -2763,6 +2776,7 @@ Limits	compiler.type_hints	test_type_rows	compiler.hint_byte compiler.type_rows 
 Input	compiler.shapes	test_declared_record	compiler.declared_record compiler.possible_callback	Create record parameters in order and retain callback candidates for unresolved names
 Limits	compiler.shapes	test_signature_part	compiler.signature_part	Read tuple fields one based without treating unsupported shapes as scalar parameters
 Integrity	compiler.shapes	test_compiler_shape_scope	compiler.shape_scope compiler.type_views	Preserve view identities and declaration order while resolving imported types.
+Integrity	compiler.named_fields	test_named_slots	compiler.named_slots	Select constructor inputs by declaration order and keep the base constraint separate.
 Integrity	compiler.named_fields	test_compiler_named_fields	compiler.named_entry compiler.named_fields	Check named constructor order, value positions and early errors for duplicates and base updates.
 Integrity	compiler.interpolation	test_field_text	compiler.field_text	Keep one original source position per decoded byte with both escaped text and hidden Unicode strings
 Input	compiler.interpolation	test_field_tokens	compiler.field_text compiler.field_tokens	Restore quoted expressions and nested positions while validating escaped braces, format suffixes and expression errors
@@ -2917,6 +2931,9 @@ Integrity	compiler.editor_scope	test_editor_callback_scope	compiler.editor_callb
 Integrity	compiler.editor_scope	test_editor_visibility	compiler.editor_initializer compiler.editor_last compiler.editor_visible	Expose a local after its initializer while keeping its own definition selectable.
 Integrity	compiler.editor_snapshot	test_editor_snapshot	compiler.driver_array compiler.editor_route compiler.editor_snapshot	Validate editor file rows, bounded package paths and per-owner bindings before use.
 Integrity	compiler.editor_snapshot	test_editor_encode	compiler.editor_encode compiler.editor_report	Write plain and project snapshots under the editor byte limit and format typed diagnostics.
+Integrity	compiler.editor_diagnostics	test_editor_check_batch	compiler.editor_check_delay compiler.editor_check_batch	Check each project once per snapshot and discard stale work before compilation.
+Integrity	compiler.editor_diagnostics	test_editor_notifications	compiler.editor_notifications	Clear obsolete editor reports first and stop when a publication fails.
+Integrity	compiler.editor_diagnostics	test_editor_check_edit	compiler.editor_check_edit	Check wire fields, document versions and the byte limit before queuing an edit.
 Integrity	compiler.editor_diagnostics	test_editor_source_reports	compiler.editor_site compiler.editor_source_reports	Format errors and related locations while ignoring files outside the current editor snapshot.
 Integrity	compiler.editor_diagnostics	test_editor_cli_reports	compiler.editor_row compiler.editor_output compiler.editor_message_range compiler.editor_publish	Recover file paths, coordinates and hints from compiler output and publish versioned diagnostics.
 Integrity	compiler.editor_diagnostics	test_editor_edit_reports	compiler.editor_edit_report	Preserve total counts and bound encoded rows on isolated edit checks.
@@ -3080,7 +3097,7 @@ Integrity	compiler.preview_files	test_preview_page	compiler.preview_page	Verify 
 Integrity	compiler.preview_files	test_preview_reply	compiler.web_payload compiler.preview_error compiler.preview_reply	Keep binary data out of the HTML template and serialize sample, error and live test replies in wire order
 Integrity	compiler.web_options	test_web_compiled_target	compiler.web_target compiler.web_presentation	Choose a text or graphical target from resolved imports and installed components
 Limits	compiler.web_options	test_web_compiled_command	compiler.web_backend compiler.web_application	Check compiled browser entry isolation, target options and memory bounds
-Integrity	compiler.web_options	test_web_settings	compiler.web_switches compiler.web_presentation compiler.web_fields	Check console and replay compatibility, raw output and editor field order
+Integrity	compiler.web_options	test_web_settings	compiler.web_sources compiler.web_switches compiler.web_presentation compiler.web_fields	Check console and replay compatibility, raw output and editor field order
 Limits	compiler.web_options	test_web_values	compiler.web_arguments compiler.web_controls compiler.web_replay	Bound argument text, joining spaces, controls and replay bytes before encoding
 Limits	compiler.web_options	test_web_attachments	compiler.web_source_size compiler.web_file_key compiler.web_attachments	Bound the player inputs and reject aliased names and file or directory collisions before encoding
 Integrity	compiler.web_options	test_web_page	compiler.web_compiler compiler.web_page	Validate standalone player slots and the embedded compiler alphabet before filling the page

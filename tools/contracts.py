@@ -222,7 +222,7 @@ TARGET_SOURCES = {
     "stdlib.library_archive": ("library_archive",),
     # The engine recipe runs before the SDK exists. Its direct trials
     # exercise the same source as the native build adapter.
-    "stdlib.git_build": ("git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write"),
+    "stdlib.git_build": ("git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "git_date_parse", "git_signatures", "git_settings", "git_config_events"),
     "stdlib.aws_lc_build": ("aws_lc_build", "aws_lc_errors"),
     "stdlib.input_cursor": ("input_cursor",),
     "stdlib.record_derive": ("record_derive",),
@@ -255,7 +255,7 @@ PARQUET_METADATA = ("parquet_compact", "parquet_hint", "parquet_types")
 TDS_CLIENT = ("db_client", "tds_rpc", "tds_rows", "tds_session", "tds_login", "tds_values")
 COMPANIONS = {
     **TARGET_SOURCES,
-    "stdlib.git_build": ("utf8_decode", "git_delta", *TARGET_SOURCES["stdlib.git_build"]),
+    "stdlib.git_build": ("utf8_decode", "git_delta", "git_runs", "git_filters", "git_oid", "civil_calendar", "git_date_words", "git_wildmatch", *TARGET_SOURCES["stdlib.git_build"]),
     "stdlib.cert_policy": ("civil_calendar", *TARGET_SOURCES["stdlib.cert_policy"]),
     # Byte search is already measured in the SDK. Include its masks
     # in this fixture without classifying them as target-only helpers.

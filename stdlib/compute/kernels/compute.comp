@@ -2,7 +2,7 @@
 // The SDK compiles this source separately for Vulkan and OpenCL. The two
 // SPIR-V environments have different entry points and binding conventions.
 // extent = (planes * rows, columns, inner, rows)
-// kernel_size = (height, width, parameter offset, reserved)
+// kernel_size = (height, width, parameter offset, linear count)
 // post = (bias offset, bias length, ReLU, intermediate)
 #ifdef __OPENCL_C_VERSION__
 #define VEC4(type, a, b, c, d) (type)(a, b, c, d)
@@ -102,14 +102,24 @@ void main() {
         return;
     }
 
-    uint across = (columns + 7u) / 8u;
-    uint row = (block / across) * 8u + dy;
-    uint col = (block % across) * 8u + dx;
-    if (row >= extent.x || col >= columns) { return; }
-    if (kernel_size.x == 0u) {
-        uint index = row * columns + col;
-        output_data[index] = FINISH(input_data[index]);
-        return;
+    // Fill every lane for pointwise passes and thin filters. The
+    // planner gives a linear sample count or zero for tiled filters.
+    uint row, col;
+    if (kernel_size.w != 0u) {
+        uint index = block * 64u + dy * 8u + dx;
+        if (index >= kernel_size.w) { return; }
+        if (kernel_size.x == 0u) {
+            col = post.y > 1u ? index % columns : 0u;
+            output_data[index] = FINISH(input_data[index]);
+            return;
+        }
+        row = index / columns;
+        col = index % columns;
+    } else {
+        uint across = (columns + 7u) / 8u;
+        row = (block / across) * 8u + dy;
+        col = (block % across) * 8u + dx;
+        if (row >= extent.x || col >= columns) { return; }
     }
     float sum = 0.0f;
     uint plane_row = row % extent.w;

@@ -5,6 +5,13 @@ to run the [two-layer example](compute.rv) on CPU, Vulkan or OpenCL.
 The [chain benchmark](compute_chain_bench.rv) compares two separate calls
 with one device-resident sequence on a dense network and a channel of Loupe.
 
+The [signal example](compute_resident.rv) shares a smoothed signal across
+two calls. It downloads a second smoothing pass and the peaks of the
+first pass. The [blur benchmark](compute_resident_bench.rv) compares
+separate host calls, resident tensors and a single chain for eight passes
+on three image sizes. See [keeping a tensor across calls](../../docs/toolchain.md#keep-a-tensor-across-calls)
+for the commands and when to check arithmetic errors.
+
 Try the [template classifier](compute_marks.rv) with [Ink's four shapes](ink.rv).
 It scores the 64 clean templates and every possible single-pixel change.
 The second batch reuses both matrices and the bias. The device returns

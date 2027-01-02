@@ -254,6 +254,66 @@ fn host_libraries(text source) -> result<list<(text,text)>> {
     ok(files)
 }
 
+// Native hosts keep OS paths in the driver. Select search roots and
+// exact archive basenames here so a component cannot pull in another SDK.
+eq enum LanternArea { Engine, Kit, Packages }
+eq enum LanternStep {
+    Flag(text),
+    Variable(text,text),
+    Search(LanternArea),
+    Library(LanternArea,text,text)
+}
+
+// Read the directory lazily. Stop at the second candidate even if a
+// later directory entry cannot be read. Only exact hashed names count.
+fn lantern_binding(mut fn() -> result<option<text>> next) -> result<text> {
+    let mut selected = none::<text>();
+    loop {
+        let some(file) = next()? else { break; };
+        if !native_artifact(file,"sdl3_sys") { continue; }
+        if is_some(selected) { return err("ambiguous LanternEngine library sdl3_sys"); }
+        selected=some(file);
+    }
+    let some(binding) = selected else { return err("missing LanternEngine library sdl3_sys"); };
+    ok(binding)
+}
+
+// Resolve the engine before looking at the host profile. A portable
+// game owns just the engine and SDL. A command kit adds the two RustV
+// archives. Only a full kit reads and validates the package manifest.
+fn lantern_link(bool portable, bool tests, bool installed, fn() -> result<text> revision,
+                mut fn() -> result<option<text>> next, fn() -> bool standalone,
+                fn() -> result<text> packages, mut fn(LanternStep) -> result<unit> send) -> result<unit> {
+    if !installed {
+        return err("a native game host requires the Lantern SDK. Check rustv1 --lantern and rustv1 --sdl");
+    }
+    let id = utf8.trim(revision()?);
+    if utf8.byte_len(id)!=40 || !_crate_hex(id,0,40) {
+        return err("invalid LanternEngine revision");
+    }
+    send(LanternStep::Flag("--cfg"))?;
+    send(LanternStep::Flag("rustv_lantern_revision=\""+id+"\""))?;
+    send(LanternStep::Variable("RUSTV_LANTERN_REVISION",id))?;
+    if tests { send(LanternStep::Flag("--test"))?; }
+    send(LanternStep::Flag("--cfg"))?;
+    send(LanternStep::Flag("rustv_host"))?;
+    send(LanternStep::Search(LanternArea::Engine))?;
+    send(LanternStep::Library(LanternArea::Engine,"lantern_engine","liblantern_engine.rlib"))?;
+    let binding = lantern_binding(next)?;
+    send(LanternStep::Library(LanternArea::Engine,"sdl3_sys",binding))?;
+    if portable { return ok(()); }
+    send(LanternStep::Search(LanternArea::Kit))?;
+    send(LanternStep::Search(LanternArea::Packages))?;
+    for name in ["rustv_std","rustv_modules"] {
+        send(LanternStep::Library(LanternArea::Kit,name,"lib"+name+".rlib"))?;
+    }
+    if standalone() { return ok(()); }
+    for (name,file) in host_libraries(packages()?)? {
+        send(LanternStep::Library(LanternArea::Packages,name,file))?;
+    }
+    ok(())
+}
+
 // Preserve the column order of the capability table in queries and editor help.
 fn capability_targets(text modes) -> list<text> {
     let names = ["full","portable","sync","web","playground"];

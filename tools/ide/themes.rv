@@ -3,12 +3,40 @@
 // a GTK style rule or a GtkSourceView scheme from the user's machine.
 use std text;
 
+const DEFAULT_THEME="midnight";
+
 fn theme_choices() -> list<(text,text)> {
     [("graphite","Graphite"),("midnight","Midnight"),("grove","Grove"),
      ("daylight","Daylight"),("paper","Paper")]
 }
 
 fn light_theme(text id) -> bool { id=="daylight" || id=="paper" }
+
+// Starts in local time. The last period continues through midnight.
+// Both the Settings strip and the running window use this schedule.
+fn theme_schedule() -> list<(int,text,text)> {
+    [(6,"daylight","sunrise"),(12,"paper","weather-clear"),
+     (18,"grove","sunset"),(22,"midnight","weather-clear-night")]
+}
+
+fn theme_period(int hour) -> (text,int) {
+    let shifts=theme_schedule();
+    let mut active=shifts[list_len(shifts)-1].1;
+    for (start,id,_) in shifts {
+        if hour<start { return (active,start); }
+        active=id;
+    }
+    (active,shifts[0].0)
+}
+
+fn theme_time(int hour) -> text {
+    if hour<10 { f"0{hour}:00" } else { f"{hour}:00" }
+}
+
+fn theme_title(text id) -> text {
+    for (key,title) in theme_choices() { if key==id { return title; } }
+    ""
+}
 
 // One palette supplies the GTK frame, syntax highlighting, text tags,
 // terminal background and the small samples in Workspace settings.
@@ -93,11 +121,11 @@ fn theme_palette(text id) -> list<(text,text)> {
         ("jump_bg",       "36516a","3a4674","375249","c9dcfa","d5e4c8")
     ] {
         let value=match id {
-            "midnight" { midnight }
+            "graphite" { graphite }
             "grove" { grove }
             "daylight" { daylight }
             "paper" { paper }
-            _ { graphite }
+            _ { midnight }
         };
         push(colors,(role,"#"+value));
     }
@@ -122,6 +150,9 @@ fn theme_css(text id) -> text {
         for (role,color) in theme_palette(name) {
             if list_contains(["base","active_chip","accent","keyword","type_name","string","function"],role) {
                 text_append(css,".theme-"+name+" .mini-"+role+" { background: "+color+"; }\n");
+            }
+            if role=="accent" {
+                text_append(css,".theme-"+name+" .period-symbol { color: "+color+"; }\n");
             }
         }
     }

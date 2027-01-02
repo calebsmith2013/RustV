@@ -1629,7 +1629,7 @@ impl Parser {
             use syntax::RvList;
             syntax::rv_render_record_definition(
                 name, RvList::new(parameters.names), RvList::new(parameters.bounds), data.traits(),
-                mode, RvList::new(columns), expected.map(|items| RvList::new(items.to_vec())), defaults,
+                mode, RvList::new(columns), expected.cloned(), defaults,
             )
         }
         #[cfg(not(rv_scanner))]
@@ -1757,6 +1757,7 @@ impl Parser {
         let words = self.words.all.clone();
         let (body, names, rest) = syntax::rv_named_fields(
             variant, self.words.pos as u64,
+            self.declarations.constructor_fields(target).cloned().unwrap_or_else(|| syntax::RvList::new(Vec::new())),
             |i| words.get(i as usize).cloned().unwrap_or_default(),
             |step| {
                 let value = match step {
@@ -1776,13 +1777,10 @@ impl Parser {
                             return Err(self.unknown_value(scope, &name));
                         }
                     }
-                    Read::v_Expect(label, at) => {
-                        let expected = if label.is_empty() {
-                            Some(signature.output)
-                        } else {
-                            self.declarations.constructor_fields(target)
-                                .and_then(|labels| labels.iter().position(|s| s == &label))
-                                .and_then(|index| signature.inputs.get(index).copied())
+                    Read::v_Expect(slot, at) => {
+                        let expected = match slot {
+                            Some(index) => signature.inputs.get(index as usize).copied(),
+                            None => Some(signature.output),
                         };
                         if let Some(id) = expected { self.expect_expression(scope, at as usize, id); }
                         String::new()
@@ -3014,7 +3012,7 @@ impl Parser {
             // mismatched call into a partial record or discard an argument.
             #[cfg(rv_scanner)]
             let value = syntax::rv_record_expression(
-                target, types.to_owned(), syntax::RvList::new(fields.to_vec()),
+                target, types.to_owned(), fields.clone(),
                 syntax::RvList::new(args), self.synchronous,
             );
             #[cfg(not(rv_scanner))]

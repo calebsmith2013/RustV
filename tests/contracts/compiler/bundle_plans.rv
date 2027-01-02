@@ -147,6 +147,8 @@ fn test_bundle_arguments() -> result<unit> {
             (["-o","","--executable","","--executable",""],"duplicate --executable"),
             (["-o","","-O","--executable",""],"usage"),(["-o","","-O","-O"],"usage"),
             (["-o","","--locked","--locked"],"usage"),(["-o","","",""],"usage"),
+                (["-o","","--notice"],"expected a value after --notice"),
+                (["-o","","--host-library"],"expected a value after --host-library"),
             (["-o","","--library","--notice"],"expected a value after --library"),
             (["-o","","--host-library",""],"invalid"),(["-o","","--unknown"],"usage")] {
             test.equal(bundle_arguments(args,"usage",windows,|i| false,
@@ -214,6 +216,10 @@ fn test_bundle_notices() -> result<unit> {
                                "rust/COPYRIGHT-library.html")); }
         if !installed && mirror { push(plan,(BundleNotice::Registry,"registry","dependencies")); }
         test.equal(steps,plan);
+        test.equal(bundle_notices(|path| path=="registry",|path| false,|kind,src,dst| {
+            test.equal((kind,src,dst),(BundleNotice::Registry,"registry","dependencies"));
+            err("registry copy")
+        }),err("registry copy"));
         let stop = n%7;
         let mut reached = 0;
         let failed = bundle_notices(|path| true,|path| true,|kind,src,dst| {

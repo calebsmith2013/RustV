@@ -6,25 +6,28 @@ fn test_compiler_named_fields() -> result<unit> {
         let name = "field"+int_text(n);
         let label = "p_"+name;
         let base = n%128;
+        let order = ["p_other",label,label];
+        let slots = named_slots(order);
+        test.equal(map_get(slots,label),some(1));
         let mut short = list<NamedRead>();
-        test.equal(named_entry(name,base,false,|event| {
+        test.equal(named_entry(name,base,false,slots,|event| {
             push(short,event);
             ok((base+1,"clone"))
         }),ok((base+1,label+": clone")));
-        test.equal(short,[NamedRead::Short(name,base),NamedRead::Expect(label,base)]);
+        test.equal(short,[NamedRead::Short(name,base),NamedRead::Expect(some(1),base)]);
         let mut literal = list<NamedRead>();
-        test.equal(named_entry(name,base,true,|event| {
+        test.equal(named_entry(name,base,true,slots,|event| {
             push(literal,event);
             ok((base+list_len(literal),"value"))
         }),ok((base+2,label+": value")));
-        test.equal(literal,[NamedRead::Skip,NamedRead::Expression,NamedRead::Expect(label,base+1)]);
+        test.equal(literal,[NamedRead::Skip,NamedRead::Expression,NamedRead::Expect(some(1),base+1)]);
         let sample = [name,":","nested",",","..","source","}"];
         // Fail each read in turn, including both constraints and the
         // comma between the field and the base. Do not read past it.
         for stop in 0..8 {
             let mut step = 0;
             let mut cursor = 0;
-            let failed = named_fields(false,0,|i| sample[i],|event| {
+            let failed = named_fields(false,0,order,|i| sample[i],|event| {
                 step+=1;
                 if step==stop+1 { return err(name); }
                 match event {
@@ -41,8 +44,8 @@ fn test_compiler_named_fields() -> result<unit> {
         }
         let parse = |tokens,variant| {
             let mut pos = 0;
-            let mut labels = list<(text,int)>();
-            let result = named_fields(variant,0,|i| if i<list_len(tokens) { tokens[i] } else { "" },|event| {
+            let mut labels = list<(option<int>,int)>();
+            let result = named_fields(variant,0,order,|i| if i<list_len(tokens) { tokens[i] } else { "" },|event| {
                 match event {
                     NamedRead::Name | NamedRead::Expression | NamedRead::Skip {
                         if pos>=list_len(tokens) { return err("end"); }
@@ -64,7 +67,10 @@ fn test_compiler_named_fields() -> result<unit> {
         test.equal(cursor,0);
         let (value,expected,end) = parse([name,":","nested",",","other",",","..","source","}"],false);
         test.equal(value,ok(("{ "+label+": nested, p_other: copy_other, ..(source) }",[(name,0),("other",4)],true)));
-        test.equal(expected,[(label,2),("p_other",4),("",7)]);
+        test.equal(expected,[(some(1),2),(some(0),4),(none(),7)]);
+        let (missing,reads,_) = parse(["unknown",":","value",",",name,"}"],true);
+        test.expect(is_ok(missing),"deferred field check");
+        test.equal(reads,[(some(1),4)]);
         test.equal(end,8);
         let single = ok(("{ "+label+": copy_"+name+" }",[(name,0)],false));
         test.equal(parse([name,"}"],true).0,single);
@@ -76,6 +82,56 @@ fn test_compiler_named_fields() -> result<unit> {
         test.equal(parse(["..","source",",","}"],false).0,err("the base value must be last in a record"));
         test.equal(parse([name,":"],false).0,err("end"));
         test.equal(parse(list<text>(),false).0,err("end"));
+        ok(())
+    })
+}
+
+// Reverse field order and include a base. Each constraint still
+// addresses the declaration slot and the original source position.
+fn test_named_slots() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%97;
+        let mut labels = list<text>();
+        let mut tokens = list<text>();
+        for i in 0..count {
+            push(labels,"p_k"+int_text(i));
+            push(tokens,"k"+int_text(count-1-i));
+            push(tokens,",");
+        }
+        let slot = n%count;
+        let mut repeated = labels;
+        push(repeated,labels[slot]);
+        let slots = named_slots(repeated);
+        test.equal(map_get(slots,labels[slot]),some(slot));
+        test.equal(map_get(slots,"p_missing"),none::<int>());
+        push(tokens,"..");
+        push(tokens,"record");
+        push(tokens,"}");
+        let mut pos = 0;
+        let mut observed = 0;
+        let (_,names,rest) = named_fields(false,0,labels,|i| tokens[i],|step| {
+            match step {
+                NamedRead::Name | NamedRead::Expression | NamedRead::Skip {
+                    pos+=1;
+                    ok((pos,tokens[pos-1]))
+                }
+                NamedRead::Short(name,at) { ok((pos,name)) }
+                NamedRead::Expect(slot,at) {
+                    if observed==count {
+                        test.equal(slot,none::<int>());
+                        test.equal(at,count*2+1);
+                    } else {
+                        test.equal(slot,some(count-1-observed));
+                        test.equal(at,observed*2);
+                    }
+                    observed+=1;
+                    ok((pos,""))
+                }
+            }
+        })?;
+        test.expect(rest,"base");
+        test.equal(list_len(names),count);
+        test.equal(observed,count+1);
         ok(())
     })
 }

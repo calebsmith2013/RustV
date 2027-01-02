@@ -75,8 +75,108 @@ pub fn run_f32(Session session, Tensor input, RvList<Step> steps) -> TaskFuture<
     Box::pin(evaluate(session, input, steps))
 }
 
+// A handle retains the owning session. Only the allocation owns its slot.
+// Shape views and branches share it, even after the caller drops its session.
+#[derive(Clone)]
+pub struct Resident {
+    Arc<Allocation> storage,
+    RvList<int> dimensions,
+    pub bool p_reused_weights,
+    pub int p_uploaded_bytes,
+    pub int p_downloaded_bytes,
+    pub int p_elapsed_us,
+    pub int p_dispatches,
+}
+
+// Narrow once and keep this immutable snapshot on the session's device.
+pub fn upload_f32(Session session, Tensor input) -> TaskFuture<result<Resident, text>> {
+    Box::pin(upload(session, input))
+}
+
+// Run 1 to 64 steps in the owner's session without reading back the tensor.
+pub fn apply_f32(Resident input, RvList<Step> steps) -> TaskFuture<result<Resident, text>> {
+    Box::pin(apply(input, steps))
+}
+
+// Check the accumulated arithmetic status and widen the values to f64.
+pub fn download_f32(Resident input) -> TaskFuture<result<Output, text>> {
+    Box::pin(download(input))
+}
+
+// Inspect a resident shape without submitting work or reading device memory.
+pub fn shape(Resident input) -> RvList<int> {
+    input.dimensions
+}
+
+// Change only the view. A shape never determines how much memory to transfer.
+pub fn reshape(Resident input, RvList<int> dims) -> result<Resident, text> {
+    let start = Instant::now();
+    rustv::rv_check_reshape(input.storage.location.cells as u64,
+        rustv::RvList::from_shared(dims.clone().into_shared()))?;
+    ok(Resident {
+        storage: input.storage, dimensions: dims, p_reused_weights: false,
+        p_uploaded_bytes: 0, p_downloaded_bytes: 0, p_dispatches: 0,
+        p_elapsed_us: start.elapsed().as_micros() as u64,
+    })
+}
+
+// Slots never leave their session. Handles contain indices, not driver
+// pointers. Keep at most one unclaimed buffer for the next submission.
+struct Pool<T> {
+    list<T> slots,
+    list<usize> free,
+}
+
+impl<T> Pool<T> {
+    // Start with no resident storage.
+    fn new() -> Self {
+        Self { slots: Vec::new(), free: Vec::new() }
+    }
+
+    // Claim the spare slot, an empty slot, or a fresh index.
+    fn claim(&mut self, impl FnOnce() -> T empty) -> usize {
+        if let Some(slot) = self.free.pop() { return slot; }
+        let slot = self.slots.len();
+        self.slots.push(empty());
+        slot
+    }
+
+    // Retain the latest spare and give any older storage back to the driver.
+    fn retire(&mut self, usize slot, T empty) -> option<T> {
+        let previous = self.free.last().copied();
+        self.free.push(slot);
+        previous.map(|i| std::mem::replace(&mut self.slots[i], empty))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Location {
+    usize slot,
+    usize cells,
+}
+
+#[derive(Clone, Copy)]
+struct Link {
+    Location source,
+    Location target,
+}
+
+struct Allocation {
+    Arc<Mutex<State>> state,
+    Location location,
+}
+
+impl Drop for Allocation {
+    // All views and in-flight jobs have finished using this slot. Release
+    // it under the same lock that protects submissions and device teardown.
+    fn drop(&mut self) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.retire(self.location.slot);
+    }
+}
+
 enum Backend {
-    Cpu,
+    Cpu(Pool<Vec<f32>>),
     #[cfg(compute_vulkan)]
     Vulkan(vulkan::Gpu),
     #[cfg(compute_opencl)]
@@ -120,7 +220,7 @@ pub fn open(text requested) -> result<Session, text> {
     let (label, reason) = rustv::rv_select_provider(requested,
         cfg!(compute_vulkan), cfg!(compute_opencl))?;
     let (backend, name) = match label.as_str() {
-        "cpu" => (Backend::Cpu, std::env::consts::ARCH.to_owned()),
+        "cpu" => (Backend::Cpu(Pool::new()), std::env::consts::ARCH.to_owned()),
         #[cfg(compute_vulkan)]
         "vulkan" => {
             let device = vulkan::Gpu::open()?;
@@ -156,32 +256,58 @@ fn pack(&[f64] source, &mut [f32] dest) -> result<(), text> {
         |i| source[i as usize] as f32, |i, value| dest[i as usize] = value)
 }
 
-struct Completed {
-    RvList<f64> values,
+// Widen only a verified data range. Never reinterpret the trailing
+// arithmetic status word as a sample.
+fn unpack(&[f32] source) -> result<RvList<f64>, text> {
+    let mut values = vec![0.0f64; source.len()];
+    rustv::rv_transfer_f32(rustv::rv_Transfer::v_Unpack, source.len() as u64,
+        |i| source[i as usize], |i, value| values[i as usize] = value as f64)?;
+    ok(RvList::new(values))
+}
+
+struct Counts {
     bool reused,
     int uploaded,
     int downloaded,
 }
 
-// Convert the shared RustV allocation plan to host byte counts.
+struct Program {
+    list<Stage> stages,
+    list<Parameter> parameters,
+    RvList<int> dims,
+}
+
+// Only intermediate passes use the two scratch buffers on a resident
+// call. The first source and final target are independently owned slots.
 #[cfg(any(compute_vulkan, compute_opencl))]
-fn buffers(&[Stage] stages, usize initial, usize last) -> [usize; 2] {
-    let (a, b) = rustv::rv_buffer_sizes(stages.len() as u64, initial as u64, last as u64,
+fn buffers(&[Stage] stages, usize initial, usize last, bool resident) -> [usize; 2] {
+    let (passes, start, end) = if resident { (stages.len()-1, 0, 0) }
+        else { (stages.len(), initial, last) };
+    let (a, b) = rustv::rv_buffer_sizes(passes as u64, start as u64, end as u64,
         |i| stages[i as usize].p_cells);
     [a as usize, b as usize]
+}
+
+// Bind the endpoints only on the first and last passes. A one-pass
+// resident call needs no scratch storage at all.
+#[cfg(any(compute_vulkan, compute_opencl))]
+fn pair<T: Copy>([T; 2] slots, T first, T last, usize index, usize passes) -> (T, T) {
+    let source = if index == 0 { first } else { slots[index%2] };
+    let target = if index + 1 == passes { last } else { slots[(index+1)%2] };
+    (source, target)
 }
 
 // Pack the validated RustV grid into three 16-byte vectors for both
 // drivers. A bias length of zero disables the addition.
 #[cfg(any(compute_vulkan, compute_opencl))]
-fn grid(&Stage stage, bool intermediate) -> ([u32; 12], u32, u32) {
+fn grid(&Stage stage, bool check_finite) -> ([u32; 12], u32, u32) {
     let shape = &stage.p_shape;
-    let (total, x, y) = rustv::rv_dispatch_grid(shape.clone());
+    let (total, x, y, linear) = rustv::rv_dispatch_grid(shape.clone());
     let rows = total as u32;
     let cols = shape.p_cols as u32;
     let args = [rows, cols, shape.p_inner as u32, shape.p_rows as u32,
-        shape.p_height as u32, shape.p_width as u32, stage.p_offset as u32, 0,
-        stage.p_bias as u32, stage.p_count as u32, stage.p_relu as u32, intermediate as u32];
+        shape.p_height as u32, shape.p_width as u32, stage.p_offset as u32, linear as u32,
+        stage.p_bias as u32, stage.p_count as u32, stage.p_relu as u32, check_finite as u32];
     (args, x as u32, y as u32)
 }
 
@@ -208,69 +334,131 @@ impl State {
         ok(updates)
     }
 
-    // The extra word, when needed, shares the input and output transfers.
-    fn execute(&mut self, &[Stage] stages, &[f64] left, list<Parameter> parameters)
-            -> result<Completed, text> {
-        let control = (stages.len() > 1 && !matches!(self.backend, Backend::Cpu)) as usize;
-        self.input.resize(left.len() + control, 0.0);
-        if control != 0 { self.input[left.len()] = 0.0; }
-        pack(left, &mut self.input[..left.len()])?;
-        // A standalone ReLU does not read or replace resident weights.
-        let updates = if parameters.is_empty() { Vec::new() } else { self.refresh(&parameters)? };
+    // The next output can never alias a live source, including a view or
+    // an input captured by a worker whose RustV task has been cancelled.
+    fn claim(&mut self) -> usize {
+        match &mut self.backend {
+            Backend::Cpu(pool) => pool.claim(Vec::new),
+            #[cfg(compute_vulkan)]
+            Backend::Vulkan(device) => device.claim(),
+            #[cfg(compute_opencl)]
+            Backend::OpenCl(device) => device.claim(),
+        }
+    }
+
+    // Release a failed allocation or the last reference to a result.
+    fn retire(&mut self, usize slot) {
+        match &mut self.backend {
+            Backend::Cpu(pool) => { pool.retire(slot, Vec::new()); }
+            #[cfg(compute_vulkan)]
+            Backend::Vulkan(device) => device.retire(slot),
+            #[cfg(compute_opencl)]
+            Backend::OpenCl(device) => device.retire(slot),
+        }
+    }
+
+    // A resident allocation includes its own fault word. It is initialized
+    // once here and carried forward entirely on the device by apply_f32.
+    fn upload(&mut self, Location target, &[f64] values) -> result<Counts, text> {
+        let dest = match &mut self.backend {
+            Backend::Cpu(pool) => &mut pool.slots[target.slot],
+            #[cfg(any(compute_vulkan, compute_opencl))]
+            _ => &mut self.input,
+        };
+        dest.resize(target.cells + 1, 0.0);
+        dest[target.cells] = 0.0;
+        pack(values, &mut dest[..target.cells])?;
+        let uploaded = match &mut self.backend {
+            Backend::Cpu(_) => 0,
+            #[cfg(compute_vulkan)]
+            Backend::Vulkan(device) => device.upload(target, &self.input)?,
+            #[cfg(compute_opencl)]
+            Backend::OpenCl(device) => device.upload(target, &self.input)?,
+        };
+        ok(Counts { reused: false, uploaded, downloaded: 0 })
+    }
+
+    // Read exactly this allocation's logical length, even if it reused a
+    // larger buffer. The status belongs to this branch of the computation.
+    fn download(&mut self, Location source) -> result<(RvList<f64>, int), text> {
+        let (values, bytes) = match &mut self.backend {
+            Backend::Cpu(pool) => (&pool.slots[source.slot], 0),
+            #[cfg(any(compute_vulkan, compute_opencl))]
+            device => {
+                self.output.resize(source.cells + 1, 0.0);
+                match device {
+                    #[cfg(compute_vulkan)]
+                    Backend::Vulkan(gpu) => gpu.download(source, &mut self.output)?,
+                    #[cfg(compute_opencl)]
+                    Backend::OpenCl(gpu) => gpu.download(source, &mut self.output)?,
+                    Backend::Cpu(_) => unreachable!(),
+                }
+                (&self.output, 4 * self.output.len() as u64)
+            }
+        };
+        if values[source.cells].to_bits() != 0 {
+            return err("compute produced a nonfinite f32 value in a resident operation".into());
+        }
+        ok((unpack(&values[..source.cells])?, bytes))
+    }
+
+    // Use the same passes and parameter cache for both submission paths.
+    // A standalone ReLU does not read or replace cached weights.
+    fn dispatch(&mut self, &[Stage] stages, &[Parameter] parameters, option<Link> link)
+            -> result<Counts, text> {
+        let updates = if parameters.is_empty() { Vec::new() } else { self.refresh(parameters)? };
         let changed: usize = updates.iter().map(|u| u.end - u.start).sum();
         let reused = !parameters.is_empty() && changed == 0;
-        let size = stages.last().unwrap().p_cells as usize;
         let (uploaded, downloaded) = match &mut self.backend {
-            Backend::Cpu => {
-                for (index, stage) in stages.iter().enumerate() {
-                    if index != 0 { std::mem::swap(&mut self.input, &mut self.output); }
-                    // Products and filters accumulate into zeroed rows.
-                    // A standalone activation or bias overwrites all rows.
-                    if stage.p_accumulate {
-                        self.output.clear();
-                    }
-                    self.output.resize(stage.p_cells as usize, 0.0);
-                    cpu::run(stage, &self.input, &self.weights, &mut self.output)?;
-                    if index + 1 < stages.len() && self.output.iter().any(|x| !x.is_finite()) {
-                        return err("compute produced a nonfinite f32 intermediate".into());
-                    }
-                }
+            Backend::Cpu(pool) => {
+                cpu::execute(stages, &mut self.input, &self.weights, &mut self.output, pool, link)?;
                 (0, 0)
             }
             #[cfg(any(compute_vulkan, compute_opencl))]
             backend => {
-                self.output.resize(size + control, 0.0);
+                let (input, output) = if link.is_some() {
+                    (&[][..], &mut [][..])
+                } else {
+                    (self.input.as_slice(), self.output.as_mut_slice())
+                };
                 match backend {
                     #[cfg(compute_vulkan)]
-                    Backend::Vulkan(device) => device.run(stages, &self.input, &self.weights, &updates, &mut self.output)?,
+                    Backend::Vulkan(device) => device.run(stages, input, &self.weights, &updates, output, link)?,
                     #[cfg(compute_opencl)]
-                    Backend::OpenCl(device) => device.run(stages, &self.input, &self.weights, &updates, &mut self.output)?,
-                    Backend::Cpu => unreachable!(),
+                    Backend::OpenCl(device) => device.run(stages, input, &self.weights, &updates, output, link)?,
+                    Backend::Cpu(_) => unreachable!(),
                 }
-                if control != 0 && self.output[size].to_bits() != 0 {
-                    return err("compute produced a nonfinite f32 intermediate".into());
-                }
-                (4 * (self.input.len() + changed) as u64, 4 * self.output.len() as u64)
+                (4 * (input.len() + changed) as u64, 4 * output.len() as u64)
             }
         };
-        // Give both callbacks the same fixed extent, excluding the status word.
-        let source = &self.output[..size];
-        let mut values = vec![0.0f64; size];
-        rustv::rv_transfer_f32(rustv::rv_Transfer::v_Unpack, size as u64,
-            |i| source[i as usize], |i, value| values[i as usize] = value as f64)?;
-        // Publish only after every pass and the final readback succeeded.
+        ok(Counts { reused, uploaded, downloaded })
+    }
+
+    // The one-shot path validates the final result before publishing weights.
+    fn execute(&mut self, &[Stage] stages, list<Parameter> parameters, &[f64] left)
+            -> result<(Counts, RvList<f64>), text> {
+        let gpu = !matches!(self.backend, Backend::Cpu(_));
+        let control = (stages.len() > 1 && gpu) as usize;
+        let size = stages.last().unwrap().p_cells as usize;
+        self.input.resize(left.len() + control, 0.0);
+        if control != 0 { self.input[left.len()] = 0.0; }
+        pack(left, &mut self.input[..left.len()])?;
+        if gpu { self.output.resize(size + control, 0.0); }
+        let counts = self.dispatch(stages, &parameters, none())?;
+        if control != 0 && self.output[size].to_bits() != 0 {
+            return err("compute produced a nonfinite f32 intermediate".into());
+        }
+        let values = unpack(&self.output[..size])?;
         if !parameters.is_empty() { self.snapshot = parameters; }
-        ok(Completed { values: RvList::new(values), reused, uploaded, downloaded })
+        ok((counts, values))
     }
 }
 
-// Check shapes before dispatching blocking work and rebuild the result tensor.
-async fn evaluate(Session session, Tensor input, RvList<Step> steps) -> result<Output, text> {
-    let start = Instant::now();
+// Validate all shapes and share identical parameters before taking the session lock.
+async fn prepare(RvList<int> left, RvList<Step> steps) -> result<Program, text> {
     if steps.as_slice().is_empty() || steps.as_slice().len() > 64 {
         return err("compute expects 1 to 64 steps".into());
     }
-    let left = await_rust(rv_shape(input.clone()));
     let mut parameters: Vec<Parameter> = Vec::new();
     let mut operands = Vec::new();
     let mut total = 0usize;
@@ -296,15 +484,92 @@ async fn evaluate(Session session, Tensor input, RvList<Step> steps) -> result<O
     let stages = rustv::rv_plan(rustv::RvList::from_shared(left.into_shared()),
         rustv::RvList::new(operands))?.into_vec();
     let dims = RvList::from_shared(stages.last().unwrap().p_shape.p_dims.clone().into_shared());
-    let dispatches = stages.len() as u64;
+    ok(Program { stages, parameters, dims })
+}
+
+// Construct the owning handle on the worker. Dropping a cancelled future
+// then has exactly the same effect as dropping a completed result.
+fn store(Arc<Mutex<State>> owner, RvList<int> dimensions, usize cells, int dispatches,
+         Instant start, impl FnOnce(&mut State, Location) -> result<Counts, text> fill)
+        -> result<Resident, text> {
+    let mut state = owner.lock().map_err(|_| "compute session failed".to_owned())?;
+    let location = Location { slot: state.claim(), cells };
+    let counts = match fill(&mut state, location) {
+        Ok(counts) => counts,
+        Err(error) => {
+            state.retire(location.slot);
+            return err(error);
+        }
+    };
+    drop(state);
+    ok(Resident {
+        storage: Arc::new(Allocation { state: owner, location }), dimensions,
+        p_reused_weights: counts.reused, p_uploaded_bytes: counts.uploaded,
+        p_downloaded_bytes: counts.downloaded, p_dispatches: dispatches,
+        p_elapsed_us: start.elapsed().as_micros() as u64,
+    })
+}
+
+// The original tensor is needed only until the upload has completed.
+async fn upload(Session session, Tensor input) -> result<Resident, text> {
+    let start = Instant::now();
+    let dims = await_rust(rv_shape(input.clone()));
+    let data = await_rust(rv_data(input));
+    let owner = session.state.clone();
+    await_rust(rustv_std::worker(move || {
+        store(owner, dims, data.as_slice().len(), 0, start,
+            |state, target| state.upload(target, data.as_slice()))
+    }))
+}
+
+// Keep the source alive until after store releases the session lock.
+async fn apply(Resident input, RvList<Step> steps) -> result<Resident, text> {
+    let start = Instant::now();
+    let program = await_rust(prepare(input.dimensions, steps))?;
+    let cells = program.stages.last().unwrap().p_cells as usize;
+    let passes = program.stages.len() as u64;
+    let storage = input.storage;
+    await_rust(rustv_std::worker(move || {
+        let result = store(storage.state.clone(), program.dims, cells, passes, start, |state, target| {
+            let link = Link { source: storage.location, target };
+            let counts = state.dispatch(&program.stages, &program.parameters, some(link))?;
+            if !program.parameters.is_empty() { state.snapshot = program.parameters; }
+            ok(counts)
+        });
+        drop(storage);
+        result
+    }))
+}
+
+// Copy out an independent tensor. A read does not consume the device value.
+async fn download(Resident input) -> result<Output, text> {
+    let start = Instant::now();
+    let storage = input.storage;
+    let (values, bytes) = await_rust(rustv_std::worker(move || {
+        let mut state = storage.state.lock().map_err(|_| "compute session failed".to_owned())?;
+        state.download(storage.location)
+    }))?;
+    let value = await_rust(rv_create(input.dimensions, values))?;
+    ok(Output {
+        p_value: value, p_reused_weights: false, p_uploaded_bytes: 0,
+        p_downloaded_bytes: bytes, p_elapsed_us: start.elapsed().as_micros() as u64, p_dispatches: 0,
+    })
+}
+
+// The one-shot API shares the same planner and device passes.
+async fn evaluate(Session session, Tensor input, RvList<Step> steps) -> result<Output, text> {
+    let start = Instant::now();
+    let dims = await_rust(rv_shape(input.clone()));
+    let program = await_rust(prepare(dims, steps))?;
+    let dispatches = program.stages.len() as u64;
     let x = await_rust(rv_data(input));
     let handle = session.state.clone();
-    let done = await_rust(rustv_std::worker(move || {
+    let (done, values) = await_rust(rustv_std::worker(move || {
         let mut state = handle.lock().map_err(|_| "compute session failed".to_owned())?;
-        state.execute(&stages, x.as_slice(), parameters)
+        state.execute(&program.stages, program.parameters, x.as_slice())
     }))?;
     drop(session);
-    let value = await_rust(rv_create(dims, done.values))?;
+    let value = await_rust(rv_create(program.dims, values))?;
     ok(Output {
         p_value: value, p_reused_weights: done.reused, p_uploaded_bytes: done.uploaded,
         p_downloaded_bytes: done.downloaded, p_elapsed_us: start.elapsed().as_micros() as u64,

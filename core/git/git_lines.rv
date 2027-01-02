@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A patch or mail line includes its LF. NUL is ordinary data in a
+// counted input. Only the commit message adapter receives a C string.
+fn _git_line_end(int start, int end, fn(int) -> int read) -> int {
+    for i in start..end {
+        if read(i)==10 { return i+1; }
+    }
+    end
+}
+
+// Recognize ASCII whitespace even when the input contains non-ASCII bytes.
+fn _git_line_space(int c) -> bool {
+    c==32 || (c>=9 && c<=13)
+}
+
+// Peeking past whitespace may exhaust the line. Advancing over space
+// must keep the final LF available for a separate newline check.
+fn _git_line_skip(int size, bool newline, fn(int) -> int read) -> int {
+    for i in 0..size {
+        let c = read(i);
+        if !_git_line_space(c) || (!newline && c==10) { return i; }
+    }
+    size
+}
+
+// Check a literal prefix without reading past this line or consuming it.
+fn _git_line_expected(int size, int count, fn(int) -> int read, fn(int) -> int expected) -> bool {
+    if count>size { return false; }
+    for i in 0..count {
+        if read(i)!=expected(i) { return false; }
+    }
+    true
+}
+
+// Only unsigned tokens starting with a decimal digit can enter the
+// parser. The destination is signed. Keep a plain mismatch distinct
+// from a conversion failure, since only the latter sets a diagnostic.
+// The result holds bytes consumed, value and error (1 invalid, 2 overflow).
+fn _git_line_number(int size, int base, fn(int) -> int read) -> (int,int,int) {
+    _git_line_digits(size,base,0x7fffffffffffffff,read)
+}
+
+// A signed field may have one more representable negative magnitude.
+fn _git_line_digits(int size, mut int base, int bound, fn(int) -> int read) -> (int,int,int) {
+    if size==0 || read(0)<48 || read(0)>57 { return (0,0,0); }
+    let leading = read(0)==48;
+    let prefix = leading && size>2 && (read(1)==120 || read(1)==88);
+    if base==0 {
+        base=if prefix { 16 } else if leading { 8 } else { 10 };
+    }
+    if base>36 { return (0,0,1); }
+    let first = if prefix && base==16 { 2 } else { 0 };
+    let mut at = first;
+    let mut value = 0;
+    while at<size {
+        let c = read(at);
+        let digit = if c>=48 && c<=57 { c-48 }
+            else if c>=65 && c<=90 { c-55 }
+            else if c>=97 && c<=122 { c-87 }
+            else { break; };
+        if digit>=base { break; }
+        if digit>bound || value>(bound-digit)/base { return (0,0,2); }
+        value=value*base+digit;
+        at+=1;
+    }
+    if at==first { return (0,0,1); }
+    (at,value,0)
+}
+
+// Defer an empty row until a second non-empty row is known. A comment
+// occupies no row at all and only counts at the beginning of a line.
+// Emit the retained byte range and whether to prepend a blank row.
+fn _git_message_lines(int size, bool strip, int comment, fn(int) -> int read,
+                      mut fn(int,int,bool) -> bool emit) -> bool {
+    let mut at = 0;
+    let mut wrote = false;
+    let mut gap = false;
+    while at<size {
+        let start = at;
+        at=_git_line_end(start,size,read);
+        if strip && read(start)==comment { continue; }
+        let mut end = at;
+        while end>start && _git_line_space(read(end-1)) { end-=1; }
+        if end==start {
+            gap=wrote;
+            continue;
+        }
+        if !emit(start,end-start,gap) { return false; }
+        wrote=true;
+        gap=false;
+    }
+    true
+}

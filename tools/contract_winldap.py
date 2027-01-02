@@ -21,7 +21,8 @@ SOURCES = frozenset(PREFIX + name + ".rv" for name in (*SYNC, *NATIVE))
 # as unmeasured. New bodies need a test or an explicit platform decision.
 NATIVE_SESSION = {PREFIX + "winldap.rv/" + name for name in (
     "Array.drop", "Attribute.drop", "Attributes.drop", "Ber.copy", "Cookie.drop",
-    "Message.drop", "ReplyControls.drop", "RequestControl.drop", "Session.complete_groups",
+    "Message.drop", "ReplyControls.drop", "RequestControl.drop", "Session.returned_fields",
+    "Session.end_of_values",
     "Session.configure", "Session.connect", "Session.continuation", "Session.drop",
     "Session.entry", "Session.modify", "Session.paging", "Session.query", "strings",
 )} | {PREFIX + "policy.rv/" + name for name in ("List.drop", "ids", "record")}

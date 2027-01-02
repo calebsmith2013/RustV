@@ -530,7 +530,9 @@ call	compression.unzstd	FP-WB	-
 call	compression.xz	FP-WB	-
 call	compression.zstd	FP-WB	-
 call	compression.zstd_frame_size	FP-WB	-
+call	compute.apply_f32	F----	package
 call	compute.bias	F----	package
+call	compute.download_f32	F----	package
 call	compute.filter	F----	package
 call	compute.filter_f32	F----	package
 call	compute.info	F----	package
@@ -539,7 +541,10 @@ call	compute.matmul	F----	package
 call	compute.matmul_f32	F----	package
 call	compute.open	F----	package
 call	compute.relu	F----	package
+call	compute.reshape	F----	package
 call	compute.run_f32	F----	package
+call	compute.shape	F----	package
+call	compute.upload_f32	F----	package
 call	crc.Params	FPSW-	-
 call	crc.append	FPSW-	-
 call	crc.check	FPSW-	-

@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A handle must survive other calls, cached weights, aliases and cancelled jobs.
+use sdk compute;
+use std math;
+use std task;
+use std tensor as t;
+
+fn check(compute.Resident x, bool cpu, int passes, int uploaded, bool reused) -> result<unit> {
+    let bytes = if cpu { 0 } else { 4 * uploaded };
+    if x.dispatches != passes || x.uploaded_bytes != bytes || x.downloaded_bytes != 0 ||
+       x.reused_weights != reused {
+        return err(f"resident passes {x.dispatches}, bytes {x.uploaded_bytes}/{x.downloaded_bytes}, reused {x.reused_weights}");
+    }
+    ok(())
+}
+
+// Check the shape separately so inspecting it cannot require a readback.
+fn expect(compute.Resident x, bool cpu, t.Tensor expected) -> result<unit> {
+    if compute.shape(x) != t.shape(expected) { return err("resident shape"); }
+    let out = await_rust(compute.download_f32(x))?;
+    let bytes = if cpu { 0 } else { 4 * (t.size(expected) + 1) };
+    if out.dispatches != 0 || out.reused_weights || out.uploaded_bytes != 0 ||
+       out.downloaded_bytes != bytes { return err("download accounting"); }
+    if t.shape(out.value) != t.shape(expected) || t.data(out.value) != t.data(expected) {
+        return err("unexpected resident value");
+    }
+    ok(())
+}
+
+// Replacing a handle should recycle its last allocation. A saved
+// checkpoint must still be readable after both buffers have cycled.
+fn iterate(compute.Session session, bool cpu) -> result<unit> {
+    let x = t.filled([7, 37], 1f64)?;
+    let steps = [compute.bias(t.filled([], 0.25f64)?), compute.relu()];
+    let mut current = await_rust(compute.upload_f32(session, x))?;
+    for i in 0..64 {
+        current = await_rust(compute.apply_f32(current, steps))?;
+        check(current, cpu, 1, if i == 0 { 1 } else { 0 }, i > 0)?;
+    }
+    let checkpoint = current;
+    for i in 0..64 {
+        current = await_rust(compute.apply_f32(current, steps))?;
+        check(current, cpu, 1, 0, true)?;
+    }
+    expect(current, cpu, t.filled([7, 37], 33f64)?)?;
+    expect(checkpoint, cpu, t.filled([7, 37], 17f64)?)?;
+    // A vector bias starts again on each row, even when the row crosses
+    // workgroup boundaries. Check the last partial group as well.
+    let bias = t.create([37], [for i in 0..37 { math.real(i) }])?;
+    let y = await_rust(compute.apply_f32(checkpoint, [compute.bias(bias)]))?;
+    let expected = t.add(t.filled([7, 37], 17f64)?, bias)?;
+    expect(y, cpu, expected)?;
+    // View each row as its own image. The outer taps must see padding
+    // even when multiple planes share one workgroup.
+    let images = compute.reshape(checkpoint, [7, 1, 37])?;
+    let mask = t.filled([3, 1], 1f64)?;
+    let z = await_rust(compute.apply_f32(images, [compute.filter(mask), compute.bias(bias)]))?;
+    check(z, cpu, 1, 40, false)?;
+    expect(z, cpu, t.reshape(expected, [7, 1, 37])?)
+}
+
+fn views(compute.Session session, bool cpu) -> result<unit> {
+    let ties = t.create([2, 2], [1.000000059604644775390625f64, 1.000000178813934326171875f64,
+        math.from_bits64(0x8000000000000000), -2f64])?;
+    let expected = t.create([2, 2], [1f64, 1.0000002384185791015625f64, math.from_bits64(0x8000000000000000), -2f64])?;
+    let original = await_rust(compute.upload_f32(session, ties))?;
+    check(original, cpu, 0, 5, false)?;
+    let mut requested = [1, 4];
+    let view = compute.reshape(original, requested)?;
+    requested[0] = 8;
+    let mut copy = compute.shape(view);
+    copy[1] = 99;
+    if compute.shape(view) != [1, 4] { return err("mutable shape alias"); }
+    check(view, cpu, 0, 0, false)?;
+    let shaped = await_rust(compute.apply_f32(view, [compute.relu()]))?;
+    expect(shaped, cpu, t.create([1, 4], [1f64, 1.0000002384185791015625f64, 0f64, 0f64])?)?;
+    expect(original, cpu, expected)?;
+    expect(view, cpu, t.reshape(expected, [1, 4])?)?;
+    let read = await_rust(compute.download_f32(original))?;
+    if math.bits64(t.data(read.value)[2]) != 0x8000000000000000 {
+        return err("upload lost negative zero");
+    }
+    for dims in [list<int>(), [1, 2], [0, 4], [4, 0], [3, 2], [2, 18446744073709551615]] {
+        if is_ok(compute.reshape(view, dims)) { return err("invalid resident view"); }
+    }
+    let one = await_rust(compute.upload_f32(session, t.filled([], -4f64)?))?;
+    let ranked = compute.reshape(one, [1; 32])?;
+    if is_ok(compute.reshape(one, [1; 33])) { return err("accepted rank 33"); }
+    let scalar = compute.reshape(ranked, [])?;
+    let zero = await_rust(compute.apply_f32(scalar, [compute.relu()]))?;
+    expect(zero, cpu, t.filled([], 0f64)?)?;
+    expect(one, cpu, t.filled([], -4f64)?)
+}
+
+// The first intermediate is much wider than either endpoint. Even passes
+// must never overwrite the original or any independently retained result.
+fn branches(compute.Session session, bool cpu) -> result<unit> {
+    let host = t.filled([2, 3, 5], 2f64)?;
+    let x = await_rust(compute.upload_f32(session, host))?;
+    let w = t.filled([5, 37], 1f64)?;
+    let b = t.filled([37], 1f64)?;
+    let head = t.filled([37, 2], 1f64)?;
+    let first = [compute.matmul(w), compute.bias(b), compute.relu()];
+    let both = [compute.matmul(w), compute.bias(b), compute.relu(), compute.matmul(head)];
+    let a = await_rust(compute.apply_f32(x, both))?;
+    check(a, cpu, 2, 185 + 37 + 74, false)?;
+    let repeat = await_rust(compute.apply_f32(x, both))?;
+    check(repeat, cpu, 2, 0, true)?;
+    let edited = [compute.matmul(w), compute.bias(t.filled([37], 2f64)?),
+        compute.relu(), compute.matmul(head)];
+    let changed = await_rust(compute.apply_f32(x, edited))?;
+    check(changed, cpu, 2, 37, false)?;
+    let hidden = await_rust(compute.apply_f32(x, first))?;
+    check(hidden, cpu, 1, 37, false)?;
+    let split = await_rust(compute.apply_f32(hidden, [compute.matmul(head)]))?;
+    let expected = t.filled([2, 3, 2], 407f64)?;
+    let wide = t.filled([13, 7], 3f64)?;
+    let plain = await_rust(compute.run_f32(session, wide, [compute.matmul(t.filled([7, 41], 2f64)?),
+        compute.relu(), compute.filter(t.filled([1, 1], 1f64)?)]))?;
+    if t.data(plain.value)[0] != 42f64 { return err("one-shot call"); }
+    expect(x, cpu, host)?;
+    expect(a, cpu, expected)?;
+    expect(changed, cpu, t.filled([2, 3, 2], 444f64)?)?;
+    expect(repeat, cpu, expected)?;
+    expect(hidden, cpu, t.filled([2, 3, 37], 11f64)?)?;
+    expect(split, cpu, expected)?;
+    expect(a, cpu, expected)
+}
+
+// Invalid parameters fail before dispatch. Arithmetic errors travel with
+// the affected value until download, across calls and through reshapes.
+fn errors(compute.Session session, bool cpu) -> result<unit> {
+    let small = t.filled([1, 1], 1f64)?;
+    let too_big = t.filled([1, 1], 1e40f64)?;
+    let x = await_rust(compute.upload_f32(session, small))?;
+    let good = [compute.matmul(small)];
+    let seed = await_rust(compute.apply_f32(x, good))?;
+    let mut steps = [for i in 0..64 { compute.relu() }];
+    let long = await_rust(compute.apply_f32(x, steps))?;
+    check(long, cpu, 64, 0, false)?;
+    push(steps, compute.relu());
+    if is_ok(await_rust(compute.upload_f32(session, too_big))) ||
+       is_ok(await_rust(compute.apply_f32(x, [compute.matmul(t.filled([2, 1], 1f64)?)]))) ||
+       is_ok(await_rust(compute.apply_f32(x, list<compute.Step>()))) ||
+       is_ok(await_rust(compute.apply_f32(x, steps))) {
+        return err("invalid resident input or steps");
+    }
+    let warm = await_rust(compute.apply_f32(x, good))?;
+    check(warm, cpu, 1, 0, true)?;
+    if is_ok(await_rust(compute.apply_f32(x, [compute.matmul(too_big)]))) {
+        return err("bad resident weight");
+    }
+    let fresh = await_rust(compute.apply_f32(x, good))?;
+    check(fresh, cpu, 1, 1, false)?;
+    let huge = t.filled([1, 1], 1e20f64)?;
+    let negative = await_rust(compute.upload_f32(session, t.filled([1, 1], -1e20f64)?))?;
+    let product = compute.matmul(huge);
+    let bad = await_rust(compute.apply_f32(negative, [product, compute.relu()]))?;
+    let clean = await_rust(compute.apply_f32(x, good))?;
+    let later = await_rust(compute.apply_f32(compute.reshape(bad, [])?, [compute.relu()]))?;
+    let middle = await_rust(compute.apply_f32(negative, [product, compute.filter(small)]))?;
+    for failed in [middle, later, bad, later] {
+        let err(why) = await_rust(compute.download_f32(failed)) else {
+            return err("lost resident arithmetic failure");
+        };
+        if why != "compute produced a nonfinite f32 value in a resident operation" {
+            return err(why);
+        }
+    }
+    for valid in [long, seed, fresh, clean, x] { expect(valid, cpu, small)?; }
+    let recovered = await_rust(compute.apply_f32(x, good))?;
+    expect(recovered, cpu, small)
+}
+
+struct Job(compute.Resident input, int id);
+
+fn submit(Job job) -> result<compute.Resident> {
+    let weights = t.filled([2, job.id], math.real(job.id))?;
+    let kernel = t.filled([1, 1], 0.25f64)?;
+    await_rust(compute.apply_f32(job.input, [compute.matmul(weights), compute.filter(kernel)]))
+}
+
+// Results can outlive the variable that opened their session and cross
+// task boundaries. Hold every branch alive while later branches execute.
+fn independent(text backend) -> result<compute.Resident> {
+    let session = compute.open(backend)?;
+    await_rust(compute.upload_f32(session, t.filled([19, 2], 2f64)?))
+}
+
+fn concurrent(text backend, bool cpu) -> result<unit> {
+    let x = independent(backend)?;
+    let jobs: task.Group<result<compute.Resident>> = task.group();
+    for i in 1..13 { task.submit(jobs, Job(x, i), submit); }
+    let outputs = task.gather(jobs)?;
+    if list_len(outputs) != 12 { return err("lost resident outputs"); }
+    let mut ids = list<int>();
+    for r in outputs {
+        let out = r?;
+        let id = compute.shape(out)[1];
+        if id < 1 || id > 12 || list_contains(ids, id) { return err("lost branch"); }
+        push(ids, id);
+        expect(out, cpu, t.filled([19, id], math.real(id))?)?;
+    }
+    let pending: task.Group<result<compute.Resident>> = task.group();
+    for i in 1..9 { task.submit(pending, Job(x, i), submit); }
+    task.cancel_group(pending);
+    let kept = submit(Job(x, 14))?;
+    expect(kept, cpu, t.filled([19, 14], 14f64)?)?;
+    expect(x, cpu, t.filled([19, 2], 2f64)?)
+}
+
+fn main() -> result<unit> {
+    let backend = path_text(args()[0])?;
+    let session = compute.open(backend)?;
+    let device = compute.info(session);
+    let cpu = device.backend == "cpu";
+    iterate(session, cpu)?;
+    views(session, cpu)?;
+    branches(session, cpu)?;
+    errors(session, cpu)?;
+    concurrent(backend, cpu)?;
+    print(f"passed resident tensors on {device.backend} ({device.name})");
+    ok(())
+}

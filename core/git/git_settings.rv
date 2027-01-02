@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Configuration files are byte sequences. The repository settings reader
+// and the client that rewrites a file share the same lexical rules.
+
+// Sections may also contain dots. Variable names never include them.
+fn _config_keychar(int c) -> bool {
+    c==45 || (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122)
+}
+
+// Unicode whitespace is significant in Git configuration.
+fn _setting_space(mut int at, int end, fn(int) -> int read) -> int {
+    while at<end {
+        let c = read(at);
+        if c!=32 && (c<9 || c>13) { break; }
+        at+=1;
+    }
+    at
+}
+
+// Drop comments and trailing whitespace before interpreting escapes.
+// A continuation inherits the quote state of the previous physical line.
+fn _setting_line(int begin, int stop, mut bool quoted, fn(int) -> int read) -> (int,bool) {
+    let mut at = begin;
+    let mut end = begin;
+    let mut slashes = 0;
+    while at<stop {
+        let c = read(at);
+        if c==0 || (!quoted && slashes%2==0 && (c==35 || c==59)) { break; }
+        if c==34 && slashes==0 { quoted=!quoted; }
+        if c==92 { slashes+=1; } else { slashes=0; }
+        at+=1;
+        if c!=32 && (c<9 || c>13) { end=at; }
+    }
+    (end,quoted)
+}
+
+// Separate a bare key from a key followed by an explicitly empty value.
+fn _setting_key(int begin, int end, fn(int) -> int read) -> option<(int,option<int>)> {
+    let mut at = begin;
+    while at<end && _config_keychar(read(at)) { at+=1; }
+    if at==begin { return none(); }
+    let name = at;
+    at=_setting_space(at,end,read);
+    if at==end { return some((name,none())); }
+    if read(at)!=61 { return none(); }
+    some((name,some(_setting_space(at+1,end,read))))
+}
+
+// Emit an ordinary byte slice or one decoded escape. An unpaired final
+// backslash joins another physical row. Errors carry the offending byte
+// offset, with the exclusive end reserved for an output failure.
+fn _setting_decode(int begin, int end, fn(int) -> int read,
+                   mut fn(int,int,int) -> bool emit) -> result<bool,int> {
+    let mut at = begin;
+    let mut start = begin;
+    while at<end {
+        let c = read(at);
+        if c==34 || c==92 {
+            if at!=start && !emit(start,at,256) { return err(end); }
+            if c==92 {
+                at+=1;
+                if at==end { return ok(true); }
+                let value = match read(at) {
+                    34 { 34 }
+                    92 { 92 }
+                    98 { 8 }
+                    110 { 10 }
+                    116 { 9 }
+                    _ { return err(at); }
+                };
+                if !emit(at,at,value) { return err(end); }
+            }
+            start=at+1;
+        }
+        at+=1;
+    }
+    if start!=end && !emit(start,end,256) { return err(end); }
+    ok(false)
+}

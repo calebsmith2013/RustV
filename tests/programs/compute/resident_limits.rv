@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Optional high-memory probes. Run on a device with space for several
+// 64-MiB tensors and a 128-MiB parameter buffer.
+use sdk compute;
+use std tensor as t;
+
+fn max_tensor(text backend) -> result<unit> {
+    let s = compute.open(backend)?;
+    let device = compute.info(s);
+    let x = await_rust(compute.upload_f32(s, t.filled([4096, 4096], -0.25f64)?))?;
+    let bytes = if device.backend == "cpu" { 0 } else { 67_108_868 };
+    if x.uploaded_bytes != bytes { return err("maximum input transfer"); }
+    // One long row used to leave seven of eight lanes idle in each column.
+    let view = compute.reshape(x, [1, 16_777_216])?;
+    if is_ok(compute.reshape(x, [1, 16_777_217])) { return err("maximum shape validation"); }
+    let wide = compute.reshape(x, [16_777_216, 1])?;
+    let step = compute.matmul(t.filled([1, 2], 1f64)?);
+    if is_ok(await_rust(compute.apply_f32(wide, [step]))) { return err("accepted oversized intermediate"); }
+    let shift = compute.bias(t.filled([], 1.25f64)?);
+    let result = await_rust(compute.apply_f32(view, [shift, compute.relu(), shift]))?;
+    if result.dispatches != 2 || result.downloaded_bytes != 0 { return err("maximum scratch"); }
+    let final = await_rust(compute.download_f32(compute.reshape(result, [4096, 4096])?))?;
+    if final.downloaded_bytes != bytes || t.size(final.value) != 16_777_216 { return err("maximum download"); }
+    for i, v in t.data(final.value) {
+        if v != 2.25f64 { return err(f"wrong sample {i}"); }
+    }
+    // The same allocation can also be a single column. Exercise the
+    // filter grid at the limit without a second host upload.
+    let scale = compute.filter(t.filled([1, 1], -4f64)?);
+    let scaled = await_rust(compute.apply_f32(wide, [scale]))?;
+    if scaled.dispatches != 1 || scaled.downloaded_bytes != 0 { return err("maximum filter"); }
+    let column = await_rust(compute.download_f32(scaled))?;
+    if t.shape(column.value) != [16_777_216, 1] { return err("column shape"); }
+    for i, v in t.data(column.value) {
+        if v != 1f64 { return err(f"wrong column sample {i}"); }
+    }
+    let tiny = await_rust(compute.upload_f32(s, t.filled([2], 11f64)?))?;
+    let after = await_rust(compute.apply_f32(tiny, [shift]))?;
+    let check = await_rust(compute.download_f32(after))?;
+    if t.data(check.value) != [12.25f64, 12.25f64] { return err("small after large"); }
+    let old = await_rust(compute.download_f32(x))?;
+    for v in t.data(old.value) { if v != -0.25f64 { return err("overwritten input"); } }
+    print(f"passed 16777216 values on {device.name}, uploaded {bytes} bytes");
+    ok(())
+}
+
+fn max_parameters(text backend) -> result<unit> {
+    let s = compute.open(backend)?;
+    let device = compute.info(s);
+    let input = t.filled([1, 4096], 1f64)?;
+    let x = await_rust(compute.upload_f32(s, input))?;
+    // Each normalized 4096-term dot product sums to exactly one.
+    let first = compute.matmul(t.filled([4096, 4096], 0.000244140625f64)?);
+    let second = compute.matmul(t.filled([4096, 4096], 0.000244140625f64)?);
+    let steps = [first, second, first];
+    let all = await_rust(compute.apply_f32(x, steps))?;
+    let bytes = if device.backend == "cpu" { 0 } else { 134_217_728 };
+    if all.uploaded_bytes != bytes || all.reused_weights { return err("weight transfer at limit"); }
+    let extra = compute.bias(t.filled([], 0f64)?);
+    let err(why) = await_rust(compute.apply_f32(x, [first, second, extra])) else {
+        return err("accepted 33554433 parameters");
+    };
+    if why != "compute parameters exceed 33554432 elements" { return err(why); }
+    let warm = await_rust(compute.apply_f32(all, steps))?;
+    if warm.uploaded_bytes != 0 || warm.downloaded_bytes != 0 || !warm.reused_weights {
+        return err("lost weight cache");
+    }
+    let out = await_rust(compute.download_f32(warm))?;
+    if t.data(out.value) != t.data(input) { return err("wrong maximum weights"); }
+    print(f"passed 33554432 parameters on {device.name}, uploaded {bytes} bytes then 0");
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let backend = path_text(args()[0])?;
+    max_tensor(backend)?;
+    max_parameters(backend)
+}

@@ -168,3 +168,93 @@ fn report_case_hits(text name, fn() -> text file, mut fn() -> option<(int,int)> 
     emit("covered"+label+report_intervals(covered));
     if list_len(sampled)>0 { emit("sampled"+label+report_intervals(sampled)); }
 }
+
+// A statement and a branch on the same line have independent counters.
+// Keep all probes for one counter together so one case can add at most
+// one hit. Source and token order determine the final report order.
+struct ReportCounter(list<int> probes, int tests, bool sampled);
+struct ReportBranch(int line, int column, text kind, list<int> slots);
+struct ReportSource(map<int,int> lines, map<int,ReportBranch> branches, list<ReportCounter> counters);
+
+fn report_source() -> ReportSource {
+    ReportSource(map<int,int>(),map<int,ReportBranch>(),[])
+}
+
+// IDs belong to the whole process. An arm may arrive before its siblings,
+// and separate expansions may register a line or decision more than once.
+fn report_register(mut ReportSource source, int first, list<(int,int)> sites,
+                   fn(int) -> option<(int,text,int)> branch) -> ReportSource {
+    for i in 0..list_len(sites) {
+        let (line,column)=sites[i];
+        let mut slot=list_len(source.counters);
+        if let some((pos,kind,arm))=branch(i) {
+            let mut decision=option_unwrap_or(map_take(source.branches,pos),
+                ReportBranch(line,column,kind,[]));
+            while list_len(decision.slots)<=arm {
+                push(decision.slots,list_len(source.counters));
+                push(source.counters,ReportCounter([],0,false));
+            }
+            slot=decision.slots[arm];
+            put(source.branches,pos,decision);
+        } else if let some(prior)=map_get(source.lines,line) {
+            slot=prior;
+        } else {
+            put(source.lines,line,slot);
+            push(source.counters,ReportCounter([],0,false));
+        }
+        push(source.counters[slot].probes,first+i);
+    }
+    source
+}
+
+// Live contract traces label only statement probes. Branch slots have
+// no independent source line and must not turn into statement hits.
+fn report_locations(ReportSource source, mut fn(int,int) -> unit write) {
+    for line,slot in source.lines {
+        for id in source.counters[slot].probes { write(id,line); }
+    }
+}
+
+// Validate the complete bitmap with report_bitmap before updating any
+// file. Save per-case marks only when a caller requests a trace.
+fn report_collect(mut ReportSource source, bool trials, fn(int) -> int read, option<text> trace,
+                  fn() -> text file, mut fn(text) -> unit emit) -> ReportSource {
+    let mut marks=list<int>();
+    for i in 0..list_len(source.counters) {
+        let row=source.counters[i];
+        let (count,sampled,mark)=report_probe(list_len(row.probes),trials,row.tests,row.sampled,
+            |index| read(row.probes[index]));
+        if mark!=0 { source.counters[i]=ReportCounter(row.probes,count,sampled); }
+        if is_some(trace) { push(marks,mark); }
+    }
+    if let some(name)=trace {
+        let mut hits=list<(int,int)>();
+        for line,slot in source.lines {
+            if marks[slot]!=0 { push(hits,(line,marks[slot])); }
+        }
+        let mut pos=0;
+        report_case_hits(name,file,|| {
+            if pos==list_len(hits) { return none(); }
+            pos+=1;
+            some(hits[pos-1])
+        },emit);
+    }
+    source
+}
+
+// Discard process-local IDs when projecting the totals for one file.
+// Sorting by starting token keeps LCOV block numbers stable on a line.
+fn report_counts(ReportSource source) -> (list<(int,int)>,list<TestDecision>) {
+    let mut lines=list<(int,int)>();
+    let mut decisions=list<TestDecision>();
+    for line,slot in source.lines { push(lines,(line,source.counters[slot].tests)); }
+    for pos,branch in source.branches {
+        let mut arms=list<(int,bool)>();
+        for slot in branch.slots {
+            let row=source.counters[slot];
+            push(arms,(row.tests,row.sampled));
+        }
+        push(decisions,TestDecision(branch.line,branch.column,branch.kind,arms));
+    }
+    (lines,decisions)
+}

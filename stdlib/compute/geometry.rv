@@ -35,15 +35,22 @@ fn geometry(bool filter, list<int> left, list<int> right) -> result<Geometry> {
     ok(Geometry(dims, planes, rows, right[1], inner, 0, 0))
 }
 
-// Each 8x8 workgroup produces a 32x32 tile for matrix products or an
-// 8x8 tile for filters and pointwise operations. Spread groups across
-// two axes within the guaranteed Vulkan limit of 65535 groups per axis.
-fn dispatch_grid(Geometry shape) -> (int,int,int) {
+// A group covers a 32x32 matrix tile, an 8x8 filter tile or 64
+// consecutive samples in pointwise passes and thin filters. Keep the
+// grid within the Vulkan limit of 65535 groups per axis.
+fn dispatch_grid(Geometry shape) -> (int,int,int,int) {
     let rows = shape.planes * shape.rows;
-    let tile = if shape.inner == 0 { 8 } else { 32 };
-    let groups = ((rows + tile - 1) / tile) * ((shape.cols + tile - 1) / tile);
-    let x = if groups > 65535 { 65535 } else { groups };
-    (rows, x, (groups + x - 1) / x)
+    let linear = if shape.inner == 0 && (shape.height == 0 || rows < 8 || shape.cols < 8) {
+        rows * shape.cols
+    } else { 0 };
+    let groups = if linear > 0 {
+        (linear + 63) / 64
+    } else {
+        let tile = if shape.inner == 0 { 8 } else { 32 };
+        ((rows + tile - 1) / tile) * ((shape.cols + tile - 1) / tile)
+    };
+    let y = (groups + 65534) / 65535;
+    (rows, (groups + y - 1) / y, y, linear)
 }
 
 // Offsets index one packed list of distinct, immutable parameters.
@@ -96,6 +103,20 @@ fn plan(mut list<int> dims, list<Operand> steps) -> result<list<Stage>> {
         dims = shape.dims;
     }
     ok(stages)
+}
+
+// A resident view starts with a validated, nonempty allocation. Divide
+// its count instead of multiplying unchecked extents supplied by the caller.
+fn check_reshape(int cells, list<int> dims) -> result<unit> {
+    if list_len(dims) > 32 { return err("tensor rank exceeds 32"); }
+    let mut left = cells;
+    for d in dims {
+        if d == 0 { return err("tensor dimensions must be positive"); }
+        if left % d != 0 { return err("reshape changes tensor size"); }
+        left /= d;
+    }
+    if left != 1 { return err("reshape changes tensor size"); }
+    ok(())
 }
 
 // Alternate two device allocations. Each must hold its largest assigned

@@ -645,6 +645,7 @@ fn launch_studio() -> result<unit> {
     let mut active = time.monotonic_ms()+500;
     let mut period=12;
     let mut polled=0;
+    let mut clock_check=0;
     loop {
         let (action,data) = next_event(period,waiting_for_help(s.server));
         if action=="close-window" && is_some(s.settings) {
@@ -677,6 +678,14 @@ fn launch_studio() -> result<unit> {
         if action!="" { active=now+420; }
         else if now<polled+6 { continue; }
         polled=now;
+        // Use the monotonic clock only for throttling. A fresh local
+        // reading catches up after sleep, clock changes or a new time zone.
+        if now>=clock_check {
+            clock_check=now+1000;
+            if time_shifting(s.view.saved,s.settings) {
+                shift_theme(local_hour(),is_some(s.settings));
+            }
+        }
         s = update_studio(s,now);
         if now>=update { s=update_layout(s); update=now+120; }
         let typing=s.server.job!=0 && (!s.server.ready || s.server.next_check!=0 ||

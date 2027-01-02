@@ -52,7 +52,9 @@ workflow prints a success line.
   approval retention, per-chat resets and stale queue actions.
 - **Color themes.** Preview each palette with an unsaved selection.
   Check Undo, Discard, retry after a failed save, startup, reset and
-  editor undo history. With VTE installed, preserve selected terminal text.
+  editor undo history. Check the Midnight default, TimeShifting across
+  local clock changes, draft isolation and switching back to a fixed
+  theme. Preserve selection in a comparison and in a VTE terminal.
 - **Navigation.** Search Commands by category, page from the keyboard,
   open a named session, reject a stale click or action and switch among
   Terminal, Commands and Quick Open.

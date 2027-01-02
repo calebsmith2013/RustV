@@ -43,6 +43,71 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Configuration callbacks](../../core/git/git_config_events.rv) retain the
+physical byte ranges needed to edit a file, including continued lines.
+The [standalone settings reader](../../core/git/git_config.rv) uses the
+same [lexical rules](../../core/git/git_settings.rv) for quotes, keys,
+comments and escapes. A bare key and an empty value remain distinct.
+
+[Commit and tag signatures](../../core/git/git_signatures.rv) preserve
+the original name and email bytes and the sign of a zero time offset.
+Author and committer overrides share a clock reading and fall back to
+repository settings. The [adapter](signatures.rv) owns their allocations
+and hands both identities to the caller only after both succeed.
+
+[Git dates](../../core/git/git_date_parse.rv) accept object headers,
+numeric and named dates, and relative calendar expressions. The reflog
+reader shares [duration and zone names](../../core/git/git_date_words.rv).
+The [clock adapter](calendar.rv) consults the local timezone and the CRT
+for daylight transitions. Mail dates use English names in every locale.
+
+[Commit trailers](../../core/git/git_trailers.rv) preserve byte offsets
+and order across repeated keys and continuations. The [adapter](buffers.rv)
+allocates the selected paragraph and a single array of key and value pointers.
+
+[String storage](../../core/git/git_strings.rv), [binary patch codecs](../../core/git/git_codecs.rv)
+and [path escapes](../../core/git/git_escape.rv) operate on counted bytes.
+The [adapter](strings.rv) keeps the client allocator and distinguishes
+borrowed bytes from failed allocations. The [C shim](../../tools/patches/libgit2-rustv-args.patch)
+reads variadic arguments and invokes the platform formatter.
+
+[Public buffers and string lists](../../core/git/git_buffers.rv) share
+the identity filter's binary detection. The [adapter](buffers.rv) returns
+storage through the same allocator that supplied it. A failed string
+copy releases each completed entry before returning the error.
+
+[Object names](../../core/git/git_oid.rv) have twenty bytes in the
+bundled client. A parsed prefix clears its remaining digits. The
+shortener packs full names into a bounded trie and owns the stored bytes.
+Its [adapter](oid.rv) also supplies the client's thread-local formatter,
+empty blob and tree names and object arrays.
+
+[Newline conversion](../../core/git/git_filters.rv) respects text
+attributes, automatic binary detection and existing index content.
+The buffered filter and direct checkout count the extra bytes before
+writing CRLF. Clean removes only the CR in a CRLF pair.
+
+[Identity expansion](../../core/git/git_filters.rv) scans the
+first $Id$ marker and checks the entire file for binary data. A working
+tree read may split the marker or byte order mark at any byte. The
+[filter adapter](filters.rv) registers the same rules with the bundled
+client and returns its output through the client's allocation.
+
+[Line parsing and message cleanup](../../core/git/git_lines.rv)
+share the same whitespace rules. Patch and mail cursors read counted
+bytes, including embedded NULs. The [adapter](lines.rv) measures each
+C string once when cleaning a commit message and returns the result in
+the client's buffer.
+
+[Vector operations](../../core/git/git_vector.rv) choose insertion
+slots, check range edits and compact repeated entries. The [native
+adapter](vector.rv) keeps the array in the client's allocator because
+the client's inline operations and priority queues share that storage.
+
+[Rename similarity](../../core/git/git_runs.rv) uses the same run
+sampler as staged changes. Worktree files are read in 4 KiB windows.
+The sampler retains at most 127 values at each end of the distribution.
+
 The [pack decoder](../../core/git/git_delta.rv) validates both lengths
 and the ranges of literal and copy commands before reading the base.
 The [delta writer](../../core/git/git_delta_write.rv) reuses the same

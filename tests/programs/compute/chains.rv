@@ -60,9 +60,21 @@ fn main() -> result<unit> {
         if t.shape(got.value) != t.shape(y) || t.data(got.value) != t.data(again.value) {
             return err(f"bad shape or warm result at {seed}");
         }
+        // Split at a different step on every trial, including inside
+        // fused layers. Compare the second call with the f64 reference.
+        let uploaded = await_rust(compute.upload_f32(session, x))?;
+        let cut = 1 + rng % count;
+        let mut kept = await_rust(compute.apply_f32(uploaded, steps[0..cut]))?;
+        if cut < count {
+            kept = await_rust(compute.apply_f32(kept, steps[cut..count]))?;
+        }
+        let read = await_rust(compute.download_f32(kept))?;
+        if t.shape(read.value) != t.shape(y) { return err(f"bad resident shape at {seed}"); }
+        let split = t.data(read.value);
         let reference = t.data(y);
         for i, v in t.data(got.value) {
-            let delta = math.abs64(reference[i] - v) / (1f64 + math.abs64(reference[i]));
+            let delta = math.max64(math.abs64(reference[i] - v), math.abs64(reference[i] - split[i]))
+                / (1f64 + math.abs64(reference[i]));
             if delta > biggest { biggest = delta; }
             if delta > 0.00002f64 { return err(f"bad answer at {seed}, {i}, delta {delta}"); }
         }

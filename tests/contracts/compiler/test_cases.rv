@@ -64,6 +64,8 @@ fn test_case_selection() -> result<unit> {
         test.equal(lines,["a."+name+"  first.rv:9","z."+name+"  second.rv:3"]);
         test.equal(map_keys(listed),["a."+name,"z."+name]);
         test.equal(map_get(listed,"a."+name),some(SuiteCase("first.rv:9","first",true)));
+        test.equal(map_get(listed,"z."+name),some(SuiteCase("second.rv:3","last",false)));
+        test.equal(map_len(items),3);
         let (matched,execute)=case_selection(items,some("z."),false,false,true,|line| { push(lines,line); })?;
         test.equal(map_keys(matched),["z."+name]);
         test.equal(execute,true);

@@ -3807,6 +3807,16 @@ fn test_git_config_lexing() -> result<unit> {
         test.expect(_config_keychar(90) && !_config_keychar(47),"wrong key alphabet");
         test.equal(_config_line(b"\"#\" ; rest\nx",0,false),(3,11,false));
         test.equal(_config_line(b"\t# note\n",0,false),(0,8,false));
+        let line_bytes = b" x = a\\t # tail";
+        let get = |i| byte_at(line_bytes,i);
+        let start = _setting_space(0,bytes.len(line_bytes),get);
+        let (end,open) = _setting_line(start,bytes.len(line_bytes),false,get);
+        test.equal((start,end,open),(1,8,false));
+        test.equal(_setting_key(start,end,get),some((2,some(5))));
+        let mut pieces = list<(int,int,int)>();
+        let decoded = _setting_decode(5,end,get,|i,j,c| { push(pieces,(i,j,c)); true });
+        test.equal((decoded,pieces),(ok(false),[(5,6,256),(7,7,9)]));
+        test.equal(_config_pair(line_bytes,start),ok(("x",some(b"a\t"),bytes.len(line_bytes))));
         let setting = b"objectFormat \t= sha256 # trailing";
         test.equal(_config_pair(setting,0),ok(("objectformat",some(b"sha256"),bytes.len(setting))));
         test.equal(_config_pair(b"prop-1 ; flag",0),ok(("prop-1",none::<bytes>(),13)));

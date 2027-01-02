@@ -209,11 +209,15 @@ Use **Ctrl+F6** to move through the visible toolbar, Explorer or Search, editor,
 
 Open **Studio settings** with **Ctrl+comma** or the gear in the left rail. Choose a section or use **Ctrl+1** through **Ctrl+7** inside the window. To go straight to one setting, press **Ctrl+Shift+P** in Studio, type a name such as `tab width` or `terminal text size`, and press **Enter**.
 
-In **Workspace → Color theme**, choose **Graphite** (the original dark theme), **Midnight** (deep blue), **Grove** (forest green), **Daylight** (cool white) or **Paper** (warm ivory). Click a sample to preview it across the workspace, open tabs and terminals. From the keyboard, search Commands for `color theme`, then use the arrow keys and **Space** to try a sample. **Apply** keeps the theme for future sessions. **Cancel → Discard** restores the previous colors.
+Studio starts in **Midnight** (deep blue) unless you have saved a different theme. In **Workspace → Color theme**, you can also choose **Graphite** (the original dark theme), **Grove** (forest green), **Daylight** (cool white) or **Paper** (warm ivory). Select a sample to preview it across the workspace, open tabs and terminals. From the keyboard, search Commands for `color theme`, then use the arrow keys and **Space** to try a sample.
+
+Turn on **TimeShifting** to follow your computer’s local time. Studio switches to **Daylight at 06:00**, **Paper at 12:00**, **Grove at 18:00** and **Midnight at 22:00**. Midnight stays on until 06:00 the next morning. The switch previews the current theme right away, and the schedule continues while you work.
+
+Turn off **TimeShifting** to return to your last manual choice, or select a sample to stop the schedule and use that theme. **Apply** saves your choice on this computer. **Cancel → Discard** restores the previous theme or schedule.
 
 | Section | What you can change |
 | --- | --- |
-| Workspace | Choose a color theme. Turn on **Compact workspace** to fit more files and tools around the editor. Choose which panels open with the next project. Remove individual paths from Recent or turn off **Remember recent projects** to clear the list. Project files stay on disk. |
+| Workspace | Choose a fixed theme or turn on **TimeShifting**. Turn on **Compact workspace** to fit more files and tools around the editor. Choose which panels open with the next project. Remove individual paths from Recent or turn off **Remember recent projects** to clear the list. Project files stay on disk. |
 | Editor | Preview text size, line spacing, line numbers, current-line highlighting, word wrap and tab width. Choose **Tight**, **Standard** or **Relaxed** independently of your workspace spacing. Adjust automatic indentation and member suggestions. |
 | Run & review | Choose Preview or split view, a starting web width and which mark tool is selected after F8. Automatic keeps an existing split. |
 | Terminal | Select the shell for new tabs. Set text size, scrollback and whether open terminals follow new output. Reducing scrollback can remove older lines. |

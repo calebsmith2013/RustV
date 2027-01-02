@@ -4,8 +4,6 @@
 use std bytes as buf;
 use std text as utf8;
 
-struct _RenameSignature(int size, bool terminated, list<int> low, list<int> high);
-
 // Only compare ordinary blobs. A configured zero means the default
 // number of candidates. A disabled search never opens any object.
 fn _rename_limit(_GitSettings config, bool enabled) -> int {
@@ -17,87 +15,15 @@ fn _rename_limit(_GitSettings config, bool enabled) -> int {
     n
 }
 
-// Keep the most extreme samples at either end of the range. When the
-// boundary is crossed on a full heap the old root is retired. The next
-// run fills its slot, a detail visible in comparisons of large files.
-fn _rename_sample(mut list<int> heap, int value, bool low) -> list<int> {
-    if list_len(heap)<127 {
-        let mut at = list_len(heap);
-        push(heap,value);
-        while at>0 {
-            let parent = (at-1)/2;
-            if (low && heap[parent]>=value) || (!low && heap[parent]<=value) { break; }
-            list_swap(heap,at,parent);
-            at=parent;
-        }
-    } else if (low && value<heap[0]) || (!low && value>heap[0]) {
-        list_swap_remove(heap,0);
-        let mut at = 0;
-        while at<list_len(heap)/2 {
-            let mut child = at*2+1;
-            if child+1<list_len(heap) && ((low && heap[child+1]>heap[child]) ||
-                (!low && heap[child+1]<heap[child])) { child+=1; }
-            if (low && heap[at]>=heap[child]) || (!low && heap[at]<=heap[child]) { break; }
-            list_swap(heap,at,child);
-            at=child;
-        }
-    }
-    heap
-}
-
-// Sample runs of up to 80 bytes. Ignore leading whitespace after a
-// newline, retain indentation after a NUL and skip CR inside runs.
+// A staged rename uses smart whitespace and admits short objects.
 fn _rename_signature(bytes data) -> _RenameSignature {
-    let size = buf.len(data);
-    let mut start = true;
-    let mut terminated = false;
-    let mut low = list<int>();
-    let mut high = list<int>();
-    let mut at = 0;
-    while at<size {
-        let mut n = 0;
-        let mut value = 0x8abcdef0;
-        while at<size && n<80 {
-            let c = byte_at(data,at);
-            at+=1;
-            if c==13 || (start && (c==32 || c==9 || c==11 || c==12)) { continue; }
-            start=c==10;
-            if c==0 || start { terminated=true; break; }
-            value=(31*value+c)&0xffffffff;
-            n+=1;
-        }
-        if n==0 { continue; }
-        low=_rename_sample(low,value,true);
-        high=_rename_sample(high,value,false);
-        while at<size && (byte_at(data,at)==10 || byte_at(data,at)==0) { at+=1; }
-    }
-    list_sort(low);
-    list_sort(high);
-    _RenameSignature(size,terminated,low,high)
-}
-
-// Count duplicate runs once per occurrence and round each tail down.
-fn _rename_overlap(list<int> a, list<int> b) -> int {
-    let mut i = 0;
-    let mut j = 0;
-    let mut common = 0;
-    while i<list_len(a) && j<list_len(b) {
-        if a[i]==b[j] { common+=1; i+=1; j+=1; }
-        else if a[i]<b[j] { i+=1; }
-        else { j+=1; }
-    }
-    200*common/(list_len(a)+list_len(b))
+    _rename_finish(_rename_window(_rename_start(2),buf.len(data),|i| byte_at(data,i)))
 }
 
 // A rejected size ratio does not consume a slot in the search limit.
 fn _rename_score(_RenameSignature a, _RenameSignature b) -> option<int> {
     if a.size>127 && b.size>127 && (a.size>b.size*8 || b.size>a.size*8) { return none(); }
-    if list_len(a.low)==0 && list_len(b.low)==0 {
-        return some(if a.terminated || b.terminated { 0 } else { 100 });
-    }
-    let score = _rename_overlap(a.low,b.low);
-    if list_len(a.low)<127 { return some(score); }
-    some((score+_rename_overlap(a.high,b.high))/2)
+    some(_rename_compare(a,b,false))
 }
 
 // Scan in target then source path order. A higher score can displace

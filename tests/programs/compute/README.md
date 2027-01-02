@@ -3,6 +3,9 @@
 [The tensor program](tensors.rv) compares individual operations and mixed
 chains against the standard tensor operations. It checks pass counts,
 broadcasting, overflow, recovery and reuse of immutable parameter ranges.
+A 4,194,243-element row crosses the 65,535-group boundary during a filter.
+The [grid checks](buffers.rv) test that split and the largest legal shapes
+without allocating the tensors.
 It rejects both signs of the binary32 overflow midpoint and checks for a
 single invalid input or output at several positions in a 33-element buffer.
 The CPU test adds negative zero to preserve both signed zeroes, then
@@ -13,7 +16,21 @@ calls in `chain` against the OpenCL driver's event log.
 
 The [mixed chain program](chains.rv) generates 160 sequences from a fixed
 seed, checks every output against an independent double-precision reference
-and repeats each sequence on the same session.
+and repeats each sequence on the same session. It runs the steps again
+with a resident input and a varying split point between calls, including
+splits inside a fused layer.
+
+The [resident checks](resident.rv) keep a checkpoint while iterating,
+branch with different weights, change shapes and mix in unrelated
+one-shot calls. A vector bias and a vertical filter check row and plane
+boundaries within a workgroup. The tests also cover cancellation,
+concurrent readers, out-of-range inputs and propagation of arithmetic
+failures across calls.
+On PoCL, `--pocl-trace` checks the device buffer IDs for the first 128
+applications. Two tensors alternate for 64 steps. Saving the first
+checkpoint requires one more buffer. The [signal example](../../../examples/ai/compute_resident.rv)
+adds an independent check of all writes, reads and device copies for
+two branches that share an input and reuse a filter.
 
 The [template classifier](../../../examples/ai/compute_marks.rv) checks
 the winning label and vote on 64 clean marks and all 4,096 variants with
@@ -47,12 +64,27 @@ Run the storage checks alone with
 They exercise both alternating allocations through 64 passes without
 requiring a device.
 
-Run the [strict atlas comparison](loupe_sheets.rv) from the repository
-root with an installed compute kit. The first test compares every sample
-and border flag with direct sampling for 25 shapes, each with three
-planes. It also checks rejection of pixels outside the unit range.
-The second compares both packed sprite sheets byte for byte with Loupe's
-tiled, double-precision exports. This stronger
+Run the optional [resident size checks](resident_limits.rv) on a host
+and device with enough memory for several 64 MiB tensors and a 128 MiB
+parameter buffer. They include a one-row pointwise pass and a one-column
+filter at the tensor limit, reject an oversized product and verify that
+a rejected parameter list leaves the maximum-size cache usable.
+
+```sh
+build/compute-sdk/rustv build --sdk-only -O tests/programs/compute/resident_limits.rv -o build/compute-resident-limits
+build/compute-resident-limits cpu
+SDL_VIDEO_DRIVER=offscreen build/compute-resident-limits vulkan
+```
+
+Run the [Loupe and atlas checks](loupe_sheets.rv) from the repository
+root with an installed compute kit. One test splits the trained output
+matrix into two heads that predict the top and bottom rows of a tile.
+They share twelve resident features per pixel. The test checks transfers
+and compares all 32,768 subpixels against the double-precision graph.
+Another compares every sample and border flag with direct sampling for
+25 shapes, each with three planes. It checks rejection of pixels outside
+the unit range. The atlas test compares both packed sprite sheets byte
+for byte with Loupe's tiled, double-precision exports. This stronger
 check is specific to the Petal Post and Reef Roll fixtures. Other images
 or drivers can round differently. Set `RUSTV_TEST_COMPUTE` to `vulkan`,
 `opencl` or `opencl-cpu` to test a particular backend.
