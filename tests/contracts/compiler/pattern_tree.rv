@@ -24,6 +24,18 @@ fn test_pattern_tree_lists() -> result<unit> {
             |part| { push(parts,part); list_len(parts)-1 });
         test.equal(read,ok((PatternItems(5,false,2,none()),[0,1])));
         test.equal(parts,[MatchPart::Tuple([]),MatchPart::Any]);
+        let grouped = pattern_tree(["(","_",")"],0,0,|name| none(),|name| (false,false),|site| ok((0,"")));
+        test.equal(grouped,ok((3,MatchTree([MatchPart::Any],0))));
+        let exact = MatchTree([MatchPart::Any,MatchPart::Slice([0],none(),[])],1);
+        test.equal(pattern_key(exact),"[_]");
+        let mut visits=0;
+        for (tokens,at) in [(["[","..",word,"]"],2),(["[",word,"]"],1),(["some","(",word,")"],2)] {
+            test.equal(pattern_tree(tokens,0,0,|name| none(),|name| (false,false),|site| {
+                visits+=1;
+                err((at,word))
+            }),err((at,word)));
+        }
+        test.equal(visits,3);
         test.equal(pattern_standalone(MatchTree(nodes,4),true),false);
         for part in [MatchPart::Any,MatchPart::Truth(n%2==0)] {
             let tree = MatchTree([part,MatchPart::Capture(word,0)],1);
@@ -59,6 +71,35 @@ fn test_pattern_tree_fields() -> result<unit> {
         let payload = pattern_constructor([ty,":",":","Entry","(","_",",",")"],0,1,
             |label| none(),|label| (false,false),|site| ok((0,"")),|part| 5);
         test.equal(payload,ok((8,5)));
+        // Fail each visitor independently. Later checks must never hide it.
+        for stop in 0..4 {
+            let mut calls=0;
+            let found=pattern_tree([ty,":",":","{","z","}"],0,1,
+                |name| none(),|name| (false,false),|site| {
+                    let here=calls;
+                    calls+=1;
+                    if here==stop { err((stop,ty)) } else { ok((0,"")) }
+                });
+            test.equal(found,err((stop,ty)));
+            test.equal(calls,stop+1);
+        }
+        test.equal(pattern_tree([ty,":",":","{","_","}"],0,1,
+            |name| none(),|name| (false,false),|site| ok((0,""))),
+            ok((6,MatchTree([MatchPart::Any,MatchPart::Named("rv_"+ty,[("_",0)],false)],1))));
+        for tokens in [[ty,":",":","{","v",":",")","}"],[ty,":",":"],[ty,":",":","Entry","("]] {
+            test.expect(is_err(pattern_tree(tokens,0,1,|name| none(),|name| (false,false),
+                |site| ok((0,"")))),"incomplete constructor");
+        }
+        for tokens in [[ty,":",":","Entry"],[ty,":",":","Entry","(","_",")"]] {
+            test.equal(pattern_tree(tokens,0,1,|name| none(),|name| (false,false),|site| {
+                if let PatternSite::Owner(_,_,_)=site { return ok((0,"")); }
+                err((n,ty))
+            }),err((n,ty)));
+        }
+        for tokens in [[ty],[ty,":"],[ty,":","X"]] {
+            test.expect(is_err(pattern_constructor(tokens,0,1,|name| none(),|name| (false,false),
+                |site| ok((1,ty)),|part| 0)),"missing owner separators");
+        }
         test.equal(pattern_tree([ty,":",":","{","a",",","a",":","}"],0,1,
             |label| none(),|label| (false,false),|site| ok((0,""))),err((7,"duplicate field a")));
         ok(())
@@ -89,6 +130,12 @@ fn test_pattern_tree_bounds() -> result<unit> {
         test.equal(pattern_node([..prefix,"ok","(","_"],at,0,
             |name| none(),|name| (false,false),|site| ok((0,"")),|part| 0),
             err((at+3,"unexpected end of file")));
+        test.equal(pattern_atom(prefix,at,0,|name| none(),|name| (false,false),
+            |site| ok((0,"")),|part| 0),err((at,"unexpected end of file")));
+        let missing = ["1","..","1"];
+        test.equal(pattern_range(missing,0,|word| none()),err((3,"empty integer range pattern")));
+        test.equal(pattern_tree(missing,0,1,|name| none(),|name| (false,false),
+            |site| ok((0,""))),err((3,"empty integer range pattern")));
         test.equal(pattern_atom([..prefix,"_"],at,97,
             |name| none(),|name| (false,false),|site| ok((0,"")),|part| 0),
             err((at+1,"pattern nesting exceeds 96 levels")));
@@ -111,6 +158,20 @@ fn test_pattern_tree_resolution() -> result<unit> {
             });
             test.equal(found,ok((6,MatchTree([MatchPart::Tag(text)],0))));
         }
+        for imported in [false,true] {
+            test.equal(pattern_tree(path,0,1,|word| none(),|word| (imported,true),
+                |site| err((n,name))),err((n,name)));
+        }
+        let quoted="\""+name+"\"";
+        for token in [quoted,name] {
+            test.equal(pattern_tree([token],0,1,
+                |word| if word==name { some(Constant::Quoted(quoted)) } else { none() },
+                |word| (false,false),|site| ok((0,""))),
+                ok((1,MatchTree([MatchPart::Quoted(quoted)],0))));
+        }
+        test.equal(pattern_tree(["none","(",")"],0,1,|word| none(),
+            |word| (false,false),|site| ok((0,""))),
+            ok((3,MatchTree([MatchPart::Tag("Option::None")],0))));
         test.equal(pattern_tree(["x","as","x","as","later"],0,1,
             |word| none(),|word| (false,false),|site| {
                 if let PatternSite::Local(at,key,true) = site {

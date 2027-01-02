@@ -17,7 +17,7 @@ GROUPS = {
     "Files and commands": ["archive", "cli", "docopt", "dotenv", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
     "Databases": ["db", "mssql", "mysql", "postgres"],
     "Network and repositories": ["git", "http", "http_stream", "lfs", "modbus", "mqtt", "multipart", "net", "packet", "sse", "url", "webapp"],
-    "Graphics and sound": ["atlas", "audio", "color", "datagrid", "dsp", "engine", "geo", "lantern", "layout", "music", "pcm", "physics", "plot", "qr", "raster", "resample", "sdl", "strokes", "ui", "vision", "wav"],
+    "Graphics and sound": ["atlas", "audio", "avi", "color", "datagrid", "dsp", "engine", "geo", "lantern", "layout", "music", "pcm", "physics", "plot", "qr", "raster", "resample", "sdl", "strokes", "ui", "vision", "wav"],
     "System integration": ["arduino", "desktop", "devices", "devicetree", "disk", "document", "elf", "fat", "firmware", "initrd", "multiboot", "native", "pe", "psf", "sensors", "service", "system", "tar", "uefi", "vault", "wire"],
 }
 for package, category in GUIDES.items():

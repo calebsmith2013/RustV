@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Git indexes hash byte paths without regard to case, even in case-sensitive
+// mode. The Windows reader widens a signed char before folding ASCII.
+fn _git_index_hash(int flags, bool signed, fn(int) -> int read_byte) -> int {
+    let mut value=0;
+    let mut cursor=0;
+    loop {
+        let c=read_byte(cursor);
+        if c==0 { break; }
+        let byte=if signed && c>=128 { c+4294967040 } else { _wild_fold(c,true) };
+        value=(value*31+byte)&4294967295;
+        cursor+=1;
+    }
+    (value+((flags>>12)&3))&4294967295
+}
+
+// Do not join a merge conflict with a stage-zero path or a second
+// spelling on a case-sensitive file system. Paths may be non-UTF-8.
+fn _git_index_same(int left, int right, bool fold, fn(int) -> (int,int) pair) -> bool {
+    if (left&12288)!=(right&12288) { return false; }
+    let mut i=0;
+    loop {
+        let (a,b)=pair(i);
+        if _wild_fold(a,fold)!=_wild_fold(b,fold) { return false; }
+        if a==0 { return true; }
+        i+=1;
+    }
+}
+
+// An array of 32-bit flags records sixteen two-bit states per word.
+// Round the 77 percent load limit to nearest with integer arithmetic.
+fn _git_table_size(int request, int used) -> option<(int,int,int)> {
+    if request>2147483648 { return none(); }
+    let mut count=4;
+    while count<request { count*=2; }
+    let limit=(count*77+50)/100;
+    if used>=limit { return some((0,0,0)); }
+    some((count,limit,(count+15)/16))
+}
+
+// Rehash into the same capacity when tombstones occupy most of the
+// table. Otherwise ask for the next power of two.
+fn _git_table_growth(int count, int used, int occupied, int limit) -> int {
+    if occupied<limit { return 0; }
+    if used*2<count { return count; }
+    count+1
+}
+
+// Triangular probing visits every bucket in a power-of-two table.
+// Remember a tombstone but search past it before inserting a new key.
+// A live slot is zero, a tombstone one and a never-used slot two.
+fn _git_table_probe(int count, int hash, fn(int) -> int state, fn(int) -> bool equal)
+        -> (int,int) {
+    let mut index=hash;
+    let mut deleted=count;
+    for step in 0..count {
+        index=index&(count-1);
+        let flag=state(index);
+        if flag==2 {
+            if deleted!=count { return (deleted,1); }
+            return (index,2);
+        }
+        if flag==1 { deleted=index; }
+        else if equal(index) { return (index,0); }
+        index+=step+1;
+    }
+    (deleted,1)
+}
+
+// Move one live pair at a time. A destination can still contain an old
+// pair, which takes its turn immediately. Only the new flags need scratch
+// storage. A transfer returns the next displaced key's hash, if any.
+fn _git_table_rehash(int old, int count, fn(int) -> bool vacant,
+                     mut fn(int,bool) -> option<int> transfer) -> unit {
+    for i in 0..old {
+        let mut next=transfer(i,false);
+        while let some(hash)=next {
+            let mut at=hash&(count-1);
+            let mut step=0;
+            while !vacant(at) {
+                step+=1;
+                at=(at+step)&(count-1);
+            }
+            next=transfer(at,true);
+        }
+    }
+}

@@ -218,3 +218,49 @@ fn test_signature_part() -> result<unit> {
         ok(())
     })
 }
+
+fn test_source_signature() -> result<unit> {
+    trials(|n| {
+        let arg="Out"+int_text(n);
+        let words=["T","Self",":",":",arg,"sdk",".","Boxed","T","Self"];
+        let tokens=|first: int,last: int| words[first..last];
+        let lookup=|alias: text| if alias=="sdk" { some("data") } else { none::<text>() };
+        let exported=|owner: text,key: text| {
+            test.equal((owner,key),("data","Boxed"));
+            ShapeExport::Record(["int"])
+        };
+        let owner=TypeShape::Parameter(1);
+        let local=TypeShape::Parameter(0);
+        let bound=|outer: bool,at: int| {
+            if outer { return ("Bound",["<","T",",",arg,"=","Self",">"]); }
+            ("Read",["<","S",">"])
+        };
+        let scope=DeclarationScope(1,1,2,["T","S","Self"],[],[],[(false,0,3),(true,1,5)]);
+        let layout=DeclarationLayout([(0,1),(1,5),(5,8)],DeclaredOutput::Explicit(8));
+        let method=source_signature(scope,layout,"get",9,some(["Item","<","S",">"]),tokens,bound,lookup,exported);
+        test.equal(method.kind,SourceForm::Method);
+        test.equal(method.visible,["T","S"]);
+        test.equal(method.receiver,some(TypeShape::Named("Item",[owner])));
+        test.equal(method.constraints,[SourceConstraint(0,"Read",ShapeArguments([owner],[])),
+                   SourceConstraint(1,"Bound",ShapeArguments([local],[ShapeBinding(arg,TypeShape::Parameter(2))]))]);
+        test.equal(method.params,[local,TypeShape::Associated(2,arg),
+                   TypeShape::Composite("data.Boxed",[TypeShape::Scalar("int")])]);
+        test.equal(method.output,local);
+        let empty=DeclarationLayout([],DeclaredOutput::Unit);
+        let separate=source_signature(scope,empty,"set",0,some(["Self"]),tokens,bound,lookup,exported);
+        test.equal(separate.receiver,some(TypeShape::Named("Self",[])));
+        test.equal(separate.output,TypeShape::Scalar("unit"));
+        let plain=DeclarationScope(1,0,1,["T"],[],[],[]);
+        let make=|result: DeclaredOutput| {
+            source_signature(plain,DeclarationLayout([],result),"Pair",0,none(),tokens,bound,lookup,exported)
+        };
+        let record=make(DeclaredOutput::Record);
+        test.equal(record.kind,SourceForm::Record);
+        test.equal(record.output,TypeShape::Named("Pair",[local]));
+        test.equal(record.receiver,none());
+        let missing=make(DeclaredOutput::Opaque);
+        test.equal(missing.kind,SourceForm::Function);
+        test.equal(missing.output,TypeShape::Opaque);
+        ok(())
+    })
+}

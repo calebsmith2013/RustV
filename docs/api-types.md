@@ -1375,6 +1375,42 @@ Totals for the reachable files and directories, including the root. `bytes_used`
 
 `int files` · `int directories` · `int bytes_used` · `int allocated` · `int free` · `int bad` · `int lost`
 
+### `avi.Video`
+
+A [video stream](api/avi.md) with a rational frame rate and an image codec.
+
+`text codec` · `int width` · `int height` · `int rate` · `int scale`
+
+### `avi.Pcm`
+
+The sample rate, channel count and precision of an [AVI audio stream](api/avi.md).
+
+`int rate` · `int channels` · `int bits` · `int valid_bits` · `int channel_mask`
+
+### `avi.Header`
+
+An [AVI directory](api/avi.md) with public formats, frame count and movie bounds. Stream identifiers are private.
+
+`avi.Video video` · `option<avi.Pcm> audio` · `int frames` · `int start` · `int end`
+
+### `avi.Packet`
+
+A read-only [AVI packet](api/avi.md) with absolute offsets.
+
+`text kind` · `int offset` · `int size` · `int next`
+
+### `avi.Chunk`
+
+The stream kind and unpadded size of a planned [AVI payload](api/avi.md).
+
+`text kind` · `int size`
+
+### `avi.Envelope`
+
+The buffers to write before and after a sequence of [AVI chunks](api/avi.md).
+
+`bytes header` · `bytes index`
+
 ### `autodiff.Graph`
 
 An ordered [graph of tensor operations](api/autodiff.md). Begin with `autodiff.graph` and give each result a unique name.

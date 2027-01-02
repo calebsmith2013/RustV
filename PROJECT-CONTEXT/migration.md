@@ -190,6 +190,56 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_index_map.rv` searches by path bytes and merge stage.
+Retain the most recent tombstone while probing past it for a live key.
+The index owns the entries. `stdlib/git_driver/index_map.rv` holds only
+the two-bit states and borrowed key and value pointers in Git-allocated
+arrays. Rehash one displaced pair at a time. Reject rounded capacities
+above 2^31 instead of wrapping a 32-bit bucket count. A failed shrink
+keeps the larger allocation. Exercise this in `stdlib.git_build` and
+the linked `stdlib.git_exports` fixture.
+
+`core/git/git_runtime.rv` keeps the first reference even on partial
+startup failure. Balance it with shutdown to run registered cleanup.
+The callback table in `stdlib/git_driver/lifetime.rv` must be accessible
+during initialization. Only the lifetime lock is held while calling a
+hook. Run `stdlib.git_build` for stop order, failure and overflow cases
+and `stdlib.git_exports` for a nested client through the linked archive.
+
+`core/git/git_allocation.rv` checks array products and counted copies
+before `stdlib/git_driver/allocation.rv` calls the configured allocator.
+Startup keeps an existing table. A null setup restores the C runtime.
+The initial table refuses new requests. Exercise `stdlib.git_build` and
+`python3 tests/library/git_http.py` for overflow and ownership checks.
+
+`core/git/git_pool.rv` bounds the alignment, stride product, string
+terminator and page header before allocating. The client embeds the
+three-word pool handle. `stdlib/git_driver/pool.rv` owns its linked
+pages, uses the configured allocator and asks `git__page_size` for the
+platform hint. An oversized page must leave the hint unchanged. Verify
+slot stability, ownership after a swap and pooled signature copies with
+`python3 tests/library/git_http.py`. Run `python3 tools/contracts.py
+stdlib.git_build --stage 2` for bounded arithmetic on small limits.
+
+`core/git/git_mailmap.rv` reads counted byte ranges and finds canonical
+identities in the client's sorted vector. Keep an address-only entry
+alongside named overrides. Reject a binary source before changing the
+map. `stdlib/git_driver/mailmap.rv` releases partial replacements on
+allocation failure. Import revision lookup and release from `engine`
+so each archive uses the same opaque object type as `git_system.rv`.
+`signatures.rv` preserves a negative zero offset.
+Run `python3 tools/contracts.py stdlib.git_build --stage 2` and
+`python3 tests/library/git_http.py` for file and blob precedence.
+
+`core/git/git_refspec.rv` validates both halves of a mapping on the
+original bytes. `git_reference.rv` and `stdlib/git_driver/refspec.rv`
+share the fetch/push distinction and destination expansion. A matching
+push (colon alone) has two empty names. A fetch with no target keeps a
+null pointer. For shorthands prefer branches, then tags, then `refs/`.
+Always start the destination independently, even when the last branch
+probe failed. Run `python3 tests/library/git_http.py` and
+`python3 tools/contracts.py stdlib.git_build stdlib.git --stage 2`.
+
 `core/git/git_settings.rv` is compiled into both Git readers. Keep its
 callbacks independent of the SDK. `git_config_events.rv` tracks original
 line spans for edits and preserves each key's spelling. The native
@@ -2250,6 +2300,7 @@ Run `python3 tools/contracts.py compiler.driver_json --stage 2`.
 
 - `compiler/value_checks.rv` validates concrete operands at first use and after inference. `operand_report` checks known array indices, declaration parameters, structural comparisons and propagation destinations in that order. `expression_type` accepts only exact cache spans before trying a local or literal and repeats that lookup after a single minus. `check_operand` retains open or incompatible operands, literal indices and propagation targets. `solved_operands` follows the final links before reading lengths or exit types and preserves token order up to the remaining diagnostic limit. Supply a proof for a parameter only. A view uses the nonzero iterator tag kept by `term_kind`. Check `python3 tools/contracts.py compiler.operand_reports compiler.value_checks --stage 2`. RustV also selects type mismatch, operand and `?` messages. Keep source spans and edit hints on the constraint graph. Test `python3 tools/contracts.py compiler.value_checks` and `python3 tests/stages/inference.py`.
 
+- `source_signature` in `compiler/shapes.rv` uses the same type reader for source parameters, bounds and outputs. Read an implementation target with explicit slots only. Make `Self` visible after that point, and preserve the outer header's offset for an applied bound. The Rust host lends token ranges and looks up imported modules. Compare with the independent `Types::declare` seed in `bootstrap/semantic_types.rs` using `python3 tests/stages/generic_traits.py`.
 - `compiler/shapes.rv` pairs qualified names with SDK exports in source order. `shape_scope` skips unknown imports and uses canonical module names in the SDK catalog. Keep `type_views` in seed order because iterator identities use these indices. `bootstrap/shape_adapter.rs` retains static export handles. Verify `python3 tools/contracts.py compiler.shapes compiler.shape_inputs --stage 2`. The same RustV parser reads declaration types for inference, including aliases, type parameters, projections, const lengths, defaults and function signatures. `compiler/trait_arguments.rv` reuses it for trait arguments and bindings. `compiler/contract_types.rv` compares method constraints by slot and builds the two substitution lists with the same receiver last. `compiler/signature_binding.rv` distinguishes fixed parameters inside a declaration from fresh variables at a call. Enclosing arguments precede `Self`. For a trait default, install the trait's arguments on the new `Self` parameter before applying obligations. `compiler/trait_binding.rv` matches nested receiver shapes iteratively in declaration order. At a call, check projected members before generic arguments. In a declaration, install both on the parameter. `compiler/instantiation.rv` substitutes graph IDs, expands iterator callback shapes and builds signature arguments in source order. Keep up to three IDs inline and route non-leaf or large alias substitutions through the budgeted evaluator. Check `python3 tests/stages/type_aliases.py` and `python3 tests/stages/iter.py`. `compiler/alias_expansion.rv` evaluates nontrivial aliases in postorder. Only syntax entered through substitution counts against 65,536 visits. Cache by name and resolved argument IDs, detect recursion by name and report the outermost alias at exhaustion. The Rust bootstrap retains its original worklist. `compiler/alias_requirements.rv` follows reverse alias dependencies once after discovery. Allocate one fresh slot per source argument before checking forwarded bounds. Visit each newly instantiated node once and stop at the caller's slots. `tests/stages/type_requirements.py` checks locations when a type is repeated or arguments move. `compiler/generics.rv` reuses a single `GenericHeader` per declaration or body pass for parameter names, dimensions, bounds and applied trait locations. `compiler/declaration_index.rv` registers source imports for inference, builds record and variant names and ranges, and checks constructor visibility. Test with `python3 tests/stages/private_fields.py` and `python3 tests/stages/symbols.py`. `declaration_scope` assigns local slots before enclosing parameters and keeps the synthetic `Self` out of the receiver shape. `declaration_layout` supplies the argument slices and output form to `bootstrap/semantic_types.rs`. Check `python3 tests/stages/generic_traits.py` and `python3 tests/stages/symbols.py`. Share graph registration and associated member installation with function signatures. `compiler/use_requirements.rv` resolves type owners and assigns bounds to inferred collections and explicit applications. Keep partial graph work on a malformed application but only apply requirements when all arguments are present. Exercise SDK import and arity diagnostics with `python3 tests/stages/library_types.py`. `compiler/member_projection.rv` installs rigid members in inherited order, defers unresolved reads and expands only a unique implementation. Cache zero before instantiation to break recursive projections and keep cached zero distinct from an absent member. `bootstrap/semantic_types.rs`, `bootstrap/associated_types.rs` and `bootstrap/trait_types.rs` supply graph IDs and instantiate shapes. `compiler/field_access.rv` routes tuple and deferred reads, selects local and catalog fields and filters private labels before spelling suggestions. Only strip a local label prefix once. `compiler/dispatch.rv` collects receiver aliases and return types without using arrows inside parameters, checks implementation ownership and duplicate definitions, follows receiver projections outside nested expressions, expands aliases up to the declaration count, applies defaults and checks visibility and ambiguity. `bootstrap/methods.rs` supplies the declaration tables and signature comparisons. `compiler/method_inference.rv` checks implicit iterators and stored trait futures. Its worklist reuses one constraint solution per pass and stops when every remaining call is blocked. Run `python3 tests/stages/receiver_types.py` and `python3 tests/stages/user_iteration.py`. Test with `python3 tests/stages/private_fields.py` and `python3 tests/stages/standard_records.py`. Exercise `python3 tests/stages/generic_traits.py` and `python3 tests/stages/associated_types.py`. `compiler/type_uses.rv` counts arguments, classifies references and keeps the position of each constrained slot. The independent Rust parser remains in `bootstrap/semantic_types.rs` and `bootstrap/trait_types.rs`. Run `python3 tools/contracts.py compiler.shapes` and `python3 tools/bootstrap_report.py`.
 
 - `compiler/types.rv` checks explicit type counts for constructors and standard calls. `bootstrap/syntax_seed.rs` supplies the independent seed. `tools/standard_signatures.py` declares JSON adapter parameters and their bounds in `bootstrap/standard.api` so calls and function values share the same order. Keep `json+send` on both snapshot operations because they transfer the value to or from a worker. Run `python3 tests/stages/type_arguments.py build/rustv0 build/rustv1 build/rustv2`.

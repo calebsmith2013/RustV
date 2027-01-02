@@ -54,6 +54,12 @@ for stage comparisons so public type aliases are emitted as in the SDK.
   `devicetree`, `multiboot`, `tar`, `psf`, `packet` and ELF symbolization.
   Verify API examples and the `tween` curves with the [build checks](verification.md).
 
+## Classic AVI
+
+The [AVI module](../core/avi/avi.rv) works on file prefixes, packet headers and payload sizes. Keep file I/O in the caller so a writer can spool encoded chunks once. The four-byte `movi` tag counts towards the list length and index offsets. The pad after odd-sized payloads counts towards the following offset and is excluded from the stored payload length. For fixed-size video streams, accept only one sample per nonempty packet; null packets remain repeats. Reject CorePNG `PNG1`, whose delta frames break the independent image contract. Write legacy PCM only for mono or stereo at 8 or 16 bits without extra precision or speaker fields.
+
+Run `python3 tools/contracts.py stdlib.avi --stage 2 --cases 256 --sdk-coverage`. The [contracts](../tests/contracts/stdlib/avi.rv) include a two-frame FFmpeg fixture with audio first and check the index against explicit bytes.
+
 ## Application runtime
 
 - Keep the parallel entry point and the default `block_on` on the same `block_on_native` driver. The optional shared runtime uses its own `block_on` and can still enter RustV for a borrowed call. `trace::Site` implements `Display` to write frames straight into the diagnostic. Check both schedulers with `python3 tools/contracts.py stdlib.runtime_dispatch --stage 2 --cases 64`, then repeat with `--sdk-coverage`. Run `python3 tests/stages/runtime_sites.py` for full panic messages.
@@ -1354,6 +1360,18 @@ and distinguishes short input from overlong fields. The SVGZ path in
 as the original single-member decoder did. Check exact and oversized
 documents and bad trailers with `python3 tests/stages/raster_filters.py`.
 
+`core/native/native_checksum.rv` is shared across borrowed views,
+compression and `std hash`. At 32 bytes the CRC loop switches to groups
+of four. Each pair of nibble tables advances the previous pair by one
+zero byte with the reflected IEEE polynomial. Assemble bytes in file
+order. Borrow each Adler block once and use the length of that view as
+the loop bound. Keep the reduction interval at 5552 bytes.
+CRC table elements are u32. Keep the `rv_to_int` import in both the
+native kernel frame and the bootstrap emitter. A slice build of the
+checksum file alone does not cover the embedded compression module.
+Use `test_hash_checksums` for independent zlib vectors, fixed split updates
+and generated vector/split trials required by the Test Lab checklist.
+
 The host in `stdlib/modules/compression/gzip_memory.rv` starts with at most 64 KiB for
 decoding. If the buffer fills, the reader keeps counting, checks all
 block lengths against the inclusive limit and returns the exact size.
@@ -1501,6 +1519,8 @@ The native, compiled web and playground paths share `core/raster/raster.rv`. Bor
 In `core/raster/raster_resize.rv`, map nearest pixel centers with `((2 * x + 1) * w) / (2 * width)` on each axis. The side limit of 16,384 keeps the numerator below 2^29. Rounding a float scale can move a center across a cell boundary. Replay `python3 tools/contracts.py stdlib.raster --replay 7` for the 26-to-11 tie and `--replay 0` for the 16,383-to-16,384 strip. Weighted filters compute the vertical pass first. Reuse one RGBA float row, one vertical window and a horizontal weight table. Round after the horizontal pass, using straight color channels even for transparent pixels. Thumbnails never enlarge the source and use 64-bit channel sums. Update `RASTER_SOURCES` and `tools/build_portable_sdk.py` together. `core/raster/raster_format.rv` detects image signatures and selects the codec. Explicit SVG decoding shares the same entry point across targets. Check the decompressed size before parsing a drawing. `core/raster/raster_qoi.rv` checks the header and the minimum stream size before allocating pixels. Reject runs that exceed the remaining output and require the eight-byte marker immediately after the last pixel. Run `python3 tools/contracts.py stdlib.raster` to exercise RGB, RGBA, runs, truncation and format selection.
 
 `core/runtime/texture_ppm.rv` decodes ASCII P3 channels directly into the prefix of the source file. A P6 image consumes one separator or CRLF after the maximum. Treat all subsequent bytes as data, including whitespace and hashes. The web and native runtimes generate `texture_pixels.rs` from this source and `core/runtime/texture_channels.rv`. Keep whole-frame RGBA imports and cropped updates on one checked row layout. Validate ranges and lengths before calling `Arc::make_mut`. Omitted alpha means 255, including untouched pixels when an edit materializes a plane. Run `make check-bootstrap-fixtures`.
+
+Use `native.map_words` and `native.combine_words` in `texture_channels.rv` to convert checked rows. The callbacks receive native-endian words. RGBA always stores red first and alpha last. Initialize an opaque RGBA destination before replacing alpha. Only a full-width rectangle can collapse to a single span, and its offset still includes the top row. Run `python3 tools/contracts.py stdlib.texture_planes --stage 2` and `python3 tests/library/png.py`.
 
 `core/runtime/texture_png.rv` and `texture_write.rv` compile with the shared raster and DEFLATE sources as `texture_png.rs`. `stdlib/runtime/png_adapter.rv` lends disjoint buffers. Textures require a final IEND, use high-byte conversion and omit the alpha plane when all samples are opaque. The private `_InflateStep` in `core/compression/inflate.rv` distinguishes tree, copy and block errors for textures. Export `InflateResult` unchanged to gzip and raw callers. The WebP reader in `core/raster/webp/raster_webp_prefix.rv` shares the canonical table builder and treats any nonzero reason as failure. Check complete files across the 65,535-byte block boundary with `python3 tests/library/png.py`. Run `python3 tests/library/glb.py` for embedded PNGs.
 

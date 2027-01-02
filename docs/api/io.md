@@ -176,7 +176,9 @@ fn main() -> result<unit> {
 
 ### `io.read_stdin`
 
-Collect at most `limit` bytes from standard input. Reaching the limit succeeds even if more data follows. Use `io.read_all` to reject a larger input.
+Collect at most `limit` bytes from standard input. Reaching the limit succeeds even if more data follows. Use `io.read_all` with a native reader to reject a larger input.
+
+Compiled web programs can read from the input supplied at launch. A [compiled console](../cli.md#read-binary-input-in-a-compiled-console) can accept raw bytes. `io.read_stdin` and `io.read_line` share one cursor. A line containing invalid UTF-8 returns an error and advances past that line. This can happen if a byte read splits a multibyte character.
 
 ### `io.stdout`
 

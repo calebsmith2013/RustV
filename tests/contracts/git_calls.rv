@@ -1,0 +1,1519 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the bundled Git client through its public and private C entry points.
+
+use std::ffi::{CString,CStr};
+use std::ptr::null_mut;
+use rustv_git::*;
+
+use std::ffi::{c_char, c_int, c_void};
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+struct Span { isize start, isize end }
+
+extern "C" {
+    fn git_regexp_compile(*mut *mut c_void p, *const c_char pattern, c_int flags) -> c_int;
+    fn git_regexp_dispose(*mut *mut c_void p);
+    fn git_regexp_search(*const *mut c_void p, *const c_char input, usize n, *mut Span out) -> c_int;
+    fn git_regexp_match(*const *mut c_void p, *const c_char input) -> c_int;
+    fn rustv_git_wildmatch(*const c_char pattern, *const c_char text, u32 flags) -> c_int;
+    fn git_pathspec_new(*mut *mut c_void out, *const git_strarray patterns) -> c_int;
+    fn git_pathspec_matches_path(*const c_void spec, u32 flags, *const c_char path) -> c_int;
+    fn git_pathspec_free(*mut c_void spec);
+    fn rustv_git_utf8_iterate(*mut u32 out, *const c_char input, usize size) -> c_int;
+    fn rustv_git_utf8_char_length(*const c_char input, usize size) -> usize;
+    fn rustv_git_utf8_valid_buf_length(*const c_char input, usize size) -> usize;
+    fn rustv_git_encode_varint(*mut u8 out, usize size, int value) -> c_int;
+    fn rustv_git_index_field(*const u8 input, usize size, *mut usize width, *mut usize suffix) -> int;
+    fn rustv_git_tsort(*mut *mut c_void slots, usize count,
+                       unsafe extern "C" fn(*const c_void, *const c_void) -> c_int cmp);
+}
+
+#[repr(C)]
+struct Window { *mut u8 storage, *const u8 input, usize left, u32 mode, u32 status }
+#[repr(C)]
+struct StringBuf { *mut u8 data, usize capacity, usize size }
+
+extern "C" {
+    fn rustv_git_zstream_init(*mut Window z, c_int kind) -> c_int;
+    fn rustv_git_zstream_free(*mut Window z);
+    fn rustv_git_zstream_reset(*mut Window z);
+    fn rustv_git_zstream_set_input(*mut Window z, *const u8 data, usize len) -> c_int;
+    fn rustv_git_zstream_get_output_chunk(*mut u8 out, *mut usize n, *mut Window z) -> c_int;
+    fn rustv_git_zstream_get_output(*mut u8 out, *mut usize n, *mut Window z) -> c_int;
+    fn rustv_git_zstream_done(*const Window z) -> bool;
+    fn rustv_git_zstream_eos(*const Window z) -> bool;
+    fn rustv_git_zstream_suggest_output_len(*const Window z) -> usize;
+    fn rustv_git_zstream_deflatebuf(*mut StringBuf out, *const u8 data, usize len) -> c_int;
+    fn rustv_git_zstream_inflatebuf(*mut StringBuf out, *const u8 data, usize len) -> c_int;
+    fn rustv_git_str_dispose(*mut StringBuf out);
+}
+
+extern "C" {
+    fn rustv_git_delta_index_init(*mut *mut c_void out, *const u8 base, usize size) -> c_int;
+    fn rustv_git_delta_index_size(*const c_void index) -> usize;
+    fn rustv_git_delta_index_free(*mut c_void index);
+    fn rustv_git_delta_create_from_index(*mut *mut u8 out, *mut usize len, *const c_void index,
+                                          *const u8 target, usize size, usize limit) -> c_int;
+    fn rustv_git_delta_read_header(*mut usize from, *mut usize to, *const u8 patch, usize size) -> c_int;
+    fn rustv_git_delta_apply(*mut *mut u8 out, *mut usize len, *const u8 base, usize size,
+                             *const u8 patch, usize width) -> c_int;
+}
+
+extern "C" {
+    fn rustv_git_hashsig_create(*mut *mut c_void out, *const u8 data, usize len, c_int flags) -> c_int;
+    fn rustv_git_hashsig_create_fromfile(*mut *mut c_void out, *const c_char path, c_int flags) -> c_int;
+    fn rustv_git_hashsig_compare(*const c_void a, *const c_void b) -> c_int;
+    fn rustv_git_hashsig_free(*mut c_void sig);
+}
+
+unsafe fn check_similarity(&CStr dest) {
+    unsafe {
+        let path = format!("{}.samples",dest.to_str().unwrap());
+        let name = CString::new(path.as_str()).unwrap();
+        let sample = b"hello world\nred\nblue\ngreen\n";
+        let spaces = b"  hello  world\r\nred\n blue\ngreen\n";
+        let mut a = null_mut();
+        let mut b = null_mut();
+        assert_eq!(rustv_git_hashsig_create(&mut a,sample.as_ptr(),5,0),-6);
+        assert_eq!(rustv_git_hashsig_create(&mut a,sample.as_ptr(),5,3),-1);
+        assert!(a.is_null());
+        std::fs::write(&path,spaces).unwrap();
+        for (flags,score) in [(0,50),(1,100),(2,75)] {
+            assert_eq!(rustv_git_hashsig_create(&mut a,sample.as_ptr(),sample.len(),flags),0);
+            assert_eq!(rustv_git_hashsig_create_fromfile(&mut b,name.as_ptr(),flags),0);
+            assert_eq!(rustv_git_hashsig_compare(a,b),score);
+            rustv_git_hashsig_free(a);
+            rustv_git_hashsig_free(b);
+        }
+        let mut many = b"x\n".repeat(2047);
+        many.extend_from_slice(b"\n  tail\n");
+        std::fs::write(&path,&many).unwrap();
+        assert_eq!(rustv_git_hashsig_create_fromfile(&mut a,name.as_ptr(),2),0);
+        assert_eq!(rustv_git_hashsig_create(&mut b,many.as_ptr(),many.len(),2),0);
+        assert_eq!(rustv_git_hashsig_compare(a,b),100);
+        rustv_git_hashsig_free(a);
+        rustv_git_hashsig_free(b);
+        rustv_git_hashsig_free(null_mut());
+        std::fs::remove_file(&path).unwrap();
+        assert!(rustv_git_hashsig_create_fromfile(&mut null_mut(),name.as_ptr(),4)<0);
+    }
+}
+
+unsafe fn check_delta() {
+    unsafe {
+        let base: list<u8> = (0..155_000).map(|i| (i * 17 % 251) as u8).collect();
+        let mut target = base.clone();
+        target[70_000..70_400].fill(252);
+        target.extend_from_slice(b"tail");
+        let mut index = std::ptr::null_mut();
+        assert_eq!(rustv_git_delta_index_init(&mut index,base.as_ptr(),0),0);
+        assert!(index.is_null());
+        assert_eq!(rustv_git_delta_index_init(&mut index,base.as_ptr(),base.len()),0);
+        assert!(rustv_git_delta_index_size(index)>0);
+        let (mut patch,mut width) = (std::ptr::null_mut(),0);
+        assert_eq!(rustv_git_delta_create_from_index(&mut patch,&mut width,index,target.as_ptr(),target.len(),6),-6);
+        assert!(patch.is_null() && width==0);
+        assert_eq!(rustv_git_delta_create_from_index(&mut patch,&mut width,index,target.as_ptr(),target.len(),0),0);
+        rustv_git_delta_index_free(index);
+        assert!(width<512);
+        let (mut from,mut to) = (0,0);
+        assert_eq!(rustv_git_delta_read_header(&mut from,&mut to,patch,width),0);
+        assert_eq!((from,to),(base.len(),target.len()));
+        let (mut out,mut n) = (std::ptr::null_mut(),0);
+        for (len,cut) in [(from-1,width),(from,width-1),(from,0)] {
+            assert_eq!(rustv_git_delta_apply(&mut out,&mut n,base.as_ptr(),len,patch,cut),-1);
+            assert!(out.is_null() && n==0);
+        }
+        assert_eq!(rustv_git_delta_apply(&mut out,&mut n,base.as_ptr(),from,patch,width),0);
+        assert_eq!(std::slice::from_raw_parts(out,n),target);
+        assert_eq!(*out.add(n),0);
+        rustv_git_str_dispose(&mut StringBuf { data: out, capacity: n+1, size: n });
+        rustv_git_str_dispose(&mut StringBuf { data: patch, capacity: width, size: width });
+    }
+}
+
+unsafe fn check_zstream() {
+    unsafe {
+        let data: list<u8> = (0..98357).map(|i| ((i*7)^(i/3)) as u8).collect();
+        let mut packed: StringBuf = std::mem::zeroed();
+        assert_eq!(rustv_git_zstream_deflatebuf(&mut packed,data.as_ptr(),data.len()),0);
+        let stream = std::slice::from_raw_parts(packed.data,packed.size);
+        let mut decoded: StringBuf = std::mem::zeroed();
+        for i in 1..=2 {
+            assert_eq!(rustv_git_zstream_inflatebuf(&mut decoded,stream.as_ptr(),stream.len()),0);
+            assert_eq!(decoded.size,i*data.len());
+            assert_eq!(std::slice::from_raw_parts(decoded.data,decoded.size), data.repeat(i));
+        }
+        let mut zs: Window = std::mem::zeroed();
+        assert_eq!(rustv_git_zstream_init(&mut zs,0),0);
+        assert_eq!(rustv_git_zstream_suggest_output_len(&zs),8);
+        let mut out = list![0;data.len()+10];
+        let mut pair = stream.repeat(2);
+        let mut n=len(out);
+        assert_eq!(rustv_git_zstream_set_input(&mut zs,pair.as_ptr(),pair.len()),0);
+        assert_eq!(rustv_git_zstream_get_output_chunk(out.as_mut_ptr(),&mut n,&mut zs),0);
+        assert_eq!(n,data.len());
+        assert_eq!(&out[..n],&data);
+        assert!(rustv_git_zstream_eos(&zs) && !rustv_git_zstream_done(&zs));
+        assert_eq!(zs.left,stream.len());
+        assert_eq!(rustv_git_zstream_get_output(out.as_mut_ptr(),&mut n,&mut zs),-1);
+        rustv_git_zstream_reset(&mut zs);
+        assert!(rustv_git_zstream_done(&zs));
+        assert_eq!(rustv_git_zstream_set_input(&mut zs,stream.as_ptr(),stream.len()-1),0);
+        n=len(out);
+        assert_eq!(rustv_git_zstream_get_output(out.as_mut_ptr(),&mut n,&mut zs),-1);
+        rustv_git_zstream_free(&mut zs);
+        rustv_git_zstream_free(&mut zs);
+        assert_eq!(rustv_git_zstream_inflatebuf(&mut decoded,pair.as_ptr(),pair.len()),-1);
+        pair[0]=0;
+        assert_eq!(rustv_git_zstream_inflatebuf(&mut decoded,pair.as_ptr(),pair.len()),-1);
+        rustv_git_str_dispose(&mut decoded);
+        rustv_git_str_dispose(&mut packed);
+    }
+}
+
+#[repr(C)]
+struct Queue {
+    usize capacity,
+    option<unsafe extern "C" fn(*const c_void,*const c_void)->c_int> cmp,
+    *mut *mut c_void slots,
+    usize size,
+    u32 flags,
+}
+extern "C" {
+    fn rustv_git_pqueue_init(*mut Queue q, u32 flags, usize size,
+                             option<unsafe extern "C" fn(*const c_void,*const c_void)->c_int> cmp) -> c_int;
+    fn rustv_git_pqueue_insert(*mut Queue q, *mut c_void item) -> c_int;
+    fn rustv_git_pqueue_pop(*mut Queue q) -> *mut c_void;
+    fn rustv_git_vector_dup(*mut Queue copy, *const Queue source, option<VectorCompare> cmp) -> c_int;
+    fn rustv_git_vector_set(*mut *mut c_void old, *mut Queue raw, usize pos, *mut c_void entry) -> c_int;
+    fn rustv_git_vector_dispose(*mut Queue q);
+}
+
+type VectorCompare = unsafe extern "C" fn(*const c_void,*const c_void)->c_int;
+extern "C" {
+    fn rustv_git_vector_init(*mut Queue v, usize size, option<VectorCompare> cmp) -> c_int;
+    fn rustv_git_vector_insert(*mut Queue v, *mut c_void item) -> c_int;
+    fn rustv_git_vector_bsearch2(*mut usize pos, *mut Queue v, option<VectorCompare> cmp,
+                                 *const c_void key) -> c_int;
+    fn rustv_git_vector_insert_sorted(*mut Queue v, *mut c_void item,
+        option<unsafe extern "C" fn(*mut *mut c_void,*mut c_void)->c_int> dup) -> c_int;
+    fn rustv_git_vector_insert_null(*mut Queue v, usize at, usize count) -> c_int;
+    fn rustv_git_vector_remove_range(*mut Queue v, usize at, usize count) -> c_int;
+    fn rustv_git_vector_uniq(*mut Queue v, option<unsafe extern "C" fn(*mut c_void)> release);
+    fn rustv_git_vector_verify_sorted(*const Queue v) -> c_int;
+}
+
+#[repr(C)]
+struct Cursor {
+    *const u8 content, usize content_len, *const u8 remain, usize remain_len,
+    *const u8 line, usize line_len, usize number,
+}
+extern "C" {
+    fn rustv_git_parse_ctx_init(*mut Cursor ctx, *const u8 data, usize size) -> c_int;
+    fn rustv_git_parse_ctx_clear(*mut Cursor ctx);
+    fn rustv_git_parse_advance_line(*mut Cursor ctx);
+    fn rustv_git_parse_advance_chars(*mut Cursor ctx, usize n);
+    fn rustv_git_parse_advance_expected(*mut Cursor ctx, *const u8 literal, usize n) -> c_int;
+    fn rustv_git_parse_advance_ws(*mut Cursor ctx) -> c_int;
+    fn rustv_git_parse_advance_nl(*mut Cursor ctx) -> c_int;
+    fn rustv_git_parse_advance_digit(*mut i64 out, *mut Cursor ctx, c_int base) -> c_int;
+    fn rustv_git_parse_advance_oid(*mut u8 out, *mut Cursor ctx, c_int kind) -> c_int;
+    fn rustv_git_parse_peek(*mut u8 out, *const Cursor ctx, c_int flags) -> c_int;
+    fn rustv_git_message_prettify(*mut StringBuf out, *const c_char data, c_int strip, c_char comment) -> c_int;
+    fn rustv_git_buf_dispose(*mut StringBuf out);
+}
+
+extern "C" {
+    fn git_filter_lookup(*const c_char name) -> *mut c_void;
+    fn git_filter_list_new(*mut *mut c_void out, *mut git_repository repo, c_int mode, u32 flags) -> c_int;
+    fn git_filter_list_push(*mut c_void list, *mut c_void filter, *mut c_void payload) -> c_int;
+    fn git_filter_list_apply_to_buffer(*mut StringBuf out, *mut c_void list, *const u8 data, usize size) -> c_int;
+    fn git_filter_list_free(*mut c_void list);
+}
+
+extern "C" {
+    fn git_repository_config(*mut *mut c_void out, *mut git_repository repo) -> c_int;
+    fn git_config_set_bool(*mut c_void config, *const c_char key, c_int value) -> c_int;
+    fn git_config_free(*mut c_void config);
+    fn git_repository__configmap_lookup_cache_clear(*mut git_repository repo);
+}
+
+unsafe fn check_newlines(*mut git_repository repo) {
+    unsafe {
+        let mut config=null_mut();
+        assert_eq!(git_repository_config(&mut config,repo),0);
+        assert_eq!(git_config_set_bool(config,b"core.autocrlf\0".as_ptr().cast(),1),0);
+        assert_eq!(git_config_set_bool(config,b"core.safecrlf\0".as_ptr().cast(),0),0);
+        git_config_free(config);
+        git_repository__configmap_lookup_cache_clear(repo);
+        let filter=git_filter_lookup(b"crlf\0".as_ptr().cast());
+        assert!(!filter.is_null());
+        for mode in [1,0] {
+            let mut list=null_mut();
+            assert_eq!(git_filter_list_new(&mut list,repo,mode,0),0);
+            assert_eq!(git_filter_list_push(list,filter,null_mut()),0);
+            let mut out: StringBuf=std::mem::zeroed();
+            for (lf,crlf) in [
+                (b"one\ntwo\n" as &[u8],b"one\r\ntwo\r\n" as &[u8]),
+                (b"\n\x1a",b"\r\n\x1a"),
+                (b"a\n\0b",b"a\n\0b"),
+                (b"a\rb\n",b"a\rb\n"),
+            ] {
+                let (before,expected)=if mode==1 { (crlf,lf) } else { (lf,crlf) };
+                assert_eq!(git_filter_list_apply_to_buffer(&mut out,list,before.as_ptr(),before.len()),0);
+                assert_eq!(std::slice::from_raw_parts(out.data,out.size),expected);
+            }
+            rustv_git_buf_dispose(&mut out);
+            git_filter_list_free(list);
+        }
+    }
+}
+
+unsafe fn check_ident(*mut git_repository repo) {
+    unsafe {
+        let filter=git_filter_lookup(b"ident\0".as_ptr().cast());
+        assert!(!filter.is_null());
+        for mode in [1,0] {
+            let mut list=null_mut();
+            assert_eq!(git_filter_list_new(&mut list,repo,mode,0),0);
+            assert_eq!(git_filter_list_push(list,filter,null_mut()),0);
+            let mut out: StringBuf=std::mem::zeroed();
+            for (before,after) in [
+                (b"x $Id: OLD $ $Id: two $" as &[u8],b"x $Id$ $Id: two $" as &[u8]),
+                (b"$Id: old $\0",b"$Id: old $\0"),
+                (b"\xfe\xff$Id: old $",b"\xfe\xff$Id: old $"),
+                (b"$Id\nx$",b"$Id$"),
+                (b"$Id",b"$Id"),
+                (b"$It$",b"$Id$"),
+            ] {
+                assert_eq!(git_filter_list_apply_to_buffer(&mut out,list,before.as_ptr(),before.len()),0);
+                let expected=if mode==1 { after } else { before };
+                assert_eq!(std::slice::from_raw_parts(out.data,out.size),expected);
+            }
+            rustv_git_buf_dispose(&mut out);
+            git_filter_list_free(list);
+        }
+    }
+}
+
+#[repr(C)]
+struct ObjectList { *mut [u8;20] ids, usize count }
+#[repr(C)]
+struct ObjectStorage { *mut [u8;20] ids, usize count, usize capacity }
+extern "C" {
+    static rustv_git_oid__empty_tree_sha1: [u8;20];
+    static rustv_git_oid__empty_blob_sha1: [u8;20];
+    fn rustv_git_oid_fromstrn(*mut [u8;20] out, *const u8 value, usize count) -> c_int;
+    fn rustv_git_oid_nfmt(*mut u8 out, usize size, *const [u8;20] oid) -> c_int;
+    fn rustv_git_oid_pathfmt(*mut u8 out, *const [u8;20] oid) -> c_int;
+    fn rustv_git_oid_tostr_s(*const [u8;20] oid) -> *mut c_char;
+    fn rustv_git_oid_ncmp(*const [u8;20] a, *const [u8;20] b, usize n) -> c_int;
+    fn rustv_git_oid_shorten_new(usize min) -> *mut c_void;
+    fn rustv_git_oid_shorten_add(*mut c_void set, *const u8 name) -> c_int;
+    fn rustv_git_oid_shorten_free(*mut c_void set);
+    fn rustv_git_oidarray__add(*mut ObjectStorage array, *const [u8;20] id) -> c_int;
+    fn rustv_git_oidarray__remove(*mut ObjectStorage array, *const [u8;20] id) -> bool;
+    fn rustv_git_oidarray__from_array(*mut ObjectList out, *const ObjectStorage array);
+    fn rustv_git_oidarray__reverse(*mut ObjectList out);
+    fn rustv_git_oidarray_dispose(*mut ObjectList out);
+}
+
+#[repr(C)]
+struct StringArray { *mut *mut c_char values, usize count }
+extern "C" {
+    fn rustv_git_buf_set(*mut StringBuf out, *const u8 data, usize n) -> c_int;
+    fn rustv_git_buf_tostr(*mut StringBuf out, *mut StringBuf input) -> c_int;
+    fn rustv_git_buf_fromstr(*mut StringBuf out, *mut StringBuf input) -> c_int;
+    fn rustv_git_buf_is_binary(*const StringBuf out) -> c_int;
+    fn rustv_git_buf_contains_nul(*const StringBuf out) -> c_int;
+    fn rustv_git_strarray_copy(*mut StringArray out, *const StringArray src) -> c_int;
+    fn rustv_git_strarray_dispose(*mut StringArray out);
+    fn rustv_git_strlist_contains_key(*mut *mut c_char entries, usize count, *const u8 key, c_char delimiter) -> bool;
+    fn rustv_git_strlist_copy_with_null(*mut *mut *mut c_char out, *mut *mut c_char entries, usize count) -> c_int;
+    fn rustv_git_strlist_free_with_null(*mut *mut c_char entries);
+}
+extern "C" {
+    fn rustv_git_str_init(*mut StringBuf out, usize cap) -> c_int;
+    fn rustv_git_str_set(*mut StringBuf out, *const u8 data, usize n) -> c_int;
+    fn rustv_git_str_join3(*mut StringBuf out, c_char sep, *const u8 a, *const u8 b, *const u8 c) -> c_int;
+    fn rustv_git_str_encode_hexstr(*mut StringBuf out, *const u8 data, usize n) -> c_int;
+    fn rustv_git_str_decode_percent(*mut StringBuf out, *const u8 data, usize n) -> c_int;
+    fn rustv_git_str_shorten(*mut StringBuf out, usize n);
+    fn rustv_git_str_sets(*mut StringBuf out, *const u8 data) -> c_int;
+    fn rustv_git_str_put(*mut StringBuf out, *const u8 data, usize n) -> c_int;
+    fn rustv_git_str_splice(*mut StringBuf out, usize start, usize remove, *const u8 data, usize n) -> c_int;
+    fn rustv_git_str_quote(*mut StringBuf out) -> c_int;
+    fn rustv_git_str_unquote(*mut StringBuf out) -> c_int;
+    fn rustv_git_str_join_n(*mut StringBuf out, c_char sep, c_int n, ...) -> c_int;
+    fn rustv_git_str_printf(*mut StringBuf out, *const u8 format, ...) -> c_int;
+    fn rustv_git_str_encode_base85(*mut StringBuf out, *const u8 bytes, usize n) -> c_int;
+    fn rustv_git_str_decode_base85(*mut StringBuf out, *const u8 data, usize n, usize bytes) -> c_int;
+    fn rustv_git_str_decode_base64(*mut StringBuf out, *const u8 data, usize n) -> c_int;
+}
+#[repr(C)]
+struct Trailer { *const c_char key, *const c_char value }
+#[repr(C)]
+struct TrailerArray { *mut Trailer trailers, usize count, *mut c_char block }
+extern "C" {
+    fn rustv_git_message_trailers(*mut TrailerArray out, *const u8 msg) -> c_int;
+    fn rustv_git_message_trailer_array_free(*mut TrailerArray out);
+}
+extern "C" {
+    fn rustv_git_date_offset_parse(*mut i64 out, *mut c_int offset, *const u8 date) -> c_int;
+    fn rustv_git_date_parse(*mut i64 out, *const u8 date) -> c_int;
+    fn rustv_git_date_rfc2822_fmt(*mut StringBuf out, i64 stamp, c_int offset) -> c_int;
+}
+#[repr(C)]
+struct GitWhen { i64 time, c_int offset, c_char sign }
+#[repr(C)]
+struct Signature { *mut u8 name, *mut u8 email, GitWhen when }
+extern "C" {
+    fn rustv_git_signature_new(*mut *mut Signature out, *const u8 name, *const u8 email, i64 time, c_int offset) -> c_int;
+    fn rustv_git_signature_dup(*mut *mut Signature out, *const Signature src) -> c_int;
+    fn rustv_git_signature_free(*mut Signature sig);
+    fn rustv_git_signature_from_buffer(*mut *mut Signature out, *const u8 line) -> c_int;
+    fn rustv_git_signature__writebuf(*mut StringBuf out, *const u8 header, *const Signature sig);
+    fn rustv_git_signature__equal(*const Signature a,*const Signature b) -> bool;
+}
+#[repr(C)]
+struct ConfigReader { *const u8 path, Cursor ctx }
+type ConfigEntry=unsafe extern "C" fn(*mut ConfigReader,*const u8,*const u8,*const u8,*const u8,usize,*mut c_void)->c_int;
+extern "C" {
+    fn rustv_git_config_parser_init(*mut ConfigReader reader,*const u8 path,*const u8 data,usize size)->c_int;
+    fn rustv_git_config_parser_dispose(*mut ConfigReader reader);
+    fn rustv_git_config_parse(*mut ConfigReader reader,*const c_void section,ConfigEntry entry,
+        *const c_void comment,*const c_void end,*mut c_void payload)->c_int;
+}
+unsafe fn check_allocations(bool initial) {
+    unsafe {
+        #[repr(C)]
+        struct Allocator {
+            unsafe extern "C" fn(usize,*const c_char,c_int)->*mut c_void allocate,
+            unsafe extern "C" fn(*mut c_void,usize,*const c_char,c_int)->*mut c_void resize,
+            unsafe extern "C" fn(*mut c_void) free,
+        }
+        extern "C" {
+            static mut rustv_git__allocator: Allocator;
+            fn rustv_git_allocator_global_init()->c_int;
+            fn rustv_git__calloc(usize count,usize width)->*mut u8;
+            fn rustv_git__mallocarray(usize count,usize width)->*mut u8;
+            fn rustv_git__reallocarray(*mut u8 data,usize count,usize width)->*mut u8;
+            fn rustv_git__strdup(*const u8 data)->*mut u8;
+            fn rustv_git__strndup(*const u8 data,usize n)->*mut u8;
+            fn rustv_git__substrdup(*const u8 data,usize n)->*mut u8;
+        }
+        if initial {
+            let label=b"startup\0".as_ptr().cast();
+            assert!((rustv_git__allocator.allocate)(1,label,1).is_null());
+            assert!((rustv_git__allocator.resize)(null_mut(),4,label,2).is_null());
+            (rustv_git__allocator.free)(null_mut());
+            return;
+        }
+        assert_eq!(rustv_git_allocator_global_init(),0);
+        let release=rustv_git__allocator.free;
+        assert!(rustv_git__calloc(usize::MAX,2).is_null());
+        assert!(rustv_git__mallocarray(2,usize::MAX).is_null());
+        let block=rustv_git__calloc(29,3);
+        assert!(!block.is_null());
+        assert_eq!(std::slice::from_raw_parts(block,87),&[0;87]);
+        *block=37;
+        assert!(rustv_git__reallocarray(block,2,usize::MAX).is_null());
+        let larger=rustv_git__reallocarray(block,32,4);
+        assert!(!larger.is_null());
+        assert_eq!(*larger,37);
+        release(larger.cast());
+        let src=b"a\xff\0bc\0";
+        for (p,n) in [(rustv_git__strdup(src.as_ptr()),2),
+                       (rustv_git__strndup(src.as_ptr(),1),1),
+                       (rustv_git__strndup(src.as_ptr(),usize::MAX),2),
+                       (rustv_git__substrdup(src.as_ptr(),5),5)] {
+            assert!(!p.is_null());
+            assert_eq!(std::slice::from_raw_parts(p,n),&src[..n]);
+            assert_eq!(*p.add(n),0);
+            release(p.cast());
+        }
+        assert!(rustv_git__substrdup(src.as_ptr(),usize::MAX).is_null());
+    }
+}
+
+unsafe fn check_pools() {
+    unsafe {
+        #[repr(C)]
+        struct Pool { *mut c_void pages, usize item_size, usize page_size }
+        extern "C" {
+            fn rustv_git_pool_init(*mut Pool pool,usize size)->c_int;
+            fn rustv_git_pool_clear(*mut Pool pool);
+            fn rustv_git_pool_swap(*mut Pool a,*mut Pool b);
+            fn rustv_git_pool_malloc(*mut Pool pool,usize count)->*mut u8;
+            fn rustv_git_pool_mallocz(*mut Pool pool,usize count)->*mut u8;
+            fn rustv_git_pool_strdup(*mut Pool pool,*const u8 text)->*mut u8;
+            fn rustv_git_pool_strdup_safe(*mut Pool pool,*const u8 text)->*mut u8;
+            fn rustv_git_pool_strndup(*mut Pool pool,*const u8 text,usize size)->*mut u8;
+            fn rustv_git_pool_strcat(*mut Pool pool,*const u8 a,*const u8 b)->*mut u8;
+            fn rustv_git_pool__open_pages(*const Pool pool)->u32;
+            fn rustv_git_pool__ptr_in_pool(*const Pool pool,*const u8 value)->bool;
+            fn rustv_git_signature__pdup(*mut *mut Signature out,*const Signature sig,*mut Pool pool)->c_int;
+        }
+        let (mut bytes,mut records):(Pool,Pool)=std::mem::zeroed();
+        assert_eq!(rustv_git_pool_init(&mut bytes,1),0);
+        assert_eq!(rustv_git_pool_init(&mut records,9),0);
+        assert!(bytes.page_size>0 && bytes.pages.is_null());
+        let page=bytes.page_size;
+        bytes.page_size=32;
+        let first=rustv_git_pool_strdup(&mut bytes,b"first\0".as_ptr());
+        assert!(!first.is_null());
+        assert!(rustv_git_pool_strdup_safe(&mut bytes,std::ptr::null()).is_null());
+        assert!(rustv_git_pool__ptr_in_pool(&bytes,first.add(31)));
+        assert!(!rustv_git_pool__ptr_in_pool(&bytes,first.add(32)));
+        let counted=rustv_git_pool_strndup(&mut bytes,b"a\0z".as_ptr(),3);
+        assert_eq!(std::slice::from_raw_parts(counted,4),b"a\0z\0");
+        let name=rustv_git_pool_strcat(&mut bytes,first,b" last\0".as_ptr());
+        assert_eq!(CStr::from_ptr(name.cast()).to_bytes(),b"first last");
+        assert_eq!(rustv_git_pool__open_pages(&bytes),1);
+        let large=rustv_git_pool_malloc(&mut bytes,page);
+        assert!(rustv_git_pool__ptr_in_pool(&bytes,large));
+        assert_eq!(bytes.page_size,32);
+        assert_eq!(rustv_git_pool__open_pages(&bytes),2);
+        let slot=rustv_git_pool_mallocz(&mut records,2);
+        assert_eq!(std::slice::from_raw_parts(slot,32),&[0;32]);
+        assert_eq!(rustv_git_pool_malloc(&mut records,1),slot.add(32));
+        assert!(rustv_git_pool_mallocz(&mut records,usize::MAX).is_null());
+        assert!(rustv_git_pool_malloc(&mut bytes,usize::MAX).is_null());
+        assert!(rustv_git_pool_strndup(&mut bytes,first,usize::MAX).is_null());
+        assert_eq!(rustv_git_pool__open_pages(&records),1);
+        rustv_git_pool_swap(&mut bytes,&mut records);
+        assert!(!rustv_git_pool__ptr_in_pool(&bytes,name));
+        assert!(rustv_git_pool__ptr_in_pool(&records,name));
+        assert_eq!(CStr::from_ptr(first.cast()).to_bytes(),b"first");
+        let (mut sig,mut copied)=(null_mut(),null_mut());
+        assert_eq!(rustv_git_signature_new(&mut sig,name,first,99,-60),0);
+        assert_eq!(rustv_git_signature__pdup(&mut copied,sig,&mut records),0);
+        assert!(rustv_git_signature__equal(copied,sig));
+        rustv_git_signature_free(sig);
+        assert!(rustv_git_pool__ptr_in_pool(&records,copied.cast()));
+        assert!(rustv_git_pool__ptr_in_pool(&records,(*copied).name));
+        rustv_git_pool_clear(&mut records);
+        assert_eq!(rustv_git_pool__open_pages(&records),0);
+        assert_eq!(records.item_size,1);
+        assert!(!rustv_git_pool_malloc(&mut records,1).is_null());
+        rustv_git_pool_clear(&mut records);
+        rustv_git_pool_clear(&mut bytes);
+    }
+}
+
+unsafe fn check_mailmap(*mut git_repository repo, &CStr dest) {
+    unsafe {
+        extern "C" {
+            fn rustv_git_mailmap_from_buffer(*mut *mut c_void out, *const u8 data, usize size) -> c_int;
+            fn rustv_git_mailmap_from_repository(*mut *mut c_void out, *mut git_repository repo) -> c_int;
+            fn rustv_git_mailmap_free(*mut c_void map);
+            fn rustv_git_mailmap_add_entry(*mut c_void map,*const u8 name,*const u8 address,
+                *const u8 alias,*const u8 email) -> c_int;
+            fn rustv_git_mailmap_entry_lookup(*const c_void map,*const u8 name,*const u8 email) -> *const c_void;
+            fn rustv_git_mailmap_resolve(*mut *const u8 name,*mut *const u8 email,*const c_void map,
+                *const u8 author,*const u8 source) -> c_int;
+            fn rustv_git_mailmap_resolve_signature(*mut *mut Signature out,*const c_void map,*const Signature sig) -> c_int;
+            fn git_config_set_string(*mut c_void config,*const c_char key,*const c_char value) -> c_int;
+        }
+        let path=std::path::Path::new(dest.to_str().unwrap());
+        let old=b"old\0".as_ptr();
+        let check=|map: *mut c_void, input: &[u8], expect: &[u8], mail: &[u8]| {
+            let mut a=std::ptr::null();
+            let mut b=std::ptr::null();
+            assert_eq!(rustv_git_mailmap_resolve(&mut a,&mut b,map,input.as_ptr(),old),0);
+            assert_eq!(CStr::from_ptr(a.cast()).to_bytes(),expect);
+            assert_eq!(CStr::from_ptr(b.cast()).to_bytes(),mail);
+        };
+        let mut map=null_mut();
+        let lines=b"Fallback <old>\nBad\nFirst <1> Old <old> # comment\r\nN\xff <2> Old <old>";
+        assert_eq!(rustv_git_mailmap_from_buffer(&mut map,lines.as_ptr(),lines.len()),0);
+        check(map,b"Old\0",b"N\xff",b"2");
+        check(map,b"OLD\0",b"Fallback",b"old");
+        assert_eq!(rustv_git_mailmap_entry_lookup(map,std::ptr::null(),old),
+                   rustv_git_mailmap_entry_lookup(map,b"Old\0".as_ptr(),old));
+        assert_eq!(rustv_git_mailmap_add_entry(map,b"Last\0".as_ptr(),std::ptr::null(),b"Old\0".as_ptr(),old),0);
+        check(map,b"Old\0",b"Last",b"old");
+        rustv_git_mailmap_free(map);
+        assert!(rustv_git_mailmap_from_buffer(&mut map,b"x\0y".as_ptr(),3)<0 && map.is_null());
+
+        assert!(rustv_git_mailmap_from_buffer(&mut map,b"X <>".as_ptr(),4)<0 && map.is_null());
+        std::fs::write(path.join(".mailmap"),b"Work <old>\nWork <x> Old <old>\n").unwrap();
+        let mut cfg=null_mut();
+        assert_eq!(git_repository_config(&mut cfg,repo),0);
+        assert_eq!(git_config_set_string(cfg,b"mailmap.blob\0".as_ptr().cast(),b"HEAD:.mailmap\0".as_ptr().cast()),0);
+        assert_eq!(git_config_set_string(cfg,b"mailmap.file\0".as_ptr().cast(),b"extra\0".as_ptr().cast()),0);
+        git_config_free(cfg);
+        std::fs::write(path.join("extra"),b"Extra <old>\n").unwrap();
+        assert_eq!(rustv_git_mailmap_from_repository(&mut map,repo),0);
+        check(map,b"Old\0",b"Blob",b"new");
+        check(map,b"Other\0",b"Extra",b"old");
+        let (mut a,mut b)=(null_mut(),null_mut());
+        assert_eq!(rustv_git_signature_from_buffer(&mut a,b"Old <old> -1 -0000\0".as_ptr()),0);
+        assert_eq!(rustv_git_mailmap_resolve_signature(&mut b,map,a),0);
+        rustv_git_mailmap_free(map);
+        rustv_git_signature_free(a);
+        assert_eq!(CStr::from_ptr((*b).name.cast()).to_bytes(),b"Blob");
+        assert_eq!(CStr::from_ptr((*b).email.cast()).to_bytes(),b"new");
+        assert_eq!(((*b).when.time,(*b).when.offset,(*b).when.sign),(-1,0,45));
+        rustv_git_signature_free(b);
+    }
+}
+
+unsafe fn check_refspecs() {
+    unsafe {
+        #[repr(C)]
+        struct Spec { *mut u8 original, *mut u8 source, *mut u8 target, u8 flags }
+        extern "C" {
+            fn rustv_git_refspec_parse(*mut *mut Spec out, *const u8 input, c_int fetch) -> c_int;
+            fn rustv_git_refspec_free(*mut Spec raw);
+            fn rustv_git_refspec_src(*const Spec raw) -> *const u8;
+            fn rustv_git_refspec_dst(*const Spec raw) -> *const u8;
+            fn rustv_git_refspec_string(*const Spec raw) -> *const u8;
+            fn rustv_git_refspec_force(*const Spec raw) -> c_int;
+            fn rustv_git_refspec_direction(*const Spec raw) -> c_int;
+            fn rustv_git_refspec_src_matches(*const Spec raw, *const u8 name) -> c_int;
+            fn rustv_git_refspec_src_matches_negative(*const Spec raw, *const u8 name) -> c_int;
+            fn rustv_git_refspec_dst_matches(*const Spec raw, *const u8 name) -> c_int;
+            fn rustv_git_refspec_is_negative(*const Spec raw) -> c_int;
+            fn rustv_git_refspec_is_wildcard(*const Spec raw) -> c_int;
+            fn rustv_git_refspec__transform(*mut StringBuf out, *const Spec raw, *const u8 name) -> c_int;
+            fn rustv_git_refspec__rtransform(*mut StringBuf out, *const Spec raw, *const u8 name) -> c_int;
+            fn rustv_git_refspec_transform(*mut StringBuf out, *const Spec raw, *const u8 name) -> c_int;
+            fn rustv_git_refspec_rtransform(*mut StringBuf out, *const Spec raw, *const u8 name) -> c_int;
+            fn rustv_git_refspec__serialize(*mut StringBuf out, *const Spec raw) -> c_int;
+            fn rustv_git_refspec__dwim_one(*mut Queue out, *const Spec raw, *const Queue refs) -> c_int;
+        }
+        let mut spec = null_mut();
+        let mut out: StringBuf = std::mem::zeroed();
+        let input = b"+refs/heads/p*end:refs/remotes/o/h*x\0";
+        let source = b"refs/heads/pab/\xffend\0";
+        let dest = b"refs/remotes/o/hab/\xffx\0";
+        let value = |p: *const u8| CStr::from_ptr(p.cast()).to_bytes();
+        assert_eq!(rustv_git_refspec_parse(&mut spec,input.as_ptr(),1),0);
+        assert_eq!(value(rustv_git_refspec_string(spec)),&input[..input.len()-1]);
+        assert_eq!(value(rustv_git_refspec_src(spec)),b"refs/heads/p*end");
+        assert_eq!(value(rustv_git_refspec_dst(spec)),b"refs/remotes/o/h*x");
+        assert_eq!(rustv_git_refspec_force(spec),1);
+        assert_eq!(rustv_git_refspec_direction(spec),0);
+        assert_eq!(rustv_git_refspec_src_matches(spec,source.as_ptr()),1);
+        assert_eq!(rustv_git_refspec_dst_matches(spec,dest.as_ptr()),1);
+        assert_eq!(rustv_git_refspec_is_wildcard(spec),0);
+        assert_eq!(rustv_git_refspec__serialize(&mut out,spec),1);
+        assert_eq!(value(out.data),&input[..input.len()-1]);
+        assert_eq!(rustv_git_refspec__transform(&mut out,spec,source.as_ptr()),0);
+        assert_eq!(value(out.data),&dest[..dest.len()-1]);
+        assert_eq!(rustv_git_refspec__rtransform(&mut out,spec,dest.as_ptr()),0);
+        assert_eq!(value(out.data),&source[..source.len()-1]);
+        assert_eq!(rustv_git_refspec_transform(&mut out,spec,source.as_ptr()),0);
+        assert_eq!(value(out.data),&dest[..dest.len()-1]);
+        assert_eq!(rustv_git_refspec_rtransform(&mut out,spec,dest.as_ptr()),0);
+        assert_eq!(value(out.data),&source[..source.len()-1]);
+        assert_eq!(rustv_git_refspec_transform(&mut out,spec,dest.as_ptr()),-1);
+        assert_eq!(out.size,0);
+        rustv_git_buf_dispose(&mut out);
+        rustv_git_refspec_free(spec);
+        assert_eq!(rustv_git_refspec_parse(&mut spec,b"^refs/heads/*\0".as_ptr(),1),0);
+        assert_eq!(rustv_git_refspec_is_negative(spec),1);
+        assert_eq!(rustv_git_refspec_is_wildcard(spec),1);
+        assert!(rustv_git_refspec_dst(spec).is_null());
+        assert_eq!(rustv_git_refspec_src_matches_negative(spec,source.as_ptr()),1);
+        rustv_git_refspec_free(spec);
+        spec=null_mut();
+        assert_eq!(rustv_git_refspec_parse(&mut spec,b"foo*:bar\0".as_ptr(),1),-1);
+        assert!(spec.is_null());
+        assert_eq!(rustv_git_refspec_parse(&mut spec,b"HEAD~1:remotes/o/x\0".as_ptr(),0),0);
+        assert_eq!(rustv_git_refspec_direction(spec),1);
+        let mut refs: Queue=std::mem::zeroed();
+        let mut result: Queue=std::mem::zeroed();
+        assert_eq!(rustv_git_vector_init(&mut refs,0,None),0);
+        assert_eq!(rustv_git_vector_init(&mut result,0,None),0);
+        assert_eq!(rustv_git_refspec__dwim_one(&mut result,spec,&refs),0);
+        assert_eq!(result.size,1);
+        let expanded=(*result.slots).cast::<Spec>();
+        assert_eq!(value(rustv_git_refspec_dst(expanded)),b"refs/remotes/o/x");
+        assert_eq!(value(rustv_git_refspec_src(expanded)),b"HEAD~1");
+        rustv_git_refspec_free(expanded);
+        rustv_git_refspec_free(spec);
+        rustv_git_vector_dispose(&mut refs);
+        rustv_git_vector_dispose(&mut result);
+    }
+}
+
+unsafe fn check_config_parser() {
+    unsafe {
+        unsafe extern "C" fn entry(*mut ConfigReader reader,*const u8 section,*const u8 key,*const u8 value,
+            *const u8 start,usize size,*mut c_void payload)->c_int {
+            unsafe {
+                let records=&mut *payload.cast::<list<(usize,list<u8>,list<u8>,option<list<u8>>,list<u8>)>>();
+                let copy=|p: *const u8| std::ffi::CStr::from_ptr(p.cast()).to_bytes().to_vec();
+                push(records, ((*reader).ctx.number,copy(section),copy(key),(!value.is_null()).then(||copy(value)),
+                    std::slice::from_raw_parts(start,size).to_vec()));
+                0
+            }
+        }
+        let input=b"\xef\xbb\xbf[ReMote \"M\\\"e\"] MiXeD = \"#\"\\\n; empty\n\tmore\\t\xff\nbare\nempty=\n";
+        let mut reader: ConfigReader=std::mem::zeroed();
+        let mut records: list<(usize,list<u8>,list<u8>,option<list<u8>>,list<u8>)>=Vec::new();
+        assert_eq!(rustv_git_config_parser_init(&mut reader,b"test\0".as_ptr(),input.as_ptr(),input.len()),0);
+        assert_eq!(rustv_git_config_parse(&mut reader,null_mut(),entry,null_mut(),null_mut(),std::ptr::addr_of_mut!(records).cast()),0);
+        assert_eq!(reader.ctx.remain_len,0);
+        assert_eq!(records.len(),3);
+        assert_eq!(records[0],(3,b"remote.M\"e".to_vec(),b"MiXeD".to_vec(),Some(b"#\tmore\t\xff".to_vec()),
+            b" MiXeD = \"#\"\\\n; empty\n\tmore\\t\xff\n".to_vec()));
+        assert_eq!(records[1].3,None);
+        assert_eq!(records[2].3,Some(Vec::new()));
+        rustv_git_config_parser_dispose(&mut reader);
+        for bad in [b"[unclosed\n".as_slice(),b"[core]\nvalue = \\q\n"] {
+            let mut parser: ConfigReader=std::mem::zeroed();
+            assert_eq!(rustv_git_config_parser_init(&mut parser,b"bad\0".as_ptr(),bad.as_ptr(),bad.len()),0);
+            assert_eq!(rustv_git_config_parse(&mut parser,null_mut(),entry,null_mut(),null_mut(),
+                std::ptr::addr_of_mut!(records).cast()),-1);
+            rustv_git_config_parser_dispose(&mut parser);
+        }
+    }
+}
+
+unsafe fn check_signatures() {
+    unsafe {
+        let (mut a,mut b)=(null_mut(),null_mut());
+        let mut out: StringBuf=std::mem::zeroed();
+        assert_eq!(rustv_git_str_init(&mut out,0),0);
+        assert_eq!(rustv_git_signature_from_buffer(&mut a,b"N\xff <x> -1 -0000\0".as_ptr()),0);
+        assert_eq!(rustv_git_signature_dup(&mut b,a),0);
+        assert!(rustv_git_signature__equal(a,b));
+        assert_ne!((*a).name,(*b).name);
+        (*a).when.sign=43;
+        assert!(!rustv_git_signature__equal(a,b));
+        rustv_git_signature_free(a);
+        rustv_git_signature__writebuf(&mut out,b"author \0".as_ptr(),b);
+        rustv_git_signature_free(b);
+        assert_eq!(std::slice::from_raw_parts(out.data,out.size),b"author N\xff <x> 4294967295 -0000\n");
+        rustv_git_str_dispose(&mut out);
+        assert_eq!(rustv_git_signature_from_buffer(&mut a,b"A <a> 9223372036854775808\0".as_ptr()),-21);
+        assert!(a.is_null());
+        assert_eq!(rustv_git_signature_new(&mut a,b"N \0".as_ptr(),b":x;\0".as_ptr(),3,-90),0);
+        assert_eq!(((*a).when.time,(*a).when.offset,(*a).when.sign),(3,-90,45));
+        rustv_git_signature__writebuf(&mut out,std::ptr::null(),a);
+        rustv_git_signature_free(a);
+        assert_eq!(std::slice::from_raw_parts(out.data,out.size),b"N <x> 3 -0130\n");
+        rustv_git_str_dispose(&mut out);
+    }
+}
+
+unsafe fn check_dates() {
+    unsafe {
+        let mut stamp=0;
+        let mut offset=-999;
+        assert_eq!(rustv_git_date_offset_parse(&mut stamp,&mut offset,b"@7 -0330\0".as_ptr()),0);
+        assert_eq!((stamp,offset),(7,-210));
+        assert_eq!(rustv_git_date_parse(&mut stamp,b"Thu, 1 Jan 1970 12:00 PM PST\0".as_ptr()),0);
+        assert_eq!(stamp,72000);
+        assert_eq!(rustv_git_date_parse(&mut stamp,b"unknown\0".as_ptr()),-1);
+        assert_eq!(rustv_git_date_offset_parse(&mut stamp,&mut offset,b"never\0".as_ptr()),0);
+        // Some CRTs cannot round-trip the epoch through a pre-1970 local date.
+        // Relative expressions leave the caller's existing offset untouched.
+        assert_eq!(offset,-210);
+        let mut out: StringBuf=std::mem::zeroed();
+        assert_eq!(rustv_git_str_init(&mut out,0),0);
+        assert_eq!(rustv_git_str_sets(&mut out,b"Date: \0".as_ptr()),0);
+        assert_eq!(rustv_git_date_rfc2822_fmt(&mut out,0,330),0);
+        assert_eq!(std::slice::from_raw_parts(out.data,out.size),b"Date: Thu, 1 Jan 1970 05:30:00 +0530");
+        assert_eq!(*out.data.add(out.size),0);
+        rustv_git_str_dispose(&mut out);
+    }
+}
+
+unsafe fn check_trailers() {
+    unsafe {
+        let mut parsed: TrailerArray=std::mem::zeroed();
+        let mut input=b"Subject\n\nTag: one\n continued\nTag \t:\ttwo\xff\n# note\n--- a\nTag: patch\n\0".to_vec();
+        assert_eq!(rustv_git_message_trailers(&mut parsed,input.as_ptr()),0);
+        input.fill(0);
+        assert_eq!(parsed.count,2);
+        let rows=std::slice::from_raw_parts(parsed.trailers,parsed.count);
+        for row in rows { assert_eq!(CStr::from_ptr(row.key).to_bytes(),b"Tag"); }
+        assert_eq!(CStr::from_ptr(rows[0].value).to_bytes(),b"one\n continued");
+        assert_eq!(CStr::from_ptr(rows[1].value).to_bytes(),b"two\xff");
+        rustv_git_message_trailer_array_free(&mut parsed);
+        assert_eq!(rustv_git_message_trailers(&mut parsed,b"Title: only\n\0".as_ptr()),0);
+        assert_eq!(parsed.count,0);
+        assert!(!parsed.block.is_null());
+        rustv_git_message_trailer_array_free(&mut parsed);
+    }
+}
+
+unsafe fn check_strings() {
+    unsafe {
+        let mut out: StringBuf=std::mem::zeroed();
+        let mut other: StringBuf=std::mem::zeroed();
+        let bytes=|s: &StringBuf| {
+            assert!(s.capacity>s.size);
+            assert_eq!(*s.data.add(s.size),0);
+            std::slice::from_raw_parts(s.data,s.size)
+        };
+        assert_eq!(rustv_git_str_init(&mut out,0),0);
+        assert_eq!(rustv_git_str_init(&mut other,0),0);
+        assert_eq!(rustv_git_str_set(&mut out,b"a".as_ptr(),usize::MAX),-1);
+        assert_eq!(out.size,0);
+        assert_eq!(rustv_git_str_join3(&mut out,b'/' as c_char,b"a\0".as_ptr(),b"b\0".as_ptr(),b"c\0".as_ptr()),0);
+        assert_eq!(bytes(&out),b"a/b/c");
+        rustv_git_str_shorten(&mut out,2);
+        assert_eq!(bytes(&out),b"a/b");
+        rustv_git_str_shorten(&mut out,8);
+        assert_eq!(rustv_git_str_encode_hexstr(&mut out,b"\x1d\xff".as_ptr(),2),0);
+        assert_eq!(bytes(&out),b"1dff");
+        rustv_git_str_shorten(&mut out,4);
+        assert_eq!(rustv_git_str_decode_percent(&mut out,b"a%FFb".as_ptr(),5),0);
+        assert_eq!(bytes(&out),b"a\xffb");
+        assert_eq!(rustv_git_str_sets(&mut out,b"root\0".as_ptr()),0);
+        assert_eq!(rustv_git_str_join_n(&mut out,b'/' as c_char,3,b"//src\0".as_ptr(),
+                                       out.data.add(1),b"/paths\0".as_ptr()),0);
+        assert_eq!(bytes(&out),b"root/src/oot/paths");
+        assert_eq!(rustv_git_str_printf(&mut out,b"-%060u\0".as_ptr(),47u32),0);
+        assert_eq!(bytes(&out),format!("root/src/oot/paths-{:060}",47).as_bytes());
+        let path=b"!\0\n\xff\"\\tail";
+        assert_eq!(rustv_git_str_sets(&mut out,std::ptr::null()),0);
+        assert_eq!(rustv_git_str_put(&mut out,path.as_ptr(),path.len()),0);
+        assert_eq!(rustv_git_str_quote(&mut out),0);
+        assert_eq!(bytes(&out),b"\"!\\000\\n\\377\\\"\\\\tail\"");
+        assert_eq!(rustv_git_str_unquote(&mut out),0);
+        assert_eq!(bytes(&out),path);
+        let raw: list<u8>=(0..=255).collect();
+        assert_eq!(rustv_git_str_splice(&mut out,1,2,raw.as_ptr(),raw.len()),0);
+        assert_eq!(bytes(&out),[&path[..1],&raw[..],&path[3..]].concat());
+        assert_eq!(rustv_git_str_encode_base85(&mut other,out.data,out.size),0);
+        let size=out.size;
+        assert_eq!(rustv_git_str_decode_base85(&mut out,other.data,other.size,size),0);
+        assert_eq!(bytes(&out)[..size],bytes(&out)[size..]);
+        assert_eq!(rustv_git_str_decode_base85(&mut out,b"~~~~~".as_ptr(),5,4),-1);
+        assert_eq!(out.size,2*size);
+        assert_eq!(rustv_git_str_decode_base64(&mut out,b"YQ==".as_ptr(),4),0);
+        assert_eq!(&bytes(&out)[2*size..],b"a\0\0");
+        rustv_git_str_dispose(&mut out);
+        rustv_git_str_dispose(&mut other);
+    }
+}
+
+unsafe fn check_buffers() {
+    unsafe {
+        let mut out: StringBuf=std::mem::zeroed();
+        let mut temp: StringBuf=std::mem::zeroed();
+        assert_eq!(rustv_git_buf_set(&mut out,b"x\0y".as_ptr(),3),0);
+        assert_eq!(rustv_git_buf_contains_nul(&out),1);
+        assert_eq!(rustv_git_buf_is_binary(&out),1);
+        let original=out.data;
+        assert_eq!(rustv_git_buf_tostr(&mut temp,&mut out),0);
+        assert_eq!(out.capacity,0);
+        assert_eq!((temp.data,temp.size,*temp.data),(original,0,0));
+        assert_eq!(rustv_git_buf_set(&mut temp,b"letters".as_ptr(),7),0);
+        assert_eq!(rustv_git_buf_fromstr(&mut out,&mut temp),0);
+        assert_eq!(rustv_git_buf_is_binary(&out),0);
+        assert_eq!(rustv_git_buf_set(&mut out,out.data.add(2),5),0);
+        assert_eq!(std::slice::from_raw_parts(out.data,6),b"tters\0");
+        rustv_git_buf_dispose(&mut out);
+        rustv_git_buf_dispose(&mut temp);
+        let mut items=[b"abc\0".as_ptr().cast_mut().cast(),null_mut(),b"file\0".as_ptr().cast_mut().cast()];
+        let input=StringArray { values: items.as_mut_ptr(),count:3 };
+        let mut copy: StringArray=std::mem::zeroed();
+        assert_eq!(rustv_git_strarray_copy(&mut copy,&input),0);
+        assert_eq!(copy.count,2);
+        assert_ne!(*copy.values,items[0]);
+        assert!(rustv_git_strlist_contains_key(copy.values,copy.count,b"file=1\0".as_ptr(),61));
+        let mut more=null_mut();
+        assert_eq!(rustv_git_strlist_copy_with_null(&mut more,copy.values,copy.count),0);
+        rustv_git_strarray_dispose(&mut copy);
+        assert_eq!((copy.values,copy.count),(null_mut(),0));
+        assert!((*more.add(2)).is_null());
+        assert_eq!(CStr::from_ptr(*more.add(1)).to_bytes(),b"file");
+        rustv_git_strlist_free_with_null(more);
+    }
+}
+
+unsafe fn check_objects() {
+    unsafe {
+        let tree=b"4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+        let empty=b"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+        let mut id=[0xff;20];
+        assert_eq!(rustv_git_oid_fromstrn(&mut id,tree.as_ptr(),3),0);
+        assert_eq!(&id[..3],&[0x4b,0x80,0]);
+        assert_eq!(rustv_git_oid_ncmp(&id,&rustv_git_oid__empty_tree_sha1,3),0);
+        assert_eq!(rustv_git_oid_ncmp(&id,&rustv_git_oid__empty_tree_sha1,4),1);
+        let mut out=[0xff;44];
+        assert_eq!(rustv_git_oid_nfmt(out.as_mut_ptr(),43,&rustv_git_oid__empty_tree_sha1),0);
+        assert_eq!(&out[..40],tree);
+        assert_eq!(&out[40..],&[0,0,0,255]);
+        assert_eq!(rustv_git_oid_pathfmt(out.as_mut_ptr(),&rustv_git_oid__empty_blob_sha1),0);
+        assert_eq!(&out[..3],b"e6/");
+        assert_eq!(&out[3..41],&empty[2..]);
+        let local=rustv_git_oid_tostr_s(&rustv_git_oid__empty_tree_sha1);
+        std::thread::spawn(move || {
+            let ptr=rustv_git_oid_tostr_s(&rustv_git_oid__empty_blob_sha1);
+            assert_eq!(CStr::from_ptr(ptr).to_bytes(),empty);
+        }).join().unwrap();
+        assert_eq!(CStr::from_ptr(local).to_bytes(),tree);
+        let set=rustv_git_oid_shorten_new(4);
+        assert!(!set.is_null());
+        let mut key=*tree;
+        assert_eq!(rustv_git_oid_shorten_add(set,key.as_ptr()),4);
+        key[38]=b'f';
+        assert_eq!(rustv_git_oid_shorten_add(set,key.as_ptr()),39);
+        assert_eq!(rustv_git_oid_shorten_add(set,tree.as_ptr()),41);
+        rustv_git_oid_shorten_free(set);
+        let mut array: ObjectStorage=std::mem::zeroed();
+        for first in 0..25 {
+            id[0]=first;
+            assert_eq!(rustv_git_oidarray__add(&mut array,&id),0);
+            assert_eq!(rustv_git_oidarray__add(&mut array,&id),0);
+        }
+        assert_eq!(array.count,25);
+        assert!(rustv_git_oidarray__remove(&mut array,&id));
+        assert!(!rustv_git_oidarray__remove(&mut array,&id));
+        let mut list: ObjectList=std::mem::zeroed();
+        rustv_git_oidarray__from_array(&mut list,&array);
+        rustv_git_oidarray__reverse(&mut list);
+        assert_eq!(list.count,24);
+        assert_eq!((*list.ids)[0],23);
+        rustv_git_oidarray_dispose(&mut list);
+    }
+}
+
+unsafe fn check_lines() {
+    unsafe {
+        let input=b"From \t0x1F\r\n0123456789abcdef0123456789ABCDEF01234567\0\n9223372036854775808";
+        let mut c: Cursor=std::mem::zeroed();
+        assert_eq!(rustv_git_parse_ctx_init(&mut c,input.as_ptr(),input.len()),0);
+        assert_eq!((c.line_len,c.number),(12,1));
+        assert_eq!(rustv_git_parse_advance_expected(&mut c,b"Fromx".as_ptr(),5),-1);
+        assert_eq!(rustv_git_parse_advance_expected(&mut c,b"From".as_ptr(),4),0);
+        let mut ch=0;
+        assert_eq!(rustv_git_parse_peek(&mut ch,&c,1),0);
+        assert_eq!((ch,c.line_len),(b'0',8));
+        assert_eq!(rustv_git_parse_advance_ws(&mut c),0);
+        let mut number=-1;
+        assert_eq!(rustv_git_parse_advance_digit(&mut number,&mut c,0),0);
+        assert_eq!(number,31);
+        assert_eq!(rustv_git_parse_advance_nl(&mut c),-1);
+        assert_eq!(rustv_git_parse_advance_ws(&mut c),0);
+        assert_eq!(rustv_git_parse_advance_nl(&mut c),0);
+        assert_eq!((c.remain,c.remain_len,c.line_len,c.number),(input.as_ptr(),input.len()-12,42,2));
+        let mut oid=[0u8;20];
+        assert_eq!(rustv_git_parse_advance_oid(oid.as_mut_ptr(),&mut c,1),0);
+        assert_eq!(&oid[..8],&[1,35,69,103,137,171,205,239]);
+        assert_eq!(rustv_git_parse_peek(&mut ch,&c,0),0);
+        assert_eq!(ch,0);
+        rustv_git_parse_advance_chars(&mut c,1);
+        assert_eq!(rustv_git_parse_advance_nl(&mut c),0);
+        assert_eq!(rustv_git_parse_advance_digit(&mut number,&mut c,10),-1);
+        assert_eq!((number,c.line_len,c.number),(31,19,3));
+        rustv_git_parse_advance_line(&mut c);
+        assert_eq!((c.remain_len,c.line_len,c.number),(0,0,4));
+        rustv_git_parse_ctx_clear(&mut c);
+        assert!(c.line.is_null() && c.number==0);
+        let mut out: StringBuf=std::mem::zeroed();
+        let message=b"\n# x\none \t\n \r\n#m\n\n #two\xff\r\n\t\n\0ignored";
+        for strip in [1,0,1] {
+            assert_eq!(rustv_git_message_prettify(&mut out,message.as_ptr().cast(),strip,35),0);
+            let expected: &[u8]=if strip==1 { b"one\n\n #two\xff\n" } else { b"# x\none\n\n#m\n\n #two\xff\n" };
+            assert_eq!(std::slice::from_raw_parts(out.data,out.size),expected);
+            assert_eq!(*out.data.add(out.size),0);
+        }
+        rustv_git_buf_dispose(&mut out);
+    }
+}
+
+unsafe fn check_vectors() {
+    unsafe {
+        unsafe extern "C" fn reject(*mut *mut c_void _,*mut c_void _) -> c_int { -12 }
+        let mut v: Queue = std::mem::zeroed();
+        assert_eq!(rustv_git_vector_init(&mut v,0,Some(compare_key)),0);
+        let mut rows: list<_> = (0..301).rev().map(|i: usize| (((i*59)%101) as u32,i)).collect();
+        for x in &mut rows {
+            assert_eq!(rustv_git_vector_insert(&mut v,(x as *mut (u32,usize)).cast()),0);
+        }
+        let mut clone: Queue=std::mem::zeroed();
+        assert_eq!(rustv_git_vector_dup(&mut clone,&v,None),0);
+        assert_ne!(v.slots,clone.slots);
+        let mut old=null_mut();
+        assert_eq!(rustv_git_vector_set(&mut old,&mut clone,0,*v.slots.add(1)),0);
+        assert_eq!(old,*v.slots);
+        assert_eq!(*clone.slots,*v.slots.add(1));
+        rustv_git_vector_dispose(&mut clone);
+        assert_eq!(rustv_git_vector_verify_sorted(&v),-1);
+        let mut at = 0;
+        let key = rows.as_mut_ptr().cast();
+        assert_eq!(rustv_git_vector_bsearch2(&mut at,&mut v,Some(compare_key),key),0);
+        assert_eq!(compare_key(*v.slots.add(at),key),0);
+        assert_eq!(rustv_git_vector_insert_sorted(&mut v,key,Some(reject)),-12);
+        assert_eq!(v.size,301);
+        rustv_git_vector_uniq(&mut v,none());
+        assert_eq!(v.size,101);
+        assert_eq!(rustv_git_vector_insert_null(&mut v,3,300),0);
+        assert!((3..303).all(|i| (*v.slots.add(i)).is_null()));
+        assert_eq!(rustv_git_vector_remove_range(&mut v,3,300),0);
+        assert_eq!(rustv_git_vector_verify_sorted(&v),0);
+        for i in 0..101 { assert_eq!((*(*v.slots.add(i)).cast::<(u32,usize)>()).0,i as u32); }
+        rustv_git_vector_dispose(&mut v);
+        assert!(v.slots.is_null());
+    }
+}
+
+unsafe fn check_queues() {
+    unsafe {
+        for fixed in [false,true] {
+            for ranked in [false,true] {
+                let mut q: Queue = std::mem::zeroed();
+                let cmp = if ranked { some(compare_key as unsafe extern "C" fn(_,_) -> _) } else { none() };
+                assert_eq!(rustv_git_pqueue_init(&mut q, if fixed {4} else {0}, 13, cmp),0);
+                let mut rows: list<_> = (0..521).map(|i: usize| (((i*59)%521) as u32,i)).collect();
+                for x in &mut rows {
+                    assert_eq!(rustv_git_pqueue_insert(&mut q,(x as *mut (u32,usize)).cast()),0);
+                }
+                let want = if fixed {13} else {len(rows)};
+                assert_eq!(q.size,want);
+                for i in 0..want {
+                    let p = rustv_git_pqueue_pop(&mut q).cast::<(u32,usize)>();
+                    assert!(!p.is_null());
+                    if ranked {assert_eq!((*p).0 as usize,rows.len()-want+i);}
+                    else {assert_eq!((*p).1,want-1-i);}
+                }
+                assert!(rustv_git_pqueue_pop(&mut q).is_null());
+                rustv_git_vector_dispose(&mut q);
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn compare_key(*const c_void a, *const c_void b) -> c_int {
+    unsafe {
+        let x = &*a.cast::<(u32,usize)>();
+        let y = &*b.cast::<(u32,usize)>();
+        if x.0 < y.0 { -7 } else if x.0 > y.0 { 19 } else { 0 }
+    }
+}
+
+unsafe fn check_sort() {
+    unsafe {
+        rustv_git_tsort(null_mut(), 0, compare_key);
+        for count in [1,2,15,16,17,31,32,33,63,64,65,1025,16385] {
+            let mut rows: list<_> = (0..count).map(|i: usize| (((i*17) ^ (i/7)) as u32 % 13,i)).collect();
+            let mut refs: list<_> = rows.iter_mut().map(|x| (x as *mut (u32,usize)).cast::<c_void>()).collect();
+            rustv_git_tsort(refs.as_mut_ptr(), len(refs), compare_key);
+            let actual: list<_> = refs.iter().map(|p| *p.cast::<(u32,usize)>()).collect();
+            rows.sort();
+            assert_eq!(rows,actual);
+        }
+    }
+}
+
+unsafe fn check_index_fields() {
+    unsafe {
+        for value in [0, 127, 128, 4095, 16511, 16512, u64::MAX] {
+            let width = rustv_git_encode_varint(null_mut(), 0, value);
+            assert!((1..=10).contains(&width));
+            let n = width as usize;
+            let mut data = [0x55u8; 16];
+            assert_eq!(rustv_git_encode_varint(data.as_mut_ptr(), n-1, value), -1);
+            assert_eq!(data, [0x55; 16]);
+            assert_eq!(rustv_git_encode_varint(data.as_mut_ptr(), n, value), width);
+            assert_eq!(data[n], 0x55);
+            data[n+1] = 0;
+            let (mut used, mut tail) = (42,42);
+            for size in 0..n+2 {
+                assert_eq!(rustv_git_index_field(data.as_ptr(), size, &mut used, &mut tail), 0);
+                assert_eq!((used,tail), (0,0));
+            }
+            assert_eq!(rustv_git_index_field(data.as_ptr(), data.len(), &mut used, &mut tail), value);
+            assert_eq!((used,tail), (n,1));
+        }
+    }
+}
+
+unsafe fn check_text() {
+    unsafe {
+        for (buffer, scalar, width, chars, prefix) in [
+            (b"".as_slice(), 0, -1, 0, 0),
+            (b"\0abc", 0, 1, 4, 4),
+            (b"\xf0\x9f\x8c\xb1!", 0x1f331, 4, 2, 5),
+            (b"\xff\xc2\xa2", 0, -1, 2, 0),
+            (b"\xc2\xa2\xe2\x82", 0xa2, 2, 3, 2),
+            (b"\xef\xbf\xbe", 0, -1, 1, 3),
+            (b"\xed\xa0\x80", 0, -1, 1, 3),
+            (b"\xf4\x90\x80\x80", 0, -1, 1, 4),
+        ] {
+            let data = buffer.as_ptr().cast();
+            let mut decoded = u32::MAX;
+            assert_eq!(rustv_git_utf8_iterate(&mut decoded, data, buffer.len()), width);
+            assert_eq!(decoded, scalar);
+            assert_eq!(rustv_git_utf8_char_length(data, buffer.len()), chars);
+            assert_eq!(rustv_git_utf8_valid_buf_length(data, buffer.len()), prefix);
+        }
+    }
+}
+
+unsafe fn check_wildcards() {
+    unsafe {
+        // The pathspec interface passes case folding only. Attributes also
+        // request component-aware matching. Exercise all four combinations.
+        let run = |mask: &[u8], name: &[u8], flags| {
+            let p = CString::new(mask).unwrap();
+            let n = CString::new(name).unwrap();
+            rustv_git_wildmatch(p.as_ptr(), n.as_ptr(), flags)
+        };
+        for flags in 0..4 {
+            let fold = flags & 1 != 0;
+            let path = flags & 2 != 0;
+            assert_eq!(run(b"src/*.rv", b"src/a/b.rv", flags), path as i32);
+            assert_eq!(run(b"src/**/x", b"src/a/b/x", flags), 0);
+            assert_eq!(run(b"src/**/x", b"src/x", flags), (!path) as i32);
+            assert_eq!(run(b"**/SRC/[A-Z]\xff", b"dir/src/B\xff", flags), (!fold) as i32);
+            assert_eq!(run(b"[![:digit:]]", b"/", flags), path as i32);
+            assert_eq!(run(b"*.rv", b"note.rv.md", flags), 1);
+            assert_eq!(run(b"[[:invalid:]]", b"a", flags), 1);
+            assert_eq!(run(b"a\\*\\?", b"a*?", flags), 0);
+            assert_eq!(run(b"", b"", flags), 0);
+        }
+        let mut mask = b"src/*.[ch]\0".as_ptr() as *mut c_char;
+        let input = git_strarray { strings: &mut mask, count: 1 };
+        let mut spec = null_mut();
+        assert_eq!(git_pathspec_new(&mut spec, &input), 0);
+        for (name, flags, hit) in [
+            ("src/lib/name.c", 0, 1), ("SRC/Main.H", 1, 1),
+            ("SRC/Main.H", 2, 0), ("src/readme.md", 0, 0),
+        ] {
+            let path = CString::new(name).unwrap();
+            assert_eq!(git_pathspec_matches_path(spec, flags, path.as_ptr()), hit);
+        }
+        git_pathspec_free(spec);
+    }
+}
+
+// Invoke the actual libgit2 interface to check its return codes, ownership
+// and output lengths. Exercise an invalid UTF-8 byte in both arguments.
+unsafe fn check_patterns() {
+    unsafe {
+        let mut pattern = null_mut();
+        let text = b"abc\xff\n\0".as_ptr().cast();
+        assert_eq!(git_regexp_compile(&mut pattern, b"^([A-Z]+)(z)?([\x80-\xff])$\0".as_ptr().cast(), 1), 0);
+        assert_eq!(git_regexp_match(&pattern, text), 0);
+        for n in 0..=5 {
+            let mut out = [Span {start: 7, end: 8}; 6];
+            assert_eq!(git_regexp_search(&pattern, text, n, out.as_mut_ptr()), 0);
+            for (i, span) in out.iter().enumerate() {
+                let expected = if i >= n { (7,8) } else {
+                    [(0,4),(0,3),(-1,-1),(3,4),(-1,-1)][i]
+                };
+                assert_eq!((span.start,span.end),expected);
+            }
+            assert_eq!(git_regexp_search(&pattern, b"abc\0".as_ptr().cast(), n, out.as_mut_ptr()),
+                       GIT_ENOTFOUND as c_int);
+        }
+        git_regexp_dispose(&mut pattern);
+        assert!(pattern.is_null());
+        git_regexp_dispose(&mut pattern);
+        let expr = b"(?<=:)(?=([A-Z]++))\\1-(?i:\\1)(?!\\w)\0";
+        assert_eq!(git_regexp_compile(&mut pattern, expr.as_ptr().cast(), 0), 0);
+        let mut out = [Span {start: 7, end: 8}; 3];
+        let input = b":ABC-abc!\0".as_ptr().cast();
+        assert_eq!(git_regexp_match(&pattern, input), 0);
+        assert_eq!(git_regexp_search(&pattern, input, 3, out.as_mut_ptr()), 0);
+        assert_eq!(out.map(|s| (s.start,s.end)), [(1,8),(1,4),(-1,-1)]);
+        assert_eq!(git_regexp_match(&pattern, b":ABC-abc1\0".as_ptr().cast()), GIT_ENOTFOUND as c_int);
+        git_regexp_dispose(&mut pattern);
+        assert_eq!(git_regexp_compile(&mut pattern, b"([a-z]\0".as_ptr().cast(), 0), GIT_EINVALIDSPEC as c_int);
+        assert!(pattern.is_null());
+        assert!(!git_error_last().is_null());
+        git_regexp_dispose(&mut pattern);
+    }
+}
+
+// A second owner observes the existing runtime and leaves it initialized.
+unsafe fn check_lifetime() {
+    extern "C" {
+        fn rustv_git_runtime_init_count() -> c_int;
+        fn rustv_git_runtime_init(*const c_void table, usize count) -> c_int;
+        fn rustv_git_runtime_shutdown() -> c_int;
+    }
+    unsafe {
+        let before=rustv_git_runtime_init_count();
+        assert!(before>0);
+        assert_eq!(rustv_git_runtime_init(std::ptr::null(),0),before+1);
+        assert_eq!(rustv_git_runtime_init_count(),before+1);
+        assert_eq!(rustv_git_runtime_shutdown(),before);
+        assert_eq!(rustv_git_runtime_init_count(),before);
+    }
+}
+
+// Keep a conflicting stage separate and verify borrowed addresses across
+// deletion, a case-insensitive replacement, resizing and a swap.
+unsafe fn check_index_map() {
+    #[repr(C)]
+    struct IndexKey { [u32;10] stat, [u8;20] id, u16 flags, u16 extended, *const u8 path }
+    #[repr(C)]
+    struct IndexMap { u32 folded, u32 count, u32 size, u32 occupied, u32 limit,
+                      *mut u32 states, *mut *mut IndexKey keys, *mut *mut IndexKey values }
+    extern "C" {
+        fn rustv_git_index_entrymap_resize(*mut IndexMap table, usize count) -> c_int;
+        fn rustv_git_index_entrymap_get(*mut *mut IndexKey out, *mut IndexMap table, *mut IndexKey key) -> c_int;
+        fn rustv_git_index_entrymap_put(*mut IndexMap table, *mut IndexKey key) -> c_int;
+        fn rustv_git_index_entrymap_remove(*mut IndexMap table, *mut IndexKey key) -> c_int;
+        fn rustv_git_index_entrymap_clear(*mut IndexMap table);
+        fn rustv_git_index_entrymap_swap(*mut IndexMap a, *mut IndexMap b);
+        fn rustv_git_index_entrymap_dispose(*mut IndexMap table);
+    }
+    unsafe {
+        let mut a: IndexMap=std::mem::zeroed();
+        let mut b: IndexMap=std::mem::zeroed();
+        a.folded=1;
+        let key=|path: *const u8,flags: u16| IndexKey { stat: [0;10], id: [0;20], flags, extended: 0, path };
+        let mut one=key(b"Folder/\xff\0".as_ptr(),0);
+        let mut two=key(b"folder/\xff\0".as_ptr(),0);
+        let mut other=key(two.path,4096);
+        let mut out=null_mut();
+        assert_eq!(rustv_git_index_entrymap_get(&mut out,&mut a,&mut one),-3);
+        assert_eq!(rustv_git_index_entrymap_put(&mut a,&mut one),0);
+        assert_eq!(rustv_git_index_entrymap_put(&mut a,&mut other),0);
+        assert_eq!(rustv_git_index_entrymap_put(&mut a,&mut two),0);
+        assert_eq!(a.size,2);
+        assert_eq!(rustv_git_index_entrymap_resize(&mut a,53),0);
+        assert_eq!(rustv_git_index_entrymap_remove(&mut a,&mut other),0);
+        assert_eq!(rustv_git_index_entrymap_remove(&mut a,&mut other),-3);
+        rustv_git_index_entrymap_swap(&mut a,&mut b);
+        assert_eq!(rustv_git_index_entrymap_get(&mut out,&mut b,&mut one),0);
+        assert!(std::ptr::eq(out,&two));
+        assert_eq!(rustv_git_index_entrymap_resize(&mut b,4),0);
+        rustv_git_index_entrymap_clear(&mut b);
+        assert_eq!(b.size,0);
+        rustv_git_index_entrymap_dispose(&mut a);
+        rustv_git_index_entrymap_dispose(&mut b);
+    }
+}
+
+unsafe fn check_values(&CStr dest) {
+    unsafe {
+        check_index_map();
+        check_lifetime();
+        check_patterns();
+        check_buffer_storage();
+        check_raw_names(b"sample");
+        check_vector_storage(11);
+        check_wildcards();
+        check_text();
+        check_index_fields();
+        check_sort();
+        check_queues();
+        check_vectors();
+        check_lines();
+        check_objects();
+        check_buffers();
+        check_strings();
+        check_trailers();
+        check_dates();
+        check_allocations(false);
+        check_pools();
+        check_signatures();
+        check_config_parser();
+        check_refspecs();
+        check_zstream();
+        check_delta();
+        check_similarity(dest);
+    }
+}
+
+unsafe fn check_worktree(*mut git_repository repo, &CStr dest) {
+    unsafe {
+        check_mailmap(repo,dest);
+        check_ident(repo);
+        check_newlines(repo);
+    }
+}
+
+type Oid = [u8;20];
+type Remove = unsafe extern "C" fn(*const Queue,usize,*mut c_void) -> c_int;
+type Segment = unsafe extern "C" fn(*mut c_void) -> *const u8;
+#[repr(C)]
+struct TextStats {
+    c_int marker, u32 nul, u32 cr, u32 lf, u32 pairs, u32 printable, u32 controls,
+}
+
+extern "C" {
+    fn rustv_git_buf_free(*mut StringBuf ptr);
+    fn rustv_git_buf_grow(*mut StringBuf ptr, usize size) -> c_int;
+    fn rustv_git_buf_sanitize(*mut StringBuf ptr) -> c_int;
+    fn rustv_git_strarray_free(*mut StringArray raw);
+    fn rustv_git_strlist_contains_prefix(*const *const u8 input, usize count,
+                                                         *const u8 key, usize n) -> bool;
+    fn rustv_git_strlist_copy(*mut *mut *mut c_char out, *const *const c_char input, usize count) -> c_int;
+    fn rustv_git_oid__fromstrp(*mut Oid out, *const u8 src, c_int kind) -> c_int;
+    fn rustv_git_oid_allocfmt(*const Oid oid) -> *mut u8;
+    fn rustv_git_oid_fmt(*mut u8 out, *const Oid oid) -> c_int;
+    fn rustv_git_oid_fromraw(*mut Oid out, *const u8 src) -> c_int;
+    fn rustv_git_oid_fromstr(*mut Oid out, *const u8 src) -> c_int;
+    fn rustv_git_oid_fromstrp(*mut Oid out, *const u8 src) -> c_int;
+    fn rustv_git_oid_iszero(*const Oid oid) -> c_int;
+    fn rustv_git_oid_strcmp(*const Oid oid, *const u8 value) -> c_int;
+    fn rustv_git_oid_streq(*const Oid oid, *const u8 value) -> c_int;
+    fn rustv_git_oidarray__to_array(*mut ObjectStorage out, *const ObjectList raw);
+    fn rustv_git_oidarray_free(*mut ObjectList raw);
+    #[cfg(rustv_contract)]
+    fn rustv_git_signature_default(*mut *mut Signature out, *mut c_void repo) -> c_int;
+    #[cfg(rustv_contract)]
+    fn rustv_git_signature_default_from_env(*mut *mut Signature author,
+    *mut *mut Signature committer, *mut c_void repo) -> c_int;
+    fn rustv_git_str_cmp(*const StringBuf left, *const StringBuf right) -> c_int;
+    fn rustv_git_str_common_prefix(*mut StringBuf ptr, *const *const u8 names, usize n) -> c_int;
+    fn rustv_git_str_concat(*mut StringBuf ptr, c_char sep, c_int count,
+                                            *mut c_void args, Segment next) -> c_int;
+    fn rustv_git_str_consume(*mut StringBuf ptr, *const u8 end);
+    fn rustv_git_str_contains_nul(*const StringBuf ptr) -> c_int;
+    fn rustv_git_str_crlf_to_lf(*mut StringBuf ptr, *const StringBuf src) -> c_int;
+    #[cfg(rustv_contract)]
+    fn rustv_git_str_encode_base64(*mut StringBuf out, *const u8 data, usize n) -> c_int;
+    fn rustv_git_str_gather_text_stats(*mut TextStats target, *const StringBuf ptr,
+                                                       bool skip) -> bool;
+    fn rustv_git_str_is_binary(*const StringBuf ptr) -> c_int;
+    fn rustv_git_str_lf_to_crlf(*mut StringBuf ptr, *const StringBuf src) -> c_int;
+    fn rustv_git_str_puts_escaped(*mut StringBuf ptr, *const u8 input, *const u8 chars,
+                                                  *const u8 prefix, *const u8 suffix) -> c_int;
+    fn rustv_git_str_rtruncate_at_char(*mut StringBuf out, c_char separator);
+    fn rustv_git_str_truncate_at_char(*mut StringBuf out, c_char separator);
+    fn rustv_git_str_unescape(*mut StringBuf ptr);
+    fn rustv_git_vector_pop(*mut Queue raw);
+    fn rustv_git_vector_remove_matching(*mut Queue raw, Remove predicate, *mut c_void payload);
+    fn rustv_git_vector_resize_to(*mut Queue raw, usize size) -> c_int;
+    fn rustv_git_vector_reverse(*mut Queue raw);
+    fn rustv_git_vector_search(*mut usize pos, *const Queue raw, *const c_void key) -> c_int;
+    fn rustv_git_vector_size_hint(*mut Queue raw, usize size) -> c_int;
+    fn rustv_git_vector_swap(*mut Queue a, *mut Queue b);
+}
+// A fixed width object name uses all forty digits, including leading zeros.
+unsafe fn check_raw_names(&[u8] input) {
+    unsafe {
+        let mut raw=[0u8;20];
+        let length=len(raw).min(len(input));
+        raw[..length].copy_from_slice(&input[..length]);
+        let mut id=[1u8;20];
+        assert_eq!(rustv_git_oid_fromraw(&mut id,raw.as_ptr()),0);
+        assert_eq!(id,raw);
+        assert_eq!(rustv_git_oid_iszero(&id),i32::from(raw.iter().all(|&b|b==0)));
+        let text=raw.iter().map(|b|format!("{b:02x}")).collect::<text>();
+        let mut encoded=[0u8;41];
+        assert_eq!(rustv_git_oid_fmt(encoded.as_mut_ptr(),&id),0);
+        assert_eq!(&encoded[..40],text.as_bytes());
+        let owned=rustv_git_oid_allocfmt(&id);
+        assert!(!owned.is_null());
+        assert_eq!(std::slice::from_raw_parts(owned,41),encoded);
+        rustv_git_buf_free(&mut StringBuf{data: owned,capacity: 41,size: 40});
+        for parse in [rustv_git_oid_fromstr,rustv_git_oid_fromstrp] {
+            let mut decoded=[0u8;20];
+            assert_eq!(parse(&mut decoded,encoded.as_ptr()),0);
+            assert_eq!(decoded,id);
+        }
+        assert_eq!(rustv_git_oid_strcmp(&id,encoded.as_ptr()),0);
+        encoded[1]=if encoded[1]==b'a' {b'b'} else {b'a'};
+        assert_eq!(rustv_git_oid_streq(&id,encoded.as_ptr()),-1);
+        assert!(rustv_git_oid__fromstrp(&mut id,b"gg\0".as_ptr(),1)<0);
+        let mut storage: ObjectStorage=std::mem::zeroed();
+        assert_eq!(rustv_git_oidarray__add(&mut storage,&raw),0);
+        let mut list: ObjectList=std::mem::zeroed();
+        rustv_git_oidarray__from_array(&mut list,&storage);
+        let mut view: ObjectStorage=std::mem::zeroed();
+        rustv_git_oidarray__to_array(&mut view,&list);
+        assert_eq!((view.ids,view.count,view.capacity),(list.ids,1,1));
+        rustv_git_oidarray_free(&mut list);
+    }
+}
+
+unsafe extern "C" fn drop_null(*const Queue q,usize at,*mut c_void _payload)->c_int {
+    unsafe {
+        i32::from((*(*q).slots.add(at)).is_null())
+    }
+}
+
+// Extra slots are initialized and ownership follows the swapped header.
+unsafe fn check_vector_storage(usize count) {
+    unsafe {
+        let mut left: Queue=std::mem::zeroed();
+        let mut right: Queue=std::mem::zeroed();
+        assert_eq!(rustv_git_vector_init(&mut left,0,Some(compare_key)),0);
+        assert_eq!(rustv_git_vector_init(&mut right,0,None),0);
+        assert_eq!(rustv_git_vector_size_hint(&mut left,count+2),0);
+        let mut rows=[(11u32,0usize),(17,1)];
+        let a=rows.as_mut_ptr().cast::<c_void>();
+        let b=rows.as_mut_ptr().add(1).cast::<c_void>();
+        assert_eq!(rustv_git_vector_insert(&mut left,a),0);
+        assert_eq!(rustv_git_vector_insert(&mut left,b),0);
+        rustv_git_vector_reverse(&mut left);
+        let mut at=99;
+        assert_eq!(rustv_git_vector_search(&mut at,&left,a),0);
+        assert_eq!(at,1);
+        assert_eq!(rustv_git_vector_resize_to(&mut left,count+2),0);
+        assert_eq!(left.size,count+2);
+        rustv_git_vector_remove_matching(&mut left,drop_null,null_mut());
+        assert_eq!(left.size,2);
+        rustv_git_vector_swap(&mut left,&mut right);
+        assert_eq!((left.size,right.size),(0,2));
+        rustv_git_vector_pop(&mut right);
+        assert_eq!((right.size,*right.slots),(1,b));
+        rustv_git_vector_dispose(&mut left);
+        rustv_git_vector_dispose(&mut right);
+    }
+}
+
+unsafe extern "C" fn segment_at(*mut c_void raw)->*const u8 {
+    unsafe {
+        let at=&mut *raw.cast::<usize>();
+        let value=[b"one\0".as_ptr(),b"two\0".as_ptr()][*at];
+        *at+=1;
+        value
+    }
+}
+
+unsafe fn check_buffer_storage() {
+    unsafe {
+        let mut buf: StringBuf=std::mem::zeroed();
+        assert_eq!(rustv_git_buf_grow(&mut buf,37),0);
+        assert!(buf.capacity>=37);
+        assert_eq!(rustv_git_buf_sanitize(&mut buf),0);
+        assert_eq!((buf.size,*buf.data),(0,0));
+        rustv_git_buf_free(&mut buf);
+        let names=[b"path/a\0".as_ptr(),b"path/b\0".as_ptr()];
+        let mut copy=StringArray {values: null_mut(),count: len(names)};
+        assert_eq!(rustv_git_strlist_copy(&mut copy.values,names.as_ptr().cast(),names.len()),0);
+        assert!(rustv_git_strlist_contains_prefix(names.as_ptr(),2,b"path\0".as_ptr(),4));
+        assert!(!rustv_git_strlist_contains_prefix(names.as_ptr(),2,b"pair\0".as_ptr(),4));
+        assert_eq!(CStr::from_ptr(*copy.values.add(1)).to_bytes(),b"path/b");
+        rustv_git_strarray_free(&mut copy);
+
+        let mut x: StringBuf=std::mem::zeroed();
+        let mut y: StringBuf=std::mem::zeroed();
+        assert_eq!(rustv_git_str_init(&mut x,0),0);
+        assert_eq!(rustv_git_str_init(&mut y,0),0);
+        let bytes=|s: &StringBuf|std::slice::from_raw_parts(s.data,s.size);
+        assert_eq!(rustv_git_str_common_prefix(&mut x,names.as_ptr(),2),0);
+        assert_eq!(bytes(&x),b"path/");
+        assert_eq!(rustv_git_str_sets(&mut x,b"a:b:c\0".as_ptr()),0);
+        assert_eq!(rustv_git_str_sets(&mut y,b"a:b:c\0".as_ptr()),0);
+        assert_eq!(rustv_git_str_cmp(&x,&y),0);
+        rustv_git_str_truncate_at_char(&mut x,b':' as c_char);
+        rustv_git_str_rtruncate_at_char(&mut y,b':' as c_char);
+        assert_eq!(bytes(&x),b"a");
+        assert_eq!(bytes(&y),b"a:b");
+        let pos=y.data.add(2);
+        rustv_git_str_consume(&mut y,pos);
+        assert_eq!(bytes(&y),b"b");
+        let mut at=0usize;
+        assert_eq!(rustv_git_str_concat(&mut x,b'/' as c_char,2,(&mut at as *mut usize).cast(),segment_at),0);
+        assert_eq!(bytes(&x),b"a/one/two");
+        assert_eq!(rustv_git_str_puts_escaped(&mut y,b"a.b\0".as_ptr(),b".\0".as_ptr(),b"\\\0".as_ptr(),b"\0".as_ptr()),0);
+        assert_eq!(bytes(&y),b"ba\\.b");
+        rustv_git_str_unescape(&mut y);
+        assert_eq!(bytes(&y),b"ba.b");
+        assert_eq!(rustv_git_str_sets(&mut x,b"abc\nxy\n\0".as_ptr()),0);
+        assert_eq!(rustv_git_str_lf_to_crlf(&mut y,&x),0);
+        assert_eq!(bytes(&y),b"abc\r\nxy\r\n");
+        assert_eq!(rustv_git_str_is_binary(&y),0);
+        assert_eq!(rustv_git_str_contains_nul(&y),0);
+        let mut stats: TextStats=std::mem::zeroed();
+        assert!(!rustv_git_str_gather_text_stats(&mut stats,&y,false));
+        assert_eq!((stats.nul,stats.cr,stats.lf,stats.pairs),(0,2,2,2));
+        assert_eq!(rustv_git_str_crlf_to_lf(&mut x,&y),0);
+        assert_eq!(bytes(&x),b"abc\nxy\n");
+        rustv_git_str_dispose(&mut x);
+        rustv_git_str_dispose(&mut y);
+    }
+}
+
+#[cfg(rustv_contract)]
+extern "C" {
+    fn git_repository_odb(*mut *mut c_void out,*mut git_repository repo) -> c_int;
+    fn git_odb_read_header(*mut usize size,*mut c_int kind,*mut c_void db,*const Oid id) -> c_int;
+    fn git_odb_free(*mut c_void db);
+    fn git_libgit2_shutdown() -> c_int;
+}
+
+// Copy generated bytes through the same allocation and buffer entry points
+// the client uses. Check the trailing NUL separately from embedded zeros.
+#[cfg(rustv_contract)]
+unsafe fn check_bytes(&[u8] data) {
+    unsafe {
+        check_raw_names(data);
+        check_vector_storage(len(data));
+        let mut buf: StringBuf = std::mem::zeroed();
+        assert_eq!(rustv_git_buf_set(&mut buf,data.as_ptr(),data.len()),0);
+        assert_eq!(buf.size,data.len());
+        if buf.size>0 {
+            assert_eq!(std::slice::from_raw_parts(buf.data,buf.size),data);
+            assert_eq!(*buf.data.add(buf.size),0);
+        }
+        rustv_git_buf_dispose(&mut buf);
+        let mut encoded: StringBuf=std::mem::zeroed();
+        assert_eq!(rustv_git_str_init(&mut encoded,0),0);
+        assert_eq!(rustv_git_str_encode_base64(&mut encoded,data.as_ptr(),data.len()),0);
+        assert_eq!(encoded.size,(data.len()+2)/3*4);
+        rustv_git_str_dispose(&mut encoded);
+    }
+}
+
+// Run the repository cases once per test process. Replays, including a
+// single generated input, always start with a new isolated work tree.
+#[cfg(rustv_contract)]
+pub fn check_case(&std::path::Path path, &[u8] data) {
+    static COLD: std::sync::Once = std::sync::Once::new();
+    COLD.call_once(|| unsafe { check_allocations(true); });
+    static READY: std::sync::Once = std::sync::Once::new();
+    unsafe {
+        assert!(git_libgit2_init()>0);
+        READY.call_once(|| {
+            let name = CString::new(path.to_str().unwrap()).unwrap();
+            check_values(&name);
+            let mut repo=null_mut();
+            assert_eq!(git_repository_open(&mut repo,name.as_ptr()),0);
+            // A packed delta has no direct blob length in the outer header.
+            let id: Oid=std::fs::read(path.join("delta.id")).unwrap().try_into().unwrap();
+            let (mut db,mut size,mut kind)=(null_mut(),0,0);
+            assert_eq!(git_repository_odb(&mut db,repo),0);
+            assert_eq!(git_odb_read_header(&mut size,&mut kind,db,&id),0);
+            assert_eq!((size,kind),(7,3));
+            git_odb_free(db);
+            check_worktree(repo,&name);
+            let (mut a,mut b)=(null_mut(),null_mut());
+            assert_eq!(rustv_git_signature_default(&mut a,repo.cast()),0);
+            assert_eq!(CStr::from_ptr((*a).name.cast()).to_bytes(),b"Local User");
+            assert_eq!(CStr::from_ptr((*a).email.cast()).to_bytes(),b"local@example.invalid");
+            rustv_git_signature_free(a);
+            a=null_mut();
+            assert_eq!(rustv_git_signature_default_from_env(&mut a,&mut b,repo.cast()),0);
+            assert_eq!(CStr::from_ptr((*a).name.cast()).to_bytes(),b"Fixture Author");
+            assert_eq!(CStr::from_ptr((*b).email.cast()).to_bytes(),b"committer@example.invalid");
+            rustv_git_signature_free(a);
+            rustv_git_signature_free(b);
+            git_repository_free(repo);
+        });
+        check_bytes(data);
+        assert!(git_libgit2_shutdown()>=0);
+    }
+}
+
+#[cfg(not(rustv_contract))]
+fn main() {
+    let args: list<_> = std::env::args().skip(1).map(|s| CString::new(s).unwrap()).collect();
+    let mut repo = null_mut();
+    unsafe {
+        check_allocations(true);
+        assert!(git_libgit2_init() > 0);
+        check_values(&args[1]);
+        let code = git_clone(&mut repo, args[0].as_ptr(), args[1].as_ptr(), std::ptr::null());
+        if code < 0 {
+            let error = git_error_last();
+            if !error.is_null() && !(*error).message.is_null() {
+                eprintln!("{}", CStr::from_ptr((*error).message).to_string_lossy());
+            }
+            std::process::exit(1);
+        }
+        check_worktree(repo,&args[1]);
+        git_repository_free(repo);
+    }
+}

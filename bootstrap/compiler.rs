@@ -132,6 +132,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("atlas", StandardLibrary::Modules),
     ("audio", StandardLibrary::Audio),
     ("autodiff", StandardLibrary::Modules),
+    ("avi", StandardLibrary::Modules),
     ("bigdecimal", StandardLibrary::Modules),
     ("binary", StandardLibrary::Modules),
     ("buffer", StandardLibrary::Modules),

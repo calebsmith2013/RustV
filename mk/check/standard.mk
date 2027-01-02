@@ -167,6 +167,7 @@ check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 check-render-
 	python3 tests/stages/validation.py
 	python3 tests/stages/matrix.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv tests/contracts/stdlib/tensor_quantized.rv tests/contracts/stdlib/spatial.rv tests/contracts/stdlib/neural.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/avi.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/autodiff.rv tests/contracts/stdlib/recurrent.rv tests/contracts/stdlib/safetensors.rv tests/contracts/stdlib/tokenizer.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/transformer.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/paged_decoder.rv

@@ -183,6 +183,9 @@ fn test_solved_problems() -> result<unit> {
         };
         let inactive = solved_problems(idle,0,none(),no_conflicts,no_checks,none_needed,note,start,display);
         test.equal(list_len(inactive),0);
+        let resolved=solved_problems(idle,0,some(pending),no_conflicts,no_checks,
+            |items,limit| [(2,"no location")],note,start,display);
+        test.equal(list_len(resolved),0);
         let holes = solved_problems(idle,0,some(pending),no_conflicts,no_checks,missing,note,start,display);
         test.equal(list_len(holes),1);
         test.equal((holes[0].offset,holes[0].code,holes[0].title),(at+1,"E0282","shown unresolved"));

@@ -859,8 +859,8 @@ fn test_replay_header_limits() -> result<unit> {
     })
 }
 
-// A cursor always begins at a UTF-8 boundary and never copies the unread
-// suffix. Repeat a read from the original snapshot to check independence.
+// Uninterrupted text reads begin on UTF-8 boundaries. Reuse the original
+// cursor to check that moving a copy does not affect it.
 fn test_worker_input_lines() -> result<unit> {
     let file = "{\"stdin\":{\"file\":\"";
     let exact = text.repeat("🍵",2097152);
@@ -878,12 +878,12 @@ fn test_worker_input_lines() -> result<unit> {
         let input = encoding.bytes("{\"stdin\":"+bad+"}");
         test.expect(is_err(_web_launch(input,true)),"malformed text attachment");
     }
-    let empty = _web_reader("");
+    let empty = _web_reader("",none());
     test.expect(is_none(_web_read(empty)),"empty stream");
-    let mut many = _web_reader(text.repeat("\n",32768));
+    let mut many = _web_reader(text.repeat("\n",32768),none());
     for i in 0..32768 {
         let (next,line) = option_ok_or(_web_read(many),"missing newline")?;
-        if line != "" || next.next != i+1 { return err("cursor skipped an empty line"); }
+        if line? != "" || next.next != i+1 { return err("cursor skipped an empty line"); }
         many = next;
     }
     test.expect(is_none(_web_read(many)),"no trailing empty line");
@@ -892,18 +892,72 @@ fn test_worker_input_lines() -> result<unit> {
         let final_lf = if n%2 == 0 { "\n" } else { "" };
         let raw = label+"\r\n\n\r\r\nA\rB\n"+label+"\r"+final_lf;
         let last = if n%2 == 0 { label } else { label+"\r" };
-        let source = _web_reader(raw);
+        let source = _web_reader(raw,none());
         let mut cursor = source;
         for expected in [label,"","\r","A\rB",last] {
             let (next,part) = option_ok_or(_web_read(cursor),"incomplete worker stdin")?;
-            test.equal(part,expected);
+            test.equal(part?,expected);
             test.expect(next.next > cursor.next && next.next <= text.byte_len(raw),"advance");
             cursor = next;
         }
         test.expect(is_none(_web_read(cursor)),"read after EOF");
         let (again,line) = option_ok_or(_web_read(source),"replay stdin")?;
-        test.equal(line,label);
+        test.equal(line?,label);
         test.equal(again.next,text.byte_len(label)+2);
+        ok(())
+    })
+}
+
+// Arbitrary bytes belong to the console only. Check leading whitespace,
+// invalid UTF-8, shared cursor semantics and exact launch framing.
+fn test_worker_binary_stdin() -> result<unit> {
+    let header = "{\"args\":[\"one\"],\"stdin\":{\"bytes\":";
+    let prefix = encoding.bytes(header + "12}}");
+    let payload = hex"200a00ff0a41cebb0d0a7b7d";
+    let body = bytes.concat(prefix,payload);
+    let options = _web_launch(body,true)?;
+    test.equal(options.args,["one"]);
+    test.equal(options.binary,some(payload));
+    test.expect(is_err(_web_launch(body,false)),"binary game launch");
+    test.expect(is_err(_web_launch(bytes.concat(body,b"\n"),true)),"long attachment");
+    test.expect(is_err(_web_launch(body[..bytes.len(body)-1],true)),"short attachment");
+    for key in ["-1","null","0.0","\"0\"","0,\"file\":\"\"","0,\"bytes\":0","8388609"] {
+        test.expect(is_err(_web_launch(encoding.bytes(header+key+"}}"),true)),"invalid byte count");
+    }
+    let empty = _web_launch(encoding.bytes(header+"0}}"),true)?;
+    test.equal(empty.binary,some(b""));
+    let exact = bytes.concat(encoding.bytes(header+"8388608}}"),bytes.zeroed(8388608));
+    let large = _web_launch(exact,true)?;
+    test.equal(bytes.len(option_ok_or(large.binary,"missing binary input")?),8388608);
+    let reader = _web_reader(options.stdin,options.binary);
+    let (start,missing) = _web_take(reader,0);
+    test.equal(missing,b"");
+    let (line1,space) = option_ok_or(_web_read(start),"missing first line")?;
+    test.equal(space?," ");
+    let (line2,invalid) = option_ok_or(_web_read(line1),"failed to read second line")?;
+    test.expect(is_err(invalid),"invalid UTF-8 was decoded");
+    let (line3,word) = option_ok_or(_web_read(line2),"missing third line")?;
+    test.equal(word?,"Aλ");
+    let (done,tail) = _web_take(line3,~0);
+    test.equal(tail,b"{}");
+    test.expect(is_none(_web_read(done)),"unexpected line");
+    let (end,all) = _web_take(reader,~0);
+    test.equal(all,payload);
+    let (_,eof) = _web_take(end,1);
+    test.equal(eof,b"");
+    let text_reader = _web_reader("λ\nok\n",none());
+    let (mid,first) = _web_take(text_reader,1);
+    test.equal(first,hex"ce");
+    let (after,broken) = option_ok_or(_web_read(mid),"missing split line")?;
+    test.expect(is_err(broken),"accepted part of a scalar");
+    let (_,last) = option_ok_or(_web_read(after),"missing text")?;
+    test.equal(last?,"ok");
+    trials(|n| {
+        let at = n % (bytes.len(payload)+1);
+        let (next,left) = _web_take(reader,at);
+        let (_,right) = _web_take(next,~0);
+        test.equal(left,payload[..at]);
+        test.equal(right,payload[at..]);
         ok(())
     })
 }

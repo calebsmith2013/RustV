@@ -47,17 +47,41 @@ fn texture_argb(native.View rgb, native.View alpha, int i) -> int {
     (_texture_alpha(alpha,i)<<24) | _texture_rgb(rgb,i)
 }
 
-// Gather only the requested rows of a sprite sheet into tightly packed RGBA.
+// Word callbacks see one native-endian value each. The first byte in
+// storage is red on either byte order and the fourth byte is always alpha.
+fn _texture_opaque(int rgb, bool little) -> int {
+    if little { rgb|0xff000000 } else { (rgb<<8)|255 }
+}
+
+// Replace the temporary opaque alpha of an initialized RGBA word.
+fn _texture_opacity(int a, int rgba, bool little) -> int {
+    if little { (rgba&0xffffff)|(a<<24) } else { (rgba&0xffffff00)|a }
+}
+
+// Pull three consecutive RGB bytes from an RGBA word.
+fn _texture_color(int rgba, bool little) -> int {
+    if little { rgba&0xffffff } else { rgba>>8 }
+}
+
+// Read the final byte in an RGBA word.
+fn _texture_coverage(int rgba, bool little) -> int {
+    if little { rgba>>24 } else { rgba&255 }
+}
+
+// A full-width rectangle is contiguous. Otherwise convert complete rows
+// so a cropped sprite never includes the gap to the next row.
 fn texture_gather(TextureArea area, native.View rgb, native.View alpha, native.Buffer data) {
-    for row in 0..area.height {
+    let little = native.little_endian();
+    let rows = if area.width==area.stride { 1 } else { area.height };
+    let count = area.bytes/4/rows;
+    for row in 0..rows {
         let first = area.first+row*area.stride;
-        for x in 0..area.width {
-            let i = first+x;
-            let at = 4*(row*area.width+x);
-            native.put_u8(data,at,native.u8(rgb,3*i));
-            native.put_u8(data,at+1,native.u8(rgb,3*i+1));
-            native.put_u8(data,at+2,native.u8(rgb,3*i+2));
-            native.put_u8(data,at+3,_texture_alpha(alpha,i));
+        let output = native.region(data,4*row*count,4*count);
+        let colors = native.slice(rgb,3*first,3*count);
+        native.map_words(colors,3,output,4,little,_texture_opaque);
+        if native.length(alpha)!=0 {
+            let opacity = native.slice(alpha,first,count);
+            native.combine_words(opacity,1,output,4,little,_texture_opacity);
         }
     }
 }
@@ -76,15 +100,17 @@ fn texture_edit(TextureArea area, native.View data, bool has_alpha) -> result<bo
 
 // Reuse the checked rectangle for both entire images and partial updates.
 fn texture_scatter(TextureArea area, native.View data, native.Buffer rgb, native.Buffer alpha) {
-    for row in 0..area.height {
+    let little = native.little_endian();
+    let rows = if area.width==area.stride { 1 } else { area.height };
+    let count = area.bytes/4/rows;
+    for row in 0..rows {
         let first = area.first+row*area.stride;
-        for x in 0..area.width {
-            let i = first+x;
-            let at = 4*(row*area.width+x);
-            native.put_u8(rgb,3*i,native.u8(data,at));
-            native.put_u8(rgb,3*i+1,native.u8(data,at+1));
-            native.put_u8(rgb,3*i+2,native.u8(data,at+2));
-            if native.capacity(alpha)!=0 { native.put_u8(alpha,i,native.u8(data,at+3)); }
+        let input = native.slice(data,4*row*count,4*count);
+        let colors = native.region(rgb,3*first,3*count);
+        native.map_words(input,4,colors,3,little,_texture_color);
+        if native.capacity(alpha)!=0 {
+            let opacity = native.region(alpha,first,count);
+            native.map_words(input,4,opacity,1,little,_texture_coverage);
         }
     }
 }
@@ -100,9 +126,10 @@ fn texture_split(fn(int) -> int read, native.Buffer rgb, native.Buffer alpha) ->
     for i in 0..native.capacity(alpha) {
         let word = read(i);
         if word>0xffffffff { return err("expected RGBA pixels in 0xRRGGBBAA form"); }
-        native.put_u8(rgb,3*i,word>>24);
-        native.put_u8(rgb,3*i+1,(word>>16)&255);
-        native.put_u8(rgb,3*i+2,(word>>8)&255);
+        let color = if native.little_endian() {
+            (word>>24)|((word>>8)&0xff00)|((word&0xff00)<<8)
+        } else { word>>8 };
+        native.put_u24(rgb,3*i,color);
         native.put_u8(alpha,i,word&255);
     }
     ok(())

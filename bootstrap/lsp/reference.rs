@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The HTML reference is readable and navigable offline without JavaScript.
 //! Project data is escaped text. The search script only filters existing rows.
-#[cfg(rv_scanner)]
-use super::super::scanner;
+use super::documentation::HEADER;
 #[cfg(not(rv_scanner))]
-use super::documentation::qualify;
-use super::documentation::{Item, HEADER};
+use super::documentation::{qualify, Item};
 #[cfg(not(rv_scanner))]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(not(rv_scanner))]
@@ -115,60 +113,6 @@ fn notes(item: &Item<'_>, names: &Targets<'_>) -> String {
     result
 }
 
-#[cfg(rv_scanner)]
-pub(super) fn rows(items: &[Item<'_>]) -> scanner::RvList<scanner::rv_ReferenceItem> {
-    scanner::RvList::new(items.iter().map(|item| scanner::rv_ReferenceItem {
-        p_id: item.id.clone(),
-        p_qualified: item.qualified.clone(),
-        p_owner: item.owner.clone(),
-        p_namespace: item.doc.namespace.clone(),
-        p_name: item.def.name.clone(),
-        p_declaration: item.def.detail.clone(),
-        p_notes: item.def.docs.clone(),
-        p_kind: item.kind.clone(),
-        p_symbol: item.def.kind as u64,
-        p_visible: item.public,
-        p_contract: item.contract.clone(),
-        p_file: item.file.clone(),
-        p_line: item.line as u64,
-    }).collect())
-}
-
-#[cfg(rv_scanner)]
-pub(super) fn local(item: &Item<'_>, alias: &str) -> Option<String> {
-    let (true, ns) = item.doc.imports.get(alias)? else { return None };
-    Some(ns.clone())
-}
-
-#[cfg(rv_scanner)]
-pub(super) fn related(item: &Item<'_>, kind: u64) -> scanner::RvList<String> {
-    let links = &item.links;
-    let names = match kind {
-        0 => &links.implements,
-        1 => &links.implemented_by,
-        2 => &links.required_by,
-        _ => &links.supertraits,
-    };
-    scanner::RvList::new(names.iter().cloned().collect())
-}
-
-#[cfg(rv_scanner)]
-fn contents(
-    name: &str,
-    private: bool,
-    items: &[Item<'_>],
-    summaries: &super::documentation::Modules,
-) -> (String, String, String, String, String) {
-    scanner::rv_reference_page(
-        name.to_owned(),
-        private,
-        rows(items),
-        |i, alias| local(&items[i as usize], &alias),
-        |i, kind| related(&items[i as usize], kind),
-        |ns| summaries.get(&ns).cloned().unwrap_or_default(),
-    )
-}
-
 #[cfg(not(rv_scanner))]
 fn contents(
     name: &str,
@@ -274,14 +218,21 @@ fn contents(
     (title, scope, label, nav, body)
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn html(
     name: &str,
     private: bool,
     items: &[Item<'_>],
     summaries: &super::documentation::Modules,
 ) -> String {
-    let count = items.len();
     let (title, scope, label, nav, body) = contents(name, private, items, summaries);
+    frame(items.len(), (title, scope.to_owned(), label.to_owned(), nav, body))
+}
+
+pub(super) fn frame(
+    count: usize,
+    (title, scope, label, nav, body): (String, String, String, String, String),
+) -> String {
     let css = include_str!("reference.css");
     let script = include_str!("reference.js");
     format!(

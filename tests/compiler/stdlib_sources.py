@@ -98,7 +98,7 @@ def main():
     assert {"lfs.sync", "lfs.sync_https"} <= set(functions["lfs"]["rustv"])
     assert {"lfs.checkout_step", "lfs.checkout_step_https", "lfs.checkout_step_ssh"} <= set(functions["lfs"]["rustv"])
     readers = {path.stem for path in (docs_api.ROOT / "core/git").glob("*.rv")}
-    assert contracts.COMPANIONS["stdlib.git_build"] == ("utf8_decode", "git_delta", "git_runs", "git_filters", "git_oid", "civil_calendar", "git_date_words", "git_wildmatch", "git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "git_date_parse", "git_signatures", "git_settings", "git_config_events")
+    assert contracts.COMPANIONS["stdlib.git_build"] == ("utf8_decode", "git_delta", "git_runs", "git_filters", "git_oid", "civil_calendar", "git_date_words", "git_wildmatch", "git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_runtime", "git_index_map")
     readers.remove("git_build")
     readers.remove("git_text")
     readers.remove("git_sort")
@@ -115,6 +115,11 @@ def main():
     readers.remove("git_date_parse")
     readers.remove("git_signatures")
     readers.remove("git_config_events")
+    readers.remove("git_mailmap")
+    readers.remove("git_pool")
+    readers.remove("git_allocation")
+    readers.remove("git_runtime")
+    readers.remove("git_index_map")
     # The private response parser is measured through the slice ABI.
     assert docs_api.ROOT / "core/git/git_http.rv" in contracts.contract_kernels.sources(docs_api.ROOT)
     readers.remove("git_http")

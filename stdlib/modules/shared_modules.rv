@@ -22,6 +22,7 @@ shared_module!(algorithms);
 shared_module!(arduino);
 shared_module!(atlas);
 shared_module!(autodiff);
+shared_module!(avi);
 shared_module!(bigdecimal);
 shared_module!(binary);
 shared_module!(buffer);

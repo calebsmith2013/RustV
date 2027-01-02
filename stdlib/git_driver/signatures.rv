@@ -2,6 +2,8 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Keep the identity bytes with the allocator chosen by the Git caller.
 // Parsed signatures can be embedded in another object or owned outright.
+use super::allocation::rustv_git__calloc as git__calloc;
+use super::allocation::rustv_git__substrdup as git__substrdup;
 use super::{calendar,git__allocator,primitives};
 use super::strings::{rustv_git_str_init,rustv_git_str_dispose,rustv_git_str_put,rustv_git_str_puts};
 use super::super::buffers::Output;
@@ -30,14 +32,6 @@ const _: () = {
 };
 
 unsafe extern "C" {
-    // Reserve a zeroed signature with the client's allocator.
-    fn git__calloc(usize count, usize width) -> *mut c_void;
-    // Copy a possibly unterminated slice and append one NUL.
-    fn git__substrdup(*const u8 text, usize size) -> *mut u8;
-    // Reserve storage until the pool is cleared.
-    fn git_pool_mallocz(*mut c_void pool, usize size) -> *mut c_void;
-    // Copy a terminated identity field into a pool.
-    fn git_pool_strdup(*mut c_void pool, *const u8 text) -> *mut u8;
     // Hold configuration strings steady while reading both keys.
     fn git_repository_config_snapshot(*mut *mut c_void out, *mut c_void repo) -> c_int;
     // Borrow a configuration value for the lifetime of the snapshot.
@@ -127,11 +121,11 @@ pub unsafe extern "C" fn rustv_git_signature_dup(*mut *mut Signature out, *const
 pub unsafe extern "C" fn rustv_git_signature__pdup(*mut *mut Signature out, *const Signature source, *mut c_void pool) -> c_int {
     let Some(sig)=(unsafe { source.as_ref() }) else { return 0; };
     if out.is_null() || pool.is_null() || sig.name.is_null() || sig.email.is_null() { return -1; }
-    let copy=unsafe { git_pool_mallocz(pool,size_of::<Signature>()) }.cast::<Signature>();
+    let copy=unsafe { super::pool::rustv_git_pool_mallocz(pool.cast(),size_of::<Signature>()) }.cast::<Signature>();
     if copy.is_null() { return -1; }
-    let name=unsafe { git_pool_strdup(pool,sig.name) };
+    let name=unsafe { super::pool::rustv_git_pool_strdup(pool.cast(),sig.name) };
     if name.is_null() { return -1; }
-    let email=unsafe { git_pool_strdup(pool,sig.email) };
+    let email=unsafe { super::pool::rustv_git_pool_strdup(pool.cast(),sig.email) };
     if email.is_null() { return -1; }
     unsafe {
         copy.write(Signature { name,email,when:sig.when });
@@ -286,4 +280,19 @@ pub unsafe extern "C" fn rustv_git_signature_default_from_env(*mut *mut Signatur
         }
     }
     status
+}
+
+
+// Resolve only the identity and retain the original sign, including -0000.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_mailmap_resolve_signature(*mut *mut Signature out,
+        *const super::Vector map, *const Signature source) -> c_int {
+    let Some(sig)=(unsafe { source.as_ref() }) else { return 0; };
+    let mut name=ptr::null();
+    let mut email=ptr::null();
+    let status=unsafe { super::mailmap::rustv_git_mailmap_resolve(&mut name,&mut email,map,sig.name,sig.email) };
+    if status<0 { return status; }
+    let result=unsafe { rustv_git_signature_new(out,name,email,sig.when.time,sig.when.offset) };
+    if result==0 { unsafe { (**out).when.sign=sig.when.sign; } }
+    result
 }

@@ -55,7 +55,7 @@ COMPILER_SOURCES += core/unicode/unicode.rv
 COMPILER_SOURCES += core/graph/graph.rv
 COMPILER_SOURCES += core/tracing/tracing.rv core/json/json_string.rv
 COMPILER_SOURCES += core/algorithms/algorithms.rv core/parallel/parallel.rv core/streams/streams.rv
-COMPILER_SOURCES += core/bigdecimal/bigdecimal.rv core/calendar/calendar.rv core/case/case.rv
+COMPILER_SOURCES += core/avi/avi.rv core/bigdecimal/bigdecimal.rv core/calendar/calendar.rv core/case/case.rv
 COMPILER_SOURCES += core/cbor/cbor.rv core/crc/crc.rv core/cron/cron.rv
 COMPILER_SOURCES += core/devicetree/devicetree.rv core/diff/diff.rv core/fuzzy/fuzzy.rv
 COMPILER_SOURCES += core/humanize/humanize.rv core/multiboot/multiboot.rv core/packet/packet.rv
@@ -207,7 +207,7 @@ LIBRARY_CODEC := bootstrap/library_files.rs bootstrap/values/zip_members.rs buil
 IMPORT_INPUTS += $(LIBRARY_CODEC) bootstrap/values/host_sha256_stream.rs
 
 # Modules built by the shared emit-module rule in mk/library.mk.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff bigdecimal binary buffer calendar case cbor cli collections crc cron \
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff avi bigdecimal binary buffer calendar case cbor cli collections crc cron \
     crypto csv_file cuid datagrid db decimal devices devicetree diff disk docopt dotenv dsp editing elf encoding \
     env error_context fat firmware forms fs fs_stream fuzzy geo git_exchange glob graph grid hdf5 history html http http_client \
     http_stream humanize ids initrd io iter json json_records layout log math matrix modbus mqtt mssql multiboot \

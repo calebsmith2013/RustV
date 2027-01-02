@@ -53,7 +53,17 @@ def verify(kit, primary, dist, work):
         env.pop(key, None)
     arguments = ["pear fig pear\t雪\u2003fig a,b"]
     call("web", "--console", source, "-o", html, "--", *arguments, env=env)
-    call("web", "--console", source, "-o", raw, env=env)
+    raw_source = source
+    if sys.platform.startswith("linux"):
+        # Keep native paths intact while passing only UTF-8 flags to the backend.
+        directory = work / os.fsdecode(b"console-\xff")
+        directory.mkdir()
+        raw_source = directory / source.name
+        raw_source.write_bytes(source.read_bytes())
+        raw = directory / raw.name
+    call("web", "--console", raw_source, "-o", raw, env=env)
+    if raw_source != source:
+        assert set(raw.parent.iterdir()) == {raw_source, raw}
     page = html.read_text(encoding="utf-8")
     options = json.loads(re.search(r"^const RUSTV_INPUT = (.+);$", page, re.M)[1])
     assert options["console"] and [base64.b64decode(s).decode() for s in options["args"]] == arguments

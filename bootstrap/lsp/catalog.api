@@ -133,6 +133,13 @@ args	autodiff.value	trace	name
 args	autodiff.view_broadcast	plan	name	input	dims	max_bytes
 args	autodiff.view_reverse	plan	name	input	axis	max_bytes
 args	autodiff.view_slice	plan	name	input	axis	start	end	step	max_bytes
+args	avi.Chunk	kind	size
+args	avi.Pcm	rate	channels	bits	valid_bits	channel_mask
+args	avi.Video	codec	width	height	rate	scale
+args	avi.chunk	kind	payload
+args	avi.envelope	video	audio	chunks
+args	avi.packet	header	at	lead
+args	avi.parse	prefix	file_size
 args	await_rust	future
 args	base_image	asset	mesh	primitive
 args	base_uv_set	asset	mesh	primitive

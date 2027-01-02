@@ -1,0 +1,132 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The Git ABI installs one callback table before initializing the client.
+// Calls use the table directly so a custom allocator owns every byte.
+use super::{Allocator,git_error_set_oom,primitives};
+use std::ffi::{c_char,c_int,c_void,CStr};
+use std::ptr;
+
+unsafe extern "C" {
+    // The default callbacks use the same C runtime as the bundled client.
+    fn malloc(usize size) -> *mut c_void;
+    // Resize a block allocated by the same C runtime.
+    fn realloc(*mut c_void old, usize size) -> *mut c_void;
+    // Return a default allocation to the C runtime.
+    fn free(*mut c_void data);
+}
+
+// Fail closed until either initialization or an explicit allocator setup.
+unsafe extern "C" fn unavailable(usize _size, *const c_char _file, c_int _line) -> *mut c_void {
+    ptr::null_mut()
+}
+
+// Refuse array growth until initialization.
+unsafe extern "C" fn no_resize(*mut c_void _old, usize _size, *const c_char _file, c_int _line) -> *mut c_void {
+    ptr::null_mut()
+}
+
+// No allocation can succeed while the initial table is active.
+unsafe extern "C" fn no_free(*mut c_void _data) {}
+
+#[no_mangle]
+pub static mut rustv_git__allocator: Allocator = Allocator {
+    allocate: unavailable, resize: no_resize, free: no_free,
+};
+
+// Forward a standard allocation without retaining its diagnostic location.
+unsafe extern "C" fn allocate(usize size, *const c_char _file, c_int _line) -> *mut c_void {
+    unsafe { malloc(size) }
+}
+
+// Preserve the C runtime’s ownership rules on a resize failure.
+unsafe extern "C" fn resize(*mut c_void old, usize size, *const c_char _file, c_int _line) -> *mut c_void {
+    unsafe { realloc(old,size) }
+}
+
+// A null argument restores the default allocator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_allocator_setup(*const Allocator source) -> c_int {
+    unsafe {
+        if source.is_null() {
+            rustv_git__allocator=Allocator { allocate, resize, free };
+        } else {
+            ptr::copy(source,&raw mut rustv_git__allocator,1);
+        }
+    }
+    0
+}
+
+// Preserve callbacks installed by the caller before startup.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_allocator_global_init() -> c_int {
+    if unsafe { ptr::fn_addr_eq(rustv_git__allocator.allocate,
+        unavailable as unsafe extern "C" fn(usize,*const c_char,c_int) -> *mut c_void) } {
+        return unsafe { rustv_git_allocator_setup(ptr::null()) };
+    }
+    0
+}
+
+// Limit the result to the size type of this client.
+fn size(usize count, usize width, usize extra) -> Option<usize> {
+    primitives::rv__git_allocation_size(count as u64,width as u64,extra as u64,
+        usize::MAX as u64).map(|v| v as usize)
+}
+
+// Record allocation failure through the current Git error state.
+unsafe fn request(usize bytes) -> *mut c_void {
+    let data=unsafe { (rustv_git__allocator.allocate)(bytes,b"allocation.rv\0".as_ptr().cast(),line!() as c_int) };
+    if data.is_null() { unsafe { git_error_set_oom(); } }
+    data
+}
+
+// Zero exactly the range promised by the caller's allocator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__calloc(usize count, usize width) -> *mut c_void {
+    let Some(bytes)=size(count,width,0) else { return ptr::null_mut(); };
+    let data=unsafe { request(bytes) };
+    if !data.is_null() { unsafe { data.cast::<u8>().write_bytes(0,bytes); } }
+    data
+}
+
+// An overflow leaves the input block with its original owner.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__reallocarray(*mut c_void old, usize count, usize width) -> *mut c_void {
+    let Some(bytes)=size(count,width,0) else { return ptr::null_mut(); };
+    let data=unsafe { (rustv_git__allocator.resize)(old,bytes,b"allocation.rv\0".as_ptr().cast(),line!() as c_int) };
+    if data.is_null() { unsafe { git_error_set_oom(); } }
+    data
+}
+
+// Even for a new array the Git ABI uses the resize callback.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__mallocarray(usize count, usize width) -> *mut c_void {
+    unsafe { rustv_git__reallocarray(ptr::null_mut(),count,width) }
+}
+
+// A counted range can contain zeros. Always add a separate final NUL.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__substrdup(*const u8 source, usize count) -> *mut u8 {
+    let Some(bytes)=size(count,1,1) else { return ptr::null_mut(); };
+    let data=unsafe { request(bytes) }.cast::<u8>();
+    if !data.is_null() {
+        unsafe {
+            if count!=0 { ptr::copy_nonoverlapping(source,data,count); }
+            *data.add(count)=0;
+        }
+    }
+    data
+}
+
+// The capacity can exceed the readable string when a NUL occurs first.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git__strndup(*const u8 source, usize bound) -> *mut u8 {
+    let count=primitives::rv__git_prefix_size(bound as u64,|at| unsafe { *source.add(at as usize)==0 });
+    unsafe { rustv_git__substrdup(source,count as usize) }
+}
+
+#[no_mangle]
+// Duplicate a complete NUL-terminated string.
+pub unsafe extern "C" fn rustv_git__strdup(*const c_char source) -> *mut c_char {
+    let count=unsafe { CStr::from_ptr(source) }.to_bytes().len();
+    unsafe { rustv_git__substrdup(source.cast(),count) }.cast()
+}

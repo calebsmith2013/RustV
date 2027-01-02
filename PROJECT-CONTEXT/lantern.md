@@ -494,12 +494,15 @@ uses a second sprite palette to conceal treasure without changing its ID.
 
 ### Replay and browser messages
 
-The raw compiled console accepts `stdin: {file: contents}` for file-sized
-input without raising the shared argument and text budget for ordinary
-calls. `core/runtime/worker_messages.rv` unwraps the single field before
-the usual line reader runs. No path, file handle or additional state crosses
-into the worker. Only the console accepts the object. Keep both the 8 MiB
-decoded UTF-8 check and the transport cap in `web/runtime/game.rv`.
+The raw compiled console accepts one `stdin` file of up to 8 MiB.
+Use `{file: contents}` for text or `{bytes: n}` with exactly n raw bytes
+immediately after the JSON header. `core/runtime/worker_messages.rv`
+checks the file and shared argument budgets separately. Keep the transport
+cap in `web/runtime/game.rv`. Byte reads can end inside a scalar, so check
+UTF-8 before extracting a fragment from a binary or split line.
+Run `python3 tools/contracts.py stdlib.state_files --stage 2 --cases 128`
+and `node tests/browser/web_console.cjs build/rustv1 --compiled` with the
+console component to exercise the cursor and the WebAssembly buffers.
 
 The replay writer accepts captured records directly, so `core/runtime/replay_checks.rv` must enforce the reader's 32-bit contact IDs and 128 names per group even if the host exposes a larger key table. Run `python3 tools/contracts.py stdlib.state_files --stage 2 --replay 0` to check both limits and read back the largest accepted values.
 

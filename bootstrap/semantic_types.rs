@@ -762,7 +762,7 @@ impl Types {
         owner: Option<(&[String], &[String])>,
         definition: (usize, usize),
     ) {
-        use super::scanner::{rv_declaration_layout, rv_declaration_scope, rv_DeclaredOutput as Output, RvList};
+        use super::scanner::{rv_declaration_layout, rv_declaration_scope, rv_source_signature, rv_SourceForm as Form, RvList};
         let Some(layout) = rv_declaration_layout(
             open as u64, item.len() as u64, owner.is_some(), super::declarations::punctuation(item),
             |i| item[i as usize].clone(),
@@ -775,38 +775,43 @@ impl Types {
             super::generics::read_header(local), outer.map(super::generics::read_header),
             |parent, i| (if parent { outer.unwrap() } else { local })[i as usize].clone(),
         );
-        let names: Vec<_> = scope.p_names.as_slice().iter().map(String::as_str).collect();
-        let read = |words: &[String]| Shape::read(words, &names, Some(&self.imports));
-        let variables = scope.p_variables as usize;
-        let member = owner.map(|(_, receiver)| Box::new(Member {
-            parameters: scope.p_enclosing as usize,
-            receiver: Shape::read(receiver, &names[..variables + scope.p_enclosing as usize], Some(&self.imports)),
-        }));
-        let applications = scope.p_applied.into_vec().into_iter().map(|(parent, slot, at)| {
-            let words = if parent { outer.unwrap() } else { local };
-            trait_types::application(words, slot as usize, at as usize, &names, &self.imports)
-        }).collect();
-        let params = layout.p_parameters.into_vec().into_iter()
-            .map(|(start, end)| read(&item[start as usize..end as usize])).collect();
-        let kind = if matches!(layout.p_output, Output::v_Record) { "record" }
-            else if member.is_some() { "method" } else { "function" };
-        let output = match layout.p_output {
-            Output::v_Record => super::scanner::rv_declared_record(item[1].clone(), variables as u64),
-            Output::v_Explicit(at) => read(&item[at as usize..]),
-            Output::v_Unit => Shape::v_Scalar("unit".into()),
-            Output::v_Opaque => Shape::v_Opaque,
+        let signature = rv_source_signature(
+            scope.clone(), layout, item[1].clone(), item.len() as u64,
+            owner.map(|(_, words)| RvList::new(words.to_vec())),
+            |first, end| RvList::new(item[first as usize..end as usize].to_vec()),
+            |parent, at| {
+                let header = if parent { outer.unwrap() } else { local };
+                (header[at as usize].clone(), RvList::new(header[at as usize + 1..].to_vec()))
+            },
+            |alias| self.imports.get(&alias).cloned(), shape_adapter::export,
+        );
+        let kind = match signature.p_kind {
+            Form::v_Record => "record",
+            Form::v_Method => "method",
+            Form::v_Function => "function",
         };
+        let member = signature.p_receiver.map(|receiver| Box::new(Member {
+            parameters: scope.p_enclosing as usize, receiver,
+        }));
+        let applications = signature.p_constraints.into_vec().into_iter().map(|bound| {
+            trait_types::Application {
+                slot: bound.p_slot as usize, name: bound.p_name,
+                args: bound.p_types.p_arguments.into_vec(),
+                associated: bound.p_types.p_bindings.into_vec().into_iter()
+                    .map(|field| (field.p_label, field.p_shape)).collect(),
+            }
+        }).collect();
         self.model.functions.insert(target.into(), Declared {
             definition: Definition { file: definition.0, offset: definition.1, kind },
             header: std::rc::Rc::new(Header {
                 lengths: scope.p_lengths.as_slice().iter().map(|&i| i as usize).collect(),
-                parameter_names: scope.p_names.into_vec().into_iter().take(scope.p_visible as usize).collect(),
-                variables,
+                parameter_names: signature.p_visible.into_vec(),
+                variables: scope.p_variables as usize,
                 bounds: scope.p_bounds.into_vec().into_iter().map(|(i, name)| (i as usize, name)).collect(),
                 applications,
                 member,
-                params,
-                output,
+                params: signature.p_params.into_vec(),
+                output: signature.p_output,
             }),
         });
     }

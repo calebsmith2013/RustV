@@ -4256,6 +4256,21 @@ Run `python3 tools/contracts.py compiler.graphs --stage 2 --cases 64 --report bu
 For `lantern_link` inject a failure after each emitted option, then check that the prefix is exact. Distinguish a missing package profile from an unavailable archive. Exercise embedded imports, exported module selection and private iteration from a second namespace.
 Run `python3 tools/contracts.py compiler.dispatch compiler.method_index compiler.module_binding compiler.module_output compiler.import_policy compiler.catalog --stage 2 --cases 64 --report build/contracts/targetproof37.json` and check both `unobserved` and `example_outcomes` per function.
 
+While parsing patterns, keep diagnostic sites in source order and pair `map_keys` and `map_values` from the same unchanged field map when emitting a sorted record. Let `pattern_capture` test for `as` once. Test failures from each binding visitor separately and retain a deferred fallback only for a correlated product.
+Run `python3 tools/contracts.py compiler.pattern_tree compiler.match_bindings compiler.match_program --stage 2 --cases 64 --report build/contracts/patternproof37.json` and check both `unobserved` and `example_outcomes` per function.
+
+Exercise incomplete variant defaults, an ignored argument and non-object edit requests. Read optional edit fields before assuming an object, then validate text before the optional boolean. Use a 192-element mismatch to force the type outline even when the conflicting nodes are the outer pair.
+Run `python3 tools/contracts.py compiler.editor_declarations compiler.editor_diagnostics compiler.diagnostic_spans compiler.inference_issues compiler.type_diagnostics compiler.graphs --stage 2 --cases 64 --report build/contracts/editproof37.json` and check both `unobserved` and `example_outcomes` per function.
+
+`compiler/reference_index.rv` joins visible declarations with the original document and definition positions. Compare both formats with `python3 tests/stages/project_docs.py` and the public snapshot with `python3 tests/stages/api_diff.py`. Test hidden and repeated edges alongside out-of-order rows.
+Run `python3 tools/contracts.py compiler.reference_index compiler.reference_page --stage 2 --cases 64 --report build/contracts/docmodel39.json` and check both `unobserved` and `example_outcomes` per function.
+
+Use `compiler.catalog` for the assembly of SDK shapes and writable callback slots. Compare fields and calls with `python3 tests/stages/library_types.py` and `python3 tests/stages/standard_labels.py`. The catalog uses source lexer tokens and fully qualified SDK types.
+Run `python3 tools/contracts.py compiler.catalog --stage 2 --cases 64 --report build/contracts/catalogtypes39.json` and check both `unobserved` and `example_outcomes` per function.
+
+Use `compiler.shapes` for the order of local and enclosing parameters, receiver visibility and applied trait arguments in source signatures. Also run `python3 tests/stages/generic_traits.py` and `python3 tests/stages/receiver_types.py`.
+Run `python3 tools/contracts.py compiler.shapes compiler.generics --stage 2 --cases 64 --report build/contracts/sourcesignatures40.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block
@@ -4405,6 +4420,15 @@ ownership. Keep the incomplete gzip header result in `gzip_read.rv`.
 The standalone Git zlib kernel checks short and preset dictionary headers
 without linking gzip. Include RGB residuals over 16 KiB in generated trials
 as well as the fixed compression examples.
+
+Use `rustv_git/contract-probes` for the bundled SDK's native Git
+adapters as well as its regex implementation. Only the standalone Git
+build recipe, system startup and stream fixtures have separate probes.
+`tests/contracts/git_calls.rv` contains the calls shared by the isolated
+checkout in `stdlib.git_exports` and `tests/library/git_http.py`. The
+fixture is lowered separately and links the SDK's own Git library.
+Run `python3 tools/contracts.py stdlib.git_exports --sdk-coverage --stage 2`
+and inspect `library.untouched` in the report.
 
 In `test_git_local_fast_forward` copy the fixture for each input. Fetch
 changes the remote-tracking reference, so sharing a checkout would lose
