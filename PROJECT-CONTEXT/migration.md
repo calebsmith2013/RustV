@@ -190,6 +190,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_options.rv` maps configuration keys and selects native
+line endings, proxy versions and valid trace callbacks. Numeric widths
+take precedence over Boolean abbreviations. Cache only successful reads.
+Use the target layout from `tools/patches/libgit2-rustv-options.patch`
+to access the slots. Install the trace callback before starting any
+worker that reads it. Check `stdlib.git_build` and `stdlib.git_exports`
+for the mappings, invalidation, error cases and URL ownership.
+
 `core/git/git_index_map.rv` searches by path bytes and merge stage.
 Retain the most recent tombstone while probing past it for a live key.
 The index owns the entries. `stdlib/git_driver/index_map.rv` holds only

@@ -238,7 +238,7 @@ extern "C" {
     fn git_repository_config(*mut *mut c_void out, *mut git_repository repo) -> c_int;
     fn git_config_set_bool(*mut c_void config, *const c_char key, c_int value) -> c_int;
     fn git_config_free(*mut c_void config);
-    fn git_repository__configmap_lookup_cache_clear(*mut git_repository repo);
+    fn rustv_git_repository__configmap_lookup_cache_clear(*mut git_repository repo);
 }
 
 unsafe fn check_newlines(*mut git_repository repo) {
@@ -248,7 +248,7 @@ unsafe fn check_newlines(*mut git_repository repo) {
         assert_eq!(git_config_set_bool(config,b"core.autocrlf\0".as_ptr().cast(),1),0);
         assert_eq!(git_config_set_bool(config,b"core.safecrlf\0".as_ptr().cast(),0),0);
         git_config_free(config);
-        git_repository__configmap_lookup_cache_clear(repo);
+        rustv_git_repository__configmap_lookup_cache_clear(repo);
         let filter=git_filter_lookup(b"crlf\0".as_ptr().cast());
         assert!(!filter.is_null());
         for mode in [1,0] {
@@ -543,6 +543,7 @@ unsafe fn check_mailmap(*mut git_repository repo, &CStr dest) {
         std::fs::write(path.join(".mailmap"),b"Work <old>\nWork <x> Old <old>\n").unwrap();
         let mut cfg=null_mut();
         assert_eq!(git_repository_config(&mut cfg,repo),0);
+        check_option_cache(repo,cfg);
         assert_eq!(git_config_set_string(cfg,b"mailmap.blob\0".as_ptr().cast(),b"HEAD:.mailmap\0".as_ptr().cast()),0);
         assert_eq!(git_config_set_string(cfg,b"mailmap.file\0".as_ptr().cast(),b"extra\0".as_ptr().cast()),0);
         git_config_free(cfg);
@@ -1191,8 +1192,77 @@ unsafe fn check_index_map() {
     }
 }
 
+// Exercise the linked option readers against a real repository. An
+// abbreviation of zero is numeric while false selects the full width.
+unsafe fn check_option_cache(*mut git_repository repo,*mut c_void cfg) {
+    extern "C" {
+        fn git_config_set_string(*mut c_void config,*const c_char key,*const c_char value) -> c_int;
+        fn rustv_git_config__configmap_lookup(*mut c_int out,*const c_void config,c_int item) -> c_int;
+        fn rustv_git_repository__configmap_lookup(*mut c_int out,*mut git_repository repo,c_int item) -> c_int;
+    }
+    unsafe {
+        let mut value=0;
+        for (key,row,slot,want) in [("core.eol","Lf",1,2),("core.autocrlf","INPUT",0,2),
+                ("core.safecrlf","Warn",9,2),("core.logallrefupdates","always",10,3),
+                ("core.abbrev","0",7,0),("core.abbrev","false",7,40),("core.abbrev","auto",7,7)] {
+            assert_eq!(git_config_set_string(cfg,CString::new(key).unwrap().as_ptr(),
+                                             CString::new(row).unwrap().as_ptr()),0);
+            assert_eq!(rustv_git_config__configmap_lookup(&mut value,cfg,slot),0);
+            assert_eq!(value,want);
+            rustv_git_repository__configmap_lookup_cache_clear(repo);
+            for _ in 0..2 {
+                value=-99;
+                assert_eq!(rustv_git_repository__configmap_lookup(&mut value,repo,slot),0);
+                assert_eq!(value,want);
+            }
+        }
+        assert_eq!(git_config_set_string(cfg,b"core.abbrev\0".as_ptr().cast(),b"invalid\0".as_ptr().cast()),0);
+        rustv_git_repository__configmap_lookup_cache_clear(repo);
+        assert!(rustv_git_repository__configmap_lookup(&mut value,repo,7)<0);
+        assert_eq!(value,-1);
+        git_error_clear();
+        assert_eq!(git_config_set_string(cfg,b"core.abbrev\0".as_ptr().cast(),b"7\0".as_ptr().cast()),0);
+        assert_eq!(rustv_git_repository__configmap_lookup(&mut value,repo,7),0);
+        assert_eq!(value,7);
+    }
+}
+
+// Only the copy owns the URL. Restore silent tracing before leaving.
+unsafe fn check_proxy_options() {
+    extern "C" {
+        fn rustv_git_proxy_options_init(*mut git_proxy_options out,u32 version) -> c_int;
+        fn rustv_git_proxy_init_options(*mut git_proxy_options out,u32 version) -> c_int;
+        fn rustv_git_proxy_options_dup(*mut git_proxy_options out,*const git_proxy_options source) -> c_int;
+        fn rustv_git_proxy_options_dispose(*mut git_proxy_options opts);
+        fn rustv_git_trace_set(c_int level,option<unsafe extern "C" fn(c_int,*const c_char)> cb) -> c_int;
+    }
+    unsafe extern "C" fn trace(c_int _level,*const c_char _message) {}
+    unsafe {
+        let mut src: git_proxy_options=std::mem::zeroed();
+        let mut dst: git_proxy_options=std::mem::zeroed();
+        assert_eq!(rustv_git_proxy_options_init(&mut src,1),0);
+        assert!(rustv_git_proxy_init_options(&mut src,0)<0);
+        assert_eq!(src.version,1);
+        git_error_clear();
+        assert_eq!(rustv_git_proxy_options_dup(&mut dst,std::ptr::null()),0);
+        assert!(dst.url.is_null());
+        src.url=b"http://example.invalid/\0".as_ptr().cast();
+        assert_eq!(rustv_git_proxy_options_dup(&mut dst,&src),0);
+        assert_ne!(src.url,dst.url);
+        assert_eq!(CStr::from_ptr(src.url),CStr::from_ptr(dst.url));
+        rustv_git_proxy_options_dispose(&mut dst);
+        assert!(dst.url.is_null());
+        rustv_git_proxy_options_dispose(&mut dst);
+        assert_eq!(rustv_git_trace_set(4,Some(trace)),0);
+        assert!(rustv_git_trace_set(4,None)<0);
+        assert_eq!(rustv_git_trace_set(0,None),0);
+        git_error_clear();
+    }
+}
+
 unsafe fn check_values(&CStr dest) {
     unsafe {
+        check_proxy_options();
         check_index_map();
         check_lifetime();
         check_patterns();

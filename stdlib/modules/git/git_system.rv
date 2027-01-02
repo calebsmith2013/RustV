@@ -145,7 +145,7 @@ pub struct git_checkout_options {
 pub struct git_proxy_options {
     pub c_uint version,
     c_uint kind,
-    *const c_char url,
+    pub *const c_char url,
     Slot credentials,
     Slot certificate_check,
     Slot payload,
@@ -235,6 +235,7 @@ const _: () = {
     assert!(offset_of!(git_checkout_options,dir_mode)==12);
     assert!(offset_of!(git_checkout_options,file_mode)==16);
     assert!(size_of::<git_proxy_options>()==40 && align_of::<git_proxy_options>()==8);
+    assert!(offset_of!(git_proxy_options, url)==8);
     assert!(size_of::<git_remote_callbacks>()==128 && align_of::<git_remote_callbacks>()==8);
     assert!(offset_of!(git_remote_callbacks,version)==0);
     assert!(offset_of!(git_remote_callbacks,credentials)==24);

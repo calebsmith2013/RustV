@@ -123,8 +123,6 @@ unsafe extern "C" {
     fn git_filter_source_flags(Source source) -> u32;
     // Distinguish attribute sentinels from literal strings.
     fn git_attr_value(*const c_char value) -> c_int;
-    // Use the repository's cached newline settings.
-    fn git_repository__configmap_lookup(*mut c_int value, *mut c_void repo, c_int key) -> c_int;
     // The repository owns the index. Only the returned blob needs a release.
     fn git_repository_index__weakptr(*mut *mut c_void out, *mut c_void repo) -> c_int;
     // Find the stage-zero entry for this exact path.
@@ -174,7 +172,10 @@ unsafe extern "C" fn ending_check(*mut Filter _filter, Payload payload, Source s
     let allow=unsafe { git_filter_source_flags(src) }&GIT_FILTER_ALLOW_UNSAFE!=0;
     let mode=primitives::rv__git_filter_ending(cfg!(windows),allow,|key| {
         let mut value=0;
-        if unsafe { git_repository__configmap_lookup(&mut value,repo,key as c_int) }<0 { return None; }
+        let status=unsafe {
+            super::super::paths::options::rustv_git_repository__configmap_lookup(&mut value,repo.cast(),key as c_int)
+        };
+        if status<0 { return None; }
         Some(value as u64)
     },|index| {
         if attrs.is_null() { return (0,String::new()); }

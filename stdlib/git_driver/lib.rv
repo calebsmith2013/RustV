@@ -541,6 +541,10 @@ mod paths {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_index_map.rs"));
     }
 
+    pub(super) mod options {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_options.rs"));
+    }
+
     mod lifetime {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_lifetime.rs"));
     }
