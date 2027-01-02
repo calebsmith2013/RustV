@@ -190,6 +190,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_divergence.rv` marks both sides of a revision walk, including
+revisits when an ancestor becomes shared. The ranking uses generation
+only when both nodes have it. The borrowed keys expire with the walk.
+Check the node layout against the pinned `commit_list.h` with
+`python3 tests/sdk/git_layout.py` on host and MinGW, and run
+`stdlib.git_build` and `stdlib.git_exports` for opposite merge orders,
+reversed timestamps, identical tips and unrelated roots.
+
 `core/git/git_backend.rv` splits a memory pair at its first equals
 sign. A flag has no value and differs from an explicit empty string.
 Configuration documents use the same section parser as disk files.

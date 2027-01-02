@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -93,6 +93,9 @@ fn test_git_build_options() -> result<unit> {
                      "git_config_backend_from_string=rustv_git_config_backend_from_string",
                      "git_config_backend_from_values=rustv_git_config_backend_from_values",
                      "git_config_backend_snapshot=rustv_git_config_backend_snapshot",
+                     "git_graph_ahead_behind=rustv_git_graph_ahead_behind",
+                     "git_graph_descendant_of=rustv_git_graph_descendant_of",
+                     "git_graph_reachable_from_any=rustv_git_graph_reachable_from_any",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -1546,6 +1549,59 @@ fn test_git_build_config_backends() -> result<unit> {
             0i32
         }),0i32);
         test.equal(copied,count);
+        ok(())
+    })
+}
+
+fn test_git_build_history() -> result<unit> {
+    let oldest=_GitRank(1,1,-9i64);
+    let latest=_GitRank(0,0,15i64);
+    test.equal(_git_newer(latest,oldest),true);
+    test.equal(_git_newer(oldest,latest),false);
+    test.equal(_git_newer(oldest,_GitRank(2,2,-18i64)),false);
+    test.equal(_git_newer(oldest,oldest),false);
+    test.equal(_git_history_count(map<int,_GitVisit>(),0),0);
+    test.equal(_git_history_equal(0,true,|i| false),some(0i32));
+    test.equal(_git_history_equal(1,true,|i| true),some(0i32));
+    test.equal(_git_history_equal(2,false,|i| i==1),some(1i32));
+    test.equal(_git_history_equal(1,false,|i| false),none());
+    let missing=|key: int| err::<_GitRevision,i32>(-3i32);
+    test.equal(_git_history(2,[],true,missing),ok((0,0,false)));
+    test.equal(_git_history(2,[4,2],true,missing),ok((0,0,true)));
+    test.equal(_git_history(2,[2],false,missing),ok((0,0,true)));
+    test.equal(_git_history(2,[3],false,missing),err(-1i32));
+    let broken=|key: int| {
+        if key==1 { return err(-3i32); }
+        ok(_GitRevision(key,0i64,[1]))
+    };
+    test.equal(_git_history(3,[2],true,broken),err(-3i32));
+    test.equal(_git_history(3,[2],false,broken),err(-1i32));
+    test.equal(_git_history(3,[1],true,broken),err(-1i32));
+    trials(|n| {
+        let depth=2+n%23;
+        let base=depth+1;
+        let left=base+1;
+        let right=base+2;
+        let merge=base+3;
+        let fork=base+4;
+        let other=base+5;
+        let read=|key: int| {
+            let parents=if key==1 || key==other { list<int>() }
+                else if key==merge { [left,right,base] }
+                else if key==fork { [right,left] }
+                else if key==left || key==right { [base] }
+                else { [key-1] };
+            let rank=if n%2==0 { key } else { 0 };
+            let stamp=if key%3==0 { -17i64 } else { 3i64 };
+            ok::<_GitRevision,i32>(_GitRevision(rank,stamp,parents))
+        };
+        test.equal(_git_history(left,[right],false,read),ok((1,1,false)));
+        test.equal(_git_history(merge,[base],false,read),ok((3,0,false)));
+        test.equal(_git_history(fork,[merge],false,read),ok((1,1,false)));
+        test.equal(_git_history(other,[merge],false,read),ok((1,base+3,false)));
+        test.equal(_git_history(1,[other,merge,merge],true,read),ok((0,0,true)));
+        test.equal(_git_history(merge,[left,right],true,read),ok((0,0,false)));
+        test.equal(_git_history(other,[right],true,read),ok((0,0,false)));
         ok(())
     })
 }

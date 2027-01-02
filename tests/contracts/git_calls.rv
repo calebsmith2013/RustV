@@ -1356,6 +1356,62 @@ unsafe fn check_config_backend() {
     }
 }
 
+// Write an isolated history into the fixture's object database without
+// moving any ref. A merge can be newer in the graph and older by date.
+unsafe fn check_history(*mut git_repository repo) {
+    extern "C" {
+        fn git_repository_odb(*mut *mut c_void out,*mut git_repository repo) -> c_int;
+        fn git_odb_write(*mut Oid out,*mut c_void db,*const u8 data,usize size,c_int kind) -> c_int;
+        fn git_odb_free(*mut c_void db);
+        fn rustv_git_graph_ahead_behind(*mut usize ahead,*mut usize behind,*mut git_repository repo,
+            *const Oid local,*const Oid upstream) -> c_int;
+        fn rustv_git_graph_descendant_of(*mut git_repository repo,*const Oid child,*const Oid base) -> c_int;
+        fn rustv_git_graph_reachable_from_any(*mut git_repository repo,*const Oid base,*const Oid tips,usize n) -> c_int;
+    }
+    unsafe {
+        let mut db=null_mut();
+        assert_eq!(git_repository_odb(&mut db,repo),0);
+        let write=|data:&[u8],kind| {
+            let mut id=[0;20];
+            assert_eq!(git_odb_write(&mut id,db,data.as_ptr(),data.len(),kind),0);
+            id
+        };
+        let hex=|id:&Oid| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let tree=write(b"",2);
+        let commit=|parents:&[Oid],stamp| {
+            let mut body=format!("tree {}\n",hex(&tree));
+            for id in parents { body.push_str(&format!("parent {}\n",hex(id))); }
+            let who=format!("Example <test@example.invalid> {stamp} +0000");
+            body.push_str(&format!("author {who}\ncommitter {who}\n\nfixture\n"));
+            write(body.as_bytes(),1)
+        };
+        let root=commit(&[],100);
+        let a=commit(&[root],110);
+        let b=commit(&[root],120);
+        let merge=commit(&[a,b],90);
+        let reverse=commit(&[b,a],115);
+        let other=commit(&[],80);
+        git_odb_free(db);
+        for (left,right,pair) in [(a,b,(1,1)),(root,merge,(0,3)),(reverse,merge,(1,1)),
+                                  (merge,other,(4,1)),(merge,merge,(0,0))] {
+            let (mut x,mut y)=(99,99);
+            assert_eq!(rustv_git_graph_ahead_behind(&mut x,&mut y,repo,&left,&right),0);
+            assert_eq!((x,y),pair);
+        }
+        assert_eq!(rustv_git_graph_descendant_of(repo,&merge,&root),1);
+        assert_eq!(rustv_git_graph_descendant_of(repo,&root,&merge),0);
+        assert_eq!(rustv_git_graph_descendant_of(repo,&root,&root),0);
+        let tips=[other,reverse,merge];
+        for id in [root,a,b,reverse] {
+            assert_eq!(rustv_git_graph_reachable_from_any(repo,&id,tips.as_ptr(),tips.len()),1);
+        }
+        assert_eq!(rustv_git_graph_reachable_from_any(repo,&root,std::ptr::null(),0),0);
+        let (mut x,mut y)=(13,17);
+        assert!(rustv_git_graph_ahead_behind(&mut x,&mut y,repo,&tree,&root)<0);
+        assert_eq!((x,y),(13,17));
+    }
+}
+
 unsafe fn check_values(&CStr dest) {
     unsafe {
         check_proxy_options();
@@ -1392,6 +1448,7 @@ unsafe fn check_values(&CStr dest) {
 
 unsafe fn check_worktree(*mut git_repository repo, &CStr dest) {
     unsafe {
+        check_history(repo);
         check_mailmap(repo,dest);
         check_ident(repo);
         check_newlines(repo);

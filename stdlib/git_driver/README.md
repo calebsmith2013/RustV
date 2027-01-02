@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Revision history](../../core/git/git_divergence.rv) follows parents in
+generation or timestamp order. The [adapter](divergence.rv) borrows node
+identities and parent lists from a single walk. RustV tracks each side
+independently, so a shared ancestor ends both counts.
+
 [Read-only configuration](../../core/git/git_backend.rv) accepts a
 configuration document or individual key and value pairs. Snapshots
 read the source iterator once, preserving included rows and duplicates.

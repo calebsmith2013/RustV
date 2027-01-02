@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// History identifiers belong to one walk. Timestamps can be negative,
+// and a zero generation means that a graph entry was unavailable.
+eq struct _GitRevision(int generation, i64 time, list<int> parents);
+struct _GitVisit(_GitRevision revision, int sides, int waiting);
+struct _GitRank(int key, int generation, i64 time);
+
+// Prefer newer generations when both are known. Equal priorities keep
+// their insertion order during a rise and prefer the left child on a tie.
+fn _git_newer(_GitRank a, _GitRank b) -> bool {
+    if a.generation==0 || b.generation==0 { return a.time>b.time; }
+    a.generation>b.generation
+}
+
+// Keep the frontier in a binary heap. A revision can be queued again
+// when a second path changes its reachability while it waits.
+fn _git_history_push(mut list<_GitRank> heap, int key, _GitRevision row) -> list<_GitRank> {
+    let mut pos=list_len(heap);
+    push(heap,_GitRank(key,row.generation,row.time));
+    while pos!=0 {
+        let parent=(pos-1)/2;
+        if !_git_newer(heap[pos],heap[parent]) { break; }
+        list_swap(heap,pos,parent);
+        pos=parent;
+    }
+    heap
+}
+
+// Remove the highest priority entry from a nonempty heap.
+fn _git_history_pop(mut list<_GitRank> heap) -> list<_GitRank> {
+    list_swap_remove(heap,0);
+    let mut pos=0;
+    while pos<list_len(heap)/2 {
+        let mut child=pos*2+1;
+        if child+1<list_len(heap) && _git_newer(heap[child+1],heap[child]) { child+=1; }
+        if !_git_newer(heap[child],heap[pos]) { break; }
+        list_swap(heap,pos,child);
+        pos=child;
+    }
+    heap
+}
+
+// Count each exclusive commit once. A path ends at its first shared
+// ancestor, including merges with more than two parents.
+fn _git_history_count(map<int,_GitVisit> seen, int start) -> int {
+    let mut stack=[start];
+    let mut counted=set<int>();
+    while let some(key)=list_pop(stack) {
+        let some(item)=map_get(seen,key) else { continue; };
+        if item.sides>=3 || !set_insert(counted,key) { continue; }
+        for parent in item.revision.parents { push(stack,parent); }
+    }
+    set_len(counted)
+}
+
+// An ancestor test is strict. Set reachability includes an equal tip,
+// even if its object is absent from a partial repository.
+fn _git_history_equal(int count, bool strict, fn(int) -> bool equal) -> option<i32> {
+    if count==0 { return some(0i32); }
+    for i in 0..count {
+        if equal(i) { return some(if strict { 0i32 } else { 1i32 }); }
+    }
+    none()
+}
+
+// Bit 0 marks the first side, bit 1 all other tips. Once they meet,
+// bit 2 marks ancestors whose history is shared. Track outstanding work
+// as marks change so the walk can stop without scanning the whole heap.
+fn _git_history(int first, list<int> others, bool reach,
+                mut fn(int) -> result<_GitRevision,i32> read) -> result<(int,int,bool),i32> {
+    if list_len(others)==0 { return ok((0,0,false)); }
+    if list_contains(others,first) { return ok((0,0,true)); }
+    let mut seen=map<int,_GitVisit>();
+    let mut heap=list<_GitRank>();
+    let mut incoming=[first,..others];
+    let mut flags=0;
+    let mut pending=0;
+    loop {
+        for key in incoming {
+            let side=if flags==0 { if key==first { 1 } else { 2 } } else { flags };
+            let mut entry=match map_get(seen,key) {
+                some(previous) {
+                    if flags!=0 && (previous.sides&side)==side { continue; }
+                    previous
+                }
+                none() {
+                    match read(key) {
+                        ok(row) { _GitVisit(row,0,0) }
+                        err(code) { return err(if flags==0 || !reach { -1i32 } else { code }); }
+                    }
+                }
+            };
+            entry.sides=entry.sides|side;
+            if entry.sides>=4 {
+                pending-=entry.waiting;
+                entry.waiting=0;
+            } else {
+                pending+=1;
+                entry.waiting+=1;
+            }
+            heap=_git_history_push(heap,key,entry.revision);
+            put(seen,key,entry);
+        }
+        if pending==0 || list_len(heap)==0 { break; }
+        let current=heap[0].key;
+        heap=_git_history_pop(heap);
+        let mut item=option_unwrap_or(map_get(seen,current),_GitVisit(_GitRevision(0,0i64,[]),0,0));
+        flags=item.sides;
+        incoming=item.revision.parents;
+        // During counting, an exclusive root keeps the other paths live
+        // until they are exhausted or the root becomes shared.
+        if flags<4 && (reach || list_len(incoming)!=0) {
+            pending-=1;
+            item.waiting-=1;
+            put(seen,current,item);
+        }
+        if flags==3 { flags=7; }
+    }
+    if reach {
+        let target=option_unwrap_or(map_get(seen,first),_GitVisit(_GitRevision(0,0i64,[]),0,0));
+        return ok((0,0,target.sides>=3));
+    }
+    ok((_git_history_count(seen,first),_git_history_count(seen,others[0]),false))
+}

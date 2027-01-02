@@ -64,10 +64,22 @@ def main():
     source += (ROOT / "stdlib/git_driver/buffers.rv").read_text(encoding="utf-8")
     source += (ROOT / "stdlib/git_driver/values.rv").read_text(encoding="utf-8")
     source += (ROOT / "stdlib/git_driver/backend.rv").read_text(encoding="utf-8")
+    # Private bitfield packing differs between the Windows and Unix ABIs.
+    # A system installation supplies public headers only.
+    private = include.parent / "src/libgit2/commit_list.h"
+    node = ""
+    if private.is_file():
+        header = private.read_text(encoding="utf-8")
+        start = header.index("#define FLAG_BITS")
+        end = header.index("} git_commit_list_node;", start) + len("} git_commit_list_node;")
+        node = (header[start:end] + "\n" +
+                "typedef git_commit_list_node WalkNode;\n"
+                "#ifdef _WIN32\ntypedef uint32_t Marks;\n#else\ntypedef uint16_t Marks;\n#endif\n")
+        source += (ROOT / "stdlib/git_driver/divergence.rv").read_text(encoding="utf-8")
     checks = list(assertions(source))
     if len(checks) < 60:
         raise ValueError("expected the Git adapter's constants and layout assertions")
-    program = "#include <stddef.h>\n#include <git2.h>\n#include <git2/sys/filter.h>\n#include <git2/sys/config.h>\n" + "".join(
+    program = "#include <stddef.h>\n#include <git2.h>\n#include <git2/sys/filter.h>\n#include <git2/sys/config.h>\n" + node + "".join(
         f'_Static_assert({expr}, "{expr}");\n' for expr in checks)
     subprocess.run([*shlex.split(args.cc), "-I", include, "-std=c11", "-fsyntax-only", "-x", "c", "-"],
                    text=True, input=program, check=True)

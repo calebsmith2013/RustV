@@ -6,6 +6,7 @@
 // HTTP decoder, index codec, stable sort, vectors, priority queues, UTF-8 helpers,
 // wildcard matcher, compression windows, pack deltas, similarity scores,
 // patch and config lines, message trailers and cleanup, dates, signatures, filters,
+// revision reachability and divergence,
 // in-memory configuration, snapshots and entry lists,
 // repository option caches, proxies and tracing,
 // index entry maps, startup and shutdown hooks, allocation callbacks and pools,
@@ -21,7 +22,7 @@ fn _git_build_directories(text group, bool windows) -> list<text> {
 // directory in raw name order and supplies just regular C files.
 fn _git_build_sources(text group, text system, fn(text) -> list<text> files) -> list<text> {
     let mut selected = list<text>();
-    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c"];
+    let supplied = ["httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c"];
     for directory in _git_build_directories(group,system=="windows") {
         for file in files(directory) {
             if !list_contains(supplied,file) {
@@ -150,6 +151,9 @@ fn _git_build_defines(text system, bool msvc) -> list<text> {
     push(flags,"git_config_backend_from_string=rustv_git_config_backend_from_string");
     push(flags,"git_config_backend_from_values=rustv_git_config_backend_from_values");
     push(flags,"git_config_backend_snapshot=rustv_git_config_backend_snapshot");
+    push(flags,"git_graph_ahead_behind=rustv_git_graph_ahead_behind");
+    push(flags,"git_graph_descendant_of=rustv_git_graph_descendant_of");
+    push(flags,"git_graph_reachable_from_any=rustv_git_graph_reachable_from_any");
     push(flags,"git_index_entrymap_get=rustv_git_index_entrymap_get");
     push(flags,"git_index_entrymap_put=rustv_git_index_entrymap_put");
     push(flags,"git_index_entrymap_remove=rustv_git_index_entrymap_remove");

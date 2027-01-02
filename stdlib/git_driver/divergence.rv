@@ -1,0 +1,122 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The walk owns each node until git_revwalk_free. Its stable address is
+// a key for this walk only. Leave all marks in the engine node untouched.
+use super::super::engine::git_repository;
+use super::primitives::{rv__GitRevision as Revision,rv__git_history,rv__git_history_equal,RvList};
+use std::ffi::{c_int,c_void};
+use std::mem::{offset_of,size_of};
+use std::ptr::null_mut;
+
+type Oid = [u8;20];
+
+// Nine bits precede the two degrees. The Windows compiler reserves
+// a whole unsigned int for them. Verify both against commit_list.h.
+#[cfg(windows)]
+type Marks = u32;
+#[cfg(not(windows))]
+type Marks = u16;
+#[repr(C)]
+struct WalkNode {
+    Oid oid, i64 time, u32 generation, Marks bits, u16 in_degree, u16 out_degree,
+    *mut *mut WalkNode parents,
+}
+const _: () = {
+    assert!(size_of::<WalkNode>() == 56);
+    assert!(offset_of!(WalkNode, time) == 24);
+    assert!(offset_of!(WalkNode, generation) == 32);
+    assert!(offset_of!(WalkNode, out_degree) == 38 + size_of::<Marks>());
+    assert!(offset_of!(WalkNode, parents) == 48);
+};
+
+unsafe extern "C" {
+    // Create an independent arena for the revision nodes.
+    fn git_revwalk_new(*mut *mut c_void out,*mut git_repository repo) -> c_int;
+    // Release all nodes and parent arrays after their last use.
+    fn git_revwalk_free(*mut c_void walk);
+    // Intern the ID without parsing its object.
+    fn git_revwalk__commit_lookup(*mut c_void walk,*const Oid id) -> *mut WalkNode;
+    // Read metadata through the commit graph or the object store.
+    fn git_commit_list_parse(*mut c_void walk,*mut WalkNode node) -> c_int;
+}
+
+// Borrow parent keys only after the row has been parsed successfully.
+unsafe fn revision(*mut c_void walk,u64 key) -> Result<Revision,c_int> {
+    unsafe {
+        let node=key as *mut WalkNode;
+        let status=git_commit_list_parse(walk,node);
+        if status<0 { return Err(status); }
+        let mut parents=Vec::with_capacity((*node).out_degree as usize);
+        for i in 0..(*node).out_degree as usize {
+            let parent=*(*node).parents.add(i);
+            if parent.is_null() { return Err(-1); }
+            parents.push(parent as u64);
+        }
+        Ok(Revision {p_generation:(*node).generation as u64,p_time:(*node).time,
+            p_parents:RvList::new(parents)})
+    }
+}
+
+// Resolve tips before parsing. That order allows the same revision to
+// participate in multiple paths without retaining extra object handles.
+unsafe fn visit(*mut git_repository repo,*const Oid first,*const Oid others,usize count,bool reach)
+    -> Result<(u64,u64,bool),c_int> {
+    unsafe {
+        let mut walk=null_mut();
+        let status=git_revwalk_new(&mut walk,repo);
+        if status<0 { return Err(status); }
+        let result=(|| {
+            let mut tips=Vec::with_capacity(count);
+            for i in 0..count {
+                let node=git_revwalk__commit_lookup(walk,others.add(i));
+                if node.is_null() { return Err(-1); }
+                tips.push(node as u64);
+            }
+            let target=git_revwalk__commit_lookup(walk,first);
+            if target.is_null() { return Err(-1); }
+            rv__git_history(target as u64,RvList::new(tips),reach,|id| revision(walk,id))
+        })();
+        git_revwalk_free(walk);
+        result
+    }
+}
+
+// Only write both counters after a complete traversal.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_graph_ahead_behind(*mut usize ahead,*mut usize behind,
+    *mut git_repository repo,*const Oid local,*const Oid upstream) -> c_int {
+    unsafe {
+        match visit(repo,local,upstream,1,false) {
+            Ok((a,b,_)) => { *ahead=a as usize; *behind=b as usize; 0 }
+            Err(_) => -1,
+        }
+    }
+}
+
+// Compare full IDs before asking the object database to resolve them.
+unsafe fn reachable(*mut git_repository repo,*const Oid target,*const Oid tips,usize count,bool strict) -> c_int {
+    if count>isize::MAX as usize/size_of::<Oid>() { return -1; }
+    unsafe {
+        if let Some(result)=rv__git_history_equal(count as u64,strict,|i| *target==*tips.add(i as usize)) {
+            return result;
+        }
+        match visit(repo,target,tips,count,true) {
+            Ok((_,_,present)) => present as c_int,
+            Err(code) => code,
+        }
+    }
+}
+
+// A commit is never a strict descendant of itself.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_graph_descendant_of(*mut git_repository repo,*const Oid commit,
+    *const Oid ancestor) -> c_int {
+    unsafe { reachable(repo,ancestor,commit,1,true) }
+}
+
+// The supplied OIDs form one contiguous array.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_graph_reachable_from_any(*mut git_repository repo,*const Oid target,
+    *const Oid tips,usize count) -> c_int {
+    unsafe { reachable(repo,target,tips,count,false) }
+}
