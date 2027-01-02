@@ -491,6 +491,10 @@ for exact ties when changing the conversion back to RGBA8.
 
 Run `python3 tools/contracts.py stdlib.resample stdlib.raster --stage 2` for the scalar
 comparison, cropped and whole-image equivalence, overflow and length checks.
+`tests/programs/media/resample.rv` also checks a cropped half-rounding case in
+the playground, and `tests/browser/docs_worker.cjs` checks sharpened bytes and
+invalid strength through the worker bridge. Run `make docs` followed by
+`printf '[]' | node tests/browser/docs_worker.cjs` for both browser paths.
 
 ## Digital filters
 
