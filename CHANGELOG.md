@@ -10,6 +10,7 @@
 
 ### Added
 
+- Build Android 11+ applications from [RustV screens and actions](stdlib/android/app/README.md). Developer SDKs include the relocatable source kit, Android view host and a sample application. The builder supports ARM64 and x86-64, optional signing and 16 KB page alignment. The kit and built APK include the GPL, runtime exception and credits.
 - Read and write [AVI packets](docs/api/avi.md) with `use std avi;`. Locate MJPEG or PNG frames and PCM audio in file order, including fixed-size video samples, or build a single-RIFF movie and its key frame index from encoded packet lengths.
 - [Compiled console exports](docs/cli.md#export-a-console-program) accept `-O` with the standalone console component. It trades extra link time for a potentially smaller, faster WebAssembly module or HTML export.
 - Supply [text](docs/cli.md#read-a-text-file-in-a-compiled-console) or a [binary file](docs/cli.md#read-binary-input-in-a-compiled-console) of up to 8 MiB to a compiled WebAssembly console. Read bytes and lines from the same cursor with `io.read_stdin` and `io.read_line`. The usual argument and text input limits still apply.

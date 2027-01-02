@@ -436,6 +436,7 @@ def build(repository, test=False, *, profile=None, standalone=None, command_prof
         # Cargo and cross builds can use the staged SDK after it moves.
         rustv_sdl.include_sources(staging / "sources/rustv-sdl")
         lantern_package.platform_http_sources(staging / "sources/winhttp", stage=True)
+        lantern_package.android_app_sources(staging / "sources/android-app", stage=True)
         if standalone is not None:
             # Keep the command profile independent of the hosted SDK and its package manifest.
             subprocess.run([standalone / "rustv", "run", ROOT / "tools/command_profile.rv",

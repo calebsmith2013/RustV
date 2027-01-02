@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Show the guest book, welcome a visitor or close the home screen on Back.
+fn android_event(text event, text value) -> text {
+    if event == "greet" {
+        let name = if value == "" { "friend" } else { value };
+        return android_screen("welcome", "Trail book") +
+            android_heading("Hello, " + name + "!") +
+            android_note("Ready for a walk?", "Stop by the lookout on your way back.") +
+            android_secondary("start", "Start again");
+    }
+    if event == "back" && value == "home" {
+        return android_effect("finish", "");
+    }
+    return android_screen("home", "Trail book") +
+        android_heading("Welcome to the trail") +
+        android_text("Enter your name to sign the guest book.") +
+        android_input("First name", "") +
+        android_button("greet", "Say hello");
+}

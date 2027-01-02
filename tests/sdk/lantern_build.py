@@ -18,6 +18,7 @@ revision = (local / "lantern-engine/REVISION").read_text().strip()
 notice = (local / "lantern-engine/NOTICE").read_text()
 assert revision == sdk.REVISION and revision in notice
 sdk.lantern_package.platform_http_sources(local / "sources/winhttp")
+sdk.lantern_package.android_app_sources(local / "sources/android-app")
 for helper in ("cargo_build.py", "native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
     assert (local / helper).read_bytes() == (ROOT / "tools" / helper).read_bytes(), helper
 licensed = sdk.lantern_package.verify(local / "lantern-engine", sdk.SOURCE)
