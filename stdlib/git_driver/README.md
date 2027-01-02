@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Configuration callbacks](../../core/git/git_config_events.rv) retain the
+physical byte ranges needed to edit a file, including continued lines.
+The [standalone settings reader](../../core/git/git_config.rv) uses the
+same [lexical rules](../../core/git/git_settings.rv) for quotes, keys,
+comments and escapes. A bare key and an empty value remain distinct.
+
 [Commit and tag signatures](../../core/git/git_signatures.rv) preserve
 the original name and email bytes and the sign of a zero time offset.
 Author and committer overrides share a clock reading and fall back to

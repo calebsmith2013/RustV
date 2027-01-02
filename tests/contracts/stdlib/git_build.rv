@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -70,6 +70,11 @@ fn test_git_build_options() -> result<unit> {
                      "git_parse_ctx_init=rustv_git_parse_ctx_init","git_parse_peek=rustv_git_parse_peek",
                      "git_parse_advance_digit=rustv_git_parse_advance_digit",
                      "git_crlf_filter_new=rustv_git_crlf_filter_new",
+                     "git_config_parse=rustv_git_config_parse",
+                     "git_config_parser_init=rustv_git_config_parser_init",
+                     "git_config_parser_dispose=rustv_git_config_parser_dispose",
+                     "git_config_escaped=rustv_git_config_escaped",
+                     "git_config_escapes=rustv_git_config_escapes",
                      "git_signature_free=rustv_git_signature_free",
                      "git_signature_new=rustv_git_signature_new",
                      "git_signature_dup=rustv_git_signature_dup",
@@ -1006,6 +1011,82 @@ fn test_git_build_signature_defaults() -> result<unit> {
         let mut calls = 0;
         let status = _git_person_pair(true,true,|c| { calls=calls*10+if c { 2 } else { 1 }; 0i32 });
         test.equal((status,calls),(0i32,12));
+        ok(())
+    })
+}
+
+fn test_git_build_config_lexing() -> result<unit> {
+    test.expect(_config_keychar(45) && !_config_keychar(46),"key alphabet");
+    test.equal(_setting_space(0,5,|i| text_byte_at("\t \r x",i)),4);
+    test.equal(_setting_line(0,8,false,|i| text_byte_at("\"#\" ; hi",i)),(3,false));
+    test.equal(_setting_key(0,4,|i| text_byte_at("x  =",i)),some((1,some(4))));
+    test.equal(_setting_key(0,1,|i| 97),some((1,none::<int>())));
+    test.expect(is_none(_setting_key(0,3,|i| text_byte_at("x.y",i))),"bad key");
+    let mut bytes = list<int>();
+    let data = "xy\\n\"#\"\\";
+    let more = _setting_decode(0,8,|i| text_byte_at(data,i),|a,b,c| {
+        for j in a..b { push(bytes,text_byte_at(data,j)); }
+        if c!=256 { push(bytes,c); }
+        true
+    });
+    test.equal((more,bytes),(ok(true),[120,121,10,35]));
+    test.equal(_setting_decode(0,2,|i| text_byte_at("\\q",i),|a,b,c| true),err(1));
+    test.equal(_setting_decode(0,2,|i| 97,|a,b,c| false),err(2));
+    trials(|n| {
+        let pad = draw(n,0)%37;
+        let read = |i| if i<pad { 9 } else { 65 };
+        test.equal(_setting_space(0,pad+1,read),pad);
+        let (stop,state) = _setting_line(0,pad+1,true,read);
+        test.equal((stop,state),(pad+1,true));
+        ok(())
+    })
+}
+
+fn test_git_build_config_callbacks() -> result<unit> {
+    let short = "[En.A]";
+    test.equal(_git_setting_header(0,(6,5,0),|i| text_byte_at(short,i)),ok((6,5,0,0)));
+    test.expect(is_err(_git_setting_header(0,(4,0,0),|i| text_byte_at("[A ?",i))),"closing bracket");
+    test.equal(_git_setting_limits(0,6,|i| text_byte_at(short,i)),(6,5,0));
+    let header = "[A \"Z\"]";
+    test.equal(_git_setting_header(0,(7,6,5),|i| text_byte_at(header,i)),ok((7,2,4,5)));
+    let mut out = list<int>();
+    let wrote = _git_setting_section(0,2,4,5,|i| text_byte_at(header,i),|event| {
+        if let _GitSettingEvent::Piece(field,first,last,c) = event {
+            for i in first..last { push(out,text_byte_at(header,i)); }
+            if c<256 { push(out,c); }
+        }
+        0i32
+    });
+    test.expect(wrote,"section copy");
+    test.equal(out,[97,46,90]);
+    let lines = "a\\\n# \n b\n";
+    let last = _git_setting_value(9,_GitSettingRow(0,3,1),0,2,false,|i| text_byte_at(lines,i),|pos,e| 0i32);
+    let some(row) = last else { return err("continuation"); };
+    test.equal((row.at,row.stop,row.number),(6,9,3));
+    test.equal(_git_setting_scan(3,1,|i| text_byte_at("x.y",i),|r,e| -19i32),-19i32);
+    test.equal(_git_setting_scan(2,1,|i| if i==0 { 11 } else { 10 },|r,e| {
+        if r.at==1 && r.number==1 { -7i32 } else { -9i32 }
+    }),-7i32);
+    trials(|n| {
+        let value = int_text(draw(n,0)%123456);
+        let line = "[A] k="+value+"\\\n; ignored\n 42\n";
+        let mut size = 0;
+        while text_byte_at(line,size)!=256 { size+=1; }
+        let mut events = list<(int,int,int)>();
+        let status = _git_setting_scan(size,1,|i| text_byte_at(line,i),|cursor,event| {
+            match event {
+                _GitSettingEvent::Section(start,end,width) { push(events,(start,cursor.at,cursor.number)); }
+                _GitSettingEvent::Variable(start,end,key,finish,grouped,assigned) {
+                    if !grouped || !assigned || finish!=5 || key!=4 { return -1i32; }
+                    push(events,(start,end,cursor.number));
+                }
+                _GitSettingEvent::Finish(grouped) { push(events,(cursor.at,cursor.stop,cursor.number)); }
+                _ { }
+            }
+            0i32
+        });
+        test.equal(status,0i32);
+        test.equal(events,[(0,3,1),(3,size,3),(size,size,4)]);
         ok(())
     })
 }

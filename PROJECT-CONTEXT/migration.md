@@ -190,6 +190,13 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_settings.rv` is compiled into both Git readers. Keep its
+callbacks independent of the SDK. `git_config_events.rv` tracks original
+line spans for edits and preserves each key's spelling. The native
+adapter in `stdlib/git_driver/lines.rv` only lends terminated strings to
+each callback. Verify `stdlib.git_build`, `stdlib.git` and
+`python3 tests/library/git_http.py` for both configuration paths.
+
 `core/git/git_signatures.rv` reads byte ranges for Git identities and
 resolves individual environment fields before configuration. Only an
 absent `user.email` allows `EMAIL`. An approximate date keeps the shared

@@ -66,7 +66,8 @@ of another. Check the lockfile and notices for the build you distribute.
   str.h. The splice operation in str.c credits the Git project. The
   message trailer rules follow libgit2's trailer.c. The date parser,
   relative calendar rules and mail formatting follow its date.c. Identity parsing,
-  environment overrides and header formatting follow signature.c.
+  environment overrides and header formatting follow signature.c. Configuration
+  callbacks and source extents follow config_parse.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

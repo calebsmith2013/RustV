@@ -372,6 +372,38 @@ extern "C" {
     fn rustv_git_signature__writebuf(out:*mut StringBuf, header:*const u8, sig:*const Signature);
     fn rustv_git_signature__equal(a:*const Signature,b:*const Signature) -> bool;
 }
+#[repr(C)]
+struct ConfigReader { path:*const u8, ctx:Cursor }
+type ConfigEntry=unsafe extern "C" fn(*mut ConfigReader,*const u8,*const u8,*const u8,*const u8,usize,*mut c_void)->c_int;
+extern "C" {
+    fn rustv_git_config_parser_init(reader:*mut ConfigReader,path:*const u8,data:*const u8,size:usize)->c_int;
+    fn rustv_git_config_parser_dispose(reader:*mut ConfigReader);
+    fn rustv_git_config_parse(reader:*mut ConfigReader,section:*const c_void,entry:ConfigEntry,
+        comment:*const c_void,end:*const c_void,payload:*mut c_void)->c_int;
+}
+unsafe fn check_config_parser() {
+    unsafe extern "C" fn entry(reader:*mut ConfigReader,section:*const u8,key:*const u8,value:*const u8,
+        start:*const u8,size:usize,payload:*mut c_void)->c_int {
+        let records=&mut *payload.cast::<Vec<(usize,Vec<u8>,Vec<u8>,Option<Vec<u8>>,Vec<u8>)>>();
+        let copy=|p:*const u8| std::ffi::CStr::from_ptr(p.cast()).to_bytes().to_vec();
+        records.push(((*reader).ctx.number,copy(section),copy(key),(!value.is_null()).then(||copy(value)),
+            std::slice::from_raw_parts(start,size).to_vec()));
+        0
+    }
+    let input=b"\xef\xbb\xbf[ReMote \"M\\\"e\"] MiXeD = \"#\"\\\n; empty\n\tmore\\t\xff\nbare\nempty=\n";
+    let mut reader:ConfigReader=std::mem::zeroed();
+    let mut records:Vec<(usize,Vec<u8>,Vec<u8>,Option<Vec<u8>>,Vec<u8>)>=Vec::new();
+    assert_eq!(rustv_git_config_parser_init(&mut reader,b"test\0".as_ptr(),input.as_ptr(),input.len()),0);
+    assert_eq!(rustv_git_config_parse(&mut reader,null_mut(),entry,null_mut(),null_mut(),std::ptr::addr_of_mut!(records).cast()),0);
+    assert_eq!(reader.ctx.remain_len,0);
+    assert_eq!(records.len(),3);
+    assert_eq!(records[0],(3,b"remote.M\"e".to_vec(),b"MiXeD".to_vec(),Some(b"#\tmore\t\xff".to_vec()),
+        b" MiXeD = \"#\"\\\n; empty\n\tmore\\t\xff\n".to_vec()));
+    assert_eq!(records[1].3,None);
+    assert_eq!(records[2].3,Some(Vec::new()));
+    rustv_git_config_parser_dispose(&mut reader);
+}
+
 unsafe fn check_signatures() {
     let (mut a,mut b)=(null_mut(),null_mut());
     let mut out:StringBuf=std::mem::zeroed();
@@ -794,6 +826,7 @@ fn main() {
         check_trailers();
         check_dates();
         check_signatures();
+        check_config_parser();
         check_zstream();
         check_delta();
         check_similarity(&args[1]);
@@ -895,4 +928,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(dir=BUILD) as work:
             exercise(Path(work))
-        print("Bundled Git signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
+        print("Bundled Git configuration, signatures, dates, trailers, strings, path escapes, codecs, buffers, string lists, object names, newline and identity filters, lines, messages, vectors, similarity scores, pack deltas, compression windows, priority queues, stable sorting, index fields, path text, wildcards, pathspecs, regex captures, fixed and chunked clones, trailers and rejected framing passed")
