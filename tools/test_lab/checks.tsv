@@ -2556,6 +2556,8 @@ Limits	compiler.project_manifest	test_program_group_limits	compiler._manifest_de
 Input	compiler.project_manifest	test_program_host_limits	compiler._manifest_host compiler._manifest_source_key compiler.program_manifest	Require a host before host-only settings, validate source arrays and retain the original relative path
 Integrity	compiler.project_manifest	test_project_manifest_archive	compiler.archived_manifest	Accept numbered archive folders and reject a second dependency with a changed prefix, suffix or length
 Limits	compiler.project_manifest	test_archived_manifest_limits	compiler.archived_manifest	Check required package fields, ordinary manifest errors and all four ASCII digits of an archived dependency
+Integrity	compiler.project_lock	test_lock_inputs	compiler.lock_inputs	Deduplicate dependency names, preserve literal aliases and omit root resources and fixtures
+Limits	compiler.project_lock	test_lock_input_errors	compiler.lock_inputs	Stop on the first path, source, token or embedded file error in declaration order
 Limits	compiler.project_lock	test_lock_path_limits	compiler.lock_relative compiler.lock_existing	Check the first invalid path element, preserve interior spaces and reject every truncated lock header
 Integrity	compiler.project_lock	test_lock_contents	compiler.lock_contents compiler.lock_existing	Keep binding and file rows in order and normalize a recognized CRLF lock
 Limits	compiler.project_lock	test_lock_read_limits	compiler.lock_contents compiler._lock_first compiler.lock_change	Stop at the first read error and distinguish replacements, ordering changes and missing final newlines
