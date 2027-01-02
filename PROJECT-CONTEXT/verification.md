@@ -2862,6 +2862,9 @@ to check the shared PNG code. The PNG reader uses the window-aware
 decoder directly. In `tests/contracts/kernel/png_deflate.rv` also exercise
 the native prelude's full and prefix entry points. A short stored block
 can supply a prefix even when a full decode must report truncation.
+Check status 5, zero offsets and an untouched row for both short headers
+and short payloads. The private `_truncated` helper belongs to the gzip
+reader, which the PNG kernel does not link.
 Use `--from-input 0 --cases 66` to cover every row length.
 In `tests/contracts/kernel/png_chunks.rv`,
 classify each pixel by coordinate independently of the decoder's pass

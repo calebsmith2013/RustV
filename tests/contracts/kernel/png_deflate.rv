@@ -86,13 +86,17 @@ export fn test_kernel_png_deflate(int n, native.View data, native.Buffer out,
     // prefix read, while a complete read must report premature EOF.
     let available = n%65;
     let truncated = native.slice(native.view(file),43,5+available);
+    // The raw decoder reports status 5 for a short header or payload.
+    // A stored block must be complete before a full read copies any bytes.
+    native.fill_u8(row,0,65,0xa5);
+    let header = native.inflate(native.slice(truncated,0,n%5),0,0,65,row,tables);
+    if header.status!=5 || header.end!=0 || header.written!=0 || !guard(row,0) {
+        return violation(report,b"stored header truncation");
+    }
     let short = native.inflate(truncated,0,0,65,row,tables);
-    let eof = native._truncated();
-    if eof.status!=5 || eof.end!=0 || eof.written!=0 ||
-        short.status!=eof.status || short.end!=eof.end || short.written!=eof.written {
+    if short.status!=5 || short.end!=0 || short.written!=0 || !guard(row,0) {
         return violation(report,b"stored stream truncation");
     }
-    native.fill_u8(row,0,65,0xa5);
     if native.inflate_prefix(truncated,0,native.region(row,0,available),tables)!=available ||
         !native.equal(native.slice(native.view(row),0,available),native.slice(native.view(raw),0,available)) ||
         !guard(row,available) || native.inflate_prefix(truncated,0,native.region(row,0,available+1),tables)!=0 {
