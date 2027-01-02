@@ -130,3 +130,44 @@ In a source checkout, run `python3 tests/sdk/android_app.py` with `RUSTV1`
 and `RUSTC` set. It stages and moves the kit, checks its files and runs a
 host JVM test with checked JNI. Add `--apk` for both Android ABIs. The
 tests run locally and do not install anything on a device.
+
+## Check screens on Android
+
+Run a trusted [screen script](example/checks/navigation.rv) against the
+actual Android views. Use an unlocked test emulator or a dedicated test
+device with API 30 or later. Provide the Android tools listed above and
+put `adb` on your `PATH`. Select the exact device from `adb devices`.
+
+```sh
+python3 "$kit/test.py" "$kit/example" "$kit/example/checks/navigation.rv" \
+  --serial "$SERIAL"
+```
+
+Keep scripts in a separate directory such as `checks/`. Put commands
+inside a normal RustV `fn main()`. The driver runs the script on the
+host first, then executes its steps in order on the Android UI thread.
+Use fixtures for values and keep secrets out of test scripts. The first
+failed check reports the step number.
+
+| Command | Purpose |
+| --- | --- |
+| `expect_screen(state)` | Check the active RustV screen name |
+| `expect_text(label)` | Find an exact text label in the rendered view tree |
+| `enter_text(value)` | Fill the current text field |
+| `tap_text(label)` | Activate the first matching button or row by label |
+| `press_back()` | Invoke the activity's Back handler |
+| `send_event(action, value)` | Simulate an incoming event or a platform callback |
+| `expect_effect(action, value)` | Check and consume the recorded platform operation |
+
+The driver builds a test-only APK under a random package name with a
+disposable key. It uses only top-level RustV sources from the project
+and a test activity with no requested permissions. It omits the project's
+manifest, Java extensions, resources and release signing identity. Effects
+are recorded, so a test can assert an operation such as opening a link
+without performing it. Check real platform integration separately.
+
+The script can produce up to 1,024 commands and 1 MiB of data. Avoid
+unrelated standard output. The driver uses `adb install -R -t` to prohibit
+replacement and tries to remove the temporary package after either success
+or failure. Keep the device connected until removal finishes. If interrupted,
+look for the generated `org.rustv.probe.p…` package on that test device.

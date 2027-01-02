@@ -34,7 +34,8 @@ def android_app_inputs(root=None):
     source = root / "stdlib/android/app"
     names = ("README.md", "build.py", "lib.rv", "bridge.rv", "ui.rv",
              "java/org/rustv/android/Bridge.java", "java/org/rustv/android/RustVActivity.java",
-             "example/AndroidManifest.xml", "example/main.rv")
+             "example/AndroidManifest.xml", "example/main.rv", "example/checks/navigation.rv",
+             "test.py", "test/AndroidManifest.xml", "test/Runner.java", "test/steps.rv")
     files = {name: source / name for name in names}
     files["frame.rv"] = source.parent / "frame.rv"
     files["LICENSE"] = root / "LICENSE"

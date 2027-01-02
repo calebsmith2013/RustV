@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Check a moved source kit, the JNI boundary and optionally a two-ABI APK."""
 import argparse
+import importlib.util
 import os
 from pathlib import Path
 import runpy
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -64,6 +67,47 @@ def jvm(kit, work, driver, backend):
     command("java", "-Xcheck:jni", "-cp", work, f"-Djava.library.path={work}", "org.rustv.android.BridgeCheck")
 
 
+def screens(kit, work, driver):
+    spec = importlib.util.spec_from_file_location("screen_checks", kit / "test.py")
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    package = "org.rustv.probe.p0123456789"
+    source = kit / "example"
+    folder = work / "screen project"
+    script = source / "checks/navigation.rv"
+    count = probe.prepare(source, script, folder, driver, package)
+    assert count == 13 and "Jun 🌿" in (folder / "assets/steps.txt").read_text(encoding="utf-8")
+    manifest = ET.parse(folder / "AndroidManifest.xml").getroot()
+    android = "{http://schemas.android.com/apk/res/android}"
+    assert manifest.get("package") == manifest.find("instrumentation").get(android + "targetPackage") == package
+    assert manifest.find("application").get(android + "testOnly") == "true"
+    assert manifest.find("uses-permission") is None
+    assert {path.name for path in folder.rglob("*.java")} == {"Runner.java"}
+    assert {path.name for path in folder.rglob("*.rv")} == {"main.rv"}
+    with patch.object(probe.subprocess, "check_output", return_value=b"unexpected print"):
+        reject(lambda: probe.prepare(source, script, work / "invalid", driver, package))
+
+    # Exercise cleanup and refusal without touching a connected device.
+    adb = ("adb", "-s", "selected")
+    def run():
+        probe.run_device(adb, "test.apk", package, count)
+
+    with patch.object(probe, "output", return_value="package:" + package) as calls:
+        reject(run)
+        assert calls.call_count == 1
+    for success in (True, False):
+        reply = "INSTRUMENTATION_RESULT: rustv=passed 13\nINSTRUMENTATION_CODE: -1" if success else "failed"
+        with patch.object(probe, "output", side_effect=["", "Success", reply, "Success"]) as calls, \
+                patch("builtins.print"):
+            if success:
+                run()
+            else:
+                reject(run)
+            assert all(call.args[:3] == adb for call in calls.call_args_list)
+            assert calls.call_args_list[1].args[3:6] == ("install", "-R", "-t")
+            assert calls.call_args_list[-1].args[3:] == ("uninstall", package)
+
+
 def elf(image, machine):
     # ELF64 little-endian. Confirm the architecture and each loadable segment's alignment.
     assert image[:6] == b"\x7fELF\x02\x01"
@@ -108,6 +152,7 @@ def main():
         work = Path(directory)
         kit = stage(work)
         jvm(kit, work, args.rustv1, args.rustc)
+        screens(kit, work, args.rustv1)
         if args.apk:
             apk(kit, work, args.rustv1, args.rustc)
 

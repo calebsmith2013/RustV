@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run a sequence against the Android views of a disposable controller host.
+fn expect_screen(text state) { print(android_line("screen", state, "", "")); }
+fn expect_text(text label) { print(android_line("label", "", label, "")); }
+fn enter_text(text value) { print(android_line("input", "", value, "")); }
+fn tap_text(text label) { print(android_line("tap", "", label, "")); }
+fn press_back() { print(android_line("back", "", "", "")); }
+fn send_event(text name, text value) { print(android_line("send", name, value, "")); }
+fn expect_effect(text name, text value) { print(android_line("effect", name, value, "")); }

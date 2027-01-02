@@ -640,6 +640,13 @@ relocated bundle, malformed calls, Unicode, concurrent callbacks and
 JNI local frames on a checked JVM. Add `--apk` with the [Android tools](../stdlib/android/app/README.md)
 installed to check both ABIs and the ELF and ZIP offsets for 16 KB pages.
 
+The optional `stdlib/android/app/test.py` driver compiles a RustV script
+on the host and packages only the controller in a test-only application.
+Keep its instrumentation and manifest outside the production Java and
+resource paths. Run the [sample script](../stdlib/android/app/README.md#check-screens-on-android)
+on a selected emulator. Host tests check identity isolation and cleanup
+after failures without invoking ADB.
+
 ## Direct Android HTTP
 
 The [shared client](../stdlib/platform_http/lib.rv) owns the URL, field

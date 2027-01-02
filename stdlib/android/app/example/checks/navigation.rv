@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn main() {
+    expect_screen("home");
+    expect_text("Welcome to the trail");
+    enter_text("Jun 🌿");
+    tap_text("Say hello");
+    expect_screen("welcome");
+    expect_text("Hello, Jun 🌿!");
+    press_back();
+    expect_screen("home");
+    tap_text("Say hello");
+    expect_text("Hello, friend!");
+    tap_text("Start again");
+    press_back();
+    expect_effect("finish", "");
+}
