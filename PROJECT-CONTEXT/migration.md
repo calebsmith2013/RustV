@@ -190,6 +190,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_backend.rv` splits a memory pair at its first equals
+sign. A flag has no value and differs from an explicit empty string.
+Configuration documents use the same section parser as disk files.
+A snapshot accepts `GIT_ITEROVER` only from the next-entry callback.
+Open before sharing a backend, then retain each lookup independently
+of the backend's lifetime. Use `stdlib.git_exports` to check a snapshot
+after closing the source, and `stdlib.git_build` for the error paths.
+
 `core/git/git_values.rv` indexes raw key bytes and retains the position
 of the latest value. Duplicate and included keys cannot be updated as
 a single file entry. Never share owned strings between list copies.

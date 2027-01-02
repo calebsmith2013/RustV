@@ -4,7 +4,7 @@ use std test;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -90,6 +90,9 @@ fn test_git_build_options() -> result<unit> {
                      "git_config_list_iterator_new=rustv_git_config_list_iterator_new",
                      "git_config_list_entry_free=rustv_git_config_list_entry_free",
                      "git_config_list_add_string=rustv_git_config_list_add_string",
+                     "git_config_backend_from_string=rustv_git_config_backend_from_string",
+                     "git_config_backend_from_values=rustv_git_config_backend_from_values",
+                     "git_config_backend_snapshot=rustv_git_config_backend_snapshot",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -1491,6 +1494,58 @@ fn test_git_build_value_lists() -> result<unit> {
         test.equal((status,calls),if fail<length { (-5i32,fail+1) } else { (0i32,length) });
         test.equal(_git_value_next(length,length),(-31i32,length));
         test.equal(_git_value_next(length,MAX_INT),(-31i32,MAX_INT));
+        ok(())
+    })
+}
+
+fn test_git_build_config_backends() -> result<unit> {
+    test.equal(_git_config_name(none(),b"Name"),b"name\0");
+    test.equal(_git_config_name(some(b"remote.Origin"),b"Fetch"),b"remote.Origin.fetch\0");
+    test.equal(_git_config_name(some(hex"61ff"),hex"41ff"),hex"61ff2e61ff00");
+    test.equal(_git_config_pair(b""),_GitConfigStep::EmptyKey);
+    test.equal(_git_config_pair(b"=value"),_GitConfigStep::EmptyKey);
+    test.equal(_git_config_pair(b"flag"),_GitConfigStep::Store(b"flag\0",none()));
+    test.equal(_git_config_pair(b"X="),_GitConfigStep::Store(b"X\0",some(b"\0")));
+    test.equal(_git_config_pair(b"a.b=x=y"),_GitConfigStep::Store(b"a.b\0",some(b"x=y\0")));
+    let mut steps=list<_GitConfigStep>();
+    test.equal(_git_config_open(_GitConfigData::Document(b""),|step| {push(steps,step);0i32}),0i32);
+    test.equal(list_len(steps),0);
+    for status in [0i32,-4i32] {
+        let expected=if status<0i32 { -1i32 } else { 0i32 };
+        test.equal(_git_config_open(_GitConfigData::Document(b"text"),|step| {
+            test.equal(step,_GitConfigStep::Parse(b"text"));
+            status
+        }),expected);
+        test.equal(_git_config_open(_GitConfigData::Pairs([b"one",b"two"]),|step| {
+            push(steps,step);
+            status
+        }),expected);
+    }
+    test.equal(steps,[_git_config_pair(b"one"),_git_config_pair(b"two"),_git_config_pair(b"one")]);
+    let snapshot=_GitConfigData::Snapshot;
+    test.equal(_git_config_open(snapshot,|step| -31i32),-31i32);
+    test.equal(_git_config_open(snapshot,|step| if step==_GitConfigStep::Next { -5i32 } else { 0i32 }),-5i32);
+    test.equal(_git_config_open(snapshot,|step| if step==_GitConfigStep::Copy { -31i32 } else { 0i32 }),-31i32);
+    trials(|n| {
+        let count=draw(n,3)%25;
+        let mut copied=0;
+        let mut need=0;
+        test.equal(_git_config_open(snapshot,|step| {
+            if need==0 {
+                test.equal(step,_GitConfigStep::Iterator);
+                need=1;
+            } else if need==1 {
+                test.equal(step,_GitConfigStep::Next);
+                if copied==count { return -31i32; }
+                need=2;
+            } else {
+                test.equal(step,_GitConfigStep::Copy);
+                copied+=1;
+                need=1;
+            }
+            0i32
+        }),0i32);
+        test.equal(copied,count);
         ok(())
     })
 }

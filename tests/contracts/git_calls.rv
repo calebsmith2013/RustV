@@ -1316,10 +1316,51 @@ unsafe fn check_config_values() {
     }
 }
 
+// The backend owns the original input. A snapshot owns a new copy
+// including flag-only rows, duplicates and literal equals signs.
+unsafe fn check_config_backend() {
+    extern "C" {
+        fn rustv_git_config_backend_from_string(*mut *mut c_void out,*const u8 input,usize size,*const c_void opts) -> c_int;
+        fn rustv_git_config_backend_from_values(*mut *mut c_void out,*const *const u8 input,usize count,*const c_void opts) -> c_int;
+        fn git_config_new(*mut *mut c_void out) -> c_int;
+        fn git_config_add_backend(*mut c_void cfg,*mut c_void backend,c_int level,*const git_repository repo,c_int force) -> c_int;
+        fn git_config_snapshot(*mut *mut c_void out,*mut c_void cfg) -> c_int;
+        fn git_config_get_string(*mut *const c_char out,*const c_void cfg,*const u8 key) -> c_int;
+        fn git_config_get_bool(*mut c_int out,*const c_void cfg,*const u8 key) -> c_int;
+    }
+    unsafe {
+        for pairs in [false,true] {
+            let mut backend=null_mut();
+            let mut config=null_mut();
+            let mut snapshot=null_mut();
+            if pairs {
+                let input=[b"a.key=old\0".as_ptr(),b"a.flag\0".as_ptr(),b"a.key=x=y\0".as_ptr()];
+                assert_eq!(rustv_git_config_backend_from_values(&mut backend,input.as_ptr(),input.len(),std::ptr::null()),0);
+            } else {
+                let mut source=b"[a]\nKeY=old\nflag\nKEY=x=y\n".to_vec();
+                assert_eq!(rustv_git_config_backend_from_string(&mut backend,source.as_ptr(),source.len(),std::ptr::null()),0);
+                source.fill(0);
+            }
+            assert_eq!(git_config_new(&mut config),0);
+            assert_eq!(git_config_add_backend(config,backend,5,std::ptr::null(),0),0);
+            assert_eq!(git_config_snapshot(&mut snapshot,config),0);
+            git_config_free(config);
+            let mut value=std::ptr::null();
+            let mut on=0;
+            assert_eq!(git_config_get_string(&mut value,snapshot,b"a.key\0".as_ptr()),0);
+            assert_eq!(CStr::from_ptr(value).to_bytes(),b"x=y");
+            assert_eq!(git_config_get_bool(&mut on,snapshot,b"a.flag\0".as_ptr()),0);
+            assert_eq!(on,1);
+            git_config_free(snapshot);
+        }
+    }
+}
+
 unsafe fn check_values(&CStr dest) {
     unsafe {
         check_proxy_options();
         check_config_values();
+        check_config_backend();
         check_index_map();
         check_lifetime();
         check_patterns();

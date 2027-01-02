@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Read-only configuration](../../core/git/git_backend.rv) accepts a
+configuration document or individual key and value pairs. Snapshots
+read the source iterator once, preserving included rows and duplicates.
+The [backend](backend.rv) publishes the list only after a successful read.
+
 [Configuration lists](../../core/git/git_values.rv) retain every value
 in file order. Reads select the last value. A write requires a single
 entry from the file being edited. The [list adapter](values.rv) keeps

@@ -549,6 +549,10 @@ mod paths {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_values.rs"));
     }
 
+    mod backend {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/git_backend.rs"));
+    }
+
     mod lifetime {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/git_lifetime.rs"));
     }
