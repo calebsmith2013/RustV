@@ -123,6 +123,13 @@ or encoding a web program. Check both export paths against the seed with
 compiler must have a WebAssembly prefix and a Base64 alphabet. This check
 guards the script insertion point and does not authenticate the SDK. With `RUSTV_DOCS` set to the matching manual, run `python3 tests/sdk/playground_export.py build`.
 
+Standalone console exports pass the RustV `WebCodegen` record from
+`web_sources` to `web_backend`. Keep source selection, validation and flag
+order in [web_options.rv](../compiler/web_options.rv). `-O` retains size
+optimization, `-O3` requests speed and `--simd` enables SIMD128 independently.
+Check the emitted arguments with the `compiler.web_options` contracts and
+run `tests/sdk/console_component.py` against an installed console kit.
+
 ## Formatting source
 
 `compiler/source_format.rv` consumes the original source and the scan of the masked outer strings. Read spellings from the original text, using both boundaries already reported by `compiler_tokens`. Resolve a following offset before slicing so even a multiline call borrows the source. Keep a type nesting stack separate from the delimiter stack so shifts in parenthesized array lengths still join. Defer empty rows until the next nonempty line. `format_options` retains path indices so native names survive without UTF-8 conversion. `format_files` must prepare every edit before publishing check diagnostics or saving anything. Each save still rechecks the source on disk. `test_format_document` distinguishes an ordinary bitwise or from a parameter list and checks continuation indentation after assignments and before method calls. `bootstrap/format.rs` compares tokens again before writing any file and keeps the seed formatter independent. Run `python3 tests/compiler/format.py build/rustv2` and `python3 tests/stages/bit_updates.py` for formatting and shift coverage.

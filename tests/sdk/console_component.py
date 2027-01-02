@@ -71,6 +71,11 @@ def verify(kit, primary, dist, work):
     assert inline == raw.read_bytes()
     for flags, error in [
         (["--console", "-O", "-O"], "duplicate -O"),
+        (["--console", "-O3", "-O3"], "duplicate -O3"),
+        (["--console", "-O", "-O3"], "choose either -O or -O3"),
+        (["--simd", "--console", "--simd"], "duplicate --simd"),
+        (["--playground", "--console", "--simd"], "needs a compiled --console"),
+        (["-O3"], "needs a compiled --console"),
         (["-O"], "needs a compiled --console"),
         (["--playground", "--console", "-O"], "needs a compiled --console"),
     ]:
@@ -88,6 +93,15 @@ def verify(kit, primary, dist, work):
     assert [base64.b64decode(s).decode() for s in initial["args"]] == ["-O"]
     code = re.search(r'^const RUSTV_GAME = "(.+)";$', document, re.M)[1]
     assert base64.b64decode(code, validate=True) == optimized
+    speed = work / "speed.wasm"
+    call("web", "--console", "-O3", source, "-o", speed, env=env)
+    vector = work / "vector.html"
+    call("web", "--simd", "--console", source, "-O3", "-o", vector, "--", "--simd", "-O3", env=env)
+    vector_html = vector.read_text(encoding="utf-8")
+    options = json.loads(re.search(r"^const RUSTV_INPUT = (.+);$", vector_html, re.M)[1])
+    assert [base64.b64decode(s).decode() for s in options["args"]] == ["--simd", "-O3"]
+    payload = re.search(r'^const RUSTV_GAME = "(.+)";$', vector_html, re.M)[1]
+    vector_program = base64.b64decode(payload, validate=True)
     run = """const {compiledProgram} = require(process.argv[1]);
 const {status, stdout, stderr, error} = compiledProgram(require("fs").readFileSync(0))(
     {args:JSON.parse(process.argv[2]), stdin:""});
@@ -97,7 +111,7 @@ process.stdout.write(JSON.stringify([status, stdout, stderr]));"""
         reference = subprocess.run([native, *args], cwd=work, capture_output=True,
                                    text=True, encoding="utf-8", timeout=60)
         assert reference.returncode == (0 if len(args) == 1 else 2), reference
-        for program in [inline, optimized]:
+        for program in [inline, optimized, speed.read_bytes(), vector_program]:
             actual = json.loads(subprocess.check_output(
                 ["node", "-e", run, ROOT / "web/worker.js", json.dumps(args)],
                 cwd=work, input=program, timeout=60))
