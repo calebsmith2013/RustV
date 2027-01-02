@@ -2579,36 +2579,33 @@ impl Parser {
         &mut self, scope: &Scope, pos: usize, target: &str,
         types: &str, slots: &[super::inference::Id],
     ) -> Result<String> {
-        let (arity, by_key) = syntax::rv_sort_callback(target.to_owned());
+        use syntax::rv_SortRead as Read;
         let signature = self.declarations.typing.instantiate(target, Some(pos), slots);
-        let [items, callback, rest @ ..] = signature.inputs.as_slice() else {
-            return Err("missing sorting signature".into());
-        };
-        self.expect("(")?;
-        let values_at = self.words.pos;
-        let values = self.expression(scope, 0)?;
-        self.expect_expression(scope, values_at, *items);
-        self.expect(",")?;
-        let callback_at = self.words.pos;
-        let stored = self.stored_argument(scope);
-        let arity = arity as usize;
-        let key = if stored { self.forward_value(scope, arity)? }
-            else { self.callback_argument(scope, arity, true, false, false)? };
-        self.expect_expression(scope, callback_at, *callback);
-        let limit = if by_key && self.at(",")
-            && self.words.as_slice().get(1).is_none_or(|next| next != ")")
-        {
-            self.discard()?;
-            let start = self.words.pos;
-            let limit = self.expression(scope, 0)?;
-            self.expect_expression(scope, start, *rest.first().ok_or("missing sort limit type")?);
-            Some(limit)
-        } else {
-            None
-        };
+        let words = self.words.all.clone();
+        let output = syntax::rv_sort_call(
+            target.to_owned(), types.to_owned(), self.synchronous, signature.inputs.len() as u64,
+            |at| words.get(at as usize).cloned().unwrap_or_default(),
+            |step| {
+                self.expect(if matches!(step, Read::v_Value(0)) { "(" } else { "," })?;
+                let start = self.words.pos;
+                let (index, expression, stored) = match step {
+                    Read::v_Value(index) => (index as usize, self.expression(scope, 0)?, false),
+                    Read::v_Callback(arity) => {
+                        let stored = self.stored_argument(scope);
+                        let key = if stored { self.forward_value(scope, arity as usize)? }
+                            else { self.callback_argument(scope, arity as usize, true, false, false)? };
+                        (1, key, stored)
+                    }
+                };
+                if let Some(&ty) = signature.inputs.get(index) {
+                    self.expect_expression(scope, start, ty);
+                }
+                Ok((expression, stored, self.words.pos as u64))
+            },
+        )?;
         self.end_arguments()?;
         self.declarations.typing.graph.remember(pos, self.words.pos, signature.output);
-        Ok(syntax::rv_sort_expression(by_key, types.to_owned(), values, key, limit, stored, self.synchronous))
+        Ok(output)
     }
 
     fn runtime_site(&mut self, pos: usize) -> Option<usize> {

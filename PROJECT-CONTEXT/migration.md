@@ -32,6 +32,12 @@ For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. T
 
 `compiler/mutations.rv` classifies collection updates, delays the mutable borrow and checks candidate counter arms. `bootstrap/mutations.rs` supplies typed operands and records optimized text reads for traces. Do not substitute an indexed source after borrowing a destination, since that can change the first reported bounds error. Run `python3 tools/contracts.py compiler.mutations --stage 2`.
 
+`sort_call` in `compiler/call_values.rv` selects the callback arity
+and asks the parser to read optional limits only for key sorts. Its
+callback returns the position after each expression. Preserve that
+cursor for malformed input and check the limit type after reading the
+expression. The seed mirrors this order in `bootstrap/syntax_seed.rs`.
+
 `compiler/call_values.rv` emits typed option and result constructors, sorting calls and record literals. The inference graph still records source types in `bootstrap/parser.rs`. Keep stored callbacks before a limit and inline captures after it to let a limit mutate their inputs. On an arity mismatch retain the full argument list. Run `python3 tools/contracts.py compiler.call_values --stage 2` and `python3 tests/stages/inference_holes.py`.
 
 `compiler/callbacks.rv` checks named, inline and frozen callback inputs. Report the argument count before the mutation requirement on named parameters. The same file emits borrowed, relayed and native callbacks. Scan for a single use only when forwarding a read-only async parameter. The parser records a shared owner when the callback cannot move. Preserve the independent seeds in `bootstrap/parser.rs` and `bootstrap/function_values.rs`. Run `python3 tools/contracts.py compiler.callbacks`.

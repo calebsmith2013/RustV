@@ -30,6 +30,27 @@ fn sort_expression(bool by_key, text types, text items, text key, option<text> l
                "(items, ",argument,", limit)",wait,"}"],"")
 }
 
+// Read items, a callback, and optionally a limit in source order.
+// The reader returns the emitted expression, whether it was a stored
+// callback, and the cursor after the argument.
+eq enum SortRead { Value(int), Callback(int) }
+
+// A trailing comma is part of the closing delimiter, even for a key sort.
+fn sort_call(text target, text types, bool synchronous, int inputs, fn(int) -> text word,
+             mut fn(SortRead) -> result<(text,bool,int)> read) -> result<text> {
+    if inputs<2 { return err("missing sorting signature"); }
+    let (arity,by_key) = sort_callback(target);
+    let (items,_,_) = read(SortRead::Value(0))?;
+    let (key,stored,at) = read(SortRead::Callback(arity))?;
+    let mut limit = none::<text>();
+    if by_key && word(at)=="," && word(at+1)!=")" {
+        let (value,_,_) = read(SortRead::Value(2))?;
+        if inputs<3 { return err("missing sort limit type"); }
+        limit=some(value);
+    }
+    ok(sort_expression(by_key,types,items,key,limit,stored,synchronous))
+}
+
 // The constructor decides which input type to check. A missing error
 // type on a result defaults to text before inference sees the payload.
 struct ValueConstructor(bool optional, text variant, option<int> input, bool default_error);
