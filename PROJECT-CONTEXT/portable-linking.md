@@ -644,6 +644,14 @@ bytes under `assets/rustv-notices/` before alignment and signing.
 `tests/sdk/android_app.py` checks a relocated kit, the source checkout
 and collisions with existing assets.
 
+The optional `stdlib/android/app/test.py` driver compiles a RustV script
+on the host and packages only the controller in a test-only application.
+Keep its instrumentation and manifest outside the production Java and
+resource paths. Run the [sample script](../stdlib/android/app/README.md#check-screens-on-android)
+on a selected emulator. Host tests check identity isolation and cleanup
+after failures without invoking ADB. The driver checks UTF-8, command names,
+reserved fields and size bounds before assembling the test package.
+
 ## Direct Android HTTP
 
 The [shared client](../stdlib/platform_http/lib.rv) owns the URL, field
