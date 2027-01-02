@@ -60,6 +60,8 @@ Detect a bitmap format from its header and decode a still RGBA image. Malformed 
 
 Decode with an explicit extension such as `tga` or `png` without a leading dot. Unknown formats and bytes incompatible with the selected decoder fail.
 
+For an independent MJPEG packet, use `raster.decode_as(packet, "mjpeg")`. The packet must start and end with the JPEG markers. A baseline frame without any Huffman definition (DHT) before its first scan uses the standard T.81 Annex K tables. The decoder honors explicit tables and reports incomplete definitions. The `"jpeg"`, `"jpg"` and automatic decoders continue to require tables in the file. Extract individual packets from the container first.
+
 ## Crop and scale a region
 
 Copy two pixels from the top row, enlarge the strip with crisp edges and fit a thumbnail in an eight-by-eight box. The doubled RGBA strip is four pixels wide. The thumbnail is eight by four because its source is twice as wide as it is tall.

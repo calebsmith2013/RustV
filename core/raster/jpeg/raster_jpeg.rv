@@ -7,10 +7,11 @@ use native;
 
 // Process JPEG markers and entropy-coded scans through the end marker.
 fn _j_decode(native.View data, _JFrame frame, native.Buffer work, native.Buffer pixels,
-             native.Buffer out, bool direct) -> result<int,int> {
+             native.Buffer out, bool direct, bool mjpeg) -> result<int,int> {
     let state = native.view(work);
     let mut pos = 2;
     let mut have_frame = false;
+    let mut have_dht = false;
     let mut scans = 0;
     native.put_u8(work, 42, 255);
     while pos < native.length(data) {
@@ -44,11 +45,18 @@ fn _j_decode(native.View data, _JFrame frame, native.Buffer work, native.Buffer 
             _j_quant(data, start, end, work)?;
         } else if tag == 0xc4 {
             _j_huffman(data, start, end, work)?;
+            have_dht = true;
         } else if tag == 0xdd {
             if start + 2 != end { return err(4); }
             native.put_u16(work, 40, _be16(data, start));
         } else if tag == 0xda {
             if !have_frame || scans >= 512 { return err(5); }
+            // AVI frames may omit DHT completely. Only supply the standard
+            // tables for an explicit baseline MJPEG packet. Preserve the
+            // decoder's missing-table errors if any DHT was supplied.
+            if mjpeg && scans == 0 && !have_dht && native.u8(data, frame.start - 1) == 0xc0 {
+                _j_huffman(_j_annex_k(), 0, 416, work)?;
+            }
             scans += 1;
             pos = if frame.predictive {
                 _jl_scan(data, start, end, frame, work, pixels)?

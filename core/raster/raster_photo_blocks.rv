@@ -18,11 +18,11 @@ fn _j_space(_JFrame frame) -> int {
 
 // The first workspace holds the tables. The planes follow in block order.
 fn _j_render(native.View data, _JFrame frame, native.Buffer out,
-             native.Buffer pool, bool direct) -> result<int,int> {
+             native.Buffer pool, bool direct, bool mjpeg) -> result<int,int> {
     let size = _j_space(frame);
     let mem = _photo_take(pool, 0, size)?;
     _j_decode(data, frame, native.region(mem, 0, 9728),
-              native.region(mem, 9728, size - 9728), out, direct)
+              native.region(mem, 9728, size - 9728), out, direct, mjpeg)
 }
 
 // VP8L needs two transform maps, a palette, an optional entropy map,

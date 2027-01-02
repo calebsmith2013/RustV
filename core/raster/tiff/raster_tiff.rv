@@ -114,7 +114,7 @@ fn _t_finish(native.Buffer out, _TSpec t) {
 fn _t_jpeg(native.View data, _TSpec t, native.View src) -> result<image> {
     if !_prefix(src, hex"ffd8") { return err("missing TIFF JPEG start"); }
     let count = t.tables.count;
-    if count == 0 { return _read_jpeg(src, t.color == 2); }
+    if count == 0 { return _read_jpeg(src, t.color == 2, false); }
     let tables = native.slice(data, t.tables.start, count);
     if count < 4 { return err("short TIFF JPEG tables"); }
     let total = count + native.length(src) - 4;
@@ -125,7 +125,7 @@ fn _t_jpeg(native.View data, _TSpec t, native.View src) -> result<image> {
         native.copy(file_out, count - 2, src, 2, native.length(src) - 2);
         ok(total)
     })?;
-    payload(file, |jpeg| { _read_jpeg(jpeg, t.color == 2) })
+    payload(file, |jpeg| { _read_jpeg(jpeg, t.color == 2, false) })
 }
 
 // Decode a JPEG-compressed TIFF block into the destination.
