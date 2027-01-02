@@ -319,11 +319,12 @@ fn pattern_record(list<text> tokens, int origin, int start, int depth, text tag,
     })?;
     let mut members = list<(text,int)>();
     let mut positions = list<(text,int)>();
-    for name in map_keys(fields) {
-        if let some((at,id)) = map_get(fields,name) {
-            push(members,(name,id));
-            push(positions,(name,at));
-        }
+    // The map's keys and values have the same ascending field order.
+    let values = map_values(fields);
+    for i,name in map_keys(fields) {
+        let (at,id) = values[i];
+        push(members,(name,id));
+        push(positions,(name,at));
     }
     visit(PatternSite::Named(origin,tag,positions,rest))?;
     ok((end,add(MatchPart::Named(tag,members,rest))))
@@ -428,7 +429,7 @@ fn pattern_node(list<text> tokens, int start, int depth,
                 mut fn(MatchPart) -> int add)
     -> result<(int,int),(int,text)> {
     let (at,root) = pattern_atom(tokens,start,depth,lookup,module,visit,add)?;
-    if type_token(tokens,at)!="as" { return ok((at,root)); }
+
     let (next,name) = pattern_capture(tokens,at,|pos,label| {
         match visit(PatternSite::Local(pos,label,true)) {
             ok(_) { ok(()) }

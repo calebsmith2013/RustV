@@ -4256,6 +4256,9 @@ Run `python3 tools/contracts.py compiler.graphs --stage 2 --cases 64 --report bu
 For `lantern_link` inject a failure after each emitted option, then check that the prefix is exact. Distinguish a missing package profile from an unavailable archive. Exercise embedded imports, exported module selection and private iteration from a second namespace.
 Run `python3 tools/contracts.py compiler.dispatch compiler.method_index compiler.module_binding compiler.module_output compiler.import_policy compiler.catalog --stage 2 --cases 64 --report build/contracts/targetproof37.json` and check both `unobserved` and `example_outcomes` per function.
 
+While parsing patterns, keep diagnostic sites in source order and pair `map_keys` and `map_values` from the same unchanged field map when emitting a sorted record. Let `pattern_capture` test for `as` once. Test failures from each binding visitor separately and retain a deferred fallback only for a correlated product.
+Run `python3 tools/contracts.py compiler.pattern_tree compiler.match_bindings compiler.match_program --stage 2 --cases 64 --report build/contracts/patternproof37.json` and check both `unobserved` and `example_outcomes` per function.
+
 Run `python3 tools/contracts.py compiler.syntax --stage 2 --cases 1 --report build/contracts/syntax.json`
 with a fresh report path to see partial compiler coverage. The
 `coverage.functions` rows in `tools/contracts.py` use LCOV for counts, block

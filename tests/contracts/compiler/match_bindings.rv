@@ -196,6 +196,23 @@ fn test_binding_types() -> result<unit> {
             count+=1;
             BindingSlots(count,[],[])
         });
+        // Fixed slices have no rest. A signed bound keeps its declared type.
+        let fixed=[MatchPart::Range("-1","1","i8"),MatchPart::Slice([0],none(),[])];
+        let mut events=list<BindingType>();
+        binding_types(MatchTree(fixed,1),value,|request| {
+            push(events,request);
+            BindingSlots(list_len(events),[],[])
+        });
+        test.equal(events,[BindingType::Fresh,BindingType::Term("list",[1]),BindingType::Expect(value,2),
+            BindingType::Atom("i8"),BindingType::Expect(1,4)]);
+        let full=[MatchPart::Local(name),MatchPart::Named("Row",[("x",0)],false),
+            MatchPart::Payload("Wrap",[1])];
+        let mut locals=list<(text,int)>();
+        binding_types(MatchTree(full,2),value,|request| {
+            if let BindingType::Local(label,at)=request { push(locals,(label,at)); }
+            BindingSlots(1,[value],["p_x"])
+        });
+        test.equal(locals,[(name,value)]);
         test.equal(count,3);
         ok(())
     })
